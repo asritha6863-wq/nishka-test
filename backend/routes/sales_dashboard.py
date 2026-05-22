@@ -6336,6 +6336,7 @@ async def export_sales_report(
         # v213.74 — Initialize early so it's always defined regardless of
         # which branch sets it later (PDF / excel / failed try block).
         salesperson_periodicity: list = []
+        category_periodicity: list = []
         coros = []
         for idx, (hy, hm) in enumerate(hist_months):
             if idx == 0 and _df and _dt_:
@@ -6491,9 +6492,18 @@ async def export_sales_report(
                     date_to=period_info.get("date_to"),
                     allowed_branches=None,
                 )
+                category_periodicity = await _category_periodicity_breakdown(
+                    year=ty, month=tm,
+                    date_from=period_info.get("date_from"),
+                    date_to=period_info.get("date_to"),
+                )
                 logger.info(
                     f"[v213.74] Salesperson DTD/MTD/YTD aggregation produced "
                     f"{len(salesperson_periodicity)} rows."
+                )
+                logger.info(
+                    f"[v213.75] Category DTD/MTD/YTD aggregation produced "
+                    f"{len(category_periodicity)} rows."
                 )
         except Exception as _spe:
             logger.warning(f"export-report: salesperson DTD/MTD/YTD failed (non-fatal): {_spe}")
@@ -6519,6 +6529,7 @@ async def export_sales_report(
                 lite,  # v213.3: pipe lite flag through so heavy sections can be skipped
                 monthly_trend_group,  # v213.39: optional whole-company trend for dual-line cover chart
                 salesperson_periodicity,  # v213.74: per-salesperson DTD/MTD/YTD
+                category_periodicity,    # v213.75: per-category DTD/MTD/YTD
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -6594,6 +6605,66 @@ async def _salesperson_periodicity_breakdown(
         out.append({
             "sales_person": sp,
             "branch": br,
+            "dtd": {"sales": float(row.get("dtd_sales") or 0),
+                     "gp":    float(row.get("dtd_gp") or 0)},
+            "mtd": {"sales": float(row.get("mtd_sales") or 0),
+                     "gp":    float(row.get("mtd_gp") or 0)},
+            "ytd": {"sales": float(row.get("ytd_sales") or 0),
+                     "gp":    float(row.get("ytd_gp") or 0)},
+        })
+    return out
+
+
+# v213.75 — Category DTD/MTD/YTD breakdown. Same single-aggregation trick
+# as the salesperson breakdown but grouped by `article_type` so the PDF
+# can show "where did the DTD slip — Gold Jewellery, Diamond, Coins?" at
+# a glance, without a second export.
+async def _category_periodicity_breakdown(
+    year: int, month: int,
+    date_from: Optional[str], date_to: Optional[str],
+) -> list:
+    if not (date_from and date_to):
+        return []
+    from calendar import monthrange
+    mtd_start = f"{year:04d}-{month:02d}-01"
+    mtd_end = f"{year:04d}-{month:02d}-{monthrange(year, month)[1]:02d}"
+    ytd_start = f"{year:04d}-01-01"
+    ytd_end = mtd_end
+
+    excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+    excluded_branches.update(await get_inactive_branch_aliases())
+    match_filter = {
+        "date": {"$gte": ytd_start, "$lte": ytd_end},
+        "branch": {"$nin": list(excluded_branches)},
+    }
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"$ifNull": ["$article_type", "OTHER"]},
+            "ytd_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "ytd_gp":    {"$sum": SAFE_GP_EXPR},
+            "mtd_sales": {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
+                                              {"$ifNull": ["$sales_amount", 0]}, 0]}},
+            "mtd_gp":    {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
+                                              SAFE_GP_EXPR, 0]}},
+            "dtd_sales": {"$sum": {"$cond": [{"$and": [
+                                                {"$gte": ["$date", date_from]},
+                                                {"$lte": ["$date", date_to]}]},
+                                              {"$ifNull": ["$sales_amount", 0]}, 0]}},
+            "dtd_gp":    {"$sum": {"$cond": [{"$and": [
+                                                {"$gte": ["$date", date_from]},
+                                                {"$lte": ["$date", date_to]}]},
+                                              SAFE_GP_EXPR, 0]}},
+        }},
+        {"$sort": {"ytd_sales": -1}},
+    ]
+    out: list = []
+    async for row in db[SALES_COL].aggregate(pipeline):
+        code = row.get("_id") or "OTHER"
+        out.append({
+            "category": code,
+            "label": ARTICLE_LABELS.get(code, code),
             "dtd": {"sales": float(row.get("dtd_sales") or 0),
                      "gp":    float(row.get("dtd_gp") or 0)},
             "mtd": {"sales": float(row.get("mtd_sales") or 0),

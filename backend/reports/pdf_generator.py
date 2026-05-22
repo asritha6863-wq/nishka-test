@@ -30,7 +30,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None):
     # v213.34 refactor: ARTICLE_LABELS lives in routes.sales_dashboard alongside
     # the rest of the article-type domain logic. A deferred (function-local)
     # import keeps `reports.pdf_generator` free of any top-level dependency on
@@ -1769,6 +1769,68 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 style_cmds.append(("LINEBELOW", (0, e_row), (-1, e_row), 0.8, colors.HexColor("#94A3B8")))
             t_sp.setStyle(TableStyle(style_cmds))
             elements.append(t_sp)
+            elements.append(Spacer(1, 12))
+
+    # v213.75 — Categories — DTD / MTD / YTD Achievement
+    # Single-row-per-period table (one block per article-type) so directors
+    # can spot "where did the DTD slip — Gold Jewellery, Diamond, Coins?"
+    # without needing a second export.
+    if (not lite) and category_periodicity:
+        elements.append(Paragraph(
+            "Categories — DTD / MTD / YTD Achievement",
+            section_style,
+        ))
+        cat_name_style = ParagraphStyle(
+            "CatName", parent=styles["Normal"], fontName="Helvetica-Bold",
+            fontSize=8, leading=10, textColor=colors.HexColor("#1F2937"),
+        )
+        cat_data: list = [[
+            "Category", "Period", "Sales", "Gross Profit",
+        ]]
+        cat_row_meta: list = []
+        for cat in category_periodicity:
+            label = cat.get("label") or cat.get("category") or "—"
+            start_idx = len(cat_data)
+            cat_data.append([
+                Paragraph(label, cat_name_style),
+                "DTD",
+                _dh_cell((cat.get("dtd") or {}).get("sales", 0), size=8),
+                _dh_cell((cat.get("dtd") or {}).get("gp", 0), size=8),
+            ])
+            cat_data.append([
+                "", "MTD",
+                _dh_cell((cat.get("mtd") or {}).get("sales", 0), size=8),
+                _dh_cell((cat.get("mtd") or {}).get("gp", 0), size=8),
+            ])
+            cat_data.append([
+                "", "YTD",
+                _dh_cell((cat.get("ytd") or {}).get("sales", 0), size=8),
+                _dh_cell((cat.get("ytd") or {}).get("gp", 0), size=8),
+            ])
+            cat_row_meta.append((start_idx, len(cat_data) - 1))
+
+        if len(cat_data) > 1:
+            t_cat = Table(cat_data, colWidths=[160, 60, 130, 130], repeatRows=1)
+            cat_style_cmds = [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                ("ALIGN", (1, 0), (1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+            for idx, (s_row, e_row) in enumerate(cat_row_meta):
+                bg = colors.HexColor("#FFFFFF") if idx % 2 == 0 else colors.HexColor("#F9FAFB")
+                cat_style_cmds.append(("BACKGROUND", (0, s_row), (-1, e_row), bg))
+                cat_style_cmds.append(("SPAN", (0, s_row), (0, e_row)))
+                cat_style_cmds.append(("LINEBELOW", (0, e_row), (-1, e_row), 0.8, colors.HexColor("#94A3B8")))
+            t_cat.setStyle(TableStyle(cat_style_cmds))
+            elements.append(t_cat)
             elements.append(Spacer(1, 12))
 
     # v211 (15/05/2026): Branch-wise Gold Purity and Studded Breakdowns
