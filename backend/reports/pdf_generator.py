@@ -30,7 +30,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None):
     # v213.34 refactor: ARTICLE_LABELS lives in routes.sales_dashboard alongside
     # the rest of the article-type domain logic. A deferred (function-local)
     # import keeps `reports.pdf_generator` free of any top-level dependency on
@@ -1698,6 +1698,78 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # Keep the whole branch sub-table together so it doesn't split across pages with just 1-2 rows
                 elements.append(KeepTogether([t6, Spacer(1, 4)]))
     elements.append(Spacer(1, 16))
+
+    # v213.74 — Salespeople — DTD / MTD / YTD Achievement
+    # Mirrors the per-branch DTD/MTD/YTD table introduced in v213.73 but
+    # at the salesperson granularity. Top 25 by YTD GP. Only rendered on
+    # partial-range exports (when DTD is meaningful) and when not lite.
+    if (not lite) and salesperson_periodicity:
+        elements.append(Paragraph(
+            "Salespeople — DTD / MTD / YTD Achievement",
+            section_style,
+        ))
+        sp_name_style = ParagraphStyle(
+            "SpName", parent=styles["Normal"], fontName="Helvetica-Bold",
+            fontSize=8, leading=10, textColor=colors.HexColor("#1F2937"),
+        )
+        sp_data: list = [[
+            "Salesperson", "Branch", "Period",
+            "Sales", "Gross Profit",
+        ]]
+        sp_row_meta: list = []  # (start_row, end_row) per salesperson — used for ROWBACKGROUND zebra
+        for sp in salesperson_periodicity:
+            sp_name = (sp.get("sales_person") or "").title()
+            sp_branch = (sp.get("branch") or "").title()
+            start_idx = len(sp_data)
+            sp_data.append([
+                Paragraph(sp_name, sp_name_style),
+                Paragraph(sp_branch, sp_name_style),
+                "DTD",
+                _dh_cell((sp.get("dtd") or {}).get("sales", 0), size=8),
+                _dh_cell((sp.get("dtd") or {}).get("gp", 0), size=8),
+            ])
+            sp_data.append([
+                "", "",
+                "MTD",
+                _dh_cell((sp.get("mtd") or {}).get("sales", 0), size=8),
+                _dh_cell((sp.get("mtd") or {}).get("gp", 0), size=8),
+            ])
+            sp_data.append([
+                "", "",
+                "YTD",
+                _dh_cell((sp.get("ytd") or {}).get("sales", 0), size=8),
+                _dh_cell((sp.get("ytd") or {}).get("gp", 0), size=8),
+            ])
+            sp_row_meta.append((start_idx, len(sp_data) - 1))
+
+        if len(sp_data) > 1:  # has at least one salesperson row
+            t_sp = Table(sp_data, colWidths=[110, 70, 50, 100, 110], repeatRows=1)
+            style_cmds = [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+                ("ALIGN", (0, 0), (1, -1), "LEFT"),
+                ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+            # Zebra-stripe per salesperson block so each 3-row group reads
+            # as one record.
+            for idx, (s_row, e_row) in enumerate(sp_row_meta):
+                bg = colors.HexColor("#FFFFFF") if idx % 2 == 0 else colors.HexColor("#F9FAFB")
+                style_cmds.append(("BACKGROUND", (0, s_row), (-1, e_row), bg))
+                # Span name + branch across the 3 period rows of each salesperson
+                style_cmds.append(("SPAN", (0, s_row), (0, e_row)))
+                style_cmds.append(("SPAN", (1, s_row), (1, e_row)))
+                # Bottom border on the last row of the group
+                style_cmds.append(("LINEBELOW", (0, e_row), (-1, e_row), 0.8, colors.HexColor("#94A3B8")))
+            t_sp.setStyle(TableStyle(style_cmds))
+            elements.append(t_sp)
+            elements.append(Spacer(1, 12))
 
     # v211 (15/05/2026): Branch-wise Gold Purity and Studded Breakdowns
     # moved up directly under their consolidated total tables (per user

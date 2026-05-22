@@ -6333,6 +6333,9 @@ async def export_sales_report(
         # months still use their natural full-month MTD/YTD.
         _df = period_info.get("date_from") or ""
         _dt_ = period_info.get("date_to") or ""
+        # v213.74 — Initialize early so it's always defined regardless of
+        # which branch sets it later (PDF / excel / failed try block).
+        salesperson_periodicity: list = []
         coros = []
         for idx, (hy, hm) in enumerate(hist_months):
             if idx == 0 and _df and _dt_:
@@ -6476,6 +6479,25 @@ async def export_sales_report(
         targets_data = {}
         target_history = []
 
+    # v213.74 — Run the per-salesperson DTD/MTD/YTD aggregation for the
+    # PDF only (must live OUTSIDE the targets_data try/except so a target-
+    # fetch failure doesn't accidentally skip the salesperson section).
+    if format == "pdf":
+        try:
+            if not lite and period_info.get("is_partial_month"):
+                salesperson_periodicity = await _salesperson_periodicity_breakdown(
+                    year=ty, month=tm,
+                    date_from=period_info.get("date_from"),
+                    date_to=period_info.get("date_to"),
+                    allowed_branches=None,
+                )
+                logger.info(
+                    f"[v213.74] Salesperson DTD/MTD/YTD aggregation produced "
+                    f"{len(salesperson_periodicity)} rows."
+                )
+        except Exception as _spe:
+            logger.warning(f"export-report: salesperson DTD/MTD/YTD failed (non-fatal): {_spe}")
+
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
         # event loop keeps serving other requests while the workbook is
@@ -6496,6 +6518,7 @@ async def export_sales_report(
                 name_to_code, monthly_trend, targets_data, target_history,
                 lite,  # v213.3: pipe lite flag through so heavy sections can be skipped
                 monthly_trend_group,  # v213.39: optional whole-company trend for dual-line cover chart
+                salesperson_periodicity,  # v213.74: per-salesperson DTD/MTD/YTD
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -6511,6 +6534,74 @@ async def export_sales_report(
 # here so the long-standing imports from `routes.sales_dashboard` keep working
 # (notably `routes.scheduled_reports` which imports `_generate_pdf`).
 from reports.pdf_generator import _fmt, _generate_pdf  # noqa: E402,F401
+
+
+# v213.74 — Salesperson DTD/MTD/YTD breakdown for the PDF export. Runs a
+# single aggregation that buckets each invoice into one of the three time
+# windows so the PDF can render every salesperson's day-vs-month-vs-year
+# numbers in one glance. Limited to top 25 by YTD GP to keep the PDF
+# compact.
+async def _salesperson_periodicity_breakdown(
+    year: int, month: int,
+    date_from: Optional[str], date_to: Optional[str],
+    allowed_branches: Optional[list] = None,
+) -> list:
+    if not (date_from and date_to):
+        return []
+    from calendar import monthrange
+    mtd_start = f"{year:04d}-{month:02d}-01"
+    mtd_end = f"{year:04d}-{month:02d}-{monthrange(year, month)[1]:02d}"
+    ytd_start = f"{year:04d}-01-01"
+    ytd_end = mtd_end
+
+    excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+    excluded_branches.update(await get_inactive_branch_aliases())
+    match_filter: dict = {
+        "date": {"$gte": ytd_start, "$lte": ytd_end},
+        "branch": {"$nin": list(excluded_branches)},
+    }
+    if allowed_branches is not None:
+        match_filter["branch"] = {"$in": allowed_branches, "$nin": list(excluded_branches)}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "br": "$branch"},
+            "ytd_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "ytd_gp":    {"$sum": SAFE_GP_EXPR},
+            "mtd_sales": {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
+                                              {"$ifNull": ["$sales_amount", 0]}, 0]}},
+            "mtd_gp":    {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
+                                              SAFE_GP_EXPR, 0]}},
+            "dtd_sales": {"$sum": {"$cond": [{"$and": [
+                                                {"$gte": ["$date", date_from]},
+                                                {"$lte": ["$date", date_to]}]},
+                                              {"$ifNull": ["$sales_amount", 0]}, 0]}},
+            "dtd_gp":    {"$sum": {"$cond": [{"$and": [
+                                                {"$gte": ["$date", date_from]},
+                                                {"$lte": ["$date", date_to]}]},
+                                              SAFE_GP_EXPR, 0]}},
+        }},
+        {"$sort": {"ytd_gp": -1}},
+        {"$limit": 25},
+    ]
+    out: list = []
+    async for row in db[SALES_COL].aggregate(pipeline):
+        sp = (row.get("_id") or {}).get("sp") or ""
+        br = (row.get("_id") or {}).get("br") or ""
+        if not sp:
+            continue
+        out.append({
+            "sales_person": sp,
+            "branch": br,
+            "dtd": {"sales": float(row.get("dtd_sales") or 0),
+                     "gp":    float(row.get("dtd_gp") or 0)},
+            "mtd": {"sales": float(row.get("mtd_sales") or 0),
+                     "gp":    float(row.get("mtd_gp") or 0)},
+            "ytd": {"sales": float(row.get("ytd_sales") or 0),
+                     "gp":    float(row.get("ytd_gp") or 0)},
+        })
+    return out
 
 
 def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None):
