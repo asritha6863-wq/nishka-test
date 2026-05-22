@@ -835,6 +835,10 @@ async def get_expiring_documents():
                         continue
                     days_until = (exp_date - today).days
                     if days_until <= info["days"]:
+                        # v213.66 — Emit DD/MM/YYYY alongside the raw
+                        # ISO date so the portal can render the
+                        # user-friendly format directly without each
+                        # caller having to re-parse.
                         expiring_docs.append({
                             "employee_id": emp.get("employee_id"),
                             "employee_name": emp_name,
@@ -842,6 +846,7 @@ async def get_expiring_documents():
                             "department": emp.get("department"),
                             "document_type": info["name"],
                             "expiry_date": date_str,
+                            "expiry_date_ddmm": exp_date.strftime("%d/%m/%Y"),
                             "days_until_expiry": days_until,
                             "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning",
                             "threshold_days": info["days"]

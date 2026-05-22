@@ -193,6 +193,10 @@ export default function SalesTab() {
   const [toDate, setToDate] = useState(todayStr());
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
   const [selectedArticles, setSelectedArticles] = useState<string[]>([]);
+  // v213.66 — Purity multi-select filter (14kt / 18kt / 22kt / 24kt).
+  // Same mechanic as branches & articles. Values map to storage keys
+  // 14K, 18K, 22K, 24K.
+  const [selectedPurities, setSelectedPurities] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<any>(null);
@@ -205,6 +209,7 @@ export default function SalesTab() {
   const [expandedSection, setExpandedSection] = useState<string|null>(null);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
   const [showArticlePicker, setShowArticlePicker] = useState(false);
+  const [showPurityPicker, setShowPurityPicker] = useState(false);
   const [targetView, setTargetView] = useState<'branch'|'salesperson'>('branch');
   const [initialized, setInitialized] = useState(false);
   // v213.17 (19/05/2026): Dashboard Pivot Modal state — moved to SalesTab
@@ -469,6 +474,7 @@ export default function SalesTab() {
       if (period === 'custom' && fromDate && toDate) url += `&from_date=${fromDate}&to_date=${toDate}`;
       if (selectedBranches.length) url += `&branch=${encodeURIComponent(selectedBranches.join(','))}`;
       if (selectedArticles.length) url += `&article_type=${encodeURIComponent(selectedArticles.join(','))}`;
+      if (selectedPurities.length) url += `&purity=${encodeURIComponent(selectedPurities.join(','))}`;
       const res = await api.get(url);
       setData(res.data);
       // Load targets — pass branch filter so the salesperson list narrows to
@@ -501,7 +507,7 @@ export default function SalesTab() {
     } finally {
       setLoading(false); setRefreshing(false);
     }
-  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, user, initialized, salesAllowed]);
+  }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, selectedPurities, user, initialized, salesAllowed]);
 
   useEffect(() => { if (initialized) { setLoading(true); loadData(); } }, [loadData, initialized]);
   const onRefresh = () => { setRefreshing(true); loadData(); };
@@ -632,8 +638,16 @@ export default function SalesTab() {
             </Text>
             <Text style={s.filterChipArrow}>{'\u25BC'}</Text>
           </TouchableOpacity>
-          {(selectedBranches.length>0 || selectedArticles.length>0) && (
-            <TouchableOpacity onPress={() => { setSelectedBranches([]); setSelectedArticles([]); }} style={s.clearBtn}><Text style={s.clearBtnText}>Clear</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => setShowPurityPicker(true)} style={s.filterChip} data-testid="filter-chip-purity">
+            <Text style={s.filterChipText} numberOfLines={1}>
+              {selectedPurities.length
+                ? selectedPurities.map(p => p.replace('K', 'kt')).join(', ')
+                : 'All Purity'}
+            </Text>
+            <Text style={s.filterChipArrow}>{'\u25BC'}</Text>
+          </TouchableOpacity>
+          {(selectedBranches.length>0 || selectedArticles.length>0 || selectedPurities.length>0) && (
+            <TouchableOpacity onPress={() => { setSelectedBranches([]); setSelectedArticles([]); setSelectedPurities([]); }} style={s.clearBtn}><Text style={s.clearBtnText}>Clear</Text></TouchableOpacity>
           )}
         </View>
 
@@ -1014,6 +1028,8 @@ export default function SalesTab() {
               // missing — selecting an article narrowed the on-screen totals but
               // the downloaded PDF still showed ALL articles (P0 privacy/accuracy bug).
               article_type: selectedArticles.length ? selectedArticles.join(',') : undefined,
+              // v213.66 — propagate purity filter to breakdown modal + PDF export
+              purity: selectedPurities.length ? selectedPurities.join(',') : undefined,
             }}
             periodInfo={{
               label: period === 'month' ? `${MONTH_NAMES[month]} ${year}` : period === 'year' ? `${year}` : 'Custom',
@@ -1344,6 +1360,23 @@ export default function SalesTab() {
         options={(data?.available_articles||[]).map((a:any) => ({key:a.key, label:a.label}))}
         selected={selectedArticles}
         onDone={(v) => { setSelectedArticles(v); setShowArticlePicker(false); }}
+      />
+
+      {/* v213.66 — Multi-Select Purity Picker (14kt / 18kt / 22kt / 24kt).
+          Static option list — purity is a fixed karat ladder, not driven
+          by uploaded data. */}
+      <MultiPicker
+        visible={showPurityPicker}
+        onClose={() => setShowPurityPicker(false)}
+        title="Select Purity"
+        options={[
+          { key: '14K', label: '14kt' },
+          { key: '18K', label: '18kt' },
+          { key: '22K', label: '22kt' },
+          { key: '24K', label: '24kt' },
+        ]}
+        selected={selectedPurities}
+        onDone={(v) => { setSelectedPurities(v); setShowPurityPicker(false); }}
       />
 
       {/* Calendar Picker - From */}

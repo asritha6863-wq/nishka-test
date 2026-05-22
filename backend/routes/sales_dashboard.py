@@ -2692,6 +2692,7 @@ async def get_dashboard_v2(
     to_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
     branch: Optional[str] = Query(None),
     article_type: Optional[str] = Query(None, description="GJW,GCGB,DJW,PRJW,UDJW"),
+    purity: Optional[str] = Query(None, description="14K,18K,22K,24K — multi CSV"),
 ):
     """
     Enhanced sales dashboard with flexible date filtering and KPI summary.
@@ -2819,6 +2820,13 @@ async def get_dashboard_v2(
         types = [t.strip().upper() for t in article_type.split(",") if t.strip()]
         if types:
             match_filter["article_type"] = {"$in": types}
+
+    # v213.66 — Purity multi-select filter. Values 14K / 18K / 22K / 24K
+    # match the canonical karat tags written by the Excel upload pipeline.
+    if purity:
+        purities = [p.strip().upper().replace("KT", "K") for p in purity.split(",") if p.strip()]
+        if purities:
+            match_filter["purity"] = {"$in": purities}
 
     # Aggregate: by salesperson + article type + branch
     pipeline = [
