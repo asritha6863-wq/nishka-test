@@ -526,26 +526,50 @@ async def get_branch_scheme_performance(
     # works regardless of "AL X" vs "X" stored values. Reuses the canonical
     # alias map already used in sales_dashboard.
     try:
-        from routes.sales_dashboard import get_all_variants
+        from routes.sales_dashboard import get_all_variants, normalize_branch, BRANCH_CANONICAL_MAP
         from helpers.gp_expr import SAFE_GP_EXPR
     except Exception:
         get_all_variants = lambda x: {x}  # noqa: E731
+        normalize_branch = lambda x: (x or "").upper().strip()  # noqa: E731
+        BRANCH_CANONICAL_MAP = {}
         SAFE_GP_EXPR = {"$ifNull": ["$profit", 0]}  # safe fallback
 
-    # branch_id in the scheme collection is the slug (e.g. "BARSHA");
-    # match all known variants against sales_invoices.branch.
+    # v213.67 — Bulletproof branch matching. The Render PROD DB had several
+    # rows with unexpected spellings ("ALKARAMA" no space, "Al-Karama" with
+    # hyphen, "MUSSAFFAH " trailing space) that the previous matcher missed,
+    # leaving every branch except HAMDAN reporting 0 sales. We now normalise
+    # BOTH sides by stripping non-alphanumerics + uppercasing, then matching
+    # against the canonical alias map.
+    def _canon(s: str) -> str:
+        return "".join(ch for ch in (s or "").upper() if ch.isalnum())
+
+    target_canon = _canon(branch_id)
+    target_canonical_name = normalize_branch(branch_id)  # e.g. "KARAMA" -> "KARAMA"
+
+    # Pre-compute the canonical bucket each known alias belongs to.
+    alias_canon_to_canonical = {_canon(k): v for k, v in BRANCH_CANONICAL_MAP.items()}
+    # Add identity entries so "KARAMA" -> "KARAMA" works.
+    for canon_name in set(BRANCH_CANONICAL_MAP.values()):
+        alias_canon_to_canonical.setdefault(_canon(canon_name), canon_name)
+    alias_canon_to_canonical.setdefault(target_canon, target_canonical_name)
+
     sales_branches = await db["sales_invoices"].distinct("branch")
-    branch_variants = set(get_all_variants((branch_id or "").upper()))
-    branch_variants.update({
-        b for b in sales_branches
-        if b and b.upper() == (branch_id or "").upper()
-    })
-    # Also catch "AL " prefixed variants where the slug is short.
+    branch_variants = set(get_all_variants(target_canonical_name))
     for b in sales_branches:
         if not b:
             continue
-        bu = b.upper()
-        if bu == branch_id.upper() or bu.replace("AL ", "") == branch_id.upper():
+        bc = _canon(b)
+        # Three ways a stored value matches the requested branch:
+        #   1. Identical canonical key ("KARAMA" / "karama" / "Karama ")
+        #   2. Maps to the same canonical bucket via the alias table
+        #      ("ALKARAMA" → "KARAMA", "MUSSAFFAH" → "MUSAFFAH")
+        #   3. Stripping a leading "AL" yields the target canonical
+        #      ("ALKARAMA" with no space → "KARAMA")
+        if (
+            bc == target_canon
+            or alias_canon_to_canonical.get(bc) == target_canonical_name
+            or (bc.startswith("AL") and bc[2:] == target_canon)
+        ):
             branch_variants.add(b)
 
     sales_match = {
