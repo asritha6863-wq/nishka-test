@@ -3,7 +3,7 @@
 ## User Accounts
 | Role | Employee ID | Password | Branch | Notes |
 |------|------------|----------|--------|-------|
-| SuperAdmin | superadmin | 1 | ALL | |
+| SuperAdmin | superadmin | 1 | ALL | Email: javeed@nishkajewellery.com (v213.71 — all test mails route here) |
 | Chairman | 001 | 1 | ALL | NISHIN THASLIM — primary all-branches test account |
 | COO | 006 | 1 | HO | |
 | Director | 043 | 1 | HO | |

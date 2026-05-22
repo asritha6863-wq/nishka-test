@@ -2864,7 +2864,12 @@ async def get_dashboard_v2(
 
     # v213.66 — Purity multi-select filter. Values 14K / 18K / 22K / 24K
     # match the canonical karat tags written by the Excel upload pipeline.
-    if purity:
+    # v213.71 — Defensive: this function is invoked from FastAPI as an HTTP
+    # route AND directly from internal callers (e.g. export-report-direct).
+    # Internal callers don't pass `purity`, so the Query(None) default leaks
+    # through as a Query OBJECT (not None). Guard with isinstance(str) so
+    # the wrong-type case is a no-op instead of an AttributeError 500.
+    if isinstance(purity, str) and purity:
         purities = [p.strip().upper().replace("KT", "K") for p in purity.split(",") if p.strip()]
         if purities:
             match_filter["purity"] = {"$in": purities}

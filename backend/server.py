@@ -155,12 +155,18 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 # CORS Middleware
+# v213.71 — Use `allow_origin_regex` instead of wildcard `["*"]` so that
+# credentialed requests work without violating the CORS spec rule that
+# `Access-Control-Allow-Origin` may never be `*` when
+# `Access-Control-Allow-Credentials: true`. The regex matches every
+# origin so any deployment / dev port works.
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=["*"],
+    allow_origin_regex=".*",
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Cache"],
 )
 
 # ============ SAFETY MODE (preview-only protection) ============
