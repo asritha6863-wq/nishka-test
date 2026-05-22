@@ -1,0 +1,305 @@
+"""v213.77 — Morning Spotlight Brief scheduler.
+
+Daily configurable-time email (defaults to 13:00 UAE so leadership reads
+it AFTER the morning Excel upload). Body = 3 spotlight bullets + a tiny
+DTD KPI table. Pure inline HTML, no PDF attachment.
+
+Reads all configuration from the centralized `email_settings` store
+(`/api/email-settings`) so SuperAdmin can change fire-time, recipients
+and enabled-flag from the portal without redeploy.
+"""
+import asyncio
+import smtplib
+import logging
+from datetime import datetime, timedelta, timezone
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from database import db
+from helpers.email_settings import get_settings, get_scheduler, log_send
+from fastapi import APIRouter
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/morning-brief", tags=["Morning Brief"])
+
+UAE_OFFSET = timedelta(hours=4)
+CHECK_INTERVAL_SEC = 60  # poll once per minute
+FIRE_LOG_COLLECTION = "morning_brief_fire_log"
+
+_task = None
+
+
+def _now_uae() -> datetime:
+    return datetime.utcnow() + UAE_OFFSET
+
+
+async def _already_fired_today(fire_date: str) -> bool:
+    return await db[FIRE_LOG_COLLECTION].find_one({"fire_date": fire_date}) is not None
+
+
+async def _record_fire(fire_date: str, recipients: list, success: bool, error: str = ""):
+    await db[FIRE_LOG_COLLECTION].insert_one({
+        "fire_date": fire_date,
+        "recipients": recipients,
+        "success": success,
+        "error": error[:300],
+        "ran_at": datetime.now(timezone.utc),
+    })
+
+
+async def _build_morning_brief_html() -> tuple[str, str]:
+    """Returns (subject, html_body).
+
+    Subject is FIXED per user preference 2b. Body = bullets + DTD KPI table.
+    Uses 'today' as the DTD range and the natural-month + YTD as compares.
+    """
+    today = _now_uae().date()
+    date_str = today.strftime("%d/%m/%Y")
+    subject = f"[Nishka] Daily Brief · {date_str}"
+
+    # Import here to avoid circular import on module load.
+    from routes.sales_dashboard import (
+        _salesperson_periodicity_breakdown,
+        _category_periodicity_breakdown,
+    )
+    from routes.reports import branch_targets_comprehensive
+
+    # Run all aggregations in parallel for one snapshot.
+    yyyy = today.year
+    mm = today.month
+    dd_iso = today.isoformat()
+    cats, sps, btc_natural = await asyncio.gather(
+        _category_periodicity_breakdown(year=yyyy, month=mm,
+                                          date_from=dd_iso, date_to=dd_iso),
+        _salesperson_periodicity_breakdown(year=yyyy, month=mm,
+                                            date_from=dd_iso, date_to=dd_iso,
+                                            allowed_branches=None),
+        branch_targets_comprehensive(year=yyyy, month=mm,
+                                       employee_id="superadmin"),
+    )
+
+    # ── Spotlight bullets (reuses the v213.76 heuristics inline) ──
+    def _spotlight() -> list:
+        lines = []
+        dtd_days = 1
+        ytd_days = today.timetuple().tm_yday or 1
+        # Category over-performance
+        for c in (cats or []):
+            ytd_gp = (c.get("ytd") or {}).get("gp", 0) or 0
+            dtd_gp = (c.get("dtd") or {}).get("gp", 0) or 0
+            if ytd_gp <= 0 or dtd_gp <= 0:
+                continue
+            ratio = (dtd_gp / dtd_days) / (ytd_gp / ytd_days)
+            if ratio < 1.2:
+                continue
+            lines.append((ratio,
+                f"<b>{c.get('label') or c.get('category')}</b> is running at "
+                f"<b>{ratio:.1f}×</b> its YTD pace today "
+                f"(AED {dtd_gp:,.0f} GP today vs AED {(ytd_gp/ytd_days):,.0f}/day YTD)."))
+        # Top salesperson today
+        best_sp = max(
+            ((sp.get("dtd") or {}).get("gp", 0), sp) for sp in (sps or [])
+        ) if sps else None
+        if best_sp and best_sp[0] > 0:
+            sp = best_sp[1]
+            lines.append((best_sp[0] / 1000,
+                f"Top single-seller today: <b>{(sp.get('sales_person') or '').title()}</b> "
+                f"({(sp.get('branch') or '').title()}) — AED "
+                f"{(sp.get('dtd') or {}).get('gp', 0):,.0f} GP."))
+        # Branch lead vs second
+        br_today = []
+        for br in (btc_natural.get("branches") or []):
+            # Use natural mtd as the "today-ish" proxy if dtd missing
+            v = (br.get("mtd") or {}).get("sales", {}).get("actual", 0) or 0
+            if v > 0:
+                br_today.append(((br.get("branch") or "").title(), v))
+        if len(br_today) >= 2:
+            br_today.sort(key=lambda x: -x[1])
+            top, second = br_today[0], br_today[1]
+            if second[1] > 0 and (edge := top[1] / second[1]) >= 1.2:
+                lines.append((edge,
+                    f"<b>{top[0]}</b> is leading <b>{second[0]}</b> by "
+                    f"<b>{(edge-1)*100:.0f}%</b> on MTD sales "
+                    f"(AED {top[1]:,.0f} vs AED {second[1]:,.0f})."))
+        lines.sort(key=lambda t: -t[0])
+        return [s for _, s in lines[:3]]
+
+    bullets = _spotlight()
+    bullets_html = "".join(f"<li>{b}</li>" for b in bullets) if bullets else \
+        "<li>No standout movers today — operations on track across all branches.</li>"
+
+    # ── Tiny DTD KPI table (companywide DTD vs MTD vs YTD totals) ──
+    dtd_total_sales = sum((c.get("dtd") or {}).get("sales", 0) or 0 for c in cats)
+    dtd_total_gp    = sum((c.get("dtd") or {}).get("gp", 0) or 0    for c in cats)
+    mtd_total_sales = sum((c.get("mtd") or {}).get("sales", 0) or 0 for c in cats)
+    mtd_total_gp    = sum((c.get("mtd") or {}).get("gp", 0) or 0    for c in cats)
+    ytd_total_sales = sum((c.get("ytd") or {}).get("sales", 0) or 0 for c in cats)
+    ytd_total_gp    = sum((c.get("ytd") or {}).get("gp", 0) or 0    for c in cats)
+
+    kpi_table = f"""
+    <table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;width:100%;max-width:580px">
+      <thead>
+        <tr style="background:#0F172A;color:#fff">
+          <th style="padding:8px 10px;text-align:left">Period</th>
+          <th style="padding:8px 10px;text-align:right">Sales (AED)</th>
+          <th style="padding:8px 10px;text-align:right">Gross Profit (AED)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="background:#F9FAFB">
+          <td style="padding:7px 10px"><b>DTD</b> · {date_str}</td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{dtd_total_sales:>15,.0f}</td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{dtd_total_gp:>15,.0f}</td>
+        </tr>
+        <tr>
+          <td style="padding:7px 10px"><b>MTD</b></td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{mtd_total_sales:>15,.0f}</td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{mtd_total_gp:>15,.0f}</td>
+        </tr>
+        <tr style="background:#F9FAFB">
+          <td style="padding:7px 10px"><b>YTD</b></td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{ytd_total_sales:>15,.0f}</td>
+          <td style="padding:7px 10px;text-align:right;font-family:monospace">{ytd_total_gp:>15,.0f}</td>
+        </tr>
+      </tbody>
+    </table>
+    """
+
+    html = f"""<!doctype html>
+<html><body style="font-family:Arial,sans-serif;color:#1F2937;line-height:1.55;padding:20px 0">
+  <div style="max-width:620px;margin:0 auto">
+    <h2 style="margin:0 0 4px;color:#0F172A">Nishka One · Daily Brief</h2>
+    <div style="color:#6B7280;font-size:12px;margin-bottom:18px">{date_str}</div>
+
+    <div style="background:#FFF7ED;border-left:4px solid #F59E0B;padding:12px 14px;margin-bottom:16px;border-radius:0 6px 6px 0">
+      <div style="font-weight:700;color:#7C2D12;margin-bottom:4px">⚡ Smart Variance Spotlight</div>
+      <ul style="margin:0;padding-left:20px;color:#0F172A">{bullets_html}</ul>
+    </div>
+
+    <div style="font-weight:700;color:#1F2937;margin:14px 0 6px">Today vs Month vs Year</div>
+    {kpi_table}
+
+    <div style="color:#9CA3AF;font-size:11px;margin-top:22px;border-top:1px solid #E5E7EB;padding-top:10px">
+      Auto-generated daily brief · Nishka One ·
+      Snapshot generated {_now_uae().strftime("%d/%m/%Y %H:%M")} GST.
+    </div>
+  </div>
+</body></html>"""
+    return subject, html
+
+
+async def fire_morning_brief(force: bool = False) -> dict:
+    """Send the brief. Returns a summary. Idempotent per fire-date unless
+    `force=True`."""
+    fire_date = _now_uae().strftime("%Y-%m-%d")
+    if not force and await _already_fired_today(fire_date):
+        return {"skipped": True, "reason": "already fired today",
+                 "fire_date": fire_date}
+
+    settings = await get_settings()
+    scheduler_cfg = await get_scheduler("morning_brief")
+    if not (force or scheduler_cfg.get("enabled", True)):
+        return {"skipped": True, "reason": "scheduler disabled"}
+
+    recipients = scheduler_cfg.get("recipients") or []
+    if not recipients:
+        default_rcpt = settings.get("default_recipient")
+        if default_rcpt:
+            recipients = [default_rcpt]
+    if not recipients:
+        return {"skipped": True, "reason": "no recipients configured"}
+
+    smtp = settings.get("smtp") or {}
+    username = smtp.get("username") or ""
+    password = smtp.get("password") or ""
+    if not username or not password:
+        msg = "SMTP credentials not configured"
+        for r in recipients:
+            await log_send(scheduler_key="morning_brief", status="failed",
+                            recipient=r, subject="", error=msg)
+        return {"sent": 0, "skipped": True, "reason": msg}
+
+    try:
+        subject, html = await _build_morning_brief_html()
+    except Exception as e:
+        logger.exception(f"[morning-brief] body build failed: {e}")
+        await _record_fire(fire_date, recipients, False, str(e))
+        return {"sent": 0, "failed": True, "error": str(e)}
+
+    host = smtp.get("host") or "smtp.office365.com"
+    port = int(smtp.get("port") or 587)
+    from_email = smtp.get("from_email") or username
+    from_name = smtp.get("from_name") or "Nishka One"
+    use_tls = bool(smtp.get("tls", True))
+
+    sent = 0
+    failures: list = []
+    for to in recipients:
+        msg = MIMEMultipart("alternative")
+        msg["From"] = f"{from_name} <{from_email}>"
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.attach(MIMEText(html, "html"))
+        try:
+            with smtplib.SMTP(host, port, timeout=25) as conn:
+                if use_tls:
+                    conn.starttls()
+                conn.login(username, password)
+                conn.sendmail(from_email, [to], msg.as_string())
+            await log_send(scheduler_key="morning_brief", status="ok",
+                            recipient=to, subject=subject)
+            sent += 1
+        except Exception as e:
+            await log_send(scheduler_key="morning_brief", status="failed",
+                            recipient=to, subject=subject, error=str(e))
+            failures.append({"recipient": to, "error": str(e)})
+
+    success = sent > 0 and not failures
+    await _record_fire(fire_date, recipients, success,
+                        "; ".join(f["error"] for f in failures))
+    return {"sent": sent, "failures": failures, "subject": subject,
+             "fire_date": fire_date, "force": force}
+
+
+# ── Background loop ──────────────────────────────────────────────
+async def _loop():
+    logger.info("[morning-brief] scheduler loop started (1-minute polling)")
+    while True:
+        try:
+            settings = await get_settings()
+            scheduler_cfg = next(
+                (s for s in (settings.get("schedulers") or [])
+                  if s.get("key") == "morning_brief"),
+                None,
+            )
+            if scheduler_cfg and scheduler_cfg.get("enabled", True):
+                now = _now_uae()
+                fire_time = scheduler_cfg.get("fire_time_uae", "13:00")
+                try:
+                    hh, mm = fire_time.split(":")
+                    hh = int(hh)
+                    mm = int(mm)
+                except Exception:
+                    hh, mm = 13, 0
+                allowed_days = scheduler_cfg.get("days_of_week") or list(range(7))
+                # Day-of-week guard. Python weekday(): Mon=0..Sun=6
+                if (now.weekday() in allowed_days
+                        and now.hour == hh
+                        and now.minute >= mm
+                        and now.minute < mm + 2):
+                    await fire_morning_brief(force=False)
+        except Exception as e:
+            logger.error(f"[morning-brief] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_morning_brief_scheduler():
+    global _task
+    _task = asyncio.ensure_future(_loop())
+    logger.info("[morning-brief] scheduler task created")
+
+
+# Expose preview for the portal "View today's draft" button.
+@router.get("/preview")
+async def preview():
+    subject, html = await _build_morning_brief_html()
+    return {"subject": subject, "html": html}

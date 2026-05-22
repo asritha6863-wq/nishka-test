@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler
 
 # API documentation metadata
 tags_metadata = [
@@ -117,6 +117,8 @@ app.include_router(special_duty.router)
 app.include_router(system_status.router)
 app.include_router(release_notes.router)  # v213.54 — Leadership release notes PDF
 app.include_router(unassigned_director_reminder.router)  # v213.63 — Stale-unassigned reminder
+app.include_router(email_settings.router)  # v213.77 — Centralized email settings hub
+app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotlight Brief
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -381,6 +383,13 @@ async def startup_db_client():
         # someone closes the loop.
         from routes.unassigned_director_reminder import start_unassigned_director_reminder_scheduler
         start_unassigned_director_reminder_scheduler()
+
+        # v213.77 — Start Morning Spotlight Brief scheduler. Reads its
+        # configuration (enabled, fire-time UAE, recipients) from the
+        # centralized email_settings store so SuperAdmin can change the
+        # schedule from the portal without redeploy.
+        from routes.morning_brief_scheduler import start_morning_brief_scheduler
+        start_morning_brief_scheduler()
 
         # Initialize Emergent Object Storage for audit archives
         try:

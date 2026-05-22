@@ -1,0 +1,141 @@
+"""v213.77 — REST API for the Email Settings hub."""
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional, List
+from datetime import datetime, timezone
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from helpers.email_settings import (
+    get_settings, save_settings, get_recent_log, log_send,
+)
+import logging
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/email-settings", tags=["Email Settings"])
+
+
+@router.get("")
+async def read_settings():
+    """Return the full settings doc. Password is masked unless explicitly
+    requested via `?reveal=true` (still requires SuperAdmin in practice)."""
+    s = await get_settings()
+    # Mask the password before sending to the UI.
+    smtp = dict(s.get("smtp") or {})
+    if smtp.get("password"):
+        smtp["password"] = "•" * 10  # never echo it back
+    out = dict(s)
+    out["smtp"] = smtp
+    return out
+
+
+class SmtpPatch(BaseModel):
+    host: Optional[str] = None
+    port: Optional[int] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+    from_name: Optional[str] = None
+    from_email: Optional[str] = None
+    tls: Optional[bool] = None
+
+
+class SchedulerPatch(BaseModel):
+    key: str
+    enabled: Optional[bool] = None
+    fire_time_uae: Optional[str] = None  # "HH:MM"
+    days_of_week: Optional[List[int]] = None
+    recipients: Optional[List[str]] = None
+
+
+class SettingsPatch(BaseModel):
+    smtp: Optional[SmtpPatch] = None
+    schedulers: Optional[List[SchedulerPatch]] = None
+    default_recipient: Optional[str] = None
+    updated_by: Optional[str] = ""
+
+
+@router.put("")
+async def update_settings(patch: SettingsPatch):
+    payload = patch.dict(exclude_unset=True, exclude_none=False)
+    # Drop the masked password if the UI re-sent it as bullets — caller
+    # only sends `password` when actually changing it.
+    if "smtp" in payload and (payload["smtp"] or {}).get("password", "").startswith("•"):
+        del payload["smtp"]["password"]
+    updated_by = payload.pop("updated_by", "") or ""
+    new_state = await save_settings(payload, updated_by=updated_by)
+    # Re-mask before responding
+    smtp = dict(new_state.get("smtp") or {})
+    if smtp.get("password"):
+        smtp["password"] = "•" * 10
+    out = dict(new_state)
+    out["smtp"] = smtp
+    return out
+
+
+class TestSendBody(BaseModel):
+    recipient: str
+    subject: Optional[str] = None
+    body_html: Optional[str] = None
+
+
+@router.post("/test-send")
+async def test_send(body: TestSendBody):
+    """Synchronously send a one-off test email using the saved SMTP creds.
+    Returns 200 on success or 500 with the actual SMTP error so the user
+    can iterate on the password without guessing."""
+    s = await get_settings()
+    smtp = s.get("smtp") or {}
+    host = smtp.get("host") or "smtp.office365.com"
+    port = int(smtp.get("port") or 587)
+    username = smtp.get("username") or ""
+    password = smtp.get("password") or ""
+    from_email = smtp.get("from_email") or username
+    from_name = smtp.get("from_name") or "Nishka One"
+
+    if not username or not password:
+        raise HTTPException(
+            status_code=400,
+            detail="SMTP username + password must be saved before sending a test."
+        )
+
+    subject = body.subject or "Nishka One — SMTP test send"
+    html = body.body_html or (
+        f"<p>Hello,</p><p>This is a test email from <b>Nishka One</b> Email Settings.</p>"
+        f"<p>Sent at <b>{datetime.now(timezone.utc).isoformat()} UTC</b>.</p>"
+        f"<p>If you see this, your SMTP credentials are working.</p>"
+    )
+
+    msg = MIMEMultipart("alternative")
+    msg["From"] = f"{from_name} <{from_email}>"
+    msg["To"] = body.recipient
+    msg["Subject"] = subject
+    msg.attach(MIMEText(html, "html"))
+
+    try:
+        with smtplib.SMTP(host, port, timeout=20) as conn:
+            if smtp.get("tls", True):
+                conn.starttls()
+            conn.login(username, password)
+            conn.sendmail(from_email, [body.recipient], msg.as_string())
+        await log_send(scheduler_key="test-send", status="ok",
+                        recipient=body.recipient, subject=subject)
+        return {"sent": True, "recipient": body.recipient}
+    except Exception as e:
+        await log_send(scheduler_key="test-send", status="failed",
+                        recipient=body.recipient, subject=subject,
+                        error=str(e))
+        raise HTTPException(status_code=500, detail=f"SMTP error: {e}")
+
+
+@router.get("/log")
+async def recent_log(limit: int = 50):
+    rows = await get_recent_log(limit=min(max(limit, 1), 100))
+    return {"count": len(rows), "rows": rows}
+
+
+@router.post("/morning-brief/run-now")
+async def run_morning_brief_now():
+    """Manual fire of the Morning Spotlight Brief (bypasses the schedule).
+    Useful for the 'Test it now' button on the portal page."""
+    from routes.morning_brief_scheduler import fire_morning_brief
+    return await fire_morning_brief(force=True)
