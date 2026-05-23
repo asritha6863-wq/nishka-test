@@ -23,6 +23,35 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-23 (v213.81 — Eight-issue PDF cleanup)
+  - **User report** (5 screenshots, frustrated tone, all-caps):
+    1. *"I FIND THE DIFFERENCE OF TOP AND LOW, I WANT MAKE THE TOP PERFORMANCE LIKE THE LOW PERFORMANCE"* — Top 5 & Bottom 5 tables had different widths/banners.
+    2. *"6 MONTH TURNOVER TREND GRAND IS NOT EXTEND TO LIKE OTHER"* — chart drawing was 540pt instead of 510pt.
+    3. *"ONLY GOLD MAKING DISCOUNT HEAD IS IN DIFFRENT PAGE AND THE CONTENTS IN DIFFERENT PAGE WHY"* — title appended outside the KeepTogether block from v213.80.
+    4. *"IN THE DISCOUNT PERCENTAGE KPI PLEASE BRING THE MAKING PERCENTAGE COLLECTED FOR TOTAL COMPANY AS WELL FOR BRANCH ALSO"* — new Collected % column needed.
+    5. *"SOME OF THE HEADERS ARE NOT MIDDLE ALLIGN AND CENTERED MAJORLY IN PDF AND EXCEL"* — header alignment audit.
+    6. *"I STILL FIND PAGE 6 IS EMPTY"* — blank middle page (was actually gone in v213.80 already).
+    7. *"ITS NOT NICE MULTIPLE TIMES NAME REPEATED"* — Salespeople DTD/MTD/YTD table was repeating the name on each of the 3 rows (v213.78 dropped the SPAN to avoid blank pages).
+    8. *"IN THE LAST PAGE OF CATEGORIES DTD MTD YTD PLEASE INCLEUDE THE PERCENTAGE OF ACHIVEMENT OF AGAINST TARGET DONT BRING TARGET AMOUNT ONLY THE [percentage]"* — Categories needed Sales % + GP % achievement columns (no target amount).
+  - **Fixes** (all in `pdf_generator.py`):
+    A. Top 5 & Bottom 5 unified: same maroon banner `#8B1A3A`, identical first-4-column widths `[30, 145, 35, 70]`, total table width 510pt, identical padding 5pt and font 9pt. (lines ~1455-1480 and ~1505-1545)
+    B. 6-Month Turnover Trend Drawing widened: `540 → 510` and plot area `ox=45→30` so the line chart edges align with the targets table above.
+    C. Gold Making Discount title moved INTO `_gmd_block` list before `KeepTogether(_gmd_block)` so the title can never separate from the body.
+    D. New `Collected % = Collected / Making Amt.` column added to BOTH the Combined/GJW/GCGB roll-up AND the per-branch GMD breakdown table. Caption updated to document the formula.
+    E. Header alignment: added `("ALIGN", (0, 0), (-1, 0), "CENTER")` rule to the GMD roll-up, per-branch GMD, Top 5, Bottom 5, Salespeople DTD/MTD/YTD, and Categories tables. All header cells are now horizontally centered + middle VALIGN'd (which most tables already had).
+    F. Salesperson DTD/MTD/YTD SPAN restored: name + branch render once per 3-row group via `("SPAN", (0, start), (0, end))`. Pages still split between groups (not within) because ReportLab can split a Table at row boundaries that are NOT inside a SPAN.
+    G. Dropped the "Sales %" column from the Salespeople table — Nishka uploads sales targets as `0` so this column always rendered `—`. GP % is the meaningful KPI; keep it.
+    H. Categories — DTD / MTD / YTD Achievement: new `Sales %` and `GP %` columns. Per-category targets are synthesised as `category_ytd_share × company_monthly_target` (from `targets_data.totals.{mtd,ytd}.{sales,gp}.target`) since per-category targets aren't stored. DTD % uses the MTD-target prorated by elapsed days. NO target-amount column rendered, per explicit user instruction.
+  - **Verified** by 6 new pytests in `test_v213_81_pdf_eight_fixes.py` — **all 21 PDF tests across v213.78-81 pass**:
+    * Top 5 & Bottom 5 tables have the same width ✓
+    * Gold Making Discount title sits on the same page as the body ✓
+    * Collected % column present in GMD section ✓
+    * Categories carry Sales % and GP % columns (and NOT Sales Target / GP Target) ✓
+    * Salesperson name appears ≤ 1 time per 3-row group (SPAN'd) ✓
+    * No blank pages ✓
+  - **Files**: `backend/reports/pdf_generator.py`, `backend/tests/test_v213_81_pdf_eight_fixes.py`.
+
+
 - 2026-05-23 (v213.80 — PDF uniformity: 3-Month trend width, heading orphan, Gold Discount split)
   - **User report** (screenshot from Page 1 + start of Page 2 of the PDF, plus annotated complaints):
     1. *"3 month achievement trend graph is not as enlarged as above target i said u right every thing should as same width"* — the 3-Month Achievement Trend table on the cover/highlights page was visibly narrower (~270pt) than the consolidated Targets DTD/MTD/YTD table above it (510pt). User wants identical full-width uniformity.

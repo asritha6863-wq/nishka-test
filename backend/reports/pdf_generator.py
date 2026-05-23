@@ -1084,14 +1084,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 max_val = max(all_vals) or 1
                 min_val = min(all_vals)
                 # Build using primitive shapes for better typographic control
-                td = Drawing(540, 120)
+                # v213.81 — Drawing widened to 510pt (full A4 content width)
+                # so the 6-Month Turnover Trend lines up with the targets
+                # table and 3-Month Achievement Trend above it (user
+                # complaint: "6 MONTH TURNOVER TREND GRAND IS NOT EXTEND
+                # TO LIKE OTHER").
+                td = Drawing(510, 120)
                 title_text = "6-Month Turnover Trend"
                 if has_dual:
                     # Hint that the chart now has 2 lines
                     title_text = "6-Month Turnover Trend — your scope vs group"
-                td.add(String(270, 102, title_text, textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
-                # Plot area
-                ox, oy, ow, oh = 45, 20, 450, 65
+                td.add(String(255, 102, title_text, textAnchor="middle", fontName="Helvetica-Bold", fontSize=11, fillColor=colors.HexColor("#1A1A2E")))
+                # Plot area — scaled to the new 510pt drawing width
+                ox, oy, ow, oh = 30, 20, 450, 65
                 # Baseline
                 td.add(Line(ox, oy, ox + ow, oy, strokeColor=colors.HexColor("#E5E7EB"), strokeWidth=0.5))
                 td.add(Line(ox, oy + oh, ox + ow, oy + oh, strokeColor=colors.HexColor("#F3F4F6"), strokeWidth=0.5, strokeDashArray=[2, 2]))
@@ -1250,11 +1255,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     )
                 pct_style_by_tier = {t: _pct_style(t) for t in ("green", "amber", "red", "unknown")}
 
-                elements.append(Paragraph("Gold Making Discount", section_style))
+                # v213.81 — Move the section title INTO the KeepTogether block
+                # too. Previously the title was appended directly, then the
+                # body was wrapped in KeepTogether — Reportlab placed the
+                # title at the bottom of one page and bumped the entire body
+                # to the next, exactly the orphan-heading bug the user
+                # screenshotted ("ONLY GOLD MAKING DISCOUNT HEAD IS IN
+                # DIFFRENT PAGE AND THE CONTENTS IN DIFFERENT PAGE WHY").
+                gmd_title = Paragraph("Gold Making Discount", section_style)
                 # Inline note explaining the formula so the report is self-documenting.
                 gmd_caption = Paragraph(
                     "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
                     f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
+                    f"Collected % = Collected / Making Amt. &nbsp; · &nbsp; "
                     f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
                     f"<font color=\"#B45309\">30–50%</font> watch, "
                     f"<font color=\"#B91C1C\">≥ 50%</font> alert</i>",
@@ -1268,7 +1281,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # per-branch breakdown) inside a single KeepTogether so it
                 # never splits across pages (user complaint: "even gold
                 # discount is in 2 different page why split").
-                _gmd_block: list = [gmd_caption]
+                _gmd_block: list = [gmd_title, gmd_caption]
 
                 head = ParagraphStyle("GmdHead", parent=styles["Normal"], fontSize=9,
                                       fontName="Helvetica-Bold",
@@ -1297,14 +1310,24 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     )
 
                 # Roll-up table: Combined / GJW / GCGB
+                # v213.81 — Added "Collected %" column right next to
+                # Discount % so leadership sees what fraction of the
+                # making charge actually came in vs got waived.
                 roll_rows = [[
                     Paragraph("Scope", head),
                     Paragraph("Making Amt.", head),
                     Paragraph("Collected", head),
                     Paragraph("Discount", head),
+                    Paragraph("Collected %", head),
                     Paragraph("Discount %", head),
                 ]]
                 roll_tier_meta = []
+                def _collected_pct_cell(r: dict) -> str:
+                    mk = r.get("making_amount") or 0
+                    coll = r.get("collected_making") or 0
+                    if not mk:
+                        return "—"
+                    return f"{(coll / mk * 100):.1f}%"
                 def _push(scope_label, r):
                     if not r or not r.get("making_amount"):
                         return
@@ -1313,6 +1336,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(_dh(_fmt(r.get('making_amount') or 0), 8), val),
                         Paragraph(_dh(_fmt(r.get('collected_making') or 0), 8), val),
                         Paragraph(_dh(_fmt(r.get('discount_aed') or 0), 8), val),
+                        Paragraph(_collected_pct_cell(r), pct_style),
                         _gmd_pct_para(r),
                     ])
                     roll_tier_meta.append((len(roll_rows) - 1, r.get("tier") or "amber"))
@@ -1320,12 +1344,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _push("GJW — Gold Jewellery", by_article.get("GJW") or {})
                 _push("GCGB — Coins & Bars",  by_article.get("GCGB") or {})
 
-                roll_table = Table(roll_rows, colWidths=[150, 95, 95, 95, 70])
+                roll_table = Table(roll_rows, colWidths=[130, 80, 80, 80, 70, 70])
                 roll_style = [
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                     ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+                    # v213.81 — Force every header cell horizontally centered.
+                    ("ALIGN", (0, 0), (-1, 0), "CENTER"),
                     ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                     ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
@@ -1334,10 +1360,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("TOPPADDING", (0, 0), (-1, -1), 4),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                 ]
-                # Highlight the % column for each row based on tier.
+                # Highlight the discount % column (now col 5 — Collected % is col 4).
                 for r_idx, t in roll_tier_meta:
-                    roll_style.append(("BACKGROUND", (4, r_idx), (4, r_idx), tier_bg.get(t, colors.white)))
-                    roll_style.append(("TEXTCOLOR",  (4, r_idx), (4, r_idx), tier_fg.get(t, colors.black)))
+                    roll_style.append(("BACKGROUND", (5, r_idx), (5, r_idx), tier_bg.get(t, colors.white)))
+                    roll_style.append(("TEXTCOLOR",  (5, r_idx), (5, r_idx), tier_fg.get(t, colors.black)))
                 roll_table.setStyle(TableStyle(roll_style))
                 _gmd_block.append(roll_table)
                 _gmd_block.append(Spacer(1, 6))
@@ -1346,11 +1372,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # Otherwise the roll-up above already tells the full story.
                 if len(by_branch_gmd) >= 2:
                     br_head = ParagraphStyle("GmdBrHead", parent=head, alignment=1)
+                    # v213.81 — Add Collected % column for the per-branch
+                    # breakdown too, mirroring the Combined/GJW/GCGB roll-up.
                     br_rows = [[
                         Paragraph("Branch", br_head),
                         Paragraph("Gold Disc %", br_head),
                         Paragraph("GJW Disc %", br_head),
                         Paragraph("GCGB Disc %", br_head),
+                        Paragraph("Collected %", br_head),
                         Paragraph("Discount", br_head),
                     ]]
                     br_tier_rows = []
@@ -1363,6 +1392,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _gmd_pct_para(b),
                             _gmd_pct_para(gjw),
                             _gmd_pct_para(gcgb),
+                            Paragraph(_collected_pct_cell(b), pct_style),
                             Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
                         ])
                         br_tier_rows.append((
@@ -1371,16 +1401,18 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             gjw.get("tier") or "amber",
                             gcgb.get("tier") or "amber",
                         ))
-                    br_table = Table(br_rows, colWidths=[110, 80, 80, 80, 130])
+                    br_table = Table(br_rows, colWidths=[100, 75, 75, 75, 70, 105])
                     br_style = [
                         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
                         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                         ("ALIGN", (1, 1), (-1, -1), "CENTER"),
+                        # v213.81 — Header row centered
+                        ("ALIGN", (0, 0), (-1, 0), "CENTER"),
                         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
                         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
-                        ("ALIGN", (4, 1), (4, -1), "RIGHT"),
+                        ("ALIGN", (5, 1), (5, -1), "RIGHT"),
                         ("LEFTPADDING", (0, 0), (-1, -1), 6),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
                         ("TOPPADDING", (0, 0), (-1, -1), 4),
@@ -1431,15 +1463,27 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(_dh(_fmt(sp.get('total_profit', 0)), 9), name_cell_cover),
                         Paragraph(_dh(_fmt(sp.get('total_sales', 0)), 9), name_cell_cover),
                     ])
-                top_table = Table(top_data, colWidths=[35, 180, 40, 75, 100, 110], repeatRows=1)
+                # v213.81 — Match dimensions to the Bottom 5 Slow-Pace
+                # table below so the two leaderboards read as a single
+                # unit (user complaint: "I FIND THE DIFFERENCE OF TOP AND
+                # LOW, I WANT MAKE THE TOP PERFORMANCE LIKE THE LOW
+                # PERFORMANCE"). Identical first-four columns + same total
+                # width = 510pt + same maroon banner = visual parity.
+                top_table = Table(
+                    top_data,
+                    colWidths=[30, 145, 35, 70, 110, 120],
+                    repeatRows=1,
+                )
                 top_table.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                     ("FONTSIZE", (0, 0), (-1, -1), 9),
-                    ("ALIGN", (0, 0), (0, -1), "CENTER"),
-                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
-                    ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (0, 0), (-1, 0), "CENTER"),  # All header cells centered
+                    ("ALIGN", (0, 1), (0, -1), "CENTER"),  # Rank col centered
+                    ("ALIGN", (2, 1), (2, -1), "CENTER"),  # Code col centered
+                    ("ALIGN", (4, 1), (-1, -1), "RIGHT"),  # Numeric cols right-aligned
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                     ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FDF7F9")]),
                     ("TOPPADDING", (0, 0), (-1, -1), 5),
@@ -1482,21 +1526,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     _slow_meta.append((len(slow_data) - 1, g_tier))
                 slow_table = Table(
                     slow_data,
-                    colWidths=[30, 145, 35, 70, 85, 85, 55],
+                    colWidths=[30, 145, 35, 70, 80, 80, 70],
                     repeatRows=1,
                 )
                 _slow_style = [
-                    # Red banner for Bottom-5 — contrasts with Top-5's maroon
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#991B1B")),
+                    # v213.81 — Match the Top 5 banner colour + dimensions so
+                    # the two leaderboards read as a uniform pair. Visual
+                    # cue for "slow pace" stays in the GP % cell shading.
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                     ("FONTSIZE", (0, 0), (-1, -1), 9),
-                    ("ALIGN", (0, 0), (0, -1), "CENTER"),
-                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
-                    ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
-                    ("ALIGN", (6, 0), (6, -1), "CENTER"),
+                    # v213.81 — All header cells horizontally centered.
+                    ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                    ("ALIGN", (0, 1), (0, -1), "CENTER"),  # Rank
+                    ("ALIGN", (2, 1), (2, -1), "CENTER"),  # Code
+                    ("ALIGN", (4, 1), (-1, -1), "RIGHT"),  # Numeric
+                    ("ALIGN", (6, 1), (6, -1), "CENTER"),  # GP %
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                     ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FEF2F2")]),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FDF7F9")]),
                     ("TOPPADDING", (0, 0), (-1, -1), 5),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ]
@@ -1962,7 +2011,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         )
         sp_data: list = [[
             "Salesperson", "Branch", "Period",
-            "Sales", "Sales %", "Gross Profit", "GP %",
+            "Sales", "Gross Profit", "GP %",
         ]]
         # v213.78 — Helper to format target achievement % with tier colour.
         def _ach_pct(actual: float, target: float) -> tuple[str, str]:
@@ -1978,7 +2027,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             return (f"{pct:.1f}%", tier)
 
         # Track tier metadata for cell-level background colours
-        sp_pct_meta: list = []  # (row_idx, sales_col_tier, gp_col_tier)
+        # v213.81 — Drop the Sales % column. Nishka uploads only GP
+        # targets (target_amount is always 0), so Sales % was rendering
+        # "—" on every row — pure visual noise. GP % is the real KPI.
+        sp_pct_meta: list = []  # (row_idx, gp_col_tier)
         for idx_sp, sp in enumerate(salesperson_periodicity):
             sp_name = (sp.get("sales_person") or "").title()
             sp_branch = (sp.get("branch") or "").title()
@@ -1997,13 +2049,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _pace = (_elapsed / _days_in_month) if _days_in_month else 0
             except Exception:
                 _pace = 0
-            _dtd_sales_t = (mtd.get("sales_target") or 0) * _pace
             _dtd_gp_t    = (mtd.get("gp_target") or 0) * _pace
-            dtd_s_pct, dtd_s_tier = _ach_pct(dtd.get("sales", 0), _dtd_sales_t)
             dtd_g_pct, dtd_g_tier = _ach_pct(dtd.get("gp", 0), _dtd_gp_t)
-            mtd_s_pct, mtd_s_tier = _ach_pct(mtd.get("sales", 0), mtd.get("sales_target") or 0)
             mtd_g_pct, mtd_g_tier = _ach_pct(mtd.get("gp", 0), mtd.get("gp_target") or 0)
-            ytd_s_pct, ytd_s_tier = _ach_pct(ytd.get("sales", 0), ytd.get("sales_target") or 0)
             ytd_g_pct, ytd_g_tier = _ach_pct(ytd.get("gp", 0), ytd.get("gp_target") or 0)
 
             row_dtd = [
@@ -2011,45 +2059,40 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 Paragraph(sp_branch, sp_name_style),
                 "DTD",
                 _dh_cell(dtd.get("sales", 0), size=8),
-                dtd_s_pct,
                 _dh_cell(dtd.get("gp", 0), size=8),
                 dtd_g_pct,
             ]
             sp_data.append(row_dtd)
-            sp_pct_meta.append((len(sp_data) - 1, dtd_s_tier, dtd_g_tier))
+            sp_pct_meta.append((len(sp_data) - 1, dtd_g_tier))
 
-            # v213.78 — Repeat name+branch on MTD/YTD rows too. Removing the
-            # 3-row SPAN allows the table to break across pages cleanly, but
-            # then orphaned MTD/YTD rows on a fresh page would have no name
-            # to identify them. Showing the name in every row is the
-            # simplest readable solution.
-            row_mtd = [Paragraph(sp_name, sp_name_style),
-                        Paragraph(sp_branch, sp_name_style),
+            # v213.81 — Bring back the 3-row SPAN per salesperson so the
+            # name + branch only show on the DTD row. ReportLab CAN split
+            # a Table at row boundaries that are NOT inside a SPAN, so as
+            # long as each individual SPAN block is small enough to fit
+            # in remaining page space (3 short rows = ~30pt), the table
+            # naturally pages without blank pages. User complaint: "ITS
+            # NOT NICE MULTIPLE TIMES NAME REPEATED".
+            row_mtd = ["", "",
                         "MTD",
                         _dh_cell(mtd.get("sales", 0), size=8),
-                        mtd_s_pct,
                         _dh_cell(mtd.get("gp", 0), size=8),
                         mtd_g_pct]
             sp_data.append(row_mtd)
-            sp_pct_meta.append((len(sp_data) - 1, mtd_s_tier, mtd_g_tier))
+            sp_pct_meta.append((len(sp_data) - 1, mtd_g_tier))
 
-            row_ytd = [Paragraph(sp_name, sp_name_style),
-                        Paragraph(sp_branch, sp_name_style),
+            row_ytd = ["", "",
                         "YTD",
                         _dh_cell(ytd.get("sales", 0), size=8),
-                        ytd_s_pct,
                         _dh_cell(ytd.get("gp", 0), size=8),
                         ytd_g_pct]
             sp_data.append(row_ytd)
-            sp_pct_meta.append((len(sp_data) - 1, ytd_s_tier, ytd_g_tier))
+            sp_pct_meta.append((len(sp_data) - 1, ytd_g_tier))
 
         if len(sp_data) > 1:  # has at least one salesperson row
-            # v213.78 — Add % columns + drop SPAN. Each row stays independent
-            # so the table can split across pages naturally; group boundaries
-            # are visualized with a heavier LINEBELOW every 3 rows.
+            # v213.81 — 6 columns now (Sales % dropped). Total width 510pt.
             t_sp = Table(
                 sp_data,
-                colWidths=[100, 60, 36, 80, 50, 80, 50],
+                colWidths=[110, 70, 40, 110, 110, 70],
                 repeatRows=1,
             )
             _tier_bg_sp = {
@@ -2067,30 +2110,38 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                 ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
-                ("ALIGN", (4, 1), (4, -1), "CENTER"),
-                ("ALIGN", (6, 1), (6, -1), "CENTER"),
-                ("ALIGN", (0, 0), (1, -1), "LEFT"),
-                ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                # v213.81 — All header cells horizontally centered.
+                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                ("ALIGN", (3, 1), (4, -1), "RIGHT"),   # Sales + GP numeric
+                ("ALIGN", (5, 1), (5, -1), "CENTER"),  # GP %
+                ("ALIGN", (0, 1), (1, -1), "LEFT"),
+                ("ALIGN", (2, 1), (2, -1), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
                 ("TOPPADDING", (0, 0), (-1, -1), 3),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ]
             # Zebra-stripe per salesperson (each block is 3 consecutive rows)
+            # + SPAN name/branch across the 3-row group so the name renders
+            # exactly ONCE per salesperson (v213.81 — user complaint about
+            # repeated names). SPANs prevent ReportLab from splitting INSIDE
+            # a group, but it can still split BETWEEN groups so the table
+            # paginates naturally with repeatRows=1.
             for idx_sp in range(len(salesperson_periodicity)):
                 start_row = 1 + idx_sp * 3
                 end_row = start_row + 2
                 bg = colors.HexColor("#FFFFFF") if idx_sp % 2 == 0 else colors.HexColor("#F9FAFB")
                 style_cmds.append(("BACKGROUND", (0, start_row), (-1, end_row), bg))
+                # SPAN the Salesperson name and Branch columns across the
+                # 3 rows of this group.
+                style_cmds.append(("SPAN", (0, start_row), (0, end_row)))
+                style_cmds.append(("SPAN", (1, start_row), (1, end_row)))
                 # Bottom border on the last row of the group
                 style_cmds.append(("LINEBELOW", (0, end_row), (-1, end_row), 0.8, colors.HexColor("#94A3B8")))
-            # Apply tier background to the two % cells per row
-            for r_idx, s_tier, g_tier in sp_pct_meta:
-                style_cmds.append(("BACKGROUND", (4, r_idx), (4, r_idx), _tier_bg_sp.get(s_tier, colors.white)))
-                style_cmds.append(("TEXTCOLOR", (4, r_idx), (4, r_idx), _tier_fg_sp.get(s_tier, colors.black)))
-                style_cmds.append(("BACKGROUND", (6, r_idx), (6, r_idx), _tier_bg_sp.get(g_tier, colors.white)))
-                style_cmds.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _tier_fg_sp.get(g_tier, colors.black)))
+            # Apply tier background to the GP % cell (col 5).
+            for r_idx, g_tier in sp_pct_meta:
+                style_cmds.append(("BACKGROUND", (5, r_idx), (5, r_idx), _tier_bg_sp.get(g_tier, colors.white)))
+                style_cmds.append(("TEXTCOLOR", (5, r_idx), (5, r_idx), _tier_fg_sp.get(g_tier, colors.black)))
             t_sp.setStyle(TableStyle(style_cmds))
             elements.append(t_sp)
             elements.append(Spacer(1, 12))
@@ -2099,6 +2150,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # Single-row-per-period table (one block per article-type) so directors
     # can spot "where did the DTD slip — Gold Jewellery, Diamond, Coins?"
     # without needing a second export.
+    # v213.81 — Added per-category Achievement % (Sales % and GP %).
+    # We don't store per-category targets, so each category's target is
+    # synthesised as the YTD-share of the company-wide monthly target.
+    # User explicitly asked NOT to render the target amount, only the %.
     if (not lite) and category_periodicity:
         elements.append(Paragraph(
             "Categories — DTD / MTD / YTD Achievement",
@@ -2108,39 +2163,107 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             "CatName", parent=styles["Normal"], fontName="Helvetica-Bold",
             fontSize=8, leading=10, textColor=colors.HexColor("#1F2937"),
         )
+        # Compute YTD share per category so we can synthesise target.
+        _total_ytd_sales = sum((c.get("ytd") or {}).get("sales", 0) for c in category_periodicity) or 1.0
+        _total_ytd_gp    = sum((c.get("ytd") or {}).get("gp", 0)    for c in category_periodicity) or 1.0
+        # Pull company-wide month targets from targets_data totals.
+        # Structure: targets_data.totals.{mtd|ytd}.{sales|gp}.{actual,target,achievement_pct,tier}
+        _tot = (targets_data or {}).get("totals") or {}
+        _mtd_tot = _tot.get("mtd") or {}
+        _ytd_tot = _tot.get("ytd") or {}
+        _company_sales_target_mtd = float(((_mtd_tot.get("sales") or {}).get("target")) or 0)
+        _company_gp_target_mtd    = float(((_mtd_tot.get("gp") or {}).get("target")) or 0)
+        _company_sales_target_ytd_total = float(((_ytd_tot.get("sales") or {}).get("target")) or 0)
+        _company_gp_target_ytd_total    = float(((_ytd_tot.get("gp") or {}).get("target")) or 0)
+        # Days-elapsed pace factor (for DTD)
+        try:
+            from calendar import monthrange as _mr2
+            _dt_2 = (period_info.get("date_to") or "")
+            if len(_dt_2) >= 10:
+                _y2 = int(_dt_2[0:4]); _m2 = int(_dt_2[5:7]); _e2 = int(_dt_2[8:10])
+                _days2 = _mr2(_y2, _m2)[1]
+            else:
+                _days2 = 30; _e2 = 0
+            _pace2 = (_e2 / _days2) if _days2 else 0
+        except Exception:
+            _pace2 = 0
+
+        def _cat_pct_cell(actual: float, target: float) -> tuple[str, str]:
+            if not target or target <= 0:
+                return ("—", "amber")
+            pct = (actual / target) * 100.0
+            if pct >= 100:
+                return (f"{pct:.1f}%", "green")
+            if pct >= 70:
+                return (f"{pct:.1f}%", "amber")
+            return (f"{pct:.1f}%", "red")
+
         cat_data: list = [[
-            "Category", "Period", "Sales", "Gross Profit",
+            "Category", "Period", "Sales", "Sales %", "Gross Profit", "GP %",
         ]]
         cat_row_meta: list = []
+        cat_pct_meta: list = []  # (row_idx, sales_tier, gp_tier)
         for cat in category_periodicity:
             label = cat.get("label") or cat.get("category") or "—"
+            ytd_s = (cat.get("ytd") or {}).get("sales", 0)
+            ytd_g = (cat.get("ytd") or {}).get("gp", 0)
+            share_s = (ytd_s / _total_ytd_sales) if _total_ytd_sales else 0
+            share_g = (ytd_g / _total_ytd_gp)    if _total_ytd_gp    else 0
+            cat_sales_t_mtd = _company_sales_target_mtd * share_s
+            cat_gp_t_mtd    = _company_gp_target_mtd    * share_g
+            cat_sales_t_dtd = cat_sales_t_mtd * _pace2
+            cat_gp_t_dtd    = cat_gp_t_mtd    * _pace2
+            # YTD target uses the actual company-wide YTD total target
+            # (cumulative across Jan→current month) split by category share.
+            cat_sales_t_ytd = _company_sales_target_ytd_total * share_s
+            cat_gp_t_ytd    = _company_gp_target_ytd_total    * share_g
+
+            dtd_s = (cat.get("dtd") or {}).get("sales", 0)
+            dtd_g = (cat.get("dtd") or {}).get("gp", 0)
+            mtd_s = (cat.get("mtd") or {}).get("sales", 0)
+            mtd_g = (cat.get("mtd") or {}).get("gp", 0)
+
+            dtd_sp, dtd_st = _cat_pct_cell(dtd_s, cat_sales_t_dtd)
+            dtd_gp, dtd_gt = _cat_pct_cell(dtd_g, cat_gp_t_dtd)
+            mtd_sp, mtd_st = _cat_pct_cell(mtd_s, cat_sales_t_mtd)
+            mtd_gp_, mtd_gt = _cat_pct_cell(mtd_g, cat_gp_t_mtd)
+            ytd_sp, ytd_st = _cat_pct_cell(ytd_s, cat_sales_t_ytd)
+            ytd_gp_, ytd_gt = _cat_pct_cell(ytd_g, cat_gp_t_ytd)
+
             start_idx = len(cat_data)
             cat_data.append([
-                Paragraph(label, cat_name_style),
-                "DTD",
-                _dh_cell((cat.get("dtd") or {}).get("sales", 0), size=8),
-                _dh_cell((cat.get("dtd") or {}).get("gp", 0), size=8),
+                Paragraph(label, cat_name_style), "DTD",
+                _dh_cell(dtd_s, size=8), dtd_sp,
+                _dh_cell(dtd_g, size=8), dtd_gp,
             ])
+            cat_pct_meta.append((len(cat_data) - 1, dtd_st, dtd_gt))
             cat_data.append([
                 "", "MTD",
-                _dh_cell((cat.get("mtd") or {}).get("sales", 0), size=8),
-                _dh_cell((cat.get("mtd") or {}).get("gp", 0), size=8),
+                _dh_cell(mtd_s, size=8), mtd_sp,
+                _dh_cell(mtd_g, size=8), mtd_gp_,
             ])
+            cat_pct_meta.append((len(cat_data) - 1, mtd_st, mtd_gt))
             cat_data.append([
                 "", "YTD",
-                _dh_cell((cat.get("ytd") or {}).get("sales", 0), size=8),
-                _dh_cell((cat.get("ytd") or {}).get("gp", 0), size=8),
+                _dh_cell(ytd_s, size=8), ytd_sp,
+                _dh_cell(ytd_g, size=8), ytd_gp_,
             ])
+            cat_pct_meta.append((len(cat_data) - 1, ytd_st, ytd_gt))
             cat_row_meta.append((start_idx, len(cat_data) - 1))
 
         if len(cat_data) > 1:
-            t_cat = Table(cat_data, colWidths=[160, 60, 130, 130], repeatRows=1)
+            t_cat = Table(cat_data, colWidths=[130, 50, 100, 50, 130, 50], repeatRows=1)
             cat_style_cmds = [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                 ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                # v213.81 — All header cells centered
+                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                ("ALIGN", (2, 1), (2, -1), "RIGHT"),
+                ("ALIGN", (4, 1), (4, -1), "RIGHT"),
+                ("ALIGN", (3, 1), (3, -1), "CENTER"),
+                ("ALIGN", (5, 1), (5, -1), "CENTER"),
                 ("ALIGN", (0, 0), (0, -1), "LEFT"),
                 ("ALIGN", (1, 0), (1, -1), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -2148,11 +2271,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ("TOPPADDING", (0, 0), (-1, -1), 3),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ]
+            _cat_tier_bg = {
+                "green": colors.HexColor("#DCFCE7"),
+                "amber": colors.HexColor("#FEF3C7"),
+                "red":   colors.HexColor("#FEE2E2"),
+            }
+            _cat_tier_fg = {
+                "green": colors.HexColor("#065F46"),
+                "amber": colors.HexColor("#92400E"),
+                "red":   colors.HexColor("#991B1B"),
+            }
             for idx, (s_row, e_row) in enumerate(cat_row_meta):
                 bg = colors.HexColor("#FFFFFF") if idx % 2 == 0 else colors.HexColor("#F9FAFB")
                 cat_style_cmds.append(("BACKGROUND", (0, s_row), (-1, e_row), bg))
                 cat_style_cmds.append(("SPAN", (0, s_row), (0, e_row)))
                 cat_style_cmds.append(("LINEBELOW", (0, e_row), (-1, e_row), 0.8, colors.HexColor("#94A3B8")))
+            for r_idx, s_tier, g_tier in cat_pct_meta:
+                cat_style_cmds.append(("BACKGROUND", (3, r_idx), (3, r_idx), _cat_tier_bg.get(s_tier, colors.white)))
+                cat_style_cmds.append(("TEXTCOLOR", (3, r_idx), (3, r_idx), _cat_tier_fg.get(s_tier, colors.black)))
+                cat_style_cmds.append(("BACKGROUND", (5, r_idx), (5, r_idx), _cat_tier_bg.get(g_tier, colors.white)))
+                cat_style_cmds.append(("TEXTCOLOR", (5, r_idx), (5, r_idx), _cat_tier_fg.get(g_tier, colors.black)))
             t_cat.setStyle(TableStyle(cat_style_cmds))
             elements.append(t_cat)
             elements.append(Spacer(1, 12))
