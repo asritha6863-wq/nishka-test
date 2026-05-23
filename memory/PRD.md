@@ -23,6 +23,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-23 (v213.79 — Bottom 5 Slow-Pace section on Page 3, below Top 5 Performers)
+  - **User asked**: keep Top 5 Performers (Overall), and right below it on the same cover page show the *Bottom 5 slow-pace* — the people whose MTD GP achievement is the lowest against their target. Goal: leadership sees both ends of the curve in one glance.
+  - **Implementation**:
+    - New backend helper `_salesperson_slow_pace_bottom5(year, month, allowed_branches)` (`sales_dashboard.py` L6713+) aggregates MTD sales+GP per salesperson, joins `employee_sales_targets` for the same month, computes `gp_pct = mtd_gp / gp_target`, sorts ascending, returns 5 rows. Branch alias expansion via `get_all_variants(...)` so filtered exports correctly scope the candidate pool. Excludes staff with no target and zero activity (those are HR issues, not pace coaching).
+    - Wired into the existing `/api/sales-dashboard/v2/export-report-direct` flow; passed to `_generate_pdf(..., slow_pace_bottom5=...)`.
+    - Rendered as a 7-column table (Rank · Employee · Code · Branch · MTD GP · GP Target · GP %) with red banner and red/amber/green tier shading on the GP % cell. Sits directly under the Top 5 Performers block on Page 3 of the cover/highlights section.
+    - **Key data choice**: Nishka's `employee_sales_targets` rows have `target_amount = 0` for nearly everyone — only `gp_target_amount` is populated. The helper therefore ranks by **GP %** (the primary KPI), falling back to Sales % only when GP target is missing. This is documented in code and PRD so future iterations don't regress.
+  - **Verified** by 5 new pytest in `test_v213_79_slow_pace_bottom5.py` — all 11 PDF tests (v213.78 + v213.79) pass:
+    * Slow-Pace section is present ✓
+    * Slow-Pace sits on the SAME page as Top 5 Performers (Overall) ✓
+    * Section renders 5 ranked rows (#1..#5) ✓
+    * Columns: MTD GP, GP Target, GP % (no Sales % — sales target is always 0) ✓
+    * No blank pages re-introduced ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/reports/pdf_generator.py`, `backend/tests/test_v213_79_slow_pace_bottom5.py`.
+
+
 - 2026-05-22 (v213.78 — PDF cleanup: DTD label, blank page, discount split, salesperson branch filter + Achievement %)
   - **User report** (frustrated, 4 screenshots + PDF):
     1. *"why there is date in dtd which i dont need, you are still following my wrong command i had asked u several times not to insert wrong date format, right now i dont need any date there"* — the per-branch Targets table on page 2 had DTD rows labelled `2026-05-21` (ISO date) instead of just `DTD`.

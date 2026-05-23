@@ -30,7 +30,7 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
     # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
@@ -1417,6 +1417,77 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ]))
                 elements.append(top_table)
+
+        # v213.79 — Bottom 5 Slow-Pace Salespeople. Sits directly under
+        # the Top 5 Performers table on Page 2 so leadership sees both
+        # ends of the curve in one glance. Ranks by GP % (Nishka's
+        # primary KPI — sales targets are typically 0 in this dataset).
+        if slow_pace_bottom5:
+            try:
+                elements.append(Spacer(1, 10))
+                elements.append(Paragraph(
+                    "Bottom 5 by GP Target % (Slow-Pace)",
+                    section_style,
+                ))
+                slow_data = [["Rank", "Employee", "Code", "Branch",
+                               "MTD GP", "GP Target", "GP %"]]
+                _name_cell_slow = ParagraphStyle(
+                    "EmpNameCellSlow", parent=styles["Normal"],
+                    fontName="Helvetica", fontSize=9, leading=11,
+                    textColor=colors.HexColor("#111827"),
+                )
+                _slow_meta = []  # (row_idx, gp_tier)
+                for i, r in enumerate(slow_pace_bottom5, 1):
+                    nm = r.get("sales_person", "")
+                    g_pct = r.get("gp_pct", 0) or 0
+                    g_tier = "red" if g_pct < 70 else ("amber" if g_pct < 95 else "green")
+                    slow_data.append([
+                        f"#{i}",
+                        Paragraph(nm, _name_cell_slow),
+                        _lookup_code_cov(nm),
+                        r.get("branch", ""),
+                        Paragraph(_dh(_fmt(r.get('mtd_gp', 0)), 9), _name_cell_slow),
+                        Paragraph(_dh(_fmt(r.get('gp_target', 0)), 9), _name_cell_slow),
+                        f"{g_pct:.1f}%",
+                    ])
+                    _slow_meta.append((len(slow_data) - 1, g_tier))
+                slow_table = Table(
+                    slow_data,
+                    colWidths=[30, 145, 35, 70, 85, 85, 55],
+                    repeatRows=1,
+                )
+                _slow_style = [
+                    # Red banner for Bottom-5 — contrasts with Top-5's maroon
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#991B1B")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                    ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (6, 0), (6, -1), "CENTER"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FEF2F2")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]
+                _slow_tier_bg = {
+                    "green": colors.HexColor("#DCFCE7"),
+                    "amber": colors.HexColor("#FEF3C7"),
+                    "red":   colors.HexColor("#FEE2E2"),
+                }
+                _slow_tier_fg = {
+                    "green": colors.HexColor("#065F46"),
+                    "amber": colors.HexColor("#92400E"),
+                    "red":   colors.HexColor("#991B1B"),
+                }
+                for r_idx, g_t in _slow_meta:
+                    _slow_style.append(("BACKGROUND", (6, r_idx), (6, r_idx), _slow_tier_bg.get(g_t, colors.white)))
+                    _slow_style.append(("TEXTCOLOR", (6, r_idx), (6, r_idx), _slow_tier_fg.get(g_t, colors.black)))
+                slow_table.setStyle(TableStyle(_slow_style))
+                elements.append(KeepTogether([slow_table, Spacer(1, 4)]))
+            except Exception as _sl_e:
+                logger.warning(f"Slow-pace bottom-5 section build failed, continuing: {_sl_e}")
         # Push the rest of the content (KPI Summary, branch tables, etc.) onto the next page
         elements.append(PageBreak())
     except Exception as _hx:

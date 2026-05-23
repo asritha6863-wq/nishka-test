@@ -6516,6 +6516,27 @@ async def export_sales_report(
         except Exception as _spe:
             logger.warning(f"export-report: salesperson DTD/MTD/YTD failed (non-fatal): {_spe}")
 
+    # v213.79 — Bottom-5 slow-pace salespeople. Lowest MTD Sales %
+    # (actual_mtd_sales / monthly_sales_target) across the SAME branch
+    # scope the report is filtered to. Surfaced on Page 2 right under
+    # the Top 5 Performers (Overall) callout so leadership sees both
+    # ends of the curve in one glance.
+    slow_pace_bottom5: list = []
+    if format == "pdf" and not lite:
+        try:
+            _sp_branches_sp = period_info.get("branches_selected") or None
+            if _sp_branches_sp and isinstance(_sp_branches_sp, list) and len(_sp_branches_sp) == 0:
+                _sp_branches_sp = None
+            slow_pace_bottom5 = await _salesperson_slow_pace_bottom5(
+                year=ty, month=tm,
+                allowed_branches=_sp_branches_sp,
+            )
+            logger.info(
+                f"[v213.79] Slow-pace bottom-5 produced {len(slow_pace_bottom5)} rows."
+            )
+        except Exception as _slp:
+            logger.warning(f"export-report: slow-pace bottom-5 failed (non-fatal): {_slp}")
+
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
         # event loop keeps serving other requests while the workbook is
@@ -6538,6 +6559,7 @@ async def export_sales_report(
                 monthly_trend_group,  # v213.39: optional whole-company trend for dual-line cover chart
                 salesperson_periodicity,  # v213.74: per-salesperson DTD/MTD/YTD
                 category_periodicity,    # v213.75: per-category DTD/MTD/YTD
+                slow_pace_bottom5,        # v213.79: bottom-5 slow-pace salespeople
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -6687,6 +6709,124 @@ async def _salesperson_periodicity_breakdown(
                      "gp_target": tgt["ytd_gp"]},
         })
     return out
+
+
+# v213.79 — Bottom-5 slow-pace salespeople (lowest MTD Sales %).
+# Surfaced on Page 2 of the PDF right under the Top 5 Performers callout
+# so leadership sees both ends of the distribution in one glance.
+# Logic: aggregate MTD sales per salesperson, join with the month's
+# `employee_sales_targets` row, compute pct = mtd_sales / sales_target,
+# return the 5 LOWEST that have BOTH a non-zero target AND at least one
+# sale this month. Pure target-misses (no sale, no target) are filtered
+# out because they're not a leadership signal — they need HR follow-up
+# instead.
+async def _salesperson_slow_pace_bottom5(
+    year: int, month: int,
+    allowed_branches: Optional[list] = None,
+) -> list:
+    from calendar import monthrange
+    mtd_start = f"{year:04d}-{month:02d}-01"
+    mtd_end = f"{year:04d}-{month:02d}-{monthrange(year, month)[1]:02d}"
+
+    excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+    excluded_branches.update(await get_inactive_branch_aliases())
+    match_filter: dict = {
+        "date": {"$gte": mtd_start, "$lte": mtd_end},
+        "branch": {"$nin": list(excluded_branches)},
+    }
+    if allowed_branches is not None:
+        try:
+            from helpers.branch_aliases import get_all_variants
+            expanded: set = set()
+            for b in allowed_branches:
+                expanded.update([v.upper() for v in get_all_variants(b)])
+            if expanded:
+                allowed_branches = list(expanded)
+        except Exception:
+            pass
+        match_filter["branch"] = {"$in": allowed_branches, "$nin": list(excluded_branches)}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "br": "$branch"},
+            "mtd_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "mtd_gp":    {"$sum": SAFE_GP_EXPR},
+        }},
+    ]
+    actuals: list = []
+    async for row in db[SALES_COL].aggregate(pipeline):
+        sp = (row.get("_id") or {}).get("sp") or ""
+        br = (row.get("_id") or {}).get("br") or ""
+        if not sp:
+            continue
+        actuals.append({
+            "sales_person": sp,
+            "branch": br,
+            "mtd_sales": float(row.get("mtd_sales") or 0),
+            "mtd_gp":    float(row.get("mtd_gp") or 0),
+        })
+    if not actuals:
+        return []
+
+    # Pull targets for the current month for all candidate names.
+    names = list({a["sales_person"] for a in actuals})
+    tgt_cursor = db["employee_sales_targets"].find(
+        {"year": int(year), "month": int(month),
+          "employee_name": {"$in": names}},
+        {"_id": 0, "employee_name": 1, "branch": 1,
+         "target_amount": 1, "gp_target_amount": 1},
+    )
+    targets_map: dict = {}
+    async for t in tgt_cursor:
+        nm = (t.get("employee_name") or "").strip()
+        br_t = (t.get("branch") or "").strip().upper()
+        targets_map[(nm, br_t)] = {
+            "sales_target": float(t.get("target_amount") or 0),
+            "gp_target":    float(t.get("gp_target_amount") or 0),
+        }
+
+    scored: list = []
+    for a in actuals:
+        nm = a["sales_person"]
+        br_u = (a["branch"] or "").strip().upper()
+        tgt = targets_map.get((nm, br_u))
+        if not tgt:
+            # Fallback: same name, any branch (canonicalisation gap)
+            for (tn, _tb), v in targets_map.items():
+                if tn == nm:
+                    tgt = v
+                    break
+        # v213.79.1 — Nishka primarily tracks GP targets (sales targets are
+        # typically uploaded as 0). Treat GP as the primary denominator;
+        # fall back to sales-target only if GP target is missing entirely.
+        gp_t = (tgt or {}).get("gp_target", 0)
+        sales_t = (tgt or {}).get("sales_target", 0)
+        if not tgt or (gp_t <= 0 and sales_t <= 0):
+            continue  # no meaningful denominator — skip
+        if a["mtd_sales"] <= 0 and a["mtd_gp"] <= 0:
+            continue  # zero activity — HR follow-up, not pace coaching
+        gp_pct = (a["mtd_gp"] / gp_t * 100.0) if gp_t > 0 else 0.0
+        sales_pct = (a["mtd_sales"] / sales_t * 100.0) if sales_t > 0 else 0.0
+        # Rank by GP % when GP target exists, otherwise by sales %.
+        primary_pct = gp_pct if gp_t > 0 else sales_pct
+        scored.append({
+            "sales_person": nm,
+            "branch": a["branch"],
+            "mtd_sales": a["mtd_sales"],
+            "mtd_gp":    a["mtd_gp"],
+            "sales_target": sales_t,
+            "gp_target":    gp_t,
+            "sales_pct": sales_pct,
+            "gp_pct":    gp_pct,
+            "primary_pct": primary_pct,
+        })
+    # Lowest primary pct first → bottom 5
+    scored.sort(key=lambda x: x["primary_pct"])
+    return scored[:5]
+
+
+
 
 
 # v213.75 — Category DTD/MTD/YTD breakdown. Same single-aggregation trick
