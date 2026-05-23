@@ -887,11 +887,16 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         spark_rows.append(row)
 
                     if len(spark_rows) > 1:
-                        # Dynamic column widths — split the available width
-                        # across N month cells + 1 label + 1 sparkline.
-                        label_w = 60.0
-                        spark_w = 120.0
-                        per_month = max(28.0, (430.0 - label_w - spark_w) / n_months)
+                        # v213.80 — Match width of the consolidated Targets
+                        # table above (510pt = full A4 content width @ 15mm
+                        # margins). Previously the spark table was ~270pt
+                        # which made it look like a stunted child of the
+                        # bigger table directly above it. User feedback:
+                        # "every thing should as same width".
+                        TOTAL_W = 510.0
+                        label_w = 70.0
+                        spark_w = 150.0
+                        per_month = (TOTAL_W - label_w - spark_w) / n_months
                         col_widths = [label_w] + [per_month] * n_months + [spark_w]
                         spark_table = Table(spark_rows, colWidths=col_widths)
                         spark_table.setStyle(TableStyle([
@@ -916,19 +921,24 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # values per branch, not only percentages.
                 br_targets = (targets_data or {}).get("branches") or []
                 if len(br_targets) > 1:
-                    elements.append(Paragraph(
+                    # v213.80 — Build the heading as a flowable but DON'T
+                    # append it yet — it must be glued to the first branch
+                    # table via KeepTogether so the heading never gets
+                    # orphaned at the bottom of a page (user complaint:
+                    # "see branch wise target heading is different page").
+                    br_section_head = Paragraph(
                         "Branch-wise Targets — Sales & GP Achievement",
                         ParagraphStyle("BrTgtHead", parent=styles["Normal"],
                                        fontSize=10, fontName="Helvetica-Bold",
                                        spaceBefore=4, spaceAfter=4,
                                        textColor=colors.HexColor("#8B1A3A"))
-                    ))
+                    )
                     br_name_style = ParagraphStyle(
                         "BrTgtName", parent=styles["Normal"], fontSize=9,
                         fontName="Helvetica-Bold",
                         textColor=colors.HexColor("#FFFFFF"), alignment=0,
                     )
-                    for br in br_targets:
+                    for _br_idx, br in enumerate(br_targets):
                         # v213.73 — Surface DTD on the per-branch table too
                         # (was previously only MTD + YTD which made the
                         # branch-wise table inconsistent with the
@@ -1036,7 +1046,16 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         per_table.setStyle(TableStyle(per_style_cmds))
                         # Keep each branch's mini-table glued together — never
                         # split the header from its MTD/YTD rows across a page.
-                        elements.append(KeepTogether([per_table, Spacer(1, 6)]))
+                        # v213.80 — Also glue the SECTION HEADING ("Branch-wise
+                        # Targets — Sales & GP Achievement") to the FIRST
+                        # branch's table so the heading never strands at the
+                        # bottom of a page with nothing under it.
+                        if _br_idx == 0:
+                            elements.append(KeepTogether(
+                                [br_section_head, per_table, Spacer(1, 6)]
+                            ))
+                        else:
+                            elements.append(KeepTogether([per_table, Spacer(1, 6)]))
                     elements.append(Spacer(1, 8))
         except Exception as _tgte:
             logger.warning(f"export-report: target section failed: {_tgte}")
@@ -1233,7 +1252,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
 
                 elements.append(Paragraph("Gold Making Discount", section_style))
                 # Inline note explaining the formula so the report is self-documenting.
-                elements.append(Paragraph(
+                gmd_caption = Paragraph(
                     "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
                     f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
                     f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
@@ -1242,7 +1261,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ParagraphStyle("GmdNote", parent=styles["Normal"], fontSize=8,
                                    textColor=colors.HexColor("#6B7280"),
                                    spaceBefore=0, spaceAfter=4, leading=10)
-                ))
+                )
+                # v213.80 — Defer appending the caption AND the roll_table.
+                # Instead, accumulate them in `_gmd_block` and emit the
+                # whole Gold Making Discount section (caption + roll-up +
+                # per-branch breakdown) inside a single KeepTogether so it
+                # never splits across pages (user complaint: "even gold
+                # discount is in 2 different page why split").
+                _gmd_block: list = [gmd_caption]
 
                 head = ParagraphStyle("GmdHead", parent=styles["Normal"], fontSize=9,
                                       fontName="Helvetica-Bold",
@@ -1313,10 +1339,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     roll_style.append(("BACKGROUND", (4, r_idx), (4, r_idx), tier_bg.get(t, colors.white)))
                     roll_style.append(("TEXTCOLOR",  (4, r_idx), (4, r_idx), tier_fg.get(t, colors.black)))
                 roll_table.setStyle(TableStyle(roll_style))
-                # v213.78 — Keep the 4-row roll-up table together so the
-                # GCGB row doesn't get orphaned on the next page (user
-                # complaint: "dont split the things for eg for discount").
-                elements.append(KeepTogether([roll_table, Spacer(1, 6)]))
+                _gmd_block.append(roll_table)
+                _gmd_block.append(Spacer(1, 6))
 
                 # Per-branch breakdown — only when 2+ branches are in scope.
                 # Otherwise the roll-up above already tells the full story.
@@ -1370,8 +1394,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         br_style.append(("BACKGROUND", (3, r_idx), (3, r_idx), tier_bg.get(t_gcgb, colors.white)))
                         br_style.append(("TEXTCOLOR",  (3, r_idx), (3, r_idx), tier_fg.get(t_gcgb, colors.black)))
                     br_table.setStyle(TableStyle(br_style))
-                    elements.append(br_table)
-                    elements.append(Spacer(1, 10))
+                    _gmd_block.append(br_table)
+                    _gmd_block.append(Spacer(1, 10))
+                # v213.80 — Emit the full Gold Making Discount section
+                # (caption + roll-up + per-branch breakdown) as ONE
+                # KeepTogether so it never splits across pages.
+                if _gmd_block:
+                    elements.append(KeepTogether(_gmd_block))
         except Exception as _gmd_err:
             logger.warning(f"Gold Making Discount section build failed, continuing: {_gmd_err}")
 

@@ -23,6 +23,23 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-23 (v213.80 — PDF uniformity: 3-Month trend width, heading orphan, Gold Discount split)
+  - **User report** (screenshot from Page 1 + start of Page 2 of the PDF, plus annotated complaints):
+    1. *"3 month achievement trend graph is not as enlarged as above target i said u right every thing should as same width"* — the 3-Month Achievement Trend table on the cover/highlights page was visibly narrower (~270pt) than the consolidated Targets DTD/MTD/YTD table above it (510pt). User wants identical full-width uniformity.
+    2. *"see branch wise target heading is different page"* — "Branch-wise Targets — Sales & GP Achievement" heading was rendering at the bottom of Page 1, then the first per-branch (Hamdan) table started on Page 2. Orphaned heading.
+    3. *"even gold discount is in 2 different page why split"* — the Gold Making Discount section was emitting (a) the roll-up (Combined/GJW/GCGB rows) on one page and (b) the per-branch GMD breakdown table on the next page, despite the roll-up itself being KeepTogether'd in v213.78.
+  - **Fixes**:
+    A. **3-Month trend width** (`pdf_generator.py` L889-907): hardcoded `TOTAL_W = 510.0pt` (A4 minus 15mm margins) and re-derived `per_month = (510 - 70 - 150) / n_months`. The trend table now lines up edge-to-edge with the consolidated Targets table and the per-branch Targets tables below it.
+    B. **Branch-wise Targets heading glued to first branch** (`pdf_generator.py` L922-938 + L1052-1062): built the section heading as a deferred flowable (`br_section_head`) and emitted it inside `KeepTogether([br_section_head, first_branch_table, Spacer])` on the first loop iteration. Heading and Hamdan's table can no longer separate.
+    C. **Gold Making Discount full-section KeepTogether** (`pdf_generator.py` L1255-1418): refactored the section to collect the caption + roll_table + per-branch breakdown into a single `_gmd_block: list` and emit it as **ONE** `KeepTogether(_gmd_block)`. The whole section now lives on one page, period.
+  - **Verified** with 4 new pytests in `test_v213_80_pdf_uniform_width.py` — **all 15 PDF tests across v213.78/79/80 pass**:
+    * 3-Month trend table width is 510pt ✓
+    * Branch-wise heading is on the same page as the first branch banner ✓
+    * Gold Discount Combined + GCGB + per-branch breakdown are all on one page ✓
+    * No blank pages introduced ✓
+  - **Files**: `backend/reports/pdf_generator.py`, `backend/tests/test_v213_80_pdf_uniform_width.py`.
+
+
 - 2026-05-23 (v213.79 — Bottom 5 Slow-Pace section on Page 3, below Top 5 Performers)
   - **User asked**: keep Top 5 Performers (Overall), and right below it on the same cover page show the *Bottom 5 slow-pace* — the people whose MTD GP achievement is the lowest against their target. Goal: leadership sees both ends of the curve in one glance.
   - **Implementation**:
