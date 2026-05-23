@@ -23,6 +23,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-23 (v213.82 — Swap "Collected %" → "Making %" in Gold Making Discount tables)
+  - **User report** (screenshot of the mobile app's Gross Profit Breakdown modal):
+    > *"I WANT MC PERCENTAGE WHICH IS DISPLAYED IN APP IN PDF INSTEAD OF COLLECTED PERCENTAGE"*
+  - **Why**: v213.81 introduced a "Collected %" column (= Collected / Making Amt.), but the mobile app shows a different KPI labelled "Making %" (= Making Profit / Net Sales). Leadership uses the app's value in conversations, so the PDF needs to match.
+  - **Fixes**:
+    A. **Aggregation** (`sales_dashboard.py` L2957-2990): the `gold_making_discount_by_article` and `gold_making_discount_by_branch` pipelines now also sum `making_cost` and `net_amount` per row.
+    B. **Payload builder** (`sales_dashboard.py` `_row()` + `_build_gold_making_discount()`, L2597-2683): every row carries `making_cost`, `net_amount`, `making_profit = collected − cost`, and `making_pct = making_profit / net_amount × 100`. The Combined row sums `making_cost`/`net_amount` across branches for consistency.
+    C. **PDF render** (`pdf_generator.py` L1283-1310 + 1370-1390): both the Combined/GJW/GCGB roll-up AND the per-branch breakdown now show "Making %" instead of "Collected %". Helper renamed `_collected_pct_cell` → `_making_pct_cell` reading `r.get("making_pct")`. Caption updated to document the new formula.
+  - **Verified** (21/21 pytest pass including 1 new check `test_gmd_has_making_percent_column` that asserts "Making %" is present and "Collected %" is removed from the GMD block):
+    * Roll-up table: Combined / GJW / GCGB rows now show Making % matching the formula
+    * Per-branch table: KARAMA / HAMDAN / MUSAFFAH / BARSHA all show Making %
+    * Caption text updated to "Making % = Making Profit / Net Sales (same as the app)"
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/reports/pdf_generator.py`, `backend/tests/test_v213_81_pdf_eight_fixes.py`.
+
+
 - 2026-05-23 (v213.81 — Eight-issue PDF cleanup)
   - **User report** (5 screenshots, frustrated tone, all-caps):
     1. *"I FIND THE DIFFERENCE OF TOP AND LOW, I WANT MAKE THE TOP PERFORMANCE LIKE THE LOW PERFORMANCE"* — Top 5 & Bottom 5 tables had different widths/banners.

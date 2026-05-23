@@ -2594,14 +2594,25 @@ def _build_gold_making_discount(making_amount: float,
             return "amber"
         return "red"
 
-    def _row(ma: float, cm: float) -> dict:
+    def _row(ma: float, cm: float, mc: float = 0.0, net: float = 0.0) -> dict:
         ma = round(ma or 0, 2)
         cm = round(cm or 0, 2)
+        mc = round(mc or 0, 2)
+        net = round(net or 0, 2)
         discount = round(ma - cm, 2)
         pct = round((discount / ma) * 100, 1) if ma > 0 else None
+        # v213.82 — Making % = Making Profit / Net Sales × 100
+        # (mirrors the "Making %" column shown in the mobile app's
+        # Gross Profit Breakdown modal).
+        making_profit = round(cm - mc, 2)
+        making_pct = round((making_profit / net) * 100, 1) if net > 0 else None
         return {
             "making_amount": ma,
             "collected_making": cm,
+            "making_cost": mc,
+            "net_amount": net,
+            "making_profit": making_profit,
+            "making_pct": making_pct,
             "discount_aed": discount,
             "discount_pct": pct,
             "tier": _tier(pct),
@@ -2611,7 +2622,10 @@ def _build_gold_making_discount(making_amount: float,
     for r in by_article_rows or []:
         code = r.get("_id")
         if code in ("GJW", "GCGB"):
-            by_article[code] = _row(r.get("making_amount"), r.get("collected_making"))
+            by_article[code] = _row(
+                r.get("making_amount"), r.get("collected_making"),
+                r.get("making_cost"), r.get("net_amount"),
+            )
 
     # Aggregate per-branch (rows arrive as branch+article pairs — we sum to branch level)
     branch_acc: dict = {}
@@ -2620,30 +2634,49 @@ def _build_gold_making_discount(making_amount: float,
         if not key:
             continue
         b = branch_acc.setdefault(key, {"making_amount": 0.0, "collected_making": 0.0,
-                                         "gjw": {"making_amount": 0.0, "collected_making": 0.0},
-                                         "gcgb": {"making_amount": 0.0, "collected_making": 0.0}})
+                                         "making_cost": 0.0, "net_amount": 0.0,
+                                         "gjw": {"making_amount": 0.0, "collected_making": 0.0,
+                                                  "making_cost": 0.0, "net_amount": 0.0},
+                                         "gcgb": {"making_amount": 0.0, "collected_making": 0.0,
+                                                   "making_cost": 0.0, "net_amount": 0.0}})
         ma = float(r.get("making_amount") or 0)
         cm = float(r.get("collected_making") or 0)
+        mc = float(r.get("making_cost") or 0)
+        net = float(r.get("net_amount") or 0)
         b["making_amount"] += ma
         b["collected_making"] += cm
+        b["making_cost"] += mc
+        b["net_amount"] += net
         art = (r.get("_id") or {}).get("article_type", "").upper()
         if art == "GJW":
             b["gjw"]["making_amount"] += ma
             b["gjw"]["collected_making"] += cm
+            b["gjw"]["making_cost"] += mc
+            b["gjw"]["net_amount"] += net
         elif art == "GCGB":
             b["gcgb"]["making_amount"] += ma
             b["gcgb"]["collected_making"] += cm
+            b["gcgb"]["making_cost"] += mc
+            b["gcgb"]["net_amount"] += net
     by_branch = []
     for branch_name, acc in branch_acc.items():
-        item = _row(acc["making_amount"], acc["collected_making"])
+        item = _row(acc["making_amount"], acc["collected_making"],
+                     acc["making_cost"], acc["net_amount"])
         item["branch"] = branch_name
-        item["gjw"] = _row(acc["gjw"]["making_amount"], acc["gjw"]["collected_making"])
-        item["gcgb"] = _row(acc["gcgb"]["making_amount"], acc["gcgb"]["collected_making"])
+        item["gjw"]  = _row(acc["gjw"]["making_amount"], acc["gjw"]["collected_making"],
+                             acc["gjw"]["making_cost"], acc["gjw"]["net_amount"])
+        item["gcgb"] = _row(acc["gcgb"]["making_amount"], acc["gcgb"]["collected_making"],
+                             acc["gcgb"]["making_cost"], acc["gcgb"]["net_amount"])
         by_branch.append(item)
     # Sort branches by discount % desc (laggard first — directors see the worst offender)
     by_branch.sort(key=lambda x: (x.get("discount_pct") or 0), reverse=True)
 
-    combined = _row(making_amount, collected_making)
+    # v213.82 — Sum making_cost + net_amount across all branches so the
+    # Combined row's Making % is consistent with the per-branch rows.
+    total_making_cost = sum((acc.get("making_cost") or 0) for acc in branch_acc.values())
+    total_net_amount  = sum((acc.get("net_amount")  or 0) for acc in branch_acc.values())
+    combined = _row(making_amount, collected_making,
+                     total_making_cost, total_net_amount)
     return {
         # When no rows in the period carried `making_amount`, the metric is
         # not computable. Tell the client honestly instead of showing "0%".
@@ -2954,12 +2987,19 @@ async def get_dashboard_v2(
             # User explicitly asked to "Also split GJW vs GCGB separately" so directors
             # can see which line (Jewellery vs Coins/Bars) is being discounted more
             # aggressively. Pre-fix the dashboard only exposed a combined "Gold GP" view.
+            # v213.82 — Also collect making_cost + net_amount so the
+            # downstream payload can compute "Making %" (= making_profit /
+            # net_amount × 100), the same KPI shown in the mobile app's
+            # Gross Profit Breakdown modal. User explicitly asked to swap
+            # the "Collected %" column for "Making %" in the PDF.
             "gold_making_discount_by_article": [
                 {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
                 {"$group": {
                     "_id": "$article_type",
                     "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
                     "collected_making": {"$sum": "$collected_making"},
+                    "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
                 {"$sort": {"making_amount": -1}}
@@ -2973,6 +3013,8 @@ async def get_dashboard_v2(
                     "_id": {"branch": "$branch", "article_type": "$article_type"},
                     "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
                     "collected_making": {"$sum": "$collected_making"},
+                    "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
             ],

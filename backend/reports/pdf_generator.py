@@ -1267,7 +1267,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 gmd_caption = Paragraph(
                     "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
                     f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
-                    f"Collected % = Collected / Making Amt. &nbsp; · &nbsp; "
+                    f"Making % = Making Profit / Net Sales (same as the app) &nbsp; · &nbsp; "
                     f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
                     f"<font color=\"#B45309\">30–50%</font> watch, "
                     f"<font color=\"#B91C1C\">≥ 50%</font> alert</i>",
@@ -1310,24 +1310,26 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     )
 
                 # Roll-up table: Combined / GJW / GCGB
-                # v213.81 — Added "Collected %" column right next to
-                # Discount % so leadership sees what fraction of the
-                # making charge actually came in vs got waived.
+                # v213.82 — Switched the "Collected %" column to "Making %"
+                # (the same KPI the mobile app's Gross Profit Breakdown
+                # modal shows). Formula: making_pct = making_profit /
+                # net_amount × 100, where making_profit = collected -
+                # making_cost.
                 roll_rows = [[
                     Paragraph("Scope", head),
                     Paragraph("Making Amt.", head),
                     Paragraph("Collected", head),
                     Paragraph("Discount", head),
-                    Paragraph("Collected %", head),
+                    Paragraph("Making %", head),
                     Paragraph("Discount %", head),
                 ]]
                 roll_tier_meta = []
-                def _collected_pct_cell(r: dict) -> str:
-                    mk = r.get("making_amount") or 0
-                    coll = r.get("collected_making") or 0
-                    if not mk:
+                def _making_pct_cell(r: dict) -> str:
+                    """Render the Making % cell mirroring the mobile app."""
+                    mp = r.get("making_pct")
+                    if mp is None:
                         return "—"
-                    return f"{(coll / mk * 100):.1f}%"
+                    return f"{mp:.1f}%"
                 def _push(scope_label, r):
                     if not r or not r.get("making_amount"):
                         return
@@ -1336,7 +1338,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(_dh(_fmt(r.get('making_amount') or 0), 8), val),
                         Paragraph(_dh(_fmt(r.get('collected_making') or 0), 8), val),
                         Paragraph(_dh(_fmt(r.get('discount_aed') or 0), 8), val),
-                        Paragraph(_collected_pct_cell(r), pct_style),
+                        Paragraph(_making_pct_cell(r), pct_style),
                         _gmd_pct_para(r),
                     ])
                     roll_tier_meta.append((len(roll_rows) - 1, r.get("tier") or "amber"))
@@ -1372,14 +1374,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # Otherwise the roll-up above already tells the full story.
                 if len(by_branch_gmd) >= 2:
                     br_head = ParagraphStyle("GmdBrHead", parent=head, alignment=1)
-                    # v213.81 — Add Collected % column for the per-branch
-                    # breakdown too, mirroring the Combined/GJW/GCGB roll-up.
+                    # v213.82 — Renamed "Collected %" to "Making %" — same
+                    # KPI shown in the mobile Gross Profit Breakdown modal.
                     br_rows = [[
                         Paragraph("Branch", br_head),
                         Paragraph("Gold Disc %", br_head),
                         Paragraph("GJW Disc %", br_head),
                         Paragraph("GCGB Disc %", br_head),
-                        Paragraph("Collected %", br_head),
+                        Paragraph("Making %", br_head),
                         Paragraph("Discount", br_head),
                     ]]
                     br_tier_rows = []
@@ -1392,7 +1394,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _gmd_pct_para(b),
                             _gmd_pct_para(gjw),
                             _gmd_pct_para(gcgb),
-                            Paragraph(_collected_pct_cell(b), pct_style),
+                            Paragraph(_making_pct_cell(b), pct_style),
                             Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
                         ])
                         br_tier_rows.append((
