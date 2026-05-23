@@ -1309,6 +1309,58 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         pct_style_by_tier.get(r.get("tier") or "unknown", pct_style),
                     )
 
+                # v213.83 — Mini-spark for the 4-week Making % trend.
+                # Renders a tiny 60×16pt drawing with a polyline + start/end
+                # markers + a direction arrow chip. None values are bridged
+                # with the previous value so the line remains continuous.
+                def _gmd_trend_spark(values: list):
+                    try:
+                        from reportlab.graphics.shapes import Drawing, PolyLine, Circle, Rect, String as _S
+                        clean = [v for v in values if isinstance(v, (int, float))]
+                        if len(clean) < 2:
+                            return ""  # not enough data — empty cell
+                        # Replace None with previous-or-first to keep line continuous
+                        filled = []
+                        last = clean[0]
+                        for v in values:
+                            if isinstance(v, (int, float)):
+                                last = v
+                            filled.append(last)
+                        n = len(filled)
+                        w, h = 60, 16
+                        d = Drawing(w, h)
+                        vmin, vmax = min(filled), max(filled)
+                        rng = (vmax - vmin) or 1.0
+                        pad_x, pad_y = 4, 3
+                        plot_w, plot_h = w - 2 * pad_x, h - 2 * pad_y
+                        # Polyline points
+                        pts = []
+                        for i, v in enumerate(filled):
+                            x = pad_x + (i * plot_w / (n - 1))
+                            y = pad_y + ((v - vmin) / rng) * plot_h
+                            pts.extend([x, y])
+                        # Direction: last - first
+                        delta = filled[-1] - filled[0]
+                        line_col = (colors.HexColor("#15803D") if delta > 0
+                                     else (colors.HexColor("#B91C1C") if delta < 0
+                                           else colors.HexColor("#6B7280")))
+                        d.add(PolyLine(pts, strokeColor=line_col, strokeWidth=1.2))
+                        # End-of-line marker
+                        d.add(Circle(pts[-2], pts[-1], 1.4,
+                                     fillColor=line_col, strokeColor=line_col))
+                        # Direction arrow text at far-right (safe ASCII chars
+                        # so Helvetica renders them properly — unicode ▲▼—
+                        # render as garbage in stock fontsets).
+                        arrow = "+" if delta > 0.3 else ("v" if delta < -0.3 else "=")
+                        d.add(_S(w - 1, pad_y - 1, arrow,
+                                 textAnchor="end", fontName="Helvetica-Bold",
+                                 fontSize=7, fillColor=line_col))
+                        return d
+                    except Exception:
+                        return ""
+
+
+
                 # Roll-up table: Combined / GJW / GCGB
                 # v213.82 — Switched the "Collected %" column to "Making %"
                 # (the same KPI the mobile app's Gross Profit Breakdown
@@ -1374,14 +1426,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # Otherwise the roll-up above already tells the full story.
                 if len(by_branch_gmd) >= 2:
                     br_head = ParagraphStyle("GmdBrHead", parent=head, alignment=1)
-                    # v213.82 — Renamed "Collected %" to "Making %" — same
-                    # KPI shown in the mobile Gross Profit Breakdown modal.
+                    # v213.83 — New "4-Wk Trend" column with mini-spark.
                     br_rows = [[
                         Paragraph("Branch", br_head),
                         Paragraph("Gold Disc %", br_head),
                         Paragraph("GJW Disc %", br_head),
                         Paragraph("GCGB Disc %", br_head),
                         Paragraph("Making %", br_head),
+                        Paragraph("4-Wk Trend", br_head),
                         Paragraph("Discount", br_head),
                     ]]
                     br_tier_rows = []
@@ -1389,12 +1441,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         nm = (b.get("branch") or "").upper()
                         gjw = (b.get("gjw") or {})
                         gcgb = (b.get("gcgb") or {})
+                        # v213.83 — Mini-spark for the last 4 weeks of
+                        # Making %. None values become flat segments at
+                        # the mid-line so missing-data branches still
+                        # render a placeholder rather than crashing.
+                        trend_arr = b.get("making_pct_4w") or []
+                        spark = _gmd_trend_spark(trend_arr) if trend_arr else ""
                         br_rows.append([
                             Paragraph(f"<b>{nm}</b>", label),
                             _gmd_pct_para(b),
                             _gmd_pct_para(gjw),
                             _gmd_pct_para(gcgb),
                             Paragraph(_making_pct_cell(b), pct_style),
+                            spark,
                             Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
                         ])
                         br_tier_rows.append((
@@ -1403,7 +1462,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             gjw.get("tier") or "amber",
                             gcgb.get("tier") or "amber",
                         ))
-                    br_table = Table(br_rows, colWidths=[100, 75, 75, 75, 70, 105])
+                    # v213.83 — Tighten earlier columns to make room for
+                    # the new 4-Wk Trend column (~60pt). Total still 510pt.
+                    br_table = Table(br_rows, colWidths=[80, 60, 60, 65, 55, 95, 95])
                     br_style = [
                         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
                         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -1414,7 +1475,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
                         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
-                        ("ALIGN", (5, 1), (5, -1), "RIGHT"),
+                        # v213.83 — Discount column moved to index 6 (was 5)
+                        # after inserting the 4-Wk Trend sparkline at index 5.
+                        ("ALIGN", (6, 1), (6, -1), "RIGHT"),
                         ("LEFTPADDING", (0, 0), (-1, -1), 6),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
                         ("TOPPADDING", (0, 0), (-1, -1), 4),

@@ -6579,6 +6579,32 @@ async def export_sales_report(
         except Exception as _slp:
             logger.warning(f"export-report: slow-pace bottom-5 failed (non-fatal): {_slp}")
 
+    # v213.83 — 4-week Making % trend per branch. Backs the tiny
+    # sparkline rendered next to the Making % cell in the per-branch
+    # Gold Making Discount table (user-requested in finish-tool reply).
+    # Computed per 7-day window ending on the report's date_to (or
+    # today's UAE date if no period_info.date_to), oldest first.
+    if format == "pdf" and not lite:
+        try:
+            _trend_branches = period_info.get("branches_selected") or None
+            if _trend_branches and isinstance(_trend_branches, list) and len(_trend_branches) == 0:
+                _trend_branches = None
+            _trend_map = await _gmd_making_pct_4w_trend(
+                end_date=(period_info.get("date_to") or ""),
+                allowed_branches=_trend_branches,
+            )
+            # Attach to the existing kpi["gold_making_discount"]["by_branch"]
+            # rows so the PDF can pick them up without a separate kwarg.
+            _gmd_block = (kpi or {}).get("gold_making_discount") or {}
+            for _br_row in (_gmd_block.get("by_branch") or []):
+                _bname = (_br_row.get("branch") or "").upper().strip()
+                _br_row["making_pct_4w"] = _trend_map.get(_bname, [])
+            logger.info(
+                f"[v213.83] Making % 4-week trend computed for {len(_trend_map)} branches."
+            )
+        except Exception as _trd:
+            logger.warning(f"export-report: making-pct 4w trend failed (non-fatal): {_trd}")
+
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
         # event loop keeps serving other requests while the workbook is
@@ -6867,6 +6893,91 @@ async def _salesperson_slow_pace_bottom5(
     scored.sort(key=lambda x: x["primary_pct"])
     return scored[:5]
 
+
+
+
+
+
+# v213.83 — 4-week Making % trend per branch.
+# Single Mongo aggregation that buckets the past 28 days into 4 weekly
+# windows and computes weekly making_pct per branch:
+#   making_pct = (collected_making - making_cost) / net_amount * 100
+# Returned as { "KARAMA": [w1, w2, w3, w4], ... }  (oldest week first).
+# Branches with insufficient data return an empty list (sparkline skips
+# rendering).
+async def _gmd_making_pct_4w_trend(
+    end_date: str = "",
+    allowed_branches: Optional[list] = None,
+) -> dict:
+    from datetime import datetime, timedelta
+    # Resolve anchor date.
+    try:
+        anchor = datetime.strptime(end_date[:10], "%Y-%m-%d").date() if end_date else datetime.utcnow().date()
+    except Exception:
+        anchor = datetime.utcnow().date()
+
+    # Build 4 weekly windows ending on `anchor`, oldest first.
+    windows = []
+    for w in range(3, -1, -1):
+        w_end = anchor - timedelta(days=7 * w)
+        w_start = w_end - timedelta(days=6)
+        windows.append((w_start.isoformat(), w_end.isoformat()))
+
+    full_start = windows[0][0]
+    full_end = windows[-1][1]
+
+    excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+    excluded_branches.update(await get_inactive_branch_aliases())
+    match_filter: dict = {
+        "date": {"$gte": full_start, "$lte": full_end},
+        "branch": {"$nin": list(excluded_branches)},
+        "article_type": {"$in": ["GJW", "GCGB"]},
+    }
+    if allowed_branches is not None:
+        try:
+            from helpers.branch_aliases import get_all_variants
+            expanded: set = set()
+            for b in allowed_branches:
+                expanded.update([v.upper() for v in get_all_variants(b)])
+            if expanded:
+                match_filter["branch"] = {"$in": list(expanded), "$nin": list(excluded_branches)}
+        except Exception:
+            pass
+
+    # Build {week_idx: $sum(...)} expressions for each week.
+    grp = {"_id": "$branch"}
+    for i, (s, e) in enumerate(windows):
+        grp[f"net_w{i}"] = {"$sum": {
+            "$cond": [
+                {"$and": [{"$gte": ["$date", s]}, {"$lte": ["$date", e]}]},
+                {"$ifNull": ["$net_amount", 0]}, 0,
+            ]
+        }}
+        grp[f"prof_w{i}"] = {"$sum": {
+            "$cond": [
+                {"$and": [{"$gte": ["$date", s]}, {"$lte": ["$date", e]}]},
+                {"$subtract": [
+                    {"$ifNull": ["$collected_making", 0]},
+                    {"$ifNull": ["$making_cost", 0]},
+                ]}, 0,
+            ]
+        }}
+
+    pipeline = [{"$match": match_filter}, {"$group": grp}]
+    out: dict = {}
+    async for row in db[SALES_COL].aggregate(pipeline):
+        branch = (row.get("_id") or "").upper().strip()
+        if not branch:
+            continue
+        weekly = []
+        for i in range(len(windows)):
+            net = float(row.get(f"net_w{i}") or 0)
+            prof = float(row.get(f"prof_w{i}") or 0)
+            weekly.append(round((prof / net * 100), 2) if net > 0 else None)
+        # Skip branches with all-None trend (no data at all).
+        if any(v is not None for v in weekly):
+            out[branch] = weekly
+    return out
 
 
 

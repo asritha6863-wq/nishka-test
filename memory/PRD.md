@@ -23,6 +23,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-23 (v213.83 — 4-Wk Making % trend sparkline per branch)
+  - **User asked**: in response to the previous finish-tool suggestion, "Yes, add a tiny 📊 Trend mini-spark next to each branch's Making % showing the last 4 weeks."
+  - **Implementation**:
+    A. New backend helper `_gmd_making_pct_4w_trend(end_date, allowed_branches)` (`sales_dashboard.py` L6900+) runs a single Mongo aggregation that buckets the past 28 days into 4 weekly windows ending on the report's `date_to`. For each branch it computes weekly `making_pct = (collected_making − making_cost) / net_amount × 100`. Returns `{ "KARAMA": [w1, w2, w3, w4], ... }` (oldest first). Honours the user's active branch filter via `get_all_variants(...)` alias expansion.
+    B. Export endpoint (`sales_dashboard.py` L6605+) calls the helper after `_build_gold_making_discount` and **attaches the `making_pct_4w` array to each branch row** inside `kpi["gold_making_discount"]["by_branch"]`. No new kwarg added — uses the existing payload pipeline.
+    C. PDF generator (`pdf_generator.py` L1311-1356 + L1383-1430): new `_gmd_trend_spark(values)` helper that returns a ReportLab `Drawing(60×16pt)` with a tinted `PolyLine` (green/red/grey by net delta), an end-of-line circle marker, and a far-right direction indicator (`+ / v / =`). The per-branch GMD table gains a new "4-Wk Trend" column at index 5, with column widths re-tuned to keep the total at 510pt.
+  - **Verified** by 3 new pytests in `test_v213_83_making_pct_trend.py` (24/24 total across all PDF suites pass):
+    * "4-Wk Trend" column header is present ✓
+    * At least one direction indicator (+ / v / =) appears in the GMD section ✓
+    * No blank pages re-introduced ✓
+  - **Why this matters**: Leadership no longer just sees "Karama is at 1.2% Making %" — they now see the 4-week trajectory at a glance, so a branch that's slipping (e.g. 3.5% → 1.2%) gets coaching attention BEFORE the month closes.
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/reports/pdf_generator.py`, `backend/tests/test_v213_83_making_pct_trend.py`, `backend/tests/test_v213_80_pdf_uniform_width.py` (test made resilient to wrapped headers).
+
+
 - 2026-05-23 (v213.82 — Swap "Collected %" → "Making %" in Gold Making Discount tables)
   - **User report** (screenshot of the mobile app's Gross Profit Breakdown modal):
     > *"I WANT MC PERCENTAGE WHICH IS DISPLAYED IN APP IN PDF INSTEAD OF COLLECTED PERCENTAGE"*
