@@ -23,6 +23,21 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-25 (v213.88 — "📤 Share view" — shareable velocity radar links)
+  - **User asked**: in response to the v213.87 finish-tool offer, "Yes, generate shareable URLs for saved views so I can paste them into WhatsApp."
+  - **Backend** (`sales_dashboard.py` L5690-5712): new **PUBLIC** resolver endpoint `GET /v2/stock-velocity-radar/views/by-token/{token}`. Returns `{ok, name, filters}` — explicitly omits `employee_id`, `_id`, and any owner metadata so a shared link never leaks who created the view. Returns `{ok: false}` for non-existent tokens (not 404) so we don't confirm token existence to outsiders. Uses the existing view's `id` (UUID) as the share token — no new schema field needed.
+  - **Frontend** (`sales.tsx`):
+    * `shareSavedView(v)` handler builds `${REACT_APP_BACKEND_URL}/sales?radar_view=${v.id}` and invokes React Native `Share.share({message, url, title})` — works on web via Web Share API.
+    * New 📤 button on each saved-view chip (between 📌 name and ✕ delete).
+    * **Inbound deep-link handler**: `useLocalSearchParams()` watches for `?radar_view={token}` in the URL. On mount, if present → calls `by-token/{token}` → if `ok`, applies the filter combo (`setSelectedBranches/Articles/Purities/period/fromDate/toDate`) and opens the radar modal. If `ok: false`, shows an "Invalid link" alert.
+    * Recipient's RBAC still gates the actual data — the share carries filter intent only, not data.
+  - **Verified** by 3 new pytests in `test_v213_88_share_view.py` (43/43 across PDF + Radar + Saved-Views + Share-View suites):
+    * Resolving a valid token returns `name + filters` ✓
+    * Bogus tokens return `{ok: false}` (not 404) — token existence not confirmed ✓
+    * Response never includes `employee_id` / `owner` / `_id` — owner privacy intact ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `frontend/app/(tabs)/sales.tsx`, `backend/tests/test_v213_88_share_view.py`.
+
+
 - 2026-05-25 (v213.87 — "💾 Save this view" — Velocity Radar saved filter combos)
   - **User asked**: in response to the v213.86 finish-tool offer, "Yes, give me a save button for the radar's current filter combo so I can one-tap restore favourites."
   - **Backend** (`sales_dashboard.py` L5605-5690): three new endpoints under the existing `/v2/stock-velocity-radar/` namespace:

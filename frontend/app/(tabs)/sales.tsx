@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform, Alert, Share } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -163,7 +163,7 @@ function MiniSparkline({ series, color = '#1565C0', W = 56, H = 16 }: {
   );
 }
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -465,6 +465,56 @@ export default function SalesTab() {
       Alert.alert('Delete failed', e?.response?.data?.detail || 'Could not delete view.');
     }
   };
+
+  // v213.88 — "📤 Share view" — build a shareable URL that pre-applies
+  // the filter combo when opened by anyone (recipient's RBAC still gates
+  // actual data). Uses the view's id as the public share token.
+  const shareSavedView = async (v: any) => {
+    try {
+      const baseUrl = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '').replace(/\/+$/, '');
+      const link = `${baseUrl}/sales?radar_view=${v.id}`;
+      const msg = `📊 *${v.name || 'Stock Velocity Radar view'}*\n\nOpen this filter combo in Nishka One:\n${link}`;
+      // React Native Share API also works on web (falls back to Web Share API)
+      await Share.share({ message: msg, url: link, title: v.name || 'Radar view' });
+    } catch (e: any) {
+      // User cancelling the share sheet is normal — only alert on hard errors.
+      if (e && e.message && !/cancel/i.test(e.message)) {
+        Alert.alert('Share failed', e.message);
+      }
+    }
+  };
+
+  // v213.88 — Open the radar with a pre-applied filter combo when the
+  // URL carries `?radar_view={token}` (set by a shared link).
+  const searchParams = useLocalSearchParams<{radar_view?: string}>();
+  useEffect(() => {
+    const token = (searchParams?.radar_view || '').toString().trim();
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await api.get(`/sales-dashboard/v2/stock-velocity-radar/views/by-token/${token}`);
+        if (cancelled) return;
+        if (!r.data?.ok) {
+          Alert.alert('Invalid link', 'The shared radar view no longer exists or the link is broken.');
+          return;
+        }
+        const f = r.data.filters || {};
+        setSelectedBranches(Array.isArray(f.branches) ? f.branches : []);
+        setSelectedArticles(Array.isArray(f.articles) ? f.articles : []);
+        setSelectedPurities(Array.isArray(f.purities) ? f.purities : []);
+        if (f.from_date && f.to_date) {
+          setPeriod('custom' as any);
+          setFromDate(f.from_date);
+          setToDate(f.to_date);
+        }
+        setShowVelocityRadar(true);
+      } catch (e) {
+        if (!cancelled) Alert.alert('Could not load shared view', 'Please try again.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [searchParams?.radar_view]);
 
   // Load saved views on first modal open.
   useEffect(() => {
@@ -1210,6 +1260,14 @@ export default function SalesTab() {
                       data-testid={`velocity-radar-saved-view-${v.id}`}
                     >
                       <Text style={{color:'#1F2937',fontSize:12,fontWeight:'600'}}>📌 {v.name}</Text>
+                    </TouchableOpacity>
+                    {/* v213.88 — Share-view action */}
+                    <TouchableOpacity
+                      onPress={() => shareSavedView(v)}
+                      style={{marginLeft:6}}
+                      data-testid={`velocity-radar-share-view-${v.id}`}
+                    >
+                      <Text style={{color:'#7E1B27',fontSize:11,fontWeight:'700'}}>📤</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => Alert.alert('Delete view?', `Remove "${v.name}"?`, [

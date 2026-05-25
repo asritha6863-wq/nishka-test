@@ -5692,6 +5692,32 @@ async def delete_velocity_radar_view(view_id: str, employee_id: str = Query(...)
     return {"ok": result.deleted_count == 1}
 
 
+@router.get("/v2/stock-velocity-radar/views/by-token/{token}")
+async def resolve_velocity_radar_view_token(token: str):
+    """v213.88 — "📤 Share view" resolver.
+
+    PUBLIC endpoint (no employee_id check). Returns ONLY the filter combo
+    + name of the saved view — never the owner's id or any of their
+    other views. The recipient's RBAC + branch scope still gate the actual
+    data they see when the radar fires; this endpoint just pre-applies the
+    filter chips for them.
+
+    Returns `{ok: true, name, filters}` when found, `{ok: false}` otherwise
+    (so we never confirm the token belongs to a real view).
+    """
+    v = await db[SAVED_VIEWS_COL].find_one(
+        {"id": token},
+        {"_id": 0, "name": 1, "filters": 1},
+    )
+    if not v:
+        return {"ok": False}
+    return {
+        "ok": True,
+        "name": v.get("name") or "",
+        "filters": v.get("filters") or {},
+    }
+
+
 
 
 @router.get("/v2/stock-velocity-radar/detail")
