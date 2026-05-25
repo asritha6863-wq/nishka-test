@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, Image, Platform, Alert } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -398,6 +398,81 @@ export default function SalesTab() {
   const [radarDrillData, setRadarDrillData] = useState<any>(null);    // current level payload
   const [radarDrillLoading, setRadarDrillLoading] = useState(false);
   const [radarDrillStack, setRadarDrillStack] = useState<Array<{breakdown_by: string; label: string}>>([]);
+
+  // v213.87 — "💾 Save this view" — bookmark the current radar filter combo
+  // as a named view. Loaded on first modal open, refreshed after save/delete.
+  const [savedViews, setSavedViews] = useState<any[]>([]);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [saveViewName, setSaveViewName] = useState('');
+
+  const reloadSavedViews = async () => {
+    if (!user?.employee_id) return;
+    try {
+      const r = await api.get(`/sales-dashboard/v2/stock-velocity-radar/views?employee_id=${user.employee_id}`);
+      setSavedViews(r.data?.views || []);
+    } catch (e) {
+      // non-fatal — radar still works without saved views
+    }
+  };
+
+  const saveCurrentView = async () => {
+    const name = (saveViewName || '').trim();
+    if (!name || !user?.employee_id) {
+      Alert.alert('Name required', 'Please enter a name for this view.');
+      return;
+    }
+    try {
+      await api.post('/sales-dashboard/v2/stock-velocity-radar/views', {
+        employee_id: user.employee_id,
+        name,
+        filters: {
+          branches: selectedBranches,
+          articles: selectedArticles,
+          purities: selectedPurities,
+          months: 6,
+          from_date: period === 'custom' ? fromDate : null,
+          to_date:   period === 'custom' ? toDate   : null,
+        },
+      });
+      setShowSaveDialog(false);
+      setSaveViewName('');
+      await reloadSavedViews();
+    } catch (e: any) {
+      Alert.alert('Save failed', e?.response?.data?.detail || 'Could not save view.');
+    }
+  };
+
+  const applySavedView = (v: any) => {
+    const f = v?.filters || {};
+    setSelectedBranches(Array.isArray(f.branches) ? f.branches : []);
+    setSelectedArticles(Array.isArray(f.articles) ? f.articles : []);
+    setSelectedPurities(Array.isArray(f.purities) ? f.purities : []);
+    if (f.from_date && f.to_date) {
+      setPeriod('custom' as any);
+      setFromDate(f.from_date);
+      setToDate(f.to_date);
+    }
+    // The cache-invalidation useEffect above will null radarData → re-fetch
+    // happens automatically when the modal stays open.
+  };
+
+  const deleteSavedView = async (vid: string) => {
+    if (!user?.employee_id) return;
+    try {
+      await api.delete(`/sales-dashboard/v2/stock-velocity-radar/views/${vid}?employee_id=${user.employee_id}`);
+      await reloadSavedViews();
+    } catch (e: any) {
+      Alert.alert('Delete failed', e?.response?.data?.detail || 'Could not delete view.');
+    }
+  };
+
+  // Load saved views on first modal open.
+  useEffect(() => {
+    if (showVelocityRadar && savedViews.length === 0) {
+      reloadSavedViews();
+    }
+  }, [showVelocityRadar]);
+
   // v213.85 — Invalidate the cached radar data whenever the dashboard's
   // branch / article / purity / date filter changes, so the next open
   // re-fetches with the new scope.
@@ -1102,10 +1177,53 @@ export default function SalesTab() {
                   </Text>
                 )}
               </View>
-              <TouchableOpacity onPress={() => setShowVelocityRadar(false)} data-testid="velocity-radar-close">
-                <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
-              </TouchableOpacity>
+              <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+                {/* v213.87 — Save current filter combo as a named view */}
+                <TouchableOpacity
+                  onPress={() => setShowSaveDialog(true)}
+                  style={{paddingHorizontal:10,paddingVertical:6,borderRadius:14,backgroundColor:'#F4E5A1',borderWidth:1,borderColor:'#C9A227'}}
+                  data-testid="velocity-radar-save-view"
+                >
+                  <Text style={{color:'#7E1B27',fontSize:12,fontWeight:'700'}}>💾 Save</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setShowVelocityRadar(false)} data-testid="velocity-radar-close">
+                  <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
+                </TouchableOpacity>
+              </View>
             </View>
+            {/* v213.87 — Saved-view chip strip. One-tap restore. */}
+            {savedViews.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{marginTop:10}}
+                contentContainerStyle={{gap:6,paddingRight:10}}
+                data-testid="velocity-radar-saved-views"
+              >
+                {savedViews.map((v: any) => (
+                  <View
+                    key={v.id}
+                    style={{flexDirection:'row',alignItems:'center',paddingHorizontal:10,paddingVertical:5,borderRadius:14,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E5E7EB'}}
+                  >
+                    <TouchableOpacity
+                      onPress={() => applySavedView(v)}
+                      data-testid={`velocity-radar-saved-view-${v.id}`}
+                    >
+                      <Text style={{color:'#1F2937',fontSize:12,fontWeight:'600'}}>📌 {v.name}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => Alert.alert('Delete view?', `Remove "${v.name}"?`, [
+                        {text:'Cancel', style:'cancel'},
+                        {text:'Delete', style:'destructive', onPress: () => deleteSavedView(v.id)},
+                      ])}
+                      style={{marginLeft:6}}
+                    >
+                      <Text style={{color:'#9CA3AF',fontSize:11,fontWeight:'700'}}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
             {/* Tab strip */}
             <View style={{flexDirection:'row',marginTop:12,gap:8}}>
               {(['fading','slow','gem'] as const).map(t => {
@@ -1204,6 +1322,64 @@ export default function SalesTab() {
             </ScrollView>
           )}
         </View>
+      </Modal>
+
+      {/* v213.87 — Save-view dialog. Lets the user name the current
+          filter combo and persist it as a one-tap restore chip. */}
+      <Modal visible={showSaveDialog} animationType="fade" transparent onRequestClose={() => setShowSaveDialog(false)}>
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setShowSaveDialog(false)}
+          style={{flex:1,backgroundColor:'rgba(0,0,0,0.45)',justifyContent:'center',alignItems:'center',padding:20}}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={{backgroundColor:'#FFF',borderRadius:14,padding:18,width:'100%',maxWidth:380,gap:12}}
+            data-testid="velocity-radar-save-dialog"
+          >
+            <Text style={{color:'#1A1A2E',fontSize:16,fontWeight:'700'}}>💾 Save this view</Text>
+            <Text style={{color:'#6B7280',fontSize:12}}>
+              Give this filter combo a name so you can one-tap restore it later.
+            </Text>
+            <View style={{padding:10,borderRadius:8,backgroundColor:'#F9FAFB',borderWidth:1,borderColor:'#E5E7EB',gap:4}}>
+              {selectedBranches.length > 0 && <Text style={{fontSize:11,color:'#374151'}}>📍 {selectedBranches.join(', ')}</Text>}
+              {selectedArticles.length > 0 && <Text style={{fontSize:11,color:'#374151'}}>🏷 {selectedArticles.join(', ')}</Text>}
+              {selectedPurities.length > 0 && <Text style={{fontSize:11,color:'#374151'}}>💎 {selectedPurities.join(', ')}</Text>}
+              {period === 'custom' && fromDate && toDate && (
+                <Text style={{fontSize:11,color:'#374151'}}>🗓 {fromDate} → {toDate}</Text>
+              )}
+              {(selectedBranches.length+selectedArticles.length+selectedPurities.length===0 && period !== 'custom') && (
+                <Text style={{fontSize:11,color:'#9CA3AF',fontStyle:'italic'}}>No filters active — will save the default view.</Text>
+              )}
+            </View>
+            <TextInput
+              value={saveViewName}
+              onChangeText={setSaveViewName}
+              placeholder='e.g. "Karama 22K Gold Jewellery"'
+              placeholderTextColor="#9CA3AF"
+              style={{borderWidth:1,borderColor:'#D1D5DB',borderRadius:8,padding:10,fontSize:14,color:'#1F2937'}}
+              maxLength={80}
+              data-testid="velocity-radar-save-name-input"
+              autoFocus
+            />
+            <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8}}>
+              <TouchableOpacity
+                onPress={() => { setShowSaveDialog(false); setSaveViewName(''); }}
+                style={{paddingHorizontal:14,paddingVertical:8,borderRadius:8}}
+                data-testid="velocity-radar-save-cancel"
+              >
+                <Text style={{color:'#6B7280',fontSize:14,fontWeight:'600'}}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={saveCurrentView}
+                style={{paddingHorizontal:14,paddingVertical:8,borderRadius:8,backgroundColor:'#7E1B27'}}
+                data-testid="velocity-radar-save-confirm"
+              >
+                <Text style={{color:'#FFF',fontSize:14,fontWeight:'700'}}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
 
       {/*

@@ -23,6 +23,28 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-25 (v213.87 — "💾 Save this view" — Velocity Radar saved filter combos)
+  - **User asked**: in response to the v213.86 finish-tool offer, "Yes, give me a save button for the radar's current filter combo so I can one-tap restore favourites."
+  - **Backend** (`sales_dashboard.py` L5605-5690): three new endpoints under the existing `/v2/stock-velocity-radar/` namespace:
+    * `GET /views?employee_id={eid}` → list user's saved views (newest first, `_id` projected out)
+    * `POST /views` → upsert by `(employee_id, name)` so re-saving with the same name updates instead of duplicating. Validates `employee_id`, non-empty `name`, max 80 chars. Filters are normalised into a fixed shape `{branches, articles, purities, months, from_date, to_date}`. Returns the saved doc with its `id`.
+    * `DELETE /views/{view_id}?employee_id={eid}` → user-scoped delete. Returns `{ok: false}` (not 404) when the id doesn't belong to the user, so we never leak whether an id exists for another user (privacy).
+    Stored in new collection `velocity_radar_saved_views`.
+  - **Frontend** (`sales.tsx`):
+    * New state: `savedViews`, `showSaveDialog`, `saveViewName`. Handlers: `reloadSavedViews`, `saveCurrentView`, `applySavedView`, `deleteSavedView`. Loaded on first modal open.
+    * Modal header now carries a **💾 Save** button next to **Close**.
+    * When saved views exist, a horizontal-scroll chip strip renders right under the header: `📌 Karama 22K Gold  ✕   📌 Hamdan Diamond Stars  ✕   …`. Tap a chip → instantly applies its filter combo (sets `selectedBranches/Articles/Purities` + `period/fromDate/toDate`). The cache-invalidation effect kicks in and re-fetches with the new scope. Tap the `✕` → confirmation `Alert.alert` → DELETE.
+    * Save dialog shows a preview of what's about to be saved (📍 branches · 🏷 articles · 💎 purities · 🗓 date range) so the user knows exactly what filter combo they're naming.
+  - **Verified** by 6 new pytests in `test_v213_87_saved_views.py` (40/40 across all PDF + Radar + Saved-Views suites):
+    * Empty list for new user ✓
+    * Save + list round-trip with all filter fields preserved ✓
+    * Same-name save UPSERTS (no duplicates) ✓
+    * Empty/whitespace name rejected with 400 ✓
+    * Missing `employee_id` rejected with 400 ✓
+    * Views are user-scoped — user B can't see user A's view ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `frontend/app/(tabs)/sales.tsx`, `backend/tests/test_v213_87_saved_views.py`.
+
+
 - 2026-05-25 (v213.86 — Stock Velocity Radar honors article & purity filters)
   - **User report**: *"stock velocity radar is not working for article and purity level"* — after v213.85 added branch+date filter support, the radar still ignored the dashboard's **article** chip (Gold Jewellery / Diamond / Coins…) and **purity** chip (14K/18K/22K/24K).
   - **Backend** (`sales_dashboard.py`):

@@ -5603,6 +5603,97 @@ async def stock_velocity_radar(
     }
 
 
+# v213.87 — "💾 Save this view" feature for the Stock Velocity Radar.
+# Lets leadership bookmark a named filter combo (e.g. "Karama 22K Gold
+# Jewellery") and one-tap restore it later. Stored per-employee in
+# `velocity_radar_saved_views`. CRUD endpoints below.
+SAVED_VIEWS_COL = "velocity_radar_saved_views"
+
+
+@router.get("/v2/stock-velocity-radar/views")
+async def list_velocity_radar_views(employee_id: str = Query(...)):
+    """Return all saved velocity-radar views for this employee, newest first."""
+    out = []
+    cursor = db[SAVED_VIEWS_COL].find(
+        {"employee_id": employee_id},
+        {"_id": 0},  # never leak the BSON ObjectId
+    ).sort("created_at", -1)
+    async for v in cursor:
+        # `created_at` may be a Mongo ISODate or already a string; normalise.
+        ca = v.get("created_at")
+        if hasattr(ca, "isoformat"):
+            v["created_at"] = ca.isoformat()
+        out.append(v)
+    return {"views": out, "count": len(out)}
+
+
+@router.post("/v2/stock-velocity-radar/views")
+async def save_velocity_radar_view(payload: dict):
+    """Save the current filter combo as a named view. Body shape:
+       {
+         "employee_id": "001",
+         "name": "Karama 22K Gold Jewellery",
+         "filters": {
+            "branches": ["KARAMA"],
+            "articles": ["GJW"],
+            "purities": ["22K"],
+            "months": 6,
+            "from_date": null,
+            "to_date": null
+         }
+       }
+       Name must be unique per employee (case-insensitive). Re-saving with
+       the same name updates the existing view (upsert)."""
+    import uuid
+    from datetime import datetime, timezone
+    employee_id = (payload.get("employee_id") or "").strip()
+    name = (payload.get("name") or "").strip()
+    filters = payload.get("filters") or {}
+    if not employee_id:
+        raise HTTPException(status_code=400, detail="employee_id is required")
+    if not name:
+        raise HTTPException(status_code=400, detail="name is required")
+    if len(name) > 80:
+        raise HTTPException(status_code=400, detail="name too long (max 80 chars)")
+    # Normalise filters so list/None equivalence is consistent.
+    norm = {
+        "branches":  list(filters.get("branches") or []),
+        "articles":  list(filters.get("articles") or []),
+        "purities":  list(filters.get("purities") or []),
+        "months":    int(filters.get("months") or 6),
+        "from_date": filters.get("from_date") or None,
+        "to_date":   filters.get("to_date") or None,
+    }
+    now_iso = datetime.now(timezone.utc).isoformat()
+    # Upsert by (employee_id, name) case-insensitive — Mongo collation = "en"
+    # strength=2 makes the comparison case-insensitive.
+    result = await db[SAVED_VIEWS_COL].find_one_and_update(
+        {"employee_id": employee_id, "name": name},
+        {
+            "$set": {"filters": norm, "updated_at": now_iso},
+            "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now_iso},
+        },
+        upsert=True,
+        return_document=True,
+        projection={"_id": 0},
+    )
+    return {"ok": True, "view": result}
+
+
+@router.delete("/v2/stock-velocity-radar/views/{view_id}")
+async def delete_velocity_radar_view(view_id: str, employee_id: str = Query(...)):
+    """Delete a saved view. Returns ok=true if deleted, ok=false if the
+    user doesn't own a view with this id (privacy — we never reveal
+    whether the id exists for another user)."""
+    result = await db[SAVED_VIEWS_COL].delete_one({
+        "id": view_id,
+        "employee_id": employee_id,
+    })
+    return {"ok": result.deleted_count == 1}
+
+
+
+
 @router.get("/v2/stock-velocity-radar/detail")
 async def stock_velocity_radar_detail(
     employee_id: str = Query(...),
