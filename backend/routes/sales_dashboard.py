@@ -5376,6 +5376,7 @@ async def stock_velocity_radar(
     min_total_pcs: int = Query(5, ge=1, description="Hide tiny combos with fewer total pieces in the window"),
     limit: int = Query(15, ge=1, le=50, description="Top N rows returned per tier"),
     branches: Optional[str] = Query(None, description="v213.85 — Comma-separated branch filter (e.g. 'KARAMA,HAMDAN'). Narrows the RBAC-allowed set further."),
+    purities: Optional[str] = Query(None, description="v213.86 — Comma-separated purity filter (e.g. '18K,22K') from the dashboard's Purity chip."),
     from_date: Optional[str] = Query(None, description="v213.85 — Override the auto last-N-months window (YYYY-MM-DD). Falls back to today-N-months if omitted."),
     to_date: Optional[str] = Query(None, description="v213.85 — Override the auto window end date (YYYY-MM-DD). Falls back to today if omitted."),
 ):
@@ -5467,6 +5468,17 @@ async def stock_velocity_radar(
         # them from the radar entirely so buyers see actionable rows.
         "supplier_name": {"$nin": [None, ""]},
     }
+    # v213.86 — Apply the dashboard's Purity chip (14K/18K/22K/24K/etc.) so
+    # the radar honours the same scope as the rest of the dashboard. Only
+    # meaningful for gold article types — for studded articles the purity
+    # field is typically blank and these rows will be filtered out, which
+    # is the correct behaviour when the user has narrowed to a gold purity.
+    purity_filter_active = False
+    if purities:
+        p_list = [p.strip().upper() for p in purities.split(",") if p.strip()]
+        if p_list:
+            match_filter["purity"] = {"$in": p_list}
+            purity_filter_active = True
 
     # Branch scope — same rule as the rest of the dashboard.
     allowed = await get_user_allowed_branches(db, employee_id)
@@ -5582,6 +5594,8 @@ async def stock_velocity_radar(
         # v213.85 — Echo the active branch filter so the UI can show
         # "KARAMA only" (etc.) in the radar header.
         "branches": sorted(allowed_upper) if allowed_upper else [],
+        # v213.86 — Echo the active purity filter too.
+        "purities": [p.strip().upper() for p in (purities.split(",") if purities else []) if p.strip()],
         "fading": fading[:limit],
         "slow": slow[:limit],
         "gem": gem[:limit],
@@ -5614,6 +5628,7 @@ async def stock_velocity_radar_detail(
     category: Optional[str] = Query(None, description="Filter to a specific category (Level-3+)"),
     sub_category: Optional[str] = Query(None, description="Filter to a specific sub-category (Level-4 only)"),
     branches: Optional[str] = Query(None, description="v213.85 — Comma-separated branch filter (e.g. 'KARAMA,HAMDAN') so the drill mirrors the parent radar's scope."),
+    purities: Optional[str] = Query(None, description="v213.86 — Comma-separated purity filter mirroring the parent radar."),
     from_date: Optional[str] = Query(None, description="v213.85 — Window override (YYYY-MM-DD). Use the same as the parent radar so drill totals reconcile."),
     to_date: Optional[str] = Query(None, description="v213.85 — Window override (YYYY-MM-DD)."),
 ):
@@ -5727,6 +5742,12 @@ async def stock_velocity_radar_detail(
         and_clauses.append(_empty_or_value_clause("category", category))
     if sub_category is not None:
         and_clauses.append(_empty_or_value_clause("sub_category", sub_category))
+
+    # v213.86 — Purity filter mirrors the parent radar's behaviour.
+    if purities:
+        p_list = [p.strip().upper() for p in purities.split(",") if p.strip()]
+        if p_list:
+            match_filter["purity"] = {"$in": p_list}
 
     if and_clauses:
         match_filter["$and"] = and_clauses

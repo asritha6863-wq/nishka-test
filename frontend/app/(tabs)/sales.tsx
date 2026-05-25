@@ -399,25 +399,29 @@ export default function SalesTab() {
   const [radarDrillLoading, setRadarDrillLoading] = useState(false);
   const [radarDrillStack, setRadarDrillStack] = useState<Array<{breakdown_by: string; label: string}>>([]);
   // v213.85 — Invalidate the cached radar data whenever the dashboard's
-  // branch / date filter changes, so the next open re-fetches with the
-  // new scope.
+  // branch / article / purity / date filter changes, so the next open
+  // re-fetches with the new scope.
   useEffect(() => {
     setRadarData(null);
     setRadarDrillData(null);
     setRadarDrillStack([]);
-  }, [selectedBranches.join(','), period, fromDate, toDate, year, month]);
+  }, [selectedBranches.join(','), selectedArticles.join(','), selectedPurities.join(','), period, fromDate, toDate, year, month]);
 
   useEffect(() => {
     if (!showVelocityRadar || radarData || radarLoading) return;
     setRadarLoading(true);
-    // v213.85 — Pipe the active dashboard filter through to the radar so
-    // it respects the user's branch + date-range selection (user-asked:
-    // "i hope velocity bar works for brach wise").
+    // v213.85/86 — Pipe the FULL active dashboard filter through to the
+    // radar (branches + articles + purities + custom date range) so it
+    // respects the user's scope (user-asked: "i hope velocity bar works
+    // for brach wise" + "stock velocity radar is not working for article
+    // and purity level").
     const params = new URLSearchParams({
       employee_id: user?.employee_id || '',
       months: '6',
     });
     if (selectedBranches.length) params.set('branches', selectedBranches.join(','));
+    if (selectedArticles.length) params.set('article_type', selectedArticles.join(','));
+    if (selectedPurities.length) params.set('purities', selectedPurities.join(','));
     if (period === 'custom' && fromDate) params.set('from_date', fromDate);
     if (period === 'custom' && toDate) params.set('to_date', toDate);
     api.get(`/sales-dashboard/v2/stock-velocity-radar?${params.toString()}`)
@@ -465,9 +469,11 @@ export default function SalesTab() {
       breakdown_by,
       ...filters,
     });
-    // v213.85 — Mirror the parent radar's active filter so drill totals
-    // reconcile with the parent counts.
+    // v213.85/86 — Mirror the parent radar's active filter so drill
+    // totals reconcile with the parent counts.
     if (selectedBranches.length) qs.set('branches', selectedBranches.join(','));
+    if (selectedArticles.length) qs.set('article_type', selectedArticles.join(','));
+    if (selectedPurities.length) qs.set('purities', selectedPurities.join(','));
     if (period === 'custom' && fromDate) qs.set('from_date', fromDate);
     if (period === 'custom' && toDate) qs.set('to_date', toDate);
     api.get(`/sales-dashboard/v2/stock-velocity-radar/detail?${qs.toString()}`)
@@ -1077,14 +1083,22 @@ export default function SalesTab() {
                 <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700',marginTop:2}}>
                   {radarData?.window?.from || ''} → {radarData?.window?.to || ''}
                 </Text>
-                {/* v213.85 — Surface the active branch filter so leadership
-                    knows the radar is scoped to their dashboard selection. */}
-                {Array.isArray(radarData?.branches) && radarData.branches.length > 0 && (
+                {/* v213.85/86 — Surface the active branch / article / purity
+                    filter so leadership knows the radar is scoped to their
+                    dashboard selection. */}
+                {(
+                  (Array.isArray(radarData?.branches) && radarData.branches.length > 0) ||
+                  (Array.isArray(radarData?.purities) && radarData.purities.length > 0) ||
+                  (Array.isArray(radarData?.article_types) && radarData.article_types.length > 0 &&
+                   selectedArticles.length > 0)
+                ) && (
                   <Text
                     style={{color:'#7E1B27',fontSize:11,fontWeight:'600',marginTop:2}}
                     data-testid="velocity-radar-branch-scope"
                   >
-                    📍 {radarData.branches.join(' · ')} only
+                    {Array.isArray(radarData?.branches) && radarData.branches.length > 0 ? `📍 ${radarData.branches.join(' · ')}` : ''}
+                    {selectedArticles.length > 0 ? `${(radarData?.branches?.length || 0) ? ' · ' : ''}🏷 ${selectedArticles.join(' · ')}` : ''}
+                    {Array.isArray(radarData?.purities) && radarData.purities.length > 0 ? ` · 💎 ${radarData.purities.join(' · ')}` : ''}
                   </Text>
                 )}
               </View>

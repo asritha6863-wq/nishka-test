@@ -23,6 +23,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-25 (v213.86 — Stock Velocity Radar honors article & purity filters)
+  - **User report**: *"stock velocity radar is not working for article and purity level"* — after v213.85 added branch+date filter support, the radar still ignored the dashboard's **article** chip (Gold Jewellery / Diamond / Coins…) and **purity** chip (14K/18K/22K/24K).
+  - **Backend** (`sales_dashboard.py`):
+    A. `article_type` param was already accepted, but the frontend never sent it. The frontend now passes `selectedArticles` as CSV.
+    B. New `purities` query param on both endpoints (parent `/stock-velocity-radar` and drill `/stock-velocity-radar/detail`). Builds `match_filter["purity"] = {"$in": [...]}` when supplied. Response also echoes `purities: [...]`.
+  - **Frontend** (`sales.tsx`):
+    A. Both fetches now pass `article_type` AND `purities` when `selectedArticles` / `selectedPurities` are non-empty.
+    B. The radar-cache invalidation `useEffect` dependency list now includes `selectedArticles.join(',')` + `selectedPurities.join(',')` so changing the article/purity chip on the dashboard immediately invalidates the cached radar data.
+    C. Modal header chip refactored — shows `📍 KARAMA · HAMDAN  ·  🏷 GJW  ·  💎 22K` when any combination is active, so the user always sees the radar's current scope without opening dev-tools.
+  - **Verified** by 3 new pytests in `test_v213_85_velocity_radar_filters.py` (7/7 file pass, 34/34 across all PDF+radar suites):
+    * `article_type=GJW` → response `article_types == ['GJW']` + counts ≤ full ✓
+    * `purities=22K` → response `purities == ['22K']` + counts ≤ full ✓
+    * Composing branch+article+purity together gives counts ≤ min(any single-filter scope) ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `frontend/app/(tabs)/sales.tsx`, `backend/tests/test_v213_85_velocity_radar_filters.py`.
+
+
 - 2026-05-25 (v213.85 — Stock Velocity Radar respects branch + date filter)
   - **User report** (screenshot of the Stock Velocity Radar modal showing `2025-12-01 → 2026-05-31`): *"here also date range is different i hope velocity bar works for brach wise"* — the radar's window was always today-minus-N-months, and it ignored the dashboard's active branch filter, so a director who'd clicked "KARAMA only" on the main screen still saw the network-wide radar.
   - **Fixes**:
