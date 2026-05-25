@@ -1568,7 +1568,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     section_style,
                 ))
                 slow_data = [["Rank", "Employee", "Code", "Branch",
-                               "MTD GP", "GP Target", "GP %"]]
+                               "MTD GP", "GP Target", "GP %", "4-Wk Trend"]]
                 _name_cell_slow = ParagraphStyle(
                     "EmpNameCellSlow", parent=styles["Normal"],
                     fontName="Helvetica", fontSize=9, leading=11,
@@ -1579,6 +1579,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     nm = r.get("sales_person", "")
                     g_pct = r.get("gp_pct", 0) or 0
                     g_tier = "red" if g_pct < 70 else ("amber" if g_pct < 95 else "green")
+                    # v213.84 — 4-week GP-pace mini-spark for this person.
+                    _trend_arr = r.get("gp_pct_4w") or []
+                    spark = _gmd_trend_spark(_trend_arr) if _trend_arr else ""
                     slow_data.append([
                         f"#{i}",
                         Paragraph(nm, _name_cell_slow),
@@ -1587,11 +1590,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(_dh(_fmt(r.get('mtd_gp', 0)), 9), _name_cell_slow),
                         Paragraph(_dh(_fmt(r.get('gp_target', 0)), 9), _name_cell_slow),
                         f"{g_pct:.1f}%",
+                        spark,
                     ])
                     _slow_meta.append((len(slow_data) - 1, g_tier))
                 slow_table = Table(
                     slow_data,
-                    colWidths=[30, 145, 35, 70, 80, 80, 70],
+                    # v213.84 — Added "4-Wk Trend" column. Total still ≈ 510pt.
+                    colWidths=[30, 130, 30, 65, 75, 75, 50, 55],
                     repeatRows=1,
                 )
                 _slow_style = [
@@ -2274,14 +2279,25 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             ytd_g = (cat.get("ytd") or {}).get("gp", 0)
             share_s = (ytd_s / _total_ytd_sales) if _total_ytd_sales else 0
             share_g = (ytd_g / _total_ytd_gp)    if _total_ytd_gp    else 0
+            # v213.84 — Prefer prior-year same-period share for the YTD
+            # achievement % weighting. Using current YTD share is
+            # mathematically degenerate (collapses to a constant
+            # company-wide % for every category, which the user spotted
+            # in the PDF). Prior-year share is an INDEPENDENT baseline
+            # that produces honest per-category numbers.
+            py_share_s = cat.get("prior_year_sales_share")
+            py_share_g = cat.get("prior_year_gp_share")
+            ytd_share_s = py_share_s if py_share_s is not None else share_s
+            ytd_share_g = py_share_g if py_share_g is not None else share_g
             cat_sales_t_mtd = _company_sales_target_mtd * share_s
             cat_gp_t_mtd    = _company_gp_target_mtd    * share_g
             cat_sales_t_dtd = cat_sales_t_mtd * _pace2
             cat_gp_t_dtd    = cat_gp_t_mtd    * _pace2
             # YTD target uses the actual company-wide YTD total target
-            # (cumulative across Jan→current month) split by category share.
-            cat_sales_t_ytd = _company_sales_target_ytd_total * share_s
-            cat_gp_t_ytd    = _company_gp_target_ytd_total    * share_g
+            # weighted by the prior-year category share (independent
+            # baseline — no longer degenerate).
+            cat_sales_t_ytd = _company_sales_target_ytd_total * ytd_share_s
+            cat_gp_t_ytd    = _company_gp_target_ytd_total    * ytd_share_g
 
             dtd_s = (cat.get("dtd") or {}).get("sales", 0)
             dtd_g = (cat.get("dtd") or {}).get("gp", 0)

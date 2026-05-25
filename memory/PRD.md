@@ -23,6 +23,20 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-25 (v213.84 — Categories YTD % bug-fix + Slow-Pace 4-Wk Trend)
+  - **User report**: *"WHY THERE 32.2% FOR YTD FOR ALL CATEGORIES GP PERCENTAGE"* — every category's YTD GP % was identical 32.2% and Sales % was identical 39.7%. (Plus *"YES FOR POTENTIAL IMPROVEMENT"* — add the 4-week sparkline to Bottom 5 Slow-Pace.)
+  - **Root cause** (math bug): the v213.81 category target synthesis used `cat_ytd_share = cat_ytd_actual / total_ytd_actual` and then computed `cat_ytd_target = company_ytd_target × cat_ytd_share`. Plugging back: `cat_ytd_pct = cat_ytd_actual / (company_ytd_target × cat_ytd_actual / total_ytd_actual)` = `total_ytd_actual / company_ytd_target` — a constant company-wide value for every category. Categories cancel out. DTD/MTD were fine because their actuals come from a different time-window than the share derivation.
+  - **Fixes**:
+    A. **Independent baseline for YTD share** (`sales_dashboard.py` `_category_periodicity_breakdown` L7015-7080): added a prior-year same-period per-category aggregation. Fallback chain: (1) Jan→current-month of year-1, (2) ALL data before Jan 1 of current year (Nishka's data only starts Sept 2025, so the fallback kicks in and uses Sept-Dec 2025), (3) if still empty, leave shares unset and let the PDF degrade gracefully. Each row now carries `prior_year_sales_share` + `prior_year_gp_share`.
+    B. **PDF uses prior-year share for YTD only** (`pdf_generator.py` L2240-2275): YTD target = `company_ytd_target × prior_year_share` (independent baseline, no cancellation). DTD/MTD continue to use current-YTD share (already non-degenerate because of cross-period actuals). Result: YTD % now varies per category (Gold Jewellery 31.4%, Gold Coins 31.1%, Diamond Jewellery 33.7%, Precious Stone 31.4%, Uncut Diamond 33.6%, …).
+    C. **Bottom 5 Slow-Pace 4-Wk Trend sparkline** (`sales_dashboard.py` `_salesperson_slow_pace_bottom5` L6863-6920 + `pdf_generator.py` L1745-1775): a single Mongo aggregation buckets the past 28 days into 4 weekly windows and computes weekly GP per salesperson. We divide each row's `gp_target` by 4.345 to get a ~weekly target, then `weekly_gp / weekly_target × 100` = weekly GP%. Spark rendered via the existing `_gmd_trend_spark()` helper (green ↗ / red ↘ / grey =). New "4-Wk Trend" column added at the end of the Slow-Pace table, column widths re-tuned to stay around 510pt.
+  - **Verified** by 3 new pytests in `test_v213_84_categories_ytd_fix.py` — **27/27 total PDF tests pass**:
+    * Categories YTD Sales % AND GP % both have at least 2 distinct values across rows ✓
+    * Slow-Pace section now carries the "4-Wk Trend" header + at least one direction indicator ✓
+    * No blank pages re-introduced ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `backend/reports/pdf_generator.py`, `backend/tests/test_v213_84_categories_ytd_fix.py`.
+
+
 - 2026-05-23 (v213.83 — 4-Wk Making % trend sparkline per branch)
   - **User asked**: in response to the previous finish-tool suggestion, "Yes, add a tiny 📊 Trend mini-spark next to each branch's Making % showing the last 4 weeks."
   - **Implementation**:

@@ -6891,7 +6891,59 @@ async def _salesperson_slow_pace_bottom5(
         })
     # Lowest primary pct first → bottom 5
     scored.sort(key=lambda x: x["primary_pct"])
-    return scored[:5]
+    bottom5 = scored[:5]
+
+    # v213.84 — Compute the 4-week GP % trend for these 5 salespeople so
+    # the PDF can render the same mini-spark next to each Slow-Pace row.
+    # One aggregation over the past 28 days, bucketed into 4 windows.
+    if bottom5:
+        try:
+            from datetime import datetime, timedelta
+            # Anchor at MTD-end of the report month (so trends end on the
+            # same period the report is for, not "today").
+            from calendar import monthrange as _mr_b
+            _anchor = datetime(int(year), int(month), _mr_b(int(year), int(month))[1]).date()
+            _windows = []
+            for w in range(3, -1, -1):
+                w_end = _anchor - timedelta(days=7 * w)
+                w_start = w_end - timedelta(days=6)
+                _windows.append((w_start.isoformat(), w_end.isoformat()))
+            _grp: dict = {"_id": "$sales_person"}
+            for i, (s, e) in enumerate(_windows):
+                _grp[f"gp_w{i}"] = {"$sum": {
+                    "$cond": [
+                        {"$and": [{"$gte": ["$date", s]}, {"$lte": ["$date", e]}]},
+                        SAFE_GP_EXPR, 0,
+                    ]
+                }}
+            target_names = [r["sales_person"] for r in bottom5]
+            _pipe = [
+                {"$match": {
+                    "date": {"$gte": _windows[0][0], "$lte": _windows[-1][1]},
+                    "sales_person": {"$in": target_names},
+                    "branch": {"$nin": list(excluded_branches)},
+                }},
+                {"$group": _grp},
+            ]
+            _trend_by_name: dict = {}
+            async for r in db[SALES_COL].aggregate(_pipe):
+                nm = (r.get("_id") or "")
+                if not nm:
+                    continue
+                _trend_by_name[nm] = [float(r.get(f"gp_w{i}") or 0) for i in range(len(_windows))]
+            # Each salesperson's gp_target_mtd is monthly — divide by 4.33
+            # to get a ~weekly target. Then % per week.
+            for row in bottom5:
+                weekly_gp = _trend_by_name.get(row["sales_person"], [0, 0, 0, 0])
+                weekly_target = (row.get("gp_target") or 0) / 4.345
+                row["gp_pct_4w"] = [
+                    round((g / weekly_target * 100), 2) if weekly_target > 0 else None
+                    for g in weekly_gp
+                ]
+        except Exception:
+            for row in bottom5:
+                row["gp_pct_4w"] = []
+    return bottom5
 
 
 
@@ -7027,8 +7079,68 @@ async def _category_periodicity_breakdown(
         {"$sort": {"ytd_sales": -1}},
     ]
     out: list = []
+    raw_rows: list = []
     async for row in db[SALES_COL].aggregate(pipeline):
         code = row.get("_id") or "OTHER"
+        raw_rows.append((code, row))
+
+    # v213.84 — Prior-year same-period per-category aggregate. Used to
+    # weight the YTD achievement % so it's no longer mathematically
+    # degenerate. (Prev approach derived share from current YTD actuals
+    # which made `actual / (target × share)` collapse to a constant
+    # company-wide % for every category — user-reported.)
+    # Fallback chain:
+    #   1. Try prior year, same period (Jan→current_month of year-1).
+    #   2. If that's empty (e.g. Nishka data only started Sept 2025), use
+    #      ALL data BEFORE the current YTD start as the baseline.
+    #   3. If still nothing, leave shares unset (PDF falls back to
+    #      current-YTD share which is degenerate but at least visible).
+    prior_year_share: dict = {}
+    try:
+        py = int(year) - 1
+        py_start_a = f"{py:04d}-01-01"
+        py_end_month = max(1, min(12, int(month)))
+        from calendar import monthrange as _mr_py
+        py_end_day = _mr_py(py, py_end_month)[1]
+        py_end_a = f"{py:04d}-{py_end_month:02d}-{py_end_day:02d}"
+
+        async def _run_share(window_start: str, window_end: str) -> dict:
+            _match = {
+                "date": {"$gte": window_start, "$lte": window_end},
+                "branch": {"$nin": list(excluded_branches)},
+            }
+            _pipe = [
+                {"$match": _match},
+                {"$group": {
+                    "_id": {"$ifNull": ["$article_type", "OTHER"]},
+                    "sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+                    "gp":    {"$sum": SAFE_GP_EXPR},
+                }},
+            ]
+            rows = []
+            async for r in db[SALES_COL].aggregate(_pipe):
+                rows.append((r.get("_id") or "OTHER",
+                              float(r.get("sales") or 0),
+                              float(r.get("gp") or 0)))
+            if not rows:
+                return {}
+            total_s = sum(s for _, s, _ in rows) or 1.0
+            total_g = sum(g for _, _, g in rows) or 1.0
+            return {
+                code: {"sales_share": s / total_s, "gp_share": g / total_g}
+                for code, s, g in rows
+            }
+
+        # Attempt 1: exact prior-year-same-period
+        prior_year_share = await _run_share(py_start_a, py_end_a)
+        if not prior_year_share:
+            # Attempt 2: ALL pre-current-YTD data (any data before Jan 1 of `year`)
+            prior_year_share = await _run_share("2000-01-01", f"{int(year)-1:04d}-12-31")
+    except Exception:
+        prior_year_share = {}
+
+    for code, row in raw_rows:
+        py_sh = prior_year_share.get(code) or {}
         out.append({
             "category": code,
             "label": ARTICLE_LABELS.get(code, code),
@@ -7038,6 +7150,9 @@ async def _category_periodicity_breakdown(
                      "gp":    float(row.get("mtd_gp") or 0)},
             "ytd": {"sales": float(row.get("ytd_sales") or 0),
                      "gp":    float(row.get("ytd_gp") or 0)},
+            # v213.84 — Prior-year share for honest YTD achievement %.
+            "prior_year_sales_share": py_sh.get("sales_share"),
+            "prior_year_gp_share":    py_sh.get("gp_share"),
         })
     return out
 
