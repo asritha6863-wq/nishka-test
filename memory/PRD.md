@@ -23,6 +23,25 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-25 (v213.85 — Stock Velocity Radar respects branch + date filter)
+  - **User report** (screenshot of the Stock Velocity Radar modal showing `2025-12-01 → 2026-05-31`): *"here also date range is different i hope velocity bar works for brach wise"* — the radar's window was always today-minus-N-months, and it ignored the dashboard's active branch filter, so a director who'd clicked "KARAMA only" on the main screen still saw the network-wide radar.
+  - **Fixes**:
+    A. **Backend** (`/api/sales-dashboard/v2/stock-velocity-radar` + drill-detail, `sales_dashboard.py` L5371-5470 + L5612-5685):
+       - New `branches=CSV` query param. Narrows within the RBAC-allowed set (no privacy leaks — the intersection of `get_user_allowed_branches() ∩ requested branches` is what's used).
+       - New `from_date=YYYY-MM-DD` and `to_date=YYYY-MM-DD` overrides. When supplied, the window math regenerates `month_starts` to match, so the prior-vs-recent classification stays sound.
+       - Response now echoes `branches: [...]` so the UI can label the radar header with the active scope.
+    B. **Frontend** (`sales.tsx` L407-440 + L1071-1090):
+       - Both fetches (`stock-velocity-radar` AND `stock-velocity-radar/detail`) now pass `selectedBranches`, `fromDate`, `toDate` when they're set.
+       - New `useEffect` invalidates cached radar data whenever `selectedBranches / period / fromDate / toDate / year / month` change, so the next open re-queries with the new scope (no stale data).
+       - Modal header now renders `📍 KARAMA · HAMDAN only` when a branch filter is active.
+  - **Verified** by 4 new pytests in `test_v213_85_velocity_radar_filters.py` — all 31 PDF+radar tests pass:
+    * Default radar (no branches, no date overrides) still returns a valid response ✓
+    * KARAMA-only counts are ≤ full-network counts in each tier ✓
+    * `from_date`/`to_date` overrides are echoed in `window.from`/`window.to` ✓
+    * KARAMA-only rows all came from a KARAMA alias branch (no leak) ✓
+  - **Files**: `backend/routes/sales_dashboard.py`, `frontend/app/(tabs)/sales.tsx`, `backend/tests/test_v213_85_velocity_radar_filters.py`.
+
+
 - 2026-05-25 (v213.84 — Categories YTD % bug-fix + Slow-Pace 4-Wk Trend)
   - **User report**: *"WHY THERE 32.2% FOR YTD FOR ALL CATEGORIES GP PERCENTAGE"* — every category's YTD GP % was identical 32.2% and Sales % was identical 39.7%. (Plus *"YES FOR POTENTIAL IMPROVEMENT"* — add the 4-week sparkline to Bottom 5 Slow-Pace.)
   - **Root cause** (math bug): the v213.81 category target synthesis used `cat_ytd_share = cat_ytd_actual / total_ytd_actual` and then computed `cat_ytd_target = company_ytd_target × cat_ytd_share`. Plugging back: `cat_ytd_pct = cat_ytd_actual / (company_ytd_target × cat_ytd_actual / total_ytd_actual)` = `total_ytd_actual / company_ytd_target` — a constant company-wide value for every category. Categories cancel out. DTD/MTD were fine because their actuals come from a different time-window than the share derivation.

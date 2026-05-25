@@ -5375,6 +5375,9 @@ async def stock_velocity_radar(
     article_type: Optional[str] = Query(None, description="Restrict to gold (GJW,GCGB), studded (DJW,PRJW,UDJW,PTJW), or one specific code"),
     min_total_pcs: int = Query(5, ge=1, description="Hide tiny combos with fewer total pieces in the window"),
     limit: int = Query(15, ge=1, le=50, description="Top N rows returned per tier"),
+    branches: Optional[str] = Query(None, description="v213.85 — Comma-separated branch filter (e.g. 'KARAMA,HAMDAN'). Narrows the RBAC-allowed set further."),
+    from_date: Optional[str] = Query(None, description="v213.85 — Override the auto last-N-months window (YYYY-MM-DD). Falls back to today-N-months if omitted."),
+    to_date: Optional[str] = Query(None, description="v213.85 — Override the auto window end date (YYYY-MM-DD). Falls back to today if omitted."),
 ):
     """v212.3 (18/05/2026) — Sales-velocity radar for buyers.
 
@@ -5396,6 +5399,9 @@ async def stock_velocity_radar(
 
     Branch-scope privacy applies through the standard `get_user_allowed_branches`
     filter — directors only see combos sold in branches they're allowed to view.
+    v213.85: the `branches` query param narrows further within the RBAC set
+    so the radar honours the user's active dashboard filter (e.g. when the
+    user has clicked KARAMA in the branch chip, the radar shows KARAMA-only).
 
     Returns per-tier lists sorted by impact (biggest drop for fading,
     biggest absolute volume for slow, biggest absolute gain for gems).
@@ -5404,7 +5410,8 @@ async def stock_velocity_radar(
     from datetime import date as _date, timedelta
     from helpers.branch_scope import get_user_allowed_branches
 
-    # Build the month window — last `months` calendar months including today
+    # Build the month window — last `months` calendar months including today,
+    # unless the caller supplied an explicit from/to override (v213.85).
     today = _date.today()
     month_starts: list[str] = []
     y, m = today.year, today.month
@@ -5419,6 +5426,32 @@ async def stock_velocity_radar(
     last_year, last_month = map(int, month_starts[-1].split("-"))
     last_day = calendar.monthrange(last_year, last_month)[1]
     date_to = f"{month_starts[-1]}-{last_day:02d}"
+    # v213.85 — Honour explicit from/to overrides from the dashboard filter.
+    # If only one side is given, fill the other from the auto-computed window
+    # so the radar always has a complete range.
+    if from_date:
+        date_from = from_date[:10]
+    if to_date:
+        date_to = to_date[:10]
+    # Recompute the month_starts list to reflect any overrides so the
+    # downstream classification (prior vs recent halves) is consistent.
+    try:
+        from datetime import datetime as _dt
+        df = _dt.strptime(date_from, "%Y-%m-%d").date()
+        dt = _dt.strptime(date_to, "%Y-%m-%d").date()
+        if df <= dt:
+            month_starts = []
+            y2, m2 = df.year, df.month
+            while (y2, m2) <= (dt.year, dt.month):
+                month_starts.append(f"{y2:04d}-{m2:02d}")
+                m2 += 1
+                if m2 == 13:
+                    m2 = 1; y2 += 1
+            # Cap the months count to actual rendered window for downstream
+            # classification — half = months // 2.
+            months = max(3, min(12, len(month_starts)))
+    except Exception:
+        pass
 
     # Article-type scope. Default = gold + studded (the only article types
     # whose rows carry the stock attribute fields).
@@ -5438,6 +5471,15 @@ async def stock_velocity_radar(
     # Branch scope — same rule as the rest of the dashboard.
     allowed = await get_user_allowed_branches(db, employee_id)
     allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    # v213.85 — When the user has actively filtered the dashboard by one or
+    # more branches, narrow the radar to that intersection. (RBAC is still
+    # enforced — anything the user CAN'T see stays hidden even if listed.)
+    if branches:
+        wanted = {b.strip().upper() for b in branches.split(",") if b.strip()}
+        if allowed_upper:
+            allowed_upper = allowed_upper & wanted
+        else:
+            allowed_upper = wanted
     if allowed_upper:
         expanded: set = set()
         for cn in allowed_upper:
@@ -5537,6 +5579,9 @@ async def stock_velocity_radar(
         "window": {"months": months, "from": date_from, "to": date_to,
                    "prior_months": prior_months, "recent_months": recent_months},
         "article_types": at_list,
+        # v213.85 — Echo the active branch filter so the UI can show
+        # "KARAMA only" (etc.) in the radar header.
+        "branches": sorted(allowed_upper) if allowed_upper else [],
         "fading": fading[:limit],
         "slow": slow[:limit],
         "gem": gem[:limit],
@@ -5568,6 +5613,9 @@ async def stock_velocity_radar_detail(
     product: Optional[str] = Query(None, description="Filter to a specific product (used when drilling down past Level-1)"),
     category: Optional[str] = Query(None, description="Filter to a specific category (Level-3+)"),
     sub_category: Optional[str] = Query(None, description="Filter to a specific sub-category (Level-4 only)"),
+    branches: Optional[str] = Query(None, description="v213.85 — Comma-separated branch filter (e.g. 'KARAMA,HAMDAN') so the drill mirrors the parent radar's scope."),
+    from_date: Optional[str] = Query(None, description="v213.85 — Window override (YYYY-MM-DD). Use the same as the parent radar so drill totals reconcile."),
+    to_date: Optional[str] = Query(None, description="v213.85 — Window override (YYYY-MM-DD)."),
 ):
     """v213.37 (20/05/2026) — Hierarchical drill-down for the Stock Velocity
     Radar.
@@ -5632,6 +5680,11 @@ async def stock_velocity_radar_detail(
     last_year, last_month = map(int, month_starts[-1].split("-"))
     last_day = calendar.monthrange(last_year, last_month)[1]
     date_to = f"{month_starts[-1]}-{last_day:02d}"
+    # v213.85 — Honour the same date overrides as the parent radar.
+    if from_date:
+        date_from = from_date[:10]
+    if to_date:
+        date_to = to_date[:10]
 
     if article_type:
         at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
@@ -5681,6 +5734,13 @@ async def stock_velocity_radar_detail(
     # Branch scope — same rule as the parent radar
     allowed = await get_user_allowed_branches(db, employee_id)
     allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    # v213.85 — Narrow by user-supplied branch filter (intersect with RBAC).
+    if branches:
+        wanted = {b.strip().upper() for b in branches.split(",") if b.strip()}
+        if allowed_upper:
+            allowed_upper = allowed_upper & wanted
+        else:
+            allowed_upper = wanted
     if allowed_upper:
         expanded: set = set()
         for cn in allowed_upper:

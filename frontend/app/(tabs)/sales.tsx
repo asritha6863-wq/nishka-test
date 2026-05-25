@@ -398,10 +398,29 @@ export default function SalesTab() {
   const [radarDrillData, setRadarDrillData] = useState<any>(null);    // current level payload
   const [radarDrillLoading, setRadarDrillLoading] = useState(false);
   const [radarDrillStack, setRadarDrillStack] = useState<Array<{breakdown_by: string; label: string}>>([]);
+  // v213.85 — Invalidate the cached radar data whenever the dashboard's
+  // branch / date filter changes, so the next open re-fetches with the
+  // new scope.
+  useEffect(() => {
+    setRadarData(null);
+    setRadarDrillData(null);
+    setRadarDrillStack([]);
+  }, [selectedBranches.join(','), period, fromDate, toDate, year, month]);
+
   useEffect(() => {
     if (!showVelocityRadar || radarData || radarLoading) return;
     setRadarLoading(true);
-    api.get(`/sales-dashboard/v2/stock-velocity-radar?employee_id=${user?.employee_id || ''}&months=6`)
+    // v213.85 — Pipe the active dashboard filter through to the radar so
+    // it respects the user's branch + date-range selection (user-asked:
+    // "i hope velocity bar works for brach wise").
+    const params = new URLSearchParams({
+      employee_id: user?.employee_id || '',
+      months: '6',
+    });
+    if (selectedBranches.length) params.set('branches', selectedBranches.join(','));
+    if (period === 'custom' && fromDate) params.set('from_date', fromDate);
+    if (period === 'custom' && toDate) params.set('to_date', toDate);
+    api.get(`/sales-dashboard/v2/stock-velocity-radar?${params.toString()}`)
       .then(r => setRadarData(r.data))
       .catch(() => setRadarData({error: 'Failed to load radar'}))
       .finally(() => setRadarLoading(false));
@@ -445,8 +464,13 @@ export default function SalesTab() {
       months: '6',
       breakdown_by,
       ...filters,
-    }).toString();
-    api.get(`/sales-dashboard/v2/stock-velocity-radar/detail?${qs}`)
+    });
+    // v213.85 — Mirror the parent radar's active filter so drill totals
+    // reconcile with the parent counts.
+    if (selectedBranches.length) qs.set('branches', selectedBranches.join(','));
+    if (period === 'custom' && fromDate) qs.set('from_date', fromDate);
+    if (period === 'custom' && toDate) qs.set('to_date', toDate);
+    api.get(`/sales-dashboard/v2/stock-velocity-radar/detail?${qs.toString()}`)
       .then(r => setRadarDrillData(r.data))
       .catch(() => setRadarDrillData({error: 'Failed to load drill-down'}))
       .finally(() => setRadarDrillLoading(false));
@@ -1053,6 +1077,16 @@ export default function SalesTab() {
                 <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700',marginTop:2}}>
                   {radarData?.window?.from || ''} → {radarData?.window?.to || ''}
                 </Text>
+                {/* v213.85 — Surface the active branch filter so leadership
+                    knows the radar is scoped to their dashboard selection. */}
+                {Array.isArray(radarData?.branches) && radarData.branches.length > 0 && (
+                  <Text
+                    style={{color:'#7E1B27',fontSize:11,fontWeight:'600',marginTop:2}}
+                    data-testid="velocity-radar-branch-scope"
+                  >
+                    📍 {radarData.branches.join(' · ')} only
+                  </Text>
+                )}
               </View>
               <TouchableOpacity onPress={() => setShowVelocityRadar(false)} data-testid="velocity-radar-close">
                 <Text style={{color:'#7E1B27',fontSize:14,fontWeight:'700'}}>Close</Text>
