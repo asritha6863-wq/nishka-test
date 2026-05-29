@@ -1,4 +1,27 @@
 # Nishka One - Changelog
+## 2026-05-29 — SOP Knowledge Base LLM PDF extraction + legacy step normalization + Email Settings hub wired (v213.90)
+
+Forked continuation. Two deliverables shipped + verified.
+
+### 1. SOP Knowledge Base — LLM PDF → steps extraction (P0, the last working item)
+- **`routes/sop_knowledge_base.py` `/upload-doc`**: upgraded to send PDFs **directly to Gemini** via `FileContentWithMimeType` (mime `application/pdf`) instead of pdfplumber→text. This handles scanned/image-based PDFs that plain text extraction silently drops. DOCX/TXT still use text extraction. Model: `gemini-2.5-flash` (user's choice) via Emergent LLM key. Temp file spooled + cleaned in `finally`. `source_file_chars`/`raw_chars` fall back to `len(raw)` in PDF mode.
+- **`database.py`**: export `FileContentWithMimeType` alongside `LlmChat`, `UserMessage` (with `None` fallback when emergentintegrations missing).
+- **Legacy step normalization (key fix)**: ~41 of 51 SOPs predate the schema and stored steps as `step_title`/`step_description`, which the new search-first UI rendered as **blank rows**. Added `_normalize_steps()` mapping `step_title→action`, `step_description→detail`. Applied in `/search` (and added those legacy fields to the regex OR terms so their text is searchable) and in `/sop/{id}` (which now also matches by `code` for legacy docs without a UUID `id`).
+- **Frontend** (`app/sop-kb/index.tsx`, `upload.tsx`): renamed all `data-testid="..."` props to `testID="..."` — RN-Web only converts `testID` into the DOM `data-testid`; raw `data-testid` JSX props were stripped (blocked Playwright automation).
+- **Verified**: 15 pytests pass (`test_v213_89_sop_kb.py` + new `test_v213_90_sop_kb_pdf_and_normalize.py`, incl. a live PDF→steps E2E). Frontend E2E (testing agent, iteration_187): login→SOP module→Search→`/sop-kb`→search "store opening"/"return"/"gold"→expand result→**steps render with non-blank action+detail** (legacy SOPs confirmed working). Upload page renders both Paste + PDF/DOCX modes.
+- Cleaned 30+ accumulated test-seed SOPs from the DB; left 17 real searchable SOPs + 6 real drafts.
+
+### 2. Email Settings hub wired into Admin Portal (P1)
+- `static/portal.html`: injected `email-settings.js` `<script>` tag, added sidebar item `_add('email-settings','Email Settings')` (between Notification Center & HR Scheduler), dispatcher `case 'email-settings': await renderEmailSettings(c)`, and a page-title map entry. (`email_settings.py` backend + `email-settings.js` were already built in v213.77.)
+- **Verified**: frontend E2E (testing agent) — sidebar item present, page renders SMTP Credentials + Schedulers (Morning Spotlight Brief) + send-log sections, zero console errors, `GET /api/email-settings` + `/log` both 200.
+
+### Files
+`backend/database.py`, `backend/routes/sop_knowledge_base.py`, `backend/static/portal.html`, `frontend/app/sop-kb/index.tsx`, `frontend/app/sop-kb/upload.tsx`, `backend/tests/test_v213_90_sop_kb_pdf_and_normalize.py`.
+
+### Still blocked (unchanged)
+- M365 SMTP: needs the user to enter a valid M365 email + **App Password** in the new Email Settings page (or via SMTP Health Widget). The Email Settings UI now gives them that control.
+
+
 ## 2026-05-19 — Refactor: extract `<DrillModalHeader/>` (v213.33)
 
 After v213.32 dedup'd the summary cards, the next biggest copy-paste was the modal header — `categoryDrill / productDrill / purityDrill` all rendered identical headers (blue back chevron + bold title + pink Close link), differing only in title `fontSize` (14/16/18) and `numberOfLines` (2/1/1).

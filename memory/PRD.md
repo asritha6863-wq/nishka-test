@@ -23,6 +23,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-29 (v213.90 — SOP KB LLM PDF extraction + legacy step normalization + Email Settings hub wired) — see CHANGELOG.md for full detail.
+  - SOP `/upload-doc` now sends PDFs directly to Gemini (`gemini-2.5-flash`, via `FileContentWithMimeType`) — handles scanned PDFs. DOCX/TXT still text-extracted.
+  - `_normalize_steps()` maps legacy `step_title`/`step_description` → `action`/`detail` in search + get-by-id, so the ~41 legacy SOPs no longer render blank steps. Frontend `data-testid`→`testID` (RN-Web). 15 pytests + frontend E2E pass.
+  - Email Settings module injected into `portal.html` (sidebar + dispatcher + script + title). Frontend-verified; SMTP/Schedulers/Log render, endpoints 200.
+  - STILL BLOCKED: M365 SMTP needs the user to enter a valid M365 email + App Password (now doable via the Email Settings page).
 - 2026-05-25 (v213.88 — "📤 Share view" — shareable velocity radar links)
   - **User asked**: in response to the v213.87 finish-tool offer, "Yes, generate shareable URLs for saved views so I can paste them into WhatsApp."
   - **Backend** (`sales_dashboard.py` L5690-5712): new **PUBLIC** resolver endpoint `GET /v2/stock-velocity-radar/views/by-token/{token}`. Returns `{ok, name, filters}` — explicitly omits `employee_id`, `_id`, and any owner metadata so a shared link never leaks who created the view. Returns `{ok: false}` for non-existent tokens (not 404) so we don't confirm token existence to outsiders. Uses the existing view's `id` (UUID) as the share token — no new schema field needed.
