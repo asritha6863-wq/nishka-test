@@ -170,7 +170,7 @@ export default function SOPKBUpload() {
         <TouchableOpacity
           style={[styles.modeBtn, mode === 'paste' && styles.modeBtnActive]}
           onPress={() => setMode('paste')}
-          data-testid="sop-kb-upload-mode-paste"
+          testID="sop-kb-upload-mode-paste"
         >
           <Ionicons name="create-outline" size={18} color={mode === 'paste' ? '#FFF' : '#374151'} />
           <Text style={[styles.modeBtnText, mode === 'paste' && {color: '#FFF'}]}>Paste content</Text>
@@ -178,7 +178,7 @@ export default function SOPKBUpload() {
         <TouchableOpacity
           style={[styles.modeBtn, mode === 'doc' && styles.modeBtnActive]}
           onPress={() => setMode('doc')}
-          data-testid="sop-kb-upload-mode-doc"
+          testID="sop-kb-upload-mode-doc"
         >
           <Ionicons name="document-attach-outline" size={18} color={mode === 'doc' ? '#FFF' : '#374151'} />
           <Text style={[styles.modeBtnText, mode === 'doc' && {color: '#FFF'}]}>Upload PDF/DOCX</Text>
@@ -215,14 +215,14 @@ export default function SOPKBUpload() {
                 style={[styles.input, {minHeight: 200, fontFamily: Platform.OS === 'web' ? 'monospace' : undefined}]}
                 placeholder={"1. Verify original invoice :: Confirm customer details match\n2. Test purity :: Use the assayer machine\n3. Process refund :: Same payment method as original"}
                 placeholderTextColor="#9CA3AF"
-                data-testid="sop-kb-paste-steps"
+                testID="sop-kb-paste-steps"
               />
             </View>
             <TouchableOpacity
               style={[styles.submitBtn, submitting && {opacity: 0.6}]}
               onPress={submitPaste}
               disabled={submitting}
-              data-testid="sop-kb-paste-submit"
+              testID="sop-kb-paste-submit"
             >
               {submitting ? <ActivityIndicator color="#FFF" /> : <Text style={styles.submitBtnText}>Save SOP</Text>}
             </TouchableOpacity>
@@ -242,7 +242,7 @@ export default function SOPKBUpload() {
             <TouchableOpacity
               style={styles.pickDocBtn}
               onPress={pickDoc}
-              data-testid="sop-kb-doc-pick"
+              testID="sop-kb-doc-pick"
             >
               <Ionicons name="cloud-upload-outline" size={22} color="#7E1B27" />
               <Text style={styles.pickDocText}>
@@ -256,7 +256,7 @@ export default function SOPKBUpload() {
               style={[styles.submitBtn, (!pickedFile || docUploading) && {opacity: 0.5}]}
               onPress={submitDoc}
               disabled={!pickedFile || docUploading}
-              data-testid="sop-kb-doc-submit"
+              testID="sop-kb-doc-submit"
             >
               {docUploading ? (
                 <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
@@ -285,7 +285,7 @@ function Field({label, value, onChangeText, placeholder, multiline, testID}: any
         placeholderTextColor="#9CA3AF"
         multiline={multiline}
         style={[styles.input, multiline && {minHeight: 60, textAlignVertical: 'top'}]}
-        data-testid={testID}
+        testID={testID}
       />
     </View>
   );
@@ -300,7 +300,7 @@ function VisibilityPicker({value, onChange, testID}: any) {
           key={o.value}
           style={[styles.visRow, value === o.value && styles.visRowActive]}
           onPress={() => onChange(o.value)}
-          data-testid={`${testID}-${o.value}`}
+          testID={`${testID}-${o.value}`}
         >
           <View style={[styles.visRadio, value === o.value && styles.visRadioActive]}>
             {value === o.value && <View style={styles.visRadioDot} />}

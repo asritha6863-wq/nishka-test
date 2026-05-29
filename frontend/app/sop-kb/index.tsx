@@ -142,7 +142,7 @@ export default function SOPKnowledgeBaseSearch() {
           <Text style={styles.headerTitle}>📚 SOP Knowledge Base</Text>
           {visInfo && (
             <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 2, gap: 6}}>
-              <View style={[styles.tierBadge, {backgroundColor: tierBadge.bg}]} data-testid="sop-kb-tier-badge">
+              <View style={[styles.tierBadge, {backgroundColor: tierBadge.bg}]} testID="sop-kb-tier-badge">
                 <Text style={[styles.tierBadgeText, {color: tierBadge.fg}]}>
                   {tierBadge.label}
                 </Text>
@@ -157,7 +157,7 @@ export default function SOPKnowledgeBaseSearch() {
           <TouchableOpacity
             style={styles.uploadBtn}
             onPress={() => router.push('/sop-kb/upload' as any)}
-            data-testid="sop-kb-upload-btn"
+            testID="sop-kb-upload-btn"
           >
             <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
             <Text style={styles.uploadBtnText}>Upload</Text>
@@ -176,10 +176,10 @@ export default function SOPKnowledgeBaseSearch() {
           style={styles.searchInput}
           autoFocus
           returnKeyType="search"
-          data-testid="sop-kb-search-input"
+          testID="sop-kb-search-input"
         />
         {query.length > 0 && (
-          <TouchableOpacity onPress={() => setQuery('')} data-testid="sop-kb-clear-search">
+          <TouchableOpacity onPress={() => setQuery('')} testID="sop-kb-clear-search">
             <Ionicons name="close-circle" size={20} color="#9CA3AF" />
           </TouchableOpacity>
         )}
@@ -191,7 +191,7 @@ export default function SOPKnowledgeBaseSearch() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.deptStrip}
-          data-testid="sop-kb-dept-chips"
+          testID="sop-kb-dept-chips"
         >
           <TouchableOpacity
             onPress={() => setDepartment(null)}
@@ -206,7 +206,7 @@ export default function SOPKnowledgeBaseSearch() {
               key={d.department}
               onPress={() => setDepartment(d.department === department ? null : d.department)}
               style={[styles.deptChip, department === d.department && styles.deptChipActive]}
-              data-testid={`sop-kb-dept-${d.department.toLowerCase().replace(/\s+/g, '-')}`}
+              testID={`sop-kb-dept-${d.department.toLowerCase().replace(/\s+/g, '-')}`}
             >
               <Text style={[styles.deptChipText, department === d.department && styles.deptChipTextActive]}>
                 {d.department} · {d.count}
@@ -221,7 +221,7 @@ export default function SOPKnowledgeBaseSearch() {
         style={{flex: 1}}
         contentContainerStyle={{padding: 16, paddingBottom: 40}}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        data-testid="sop-kb-results"
+        testID="sop-kb-results"
       >
         {loading && (
           <View style={{paddingTop: 20, alignItems: 'center'}}>
@@ -254,7 +254,7 @@ export default function SOPKnowledgeBaseSearch() {
               <TouchableOpacity
                 style={styles.resultHeader}
                 onPress={() => setExpanded(prev => ({...prev, [sop.id]: !prev[sop.id]}))}
-                data-testid={`sop-kb-result-${sop.id}`}
+                testID={`sop-kb-result-${sop.id}`}
               >
                 <View style={{flex: 1}}>
                   <Text style={styles.resultTitle}>{sop.title}</Text>
@@ -296,7 +296,7 @@ export default function SOPKnowledgeBaseSearch() {
               </TouchableOpacity>
 
               {isOpen && (
-                <View style={styles.stepsWrap} data-testid={`sop-kb-steps-${sop.id}`}>
+                <View style={styles.stepsWrap} testID={`sop-kb-steps-${sop.id}`}>
                   {sop.description && (
                     <Text style={styles.descFull}>{sop.description}</Text>
                   )}
