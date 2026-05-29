@@ -1,4 +1,19 @@
 # Nishka One - Changelog
+## 2026-05-29 — SOP KB Bulk Publish + search relevance fix (v213.91.1)
+
+User-approved enhancement: publish many Gemini drafts at once.
+
+### Backend (`routes/sop_knowledge_base.py`)
+- `POST /sop-kb/drafts/bulk-publish` `{employee_id, ids[]}` — manager+ gated; skips (doesn't abort) SOPs the caller can't manage or that lack title/steps; returns `{published, skipped, results[]}` with per-id reasons.
+- **Search relevance bug fixed (pre-existing)**: the aggregation applied `{$limit: limit}` BEFORE the Python relevance scoring/sort, so when matches exceeded `limit` the most relevant SOP could be cut off (it surfaced when a newly-published manager-tier SOP wouldn't appear at limit=5). Now caps the pipeline at 200, scores+sorts in Python, then truncates to `limit`. Verified: a title-matching SOP ranks #1 even at limit=1/2.
+
+### Frontend (`app/sop-kb/review.tsx`)
+- Multi-select mode: header 'Select' toggle → selection mode (Cancel + 'N selected' + 'Select all'), circular checkboxes per draft card, long-press to enter select mode, sticky 'Approve & Publish (N)' bar → bulk-publish + toast 'Published X • Y skipped'.
+
+### Verified
+- 25 pytests pass (added bulk-publish partial/permission + relevance-limit regression to `test_v213_91`). Frontend E2E (testing agent, iteration_190): Select → pick 2 drafts → 'Approve & Publish (2)' → both leave list → searchable. 100%, no issues.
+- NOTE: Metro runs in CI mode (watch reloads disabled) — frontend changes require an `expo` restart to be served; the testing agent restarted it so the live bundle is current.
+
 ## 2026-05-29 — SOP KB "Approve & Publish" draft review flow (v213.91)
 
 User approved the enhancement: a one-click review/publish flow for Gemini-extracted draft SOPs.

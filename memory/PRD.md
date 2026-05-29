@@ -23,6 +23,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-29 (v213.91.1 — SOP KB Bulk Publish + search relevance fix) — see CHANGELOG.md.
+  - `POST /sop-kb/drafts/bulk-publish` (manager+); skips un-manageable/incomplete SOPs, returns {published, skipped, results[]}.
+  - Frontend `review.tsx`: multi-select mode (Select toggle, checkboxes, Select all, sticky "Approve & Publish (N)" bar).
+  - Fixed pre-existing search bug: `$limit` ran before relevance scoring → most-relevant SOP could be cut off. Now caps pipeline at 200, scores+sorts, then truncates. 25 pytests + frontend E2E pass.
+  - NOTE: Metro runs in CI mode (no watch-reload) — frontend changes need an expo restart to be served.
 - 2026-05-29 (v213.91 — SOP KB "Approve & Publish" draft review flow) — see CHANGELOG.md for full detail.
   - New self-service endpoints: `GET /sop-kb/drafts`, `PUT /sop-kb/sop/{id}`, `POST .../publish`, `.../unpublish`, `.../discard` (manager+ gated; superadmin sees all, others own-only). Discard is POST (works under preview Safety Mode).
   - New frontend `app/sop-kb/review.tsx` — drafts list + inline step editor with Save / Approve & Publish / Discard. "Drafts" button added to KB header; upload success offers "Review now".
