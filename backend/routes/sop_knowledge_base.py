@@ -167,7 +167,10 @@ async def search_kb(
             "version": 1, "visibility_level": 1, "status": 1,
             "steps": 1, "tags": 1, "created_at": 1, "updated_at": 1,
         }},
-        {"$limit": limit},
+        # Safety cap only — relevance scoring + the real `limit` are applied
+        # in Python AFTER scoring (see below). Capping here (not at `limit`)
+        # ensures the most relevant SOPs aren't cut off before ranking.
+        {"$limit": 200},
     ]
 
     rows: list = []
@@ -213,6 +216,7 @@ async def search_kb(
         r["matched_steps"] = matched_steps
         rows.append(r)
     rows.sort(key=lambda x: x["score"], reverse=True)
+    rows = rows[:limit]  # apply the real result limit AFTER relevance ranking
 
     return {
         "query": q,
@@ -757,3 +761,41 @@ async def discard_sop(sop_id: str, payload: SOPActionPayload):
     await db.sops.delete_one(_doc_filter(sop))
     logger.info(f"[sop-kb] discarded SOP {sop.get('code')} by {payload.employee_id}")
     return {"ok": True, "discarded": sop.get("id") or sop.get("code")}
+
+
+class BulkPublishPayload(BaseModel):
+    employee_id: str
+    ids: List[str]
+
+
+@router.post("/drafts/bulk-publish")
+async def bulk_publish(payload: BulkPublishPayload):
+    """Approve & publish many drafts at once. Skips (rather than aborts) any
+    SOP the caller can't manage or that's missing a title / steps; returns a
+    per-id result so the UI can report 'published X, skipped Y'."""
+    user, rank = await _manager_or_403(payload.employee_id)
+    now = datetime.now(timezone.utc).isoformat()
+    results: list = []
+    for sid in payload.ids:
+        try:
+            sop = await db.sops.find_one(
+                {"$or": [{"id": sid}, {"code": sid}, {"sop_code": sid}]}, {"_id": 0})
+            if not sop:
+                results.append({"id": sid, "ok": False, "reason": "not found"}); continue
+            if rank < 3 and sop.get("created_by") != payload.employee_id:
+                results.append({"id": sid, "ok": False, "reason": "not owner"}); continue
+            if not (sop.get("title") or "").strip():
+                results.append({"id": sid, "ok": False, "reason": "no title"}); continue
+            if not _normalize_steps(sop.get("steps")):
+                results.append({"id": sid, "ok": False, "reason": "no steps"}); continue
+            set_fields = {"status": "approved", "updated_at": now,
+                          "published_by": payload.employee_id, "published_at": now}
+            if not sop.get("id"):
+                set_fields["id"] = sop.get("code") or sop.get("sop_code")
+            await db.sops.update_one(_doc_filter(sop), {"$set": set_fields})
+            results.append({"id": sid, "ok": True})
+        except Exception as e:
+            results.append({"id": sid, "ok": False, "reason": str(e)})
+    published = sum(1 for r in results if r["ok"])
+    logger.info(f"[sop-kb] bulk-publish by {payload.employee_id}: {published}/{len(payload.ids)} published")
+    return {"published": published, "skipped": len(results) - published, "results": results}

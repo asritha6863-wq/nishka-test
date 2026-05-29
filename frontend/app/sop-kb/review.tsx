@@ -60,6 +60,9 @@ export default function SOPKBReview() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [publishing, setPublishing] = useState(false);
 
   const load = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -83,6 +86,37 @@ export default function SOPKBReview() {
     setEditing(null);
   };
 
+  const toggleSelect = (id: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const exitSelect = () => { setSelectMode(false); setSelected(new Set()); };
+
+  const bulkPublish = async () => {
+    if (!user?.employee_id || selected.size === 0) return;
+    const ids = Array.from(selected);
+    setPublishing(true);
+    try {
+      const r = await api.post('/sop-kb/drafts/bulk-publish', { employee_id: user.employee_id, ids });
+      const published: number = r.data?.published || 0;
+      const skipped: number = r.data?.skipped || 0;
+      const okIds = new Set((r.data?.results || []).filter((x: any) => x.ok).map((x: any) => x.id));
+      setDrafts(prev => prev.filter(d => !okIds.has(d.id)));
+      exitSelect();
+      Alert.alert(
+        'Bulk publish',
+        `Published ${published} SOP${published === 1 ? '' : 's'}${skipped ? ` • ${skipped} skipped (missing title or steps)` : ''}.`,
+      );
+    } catch (e: any) {
+      Alert.alert('Bulk publish failed', e?.response?.data?.detail || e?.message || 'Error');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   if (editing) {
     return (
       <DraftEditor
@@ -98,11 +132,31 @@ export default function SOPKBReview() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>📝 Review Drafts</Text>
-        <View style={styles.countPill} testID="sop-kb-draft-count">
-          <Text style={styles.countPillText}>{drafts.length}</Text>
-        </View>
+        {selectMode ? (
+          <>
+            <TouchableOpacity onPress={exitSelect} style={styles.backArrow} testID="sop-kb-select-cancel">
+              <Ionicons name="close" size={24} color="#374151" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>{selected.size} selected</Text>
+            <TouchableOpacity onPress={() => setSelected(new Set(drafts.map(d => d.id)))} style={styles.selectAllBtn} testID="sop-kb-select-all">
+              <Text style={styles.selectAllText}>Select all</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            <BackButton />
+            <Text style={styles.headerTitle}>📝 Review Drafts</Text>
+            {drafts.length > 0 && (
+              <TouchableOpacity onPress={() => setSelectMode(true)} style={styles.selectAllBtn} testID="sop-kb-select-mode">
+                <Ionicons name="checkmark-done-outline" size={16} color={MAROON} />
+                <Text style={styles.selectAllText}>Select</Text>
+              </TouchableOpacity>
+            )}
+            <View style={styles.countPill} testID="sop-kb-draft-count">
+              <Text style={styles.countPillText}>{drafts.length}</Text>
+            </View>
+          </>
+        )}
       </View>
 
       {loading ? (
@@ -129,10 +183,16 @@ export default function SOPKBReview() {
             drafts.map(d => (
               <TouchableOpacity
                 key={d.id}
-                style={styles.card}
-                onPress={() => setEditing(d)}
+                style={[styles.card, selectMode && selected.has(d.id) && styles.cardSelected]}
+                onPress={() => (selectMode ? toggleSelect(d.id) : setEditing(d))}
+                onLongPress={() => { setSelectMode(true); toggleSelect(d.id); }}
                 testID={`sop-kb-draft-${d.id}`}
               >
+                {selectMode && (
+                  <View style={[styles.checkbox, selected.has(d.id) && styles.checkboxOn]} testID={`sop-kb-draft-check-${d.id}`}>
+                    {selected.has(d.id) && <Ionicons name="checkmark" size={14} color="#FFF" />}
+                  </View>
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cardTitle} numberOfLines={2}>{d.title}</Text>
                   <View style={styles.cardMetaRow}>
@@ -142,14 +202,34 @@ export default function SOPKBReview() {
                     {!!d.source_file_name && <><Text style={styles.cardDot}>•</Text><Text style={styles.cardMeta} numberOfLines={1}>{d.source_file_name}</Text></>}
                   </View>
                 </View>
-                <View style={styles.reviewPill}>
-                  <Text style={styles.reviewPillText}>Review</Text>
-                  <Ionicons name="chevron-forward" size={16} color={MAROON} />
-                </View>
+                {!selectMode && (
+                  <View style={styles.reviewPill}>
+                    <Text style={styles.reviewPillText}>Review</Text>
+                    <Ionicons name="chevron-forward" size={16} color={MAROON} />
+                  </View>
+                )}
               </TouchableOpacity>
             ))
           )}
         </ScrollView>
+      )}
+
+      {selectMode && selected.size > 0 && (
+        <View style={styles.bulkBar}>
+          <TouchableOpacity
+            style={[styles.publishBtn, { flex: 1 }, publishing && { opacity: 0.6 }]}
+            onPress={bulkPublish}
+            disabled={publishing}
+            testID="sop-kb-bulk-publish"
+          >
+            {publishing ? <ActivityIndicator color="#FFF" /> : (
+              <>
+                <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+                <Text style={styles.publishBtnText}>Approve & Publish ({selected.size})</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
       )}
     </SafeAreaView>
   );
@@ -340,6 +420,12 @@ const styles = StyleSheet.create({
   cardDot: { fontSize: 12, color: '#D1D5DB' },
   reviewPill: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FDF7F9', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   reviewPillText: { color: MAROON, fontWeight: '700', fontSize: 12 },
+  cardSelected: { borderColor: MAROON, backgroundColor: '#FDF7F9' },
+  checkbox: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#D1D5DB', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  checkboxOn: { backgroundColor: MAROON, borderColor: MAROON },
+  selectAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FDF7F9', marginRight: 8 },
+  selectAllText: { color: MAROON, fontWeight: '700', fontSize: 12 },
+  bulkBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', padding: 14, backgroundColor: '#FFF', borderTopWidth: 1, borderTopColor: '#E5E7EB' },
   emptyWrap: { alignItems: 'center', paddingTop: 60, paddingHorizontal: 24 },
   emptyTitle: { fontSize: 16, fontWeight: '700', color: '#374151', marginTop: 12 },
   emptyHint: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginTop: 6, lineHeight: 19 },
