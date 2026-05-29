@@ -148,7 +148,11 @@ export default function SOPKBUpload() {
       });
       Alert.alert(
         'SOP draft created',
-        `${r.data?.title || 'SOP'} — ${r.data?.steps_count || 0} steps extracted. Saved as draft for review.`,
+        `${r.data?.title || 'SOP'} — ${r.data?.steps_count || 0} steps extracted. Review the draft to publish it.`,
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Review now', onPress: () => router.push('/sop-kb/review' as any) },
+        ],
       );
       setPickedFile(null);
     } catch (e: any) {

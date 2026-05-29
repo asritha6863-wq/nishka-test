@@ -154,14 +154,24 @@ export default function SOPKnowledgeBaseSearch() {
           )}
         </View>
         {canUpload && (
-          <TouchableOpacity
-            style={styles.uploadBtn}
-            onPress={() => router.push('/sop-kb/upload' as any)}
-            testID="sop-kb-upload-btn"
-          >
-            <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
-            <Text style={styles.uploadBtnText}>Upload</Text>
-          </TouchableOpacity>
+          <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+            <TouchableOpacity
+              style={styles.draftsBtn}
+              onPress={() => router.push('/sop-kb/review' as any)}
+              testID="sop-kb-drafts-btn"
+            >
+              <Ionicons name="document-text-outline" size={18} color="#7E1B27" />
+              <Text style={styles.draftsBtnText}>Drafts</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.uploadBtn}
+              onPress={() => router.push('/sop-kb/upload' as any)}
+              testID="sop-kb-upload-btn"
+            >
+              <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
+              <Text style={styles.uploadBtnText}>Upload</Text>
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
@@ -357,6 +367,18 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   uploadBtnText: {color: '#FFF', fontSize: 12, fontWeight: '700'},
+  draftsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FDF7F9',
+    borderWidth: 1,
+    borderColor: '#7E1B27',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
+  },
+  draftsBtnText: {color: '#7E1B27', fontSize: 12, fontWeight: '700'},
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',

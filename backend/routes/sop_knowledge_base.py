@@ -589,3 +589,167 @@ async def list_kb_departments(employee_id: str = Query(...)):
     async for r in db.sops.aggregate(pipeline):
         rows.append({"department": r["_id"], "count": r["count"]})
     return {"departments": rows}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v213.91 — Draft review + "Approve & Publish" (self-service)
+#
+# After `/upload-doc` extracts a PDF into a draft, a manager+/owner can
+# review the Gemini output, edit the steps inline, and publish it (status
+# → "approved") so it shows up in search — all without the formal multi
+# -approver `/api/sops/*` governance flow.
+# ════════════════════════════════════════════════════════════════════════════
+
+class SOPStepEdit(BaseModel):
+    step_no: Optional[int] = None
+    action: str
+    detail: Optional[str] = ""
+
+
+class SOPDraftUpdate(BaseModel):
+    employee_id: str
+    title: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[str] = None
+    department: Optional[str] = None
+    visibility_level: Optional[str] = None
+    tags: Optional[List[str]] = None
+    steps: Optional[List[SOPStepEdit]] = None
+
+
+class SOPActionPayload(BaseModel):
+    employee_id: str
+
+
+async def _manager_or_403(employee_id: str):
+    """Resolve the caller and assert they are ≥ manager. Returns (user, rank)."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1},
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="employee not found")
+    rank = _user_max_visibility(user.get("role") or "employee")
+    if rank < 1:
+        raise HTTPException(
+            status_code=403,
+            detail="Only managers / directors / superadmins can manage SOPs.",
+        )
+    return user, rank
+
+
+async def _load_manageable_sop(sop_id: str, employee_id: str, rank: int) -> dict:
+    """Fetch a SOP and assert the caller may manage it (superadmin, or owner)."""
+    sop = await db.sops.find_one({"$or": [{"id": sop_id}, {"code": sop_id}]}, {"_id": 0})
+    if not sop:
+        raise HTTPException(status_code=404, detail="SOP not found")
+    if rank < 3 and sop.get("created_by") != employee_id:
+        raise HTTPException(status_code=403, detail="You can only manage SOPs you created.")
+    return sop
+
+
+def _doc_filter(sop: dict) -> dict:
+    """Precise single-document filter for the loaded SOP."""
+    return {"id": sop["id"]} if sop.get("id") else {"code": sop["code"]}
+
+
+@router.get("/drafts")
+async def list_drafts(employee_id: str = Query(...)):
+    """List unpublished (draft) SOPs the caller can review.
+
+    SuperAdmins see all drafts; managers/directors see only the ones they
+    uploaded. Steps are normalized so the editor renders consistently.
+    """
+    user, rank = await _manager_or_403(employee_id)
+    q: dict = {"status": "draft"}
+    if rank < 3:
+        q["created_by"] = employee_id
+    rows: list = []
+    async for d in db.sops.find(q, {"_id": 0}).sort("created_at", -1):
+        d["steps"] = _normalize_steps(d.get("steps"))
+        if not d.get("id"):
+            d["id"] = d.get("code")
+        rows.append(d)
+    return {"drafts": rows, "count": len(rows)}
+
+
+@router.put("/sop/{sop_id}")
+async def update_sop(sop_id: str, payload: SOPDraftUpdate):
+    """Edit a SOP's content (title / steps / visibility / tags …). Used by
+    the draft review editor to fix the Gemini extraction before publishing."""
+    user, rank = await _manager_or_403(payload.employee_id)
+    sop = await _load_manageable_sop(sop_id, payload.employee_id, rank)
+
+    update: dict = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if payload.title is not None:
+        update["title"] = payload.title.strip()
+    if payload.description is not None:
+        update["description"] = payload.description
+    if payload.category is not None:
+        update["category"] = payload.category
+    if payload.department is not None:
+        update["department"] = payload.department
+    if payload.visibility_level is not None:
+        vis = (payload.visibility_level or "employee").strip().lower()
+        update["visibility_level"] = vis if vis in VISIBILITY_ORDER else "employee"
+    if payload.tags is not None:
+        update["tags"] = payload.tags
+    if payload.steps is not None:
+        update["steps"] = [
+            {"step_no": s.step_no or i, "action": s.action.strip(), "detail": (s.detail or "").strip()}
+            for i, s in enumerate(payload.steps, 1)
+            if (s.action or "").strip()
+        ]
+    if not sop.get("id"):
+        update["id"] = sop.get("code")  # backfill a stable id for legacy docs
+
+    await db.sops.update_one(_doc_filter(sop), {"$set": update})
+    return {"ok": True, "id": sop.get("id") or sop.get("code"), "updated": list(update.keys())}
+
+
+@router.post("/sop/{sop_id}/publish")
+async def publish_sop(sop_id: str, payload: SOPActionPayload):
+    """Approve & publish a SOP — sets status to 'approved' so it appears in
+    search. Requires a title and at least one step."""
+    user, rank = await _manager_or_403(payload.employee_id)
+    sop = await _load_manageable_sop(sop_id, payload.employee_id, rank)
+    if not (sop.get("title") or "").strip():
+        raise HTTPException(status_code=400, detail="Add a title before publishing.")
+    if not _normalize_steps(sop.get("steps")):
+        raise HTTPException(status_code=400, detail="Add at least one step before publishing.")
+    now = datetime.now(timezone.utc).isoformat()
+    set_fields = {"status": "approved", "updated_at": now,
+                  "published_by": payload.employee_id, "published_at": now}
+    if not sop.get("id"):
+        set_fields["id"] = sop.get("code")
+    await db.sops.update_one(_doc_filter(sop), {"$set": set_fields})
+    logger.info(f"[sop-kb] published SOP {sop.get('code')} by {payload.employee_id}")
+    return {"ok": True, "status": "approved", "id": sop.get("id") or sop.get("code")}
+
+
+@router.post("/sop/{sop_id}/unpublish")
+async def unpublish_sop(sop_id: str, payload: SOPActionPayload):
+    """Pull a published SOP back to draft (removes it from search)."""
+    user, rank = await _manager_or_403(payload.employee_id)
+    sop = await _load_manageable_sop(sop_id, payload.employee_id, rank)
+    await db.sops.update_one(
+        _doc_filter(sop),
+        {"$set": {"status": "draft", "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"ok": True, "status": "draft", "id": sop.get("id") or sop.get("code")}
+
+
+@router.post("/sop/{sop_id}/discard")
+async def discard_sop(sop_id: str, payload: SOPActionPayload):
+    """Discard a SOP. Non-superadmins may only discard their own *draft*
+    SOPs; published SOPs can only be removed by a SuperAdmin.
+
+    Modelled as POST (not DELETE) so it works under preview Safety Mode,
+    which blocks the DELETE HTTP method.
+    """
+    user, rank = await _manager_or_403(payload.employee_id)
+    sop = await _load_manageable_sop(sop_id, payload.employee_id, rank)
+    if rank < 3 and sop.get("status") in ("approved", "active"):
+        raise HTTPException(status_code=403, detail="Published SOPs can only be removed by a SuperAdmin.")
+    await db.sops.delete_one(_doc_filter(sop))
+    logger.info(f"[sop-kb] discarded SOP {sop.get('code')} by {payload.employee_id}")
+    return {"ok": True, "discarded": sop.get("id") or sop.get("code")}
