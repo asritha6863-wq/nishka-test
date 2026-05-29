@@ -44,7 +44,8 @@
     },
     "plugins": [
       "expo-router",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-font"
     ],
     "extra": {
       "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",
