@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base
 
 # API documentation metadata
 tags_metadata = [
@@ -80,6 +80,7 @@ app.include_router(schemes.router)
 app.include_router(notifications.router)
 app.include_router(settings.router)
 app.include_router(sops.router)
+app.include_router(sop_knowledge_base.router)
 app.include_router(tasks.router)
 app.include_router(tickets.router)
 app.include_router(targets.router)

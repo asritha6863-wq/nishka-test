@@ -1,0 +1,539 @@
+"""SOP Knowledge Base — search-first UX (v213.89).
+
+User asked for a search-driven knowledge base instead of the legacy
+"library browse" experience. Three core capabilities live here:
+
+  1. **Visibility cascade**: every SOP carries `visibility_level` from
+     the set {employee, manager, director, superadmin}. A user can see
+     SOPs at-or-below their tier so:
+       • employees see only `employee`
+       • managers see `employee` + `manager`
+       • directors see `employee` + `manager` + `director`
+       • superadmins see everything
+     Existing SOPs without an explicit level default to `employee` (most
+     permissive baseline so nothing disappears on rollout).
+
+  2. **Search endpoint** (`/api/sop-kb/search`): MongoDB text-index
+     scored search across title, description, step text, department,
+     and tags. Returns ranked results with the user's RBAC visibility
+     applied. Each hit carries the matched step indexes so the frontend
+     can highlight the relevant steps in the procedure view.
+
+  3. **Bulk upload** (`/api/sop-kb/upload-doc`): accepts PDF / DOCX /
+     plain-text and uses the Emergent LLM key (Gemini) to extract
+     `{title, summary, steps[]}` structured content. Saves as a draft
+     SOP that the uploader (HR / SuperAdmin) can review + tag with
+     visibility_level + department before publishing.
+
+Endpoints intentionally use a separate `/api/sop-kb/` prefix from the
+older `/api/sops/` namespace — the existing acknowledgement +
+daily-checklist machinery in `sops.py` stays untouched.
+"""
+from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Form
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from datetime import datetime, timezone
+import uuid
+import logging
+
+from database import db, EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/sop-kb", tags=["SOP Knowledge Base"])
+
+# Cascade order — index = tier rank. Higher rank = more privileged.
+VISIBILITY_ORDER = ["employee", "manager", "director", "superadmin"]
+
+
+def _user_max_visibility(role: str) -> int:
+    """Return the highest visibility tier rank a role can see.
+
+    Role → tier mapping:
+      • superadmin / chairman / coo / cfo → superadmin (3)
+      • director / regional_head / national_head → director (2)
+      • manager / store_manager / area_manager / cluster_head → manager (1)
+      • everyone else (employee / sales / cashier / …) → employee (0)
+    """
+    r = (role or "").lower().strip()
+    if r in ("superadmin", "chairman", "coo", "cfo", "ceo"):
+        return 3  # superadmin
+    if r in ("director", "regional_head", "national_head", "zonal_head", "regional_director"):
+        return 2  # director
+    if r in ("manager", "store_manager", "area_manager", "cluster_head",
+              "store_head", "assistant_manager", "senior_manager",
+              "assistant_store_head", "hr", "hr_manager"):
+        return 1  # manager
+    return 0  # employee
+
+
+def _visibility_filter_for_role(role: str) -> dict:
+    """Build the Mongo $in filter that restricts a query to SOPs the
+    user's role is permitted to see (cascade)."""
+    rank = _user_max_visibility(role)
+    visible = VISIBILITY_ORDER[: rank + 1]
+    # SOPs without `visibility_level` default to "employee" — everyone
+    # can see them. The OR captures both the explicit-level docs and
+    # legacy untagged ones.
+    return {"$or": [
+        {"visibility_level": {"$in": visible}},
+        {"visibility_level": {"$exists": False}},
+        {"visibility_level": None},
+    ]}
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Search
+
+@router.get("/search")
+async def search_kb(
+    q: str = Query(..., min_length=2, description="Free-text search query"),
+    employee_id: str = Query(..., description="Caller — used to scope visibility"),
+    department: Optional[str] = Query(None, description="Optional department filter"),
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Search SOPs by free-text query, scoped to the caller's visibility tier.
+
+    Uses Mongo's regex search (no text index dependency) for portability;
+    the result set is small (≤ 50) and the SOP collection is tiny enough
+    that this is fast in practice. If we ever scale past 5k SOPs, swap
+    in `$text` after creating the appropriate text index.
+    """
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="employee not found")
+    role = user.get("role") or "employee"
+
+    vis_filter = _visibility_filter_for_role(role)
+    # v213.89.1 — Split the query into words so "sales return gold" matches
+    # SOPs containing ANY of those tokens (with multi-token hits scoring
+    # higher). Single-word queries fall through to the same path.
+    raw_tokens = [t for t in q.lower().split() if len(t) >= 2]
+    if not raw_tokens:
+        raw_tokens = [q.lower()]
+
+    def _re(token: str) -> dict:
+        # Escape regex metacharacters in the user's query so an accidental
+        # `(` or `*` doesn't crash Mongo.
+        import re as _re_mod
+        return {"$regex": _re_mod.escape(token), "$options": "i"}
+
+    or_terms = []
+    for tok in raw_tokens:
+        rx = _re(tok)
+        or_terms.extend([
+            {"title": rx},
+            {"description": rx},
+            {"category": rx},
+            {"department": rx},
+            {"tags": rx},
+            {"steps.action": rx},
+            {"steps.detail": rx},
+        ])
+
+    match: dict = {"$and": [vis_filter, {"$or": or_terms}]}
+    if department:
+        match["$and"].append({"department": {"$regex": f"^{department}$", "$options": "i"}})
+    # Only show approved + active SOPs in search.
+    match["$and"].append({"status": {"$in": ["approved", "active"]}})
+
+    pipeline = [
+        {"$match": match},
+        {"$project": {
+            "_id": 0, "id": 1, "code": 1, "title": 1, "category": 1,
+            "department": 1, "country_scope": 1, "description": 1,
+            "version": 1, "visibility_level": 1, "status": 1,
+            "steps": 1, "tags": 1, "created_at": 1, "updated_at": 1,
+        }},
+        {"$limit": limit},
+    ]
+
+    rows: list = []
+    async for r in db.sops.aggregate(pipeline):
+        # v213.89.2 — Legacy SOPs (~41 of 46 in this DB) don't have an
+        # `id` field — they were created before the schema standardised
+        # on UUID. Fall back to `code` so the frontend always has a
+        # stable identifier to deep-link with.
+        if not r.get("id"):
+            r["id"] = r.get("code") or "—"
+        # v213.89.1 — Per-token relevance scoring. Title match = 10, exact
+        # phrase match = +25 bonus, description = 5, category/department = 3,
+        # step text = 2 (per matched step). Sums across all tokens so a hit
+        # on multiple words ranks above a hit on one.
+        title_l = (r.get("title") or "").lower()
+        desc_l  = (r.get("description") or "").lower()
+        cat_l   = (r.get("category") or "").lower()
+        dept_l  = (r.get("department") or "").lower()
+        score = 0
+        # Phrase bonus when the original full query appears together
+        ql_full = q.lower().strip()
+        if ql_full in title_l: score += 25
+        elif ql_full in desc_l: score += 12
+        for tok in raw_tokens:
+            if tok in title_l: score += 10
+            if tok in desc_l:  score += 5
+            if tok in cat_l:   score += 3
+            if tok in dept_l:  score += 3
+        # Step text — track which steps matched (any token).
+        matched_steps: list = []
+        for i, st in enumerate(r.get("steps") or []):
+            blob = " ".join(filter(None, [str(st.get("action") or ""),
+                                            str(st.get("detail") or "")])).lower()
+            for tok in raw_tokens:
+                if tok in blob:
+                    matched_steps.append(i)
+                    score += 2
+                    break  # one match per step is enough
+        r["score"] = score
+        r["matched_steps"] = matched_steps
+        rows.append(r)
+    rows.sort(key=lambda x: x["score"], reverse=True)
+
+    return {
+        "query": q,
+        "department": department,
+        "role": role,
+        "visibility_tier": VISIBILITY_ORDER[_user_max_visibility(role)],
+        "results": rows,
+        "count": len(rows),
+    }
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Visibility helper for the existing GET /sops endpoint
+
+@router.get("/visibility-info/{employee_id}")
+async def get_visibility_info(employee_id: str):
+    """Return the visibility tier the caller is allowed to see — useful
+    for the frontend to show or hide create/edit affordances."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="employee not found")
+    role = user.get("role") or "employee"
+    rank = _user_max_visibility(role)
+    return {
+        "role": role,
+        "tier_rank": rank,
+        "tier_name": VISIBILITY_ORDER[rank],
+        "can_see": VISIBILITY_ORDER[: rank + 1],
+        "can_assign_levels": VISIBILITY_ORDER[: rank + 1] if rank >= 1 else [],
+    }
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Bulk upload — paste structured content (Option 4c)
+
+class SOPStepBulk(BaseModel):
+    step_no: Optional[int] = None
+    action: str
+    detail: Optional[str] = ""
+
+
+class KBUploadOne(BaseModel):
+    title: str
+    description: str = ""
+    department: str = "General"
+    category: str = "General"
+    country_scope: str = "UAE"
+    visibility_level: str = "employee"  # employee | manager | director | superadmin
+    tags: List[str] = []
+    steps: List[SOPStepBulk] = []
+    requires_daily_checklist: bool = False
+    roles_applicable: List[str] = []
+    status: str = "approved"  # approved or draft
+
+
+class KBUploadBatch(BaseModel):
+    employee_id: str  # uploader (HR / SuperAdmin)
+    sops: List[KBUploadOne]
+
+
+@router.post("/upload-batch")
+async def upload_batch(payload: KBUploadBatch):
+    """Bulk-create SOPs from paste-able structured content (Option 4c).
+
+    Each SOP is normalised + assigned a UUID `id` + a code if missing.
+    Visibility level defaults to "employee" if not specified.
+    Returns per-row status so partial failures are visible.
+    """
+    uploader = await db.users.find_one(
+        {"employee_id": payload.employee_id},
+        {"_id": 0, "role": 1, "name": 1},
+    )
+    if not uploader:
+        raise HTTPException(status_code=404, detail="uploader not found")
+    role = uploader.get("role") or "employee"
+    if _user_max_visibility(role) < 1:
+        raise HTTPException(
+            status_code=403,
+            detail="Only managers / directors / superadmins can upload SOPs.",
+        )
+
+    results: list = []
+    now = datetime.now(timezone.utc).isoformat()
+    for idx, sop in enumerate(payload.sops):
+        try:
+            vis = (sop.visibility_level or "employee").strip().lower()
+            if vis not in VISIBILITY_ORDER:
+                vis = "employee"
+            steps_norm = []
+            for i, st in enumerate(sop.steps, 1):
+                steps_norm.append({
+                    "step_no": st.step_no or i,
+                    "action": st.action,
+                    "detail": st.detail or "",
+                })
+            doc = {
+                "id": str(uuid.uuid4()),
+                "code": f"SOP-{datetime.now(timezone.utc).strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}",
+                "title": sop.title,
+                "description": sop.description,
+                "department": sop.department,
+                "category": sop.category,
+                "country_scope": sop.country_scope,
+                "visibility_level": vis,
+                "tags": sop.tags,
+                "steps": steps_norm,
+                "requires_daily_checklist": sop.requires_daily_checklist,
+                "roles_applicable": sop.roles_applicable,
+                "status": sop.status if sop.status in ("draft", "approved", "active") else "approved",
+                "version": "1.0",
+                "created_by": payload.employee_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            await db.sops.insert_one(doc)
+            results.append({"idx": idx, "ok": True, "id": doc["id"], "code": doc["code"]})
+        except Exception as e:
+            logger.warning(f"[sop-kb] upload row {idx} failed: {e}")
+            results.append({"idx": idx, "ok": False, "error": str(e)})
+    ok_count = sum(1 for r in results if r["ok"])
+    return {"uploaded": ok_count, "failed": len(results) - ok_count, "results": results}
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# PDF / DOCX ingestion (Option 4d) — LLM-extracted structured steps
+
+@router.post("/upload-doc")
+async def upload_doc(
+    employee_id: str = Form(...),
+    file: UploadFile = File(...),
+    department: str = Form("General"),
+    visibility_level: str = Form("employee"),
+):
+    """Parse a PDF / DOCX / TXT into structured SOP steps via Emergent LLM.
+
+    The uploader's role must be ≥ manager. The extracted SOP is saved as
+    `status="draft"` so HR can review/edit before publishing. Returns
+    `{id, code, title, steps_count, raw_chars}` so the frontend can deep
+    -link straight to the new SOP for review.
+    """
+    uploader = await db.users.find_one(
+        {"employee_id": employee_id}, {"_id": 0, "role": 1},
+    )
+    if not uploader:
+        raise HTTPException(status_code=404, detail="uploader not found")
+    if _user_max_visibility(uploader.get("role") or "") < 1:
+        raise HTTPException(status_code=403, detail="Only managers / directors / superadmins can upload SOP docs.")
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="empty file")
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="file too large (max 10 MB)")
+
+    fname = (file.filename or "").lower()
+    text = ""
+    try:
+        if fname.endswith(".pdf"):
+            from io import BytesIO
+            try:
+                import pdfplumber
+                with pdfplumber.open(BytesIO(raw)) as pdf:
+                    text = "\n".join((p.extract_text() or "") for p in pdf.pages)
+            except Exception:
+                # Fallback to a naïve text decode
+                text = raw.decode("latin-1", errors="ignore")
+        elif fname.endswith(".docx"):
+            from io import BytesIO
+            try:
+                from docx import Document  # python-docx (already in requirements)
+                d = Document(BytesIO(raw))
+                text = "\n".join(p.text for p in d.paragraphs if p.text.strip())
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"docx parse failed: {e}")
+        else:
+            text = raw.decode("utf-8", errors="ignore")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"unable to read file: {e}")
+
+    if len(text.strip()) < 30:
+        raise HTTPException(status_code=400, detail="document carries no extractable text")
+
+    # Trim very large docs so the LLM call stays cheap — first ~24k chars
+    # is plenty for an SOP (≈ 8 pages of dense content).
+    text_for_llm = text[:24000]
+
+    if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
+        raise HTTPException(
+            status_code=503,
+            detail="LLM extraction unavailable — emergentintegrations not configured",
+        )
+
+    extraction_prompt = (
+        "You are extracting an SOP (Standard Operating Procedure) from "
+        "a document.\n\nReturn STRICT JSON in this shape — no prose "
+        "before/after, no markdown:\n"
+        "{\n"
+        '  "title": "<short SOP title>",\n'
+        '  "description": "<1-2 sentence summary of what the SOP covers>",\n'
+        '  "category": "<best-guess category>",\n'
+        '  "tags": ["...", "..."],\n'
+        '  "steps": [\n'
+        '    {"step_no": 1, "action": "<imperative verb-led step heading>", "detail": "<1-3 sentence elaboration>"}\n'
+        "  ]\n"
+        "}\n\n"
+        "Rules:\n"
+        " - The `steps[]` array MUST be ordered. Number consecutively from 1.\n"
+        " - 4 to 15 steps is typical. Don't pad — collapse trivial sub-steps.\n"
+        " - The `action` must start with an imperative verb (Verify, Capture, Print, Hand over, …).\n"
+        " - The `detail` must be 1-3 plain sentences. No bullet points inside detail.\n"
+        " - Strip page numbers / headers / footers / boilerplate.\n\n"
+        "Document text:\n---\n"
+        f"{text_for_llm}\n---\n"
+    )
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"sop-extract-{uuid.uuid4().hex[:8]}",
+            system_message="You convert procedure documents into clean, structured JSON.",
+        ).with_model("gemini", "gemini-2.5-flash")
+        msg = UserMessage(text=extraction_prompt)
+        llm_out = await chat.send_message(msg)
+    except Exception as e:
+        logger.exception("[sop-kb] LLM extraction failed")
+        raise HTTPException(status_code=502, detail=f"LLM extraction failed: {e}")
+
+    # Strip code-fence wrappers if the model added any.
+    import json
+    llm_text = (llm_out or "").strip()
+    if llm_text.startswith("```"):
+        llm_text = llm_text.strip("`")
+        if llm_text.lower().startswith("json"):
+            llm_text = llm_text[4:].lstrip()
+    try:
+        parsed = json.loads(llm_text)
+    except json.JSONDecodeError:
+        # Try to slice from first { to last }
+        a = llm_text.find("{"); b = llm_text.rfind("}")
+        if a >= 0 and b > a:
+            try:
+                parsed = json.loads(llm_text[a:b + 1])
+            except json.JSONDecodeError as e:
+                raise HTTPException(status_code=502,
+                                    detail=f"LLM returned invalid JSON: {e}")
+        else:
+            raise HTTPException(status_code=502, detail="LLM returned no JSON")
+
+    title = (parsed.get("title") or file.filename or "Untitled SOP").strip()
+    description = (parsed.get("description") or "").strip()
+    category = (parsed.get("category") or "General").strip()
+    tags_in = parsed.get("tags") or []
+    tags = [str(t).strip() for t in tags_in if str(t).strip()] if isinstance(tags_in, list) else []
+    steps_in = parsed.get("steps") or []
+    steps_out = []
+    for i, st in enumerate(steps_in, 1):
+        if not isinstance(st, dict):
+            continue
+        steps_out.append({
+            "step_no": int(st.get("step_no") or i),
+            "action": str(st.get("action") or "").strip()[:300],
+            "detail": str(st.get("detail") or "").strip()[:1200],
+        })
+
+    if not steps_out:
+        raise HTTPException(status_code=422,
+                            detail="LLM produced no usable steps — try a different file.")
+
+    vis = (visibility_level or "employee").strip().lower()
+    if vis not in VISIBILITY_ORDER:
+        vis = "employee"
+
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()),
+        "code": f"SOP-{datetime.now(timezone.utc).strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}",
+        "title": title,
+        "description": description,
+        "department": department,
+        "category": category,
+        "country_scope": "UAE",
+        "visibility_level": vis,
+        "tags": tags,
+        "steps": steps_out,
+        "requires_daily_checklist": False,
+        "roles_applicable": [],
+        "status": "draft",  # uploader reviews & approves before going live
+        "version": "1.0",
+        "created_by": employee_id,
+        "created_at": now,
+        "updated_at": now,
+        "source_file_name": file.filename,
+        "source_file_chars": len(text),
+    }
+    await db.sops.insert_one(doc)
+    logger.info(f"[sop-kb] uploaded doc → SOP {doc['code']} ({len(steps_out)} steps)")
+    return {
+        "ok": True,
+        "id": doc["id"],
+        "code": doc["code"],
+        "title": title,
+        "steps_count": len(steps_out),
+        "raw_chars": len(text),
+        "status": "draft",
+    }
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Get one SOP by id (returns the full step list, scoped by visibility)
+
+@router.get("/sop/{sop_id}")
+async def get_sop_for_user(sop_id: str, employee_id: str = Query(...)):
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="employee not found")
+    role = user.get("role") or "employee"
+    sop = await db.sops.find_one(
+        {"$and": [{"id": sop_id}, _visibility_filter_for_role(role)]},
+        {"_id": 0},
+    )
+    if not sop:
+        # Don't reveal whether the SOP exists at all — could be a privacy leak
+        raise HTTPException(status_code=404, detail="SOP not found")
+    return sop
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Departments list (used by the search page filter chips)
+
+@router.get("/departments")
+async def list_kb_departments(employee_id: str = Query(...)):
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="employee not found")
+    role = user.get("role") or "employee"
+    pipeline = [
+        {"$match": {"$and": [
+            _visibility_filter_for_role(role),
+            {"status": {"$in": ["approved", "active"]}},
+        ]}},
+        {"$group": {"_id": {"$ifNull": ["$department", "General"]},
+                     "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+    ]
+    rows = []
+    async for r in db.sops.aggregate(pipeline):
+        rows.append({"department": r["_id"], "count": r["count"]})
+    return {"departments": rows}

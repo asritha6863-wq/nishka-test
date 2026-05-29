@@ -808,7 +808,11 @@ async def get_my_tasks_legacy(employee_id: str, include_completed: bool = False)
 
 @router.get("/unified/{employee_id}")
 async def get_unified_tasks(employee_id: str):
-    today_dt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    # v213.89 — Anchor "today" to UAE midnight (UTC+4) so a task completed
+    # at 11 PM UAE doesn't read as "yesterday" until 4 AM UAE the next day
+    # (user-reported: "daily task is not repeating every day once completed").
+    from helpers.uae_date import uae_day_start_utc
+    today_dt = uae_day_start_utc()
 
     employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not employee:

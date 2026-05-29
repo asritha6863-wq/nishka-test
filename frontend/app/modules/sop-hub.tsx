@@ -16,11 +16,14 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, sopAPI } from '../../services/api';
 
-// Sub-tabs for SOP Hub with sub-module RBAC mapping
+// Sub-tabs for SOP Hub with sub-module RBAC mapping.
+// v213.89 — "Search" replaces "Library" as the primary discovery surface.
+// Library is kept as a secondary tab so legacy browse still works.
 const SOP_TABS = [
   { key: 'daily-tasks', label: 'Daily Tasks', icon: 'checkbox-outline', rbacModule: 'sop_daily', rbacAction: 'view' },
-  { key: 'my-sops', label: 'My SOPs', icon: 'list-outline', rbacModule: 'sop_library', rbacAction: 'view' },
-  { key: 'library', label: 'Library', icon: 'library-outline', rbacModule: 'sop_library', rbacAction: 'view' },
+  { key: 'search',     label: '🔍 Search',  icon: 'search-outline',   rbacModule: 'sop_library', rbacAction: 'view' },
+  { key: 'my-sops',    label: 'My SOPs',    icon: 'list-outline',     rbacModule: 'sop_library', rbacAction: 'view' },
+  { key: 'library',    label: 'Library',    icon: 'library-outline',  rbacModule: 'sop_library', rbacAction: 'view' },
   { key: 'ai-generator', label: 'AI Generator', icon: 'sparkles-outline', rbacModule: 'sop_generate', rbacAction: 'view' },
   { key: 'assignments', label: 'Assignments', icon: 'git-branch-outline', rbacModule: 'sop', rbacAction: 'add' },
   { key: 'by-role', label: 'By Role', icon: 'people-outline', rbacModule: 'sop', rbacAction: 'add' },
@@ -180,7 +183,15 @@ export default function SOPHubPage() {
             <TouchableOpacity
               key={tab.key}
               style={[styles.tab, activeTab === tab.key && styles.tabActive]}
-              onPress={() => setActiveTab(tab.key)}
+              onPress={() => {
+                // v213.89 — Search tab navigates to the dedicated KB page
+                // (search-first UX with role-cascaded visibility).
+                if (tab.key === 'search') {
+                  router.push('/sop-kb' as any);
+                  return;
+                }
+                setActiveTab(tab.key);
+              }}
               data-testid={`tab-${tab.key}`}
             >
               <Ionicons 

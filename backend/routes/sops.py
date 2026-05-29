@@ -890,19 +890,13 @@ async def get_daily_tasks(employee_id: str):
     
     user_role = employee.get("role", "employee")
     
-    # Calculate UAE "business day" start (2 AM UAE = 10 PM UTC previous day)
-    # UAE is UTC+4, so 2 AM UAE = 22:00 UTC previous day
-    now_utc = datetime.utcnow()
-    uae_hour = (now_utc.hour + 4) % 24  # Approximate UAE hour
-    
-    # If it's before 2 AM UAE (before 22:00 UTC if same day, or anytime after midnight UTC)
-    # we consider it still "yesterday's" business day
-    if now_utc.hour < 22:  # Before 10 PM UTC (2 AM UAE next day)
-        # Same calendar day, reset at 10 PM UTC previous day
-        today_reset = now_utc.replace(hour=22, minute=0, second=0, microsecond=0) - timedelta(days=1)
-    else:
-        # After 10 PM UTC, new business day
-        today_reset = now_utc.replace(hour=22, minute=0, second=0, microsecond=0)
+    # v213.89 — UAE-anchored business day. The previous implementation
+    # used a 2 AM UAE reset which left tasks marked done all night and
+    # then briefly reset between 2 AM and morning. User asked for clean
+    # daily progress: reset exactly at UAE midnight (00:00 UAE = 20:00
+    # UTC previous day).
+    from helpers.uae_date import uae_day_start_utc
+    today_reset = uae_day_start_utc()
     
     # Get SOPs that:
     # 1. Have daily checklist enabled
@@ -1016,7 +1010,10 @@ async def get_daily_tasks(employee_id: str):
 @router.post("/sops/daily-tasks/complete")
 async def complete_daily_task(data: DailyTaskComplete):
     """Mark a daily task as complete"""
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    # v213.89 — Anchor today to UAE midnight so completions land in the
+    # correct UAE business day (not UTC midnight).
+    from helpers.uae_date import uae_day_start_utc
+    today = uae_day_start_utc()
     
     # Check if already completed today
     existing = await db.sop_daily_completions.find_one({
@@ -1045,7 +1042,9 @@ async def complete_daily_task(data: DailyTaskComplete):
 @router.delete("/sops/daily-tasks/uncomplete")
 async def uncomplete_daily_task(employee_id: str, sop_code: str, step_no: int):
     """Undo a daily task completion (uncheck)"""
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    # v213.89 — UAE-anchored business day (see /sops/daily-tasks/{eid})
+    from helpers.uae_date import uae_day_start_utc
+    today = uae_day_start_utc()
     
     result = await db.sop_daily_completions.delete_one({
         "employee_id": employee_id,
@@ -1062,7 +1061,9 @@ async def uncomplete_daily_task(employee_id: str, sop_code: str, step_no: int):
 @router.get("/sops/daily-tasks/stats/{employee_id}")
 async def get_daily_task_stats(employee_id: str):
     """Get today's task completion stats for dashboard pie chart"""
-    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    # v213.89 — UAE-anchored business day
+    from helpers.uae_date import uae_day_start_utc
+    today = uae_day_start_utc()
     
     # Get employee info
     employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
