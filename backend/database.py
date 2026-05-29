@@ -25,9 +25,10 @@ EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 
 # Optional: emergentintegrations only available in Emergent environment
 try:
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
     EMERGENT_AVAILABLE = True
 except ImportError:
     EMERGENT_AVAILABLE = False
     LlmChat = None
     UserMessage = None
+    FileContentWithMimeType = None

@@ -27,6 +27,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check REACT_APP_BACKEND_URL in /app/frontend/.env
+- **IMPORTANT (fork env, 2026-05-29):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404 and root serves only a "Loading…" shell. The LIVE working preview URL (frontend UI + `/api`) is **`EXPO_PUBLIC_BACKEND_URL` = `https://employee-dashboard-46.preview.emergentagent.com`**. The frontend prefers `EXPO_PUBLIC_BACKEND_URL`, so the app works. Use `employee-dashboard-46` for any browser/curl e2e testing.
 - Health check: GET /api/health
 - Login: POST /api/login with {"employee_id": "006", "password": "1"}
 

@@ -36,13 +36,34 @@ from datetime import datetime, timezone
 import uuid
 import logging
 
-from database import db, EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
+from database import db, EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage, FileContentWithMimeType
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/sop-kb", tags=["SOP Knowledge Base"])
 
 # Cascade order — index = tier rank. Higher rank = more privileged.
 VISIBILITY_ORDER = ["employee", "manager", "director", "superadmin"]
+
+
+def _normalize_steps(steps) -> list:
+    """Map legacy `step_title` / `step_description` step fields onto the
+    standardised `action` / `detail` shape so the frontend (and search
+    scoring) only ever read one schema. ~41 of the 51 SOPs in this DB
+    predate the standardisation and would otherwise render blank steps.
+    """
+    out: list = []
+    for i, st in enumerate(steps or [], 1):
+        if not isinstance(st, dict):
+            continue
+        action = st.get("action") or st.get("step_title") or ""
+        detail = st.get("detail") or st.get("step_description") or ""
+        out.append({
+            "step_no": st.get("step_no") or i,
+            "action": action,
+            "detail": detail,
+        })
+    return out
+
 
 
 def _user_max_visibility(role: str) -> int:
@@ -128,6 +149,8 @@ async def search_kb(
             {"tags": rx},
             {"steps.action": rx},
             {"steps.detail": rx},
+            {"steps.step_title": rx},
+            {"steps.step_description": rx},
         ])
 
     match: dict = {"$and": [vis_filter, {"$or": or_terms}]}
@@ -173,6 +196,9 @@ async def search_kb(
             if tok in desc_l:  score += 5
             if tok in cat_l:   score += 3
             if tok in dept_l:  score += 3
+        # Normalise legacy `step_title`/`step_description` → `action`/`detail`
+        # so the frontend renders all SOPs (most predate the new schema).
+        r["steps"] = _normalize_steps(r.get("steps"))
         # Step text — track which steps matched (any token).
         matched_steps: list = []
         for i, st in enumerate(r.get("steps") or []):
@@ -341,18 +367,30 @@ async def upload_doc(
     if len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="file too large (max 10 MB)")
 
+    if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
+        raise HTTPException(
+            status_code=503,
+            detail="LLM extraction unavailable — emergentintegrations not configured",
+        )
+
+    import tempfile
+    import os as _os
+
     fname = (file.filename or "").lower()
-    text = ""
+    text = ""             # populated for DOCX / TXT (text-mode extraction)
+    pdf_tmp_path = None   # populated for PDF (sent directly to Gemini)
+    use_file_attachment = False
+
     try:
         if fname.endswith(".pdf"):
-            from io import BytesIO
-            try:
-                import pdfplumber
-                with pdfplumber.open(BytesIO(raw)) as pdf:
-                    text = "\n".join((p.extract_text() or "") for p in pdf.pages)
-            except Exception:
-                # Fallback to a naïve text decode
-                text = raw.decode("latin-1", errors="ignore")
+            # v213.90 — send the PDF directly to Gemini (native multimodal
+            # ingestion). This handles scanned / image-based PDFs that plain
+            # pdfplumber text extraction silently drops. The SDK needs a path
+            # on disk, so spool the bytes to a temp file.
+            fd, pdf_tmp_path = tempfile.mkstemp(suffix=".pdf")
+            with _os.fdopen(fd, "wb") as tf:
+                tf.write(raw)
+            use_file_attachment = True
         elif fname.endswith(".docx"):
             from io import BytesIO
             try:
@@ -366,22 +404,15 @@ async def upload_doc(
     except HTTPException:
         raise
     except Exception as e:
+        if pdf_tmp_path:
+            try: _os.remove(pdf_tmp_path)
+            except OSError: pass
         raise HTTPException(status_code=400, detail=f"unable to read file: {e}")
 
-    if len(text.strip()) < 30:
+    if not use_file_attachment and len(text.strip()) < 30:
         raise HTTPException(status_code=400, detail="document carries no extractable text")
 
-    # Trim very large docs so the LLM call stays cheap — first ~24k chars
-    # is plenty for an SOP (≈ 8 pages of dense content).
-    text_for_llm = text[:24000]
-
-    if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
-        raise HTTPException(
-            status_code=503,
-            detail="LLM extraction unavailable — emergentintegrations not configured",
-        )
-
-    extraction_prompt = (
+    base_prompt = (
         "You are extracting an SOP (Standard Operating Procedure) from "
         "a document.\n\nReturn STRICT JSON in this shape — no prose "
         "before/after, no markdown:\n"
@@ -400,9 +431,13 @@ async def upload_doc(
         " - The `action` must start with an imperative verb (Verify, Capture, Print, Hand over, …).\n"
         " - The `detail` must be 1-3 plain sentences. No bullet points inside detail.\n"
         " - Strip page numbers / headers / footers / boilerplate.\n\n"
-        "Document text:\n---\n"
-        f"{text_for_llm}\n---\n"
     )
+    if use_file_attachment:
+        extraction_prompt = base_prompt + "The SOP document is attached. Extract the procedure from it.\n"
+    else:
+        # Trim very large docs so the LLM call stays cheap — first ~24k chars
+        # is plenty for an SOP (≈ 8 pages of dense content).
+        extraction_prompt = base_prompt + "Document text:\n---\n" + text[:24000] + "\n---\n"
 
     try:
         chat = LlmChat(
@@ -410,11 +445,19 @@ async def upload_doc(
             session_id=f"sop-extract-{uuid.uuid4().hex[:8]}",
             system_message="You convert procedure documents into clean, structured JSON.",
         ).with_model("gemini", "gemini-2.5-flash")
-        msg = UserMessage(text=extraction_prompt)
+        if use_file_attachment:
+            pdf_file = FileContentWithMimeType(file_path=pdf_tmp_path, mime_type="application/pdf")
+            msg = UserMessage(text=extraction_prompt, file_contents=[pdf_file])
+        else:
+            msg = UserMessage(text=extraction_prompt)
         llm_out = await chat.send_message(msg)
     except Exception as e:
         logger.exception("[sop-kb] LLM extraction failed")
         raise HTTPException(status_code=502, detail=f"LLM extraction failed: {e}")
+    finally:
+        if pdf_tmp_path:
+            try: _os.remove(pdf_tmp_path)
+            except OSError: pass
 
     # Strip code-fence wrappers if the model added any.
     import json
@@ -462,6 +505,9 @@ async def upload_doc(
         vis = "employee"
 
     now = datetime.now(timezone.utc).isoformat()
+    # For PDFs sent directly to Gemini, `text` is empty — fall back to the raw
+    # byte count so the audit field still reflects the document's size.
+    source_chars = len(text) if text else len(raw)
     doc = {
         "id": str(uuid.uuid4()),
         "code": f"SOP-{datetime.now(timezone.utc).strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}",
@@ -481,7 +527,7 @@ async def upload_doc(
         "created_at": now,
         "updated_at": now,
         "source_file_name": file.filename,
-        "source_file_chars": len(text),
+        "source_file_chars": source_chars,
     }
     await db.sops.insert_one(doc)
     logger.info(f"[sop-kb] uploaded doc → SOP {doc['code']} ({len(steps_out)} steps)")
@@ -491,7 +537,7 @@ async def upload_doc(
         "code": doc["code"],
         "title": title,
         "steps_count": len(steps_out),
-        "raw_chars": len(text),
+        "raw_chars": source_chars,
         "status": "draft",
     }
 
@@ -506,12 +552,18 @@ async def get_sop_for_user(sop_id: str, employee_id: str = Query(...)):
         raise HTTPException(status_code=404, detail="employee not found")
     role = user.get("role") or "employee"
     sop = await db.sops.find_one(
-        {"$and": [{"id": sop_id}, _visibility_filter_for_role(role)]},
+        {"$and": [
+            {"$or": [{"id": sop_id}, {"code": sop_id}]},
+            _visibility_filter_for_role(role),
+        ]},
         {"_id": 0},
     )
     if not sop:
         # Don't reveal whether the SOP exists at all — could be a privacy leak
         raise HTTPException(status_code=404, detail="SOP not found")
+    sop["steps"] = _normalize_steps(sop.get("steps"))
+    if not sop.get("id"):
+        sop["id"] = sop.get("code") or sop_id
     return sop
 
 
