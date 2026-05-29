@@ -1,4 +1,26 @@
 # Nishka One - Changelog
+## 2026-05-29 — SOP KB "Approve & Publish" draft review flow (v213.91)
+
+User approved the enhancement: a one-click review/publish flow for Gemini-extracted draft SOPs.
+
+### Backend (`routes/sop_knowledge_base.py`)
+- New self-service endpoints (all manager+ gated; superadmin sees all, others own-only):
+  - `GET /sop-kb/drafts` — list unpublished drafts to review.
+  - `PUT /sop-kb/sop/{id}` — edit title/description/department/visibility/tags/steps.
+  - `POST /sop-kb/sop/{id}/publish` — set status `approved` (requires title + ≥1 step) → appears in search.
+  - `POST /sop-kb/sop/{id}/unpublish` — pull back to draft (removes from search).
+  - `POST /sop-kb/sop/{id}/discard` — delete. Modelled as POST (not DELETE) so it works under preview Safety Mode; non-superadmins can only discard their own drafts.
+- Helpers `_manager_or_403`, `_load_manageable_sop` (ownership check), `_doc_filter`.
+- **Identifier robustness**: legacy SOPs created via the old `/api/sops` flow stored only `sop_code` (no `id`/`code`) → showed blank/`null` testids and couldn't be opened. Fixed via (1) a one-time DB backfill giving all 22 id-less docs a stable `id`+`code`, and (2) defensive `sop_code` matching in `/drafts`, `/sop/{id}` (GET+PUT+publish+unpublish+discard), search, and `_doc_filter`.
+
+### Frontend
+- New `app/sop-kb/review.tsx` — drafts list + inline `DraftEditor` (editable title/description/dept, visibility chips, add/remove/edit steps) with sticky **Save draft** / **Approve & Publish** bar + **Discard** (trash, with confirm).
+- `app/sop-kb/index.tsx` — new **Drafts** button in the header (manager+ only) → `/sop-kb/review`.
+- `app/sop-kb/upload.tsx` — after a PDF is extracted, the success alert offers **"Review now"** → `/sop-kb/review`.
+
+### Verified
+- 22 pytests pass (`test_v213_89/90/91`). Frontend E2E (testing agent, iteration_189): SuperAdmin → Drafts → open seeded draft → edit + add step → **Approve & Publish** → card leaves drafts list (7→6) → search "diamond polishing" returns the now-published SOP with all 3 steps. Employee role correctly cannot see Drafts/Upload.
+
 ## 2026-05-29 — SOP Knowledge Base LLM PDF extraction + legacy step normalization + Email Settings hub wired (v213.90)
 
 Forked continuation. Two deliverables shipped + verified.

@@ -23,6 +23,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-29 (v213.91 — SOP KB "Approve & Publish" draft review flow) — see CHANGELOG.md for full detail.
+  - New self-service endpoints: `GET /sop-kb/drafts`, `PUT /sop-kb/sop/{id}`, `POST .../publish`, `.../unpublish`, `.../discard` (manager+ gated; superadmin sees all, others own-only). Discard is POST (works under preview Safety Mode).
+  - New frontend `app/sop-kb/review.tsx` — drafts list + inline step editor with Save / Approve & Publish / Discard. "Drafts" button added to KB header; upload success offers "Review now".
+  - Backfilled stable `id`+`code` onto 22 legacy id-less SOPs (old `/api/sops` flow only set `sop_code`); added defensive `sop_code` matching across KB endpoints. 22 pytests + frontend E2E pass.
 - 2026-05-29 (v213.90 — SOP KB LLM PDF extraction + legacy step normalization + Email Settings hub wired) — see CHANGELOG.md for full detail.
   - SOP `/upload-doc` now sends PDFs directly to Gemini (`gemini-2.5-flash`, via `FileContentWithMimeType`) — handles scanned PDFs. DOCX/TXT still text-extracted.
   - `_normalize_steps()` maps legacy `step_title`/`step_description` → `action`/`detail` in search + get-by-id, so the ~41 legacy SOPs no longer render blank steps. Frontend `data-testid`→`testID` (RN-Web). 15 pytests + frontend E2E pass.

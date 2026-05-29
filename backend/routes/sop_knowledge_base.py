@@ -177,7 +177,7 @@ async def search_kb(
         # on UUID. Fall back to `code` so the frontend always has a
         # stable identifier to deep-link with.
         if not r.get("id"):
-            r["id"] = r.get("code") or "—"
+            r["id"] = r.get("code") or r.get("sop_code") or "—"
         # v213.89.1 — Per-token relevance scoring. Title match = 10, exact
         # phrase match = +25 bonus, description = 5, category/department = 3,
         # step text = 2 (per matched step). Sums across all tokens so a hit
@@ -553,7 +553,7 @@ async def get_sop_for_user(sop_id: str, employee_id: str = Query(...)):
     role = user.get("role") or "employee"
     sop = await db.sops.find_one(
         {"$and": [
-            {"$or": [{"id": sop_id}, {"code": sop_id}]},
+            {"$or": [{"id": sop_id}, {"code": sop_id}, {"sop_code": sop_id}]},
             _visibility_filter_for_role(role),
         ]},
         {"_id": 0},
@@ -639,7 +639,7 @@ async def _manager_or_403(employee_id: str):
 
 async def _load_manageable_sop(sop_id: str, employee_id: str, rank: int) -> dict:
     """Fetch a SOP and assert the caller may manage it (superadmin, or owner)."""
-    sop = await db.sops.find_one({"$or": [{"id": sop_id}, {"code": sop_id}]}, {"_id": 0})
+    sop = await db.sops.find_one({"$or": [{"id": sop_id}, {"code": sop_id}, {"sop_code": sop_id}]}, {"_id": 0})
     if not sop:
         raise HTTPException(status_code=404, detail="SOP not found")
     if rank < 3 and sop.get("created_by") != employee_id:
@@ -649,7 +649,11 @@ async def _load_manageable_sop(sop_id: str, employee_id: str, rank: int) -> dict
 
 def _doc_filter(sop: dict) -> dict:
     """Precise single-document filter for the loaded SOP."""
-    return {"id": sop["id"]} if sop.get("id") else {"code": sop["code"]}
+    if sop.get("id"):
+        return {"id": sop["id"]}
+    if sop.get("code"):
+        return {"code": sop["code"]}
+    return {"sop_code": sop.get("sop_code")}
 
 
 @router.get("/drafts")
@@ -667,7 +671,7 @@ async def list_drafts(employee_id: str = Query(...)):
     async for d in db.sops.find(q, {"_id": 0}).sort("created_at", -1):
         d["steps"] = _normalize_steps(d.get("steps"))
         if not d.get("id"):
-            d["id"] = d.get("code")
+            d["id"] = d.get("code") or d.get("sop_code")
         rows.append(d)
     return {"drafts": rows, "count": len(rows)}
 
