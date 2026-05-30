@@ -482,6 +482,9 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
         raise HTTPException(status_code=400, detail="Employee ID already exists")
 
     user_dict = user_data.dict()
+    # v213.93 — canonical role is always lowercase (role checks are case-sensitive).
+    if user_dict.get("role"):
+        user_dict["role"] = str(user_dict["role"]).strip().lower()
 
     # Validate hierarchy rules for Retail vs Head Office
     await _validate_user_hierarchy(user_dict)
@@ -513,6 +516,9 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
         raise HTTPException(status_code=400, detail="Employee ID already exists")
     
     employee_dict = employee_data.dict()
+    # v213.93 — canonical role is always lowercase (role checks are case-sensitive).
+    if employee_dict.get("role"):
+        employee_dict["role"] = str(employee_dict["role"]).strip().lower()
     
     # Validate phone numbers
     phone_errors = validate_all_phones(employee_dict)

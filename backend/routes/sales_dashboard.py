@@ -705,6 +705,18 @@ async def get_unassigned_salespeople(
         u_norm = {normalize_branch(b) for b in u_branches if b}
         return bool(u_norm & set(allowed))
 
+    def _is_target_eligible(u: Dict) -> bool:
+        # v213.93 — only real salespeople carry an individual sales target.
+        # Head-Office staff (IT, Barcoding, Marketing…) and Store Directors
+        # appear in sales_invoices but must NOT show up for target-setting.
+        # Every genuine sales designation contains "SALES"
+        # (TRAINEE-SALES, SENIOR/JUNIOR EXECUTIVE-SALES, ASSOCIATE-SALES…),
+        # so a single substring test cleanly excludes the rest.
+        branch = (u.get("branch") or u.get("branch_id") or "").upper()
+        if branch in {"HO", "HEAD OFFICE", "HEADOFFICE"}:
+            return False
+        return "SALES" in (u.get("designation") or "").upper()
+
     rows = [
         {
             "name": u.get("name"),
@@ -713,7 +725,7 @@ async def get_unassigned_salespeople(
             "designation": u.get("designation") or "",
             "employee_id": u.get("employee_id") or "",
         }
-        for u in unassigned if in_scope(u)
+        for u in unassigned if in_scope(u) and _is_target_eligible(u)
     ]
     rows.sort(key=lambda r: (r.get("branch") or "", r.get("name") or ""))
 
@@ -2161,6 +2173,24 @@ async def get_performance_dashboard(
     setting = await get_incentive_setting()
     slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
 
+    # v213.93 — Exclude KNOWN non-salespeople from the target-setting grid.
+    # Head-Office staff (IT, Barcoding, Marketing…) and Store Directors appear
+    # in sales_invoices but must NOT carry an individual sales target. We only
+    # drop names we can POSITIVELY match to a non-sales user record (HO branch
+    # or designation without "SALES"); unmatched invoice names are kept.
+    # Mirrors /targets/unassigned-salespeople.
+    blocked_names: set = set()
+    async for _u in db["users"].find(
+        {}, {"_id": 0, "name": 1, "designation": 1, "branch": 1, "branch_id": 1}
+    ):
+        _nm = (_u.get("name") or "").strip().upper()
+        if not _nm:
+            continue
+        _br = (_u.get("branch") or _u.get("branch_id") or "").upper()
+        _desig = (_u.get("designation") or "").upper()
+        if _br in {"HO", "HEAD OFFICE", "HEADOFFICE"} or "SALES" not in _desig:
+            blocked_names.add(_nm)
+
     # Calculate performance for each salesperson
     # Match-key is UPPERCASE (sales_invoices.sales_person is always upper).
     # When ONLY gp_target_amount is uploaded (the new format flow), we fall
@@ -2168,6 +2198,8 @@ async def get_performance_dashboard(
     results = []
     for sp_name, s in sp_map.items():
         match_key = (sp_name or "").strip().upper()
+        if match_key in blocked_names:
+            continue  # not a target-eligible salesperson (HO / Director / non-sales)
         sales_target = emp_targets.get(match_key, 0)
         gp_target = emp_gp_targets.get(match_key, 0)
         if sales_target > 0:

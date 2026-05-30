@@ -350,7 +350,25 @@ async def startup_db_client():
                     logger.info(f"  Populated email for {email_fixed} users from work_email/personal_email")
             except Exception as sync_err:
                 logger.warning(f"Auto-sync skipped: {sync_err}")
-        
+
+        # v213.93 — Normalize role casing. Some user records stored roles as
+        # "COO"/"Coo"/"EMPLOYEE" while role checks across the app are
+        # case-sensitive (e.g. `role in ["hr","coo",...]`, `{"role": {"$in": [...]}}`),
+        # which silently gave those users the wrong permissions. Lowercasing
+        # the canonical `role` field fixes it. Idempotent — only touches rows
+        # where role != lower(role), and `_normalize_role` (in routes/users.py)
+        # keeps new writes lowercase so this never recurs.
+        try:
+            from database import db as _db
+            role_fix = await _db.users.update_many(
+                {"$expr": {"$ne": ["$role", {"$toLower": "$role"}]}},
+                [{"$set": {"role": {"$toLower": "$role"}}}],
+            )
+            if role_fix.modified_count:
+                logger.info(f"  Normalized role casing on {role_fix.modified_count} users")
+        except Exception as role_err:
+            logger.warning(f"Role normalization skipped: {role_err}")
+
         # Start HR notification scheduler (daily birthday/anniversary emails)
         from routes.hr_scheduler import start_scheduler
         start_scheduler()

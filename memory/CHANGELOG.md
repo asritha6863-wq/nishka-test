@@ -1,4 +1,22 @@
 # Nishka One - Changelog
+## 2026-05-30 — Role-casing bug fix + sales targets exclude HO/Directors (v213.93)
+
+User reported 3 items (production/Render): (1) two "COO" roles (casing bug); (2) how to mark resigned; (3) HO staff & Store Directors shouldn't get sales targets.
+
+### 1. Role casing bug (P0, confirmed real)
+- DB had both `COO`/`coo` and `EMPLOYEE`/`employee`. Role checks across the app are case-sensitive (`role in ["hr","coo",...]`, `{"role": {"$in": [...]}}`), so mis-cased users silently got wrong permissions.
+- Fix: idempotent **startup migration** (`server.py`) lowercases all `role` values (`$toLower` pipeline update, only touches rows where role≠lower(role)) — auto-corrects production on deploy. Plus **write-path enforcement**: `create_user` + `create_employee` now `.lower()` the role (`update_user` & Excel import were already lowercase). Verified: 0 non-lowercase roles remain.
+
+### 2. Marking resigned (how-to, no code change per user choice)
+- The **Disable** button on an employee row sets `is_active=false`, moving them to the "Resigned / Inactive" tab and blocking login. That is the supported way to mark resigned.
+
+### 3. Sales targets exclude HO & Store Directors (P0)
+- `/sales-dashboard/targets/unassigned-salespeople` AND the `/sales-dashboard/performance` target grid (used only by the Set-Targets screen) now exclude non-salespeople: Head-Office branch (IT, Barcoding, Marketing) and Store Directors. Rule: only designations containing **"SALES"** are eligible (data-validated — every real sales designation contains "SALES"; the performance grid additionally drops any name positively matched to an HO/non-sales user, keeping unmatched invoice names).
+- Verified: unassigned list 7→4 (drops 2 HO + 1 Store Director + Marketing); Dec-2025 grid excludes AHAMMED MANZOOR (HO·IT, 21 invoices) & SAMEER (Store Director, 11 invoices).
+
+### Verified
+- New `test_v213_93_roles_and_target_eligibility.py` (4 tests): roles all lowercase, unassigned only-SALES, performance grid excludes HO/Directors. Backend-only change — no frontend edits.
+
 ## 2026-05-30 — SOP KB: Library hidden from employees, department browse, bulk discard + web-confirm fix (v213.92)
 
 User asks: (1) employees must not see the "Library" tab; (2) Search must be browsable by department; (3) add bulk discard.

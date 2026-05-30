@@ -23,6 +23,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-30 (v213.93 — Role-casing bug fix + sales targets exclude HO/Directors) — see CHANGELOG.md.
+  - P0 role-casing bug: DB had `COO`/`coo` & `EMPLOYEE`/`employee` → case-sensitive role checks misfired. Fixed via idempotent startup migration (`$toLower`) + `.lower()` on create_user/create_employee writes. 0 bad roles remain.
+  - Sales targets: `/targets/unassigned-salespeople` + `/performance` grid now exclude HO staff (IT/Barcoding/Marketing) & Store Directors — only "SALES" designations eligible. (unassigned 7→4; grid drops MANZOOR/SAMEER).
+  - "Mark resigned" = the existing **Disable** button (sets is_active=false → Resigned/Inactive tab). No code change.
+  - 4 new pytests pass. Backend-only.
 - 2026-05-30 (v213.92 — SOP KB: Library hidden from employees, department browse, bulk discard + web-confirm fix) — see CHANGELOG.md.
   - Library tab now Director+/SuperAdmin only (`sop-hub.tsx` SOP_LIBRARY_ROLES); employees use Search.
   - `GET /sop-kb/search` `q` optional → blank q = BROWSE mode (lists visible SOPs, optional `department` filter). Tapping a department chip now browses it.
