@@ -22,6 +22,7 @@ import {
   TextInput,
   Alert,
   RefreshControl,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -31,6 +32,28 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
 const MAROON = '#7E1B27';
+
+// RN-Web's Alert.alert silently drops multi-button confirms (and single-button
+// alerts), so route user feedback through the browser dialogs on web.
+const confirmAction = (title: string, message: string): Promise<boolean> =>
+  new Promise(resolve => {
+    if (Platform.OS === 'web') {
+      resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
+    } else {
+      Alert.alert(title, message, [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Discard', style: 'destructive', onPress: () => resolve(true) },
+      ]);
+    }
+  });
+
+const notify = (title: string, message?: string) => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') window.alert(message ? `${title}\n\n${message}` : title);
+  } else {
+    Alert.alert(title, message);
+  }
+};
 
 const VIS_OPTIONS = [
   { value: 'employee', label: 'Everyone' },
@@ -70,7 +93,7 @@ export default function SOPKBReview() {
       const r = await api.get(`/sop-kb/drafts?employee_id=${user.employee_id}`);
       setDrafts(r.data?.drafts || []);
     } catch (e: any) {
-      Alert.alert('Could not load drafts', e?.response?.data?.detail || e?.message || 'Error');
+      notify('Could not load drafts', e?.response?.data?.detail || e?.message || 'Error');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -106,41 +129,36 @@ export default function SOPKBReview() {
       const okIds = new Set((r.data?.results || []).filter((x: any) => x.ok).map((x: any) => x.id));
       setDrafts(prev => prev.filter(d => !okIds.has(d.id)));
       exitSelect();
-      Alert.alert(
+      notify(
         'Bulk publish',
         `Published ${published} SOP${published === 1 ? '' : 's'}${skipped ? ` • ${skipped} skipped (missing title or steps)` : ''}.`,
       );
     } catch (e: any) {
-      Alert.alert('Bulk publish failed', e?.response?.data?.detail || e?.message || 'Error');
+      notify('Bulk publish failed', e?.response?.data?.detail || e?.message || 'Error');
     } finally {
       setPublishing(false);
     }
   };
 
-  const bulkDiscard = () => {
+  const bulkDiscard = async () => {
     if (!user?.employee_id || selected.size === 0) return;
     const ids = Array.from(selected);
-    Alert.alert('Discard drafts?', `Permanently remove ${ids.length} draft${ids.length === 1 ? '' : 's'}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Discard', style: 'destructive', onPress: async () => {
-          setPublishing(true);
-          try {
-            const r = await api.post('/sop-kb/drafts/bulk-discard', { employee_id: user.employee_id, ids });
-            const discarded: number = r.data?.discarded || 0;
-            const skipped: number = r.data?.skipped || 0;
-            const okIds = new Set((r.data?.results || []).filter((x: any) => x.ok).map((x: any) => x.id));
-            setDrafts(prev => prev.filter(d => !okIds.has(d.id)));
-            exitSelect();
-            Alert.alert('Bulk discard', `Discarded ${discarded} draft${discarded === 1 ? '' : 's'}${skipped ? ` • ${skipped} skipped` : ''}.`);
-          } catch (e: any) {
-            Alert.alert('Bulk discard failed', e?.response?.data?.detail || e?.message || 'Error');
-          } finally {
-            setPublishing(false);
-          }
-        },
-      },
-    ]);
+    const ok = await confirmAction('Discard drafts?', `Permanently remove ${ids.length} draft${ids.length === 1 ? '' : 's'}?`);
+    if (!ok) return;
+    setPublishing(true);
+    try {
+      const r = await api.post('/sop-kb/drafts/bulk-discard', { employee_id: user.employee_id, ids });
+      const discarded: number = r.data?.discarded || 0;
+      const skipped: number = r.data?.skipped || 0;
+      const okIds = new Set((r.data?.results || []).filter((x: any) => x.ok).map((x: any) => x.id));
+      setDrafts(prev => prev.filter(d => !okIds.has(d.id)));
+      exitSelect();
+      notify('Bulk discard', `Discarded ${discarded} draft${discarded === 1 ? '' : 's'}${skipped ? ` • ${skipped} skipped` : ''}.`);
+    } catch (e: any) {
+      notify('Bulk discard failed', e?.response?.data?.detail || e?.message || 'Error');
+    } finally {
+      setPublishing(false);
+    }
   };
 
   if (editing) {
@@ -303,10 +321,10 @@ function DraftEditor({ draft, employeeId, onBack, onPublished, onDiscarded }: an
     setBusy('save');
     try {
       await api.put(`/sop-kb/sop/${draft.id}`, buildPayload());
-      if (!silent) Alert.alert('Saved', 'Draft updated.');
+      if (!silent) notify('Saved', 'Draft updated.');
       return true;
     } catch (e: any) {
-      Alert.alert('Save failed', e?.response?.data?.detail || e?.message || 'Error');
+      notify('Save failed', e?.response?.data?.detail || e?.message || 'Error');
       return false;
     } finally {
       setBusy('');
@@ -314,38 +332,33 @@ function DraftEditor({ draft, employeeId, onBack, onPublished, onDiscarded }: an
   };
 
   const publish = async () => {
-    if (!title.trim()) { Alert.alert('Title required', 'Add a title before publishing.'); return; }
-    if (!steps.some(s => (s.action || '').trim())) { Alert.alert('Steps required', 'Add at least one step.'); return; }
+    if (!title.trim()) { notify('Title required', 'Add a title before publishing.'); return; }
+    if (!steps.some(s => (s.action || '').trim())) { notify('Steps required', 'Add at least one step.'); return; }
     setBusy('publish');
     try {
       await api.put(`/sop-kb/sop/${draft.id}`, buildPayload());      // persist latest edits
       await api.post(`/sop-kb/sop/${draft.id}/publish`, { employee_id: employeeId });
-      Alert.alert('Published 🎉', `"${title.trim()}" is now live and searchable for staff.`);
+      notify('Published 🎉', `"${title.trim()}" is now live and searchable for staff.`);
       onPublished();
     } catch (e: any) {
-      Alert.alert('Publish failed', e?.response?.data?.detail || e?.message || 'Error');
+      notify('Publish failed', e?.response?.data?.detail || e?.message || 'Error');
     } finally {
       setBusy('');
     }
   };
 
-  const discard = () => {
-    Alert.alert('Discard draft?', 'This permanently removes the draft.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Discard', style: 'destructive', onPress: async () => {
-          setBusy('discard');
-          try {
-            await api.post(`/sop-kb/sop/${draft.id}/discard`, { employee_id: employeeId });
-            onDiscarded();
-          } catch (e: any) {
-            Alert.alert('Discard failed', e?.response?.data?.detail || e?.message || 'Error');
-          } finally {
-            setBusy('');
-          }
-        },
-      },
-    ]);
+  const discard = async () => {
+    const ok = await confirmAction('Discard draft?', 'This permanently removes the draft.');
+    if (!ok) return;
+    setBusy('discard');
+    try {
+      await api.post(`/sop-kb/sop/${draft.id}/discard`, { employee_id: employeeId });
+      onDiscarded();
+    } catch (e: any) {
+      notify('Discard failed', e?.response?.data?.detail || e?.message || 'Error');
+    } finally {
+      setBusy('');
+    }
   };
 
   return (

@@ -146,15 +146,19 @@ export default function SOPKBUpload() {
         headers: {'Content-Type': 'multipart/form-data'},
         timeout: 90000,  // LLM extraction can take a while
       });
-      Alert.alert(
-        'SOP draft created',
-        `${r.data?.title || 'SOP'} — ${r.data?.steps_count || 0} steps extracted. Review the draft to publish it.`,
-        [
+      setPickedFile(null);
+      const msg = `${r.data?.title || 'SOP'} — ${r.data?.steps_count || 0} steps extracted. Review the draft to publish it.`;
+      if (Platform.OS === 'web') {
+        const goReview = typeof window !== 'undefined'
+          ? window.confirm(`SOP draft created\n\n${msg}\n\nReview it now?`)
+          : true;
+        if (goReview) router.push('/sop-kb/review' as any);
+      } else {
+        Alert.alert('SOP draft created', msg, [
           { text: 'Later', style: 'cancel' },
           { text: 'Review now', onPress: () => router.push('/sop-kb/review' as any) },
-        ],
-      );
-      setPickedFile(null);
+        ]);
+      }
     } catch (e: any) {
       Alert.alert('Upload failed', e?.response?.data?.detail || e?.message || 'Could not parse document.');
     } finally {
