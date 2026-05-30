@@ -23,6 +23,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-30 (v213.94 — sales-target eligibility now Department/Section-driven) — `_is_sales_target_eligible(u)`: eligible if Department OR Section OR Designation contains "SALES"; Store Directors & HO always excluded. Used by `/targets/unassigned-salespeople` + `/performance` grid. 4 pytests pass.
 - 2026-05-30 (v213.93 — Role-casing bug fix + sales targets exclude HO/Directors) — see CHANGELOG.md.
   - P0 role-casing bug: DB had `COO`/`coo` & `EMPLOYEE`/`employee` → case-sensitive role checks misfired. Fixed via idempotent startup migration (`$toLower`) + `.lower()` on create_user/create_employee writes. 0 bad roles remain.
   - Sales targets: `/targets/unassigned-salespeople` + `/performance` grid now exclude HO staff (IT/Barcoding/Marketing) & Store Directors — only "SALES" designations eligible. (unassigned 7→4; grid drops MANZOOR/SAMEER).

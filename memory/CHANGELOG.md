@@ -1,4 +1,11 @@
 # Nishka One - Changelog
+## 2026-05-30 — Sales-target eligibility now Department/Section-driven (v213.94)
+
+User refinement: "in department or section if sales comes then should be marked in targets."
+- Added module-level `_is_sales_target_eligible(u)` in `sales_dashboard.py`: eligible when **Department OR Section OR Designation contains "SALES"** (e.g. Department="RETAIL SALES", Section="Sales"); Store Directors (role=director / "DIRECTOR" in designation) and Head-Office branch staff are always excluded.
+- Used by both `/targets/unassigned-salespeople` and the `/performance` target grid (added `department`/`section`/`role` to their user projections). Replaces the prior designation-only rule, so salespeople whose designation lacks "SALES" but whose dept/section is SALES are now correctly included.
+- Verified: SAMEER (STORE DIRECTOR, dept=MANAGEMENT) still excluded via the director rule; Dec-2025 grid grew 62→63 (one extra legit salesperson via dept/section), MANZOOR (HO·IT) & SAMEER stay out. 4 pytests updated + pass.
+
 ## 2026-05-30 — Role-casing bug fix + sales targets exclude HO/Directors (v213.93)
 
 User reported 3 items (production/Render): (1) two "COO" roles (casing bug); (2) how to mark resigned; (3) HO staff & Store Directors shouldn't get sales targets.
