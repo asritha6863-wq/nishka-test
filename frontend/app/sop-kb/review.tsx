@@ -117,6 +117,32 @@ export default function SOPKBReview() {
     }
   };
 
+  const bulkDiscard = () => {
+    if (!user?.employee_id || selected.size === 0) return;
+    const ids = Array.from(selected);
+    Alert.alert('Discard drafts?', `Permanently remove ${ids.length} draft${ids.length === 1 ? '' : 's'}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Discard', style: 'destructive', onPress: async () => {
+          setPublishing(true);
+          try {
+            const r = await api.post('/sop-kb/drafts/bulk-discard', { employee_id: user.employee_id, ids });
+            const discarded: number = r.data?.discarded || 0;
+            const skipped: number = r.data?.skipped || 0;
+            const okIds = new Set((r.data?.results || []).filter((x: any) => x.ok).map((x: any) => x.id));
+            setDrafts(prev => prev.filter(d => !okIds.has(d.id)));
+            exitSelect();
+            Alert.alert('Bulk discard', `Discarded ${discarded} draft${discarded === 1 ? '' : 's'}${skipped ? ` • ${skipped} skipped` : ''}.`);
+          } catch (e: any) {
+            Alert.alert('Bulk discard failed', e?.response?.data?.detail || e?.message || 'Error');
+          } finally {
+            setPublishing(false);
+          }
+        },
+      },
+    ]);
+  };
+
   if (editing) {
     return (
       <DraftEditor
@@ -217,7 +243,16 @@ export default function SOPKBReview() {
       {selectMode && selected.size > 0 && (
         <View style={styles.bulkBar}>
           <TouchableOpacity
-            style={[styles.publishBtn, { flex: 1 }, publishing && { opacity: 0.6 }]}
+            style={[styles.bulkDiscardBtn, publishing && { opacity: 0.6 }]}
+            onPress={bulkDiscard}
+            disabled={publishing}
+            testID="sop-kb-bulk-discard"
+          >
+            <Ionicons name="trash-outline" size={18} color="#B91C1C" />
+            <Text style={styles.bulkDiscardText}>Discard ({selected.size})</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.publishBtn, { flex: 1.4 }, publishing && { opacity: 0.6 }]}
             onPress={bulkPublish}
             disabled={publishing}
             testID="sop-kb-bulk-publish"
@@ -425,7 +460,9 @@ const styles = StyleSheet.create({
   checkboxOn: { backgroundColor: MAROON, borderColor: MAROON },
   selectAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FDF7F9', marginRight: 8 },
   selectAllText: { color: MAROON, fontWeight: '700', fontSize: 12 },
-  bulkBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', padding: 14, backgroundColor: '#FFF', borderTopWidth: 1, borderTopColor: '#E5E7EB' },
+  bulkBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', gap: 10, padding: 14, backgroundColor: '#FFF', borderTopWidth: 1, borderTopColor: '#E5E7EB' },
+  bulkDiscardBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 14, borderRadius: 10, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+  bulkDiscardText: { color: '#B91C1C', fontWeight: '700', fontSize: 14 },
   emptyWrap: { alignItems: 'center', paddingTop: 60, paddingHorizontal: 24 },
   emptyTitle: { fontSize: 16, fontWeight: '700', color: '#374151', marginTop: 12 },
   emptyHint: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginTop: 6, lineHeight: 19 },

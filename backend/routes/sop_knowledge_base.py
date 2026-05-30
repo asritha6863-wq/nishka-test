@@ -107,17 +107,20 @@ def _visibility_filter_for_role(role: str) -> dict:
 
 @router.get("/search")
 async def search_kb(
-    q: str = Query(..., min_length=2, description="Free-text search query"),
+    q: str = Query("", description="Free-text query (blank = browse mode)"),
     employee_id: str = Query(..., description="Caller — used to scope visibility"),
     department: Optional[str] = Query(None, description="Optional department filter"),
-    limit: int = Query(20, ge=1, le=50),
+    limit: int = Query(20, ge=1, le=200),
 ):
     """Search SOPs by free-text query, scoped to the caller's visibility tier.
 
+    If `q` is blank/too short, runs in BROWSE mode: lists every visible SOP
+    (optionally filtered by `department`), sorted by department + title. This
+    powers the "tap a department to browse" affordance in the search UI so
+    employees (who no longer have the Library tab) can still browse by dept.
+
     Uses Mongo's regex search (no text index dependency) for portability;
-    the result set is small (≤ 50) and the SOP collection is tiny enough
-    that this is fast in practice. If we ever scale past 5k SOPs, swap
-    in `$text` after creating the appropriate text index.
+    the result set is small so this is fast in practice.
     """
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not user:
@@ -125,35 +128,37 @@ async def search_kb(
     role = user.get("role") or "employee"
 
     vis_filter = _visibility_filter_for_role(role)
+    raw_q = (q or "").strip()
+    browse_mode = len(raw_q) < 2  # blank / too-short → browse-and-list mode
+
     # v213.89.1 — Split the query into words so "sales return gold" matches
-    # SOPs containing ANY of those tokens (with multi-token hits scoring
-    # higher). Single-word queries fall through to the same path.
-    raw_tokens = [t for t in q.lower().split() if len(t) >= 2]
-    if not raw_tokens:
-        raw_tokens = [q.lower()]
+    # SOPs containing ANY of those tokens (multi-token hits score higher).
+    raw_tokens = [t for t in raw_q.lower().split() if len(t) >= 2]
+    if not raw_tokens and not browse_mode:
+        raw_tokens = [raw_q.lower()]
 
     def _re(token: str) -> dict:
-        # Escape regex metacharacters in the user's query so an accidental
-        # `(` or `*` doesn't crash Mongo.
+        # Escape regex metacharacters so an accidental `(` or `*` can't crash Mongo.
         import re as _re_mod
         return {"$regex": _re_mod.escape(token), "$options": "i"}
 
-    or_terms = []
-    for tok in raw_tokens:
-        rx = _re(tok)
-        or_terms.extend([
-            {"title": rx},
-            {"description": rx},
-            {"category": rx},
-            {"department": rx},
-            {"tags": rx},
-            {"steps.action": rx},
-            {"steps.detail": rx},
-            {"steps.step_title": rx},
-            {"steps.step_description": rx},
-        ])
-
-    match: dict = {"$and": [vis_filter, {"$or": or_terms}]}
+    match: dict = {"$and": [vis_filter]}
+    if not browse_mode:
+        or_terms = []
+        for tok in raw_tokens:
+            rx = _re(tok)
+            or_terms.extend([
+                {"title": rx},
+                {"description": rx},
+                {"category": rx},
+                {"department": rx},
+                {"tags": rx},
+                {"steps.action": rx},
+                {"steps.detail": rx},
+                {"steps.step_title": rx},
+                {"steps.step_description": rx},
+            ])
+        match["$and"].append({"$or": or_terms})
     if department:
         match["$and"].append({"department": {"$regex": f"^{department}$", "$options": "i"}})
     # Only show approved + active SOPs in search.
@@ -175,23 +180,25 @@ async def search_kb(
 
     rows: list = []
     async for r in db.sops.aggregate(pipeline):
-        # v213.89.2 — Legacy SOPs (~41 of 46 in this DB) don't have an
-        # `id` field — they were created before the schema standardised
-        # on UUID. Fall back to `code` so the frontend always has a
-        # stable identifier to deep-link with.
         if not r.get("id"):
             r["id"] = r.get("code") or r.get("sop_code") or "—"
-        # v213.89.1 — Per-token relevance scoring. Title match = 10, exact
-        # phrase match = +25 bonus, description = 5, category/department = 3,
-        # step text = 2 (per matched step). Sums across all tokens so a hit
-        # on multiple words ranks above a hit on one.
+        # Normalise legacy `step_title`/`step_description` → `action`/`detail`.
+        r["steps"] = _normalize_steps(r.get("steps"))
+
+        if browse_mode:
+            # Browse/list mode — no relevance scoring, just list the SOPs.
+            r["score"] = 0
+            r["matched_steps"] = []
+            rows.append(r)
+            continue
+
+        # v213.89.1 — Per-token relevance scoring.
         title_l = (r.get("title") or "").lower()
         desc_l  = (r.get("description") or "").lower()
         cat_l   = (r.get("category") or "").lower()
         dept_l  = (r.get("department") or "").lower()
         score = 0
-        # Phrase bonus when the original full query appears together
-        ql_full = q.lower().strip()
+        ql_full = raw_q.lower()
         if ql_full in title_l: score += 25
         elif ql_full in desc_l: score += 12
         for tok in raw_tokens:
@@ -199,10 +206,6 @@ async def search_kb(
             if tok in desc_l:  score += 5
             if tok in cat_l:   score += 3
             if tok in dept_l:  score += 3
-        # Normalise legacy `step_title`/`step_description` → `action`/`detail`
-        # so the frontend renders all SOPs (most predate the new schema).
-        r["steps"] = _normalize_steps(r.get("steps"))
-        # Step text — track which steps matched (any token).
         matched_steps: list = []
         for i, st in enumerate(r.get("steps") or []):
             blob = " ".join(filter(None, [str(st.get("action") or ""),
@@ -215,7 +218,11 @@ async def search_kb(
         r["score"] = score
         r["matched_steps"] = matched_steps
         rows.append(r)
-    rows.sort(key=lambda x: x["score"], reverse=True)
+
+    if browse_mode:
+        rows.sort(key=lambda x: ((x.get("department") or "").lower(), (x.get("title") or "").lower()))
+    else:
+        rows.sort(key=lambda x: x["score"], reverse=True)
     rows = rows[:limit]  # apply the real result limit AFTER relevance ranking
 
     return {
@@ -799,3 +806,29 @@ async def bulk_publish(payload: BulkPublishPayload):
     published = sum(1 for r in results if r["ok"])
     logger.info(f"[sop-kb] bulk-publish by {payload.employee_id}: {published}/{len(payload.ids)} published")
     return {"published": published, "skipped": len(results) - published, "results": results}
+
+
+@router.post("/drafts/bulk-discard")
+async def bulk_discard(payload: BulkPublishPayload):
+    """Discard many SOPs at once. Skips (rather than aborts) any the caller
+    can't manage; non-superadmins can only discard their own drafts (published
+    SOPs require a SuperAdmin). Returns a per-id result."""
+    user, rank = await _manager_or_403(payload.employee_id)
+    results: list = []
+    for sid in payload.ids:
+        try:
+            sop = await db.sops.find_one(
+                {"$or": [{"id": sid}, {"code": sid}, {"sop_code": sid}]}, {"_id": 0})
+            if not sop:
+                results.append({"id": sid, "ok": False, "reason": "not found"}); continue
+            if rank < 3 and sop.get("created_by") != payload.employee_id:
+                results.append({"id": sid, "ok": False, "reason": "not owner"}); continue
+            if rank < 3 and sop.get("status") in ("approved", "active"):
+                results.append({"id": sid, "ok": False, "reason": "published"}); continue
+            await db.sops.delete_one(_doc_filter(sop))
+            results.append({"id": sid, "ok": True})
+        except Exception as e:
+            results.append({"id": sid, "ok": False, "reason": str(e)})
+    discarded = sum(1 for r in results if r["ok"])
+    logger.info(f"[sop-kb] bulk-discard by {payload.employee_id}: {discarded}/{len(payload.ids)} discarded")
+    return {"discarded": discarded, "skipped": len(results) - discarded, "results": results}

@@ -39,6 +39,13 @@ interface SOP {
   roles_applicable: string[];
 }
 
+// Director+ / SuperAdmin roles allowed to see the full-browse "Library" tab.
+// Regular employees & managers use Search (search-first + browse-by-department).
+const SOP_LIBRARY_ROLES = new Set([
+  'superadmin', 'chairman', 'coo', 'cfo', 'ceo',
+  'director', 'regional_head', 'national_head', 'zonal_head', 'regional_director',
+]);
+
 export default function SOPHubPage() {
   const router = useRouter();
   const { user, isLoading: authLoading, hasPermission, setPermissions, permissions } = useAuthStore();
@@ -61,7 +68,15 @@ export default function SOPHubPage() {
       return modulePerms.includes(action);
     };
     
-    return SOP_TABS.filter(t => checkPermission(t.rbacModule, t.rbacAction));
+    return SOP_TABS.filter(t => {
+      if (!checkPermission(t.rbacModule, t.rbacAction)) return false;
+      // v213.92 — "Library" (full browse) is Director+ / SuperAdmin only.
+      // Employees & managers discover SOPs via Search (search + browse-by-dept).
+      if (t.key === 'library' && !SOP_LIBRARY_ROLES.has((user?.role || '').toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
   }, [permissions, user?.role, user]);
 
   // Redirect to login if not authenticated after loading completes
