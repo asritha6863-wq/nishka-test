@@ -1,4 +1,20 @@
 # Nishka One - Changelog
+## 2026-05-30 — Implausible-GP guard on /v2/dashboard + sales-target eligibility note (v213.95)
+
+Resumes the previous fork's last working item: the GP sanity-guard helper was built but never wired in.
+
+### 1. P0 — "Profit ≈ 100% of Turnover" on 29/05/2026 (daily dashboard)
+- **Root cause**: a corrupt Excel upload for 29/05/2026 lacked cost data on several rows, so the raw `profit` column equalled the sale amount. `get_dashboard_v2` summed raw `{"$sum": "$profit"}` directly → the daily view showed an impossible GP ≈ turnover (user: "for 29/05/2026 profit also 400000" on a ~480K-turnover day, vs 28/05's correct ~110K on ~1.1M).
+- **Fix**: imported `GUARDED_RAW_GP_EXPR` from `helpers/gp_expr.py` and replaced ALL 9 raw `{"$sum": "$profit"}` aggregations inside `get_dashboard_v2` (facets: by_sp, by_article, by_branch, diamond_profit, studded_breakdown, branch_studded_articles, overall, gold_by_purity, studded_by_purity). The guard passes correct rows through unchanged and, for any row whose GP exceeds 85% of a positive net sale, recovers from the making/stone margin when that's sane, else sets 0 — never inflating reports with a fake ~100% GP. Returns (net ≤ 0) are untouched. The gold making+stone formula (`SAFE_GP_EXPR`) was already correct and was NOT changed.
+- **Verified live** (localhost /v2/dashboard, real DB): 29/05 gross_profit 400K → **34,786 (7.22% of net turnover)**; 28/05 unchanged at **110,593 (8.35%)**. 3 new pytests in `test_v213_95_gp_sanity_guard.py` pass (isolated guard-expression behaviour row-by-row + both live days). Stash-compared the GP reconciliation suites: 12 pre-existing data-drift failures exist identically with/without this change → **zero new regressions**.
+
+### 2. P2 — Sales-target eligibility note (Set-Targets screen)
+- Added an amber info banner at the top of `frontend/app/director/employee-sales-targets.tsx`: *"Only in-store SALES department/section staff appear here. Head-Office staff (IT, Barcoding, Marketing) and Store Directors are excluded."* so directors understand why IT/Marketing/HO staff don't show in the grid. `testID="sales-target-eligibility-note"`. Bundle compiles; `check:undef` guard passes.
+
+### Files
+`backend/routes/sales_dashboard.py`, `backend/tests/test_v213_95_gp_sanity_guard.py`, `frontend/app/director/employee-sales-targets.tsx`.
+
+
 ## 2026-05-30 — Sales-target eligibility now Department/Section-driven (v213.94)
 
 User refinement: "in department or section if sales comes then should be marked in targets."

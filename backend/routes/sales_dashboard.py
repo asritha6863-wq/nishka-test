@@ -29,7 +29,7 @@ VISIBILITY_COL = "sales_visibility_settings"
 # `(collected_making − making_cost) + (stone_collected − stone_cost)` on the fly.
 # Diamond/Studded keep the raw profit column (more reliable for those types).
 # GP expression — single source of truth, see helpers/gp_expr.py
-from helpers.gp_expr import SAFE_GP_EXPR
+from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR
 
 DEFAULT_TARGET_SLABS = [
     {"min_achievement": 0, "max_achievement": 59.99, "gold_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_per_bill": 0},
@@ -2959,7 +2959,7 @@ async def get_dashboard_v2(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
                     "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
                     "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
@@ -2974,7 +2974,7 @@ async def get_dashboard_v2(
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "collected_making": {"$sum": "$collected_making"},
                     "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
@@ -2996,7 +2996,7 @@ async def get_dashboard_v2(
                     # AED 1,575,229.06 while the header/KPI Summary already
                     # used the AED 1,509,470.63 net total.
                     "net_amount": {"$sum": "$net_amount"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
                     "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
                     "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
@@ -3061,14 +3061,14 @@ async def get_dashboard_v2(
                 {"$match": {"file_type": {"$ne": "gold"}}},
                 {"$group": {
                     "_id": None,
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                 }}
             ],
             "studded_breakdown": [
                 {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
                 {"$group": {
                     "_id": "$article_type",
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "collected_making": {"$sum": "$collected_making"},
                     "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
@@ -3098,7 +3098,7 @@ async def get_dashboard_v2(
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "invoices": {"$addToSet": "$invoice_no"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                 }},
                 {"$sort": {"net_amount": -1}}
             ],
@@ -3112,7 +3112,7 @@ async def get_dashboard_v2(
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                 }}
             ],
             "gold_invoices": [
@@ -3134,7 +3134,7 @@ async def get_dashboard_v2(
                     "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
                     "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
                 {"$sort": {"net_amount": -1}}
@@ -3146,7 +3146,7 @@ async def get_dashboard_v2(
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
-                    "profit": {"$sum": "$profit"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "invoices": {"$addToSet": "$invoice_no"},
                 }},
                 {"$sort": {"profit": -1}}

@@ -442,6 +442,15 @@ export default function EmployeeSalesTargets() {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
             keyboardShouldPersistTaps="handled"
           >
+            {/* Eligibility note — explains who appears in this grid */}
+            <View style={styles.eligibilityNote} testID="sales-target-eligibility-note">
+              <Ionicons name="information-circle-outline" size={16} color="#92400E" style={{ marginTop: 1 }} />
+              <Text style={styles.eligibilityNoteText}>
+                Only in-store <Text style={styles.eligibilityNoteStrong}>SALES</Text> department/section staff appear here.
+                Head-Office staff (IT, Barcoding, Marketing) and Store Directors are excluded.
+              </Text>
+            </View>
+
             {/* Period picker */}
             <View style={styles.periodBlock}>
               <Text style={styles.sectionLabel}>PERIOD</Text>
@@ -1646,6 +1655,19 @@ const styles = StyleSheet.create({
   },
   primaryBranchText: { flex: 1, fontSize: 11, color: '#1E40AF', lineHeight: 15 },
   primaryBranchStrong: { fontWeight: '800' },
+  eligibilityNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    padding: 10,
+    marginBottom: 12,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+  },
+  eligibilityNoteText: { flex: 1, fontSize: 11, color: '#92400E', lineHeight: 15 },
+  eligibilityNoteStrong: { fontWeight: '800' },
   rowReadOnly: { backgroundColor: '#F9FAFB', borderColor: '#E5E7EB' },
   viewOnlyPill: {
     flexDirection: 'row',
