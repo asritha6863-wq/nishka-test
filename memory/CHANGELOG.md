@@ -1,4 +1,25 @@
 # Nishka One - Changelog
+## 2026-05-30 — SOP KB: Library hidden from employees, department browse, bulk discard + web-confirm fix (v213.92)
+
+User asks: (1) employees must not see the "Library" tab; (2) Search must be browsable by department; (3) add bulk discard.
+
+### 1. Library tab → Director+/SuperAdmin only (`app/modules/sop-hub.tsx`)
+- Added `SOP_LIBRARY_ROLES` (superadmin, chairman, coo, cfo, ceo, director, regional/national/zonal head, regional_director); `visibleTabs` hides the `library` tab for everyone else. Employees & managers keep Search / Daily Tasks / My SOPs. Verified: employee 014 can't see Library, SuperAdmin can (iteration_191).
+
+### 2. Department browse in Search (`routes/sop_knowledge_base.py` + existing `index.tsx`)
+- `GET /sop-kb/search` `q` is now OPTIONAL. Blank/short `q` → BROWSE mode: lists all visible SOPs (optionally filtered by `department`), sorted by department+title; scored relevance path unchanged for real queries. `limit` cap raised to 200. Frontend already sent `department`, so tapping a department chip now lists its SOPs (was broken — 1-char query 422'd). Verified iteration_191.
+
+### 3. Bulk discard (`routes/sop_knowledge_base.py` + `app/sop-kb/review.tsx`)
+- `POST /sop-kb/drafts/bulk-discard` (manager+; non-superadmins limited to own drafts; published need SuperAdmin) → `{discarded, skipped, results[]}`.
+- Review screen select-mode now has a 'Discard (N)' button beside 'Approve & Publish (N)'.
+
+### 4. Bug fix — web confirm dialogs (`review.tsx`, `upload.tsx`)
+- `Alert.alert` multi-button confirms silently no-op on react-native-web, so 'Discard' (bulk + single) and upload's 'Review now' did nothing. Added `confirmAction()`/`notify()` helpers that use `window.confirm`/`window.alert` on web, `Alert` on native. Applied to bulk discard, single-draft discard, publish/save feedback, and upload "Review now". Verified iteration_192 (100%).
+
+### Verified
+- 30 pytests pass (`test_v213_89/90/91` + new `test_v213_92_sop_kb_browse_bulk.py`: browse mode, dept filter, scored-search-still-works, bulk-discard partial/permission). Frontend E2E: iteration_191 (Library RBAC + dept browse) + iteration_192 (bulk + single discard) — all pass.
+- NOTE: Metro runs in CI mode (watch reloads disabled) — frontend changes need an `expo` restart to be served.
+
 ## 2026-05-29 — SOP KB Bulk Publish + search relevance fix (v213.91.1)
 
 User-approved enhancement: publish many Gemini drafts at once.

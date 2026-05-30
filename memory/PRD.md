@@ -23,6 +23,11 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-05-30 (v213.92 — SOP KB: Library hidden from employees, department browse, bulk discard + web-confirm fix) — see CHANGELOG.md.
+  - Library tab now Director+/SuperAdmin only (`sop-hub.tsx` SOP_LIBRARY_ROLES); employees use Search.
+  - `GET /sop-kb/search` `q` optional → blank q = BROWSE mode (lists visible SOPs, optional `department` filter). Tapping a department chip now browses it.
+  - `POST /sop-kb/drafts/bulk-discard` + multi-select Discard button on the review screen.
+  - Bug fix: RN-Web `Alert.alert` multi-button confirms no-op → added `confirmAction`/`notify` (window.confirm/alert on web) for discard (bulk+single) & upload "Review now". 30 pytests + 2 frontend E2E iterations pass.
 - 2026-05-29 (v213.91.1 — SOP KB Bulk Publish + search relevance fix) — see CHANGELOG.md.
   - `POST /sop-kb/drafts/bulk-publish` (manager+); skips un-manageable/incomplete SOPs, returns {published, skipped, results[]}.
   - Frontend `review.tsx`: multi-select mode (Select toggle, checkboxes, Select all, sticky "Approve & Publish (N)" bar).
