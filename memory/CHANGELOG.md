@@ -1,4 +1,22 @@
 # Nishka One - Changelog
+## 2026-05-30 — Fix "can't save targets" + "branch-management staff still unassigned" (v213.96)
+
+Two user-reported "major bugs" on the WEB app (screen recording supplied), both fixed & verified end-to-end on the live preview by the testing agent.
+
+### Bug #1 — "Why am I not able to save the target?"
+- **Root cause (frontend-only)**: `handleSave` in `employee-sales-targets.tsx` used `Alert.alert` for Saved/Error/Nothing-to-save feedback. `Alert.alert` silently NO-OPS on react-native-web, so the web user saw no confirmation; additionally `load()` deliberately does not clear staged edits, so the row stayed flagged "edited" → the user concluded the save failed (it actually persisted — backend `POST /targets/employee/bulk` works fine).
+- **Fix**: added a web-aware `notify()` helper (uses `window.alert` on web, `Alert.alert` native) and converted ALL `Alert.alert` calls in the file to it. After a successful save, the just-saved names are removed from `gpEdits` so the "edited" badge resets and the persisted value flows back in. Verified: editing a GP target → "Saved" dialog appears, "1 edited" → "0 edited", value persists.
+
+### Bug #2 — "After setting directors in Branch Management I still see lots of unassigned salespeople"
+- **Root cause**: Branch Management sets a *branch-level* director (`masters.metadata.director_id`); the unassigned banner counted per-user `director_id`, which the v213.68 cascade had never backfilled for staff whose branch directors were set before the cascade existed (or before that code reached production).
+- **Fix**: `get_unassigned_salespeople` now treats a salesperson as owned (and excludes them) if their branch has a director configured in Branch Management — the count stays in sync with what the admin sets, independent of whether the per-user cascade ran. Verified: unassigned count 64 → 0 (all branches have directors).
+
+### Tests / files
+- `backend/tests/test_v213_96_targets_save_and_unassigned.py` (2 tests pass): bulk-save persistence + "no director-assigned branch leaks into unassigned" invariant.
+- Files: `frontend/app/director/employee-sales-targets.tsx`, `backend/routes/sales_dashboard.py`.
+- **ENV CAVEAT (this fork)**: Metro runs in CI mode (hot-reload OFF). Frontend code changes require `sudo supervisorctl restart expo` to appear on the preview URL. Live preview = `https://sop-knowledge.preview.emergentagent.com` (`REACT_APP_BACKEND_URL`/nishka-perf-mgmt-7 is stale/404).
+
+
 ## 2026-05-30 — Implausible-GP guard on /v2/dashboard + sales-target eligibility note (v213.95)
 
 Resumes the previous fork's last working item: the GP sanity-guard helper was built but never wired in.
