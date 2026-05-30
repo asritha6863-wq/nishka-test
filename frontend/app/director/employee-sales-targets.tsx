@@ -53,6 +53,20 @@ const MONTHS_FULL = [
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
+// Web-aware notification. Alert.alert silently no-ops on react-native-web, so
+// users got NO confirmation/error on the web app (they thought saves failed).
+// On web we fall back to window.alert; native keeps the RN dialog.
+const notify = (title: string, message?: string) => {
+  if (Platform.OS === 'web') {
+    // eslint-disable-next-line no-alert
+    if (typeof window !== 'undefined' && window.alert) {
+      window.alert(message ? `${title}\n\n${message}` : title);
+    }
+    return;
+  }
+  Alert.alert(title, message);
+};
+
 interface Suggestion {
   suggested_target: number;
   avg_sales: number;
@@ -257,7 +271,7 @@ export default function EmployeeSalesTargets() {
     const editableDirty = dirty.filter(d => canEditBranch(d.branch));
 
     if (editableDirty.length === 0) {
-      Alert.alert('Nothing to save', blocked.length > 0
+      notify('Nothing to save', blocked.length > 0
         ? `All ${blocked.length} edited row(s) are in a branch you don't own. Open the app as the director of that store to edit.`
         : 'Edit at least one GP target before saving.');
       return;
@@ -288,11 +302,19 @@ export default function EmployeeSalesTargets() {
         (serverSkipped > 0
           ? `\n${serverSkipped} row(s) blocked by server (primary-branch lock).`
           : '');
-      Alert.alert('Saved', successMsg);
+      notify('Saved', successMsg);
+      // Clear the just-saved rows so the "edited" badge resets and the saved
+      // values flow back from existingGpTargets on reload — gives the user
+      // clear confirmation the save persisted (load() keeps other staged edits).
+      setGpEdits(prev => {
+        const next = { ...prev };
+        editableDirty.forEach(d => { delete next[d.name]; });
+        return next;
+      });
       await load();
     } catch (e: any) {
       const msg = e?.response?.data?.detail || e?.message || 'Save failed';
-      Alert.alert('Error', String(msg));
+      notify('Error', String(msg));
     } finally {
       setSaving(false);
     }
@@ -330,11 +352,11 @@ export default function EmployeeSalesTargets() {
           director_employee_id: user.employee_id,
         },
       );
-      Alert.alert('Assigned', `${res.data?.modified || 0} salesperson(s) now report to you.`);
+      notify('Assigned', `${res.data?.modified || 0} salesperson(s) now report to you.`);
       await load();
     } catch (e: any) {
       const msg = e?.response?.data?.detail || e?.message || 'Assign failed';
-      Alert.alert('Error', String(msg));
+      notify('Error', String(msg));
     } finally {
       setAssignBusy(null);
     }
@@ -511,9 +533,9 @@ export default function EmployeeSalesTargets() {
                       const warning = lossCount + lowCount > 0
                         ? `\n\n⚠️ ${lossCount} loss-making + ${lowCount} low-GP salespeople flagged.`
                         : '';
-                      Alert.alert('Auto-Filled', `Applied to ${count} salespeople. Review and Save.${warning}`);
+                      notify('Auto-Filled', `Applied to ${count} salespeople. Review and Save.${warning}`);
                     } else {
-                      Alert.alert('Already Filled', 'All targets already set. Use ✨ on rows to override.');
+                      notify('Already Filled', 'All targets already set. Use ✨ on rows to override.');
                     }
                   }}
                   data-testid="est-apply-all-btn"
@@ -1034,7 +1056,7 @@ export default function EmployeeSalesTargets() {
 
             const bulkSuggestMissing = () => {
               if (suggestable.length === 0) {
-                Alert.alert(
+                notify(
                   'Nothing to Auto-fill',
                   'No missing salespeople have a usable suggestion (need positive average GP% from history). Use the ✨ button on individual rows to set them manually.'
                 );
@@ -1060,7 +1082,7 @@ export default function EmployeeSalesTargets() {
                 parts.push(`⚠️ Review ${lossFlagged} loss + ${lowFlagged} low-GP row(s) before saving.`);
               }
               parts.push('Tap Save Targets to commit.');
-              Alert.alert('Auto-filled Suggestions', parts.join('\n\n'));
+              notify('Auto-filled Suggestions', parts.join('\n\n'));
             };
 
             return (
@@ -1308,7 +1330,7 @@ export default function EmployeeSalesTargets() {
                     }}
                     onPress={async () => {
                       if (bcSourceBranch === bcDestBranch) {
-                        Alert.alert('Pick different branches', 'Source and destination must differ.');
+                        notify('Pick different branches', 'Source and destination must differ.');
                         return;
                       }
                       setBcLoading(true);
@@ -1324,7 +1346,7 @@ export default function EmployeeSalesTargets() {
                         });
                         setBcResult(r.data);
                       } catch (e: any) {
-                        Alert.alert('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
+                        notify('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
                       } finally {
                         setBcLoading(false);
                       }
@@ -1391,7 +1413,7 @@ export default function EmployeeSalesTargets() {
                           setGpEdits(newGp);
                           setEdits(newSales);
                           setBcModalOpen(false);
-                          Alert.alert(
+                          notify(
                             'Curve applied',
                             `Projected targets staged for ${applied} salespeople. Review and tap "Save Targets" to persist.`
                           );
@@ -1507,7 +1529,7 @@ export default function EmployeeSalesTargets() {
                         const r = await api.get(`/sales-dashboard/targets/growth-projection`, { params });
                         setGpResult(r.data);
                       } catch (e: any) {
-                        Alert.alert('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
+                        notify('Preview failed', e?.response?.data?.detail || e?.message || 'Unknown error');
                       } finally {
                         setGpLoading(false);
                       }
@@ -1561,7 +1583,7 @@ export default function EmployeeSalesTargets() {
                           setGpEdits(newGp);
                           setEdits(newSales);
                           setGpModalOpen(false);
-                          Alert.alert(
+                          notify(
                             'Projection applied',
                             `Staged ${applied} salespeople at +${gpResult.growth_pct}%. Review and tap "Save Targets".`
                           );

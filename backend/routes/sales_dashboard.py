@@ -712,6 +712,28 @@ async def get_unassigned_salespeople(
     ):
         unassigned.append(u)
 
+    # 2b. Branches that already have a Director assigned in Branch Management.
+    # A salesperson whose branch has a configured director is considered owned
+    # by that branch director — the Branch Management "approver" IS the line of
+    # ownership — so they must NOT appear as "unassigned" even if the per-user
+    # director_id cascade (routes/branches.py, v213.68) has not yet run for
+    # them (e.g. directors were set before the cascade existed). This keeps the
+    # unassigned banner in sync with what the admin sets on Branch Management.
+    branches_with_director: set = set()
+    async for b in db.masters.find(
+        {"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}
+    ):
+        meta = b.get("metadata") or {}
+        if str(meta.get("director_id") or "").strip():
+            canon = normalize_branch(b.get("value") or meta.get("branch_id") or "")
+            if canon:
+                branches_with_director.add(canon)
+
+    def branch_has_director(u: Dict) -> bool:
+        u_branches = u.get("assigned_branches") or [u.get("branch") or u.get("branch_id") or ""]
+        u_norm = {normalize_branch(b) for b in u_branches if b}
+        return bool(u_norm & branches_with_director)
+
     # 3. Branch-scope for non-admin callers
     allowed: Optional[List[str]] = None
     actor_role = ""
@@ -735,7 +757,7 @@ async def get_unassigned_salespeople(
             "designation": u.get("designation") or "",
             "employee_id": u.get("employee_id") or "",
         }
-        for u in unassigned if in_scope(u) and _is_sales_target_eligible(u)
+        for u in unassigned if in_scope(u) and _is_sales_target_eligible(u) and not branch_has_director(u)
     ]
     rows.sort(key=lambda r: (r.get("branch") or "", r.get("name") or ""))
 
