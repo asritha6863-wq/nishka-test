@@ -23,6 +23,9 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.97 — Owner allowlist: 007 hard-locked to SuperAdmin-equivalent access) — see CHANGELOG.md.
+  - Added `SUPERADMIN_EQUIVALENT_IDS = {"007"}` + `is_full_access()` in `helpers/permissions.py`; wired into all backend permission short-circuits (verify_permission, get_user_permissions, get_my_modules, get_user_rbac, /check-permission) and frontend `authStore.hasPermission` (`OWNER_FULL_ACCESS_IDS`). 007 keeps role=coo (preserves ~88 COO code paths) but is treated as SuperAdmin for permissions — can't be lost via DB resets.
+  - Verified: 007 = full (22/22 modules, branches/employees add+delete); 003 (other COO) stays restricted. Test: `test_v213_97_owner_full_access.py`. ⚠️ Requires REDEPLOY to affect production.
 - 2026-05-30 (v213.96 — Fix "can't save targets" + "branch-management staff still unassigned") — see CHANGELOG.md.
   - **Save Targets (web)**: `Alert.alert` no-ops on react-native-web so users got no Saved/Error feedback and the edited row never cleared → looked unsaved (backend always persisted). Added web-aware `notify()` (window.alert on web) across `employee-sales-targets.tsx` and clear saved edits after success. Verified e2e: "Saved" dialog + badge resets + value persists.
   - **Unassigned salespeople**: `get_unassigned_salespeople` now excludes any salesperson whose branch has a director set in Branch Management (was only checking per-user `director_id`). Count 64 → 0. Test: `test_v213_96_targets_save_and_unassigned.py`.

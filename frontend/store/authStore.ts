@@ -3,6 +3,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { api } from '../services/api';
 
+// Owner allowlist — hard-locked SuperAdmin-EQUIVALENT access regardless of role
+// or backend permission state. Mirrors backend helpers/permissions.py
+// SUPERADMIN_EQUIVALENT_IDS so the owner (007 / JAVEED) can never lose access.
+const OWNER_FULL_ACCESS_IDS = ['007'];
+
 interface User {
   id: string;
   employee_id: string;
@@ -45,7 +50,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   hasPermission: (module: string, action: string) => {
     const { user, permissions } = get();
     if (!user) return false;
-    if (user.role === 'superadmin') return true;
+    if (user.role === 'superadmin' || OWNER_FULL_ACCESS_IDS.includes(user.employee_id)) return true;
     const modulePerms = permissions[module] || [];
     return modulePerms.includes(action);
   },

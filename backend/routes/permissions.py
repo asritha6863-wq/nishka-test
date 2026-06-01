@@ -9,7 +9,7 @@ import logging
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, verify_permission, get_user_permissions
+from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, verify_permission, get_user_permissions, is_full_access, ALL_ACTIONS
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -141,7 +141,23 @@ async def get_user_rbac(employee_id: str):
     
     role = (user.get("role") or "employee").lower()
     override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
-    
+
+    # Hard-locked owner allowlist → full SuperAdmin-equivalent effective perms,
+    # regardless of role/override state (mirrors backend SUPERADMIN_EQUIVALENT_IDS).
+    if is_full_access(employee_id, role):
+        sa_perms = {mod: list(acts) for mod, acts in DEFAULT_RBAC_PERMISSIONS.get("superadmin", {}).items()}
+        return {
+            "employee_id": employee_id,
+            "name": user.get("name"),
+            "role": role,
+            "designation": user.get("designation"),
+            "is_admin": True,
+            "has_override": False,
+            "role_defaults": sa_perms,
+            "effective_permissions": sa_perms,
+            "override_permissions": {},
+        }
+
     # Get role defaults: START with hardcoded defaults, then overlay admin-configured
     # This ensures modules not explicitly saved still have their default permissions
     role_defaults = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
@@ -450,8 +466,8 @@ async def get_my_modules(employee_id: str):
     # and lose access to incidents/quarterly/reports/workflows.
     role_key = (role or "employee").strip().lower()
     
-    # SuperAdmin always has full access
-    if role_key == "superadmin":
+    # SuperAdmin (or hard-locked owner allowlist) always has full access
+    if is_full_access(employee_id, role_key):
         return {
             "employee_id": employee_id,
             "role": role,
@@ -876,8 +892,8 @@ async def check_permission(employee_id: str, module: str, action: str):
     
     role = user.get("role", "employee")
     
-    # SuperAdmin always has full access
-    if role == "superadmin":
+    # SuperAdmin (or hard-locked owner allowlist) always has full access
+    if is_full_access(employee_id, role):
         return {"has_permission": True, "role": role, "module": module, "action": action}
     
     # Merge: start with defaults, overlay saved so missing modules keep defaults
@@ -909,7 +925,7 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
         raise HTTPException(status_code=401, detail="User not found")
     
     role = user.get("role", "employee")
-    if role == "superadmin":
+    if is_full_access(employee_id, role):
         return True
     
     # Merge: start with defaults, overlay saved so missing modules keep defaults
@@ -934,8 +950,8 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
         return []
     
     role = user.get("role", "employee")
-    if role == "superadmin":
-        return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+    if is_full_access(employee_id, role):
+        return list(ALL_ACTIONS)
     
     # Merge: start with defaults, overlay saved so missing modules keep defaults
     merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))

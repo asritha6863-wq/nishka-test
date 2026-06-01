@@ -1,4 +1,26 @@
 # Nishka One - Changelog
+## 2026-06-01 — Owner allowlist: employee 007 hard-locked to SuperAdmin-equivalent access (v213.97)
+
+User request: "I want 007 to have access like superadmin — all modules missing and creating branches was access-denied." 007 (JAVEED) is the COO **and** the system owner (same person as the `superadmin` login).
+
+### What was found
+- In the current DB, 007 already had `is_admin=true` + full per-user RBAC overrides, so 007 already saw all modules and could create branches on the preview (verified by login + screenshot). The restriction the user hit was therefore environmental — the **deployed (production) app** running older code/data, or a stale login session — not a missing grant here.
+
+### Fix (per user choice: keep COO role, hard-lock full access in code)
+- Added an **owner allowlist** `SUPERADMIN_EQUIVALENT_IDS = {"007"}` + `is_full_access(employee_id, role)` helper in `helpers/permissions.py`. These users are treated as SuperAdmin for ALL permission checks while their `role` stays untouched (007 stays `coo`) so the ~88 COO-specific exec-dashboard/approval code paths keep working.
+- Wired `is_full_access` into every permission short-circuit: backend enforcement (`helpers.permissions.verify_permission`, `get_user_permissions`), module visibility (`get_my_modules`), effective RBAC (`get_user_rbac` returns full superadmin perms), the `/check-permission` endpoint, and the route-local enforcement copies. Frontend `authStore.hasPermission` mirrors it via `OWNER_FULL_ACCESS_IDS = ['007']`.
+- Result: 007 now gets full module + action access **regardless of DB override state** — can never be lost via override pruning/resets, and is environment-independent.
+
+### Verified
+- `is_full_access('007','coo')`=True, `('003','coo')`=False → **only 007 elevated** (there are 9 COO users; the rest are unaffected).
+- Live: `/my-modules/007` = 22/22 modules; `/check-permission/007/{branches,employees}/{add,delete}` all True; `/check-permission/003/branches/add` = False (targeting).
+- Frontend: logged in as 007 → all modules + Admin tab visible; Branch Management opens with the "＋ Add Branch" button and no access-denied.
+- Tests: `tests/test_v213_97_owner_full_access.py` (3 pass).
+
+### ⚠️ ACTION REQUIRED
+These are **code** changes — the user must **redeploy** (Save to GitHub → deploy) for 007's hard-locked access to take effect on the production app. After deploy, 007 should also fully log out and back in once.
+
+
 ## 2026-05-30 — Fix "can't save targets" + "branch-management staff still unassigned" (v213.96)
 
 Two user-reported "major bugs" on the WEB app (screen recording supplied), both fixed & verified end-to-end on the live preview by the testing agent.

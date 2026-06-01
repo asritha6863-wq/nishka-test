@@ -621,13 +621,32 @@ def get_role_default_rbac(role: str) -> Dict[str, List[str]]:
     return DEFAULT_RBAC_PERMISSIONS.get(role, {})
 
 
+# ── Owner allowlist ──────────────────────────────────────────────────────────
+# Employee IDs hard-locked to SuperAdmin-EQUIVALENT permissions regardless of
+# their stored role/overrides/is_admin flag. Their `role` is intentionally left
+# untouched (e.g. 007 stays "coo") so org-chart, approval-routing and
+# exec-dashboard logic keep working — ONLY permission checks treat them as
+# full-access. Added 2026-06-01 so the owner (007 / JAVEED) can never lose
+# access via DB override pruning/resets. To grant another owner, add their
+# employee_id here (single source of truth, mirrored in frontend authStore).
+SUPERADMIN_EQUIVALENT_IDS = {"007"}
+
+# Every action a SuperAdmin can perform (used when granting full access).
+ALL_ACTIONS = ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+
+
+def is_full_access(employee_id: str = "", role: str = "") -> bool:
+    """True if the user must be treated as SuperAdmin for permission checks."""
+    return (role or "").strip().lower() == "superadmin" or str(employee_id) in SUPERADMIN_EQUIVALENT_IDS
+
+
 async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     """Check if an employee has permission for a specific action on a module."""
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return False
     role = (user.get("role") or "employee").lower()
-    if role == "superadmin":
+    if is_full_access(employee_id, role):
         return True
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     if user_override and "permissions" in user_override:
@@ -650,8 +669,8 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
     if not user:
         return []
     role = (user.get("role") or "employee").lower()
-    if role == "superadmin":
-        return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+    if is_full_access(employee_id, role):
+        return list(ALL_ACTIONS)
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     if user_override and "permissions" in user_override:
         module_perms = user_override["permissions"].get(module, None)
