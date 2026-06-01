@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.104 — Employee codes in Target-vs-Actual/reports via robust name→code resolver + "Salesperson Linking" portal tool + long-name truncation) — see CHANGELOG.md.
+  - Sales names now resolve to employee codes via alias + exact + safe auto-match (was exact-only). New portal "Salesperson Linking" page to map leftover names. Live: 67/78 coded. Frontend card truncates long names. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.103 — Portal Access: per-user module whitelist now authoritative) — see CHANGELOG.md.
   - Fixed `canSeeModule()` in `static/portal.html` so an explicit non-empty `portal_access` list wins for any non-admin user (HR/COO/etc included). Verified: JIJI(110,HR) now sees only Dashboard + Data Upload. Server-side per-endpoint enforcement deferred (portal APIs are shared with mobile → naive enforcement would break mobile). ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.102 — Employee Import: all 37 profile fields + canonical branch normalization + password-protected (.xlsx) support) — see CHANGELOG.md.

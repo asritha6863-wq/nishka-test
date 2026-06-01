@@ -429,6 +429,7 @@ function renderSidebar() {
     _add('incentive-calculator', 'Incentive Calculator', {style: 'font-weight:600;color:#2d6a4f'});
     _add('sales-analysis', 'Sales Analysis', {style: 'font-weight:600;color:#D4A017'});
     _add('sales-dashboard', 'Sales Dashboard', {style: 'font-weight:600;color:#4361ee'});
+    _add('salesperson-linking', 'Salesperson Linking', {style: 'font-weight:600;color:#4361ee'});
     _add('scheduled-reports', 'Scheduled Reports', {style: 'font-weight:600;color:#4361ee'});
     _add('walkins-admin', 'Walk-Ins Admin', {style: 'font-weight:600;color:#4361ee'});
     _add('crm-customers', 'CRM Customers', {style: 'font-weight:600;color:#4361ee'});
@@ -844,7 +845,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration'};
+  const titles = {dashboard:'Dashboard',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-calculator':'Incentive Calculator','sales-analysis':'Sales Analysis','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration'};
   return titles[page] || page;
 }
 
@@ -915,6 +916,7 @@ async function renderPage(page) {
     case 'erp-integration': await renderERPIntegration(c); break;
     case 'sales-analysis': await renderSalesAnalysis(c); break;
     case 'sales-dashboard': await renderSalesDashboard(c); break;
+    case 'salesperson-linking': renderSalespersonLinking(c); break;
     case 'scheduled-reports': await renderScheduledReports(c); break;
     case 'audit-signoffs': await renderAuditSignoffs(c); break;
     case 'walkins-admin': await renderWalkInsAdmin(c); break;
@@ -1411,6 +1413,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>
 <script src="/api/portal-assets/sales-dashboard.js"></script>
+<script src="/api/portal-assets/salesperson-linking.js"></script>
 <script src="/api/portal-assets/scheduled-reports.js"></script>
 <script src="/api/portal-assets/audit-signoffs.js"></script>
 <script src="/api/portal-assets/walkins-admin.js"></script>

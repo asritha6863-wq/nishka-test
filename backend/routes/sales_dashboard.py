@@ -4342,18 +4342,20 @@ async def get_targets_vs_actuals(
     # Look up employee_id for every salesperson row in a single batch query
     # so we can render "046 — SAMBASIVA PAILA" instead of just the name. The
     # user explicitly asked: "we can make it emp code not by name."
+    # v213.104 (01/06/2026): resolve sales names → employee code using
+    # exact + admin alias + safe unique auto-match (handles long/mismatched
+    # names like "NITHYALAKSHMI M" → "NITHYALAKSHMI MUPPIDATHI", "ABDELGALIL
+    # NEMR" → the full 4-part name). Falls back to "" when no confident match.
     name_to_code: Dict[str, str] = {}
     name_to_branch: Dict[str, str] = {}
     if all_sps:
-        async for u in db["users"].find(
-            {"name": {"$in": list(all_sps)}},
-            {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
-        ):
-            nm = u.get("name")
-            if nm and u.get("employee_id"):
-                name_to_code[nm] = u["employee_id"]
-            if nm and u.get("branch_id"):
-                name_to_branch[nm] = str(u["branch_id"]).upper()
+        from helpers.salesperson_match import resolve_salesperson_codes
+        _resolved = await resolve_salesperson_codes(db, list(all_sps))
+        for _sp, _info in _resolved.items():
+            if _info.get("code"):
+                name_to_code[_sp] = _info["code"]
+            if _info.get("branch_id"):
+                name_to_branch[_sp] = str(_info["branch_id"]).upper()
 
     sp_rows = []
     for sp in all_sps:
@@ -6460,6 +6462,21 @@ async def export_sales_report(
                 name_to_code.setdefault(fn, eid)
     except Exception as _e:
         logger.warning(f"export-report: failed to build name->emp_id map: {_e}")
+
+    # v213.104: also map the SALES-DATA names → employee code via the robust
+    # resolver (exact + admin alias + safe auto-match) so the report shows a
+    # code even when the sales name differs from the employee name (e.g.
+    # "NITHYALAKSHMI M" → "NITHYALAKSHMI MUPPIDATHI").
+    try:
+        from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
+        _sales_names = await db.sales_invoices.distinct("sales_person")
+        _resolved = await resolve_salesperson_codes(db, [s for s in _sales_names if s and str(s).strip()])
+        for _sp, _info in _resolved.items():
+            if _info.get("code"):
+                name_to_code[normalize_person_name(_sp)] = _info["code"]
+                name_to_code[str(_sp).strip().upper()] = _info["code"]
+    except Exception as _e:
+        logger.warning(f"export-report: salesperson resolver failed: {_e}")
 
     # Build last-6-months sales trend for the sparkline on the cover page
     monthly_trend: list = []

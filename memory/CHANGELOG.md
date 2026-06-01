@@ -1,4 +1,31 @@
 # Nishka One - Changelog
+## 2026-06-01 — Employee codes in Target-vs-Actual & reports + Salesperson Linking tool (v213.104)
+
+User report: many salespeople in "Target vs Actual" show without an employee code even after uploading the employee list; also requested the compact code be used so long names don't break the frontend/PDF.
+
+### Root cause
+The code lookup matched the sales-upload name against the employee name with an EXACT (uppercased) string compare. Sales uploads use short / misspelt / initialled names ("NITHYALAKSHMI M" vs employee "NITHYALAKSHMI MUPPIDATHI", "DIVIYA KODA" vs "DIVYA KODA", "ABDELGALIL NEMR" vs the full 4-part name), so the match failed → no code.
+
+### Backend
+- New `helpers/salesperson_match.py` → `resolve_salesperson_codes(db, names)` with 3-tier resolution: (1) admin alias, (2) exact normalized name, (3) **safe** unique token-subset auto-match (only when sales tokens ≥2 are a subset of exactly ONE employee AND first token matches — never guesses on a single token / ambiguous match, so it can't attach the wrong code). Also returns the matched employee's branch.
+- `/v2/targets` (`routes/sales_dashboard.py`) now uses the resolver for name→code and name→branch (was exact-only). Live: 67/78 salespeople now show a code (was fewer).
+- Report export (PDF/Excel) `name_to_code` augmented with resolver-matched sales names → codes appear in exports too.
+- New `routes/salesperson_aliases.py` (registered in server.py): `GET /api/salesperson-aliases` (existing aliases + still-unmatched names with a best-guess suggestion + employee directory + summary), `POST` (link sales_name→employee_id, stored in `salesperson_aliases`), `DELETE`.
+
+### Portal UI
+- New "Salesperson Linking" module (`static/js/salesperson-linking.js` + portal.html nav/navigate/title/script): shows unmatched sales names with a suggested employee + a dropdown to link each ("Link" / "Use suggestion"), and an "Existing links" table with Unlink. Linking instantly makes the code appear in Target-vs-Actual and reports.
+
+### Frontend
+- `TargetCard` salesperson name now `flex:1` + `numberOfLines={1}` + `ellipsizeMode="tail"` so long names truncate on one line and never squeeze the % (already trimmed to "code — first 2 words").
+
+### Verified (local — preview ngrok tunnel was down so no live browser run)
+- `resolve_salesperson_codes`: exact + alias (BIBIN BABU None→014 after linking) + auto-match (ABDELGALIL NEMR→053) all confirmed against live data; `/v2/targets` 67/78 coded.
+- Alias `GET` returns matched/unmatched(13)/suggestions/160 employees; `POST`/`DELETE` logic verified (writes blocked in preview Safety Mode — work on production).
+- Portal asset serves 200; portal.html has the nav/case/title/script refs; new JS `node --check` OK.
+- Frontend `check:undef` passes. 14 pytests pass (`test_v213_104_salesperson_match.py` + import suite).
+- ⚠️ Requires REDEPLOY (backend for resolver/aliases/portal, frontend for the card). Remaining unmatched after auto-match are single-token/initial/typo/not-in-list names → link them via Portal → Salesperson Linking.
+
+
 ## 2026-06-01 — Portal Access: per-user module whitelist is now authoritative (v213.103)
 
 User report: granted user JIJI SAJITHA (110, HR) only "Data Upload" via Portal Access, but she still saw every module.

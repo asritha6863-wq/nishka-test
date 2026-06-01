@@ -1,0 +1,134 @@
+/* Salesperson Linking (v213.104)
+ * Lets an admin map leftover sales-upload names (short / misspelt / initialled)
+ * to the correct employee so the Target-vs-Actual view and PDF/Excel reports
+ * can show a compact "<code> — <name>". Backed by /api/salesperson-aliases.
+ */
+function _spEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+async function renderSalespersonLinking(c) {
+  c.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">Salesperson Linking</h2>'
+    + '<p style="color:#666;font-size:13px">Loading…</p></div>';
+  try {
+    const res = await fetch(API + '/salesperson-aliases');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Failed to load');
+    window._spLinkData = data;
+    c.innerHTML = spLinkingHTML(data);
+  } catch (e) {
+    c.innerHTML = '<div class="card"><h2>Salesperson Linking</h2>'
+      + '<p style="color:#c0392b">Could not load: ' + _spEsc(e.message || e) + '</p></div>';
+  }
+}
+
+function spLinkingHTML(data) {
+  const emps = data.employees || [];
+  const s = data.summary || {};
+  const empOptions = emps.map(function (e) {
+    return '<option value="' + _spEsc(e.employee_id) + '">' + _spEsc(e.employee_id) + ' — ' + _spEsc(e.name) + '</option>';
+  }).join('');
+
+  // Unmatched names that still need linking
+  const unmatched = data.unmatched || [];
+  let unmatchedRows = unmatched.map(function (u, i) {
+    const sug = u.suggestion;
+    const sel = '<select id="sp-sel-' + i + '" style="padding:7px;border:1px solid #d1d5db;border-radius:6px;min-width:240px">'
+      + '<option value="">— pick employee —</option>' + empOptions + '</select>';
+    const sugCell = sug
+      ? _spEsc(sug.employee_id + ' — ' + sug.name)
+      : '<span style="color:#999">no close match</span>';
+    const useSugBtn = sug
+      ? ' <button class="btn" style="padding:6px 10px" onclick="saveSpAlias(' + i + ',' + JSON.stringify(sug.employee_id) + ')" data-testid="sp-use-suggestion-' + i + '">Use suggestion</button>'
+      : '';
+    return '<tr>'
+      + '<td style="font-weight:600">' + _spEsc(u.sales_name) + '</td>'
+      + '<td>' + sugCell + '</td>'
+      + '<td>' + sel + '</td>'
+      + '<td style="white-space:nowrap">'
+      + '<button class="btn btn-primary" style="padding:6px 12px" onclick="saveSpAlias(' + i + ')" data-testid="sp-link-' + i + '">Link</button>'
+      + useSugBtn + '</td></tr>';
+  }).join('');
+  if (!unmatchedRows) {
+    unmatchedRows = '<tr><td colspan="4" style="color:#16a34a;padding:14px">✓ Every salesperson name is matched to an employee.</td></tr>';
+  }
+
+  // Existing manual links
+  const aliases = data.aliases || [];
+  let aliasRows = aliases.map(function (a, i) {
+    return '<tr>'
+      + '<td style="font-weight:600">' + _spEsc(a.sales_name) + '</td>'
+      + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + '</td>'
+      + '<td>' + _spEsc(a.branch_id || '') + '</td>'
+      + '<td><button class="btn" style="padding:6px 12px;color:#c0392b" onclick="deleteSpAlias(' + i + ')" data-testid="sp-unlink-' + i + '">Unlink</button></td>'
+      + '</tr>';
+  }).join('');
+  if (!aliasRows) {
+    aliasRows = '<tr><td colspan="4" style="color:#999;padding:14px">No manual links yet.</td></tr>';
+  }
+
+  return ''
+    + '<div class="card" style="margin-bottom:16px">'
+    + '  <h2 style="margin:0 0 4px">Salesperson Linking</h2>'
+    + '  <p style="color:#666;font-size:13px;margin:0 0 12px">Sales uploads sometimes use short or misspelt names that don\'t match the employee list, so the Target&nbsp;vs&nbsp;Actual view and reports can\'t show an employee code. Link those names here once — the code then appears everywhere.</p>'
+    + '  <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px">'
+    + '    <span><b style="color:#16a34a">' + (s.matched || 0) + '</b> matched</span>'
+    + '    <span><b style="color:#c0392b">' + (s.unmatched || 0) + '</b> still unmatched</span>'
+    + '    <span><b>' + (s.manual_aliases || 0) + '</b> manual links</span>'
+    + '    <span style="color:#999">' + (s.total_sales_names || 0) + ' total sales names</span>'
+    + '  </div>'
+    + '</div>'
+    + '<div class="card" style="margin-bottom:16px">'
+    + '  <h3 style="margin:0 0 10px">Unmatched names</h3>'
+    + '  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-unmatched-table">'
+    + '    <thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
+    + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Suggested employee</th>'
+    + '      <th style="padding:8px">Link to employee</th><th style="padding:8px"></th></tr></thead>'
+    + '    <tbody>' + unmatchedRows + '</tbody></table></div>'
+    + '</div>'
+    + '<div class="card">'
+    + '  <h3 style="margin:0 0 10px">Existing links</h3>'
+    + '  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-alias-table">'
+    + '    <thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
+    + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
+    + '      <th style="padding:8px">Branch</th><th style="padding:8px"></th></tr></thead>'
+    + '    <tbody>' + aliasRows + '</tbody></table></div>'
+    + '</div>';
+}
+
+async function saveSpAlias(i, forcedEid) {
+  const data = window._spLinkData || {};
+  const u = (data.unmatched || [])[i];
+  if (!u) return;
+  const eid = forcedEid || (document.getElementById('sp-sel-' + i) || {}).value;
+  if (!eid) { alert('Pick an employee from the dropdown first.'); return; }
+  try {
+    const res = await fetch(API + '/salesperson-aliases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sales_name: u.sales_name, employee_id: eid }),
+    });
+    const r = await res.json();
+    if (!res.ok) { alert(r.detail || 'Failed to link'); return; }
+    renderSalespersonLinking(document.getElementById('content'));
+  } catch (e) {
+    alert('Failed to link: ' + e);
+  }
+}
+
+async function deleteSpAlias(i) {
+  const data = window._spLinkData || {};
+  const a = (data.aliases || [])[i];
+  if (!a) return;
+  if (!confirm('Unlink "' + a.sales_name + '"?')) return;
+  try {
+    const res = await fetch(API + '/salesperson-aliases?sales_name=' + encodeURIComponent(a.sales_name), { method: 'DELETE' });
+    const r = await res.json();
+    if (!res.ok) { alert(r.detail || 'Failed to unlink'); return; }
+    renderSalespersonLinking(document.getElementById('content'));
+  } catch (e) {
+    alert('Failed to unlink: ' + e);
+  }
+}

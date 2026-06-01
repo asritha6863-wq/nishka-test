@@ -4630,7 +4630,7 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
       activeOpacity={onTap ? 0.7 : 1}
     >
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <Text style={s.targetName} numberOfLines={1}>{displayName}{labelSuffix}</Text>
+        <Text style={[s.targetName, {flex:1, marginRight:8}]} numberOfLines={1} ellipsizeMode="tail">{displayName}{labelSuffix}</Text>
         <View style={{flexDirection:'row',alignItems:'center'}}>
           <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
           {onTap && (
