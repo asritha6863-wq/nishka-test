@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.100 — Sales screen defaults to latest full MONTH with data) — see CHANGELOG.md.
+  - `sales.tsx` load effect now sets `period='month'` + latest data month (was `period='custom'` 1-day range). Whole Sales screen (KPI tiles, heatmap, Branch Targets) lands on the latest full month (May 2026) consistently. Verified live. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.99 — Branch Targets MTD smart fallback when current month has no data) — see CHANGELOG.md.
   - Root cause: it's the 1st of the month with no current-month data, and the Sales screen sent `month=June` + a `May 31` date range → empty/inverted MTD window → MTD=0. Fix: `branch_targets_comprehensive` now falls back the MTD window to the latest month WITH data when the resolved window is empty (`mtd_fallback`/`mtd_month_label`), respecting explicit ranges that have data. Frontend shows a clarifying note + hides the stale proration badge. Verified live (MTD 19.03M/1.36M, was 0). Test: `test_v213_99_mtd_fallback.py`. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.98 — Branch-wise Performance: per-branch Studded Value column) — see CHANGELOG.md.

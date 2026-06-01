@@ -1,4 +1,14 @@
 # Nishka One - Changelog
+## 2026-06-01 — Sales screen defaults to the latest full MONTH with data (v213.100)
+
+Follow-up to v213.99 (user-approved enhancement): make the WHOLE Sales screen land on the latest real month instead of a single latest day / empty current month.
+
+- `app/(tabs)/sales.tsx` initial-load effect: after fetching `/v2/latest-date`, it now sets `period='month'` + the latest data month/year (was `period='custom'` with a 1-day range = the latest day). The KPI tiles, heatmap and Branch Targets card all consistently show the latest full month (e.g. May 2026), with the month `< >` navigator. Custom-range dates are pre-aligned to that month for when the user switches to the Custom tab.
+- Root benefit: previously `month` was the current calendar month (June) while the range was the latest day (May 31) → the heatmap & MTD card got an empty/inverted window. Defaulting to `period='month'` makes `month` match the data, so every card shows real figures and the v213.99 fallback note isn't even needed on landing (it remains a safety net for empty-month navigation).
+- Verified live: default Sales view = Month · May 2026; heatmap + KPI tiles + Branch Targets MTD all populated; YTD unchanged.
+- ⚠️ Code change → requires REDEPLOY for production.
+
+
 ## 2026-06-01 — Branch Targets MTD shows 0 when current month has no data → smart fallback (v213.99)
 
 User report: "why in every month sales and month gp is 0" — on the Branch Targets (MTD + YTD) card, every branch's MTD Sales & GP showed 0 while YTD was fine.

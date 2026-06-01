@@ -366,11 +366,16 @@ export default function SalesTab() {
         const lastDate = res.data?.last_data_date;
         if (lastDate) {
           const [ly, lm, ld] = lastDate.split('-').map(Number);
-          // Default to the month of the latest available data
+          // Default the WHOLE Sales screen to the latest MONTH that has data
+          // (full month) instead of a single latest day / the empty current
+          // month. This lands every card (KPI tiles, heatmap, branch targets)
+          // on consistent, meaningful figures. (v213.100)
           setYear(ly);
           setMonth(lm);
-          // Set both custom dates to the latest data date
-          setFromDate(lastDate);
+          setPeriod('month' as any);
+          // Keep the custom-range dates aligned to that month, so switching to
+          // the Custom tab starts from the same latest month.
+          setFromDate(`${ly}-${String(lm).padStart(2, '0')}-01`);
           setToDate(lastDate);
         }
       } catch {}
