@@ -952,37 +952,41 @@ export default function SalesTab() {
             <View style={s.sectionHeader}>
               <Text style={s.sectionTitle}>Target vs Actual</Text>
               <View style={{flexDirection:'row',gap:4}}>
-                <TouchableOpacity onPress={() => setTargetView('branch')} style={[s.tglBtn, targetView==='branch'&&s.tglBtnActive]}>
+                <TouchableOpacity onPress={() => setTargetView('branch')} style={[s.tglBtn, targetView==='branch'&&s.tglBtnActive]} data-testid="target-view-branch-btn">
                   <Text style={[s.tglBtnText, targetView==='branch'&&s.tglBtnTextActive]}>Branch</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setTargetView('salesperson')} style={[s.tglBtn, targetView==='salesperson'&&s.tglBtnActive]}>
+                <TouchableOpacity onPress={() => setTargetView('salesperson')} style={[s.tglBtn, targetView==='salesperson'&&s.tglBtnActive]} data-testid="target-view-person-btn">
                   <Text style={[s.tglBtnText, targetView==='salesperson'&&s.tglBtnTextActive]}>Person</Text>
                 </TouchableOpacity>
               </View>
             </View>
-            {(targets.items.filter((t:any) => t.type===targetView) || []).map((t:any, i:number) => (
-              <TargetCard
-                key={i}
-                data={t}
-                onTap={t.type==='salesperson' && t.name ? () => {
-                  // Drill-down: tap a salesperson card → Performance Review
-                  // page focused on this person. `focus_sp` opens their row
-                  // expanded so directors see categories/breakdown right
-                  // away (no scrolling/searching).
-                  router.push({
-                    pathname: '/director/performance-review',
-                    params: {
-                      focus_sp: t.name,
-                      year: String(year),
-                      month: String(period==='month' ? month : (new Date().getMonth() + 1)),
-                    },
-                  });
-                } : undefined}
-              />
-            ))}
-            {targets.items.filter((t:any) => t.type===targetView).length === 0 && (
-              <Text style={s.tapHint}>No {targetView} targets set for this period</Text>
+            {/* Branch view — flat ranked list (already grouped by branch by nature) */}
+            {targetView === 'branch' && (
+              <>
+                {targets.items.filter((t:any) => t.type==='branch').map((t:any, i:number) => (
+                  <TargetCard key={i} data={t} />
+                ))}
+                {targets.items.filter((t:any) => t.type==='branch').length === 0 && (
+                  <Text style={s.tapHint}>No branch targets set for this period</Text>
+                )}
+              </>
             )}
+
+            {/* Person view — branch filter chips + collapsible per-branch groups (v213.101) */}
+            {targetView === 'salesperson' && (() => {
+              const persons = targets.items.filter((t:any) => t.type==='salesperson');
+              if (persons.length === 0) {
+                return <Text style={s.tapHint}>No salesperson targets set for this period</Text>;
+              }
+              return (
+                <TargetPersonView
+                  persons={persons}
+                  year={year}
+                  month={period==='month' ? month : (new Date().getMonth() + 1)}
+                  period={period}
+                />
+              );
+            })()}
           </View>
         )}
 
@@ -4658,6 +4662,90 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
   );
 }
 
+// v213.101 — Person view of "Target vs Actual" grouped by branch.
+// Shows a row of branch filter chips (All + each branch) and, beneath it,
+// collapsible per-branch sections (e.g. "KARAMA (5)") with the salesperson
+// TargetCards underneath. Tapping a person opens their Performance Review.
+function TargetPersonView({persons, year, month, period}:{persons:any[]; year:number; month:number; period:string}) {
+  const router = useRouter();
+  const [branchFilter, setBranchFilter] = React.useState<string>('all');
+  const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({});
+
+  // Distinct branches in stable order: most-populated first, then A→Z.
+  const counts: Record<string, number> = {};
+  const branchOrder: string[] = [];
+  persons.forEach((p) => {
+    const b = p.branch || 'Unassigned';
+    if (!(b in counts)) { counts[b] = 0; branchOrder.push(b); }
+    counts[b] += 1;
+  });
+  branchOrder.sort((a, b) => (counts[b] - counts[a]) || a.localeCompare(b));
+
+  // If the active filter no longer exists (period/branch changed), fall back to All.
+  const activeFilter = (branchFilter !== 'all' && !branchOrder.includes(branchFilter)) ? 'all' : branchFilter;
+  const visibleBranches = activeFilter === 'all' ? branchOrder : [activeFilter];
+
+  const openPerson = (t: any) => {
+    router.push({
+      pathname: '/director/performance-review',
+      params: { focus_sp: t.name, year: String(year), month: String(month) },
+    });
+  };
+
+  return (
+    <>
+      {branchOrder.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{marginBottom:10}}
+          contentContainerStyle={{gap:6,paddingRight:8}}
+          data-testid="target-branch-chip-row"
+        >
+          <TouchableOpacity
+            onPress={() => setBranchFilter('all')}
+            style={[s.branchChip, activeFilter==='all'&&s.branchChipActive]}
+            data-testid="target-branch-chip-all"
+          >
+            <Text style={[s.branchChipText, activeFilter==='all'&&s.branchChipTextActive]}>All ({persons.length})</Text>
+          </TouchableOpacity>
+          {branchOrder.map((b) => (
+            <TouchableOpacity
+              key={b}
+              onPress={() => setBranchFilter(b)}
+              style={[s.branchChip, activeFilter===b&&s.branchChipActive]}
+              data-testid={`target-branch-chip-${b}`}
+            >
+              <Text style={[s.branchChipText, activeFilter===b&&s.branchChipTextActive]}>{b} ({counts[b]})</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+
+      {visibleBranches.map((b) => {
+        const rows = persons.filter((p) => (p.branch || 'Unassigned') === b);
+        const isCollapsed = !!collapsed[b];
+        return (
+          <View key={b} style={{marginBottom:10}}>
+            <TouchableOpacity
+              onPress={() => setCollapsed(prev => ({...prev, [b]: !prev[b]}))}
+              style={s.branchGroupHeader}
+              data-testid={`target-branch-group-${b}`}
+            >
+              <Text style={s.branchGroupTitle}>{b} <Text style={s.branchGroupCount}>({rows.length})</Text></Text>
+              <Text style={s.branchGroupChevron}>{isCollapsed ? '▸' : '▾'}</Text>
+            </TouchableOpacity>
+            {!isCollapsed && rows.map((t, i) => (
+              <TargetCard key={i} data={t} onTap={t.name ? () => openPerson(t) : undefined} />
+            ))}
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+
 function BranchCard({data}:{data:any}) {
   return (
     <View style={s.branchCard}>
@@ -4828,6 +4916,15 @@ const s = StyleSheet.create({
   tglBtnActive:{backgroundColor:'#C04365',borderColor:'#C04365'},
   tglBtnText:{fontSize:11,color:Colors.textSecondary,fontWeight:'600'},
   tglBtnTextActive:{color:'#fff'},
+  // v213.101 — Target vs Actual "Person" branch filter chips + group headers.
+  branchChip:{paddingHorizontal:12,paddingVertical:6,borderRadius:16,borderWidth:1,borderColor:Colors.border,backgroundColor:'#fff'},
+  branchChipActive:{backgroundColor:'#C04365',borderColor:'#C04365'},
+  branchChipText:{fontSize:12,color:Colors.textSecondary,fontWeight:'600'},
+  branchChipTextActive:{color:'#fff'},
+  branchGroupHeader:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',backgroundColor:'#F8F0F2',borderRadius:8,paddingVertical:8,paddingHorizontal:12,marginBottom:6,borderLeftWidth:3,borderLeftColor:'#C04365'},
+  branchGroupTitle:{fontSize:13,fontWeight:'700',color:'#7A2540',letterSpacing:0.3},
+  branchGroupCount:{fontSize:12,fontWeight:'600',color:'#C04365'},
+  branchGroupChevron:{fontSize:14,color:'#7A2540',fontWeight:'700'},
   // v212.0 (16/05/2026): Gold Making Discount alert banner — surfaces above
   // the tile when the combined discount % crosses 50% (red tier). The user
   // explicitly asked for an alert at this threshold so they can intervene
