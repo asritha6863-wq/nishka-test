@@ -4222,6 +4222,9 @@ async def get_targets_vs_actuals(
     emp_sales_target_months: Dict[str, set] = {}
     emp_gp_target_months: Dict[str, set] = {}
     branch_target_months: Dict[str, set] = {}
+    # Branch each salesperson belongs to (from their uploaded target row) so the
+    # UI can group the Person list branch-wise. (v213.101)
+    emp_branch: Dict[str, str] = {}
     # Provenance — answers "where is this target coming from?" The user
     # explicitly asked: "I want to know from where the target is getting
     # calculated." We surface the LATEST upload's assigned_by + updated_at
@@ -4230,6 +4233,8 @@ async def get_targets_vs_actuals(
     emp_latest_updated_at: Dict[str, str] = {}
     async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
         sp = t["employee_name"]
+        if t.get("branch"):
+            emp_branch.setdefault(sp, str(t["branch"]).upper())
         st_amt = (t.get("target_amount") or 0)
         gp_amt = (t.get("gp_target_amount") or 0)
         if st_amt:
@@ -4338,14 +4343,17 @@ async def get_targets_vs_actuals(
     # so we can render "046 — SAMBASIVA PAILA" instead of just the name. The
     # user explicitly asked: "we can make it emp code not by name."
     name_to_code: Dict[str, str] = {}
+    name_to_branch: Dict[str, str] = {}
     if all_sps:
         async for u in db["users"].find(
             {"name": {"$in": list(all_sps)}},
-            {"_id": 0, "employee_id": 1, "name": 1},
+            {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
         ):
             nm = u.get("name")
             if nm and u.get("employee_id"):
                 name_to_code[nm] = u["employee_id"]
+            if nm and u.get("branch_id"):
+                name_to_branch[nm] = str(u["branch_id"]).upper()
 
     sp_rows = []
     for sp in all_sps:
@@ -4383,6 +4391,7 @@ async def get_targets_vs_actuals(
             "type": "salesperson",
             "name": sp,
             "employee_code": name_to_code.get(sp, ""),
+            "branch": (_nb(emp_branch.get(sp) or name_to_branch.get(sp) or "") or "Unassigned"),
             "target": target,
             "gp_target": gp_target,
             # v212.8 (18/05/2026): full-month un-prorated targets so mobile
