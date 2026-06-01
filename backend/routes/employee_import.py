@@ -10,6 +10,7 @@ import re
 
 from database import db
 from helpers.auth import hash_password
+from helpers.branch_scope import normalize_branch
 
 router = APIRouter(prefix="/api", tags=["Employee Import"])
 logger = logging.getLogger(__name__)
@@ -86,6 +87,37 @@ def clean_emirates_id(val):
     return v.replace('-', '').replace(' ', '')
 
 
+def _decrypt_if_needed(contents: bytes, file_password: Optional[str]) -> bytes:
+    """Transparently decrypt password-protected (encrypted) Excel files.
+
+    Office "Encrypt with Password" wraps the real workbook inside an OLE2
+    compound document (magic D0CF11E0). Plain .xlsx is a ZIP (starts with
+    'PK'). Legacy .xls is also OLE2 but NOT encrypted — in that case we hand
+    the bytes back unchanged so the normal xlrd/openpyxl path handles them.
+    """
+    if len(contents) < 4 or contents[:4] != b'\xd0\xcf\x11\xe0':
+        return contents  # plain .xlsx / .csv-like — nothing to decrypt
+    try:
+        import msoffcrypto
+        office = msoffcrypto.OfficeFile(io.BytesIO(contents))
+        if not office.is_encrypted():
+            return contents  # legacy unencrypted .xls — let downstream readers handle
+    except Exception:
+        # Could not interpret as an encrypted Office file → treat as legacy .xls
+        return contents
+    # File IS encrypted — a valid password is required.
+    try:
+        out = io.BytesIO()
+        office.load_key(password=file_password or "")
+        office.decrypt(out)
+        return out.getvalue()
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="This Excel file is password-protected. Enter the correct File Password and try again."
+        )
+
+
 def find_header_row(ws):
     """Find the row containing column headers (looks for 'Employee ID')."""
     for row_idx in range(1, min(20, ws.max_row + 1)):
@@ -95,12 +127,15 @@ def find_header_row(ws):
     return None
 
 
-def read_excel_to_rows(contents: bytes):
+def read_excel_to_rows(contents: bytes, file_password: Optional[str] = None):
     """
     Read Excel file and return (headers, data_rows) list.
-    Supports both .xlsx (openpyxl) and .xls (xlrd via pandas) formats.
+    Supports both .xlsx (openpyxl) and .xls (xlrd via pandas) formats, and
+    password-protected (encrypted) Office files via `file_password`.
     Falls back to pandas if openpyxl fails.
     """
+    # Decrypt first if the upload is a password-protected Office file.
+    contents = _decrypt_if_needed(contents, file_password)
     # Try openpyxl first (.xlsx format)
     try:
         wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
@@ -188,11 +223,13 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     last_name = name_parts[-1] if len(name_parts) > 1 else ""
     middle_name = " ".join(name_parts[1:-1]) if len(name_parts) > 2 else ""
 
-    # Location → branch_id
+    # Location → branch_id (normalized to the app's canonical branch names,
+    # e.g. "AL Karama"→"KARAMA", "Mussafah"→"MUSAFFAH", so imported employees
+    # line up with the Sales dashboard / branch grouping / hierarchy).
     location = clean_text(get('location')) or clean_text(get('section'))
     branch_id = None
     if location:
-        branch_id = LOCATION_TO_BRANCH.get(location.upper(), location)
+        branch_id = normalize_branch(location)
 
     # Department
     department = clean_text_upper(get('department'))
@@ -296,20 +333,21 @@ async def import_employees_from_excel(
     file: UploadFile = File(...),
     mark_as_inactive: bool = Query(False, description="Mark imported employees as inactive (for resigned lists)"),
     default_password: str = Query("test123", description="Default password for new employees"),
+    file_password: Optional[str] = Query(None, description="Password to open a protected/encrypted Excel file"),
 ):
     """Import employees from Excel file. Updates existing, creates new."""
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported")
 
     contents = await file.read()
-    headers, data_rows = read_excel_to_rows(contents)
+    headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
 
     created = 0
     updated = 0
     skipped = 0
     errors = []
 
-    for row_values in data_rows:
+    for row_idx, row_values in enumerate(data_rows, start=1):
         try:
             employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
             if not employee:
@@ -375,6 +413,7 @@ async def import_employees_from_url(body: dict):
     url = body.get("url")
     mark_as_inactive = body.get("mark_as_inactive", False)
     default_password = body.get("default_password", "test123")
+    file_password = body.get("file_password")
 
     if not url:
         raise HTTPException(status_code=400, detail="URL is required")
@@ -385,14 +424,14 @@ async def import_employees_from_url(body: dict):
                 raise HTTPException(status_code=400, detail=f"Failed to download file: {resp.status}")
             contents = await resp.read()
 
-    headers, data_rows = read_excel_to_rows(contents)
+    headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
 
     created = 0
     updated = 0
     skipped = 0
     errors = []
 
-    for row_values in data_rows:
+    for row_idx, row_values in enumerate(data_rows, start=1):
         try:
             employee = parse_excel_row(headers, row_values, is_resigned=mark_as_inactive)
             if not employee:
@@ -444,6 +483,7 @@ async def migrate_employees(
     resigned_file: UploadFile = File(None, alias="resigned_file"),
     default_password: str = Query("1", description="Default password for new employees"),
     clear_existing: bool = Query(True, description="Clear all existing employees before import"),
+    file_password: Optional[str] = Query(None, description="Password to open protected/encrypted Excel files"),
 ):
     """
     One-click data migration: clears old employees, imports active + resigned lists.
@@ -464,7 +504,7 @@ async def migrate_employees(
     if active_file and active_file.filename:
         contents = await active_file.read()
         try:
-            headers, data_rows = read_excel_to_rows(contents)
+            headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
             created, updated, skipped, errors = 0, 0, 0, []
             for row_values in data_rows:
                 try:
@@ -500,7 +540,7 @@ async def migrate_employees(
     if resigned_file and resigned_file.filename:
         contents = await resigned_file.read()
         try:
-            headers, data_rows = read_excel_to_rows(contents)
+            headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
             created, updated, skipped, errors = 0, 0, 0, []
             for row_values in data_rows:
                 try:

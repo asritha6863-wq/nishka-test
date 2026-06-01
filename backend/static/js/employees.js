@@ -1271,6 +1271,10 @@ function showImportEmployeeModal() {
         <input type="file" id="import-file" accept=".xlsx,.xls" style="width:100%;padding:10px;border:2px dashed #C04365;border-radius:8px;cursor:pointer" />
       </div>
       <div style="margin-bottom:16px">
+        <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">File Password <span style="font-weight:400;color:#999">(only if the Excel is password-protected)</span></label>
+        <input type="password" id="import-file-password" placeholder="Leave blank if the file is not protected" style="width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
+      </div>
+      <div style="margin-bottom:16px">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
           <input type="checkbox" id="import-inactive" style="width:18px;height:18px;accent-color:#C04365" />
           <span style="font-size:14px;color:#333">Mark all imported employees as <strong>Inactive/Resigned</strong></span>
@@ -1306,6 +1310,7 @@ async function executeImport() {
 
   const markInactive = document.getElementById('import-inactive').checked;
   const defaultPwd = document.getElementById('import-password').value || '1';
+  const filePwd = (document.getElementById('import-file-password').value || '').trim();
   const btn = document.getElementById('import-btn');
   const progress = document.getElementById('import-progress');
   const result = document.getElementById('import-result');
@@ -1320,7 +1325,7 @@ async function executeImport() {
     const formData = new FormData();
     formData.append('file', file);
 
-    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&default_password=' + encodeURIComponent(defaultPwd);
+    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&default_password=' + encodeURIComponent(defaultPwd) + (filePwd ? '&file_password=' + encodeURIComponent(filePwd) : '');
     document.getElementById('import-bar').style.width = '60%';
 
     const res = await fetch(url, { method: 'POST', body: formData });

@@ -232,6 +232,9 @@ class EmployeeCreateFull(BaseModel):
     employment_category: Optional[str] = None
     country: Optional[str] = None
     work_phone: Optional[str] = None
+    visa_company: Optional[str] = None
+    years_of_service: Optional[str] = None
+    age: Optional[str] = None
     
     # === LABOUR CARD ===
     labour_id: Optional[str] = None

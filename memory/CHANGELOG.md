@@ -1,4 +1,31 @@
 # Nishka One - Changelog
+## 2026-06-01 — Employee Import: all 37 profile fields + canonical branches + password-protected files (v213.102)
+
+User uploaded "Employee Profile Active List.xlsx" (122 active employees, password-protected, pwd "1") and asked to ensure the backend stores **every** field. Verified the backend already supports all 37 columns; fixed real gaps and imported the complete data.
+
+### Backend (`routes/employee_import.py`)
+- **Decryption support:** new `_decrypt_if_needed()` transparently decrypts Office "Encrypt with Password" files (OLE2/`msoffcrypto-tool`). `read_excel_to_rows(contents, file_password=...)`; all three endpoints (`/employees/import-excel`, `/employees/import-url`, `/employees/migrate`) now accept a `file_password` param. Wrong/missing password → clear 400.
+- **Branch normalization (data-integrity fix):** import now runs Location through `normalize_branch()` so "AL Karama"→`KARAMA`, "Mussafah"→`MUSAFFAH`, "Al Barsha"→`BARSHA`, etc. Previously it stored non-canonical names that would have broken the Sales dashboard + branch grouping.
+- Fixed pre-existing `NameError` (`row_idx` undefined) in the import error-handler paths via `enumerate`.
+
+### Backend (`routes/users.py`)
+- Added `visa_company`, `years_of_service`, `age` to `EmployeeCreateFull` so the manual add/edit model captures them too (import already stored them as raw fields; full-edit endpoint accepts any field).
+
+### Portal UI (`static/js/employees.js`)
+- Added a **File Password** field to the "Import Employees from Excel" modal (separate from the "default login password" field); `executeImport()` passes `file_password` to the endpoint.
+
+### Field mapping (all 37 columns stored)
+Employee ID, Name, Designation, Grade, DOJ→date_of_joining, Division, Department, Section, Location→branch_id (canonical), Status→is_active, Country, PayrollGroup, Nationality, Y/S→years_of_service, Gender, Age, Employment Category, EmploymentType, VisaType, VisaCompany, PassportNo/Expiry, EmiratesID/IdExpiry, Bank→bank_name, Iban No→iban, MotherTongue, Bussiness Contact→work_phone, Bussiness Email→work_email, BloodGroup, Personal Email, Personal Mobile→mobile_number, Labour ID, Labour Card Issue/Expiry, Mol No→mol_number, Religion.
+
+### Verified
+- Ran the real (encrypted) file through the actual import functions against the PREVIEW DB: decrypt OK (122 rows), **114 updated + 8 created**, branch_id distribution canonical (HO/BARSHA/KARAMA/MUSAFFAH/HAMDAN/MEENA BAZAR). Employee 001 & salesperson 143 now fully populated (section, gender, visa_type, bank, age, etc.).
+- `/v2/targets` still groups salespeople by canonical branches (no regression to v213.101 branch grouping).
+- `/employees/{id}/full` returns the new fields (visible in the edit screen).
+- Portal serves the updated `employees.js` (File Password field present). Import endpoint returns the expected 403 under preview Safety Mode (works on production where Safety Mode is off).
+- New regression test: `tests/test_v213_102_employee_import_fields_and_branch.py` (9 passing — all-field capture, branch normalization for all branches, decrypt passthrough, header detection).
+- ⚠️ Code change → requires REDEPLOY. For production, import the file via Portal → Employees → Import (enter File Password "1" if still protected). `msoffcrypto-tool==6.0.0` already in requirements.txt.
+
+
 ## 2026-06-01 — Target vs Actual "Person" view grouped/filterable by branch (v213.101)
 
 User request (last working item): "I don't see filtration of salespersons according to branch wise in target vs actual." User chose BOTH: branch filter chips AND collapsible per-branch grouped sections.

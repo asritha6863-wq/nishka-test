@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.102 — Employee Import: all 37 profile fields + canonical branch normalization + password-protected (.xlsx) support) — see CHANGELOG.md.
+  - Verified the backend already stores every field in the HR "Employee Profile (Active)" export; fixed real gaps: branch names now normalized to canonical (KARAMA/MUSAFFAH/…) on import, decryption support for password-protected Excel (`file_password` on all import endpoints + a File Password field in the Portal import modal), and added `visa_company`/`years_of_service`/`age` to the create model. Imported the 122-row file into PREVIEW (114 updated, 8 created) — 001 & salesperson 143 fully populated. 9 new regression tests pass. ⚠️ Requires REDEPLOY; on production import via Portal → Employees → Import.
 - 2026-06-01 (v213.101 — Target vs Actual "Person" view: branch filter chips + collapsible per-branch groups) — see CHANGELOG.md.
   - Resumes the previous fork's last working item. New `TargetPersonView` in `sales.tsx` shows a row of branch filter chips (All + per-branch counts) and collapsible per-branch group headers with the salesperson cards underneath. Backend `/v2/targets` already returned `branch` per salesperson (L4394). Frontend uses `testID` (not raw `data-testid`) so RN-Web exposes the DOM test ids. Verified live (5 branches, chip filter + collapse toggle work). ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.100 — Sales screen defaults to latest full MONTH with data) — see CHANGELOG.md.
