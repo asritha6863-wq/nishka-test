@@ -1,0 +1,38 @@
+# Render Blueprint for Nishka One.
+#
+# WHY THIS FILE EXISTS
+# --------------------
+# The frontend is a Single-Page App (Expo Router web export). When a user
+# REFRESHES or directly opens a deep link like /sales or /director/top-salespeople,
+# the browser asks Render's server for a file at that path. That file does not
+# exist (only /index.html does), so Render returns a plain "Not Found".
+#
+# The `routes` rewrite below tells Render to serve /index.html for EVERY path,
+# and Expo Router then renders the correct screen on the client. This fixes the
+# "blank / Not Found on refresh" problem.
+#
+# NOTE: For an EXISTING static site created in the Render dashboard, this file
+# only takes effect if you manage the service as a Blueprint. The equivalent
+# manual fix (no redeploy needed) is, in the Render dashboard:
+#   <your static site> -> Redirects/Rewrites -> Add Rule
+#     Source:      /*
+#     Destination: /index.html
+#     Action:      Rewrite          (NOT "Redirect")
+#
+# Verify `rootDir`, `buildCommand` and `staticPublishPath` match your service.
+
+services:
+  - type: web
+    name: nishka-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: yarn install && yarn build
+    staticPublishPath: dist
+    pullRequestPreviewsEnabled: false
+    envVars:
+      - key: EXPO_PUBLIC_BACKEND_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
