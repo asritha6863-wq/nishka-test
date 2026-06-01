@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.101 — Target vs Actual "Person" view: branch filter chips + collapsible per-branch groups) — see CHANGELOG.md.
+  - Resumes the previous fork's last working item. New `TargetPersonView` in `sales.tsx` shows a row of branch filter chips (All + per-branch counts) and collapsible per-branch group headers with the salesperson cards underneath. Backend `/v2/targets` already returned `branch` per salesperson (L4394). Frontend uses `testID` (not raw `data-testid`) so RN-Web exposes the DOM test ids. Verified live (5 branches, chip filter + collapse toggle work). ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.100 — Sales screen defaults to latest full MONTH with data) — see CHANGELOG.md.
   - `sales.tsx` load effect now sets `period='month'` + latest data month (was `period='custom'` 1-day range). Whole Sales screen (KPI tiles, heatmap, Branch Targets) lands on the latest full month (May 2026) consistently. Verified live. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.99 — Branch Targets MTD smart fallback when current month has no data) — see CHANGELOG.md.

@@ -952,10 +952,10 @@ export default function SalesTab() {
             <View style={s.sectionHeader}>
               <Text style={s.sectionTitle}>Target vs Actual</Text>
               <View style={{flexDirection:'row',gap:4}}>
-                <TouchableOpacity onPress={() => setTargetView('branch')} style={[s.tglBtn, targetView==='branch'&&s.tglBtnActive]} data-testid="target-view-branch-btn">
+                <TouchableOpacity onPress={() => setTargetView('branch')} style={[s.tglBtn, targetView==='branch'&&s.tglBtnActive]} testID="target-view-branch-btn">
                   <Text style={[s.tglBtnText, targetView==='branch'&&s.tglBtnTextActive]}>Branch</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setTargetView('salesperson')} style={[s.tglBtn, targetView==='salesperson'&&s.tglBtnActive]} data-testid="target-view-person-btn">
+                <TouchableOpacity onPress={() => setTargetView('salesperson')} style={[s.tglBtn, targetView==='salesperson'&&s.tglBtnActive]} testID="target-view-person-btn">
                   <Text style={[s.tglBtnText, targetView==='salesperson'&&s.tglBtnTextActive]}>Person</Text>
                 </TouchableOpacity>
               </View>
@@ -4700,12 +4700,12 @@ function TargetPersonView({persons, year, month, period}:{persons:any[]; year:nu
           showsHorizontalScrollIndicator={false}
           style={{marginBottom:10}}
           contentContainerStyle={{gap:6,paddingRight:8}}
-          data-testid="target-branch-chip-row"
+          testID="target-branch-chip-row"
         >
           <TouchableOpacity
             onPress={() => setBranchFilter('all')}
             style={[s.branchChip, activeFilter==='all'&&s.branchChipActive]}
-            data-testid="target-branch-chip-all"
+            testID="target-branch-chip-all"
           >
             <Text style={[s.branchChipText, activeFilter==='all'&&s.branchChipTextActive]}>All ({persons.length})</Text>
           </TouchableOpacity>
@@ -4714,7 +4714,7 @@ function TargetPersonView({persons, year, month, period}:{persons:any[]; year:nu
               key={b}
               onPress={() => setBranchFilter(b)}
               style={[s.branchChip, activeFilter===b&&s.branchChipActive]}
-              data-testid={`target-branch-chip-${b}`}
+              testID={`target-branch-chip-${b}`}
             >
               <Text style={[s.branchChipText, activeFilter===b&&s.branchChipTextActive]}>{b} ({counts[b]})</Text>
             </TouchableOpacity>
@@ -4730,7 +4730,7 @@ function TargetPersonView({persons, year, month, period}:{persons:any[]; year:nu
             <TouchableOpacity
               onPress={() => setCollapsed(prev => ({...prev, [b]: !prev[b]}))}
               style={s.branchGroupHeader}
-              data-testid={`target-branch-group-${b}`}
+              testID={`target-branch-group-${b}`}
             >
               <Text style={s.branchGroupTitle}>{b} <Text style={s.branchGroupCount}>({rows.length})</Text></Text>
               <Text style={s.branchGroupChevron}>{isCollapsed ? '▸' : '▾'}</Text>

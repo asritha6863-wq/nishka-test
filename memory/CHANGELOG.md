@@ -1,4 +1,24 @@
 # Nishka One - Changelog
+## 2026-06-01 — Target vs Actual "Person" view grouped/filterable by branch (v213.101)
+
+User request (last working item): "I don't see filtration of salespersons according to branch wise in target vs actual." User chose BOTH: branch filter chips AND collapsible per-branch grouped sections.
+
+### What shipped (frontend-only — backend already returned `branch` per salesperson)
+- New `TargetPersonView` component in `app/(tabs)/sales.tsx` (~line 4664), rendered for the "Person" toggle of the Target vs Actual section. It:
+  - Derives the distinct branches from the salesperson items (ordered by count desc, then A→Z).
+  - Renders a horizontal row of branch filter chips: `All (N)` + one chip per branch (e.g. `KARAMA (22)`, `MUSAFFAH (20)`, `HAMDAN (19)`, `BARSHA (12)`, `MEENA BAZAR (6)`). Tapping a chip filters the list to that branch; `All` shows everyone. If the active branch disappears (period/branch change) it safely falls back to All.
+  - Groups the salesperson `TargetCard`s under collapsible per-branch headers ("KARAMA (22)" with ▾/▸ chevron). Headers default to expanded; tapping toggles collapse. Tapping a person card still deep-links to Performance Review.
+- The Branch/Person toggle and the chips/group headers use `testID` (RN-Web strips raw `data-testid` — per v213.90 learning) so they reliably expose DOM `data-testid`. The "Branch" view is unchanged (flat ranked list).
+- Backend `/v2/targets` already attaches `branch` to each salesperson item (`sales_dashboard.py` L4394) — no backend change needed this iteration.
+
+### Verified (live preview https://nishka-targets.preview.emergentagent.com, superadmin/1)
+- `check:undef` passes (no undefined-var/syntax issues).
+- `/api/sales-dashboard/v2/targets` returns 79 salespeople across 5 branches (KARAMA 22, MUSAFFAH 20, HAMDAN 19, BARSHA 12, MEENA BAZAR 6).
+- E2E screenshots: chip row + collapsible KARAMA group render; clicking HAMDAN chip filters to only HAMDAN (KARAMA/MUSAFFAH groups removed); clicking a group header toggles its cards.
+- ⚠️ Code change → requires REDEPLOY for production.
+- ENV NOTE (this fork): LIVE preview = `EXPO_PUBLIC_BACKEND_URL` = `https://nishka-targets.preview.emergentagent.com`. `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE/404. Metro runs in CI mode → frontend changes need `sudo supervisorctl restart expo`.
+
+
 ## 2026-06-01 — Sales screen defaults to the latest full MONTH with data (v213.100)
 
 Follow-up to v213.99 (user-approved enhancement): make the WHOLE Sales screen land on the latest real month instead of a single latest day / empty current month.
