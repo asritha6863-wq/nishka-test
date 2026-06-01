@@ -1,4 +1,22 @@
 # Nishka One - Changelog
+## 2026-06-01 — Portal Access: per-user module whitelist is now authoritative (v213.103)
+
+User report: granted user JIJI SAJITHA (110, HR) only "Data Upload" via Portal Access, but she still saw every module.
+
+### Root cause
+`canSeeModule()` in `static/portal.html` gave roles HR/COO/Chairman/SuperAdmin/IT/MD (ALLOWED_ROLES, except director) blanket access to ALL portal modules, **ignoring** the per-user `portal_access` whitelist. So the picker had no effect for senior-role users.
+
+### Fix (`static/portal.html` → `canSeeModule`)
+Reordered the logic so an explicit non-empty `portal_access` list is **authoritative for any non-admin user** (senior roles included): set list → user sees only those modules; empty list → fall back to role-based access. `is_admin === true` still sees everything (the "Admin ON" toggle).
+
+### Verified
+- Logged into the preview portal as 110/1 → sidebar now shows exactly `['Dashboard', 'Data Upload']` (Dashboard is always the landing page). Before the fix she saw the full menu.
+- Only affects users with a non-empty whitelist (today: just JIJI among non-admins). ⚠️ Requires REDEPLOY of the backend (portal is served from backend).
+
+### Server-side note (IMPORTANT)
+The portal API endpoints are SHARED with the mobile app, so naively enforcing `portal_access` server-side would break legitimate mobile features for the same user (e.g. an HR user's mobile employee views). Portal module visibility is therefore correctly enforced at the portal layer (client menu). True per-endpoint server-side lockdown needs portal-vs-mobile request distinction — deferred as a scoped hardening task, pending user confirmation.
+
+
 ## 2026-06-01 — Employee Import: all 37 profile fields + canonical branches + password-protected files (v213.102)
 
 User uploaded "Employee Profile Active List.xlsx" (122 active employees, password-protected, pwd "1") and asked to ensure the backend stores **every** field. Verified the backend already supports all 37 columns; fixed real gaps and imported the complete data.

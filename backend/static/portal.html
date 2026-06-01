@@ -329,9 +329,15 @@ function canAccessPortal(user) {
 function canSeeModule(moduleKey) {
   if (!currentUser) return false;
   if (currentUser.is_admin === true) return true;
-  if (ALLOWED_ROLES.includes(currentUser.role) && currentUser.role !== 'director') return true;
+  // v213.103 (01/06/2026): An explicit per-user `portal_access` whitelist is
+  // now AUTHORITATIVE. When an admin has picked specific modules for a user
+  // (even a senior role like HR/COO), that user sees ONLY those modules — this
+  // makes the "Pick which portal modules this user can see" picker behave as
+  // promised. An empty list falls back to role-based access for senior roles.
   const list = Array.isArray(currentUser.portal_access) ? currentUser.portal_access : [];
-  return list.includes(moduleKey);
+  if (list.length > 0) return list.includes(moduleKey);
+  if (ALLOWED_ROLES.includes(currentUser.role) && currentUser.role !== 'director') return true;
+  return false;
 }
 
 // Render sidebar based on user's is_admin flag + per-user portal_access.
