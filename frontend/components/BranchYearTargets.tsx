@@ -31,6 +31,8 @@ interface BranchRow {
 interface ComprehensiveData {
   year: number;
   month: number;
+  mtd_fallback?: boolean;
+  mtd_month_label?: string;
   has_targets: boolean;
   branches: BranchRow[];
   totals: { mtd: { sales: MetricRow; gp: MetricRow }; ytd: { sales: MetricRow; gp: MetricRow } };
@@ -111,7 +113,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
     <View style={styles.card} data-testid="branch-year-targets">
       <View style={styles.headerRow}>
         <Text style={styles.titleSmall}>BRANCH TARGETS · MTD + YTD</Text>
-        {usingCustomRange && (() => {
+        {usingCustomRange && !data?.mtd_fallback && (() => {
           // Days in range, inclusive
           let days = 1;
           try {
@@ -162,6 +164,18 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
         )}
         <Text style={styles.dateLabel}>YTD: {isoToDisplayDate(data.ytd_range.from)} → {isoToDisplayDate(data.ytd_range.to)}</Text>
       </View>
+
+      {showMtd && data.mtd_fallback && data.mtd_month_label && (
+        <View
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, marginBottom: 8 }}
+          data-testid="bt-mtd-fallback-note"
+        >
+          <Ionicons name="information-circle-outline" size={12} color="#1E40AF" />
+          <Text style={{ flex: 1, fontSize: 11, color: '#1E40AF', lineHeight: 15 }}>
+            MTD is showing <Text style={{ fontWeight: '800' }}>{data.mtd_month_label}</Text> (latest month with data) — the current month has no sales uploaded yet.
+          </Text>
+        </View>
+      )}
 
       {/* KPI Strip — top-level totals */}
       <View style={styles.kpiStrip}>

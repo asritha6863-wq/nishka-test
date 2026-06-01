@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.99 — Branch Targets MTD smart fallback when current month has no data) — see CHANGELOG.md.
+  - Root cause: it's the 1st of the month with no current-month data, and the Sales screen sent `month=June` + a `May 31` date range → empty/inverted MTD window → MTD=0. Fix: `branch_targets_comprehensive` now falls back the MTD window to the latest month WITH data when the resolved window is empty (`mtd_fallback`/`mtd_month_label`), respecting explicit ranges that have data. Frontend shows a clarifying note + hides the stale proration badge. Verified live (MTD 19.03M/1.36M, was 0). Test: `test_v213_99_mtd_fallback.py`. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.98 — Branch-wise Performance: per-branch Studded Value column) — see CHANGELOG.md.
   - Added `studded_value` to each `branch_breakdown` entry in `get_dashboard_v2` (sum of branch's studded DJW/PRJW/UDJW/PTJW NET amounts; ties exactly to overall `studded_turnover` KPI). Added "Studded" column to the Branch-wise Performance table in BOTH the PDF (`reports/pdf_generator.py`) and Excel (`_generate_excel`) reports. No frontend change (branch_breakdown forwarded verbatim). Test: `test_v213_98_branch_studded_value.py`. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (DEPLOYMENT GUIDANCE — Render SPA refresh fix + custom domain)

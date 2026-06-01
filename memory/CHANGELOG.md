@@ -1,4 +1,21 @@
 # Nishka One - Changelog
+## 2026-06-01 — Branch Targets MTD shows 0 when current month has no data → smart fallback (v213.99)
+
+User report: "why in every month sales and month gp is 0" — on the Branch Targets (MTD + YTD) card, every branch's MTD Sales & GP showed 0 while YTD was fine.
+
+### Root cause (subtle)
+Server date is 1 June 2026; latest sales data is 31 May 2026 (no June data yet). The Sales screen opens with `period='custom'` + range = the latest data day (`date_from=date_to=2026-05-31`) BUT the Branch Targets card was also told `month=6` (current calendar month). The endpoint computed the MTD window as `month ∩ range` = `max(2026-05-31, 2026-06-01) … min(2026-05-31, 2026-06-30)` = `2026-06-01 … 2026-05-31` — an **inverted/empty window** → MTD = 0. (Same all-zeros happens at the start of every month before that month's data lands.)
+
+### Fix (user chose option a: show latest month with data)
+`routes/reports.py` `branch_targets_comprehensive`: after resolving the MTD window, if it contains **no sales** (empty or inverted), fall back to the most recent month THIS YEAR that has data — set `month`, full-month window, `use_custom_range=False`, and `mtd_fallback=True`; expose `mtd_month_label`. Explicit custom ranges that DO contain data are respected (no fallback).
+Frontend `components/BranchYearTargets.tsx`: shows a blue note *"MTD is showing May 2026 (latest month with data) — the current month has no sales uploaded yet"* and hides the stale "pro-rated for N days" badge when the fallback is active.
+
+### Verified
+- Exact frontend request (`month=6&date_from=date_to=2026-05-31`) → `mtd_fallback=true`, month=5, **MTD Sales 19,033,512 / GP 1,356,456** (was 0), YTD unchanged (79.5M/5.3M). Explicit May 10–15 range (has data) → no fallback. Live screen confirmed (note + populated MTD cards). It auto-switches to June once June sales are uploaded.
+- Tests: `tests/test_v213_99_mtd_fallback.py` (4 pass).
+- ⚠️ Code change → requires REDEPLOY for production.
+
+
 ## 2026-06-01 — Branch-wise Performance: per-branch Studded Value column (v213.98)
 
 User request: "in branch wise sales data can you include studded value."

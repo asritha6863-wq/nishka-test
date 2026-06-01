@@ -2048,6 +2048,29 @@ async def branch_targets_comprehensive(
         mtd_from = full_month_from
         mtd_to = full_month_to
 
+    # MTD fallback (v213.99): if the resolved MTD window has NO sales — e.g. it's
+    # a new month before its data is uploaded, OR the dashboard's selected day
+    # (the latest data date) doesn't fall inside `month`, so the month∩range
+    # intersection is empty/inverted — fall back to the most recent month THIS
+    # YEAR that has data, so the cards show real figures instead of all-zeros.
+    # The UI note then states which month is shown.
+    mtd_fallback = False
+    _window_has_data = (mtd_from <= mtd_to) and bool(await db["sales_invoices"].find_one(
+        {"date": {"$gte": mtd_from, "$lte": mtd_to}}, {"_id": 1}))
+    if not _window_has_data:
+        _latest = await db["sales_invoices"].find_one(
+            {"date": {"$gte": f"{year}-01-01", "$lte": f"{year}-12-31"}},
+            {"_id": 0, "date": 1}, sort=[("date", -1)])
+        if _latest and _latest.get("date"):
+            month = int(str(_latest["date"])[5:7])
+            last_day = calendar.monthrange(year, month)[1]
+            full_month_from = f"{year}-{month:02d}-01"
+            full_month_to = f"{year}-{month:02d}-{last_day}"
+            mtd_from = full_month_from
+            mtd_to = full_month_to
+            use_custom_range = False
+            mtd_fallback = True
+
     # Compute target_scale: matching_days_in_window / total_days_in_full_month
     # so weekend-only / weekday-only / partial-window all compare apples-to-apples.
     if day_filter != "all" or use_custom_range:
@@ -2231,6 +2254,8 @@ async def branch_targets_comprehensive(
     return {
         "year": year,
         "month": month,
+        "mtd_fallback": mtd_fallback,
+        "mtd_month_label": _dt(year, month, 1).strftime("%b %Y"),
         "mtd_range": {"from": mtd_from, "to": mtd_to},
         "ytd_range": {"from": ytd_from, "to": ytd_to},
         "has_targets": bool(branches_out),
