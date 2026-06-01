@@ -23,6 +23,10 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-01 (v213.98 — Branch-wise Performance: per-branch Studded Value column) — see CHANGELOG.md.
+  - Added `studded_value` to each `branch_breakdown` entry in `get_dashboard_v2` (sum of branch's studded DJW/PRJW/UDJW/PTJW NET amounts; ties exactly to overall `studded_turnover` KPI). Added "Studded" column to the Branch-wise Performance table in BOTH the PDF (`reports/pdf_generator.py`) and Excel (`_generate_excel`) reports. No frontend change (branch_breakdown forwarded verbatim). Test: `test_v213_98_branch_studded_value.py`. ⚠️ Requires REDEPLOY.
+- 2026-06-01 (DEPLOYMENT GUIDANCE — Render SPA refresh fix + custom domain)
+  - Diagnosed the deployed Render Static Site "Not Found on refresh" as a missing SPA rewrite (Emergent preview `/sales`=200 vs Render `/sales`=404). Fix = Render dashboard → Redirects/Rewrites → `/*` → `/index.html` (Rewrite). Added `/app/render.yaml` Blueprint with the rule. Custom domain (www.nishkaone.com): buy domain → Render Custom Domains → add DNS CNAME/A. Backend CORS already `allow_origin_regex=".*"` so no change needed.
 - 2026-06-01 (v213.97 — Owner allowlist: 007 hard-locked to SuperAdmin-equivalent access) — see CHANGELOG.md.
   - Added `SUPERADMIN_EQUIVALENT_IDS = {"007"}` + `is_full_access()` in `helpers/permissions.py`; wired into all backend permission short-circuits (verify_permission, get_user_permissions, get_my_modules, get_user_rbac, /check-permission) and frontend `authStore.hasPermission` (`OWNER_FULL_ACCESS_IDS`). 007 keeps role=coo (preserves ~88 COO code paths) but is treated as SuperAdmin for permissions — can't be lost via DB resets.
   - Verified: 007 = full (22/22 modules, branches/employees add+delete); 003 (other COO) stays restricted. Test: `test_v213_97_owner_full_access.py`. ⚠️ Requires REDEPLOY to affect production.

@@ -1,4 +1,16 @@
 # Nishka One - Changelog
+## 2026-06-01 — Branch-wise Performance: per-branch Studded Value column (v213.98)
+
+User request: "in branch wise sales data can you include studded value."
+
+- **Backend** (`routes/sales_dashboard.py`, `get_dashboard_v2`): added `studded_value` to each `branch_breakdown` entry, computed as the sum of that branch's studded-article (DJW/PRJW/UDJW/PTJW) NET amounts from the `branch_studded_articles` facet. Verified it ties EXACTLY to the overall STUDDED VALUE KPI (`kpi.studded_turnover` — e.g. May 2026: per-branch sum = overall = 1,475,060.93).
+- **PDF report** (`reports/pdf_generator.py`): added a "Studded" column to the Branch-wise Performance table (between Gold Wt and Bills), 9 columns, widths re-balanced. Renders correctly (e.g. MUSAFFAH 217,435.47, KARAMA 707,142.14).
+- **Excel report** (`routes/sales_dashboard.py` `_generate_excel`): same "Studded" column added for consistency.
+- **No frontend change needed** — `sales.tsx` forwards `branch_breakdown` verbatim to the export endpoint, so the new field flows through automatically.
+- Tests: `tests/test_v213_98_branch_studded_value.py` (2 pass — data ties to KPI + PDF column present). Existing PDF regression tests still green (uniform-width, branchwise-targets, consistency, multi-branch, eight-fixes).
+- ⚠️ Code change → requires REDEPLOY to appear in the production reports.
+
+
 ## 2026-06-01 — Owner allowlist: employee 007 hard-locked to SuperAdmin-equivalent access (v213.97)
 
 User request: "I want 007 to have access like superadmin — all modules missing and creating branches was access-denied." 007 (JAVEED) is the COO **and** the system owner (same person as the `superadmin` login).

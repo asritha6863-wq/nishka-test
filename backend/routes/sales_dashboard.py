@@ -3454,6 +3454,15 @@ async def get_dashboard_v2(
         b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
         b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0)
         entry["profit"] += b_corrected_profit
+
+    # Per-branch studded value (sum of studded article NET amounts) — mirrors
+    # the overall STUDDED VALUE KPI so the Branch-wise Performance table can
+    # show each branch's studded contribution alongside Gold Wt. (v213.98)
+    branch_studded_value_map = {}
+    for _sv in facets.get("branch_studded_articles", []):
+        _br_sv = normalize_branch(_sv["_id"]["branch"])
+        branch_studded_value_map[_br_sv] = branch_studded_value_map.get(_br_sv, 0) + _sv.get("net_amount", 0)
+
     branch_breakdown = []
     for entry in sorted(branch_breakdown_map.values(), key=lambda x: x["sales_amount"], reverse=True):
         branch_breakdown.append({
@@ -3464,6 +3473,7 @@ async def get_dashboard_v2(
             "sales_amount": round(entry["sales_amount"], 2),
             "net_amount": round(entry["net_amount"], 2),
             "profit": round(entry["profit"], 2),
+            "studded_value": round(branch_studded_value_map.get(entry["branch"], 0), 2),
         })
 
     # Branch-wise Gold Purity Breakdown
@@ -7856,7 +7866,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     if branches:
         ws.cell(row=row, column=1, value="Branch-wise Performance").font = Font(bold=True, size=12)
         row += 1
-        branch_headers = ["Branch", "Sales", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]
+        branch_headers = ["Branch", "Sales", "Profit", "Margin %", "Gold Wt", "Studded", "Bills", "Staff", "Avg/Day"]
         branch_fill = PatternFill(start_color="374151", end_color="374151", fill_type="solid")
         num_days = kpi.get("num_data_days", 1) or 1
         for c, h in enumerate(branch_headers, 1):
@@ -7875,6 +7885,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 f"AED {_fmt(b_profit)}",
                 margin,
                 f"{b.get('gross_wt', 0):,.1f} gm",
+                f"AED {_fmt(b.get('studded_value', 0))}",
                 str(b.get("bills", 0)),
                 str(b.get("salespeople_count", 0)),
                 f"AED {_fmt(b_sales / num_days)}",

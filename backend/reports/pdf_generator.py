@@ -1687,7 +1687,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # figure agrees with the header KPI tile ("Turnover (Net)") and
         # the KPI Summary table.
         _bw_num_days = kpi.get("num_data_days", 1) or 1
-        bw_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Bills", "Staff", "Avg/Day"]]
+        bw_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
         for b in branches:
             b_sales = b.get("net_amount", b.get("sales_amount", 0))
             b_profit = b.get("profit", 0)
@@ -1698,13 +1698,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _dh_cell(b_profit, size=8),
                 margin,
                 f"{b.get('gross_wt', 0):,.1f} gm",
+                _dh_cell(b.get("studded_value", 0), size=8),
                 str(b.get("bills", 0)),
                 str(b.get("salespeople_count", 0)),
                 _dh_cell(b_sales / _bw_num_days, size=8),
             ])
         # Widened Sales/Profit/Avg-Day columns (7-digit values previously
         # spilled into the Staff column on the 30pt original width).
-        t_bw = Table(bw_data, colWidths=[60, 75, 65, 40, 55, 30, 40, 75], repeatRows=1)
+        t_bw = Table(bw_data, colWidths=[54, 70, 60, 36, 46, 60, 28, 32, 60], repeatRows=1)
         t_bw.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
