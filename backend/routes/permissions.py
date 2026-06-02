@@ -522,7 +522,30 @@ async def get_my_modules(employee_id: str):
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
     if user_rbac and user_rbac.get("permissions"):
         effective_rbac.update(user_rbac["permissions"])
-    
+
+    # v213.105 — Cascade Sales-Dashboard access to its sub-tiles. When an admin
+    # grants `sales_dashboard` (saved to DB) the individual analytics tiles
+    # (Sales & Turnover, Branch Performance, …) must light up too. Older saved
+    # RBAC docs only stored `sales_dashboard` and never the sub-tile keys, so
+    # the tiles fell back to an empty code-default and stayed hidden on the Home
+    # page. Inherit the EFFECTIVE parent permission for any sub-tile NOT
+    # explicitly configured by saved role RBAC or a per-user override — an
+    # explicit [] is still respected, so admins can revoke an individual tile.
+    _SALES_DASHBOARD_SUBTILES = [
+        "sales_turnover", "branch_performance", "branch_compare",
+        "top_salespeople", "sales_targets", "performance_review", "incentive_audit",
+    ]
+    _explicit_subtile_keys = set()
+    if saved_role_rbac and saved_role_rbac.get("permissions"):
+        _explicit_subtile_keys |= set(saved_role_rbac["permissions"].keys())
+    if user_rbac and user_rbac.get("permissions"):
+        _explicit_subtile_keys |= set(user_rbac["permissions"].keys())
+    _parent_sd = effective_rbac.get("sales_dashboard", [])
+    if isinstance(_parent_sd, list) and _parent_sd:
+        for _st in _SALES_DASHBOARD_SUBTILES:
+            if _st not in _explicit_subtile_keys:
+                effective_rbac[_st] = list(_parent_sd)
+
     # Apply RBAC as the authoritative source for module visibility
     # If RBAC says no actions for a module, force it to False regardless of stale module_permissions
     for rbac_key, mod_key in rbac_to_mod.items():

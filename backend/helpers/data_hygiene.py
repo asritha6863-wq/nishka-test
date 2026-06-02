@@ -11,6 +11,8 @@ Fixes recurring data-quality issues without needing manual DB surgery:
 All operations are idempotent: re-running has no effect once clean.
 """
 import logging
+import uuid
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +20,12 @@ logger = logging.getLogger(__name__)
 JUNK_TARGET_NAMES = {
     "VALID", "INVALID", "#REF!", "#N/A", "#NAME?", "NULL", "NONE",
     "NA", "N/A", "TOTAL", "GRAND TOTAL", "TEST", "SELECT", "CHOOSE",
+}
+
+# Near-duplicate department names to merge: legacy value → canonical value.
+# Employees on the legacy value are reassigned, then the legacy master removed.
+MERGE_DEPARTMENTS = {
+    "SALES": "RETAIL SALES",
 }
 
 
@@ -35,7 +43,8 @@ def _branch_completeness(doc: dict) -> tuple:
 
 async def run_data_hygiene(db) -> dict:
     """Run all hygiene passes. Returns a summary dict."""
-    summary = {"junk_targets_deleted": 0, "duplicate_branches_deleted": 0}
+    summary = {"junk_targets_deleted": 0, "duplicate_branches_deleted": 0,
+               "departments_added": 0, "departments_merged": 0}
 
     # --- 1. Junk salesperson target rows ---
     try:
@@ -72,4 +81,76 @@ async def run_data_hygiene(db) -> dict:
     except Exception as e:
         logger.warning(f"[data-hygiene] branch-dedupe failed: {e}")
 
+    # --- 3. Department master reconciliation ---
+    try:
+        dept_summary = await reconcile_departments(db)
+        summary["departments_added"] = dept_summary["added"]
+        summary["departments_merged"] = dept_summary["merged"]
+    except Exception as e:
+        logger.warning(f"[data-hygiene] department reconciliation failed: {e}")
+
     return summary
+
+
+async def reconcile_departments(db) -> dict:
+    """Ensure the department master (masters.master_type='department') lists
+    every department actually used by an active employee, and merge known
+    near-duplicates (e.g. legacy "SALES" → "RETAIL SALES").
+
+    Idempotent: only creates a master when one doesn't already exist
+    (case-insensitive), and only removes a legacy master once its employees
+    have been moved to the canonical value.
+    """
+    result = {"added": 0, "merged": 0}
+
+    # Existing active+inactive masters keyed by UPPER(value).
+    existing = {}
+    async for m in db.masters.find({"master_type": "department"}):
+        existing[str(m.get("value") or "").strip().upper()] = m
+
+    # 3a. Merge near-duplicates first so we don't recreate the legacy value.
+    for legacy, canonical in MERGE_DEPARTMENTS.items():
+        legacy_u, canonical_u = legacy.upper(), canonical.upper()
+        # Move any employees off the legacy department onto the canonical one.
+        moved = await db.users.update_many(
+            {"department": {"$regex": f"^{legacy_u}$", "$options": "i"}},
+            {"$set": {"department": canonical_u}},
+        )
+        if moved.modified_count:
+            logger.info(f"[data-hygiene] moved {moved.modified_count} employee(s) {legacy_u!r}→{canonical_u!r}")
+        # Remove the legacy master if it exists.
+        if legacy_u in existing:
+            await db.masters.delete_one({"item_id": existing[legacy_u].get("item_id")})
+            existing.pop(legacy_u, None)
+            result["merged"] += 1
+            logger.info(f"[data-hygiene] merged department master {legacy_u!r}→{canonical_u!r}")
+
+    # 3b. Distinct department values on active employees.
+    used = set()
+    for d in await db.users.distinct("department", {"is_active": {"$ne": False}}):
+        v = str(d or "").strip().upper()
+        if len(v) >= 2 and v not in JUNK_TARGET_NAMES:
+            used.add(v)
+
+    # 3c. Create a master for any used department that's missing.
+    for dept in sorted(used):
+        if dept in existing:
+            continue
+        dept_id = str(uuid.uuid4())
+        await db.masters.insert_one({
+            "item_id": str(uuid.uuid4()),
+            "master_type": "department",
+            "value": dept,
+            "metadata": {
+                "department_id": dept_id,
+                "hod_id": None,
+                "is_active": True,
+                "created_by": "data-hygiene",
+            },
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        existing[dept] = {"value": dept}
+        result["added"] += 1
+        logger.info(f"[data-hygiene] added missing department master {dept!r}")
+
+    return result

@@ -1728,3 +1728,24 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - HR: `110` / `1`
 - Director: `043` / `1`
 - Employee Logger: `014` / `1`
+
+---
+## Status Update — 2026-06-02 (v213.105)
+Completed the 6-item batch from the user's last message (all tested):
+1. ✅ HR Store Sales Targets simplified to a single **GP** input per branch.
+2. ✅ Resigned employees auto-deactivated on Excel import (Status column + opt-in Active-List reconciliation; SuperAdmin & owner 007 protected).
+3. ✅ Junk salesperson "VALID" removed (+ source guard + startup self-heal). Was also causing a 500 on `/api/sales-dashboard/v2/targets`.
+4. ✅ Duplicate branch "SILVER-MUSSAFAH" deduped (startup self-heal).
+5. ✅ Department desync fixed — `/api/departments` master now lists all active-employee departments; near-dup `SALES`→`RETAIL SALES` merged.
+6. ✅ Portal Access picker now lists all 67 modules; granting `sales_dashboard` cascades to sub-tiles so the **Sales & Turnover** Home tile shows for director/coo/etc.
+
+### Still open / backlog (unchanged)
+- 🔴 P1: Weekly Radar Email Dispatcher — BLOCKED on M365 SMTP creds (auth failing).
+- 🔴 P1: WhatsApp/SMS notifications — BLOCKED on Meta Cloud API keys.
+- 🟡 P2: Refactor `frontend/app/(tabs)/sales.tsx` (5,000+ lines) — extract modals.
+- 🟡 P2: Target Audit Logs UI in Admin portal.
+- 🟢 P3: Custom Workflow Builder; Production Password Policy.
+
+### Env note
+- Live preview URL (this fork): `https://hr-dashboard-portal-1.preview.emergentagent.com` (EXPO_PUBLIC_BACKEND_URL). `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE.
+- Frontend (Expo web) runs in CI mode (no hot reload): after `.tsx` edits, clear `.metro-cache` + `supervisorctl restart expo` to refresh the served bundle.
