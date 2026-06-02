@@ -1,4 +1,17 @@
 # Nishka One - Changelog
+## 2026-06-02 — sales.tsx refactor: split 5,045-line screen into 4 modules (v213.108)
+
+P2 maintainability refactor (user-approved). PURE structural extraction — ZERO logic/behavior change. Regression-clean: testing agent iteration_196.json = 100% frontend, 0 console errors, 0 red screens, 0 broken modals.
+
+- `app/(tabs)/sales.tsx`: **5,045 → 1,704 lines** (now holds only `SalesTab` + local consts MONTH_NAMES/PeriodType/todayStr/toDisplay).
+- New `components/sales/sales.styles.ts` (180) — the shared `s` StyleSheet.
+- New `components/sales/salesShared.tsx` (173) — `DhValue`, `SummaryCard`, `DrillModalHeader`, `MiniSparkline`, `formatNum`, `DIRHAM_ICON`.
+- New `components/sales/SalesComponents.tsx` (517) — leaf components: `PurityTable`, `KpiCard`, `MiniMetric`, `TargetProgressRow`, `IncentiveForecast`, `TrendChart`, `TargetCard`, `TargetPersonView`, `BranchCard`, `RankRow`, `MultiPicker`, `CalendarPicker`.
+- New `components/sales/BreakdownModal.tsx` (2,507) — `getBreakdownConfig` + `BreakdownModal` + all drill modals (Stock/Category/Product/Purity).
+- Dependency graph is acyclic: styles ← (shared) ← SalesComponents ← BreakdownModal ← sales.tsx. Both `app/(tabs)/` and `components/sales/` are 2 levels under `/app/frontend/`, so `../../` import paths resolved identically — code moved verbatim, no import rewrites.
+- Verified at runtime (Chairman 001): dashboard (heatmap, branch targets, branch cards, top performers, 10 KPI cards, sparklines), Gross-Profit & Turnover BreakdownModal (incl. PurityTable + 81 drill rows + PDF/Excel export), MultiPicker branch filter, period toggles — all render, 0 errors.
+- Open follow-up (non-blocking): `BreakdownModal.tsx` (2,507 lines) could be split further into per-drill files.
+
 ## 2026-06-02 — Copy-permissions-from-role + Target Audit Log screen (v213.107)
 
 Fork session. Resumed the previous fork's last working item (which was never actually saved) and added a buildable P2 backlog item. Both verified 100% by the testing agent (iteration_195.json), no bugs.
