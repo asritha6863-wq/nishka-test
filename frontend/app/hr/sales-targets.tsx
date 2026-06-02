@@ -252,6 +252,16 @@ export default function SalesTargets() {
                 </>
               )}
             </TouchableOpacity>
+
+            {/* Distribute GP to teams */}
+            <TouchableOpacity
+              style={styles.distributeBtn}
+              onPress={() => router.push(`/director/distribute-gp?month=${selectedMonth}&year=${selectedYear}`)}
+              testID="go-distribute-gp-btn"
+            >
+              <Ionicons name="people-outline" size={18} color={Colors.primary} />
+              <Text style={styles.distributeBtnText}>Distribute GP to a Team →</Text>
+            </TouchableOpacity>
           </>
         )}
 
@@ -326,6 +336,12 @@ const styles = StyleSheet.create({
   },
   saveBtnDisabled: { opacity: 0.6 },
   saveBtnText: { color: Colors.textPrimary, fontSize: 16, fontWeight: '600' },
+  distributeBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: Colors.primary + '15', borderRadius: 12, paddingVertical: 13, marginTop: 10,
+    borderWidth: 1, borderColor: Colors.primary,
+  },
+  distributeBtnText: { color: Colors.primary, fontSize: 15, fontWeight: '600' },
   emptyState: { alignItems: 'center', paddingVertical: 40 },
   emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: 12 },
   emptySubtitle: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, maxWidth: 280 },

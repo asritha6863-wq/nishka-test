@@ -22,7 +22,7 @@ from routes import (
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
     email_service, performance_reports, notification_center,
-    hr_scheduler, employee_import, crm, salesperson_aliases
+    hr_scheduler, employee_import, crm, salesperson_aliases, gp_distribution
 )
 from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base
 
@@ -105,6 +105,7 @@ app.include_router(notification_center.router)
 app.include_router(hr_scheduler.router)
 app.include_router(employee_import.router)
 app.include_router(salesperson_aliases.router)
+app.include_router(gp_distribution.router)
 app.include_router(crm.router)
 app.include_router(analytics_dashboard.router)
 app.include_router(alert_scheduler.router)
