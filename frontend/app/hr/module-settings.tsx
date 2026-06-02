@@ -70,6 +70,7 @@ export default function ModuleSettings() {
   const [permissions, setPermissions] = useState<PermissionsData>({});
   const [hasChanges, setHasChanges] = useState(false);
   const [selectedRole, setSelectedRole] = useState<string>('employee');
+  const [showCopyMenu, setShowCopyMenu] = useState(false);
 
   // Check if user has permission to access this page
   const canAccess = ['hr', 'coo', 'superadmin'].includes(user?.role || '');
