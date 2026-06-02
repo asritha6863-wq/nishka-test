@@ -450,7 +450,16 @@ async def download_employee_target_template(
                 if existing[emp_key]["target_amount"] or existing[emp_key]["gp_target_amount"]:
                     copy_summary["rows_seeded"] += 1
 
-    # 2) Add any salesperson seen in `sales_invoices` recently but missing here.
+    # 2) Resigned roster — never seed targets for staff who have left.
+    from helpers.branch_scope import normalize_branch as _nb
+    resigned_names = set()
+    async for u in db.users.find({"is_active": False}, {"_id": 0, "name": 1}):
+        rn = (u.get("name") or "").upper().strip()
+        if rn:
+            resigned_names.add(rn)
+
+    # 2a) Add any salesperson seen in `sales_invoices` recently but missing here
+    #     (skip anyone who has since resigned).
     fallback_pipeline = [
         {"$match": {"sales_person": {"$ne": None, "$ne": ""}}},
         {"$group": {
@@ -462,8 +471,28 @@ async def download_employee_target_template(
     async for r in db.sales_invoices.aggregate(fallback_pipeline):
         nm = (r["_id"].get("name") or "").strip()
         br = (r["_id"].get("branch") or "").strip()
-        if nm and nm not in existing:
+        if nm and nm not in existing and nm not in resigned_names:
             existing[nm] = {"employee_name": nm, "branch": br, "target_amount": 0, "gp_target_amount": 0}
+
+    # 2b) Include EVERY active STORE employee (all designations, incl. managers)
+    #     from the user roster — even those with no sales yet — so the admin can
+    #     set a target for the whole team. Head-office (HO) staff are excluded;
+    #     resigned staff are already filtered out by the is_active check.
+    target_branch_canon = _nb(branch) if branch else None
+    async for u in db.users.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "name": 1, "branch_id": 1, "branch": 1},
+    ):
+        nm = (u.get("name") or "").upper().strip()
+        if not nm:
+            continue
+        ub = _nb(u.get("branch_id") or u.get("branch") or "")
+        if not ub or ub == "HO":
+            continue  # office / unassigned — not a store employee
+        if target_branch_canon and ub != target_branch_canon:
+            continue
+        if nm not in existing:
+            existing[nm] = {"employee_name": nm, "branch": ub, "target_amount": 0, "gp_target_amount": 0}
 
     # 3) Build workbook
     wb = Workbook()

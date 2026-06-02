@@ -480,9 +480,10 @@ async def get_my_modules(employee_id: str):
     # Try both case variants for the DB lookup so legacy mixed-case records
     # are still honoured.
     permission = await db.module_permissions.find_one({"role": {"$in": [role, role_key]}})
+    saved_module_perms = {}
     if permission:
-        saved = permission.get("modules", {})
-        defaults.update(saved)  # DB overrides defaults, but new keys survive
+        saved_module_perms = permission.get("modules", {})
+        defaults.update(saved_module_perms)  # DB overrides defaults, but new keys survive
     modules = defaults
     
     # ── RBAC as source of truth for module visibility ──
@@ -558,6 +559,17 @@ async def get_my_modules(employee_id: str):
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") == False:
         modules["form-scores"] = False
+
+    # v213.107 — Per-tile Sales sub-view gate from "Module Access Settings".
+    # The screen only exposes a single coarse "Sales Dashboard" switch by
+    # default, but admins can now toggle each analytics sub-tile per role.
+    # An explicit False here hides that tile even when RBAC would grant it
+    # (subtractive only — it never reveals a tile RBAC denied). Absent keys
+    # leave RBAC/cascade behaviour untouched.
+    for _stk in ["sales-turnover", "branch-performance", "branch-compare",
+                 "top-salespeople", "sales-targets", "performance-review", "incentive-audit"]:
+        if _stk in saved_module_perms:
+            modules[_stk] = bool(modules.get(_stk)) and bool(saved_module_perms[_stk])
     
     emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
     

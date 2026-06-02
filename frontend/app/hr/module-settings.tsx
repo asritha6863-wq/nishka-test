@@ -22,6 +22,14 @@ import { BackButton } from '../../components/BackButton';
 // Module definitions with display names and icons
 const MODULE_DEFINITIONS = [
   { key: 'sales', name: 'Sales Dashboard', icon: 'trending-up-outline', description: 'View sales metrics & performance' },
+  // Sales sub-views — shown on the Home page when "Sales Dashboard" is on.
+  { key: 'sales-turnover', name: 'Sales & Turnover', icon: 'trending-up-outline', description: 'Store sales, ranking & turnover', sub: true },
+  { key: 'branch-performance', name: 'Branch Performance', icon: 'analytics-outline', description: 'Sales, GP & scheme breakdown', sub: true },
+  { key: 'branch-compare', name: 'Compare Branches', icon: 'git-compare-outline', description: 'Head-to-head branch comparison', sub: true },
+  { key: 'top-salespeople', name: 'Top Salespeople', icon: 'trophy-outline', description: 'Company-wide leaderboard', sub: true },
+  { key: 'sales-targets', name: 'Set Sales Targets', icon: 'flag-outline', description: 'Salesperson Sales & GP targets', sub: true },
+  { key: 'performance-review', name: 'Performance Review', icon: 'speedometer-outline', description: 'Monthly hit/miss breakdown', sub: true },
+  { key: 'incentive-audit', name: 'Incentive Audit', icon: 'shield-checkmark-outline', description: 'Retroactive top-up owed', sub: true },
   { key: 'forms', name: 'Forms & Reviews', icon: 'document-text-outline', description: 'Performance assessment forms' },
   { key: 'hr_team', name: 'HR & Team', icon: 'people-outline', description: 'Manage employees & hierarchy' },
   { key: 'incentives', name: 'Incentives', icon: 'trophy-outline', description: 'Targets, rewards & bonuses' },
@@ -267,26 +275,38 @@ export default function ModuleSettings() {
           </Text>
         </View>
 
-        {MODULE_DEFINITIONS.map((module) => (
-          <View key={module.key} style={styles.moduleRow} data-testid={`module-row-${module.key}`}>
-            <View style={styles.moduleInfo}>
-              <View style={styles.moduleIconWrap}>
-                <Ionicons name={module.icon as any} size={20} color={Colors.primary} />
+        {MODULE_DEFINITIONS.map((module) => {
+          const isSub = !!(module as any).sub;
+          const salesOn = currentRolePermissions['sales'] ?? false;
+          // Sub-tiles inherit the "Sales Dashboard" state until explicitly toggled.
+          const toggleVal = currentRolePermissions[module.key] ?? (isSub ? salesOn : false);
+          const subDisabled = isSub && !salesOn;
+          return (
+            <View
+              key={module.key}
+              style={[styles.moduleRow, isSub && styles.moduleRowSub, subDisabled && styles.moduleRowDisabled]}
+              data-testid={`module-row-${module.key}`}
+            >
+              <View style={styles.moduleInfo}>
+                <View style={[styles.moduleIconWrap, isSub && styles.moduleIconWrapSub]}>
+                  <Ionicons name={module.icon as any} size={isSub ? 16 : 20} color={isSub ? Colors.textSecondary : Colors.primary} />
+                </View>
+                <View style={styles.moduleDetails}>
+                  <Text style={[styles.moduleName, isSub && styles.moduleNameSub]}>{module.name}</Text>
+                  <Text style={styles.moduleDescription}>{module.description}</Text>
+                </View>
               </View>
-              <View style={styles.moduleDetails}>
-                <Text style={styles.moduleName}>{module.name}</Text>
-                <Text style={styles.moduleDescription}>{module.description}</Text>
-              </View>
+              <Switch
+                value={toggleVal}
+                disabled={subDisabled}
+                onValueChange={(value) => handleToggle(selectedRole, module.key, value)}
+                trackColor={{ false: Colors.border, true: Colors.primaryLight }}
+                thumbColor={toggleVal ? Colors.primary : '#f4f3f4'}
+                ios_backgroundColor={Colors.border}
+              />
             </View>
-            <Switch
-              value={currentRolePermissions[module.key] ?? false}
-              onValueChange={(value) => handleToggle(selectedRole, module.key, value)}
-              trackColor={{ false: Colors.border, true: Colors.primaryLight }}
-              thumbColor={currentRolePermissions[module.key] ? Colors.primary : '#f4f3f4'}
-              ios_backgroundColor={Colors.border}
-            />
-          </View>
-        ))}
+          );
+        })}
 
         {/* Action Buttons */}
         <View style={styles.actionButtons}>
@@ -472,6 +492,26 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  moduleRowSub: {
+    marginLeft: 24,
+    marginTop: -4,
+    paddingVertical: 10,
+    backgroundColor: Colors.whisperWhite,
+    borderColor: Colors.border,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.primaryLight,
+  },
+  moduleRowDisabled: {
+    opacity: 0.45,
+  },
+  moduleIconWrapSub: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+  },
+  moduleNameSub: {
+    fontSize: 13,
   },
   moduleInfo: {
     flexDirection: 'row',

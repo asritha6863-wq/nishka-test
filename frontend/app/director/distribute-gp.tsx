@@ -160,7 +160,7 @@ export default function DistributeGP() {
         gp_target_amount: alloc[e.employee_id] || 0,
         target_amount: e.current_sales_target || 0,
       }));
-      const r = await api.post(`/targets/employee/bulk?assigned_by=${encodeURIComponent(user?.employee_id || 'SYSTEM')}`, payload);
+      const r = await api.post(`/sales-dashboard/targets/employee/bulk?assigned_by=${encodeURIComponent(user?.employee_id || 'SYSTEM')}`, payload);
       const locked = r.data?.skipped_count || 0;
       flash('success', `Saved GP targets for ${r.data?.updated || 0} team members${locked ? ` (${locked} skipped — branch lock)` : ''}`);
     } catch (e: any) {
