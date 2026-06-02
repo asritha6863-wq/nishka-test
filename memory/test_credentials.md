@@ -27,7 +27,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-02):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) is **`EXPO_PUBLIC_BACKEND_URL` = `https://hr-dashboard-portal-1.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `hr-dashboard-portal-1` for any browser/curl e2e testing in this fork.
+- **IMPORTANT (fork env, 2026-06-02):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://employee-targets-hub.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `employee-targets-hub` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
 - Health check: GET /api/health
 - Login: POST /api/login with {"employee_id": "006", "password": "1"}
 

@@ -23,6 +23,8 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 
 
 ## Recent Changes
+- 2026-06-02 (v213.107 — "Copy permissions from another role" + Target Audit Log screen) — see CHANGELOG.md.
+  - Built the previously-unsaved "Copy permissions from another role" control in `hr/module-settings.tsx` (clone a source role's module+sub-tile toggles onto the selected role, then Save). Added a new global `director/target-audit-log.tsx` screen reading `GET /sales-dashboard/targets/audit` (normalizes both manual & excel-upload audit shapes; year/month/branch/employee/field filters) reachable via an "Audit Log" header button on Set Sales Targets. Both verified 100% by testing agent (iteration_195.json), no bugs. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.104 — Employee codes in Target-vs-Actual/reports via robust name→code resolver + "Salesperson Linking" portal tool + long-name truncation) — see CHANGELOG.md.
   - Sales names now resolve to employee codes via alias + exact + safe auto-match (was exact-only). New portal "Salesperson Linking" page to map leftover names. Live: 67/78 coded. Frontend card truncates long names. ⚠️ Requires REDEPLOY.
 - 2026-06-01 (v213.103 — Portal Access: per-user module whitelist now authoritative) — see CHANGELOG.md.

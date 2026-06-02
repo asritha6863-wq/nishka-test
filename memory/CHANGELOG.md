@@ -1,4 +1,23 @@
 # Nishka One - Changelog
+## 2026-06-02 — Copy-permissions-from-role + Target Audit Log screen (v213.107)
+
+Fork session. Resumed the previous fork's last working item (which was never actually saved) and added a buildable P2 backlog item. Both verified 100% by the testing agent (iteration_195.json), no bugs.
+
+### Feature 1 — "Copy permissions from another role" (Module Access Settings)
+- `frontend/app/hr/module-settings.tsx`: the previous fork only left an unused `showCopyMenu` state — the actual UI/logic was missing. Built it: a dashed maroon pill button ("Copy permissions from another role") opens an inline dropdown listing every role EXCEPT the currently-selected one. Picking a source role clones ALL its module + sub-tile booleans onto the selected (target) role (staged via `handleCopyFromRole`, then the existing Save Changes → `PUT /api/module-permissions/{role}` persists). A web-aware confirm dialog fires. testIDs: `copy-permissions-btn`, `copy-permissions-menu`, `copy-from-<role>`.
+- Verified: copying Employee→Director flips Director's Sales Dashboard ON→OFF and keeps Incentives ON, WITHOUT switching the selected role tab.
+
+### Feature 2 — Target Audit Log screen (P2 backlog)
+- New `frontend/app/director/target-audit-log.tsx` (registered in `_layout.tsx`). Global, read-only view of `GET /api/sales-dashboard/targets/audit?limit=500&year=&month=`.
+- `normalizeEntry()` handles BOTH audit doc shapes in `employee_target_audit`: manual bulk-save (`{field, old_value, new_value, changed_by_name, changed_by_role}`) AND excel-upload (`{audit_id, field_sales_prev/new, field_gp_prev/new, source}`).
+- Filters: Year stepper, Month chips (All + Jan–Dec, server-side), Branch chips (client-side, derived from data), employee Search (client substring), and an All/GP-only/Sales-only segmented control. Cards show employee, branch chip, period, Excel/Manual source badge, Sales/GP old→new (strikethrough old + green/red new), and "by … · DD/MM/YYYY HH:mm".
+- Entry point: new "Audit Log" header button (`open-target-audit-log-btn`) on `/director/employee-sales-targets`.
+
+### Notes
+- The `/sales` infinite-spinner concern from iteration_194 was already fixed in-code (sales.tsx:681 renders a "Redirecting…" screen for `salesAllowed===false`).
+- Testing agent flagged "dead routes" in `_layout.tsx` (admin/*, leadership/*) — VERIFIED FALSE: all those files exist. No change made (the warnings are benign RN-Web router noise).
+- Email (M365 SMTP) and WhatsApp/SMS remain BLOCKED on user credentials.
+
 ## 2026-06-01 — Employee codes in Target-vs-Actual & reports + Salesperson Linking tool (v213.104)
 
 User report: many salespeople in "Target vs Actual" show without an employee code even after uploading the employee list; also requested the compact code be used so long names don't break the frontend/PDF.
