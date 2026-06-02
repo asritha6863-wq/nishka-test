@@ -134,6 +134,27 @@ export default function ModuleSettings() {
     }
   };
 
+  const handleCopyFromRole = (sourceRole: string) => {
+    const sourceModules = permissions[sourceRole]?.modules || {};
+    setPermissions((prev) => ({
+      ...prev,
+      [selectedRole]: {
+        ...prev[selectedRole],
+        modules: { ...sourceModules },
+      },
+    }));
+    setHasChanges(true);
+    setShowCopyMenu(false);
+    const sourceName = ROLES.find((r) => r.key === sourceRole)?.name || sourceRole.toUpperCase();
+    const targetName = ROLES.find((r) => r.key === selectedRole)?.name || selectedRole.toUpperCase();
+    const msg = `Copied ${sourceName} permissions onto ${targetName}. Review the toggles and tap "Save Changes" to apply.`;
+    if (Platform.OS === 'web') {
+      alert(msg);
+    } else {
+      Alert.alert('Permissions Copied', msg);
+    }
+  };
+
   const handleResetRole = async (role: string) => {
     const confirmReset = () => {
       return new Promise<boolean>((resolve) => {
@@ -274,6 +295,41 @@ export default function ModuleSettings() {
               ? `Last updated by ${permissions[selectedRole].updated_by}`
               : 'Using default settings'}
           </Text>
+        </View>
+
+        {/* Copy permissions from another role */}
+        <View style={styles.copyWrap}>
+          <TouchableOpacity
+            style={styles.copyButton}
+            onPress={() => setShowCopyMenu((v) => !v)}
+            testID="copy-permissions-btn"
+            data-testid="copy-permissions-btn"
+          >
+            <Ionicons name="copy-outline" size={18} color={Colors.primary} />
+            <Text style={styles.copyButtonText}>Copy permissions from another role</Text>
+            <Ionicons name={showCopyMenu ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.primary} />
+          </TouchableOpacity>
+
+          {showCopyMenu && (
+            <View style={styles.copyMenu} testID="copy-permissions-menu" data-testid="copy-permissions-menu">
+              <Text style={styles.copyMenuHint}>
+                Clone all module & sub-tile toggles onto {roleInfo?.name}. Review then Save.
+              </Text>
+              {ROLES.filter((r) => r.key !== selectedRole).map((r) => (
+                <TouchableOpacity
+                  key={r.key}
+                  style={styles.copyMenuItem}
+                  onPress={() => handleCopyFromRole(r.key)}
+                  testID={`copy-from-${r.key}`}
+                  data-testid={`copy-from-${r.key}`}
+                >
+                  <View style={[styles.roleIndicator, { backgroundColor: r.color }]} />
+                  <Text style={styles.copyMenuItemText}>{r.name}</Text>
+                  <Ionicons name="arrow-forward" size={16} color={Colors.textSecondary} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
 
         {MODULE_DEFINITIONS.map((module) => {
@@ -482,6 +538,57 @@ const styles = StyleSheet.create({
   roleSubtext: {
     fontSize: 12,
     color: Colors.textSecondary,
+  },
+  copyWrap: {
+    marginBottom: 16,
+  },
+  copyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.primaryLight + '20',
+    borderWidth: 1,
+    borderColor: Colors.primaryLight,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  copyButtonText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  copyMenu: {
+    marginTop: 8,
+    backgroundColor: Colors.cardBackground,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: 8,
+  },
+  copyMenuHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    lineHeight: 16,
+  },
+  copyMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 10,
+  },
+  copyMenuItemText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.textPrimary,
   },
   moduleRow: {
     flexDirection: 'row',

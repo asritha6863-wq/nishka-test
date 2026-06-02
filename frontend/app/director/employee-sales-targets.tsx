@@ -448,6 +448,15 @@ export default function EmployeeSalesTargets() {
           <Text style={styles.headerTitle}>Set Salesperson Targets</Text>
           <Text style={styles.headerSub}>Sales & GP visible · Tap input → enter AED → Save</Text>
         </View>
+        <TouchableOpacity
+          style={styles.auditLogBtn}
+          onPress={() => router.push('/director/target-audit-log')}
+          testID="open-target-audit-log-btn"
+          data-testid="open-target-audit-log-btn"
+        >
+          <Ionicons name="time-outline" size={16} color={Colors.primary} />
+          <Text style={styles.auditLogBtnText}>Audit Log</Text>
+        </TouchableOpacity>
       </View>
 
       {loading ? (
@@ -1620,6 +1629,12 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
   headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  auditLogBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18,
+    backgroundColor: Colors.primaryLighter, borderWidth: 1, borderColor: Colors.primaryLight,
+  },
+  auditLogBtnText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 },
   deniedTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginTop: 10 },
   deniedSub: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center' },
