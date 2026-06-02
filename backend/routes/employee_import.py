@@ -15,6 +15,10 @@ from helpers.branch_scope import normalize_branch
 router = APIRouter(prefix="/api", tags=["Employee Import"])
 logger = logging.getLogger(__name__)
 
+# Logins that must NEVER be auto-deactivated by an active-list reconciliation:
+# the system SuperAdmin login (not present in the HR Excel) and the owner (007).
+PROTECTED_EMPLOYEE_IDS = {"superadmin", "007"}
+
 # Location (Excel) → branch_id (DB) mapping
 LOCATION_TO_BRANCH = {
     "HO": "HO",
@@ -268,6 +272,17 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     business_contact = clean_phone(get('bussiness contact'))
     personal_mobile = clean_phone(get('personal mobile'))
 
+    # Status column — an "active list" file can still carry rows flagged
+    # Resigned/Inactive/Terminated. Honour that per-row so such employees are
+    # deactivated even on a normal (active-list) import.
+    status_val = clean_text(get('status'))
+    resigned_by_status = False
+    if status_val:
+        s_low = status_val.lower()
+        if any(t in s_low for t in ('resign', 'inactive', 'terminat', 'left', 'exit', 'separat', 'relieved')):
+            resigned_by_status = True
+    is_inactive = bool(is_resigned or resigned_by_status)
+
     # Dates
     doj = parse_date(get('doj'))
     passport_expiry = parse_date(get('passportexpirydate'))
@@ -318,8 +333,8 @@ def parse_excel_row(headers, row_values, is_resigned=False):
         "mol_number": clean_text(get('mol no')),
         "religion": clean_text_upper(get('religion')),
         "role": role,
-        "status": "inactive" if is_resigned else "active",
-        "is_active": not is_resigned,
+        "status": "inactive" if is_inactive else "active",
+        "is_active": not is_inactive,
     }
 
     # Remove None values to avoid overwriting existing data with nulls
@@ -334,6 +349,7 @@ async def import_employees_from_excel(
     mark_as_inactive: bool = Query(False, description="Mark imported employees as inactive (for resigned lists)"),
     default_password: str = Query("test123", description="Default password for new employees"),
     file_password: Optional[str] = Query(None, description="Password to open a protected/encrypted Excel file"),
+    deactivate_missing: bool = Query(False, description="Mark active employees NOT present in this file as resigned/inactive (active-list reconciliation)"),
 ):
     """Import employees from Excel file. Updates existing, creates new."""
     if not file.filename.endswith(('.xlsx', '.xls')):
@@ -346,6 +362,7 @@ async def import_employees_from_excel(
     updated = 0
     skipped = 0
     errors = []
+    seen_ids: set = set()
 
     for row_idx, row_values in enumerate(data_rows, start=1):
         try:
@@ -355,6 +372,7 @@ async def import_employees_from_excel(
                 continue
 
             emp_id = employee["employee_id"]
+            seen_ids.add(emp_id)
 
             # Check if employee exists
             existing = await db.users.find_one({"employee_id": emp_id})
@@ -394,12 +412,44 @@ async def import_employees_from_excel(
             errors.append(f"Row {row_idx} (ID: {emp_id_val}): {str(e)}")
             logger.error(f"Import error row {row_idx}: {e}")
 
+    # Active-list reconciliation: any currently-active employee NOT present in
+    # this active-list upload has resigned → deactivate. Only runs when the
+    # caller opts in AND this is an active-list import (not a resigned-list one).
+    # System / owner logins are always protected.
+    deactivated = 0
+    deactivated_employees = []
+    if deactivate_missing and not mark_as_inactive and seen_ids:
+        protected = set(PROTECTED_EMPLOYEE_IDS) | seen_ids
+        async for u in db.users.find(
+            {"is_active": {"$ne": False}, "employee_id": {"$nin": list(protected)}},
+            {"_id": 0, "employee_id": 1, "name": 1}
+        ):
+            eid = u.get("employee_id")
+            if not eid:
+                continue
+            await db.users.update_one(
+                {"employee_id": eid},
+                {"$set": {
+                    "is_active": False,
+                    "status": "inactive",
+                    "deactivated_at": datetime.utcnow().isoformat(),
+                    "deactivated_reason": "Not present in latest active-list import",
+                }}
+            )
+            deactivated += 1
+            deactivated_employees.append({"employee_id": eid, "name": u.get("name")})
+
     return {
         "success": True,
-        "message": f"Import complete: {created} created, {updated} updated, {skipped} skipped",
+        "message": (
+            f"Import complete: {created} created, {updated} updated, {skipped} skipped"
+            + (f", {deactivated} marked resigned" if deactivate_missing else "")
+        ),
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "deactivated": deactivated,
+        "deactivated_employees": deactivated_employees[:50],
         "errors": errors[:20],  # Limit error list
         "total_processed": created + updated + skipped,
     }

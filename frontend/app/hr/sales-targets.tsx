@@ -19,14 +19,11 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
-// Sales target categories
+// Sales target categories — directors set a SINGLE Gross Profit (GP) target per
+// branch, which they then distribute to their teams. (Previously Gold/Diamond/
+// Silver/Scheme/New-Customers/Repairs — simplified per user request.)
 const TARGET_CATEGORIES = [
-  { key: 'gold', label: 'Gold Sales', unit: 'AED', icon: '🥇' },
-  { key: 'diamond', label: 'Diamond Sales', unit: 'AED', icon: '💎' },
-  { key: 'silver', label: 'Silver Sales', unit: 'AED', icon: '🥈' },
-  { key: 'scheme', label: 'Scheme Collections', unit: 'AED', icon: '📋' },
-  { key: 'new_customers', label: 'New Customers', unit: 'Count', icon: '👥' },
-  { key: 'repairs', label: 'Repair Orders', unit: 'Count', icon: '🔧' },
+  { key: 'gp', label: 'Gross Profit (GP)', unit: 'AED', icon: 'trending-up' },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -165,7 +162,7 @@ export default function SalesTargets() {
         {/* Info Box */}
         <View style={styles.infoBox}>
           <Text style={styles.infoText}>
-            Set monthly sales targets for each branch. Enter target amounts for Gold, Diamond, Silver sales, Scheme collections, and other KPIs.
+            Set the monthly Gross Profit (GP) target for each branch. Directors then distribute this single GP target across their team members.
           </Text>
         </View>
 
@@ -210,7 +207,7 @@ export default function SalesTargets() {
             {TARGET_CATEGORIES.map((category) => (
               <View key={category.key} style={styles.categoryBlock}>
                 <View style={styles.categoryHeader}>
-                  <Text style={{ fontSize: 24 }}>{category.icon}</Text>
+                  <Ionicons name={category.icon} size={24} color={Colors.primary} />
                   <View>
                     <Text style={styles.categoryTitle}>{category.label}</Text>
                     <Text style={styles.categoryUnit}>Target in {category.unit}</Text>
@@ -225,6 +222,7 @@ export default function SalesTargets() {
                     <View style={styles.inputWrap}>
                       <TextInput
                         style={styles.targetInput}
+                        testID={`gp-target-input-${branch.branch_id}`}
                         value={targets[branch.branch_id]?.[category.key]?.toString() || ''}
                         onChangeText={(v) => updateTarget(branch.branch_id, category.key, v)}
                         placeholder="0"
@@ -243,6 +241,7 @@ export default function SalesTargets() {
               style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
               onPress={saveTargets}
               disabled={saving}
+              testID="save-gp-targets-btn"
             >
               {saving ? (
                 <ActivityIndicator size="small" color={Colors.white} />

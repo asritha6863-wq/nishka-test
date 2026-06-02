@@ -430,6 +430,17 @@ async def startup_db_client():
         except Exception as _ie:
             logger.warning(f"Index ensure skipped: {_ie}")
 
+        # Idempotent data-hygiene cleanup (junk salesperson targets, duplicate
+        # branch masters). Safe to run on every boot — no-op once clean.
+        try:
+            from helpers.data_hygiene import run_data_hygiene
+            from database import db as _db2
+            _hy = await run_data_hygiene(_db2)
+            if _hy.get("junk_targets_deleted") or _hy.get("duplicate_branches_deleted"):
+                logger.info(f"[data-hygiene] {_hy}")
+        except Exception as _he:
+            logger.warning(f"Data hygiene skipped: {_he}")
+
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 

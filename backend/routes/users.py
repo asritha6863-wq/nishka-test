@@ -1699,23 +1699,26 @@ PORTAL_ACCESS_BUNDLES: dict[str, list[str]] = {
 VALID_PORTAL_MODULES: set[str] = {
     # Sales
     "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
+    "salesperson-linking",
     # Payroll
     "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
     # HR
-    "users", "scores", "store-ranking", "employee-positions", "hr-completed",
+    "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
     # Attendance
     "shift-master", "weekly-off-rules", "leave-accrual-rules", "holiday-master",
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
     "biotime-dashboard", "mobile-checkin-config",
-    # Masters
-    "master-settings", "categories",
-    # CRM / Walk-in / Tickets
-    "crm-customers", "walkins-admin",
+    # Masters / Branches
+    "master-settings", "categories", "branches-admin", "bulk-branch-assign",
+    # CRM / Walk-in / Tickets / Tasks
+    "crm-customers", "crm-admin", "walkins-admin",
     "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing",
+    "task-management", "task-compliance",
     # Settings / Admin
-    "settings", "admin-management", "team-assignment", "login-audit",
-    "notification-center", "hr-scheduler", "performance-reports",
+    "settings", "admin-management", "team-assignment", "login-audit", "audit-log",
+    "notification-center", "notification-report", "email-settings", "hr-scheduler", "performance-reports",
     "analytics-dashboard", "alert-config", "sop-management",
+    "permission-center", "password-mgmt", "profile-approvals", "db-backup", "data-migration",
     # ERP / API
     "api-config", "api-docs", "erp-integration",
     # Forms / Reports

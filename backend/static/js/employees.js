@@ -955,18 +955,33 @@ async function showPortalAccessModal(eid, name) {
     'upload': 'Data Upload',
     'reports': 'Reports & Download',
     'forms': 'Form Management',
+    'salesperson-linking': 'Salesperson Linking',
+    'branches-admin': 'Branches',
+    'bulk-branch-assign': 'Bulk Branch Assignment',
+    'crm-admin': 'CRM',
+    'email-settings': 'Email Settings',
+    'task-management': 'Task Management',
+    'task-compliance': 'Task Compliance',
+    'employee-feedback': 'Employee Feedback',
+    'notification-report': 'Notification Report',
+    'permission-center': 'Permission Center',
+    'password-mgmt': 'Password Management',
+    'audit-log': 'Audit Log',
+    'profile-approvals': 'Profile Approvals',
+    'db-backup': 'Database Backup',
+    'data-migration': 'Data Migration',
   };
   const labelOf = (k) => LABELS[k] || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
   // Group modules by section for a cleaner UI.
   const GROUPS = [
-    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'scheduled-reports', 'incentive-calculator', 'incentive-settings']},
+    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'salesperson-linking']},
     {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
-    {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed']},
+    {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
-    {title: 'Masters', keys: ['master-settings', 'categories']},
-    {title: 'CRM / Tickets', keys: ['crm-customers', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing']},
-    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'login-audit', 'notification-center', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration']},
+    {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign']},
+    {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'task-management', 'task-compliance']},
+    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration']},
     {title: 'Data', keys: ['upload', 'reports', 'forms']},
   ];
 
@@ -1280,6 +1295,14 @@ function showImportEmployeeModal() {
           <span style="font-size:14px;color:#333">Mark all imported employees as <strong>Inactive/Resigned</strong></span>
         </label>
       </div>
+      <div style="margin-bottom:16px">
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+          <input type="checkbox" id="import-deactivate-missing" style="width:18px;height:18px;accent-color:#C04365;margin-top:2px" />
+          <span style="font-size:14px;color:#333">This is the full <strong>Active List</strong> — mark employees <strong>not in this file</strong> as Resigned
+            <br/><small style="color:#666;font-size:11px">Reconciles resigned staff automatically. SuperAdmin &amp; owner (007) are never touched.</small>
+          </span>
+        </label>
+      </div>
       <div style="margin-bottom:20px">
         <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Default Password for New Employees</label>
         <input type="text" id="import-password" value="1" style="width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
@@ -1309,6 +1332,7 @@ async function executeImport() {
   if (!file) { alert('Please select an Excel file'); return; }
 
   const markInactive = document.getElementById('import-inactive').checked;
+  const deactivateMissing = document.getElementById('import-deactivate-missing').checked;
   const defaultPwd = document.getElementById('import-password').value || '1';
   const filePwd = (document.getElementById('import-file-password').value || '').trim();
   const btn = document.getElementById('import-btn');
@@ -1325,7 +1349,7 @@ async function executeImport() {
     const formData = new FormData();
     formData.append('file', file);
 
-    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&default_password=' + encodeURIComponent(defaultPwd) + (filePwd ? '&file_password=' + encodeURIComponent(filePwd) : '');
+    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&deactivate_missing=' + deactivateMissing + '&default_password=' + encodeURIComponent(defaultPwd) + (filePwd ? '&file_password=' + encodeURIComponent(filePwd) : '');
     document.getElementById('import-bar').style.width = '60%';
 
     const res = await fetch(url, { method: 'POST', body: formData });
@@ -1344,6 +1368,7 @@ async function executeImport() {
         '<span style="color:#10B981;font-weight:600">' + data.created + '</span> created, ' +
         '<span style="color:#3B82F6;font-weight:600">' + data.updated + '</span> updated, ' +
         '<span style="color:#9CA3AF">' + data.skipped + '</span> skipped' +
+        (data.deactivated ? ', <span style="color:#DC2626;font-weight:600">' + data.deactivated + '</span> marked resigned' : '') +
         '</div>' + errHtml + '</div>';
       result.style.display = 'block';
       // Refresh list after 1.5s

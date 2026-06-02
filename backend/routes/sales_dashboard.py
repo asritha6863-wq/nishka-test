@@ -14,6 +14,7 @@ import asyncio
 import logging
 
 from database import db
+from helpers.data_hygiene import JUNK_TARGET_NAMES
 
 router = APIRouter(prefix="/api/sales-dashboard", tags=["Sales Dashboard"])
 logger = logging.getLogger(__name__)
@@ -238,6 +239,10 @@ async def set_employee_targets_bulk(
 
     for item in data:
         emp_name = item["employee_name"].upper()
+        # Skip Excel/validation artefacts (e.g. "VALID") that surface as
+        # phantom salespeople in Target vs Actual. See helpers/data_hygiene.py.
+        if emp_name.strip() in JUNK_TARGET_NAMES:
+            continue
         branch = item["branch"].upper()
         month = item["month"]
         year = item["year"]

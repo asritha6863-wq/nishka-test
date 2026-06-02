@@ -26,8 +26,8 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 - Under Director 098 (HAMDAN-only scope): drops to 72 pcs — proves branch privacy
 
 ## API Testing
-- Base URL: Check REACT_APP_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-01):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) is **`EXPO_PUBLIC_BACKEND_URL` = `https://nishka-targets.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend prefers `EXPO_PUBLIC_BACKEND_URL`, so always use `nishka-targets` for any browser/curl e2e testing in this fork.
+- Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
+- **IMPORTANT (fork env, 2026-06-02):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) is **`EXPO_PUBLIC_BACKEND_URL` = `https://hr-dashboard-portal-1.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `hr-dashboard-portal-1` for any browser/curl e2e testing in this fork.
 - Health check: GET /api/health
 - Login: POST /api/login with {"employee_id": "006", "password": "1"}
 

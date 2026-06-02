@@ -706,7 +706,7 @@ async def get_sales_by_category(employee_id: Optional[str] = None, branch_id: Op
 class SalesTargetItem(BaseModel):
     branch_id: str
     branch_name: str
-    category: str  # gold, diamond, silver, scheme, new_customers, repairs
+    category: str  # 'gp' — single Gross Profit target per branch (simplified from gold/diamond/etc.)
     target: float
     month: int
     year: int
