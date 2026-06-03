@@ -6,17 +6,18 @@ import time
 
 router = APIRouter(prefix="/api", tags=["Portal"])
 
-@router.get("/portal", response_class=HTMLResponse)
-async def serve_portal():
-    """Serve the data management web portal with cache-busting"""
+
+def render_portal_html() -> Response:
+    """Build the Admin Portal HTML response with cache-busting.
+
+    Shared by the canonical /api/portal route AND the backend root (/) route so
+    the bare api subdomain (e.g. https://api.nishkaone.nishkajewellery.com) opens
+    the Portal directly without needing the /api/portal suffix.
+    """
     with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "portal.html"), "r") as f:
         html = f.read()
     # Add cache-busting timestamp to all portal-assets script tags
     cache_buster = str(int(time.time()))
-    html = html.replace('/api/portal-assets/', f'/api/portal-assets/?v={cache_buster}&f=')
-    # Fix: the above creates ?v=...&f=filename.js but we need /api/portal-assets/filename.js?v=...
-    # Let's use a simpler approach
-    html = html.replace(f'/api/portal-assets/?v={cache_buster}&f=', '/api/portal-assets/')
     html = html.replace('.js"></script>', f'.js?v={cache_buster}"></script>')
     return Response(
         content=html,
@@ -27,3 +28,9 @@ async def serve_portal():
             "Expires": "0",
         }
     )
+
+
+@router.get("/portal", response_class=HTMLResponse)
+async def serve_portal():
+    """Serve the data management web portal with cache-busting"""
+    return render_portal_html()

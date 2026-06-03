@@ -502,6 +502,13 @@ async def serve_portal_image(filename: str):
     async def favicon():
         return FileResponse(os.path.join(WEB_BUILD_DIR, "favicon.ico"))
 
+# Backend root (/) serves the Admin Portal directly so the bare api subdomain
+# (e.g. https://api.nishkaone.nishkajewellery.com) opens the Portal without the
+# /api/portal suffix. Registered BEFORE the SPA catch-all so it wins for "/".
+@app.get("/", include_in_schema=False)
+async def serve_root_portal():
+    return portal.render_portal_html()
+
 # SPA catch-all route must be last - serves index.html for client-side routing
 # This should be AFTER all API routes and static file mounts
 if os.path.exists(WEB_BUILD_DIR):
