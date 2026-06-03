@@ -11,6 +11,7 @@ import re
 from database import db
 from helpers.auth import hash_password
 from helpers.branch_scope import normalize_branch
+from helpers.target_cleanup import remove_current_future_targets
 
 router = APIRouter(prefix="/api", tags=["Employee Import"])
 logger = logging.getLogger(__name__)
@@ -363,6 +364,7 @@ async def import_employees_from_excel(
     skipped = 0
     errors = []
     seen_ids: set = set()
+    targets_removed = 0
 
     for row_idx, row_values in enumerate(data_rows, start=1):
         try:
@@ -392,6 +394,10 @@ async def import_employees_from_excel(
                     {"$set": employee}
                 )
                 updated += 1
+                # Cascade: a now-inactive employee sheds current/future GP targets
+                # so they drop out of Target vs Actual & target-setting screens.
+                if employee.get("is_active") is False:
+                    targets_removed += await remove_current_future_targets(db, emp_id)
             else:
                 # Create new employee
                 employee["password"] = hash_password(default_password)
@@ -438,18 +444,21 @@ async def import_employees_from_excel(
             )
             deactivated += 1
             deactivated_employees.append({"employee_id": eid, "name": u.get("name")})
+            targets_removed += await remove_current_future_targets(db, eid)
 
     return {
         "success": True,
         "message": (
             f"Import complete: {created} created, {updated} updated, {skipped} skipped"
             + (f", {deactivated} marked resigned" if deactivate_missing else "")
+            + (f", {targets_removed} GP target(s) removed" if targets_removed else "")
         ),
         "created": created,
         "updated": updated,
         "skipped": skipped,
         "deactivated": deactivated,
         "deactivated_employees": deactivated_employees[:50],
+        "targets_removed": targets_removed,
         "errors": errors[:20],  # Limit error list
         "total_processed": created + updated + skipped,
     }
@@ -480,6 +489,7 @@ async def import_employees_from_url(body: dict):
     updated = 0
     skipped = 0
     errors = []
+    targets_removed = 0
 
     for row_idx, row_values in enumerate(data_rows, start=1):
         try:
@@ -500,6 +510,8 @@ async def import_employees_from_url(body: dict):
                     employee["deactivated_at"] = datetime.utcnow().isoformat()
                 await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
                 updated += 1
+                if employee.get("is_active") is False:
+                    targets_removed += await remove_current_future_targets(db, emp_id)
             else:
                 employee["password"] = hash_password(default_password)
                 employee["created_at"] = datetime.utcnow().isoformat()
@@ -518,10 +530,14 @@ async def import_employees_from_url(body: dict):
 
     return {
         "success": True,
-        "message": f"Import complete: {created} created, {updated} updated, {skipped} skipped",
+        "message": (
+            f"Import complete: {created} created, {updated} updated, {skipped} skipped"
+            + (f", {targets_removed} GP target(s) removed" if targets_removed else "")
+        ),
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "targets_removed": targets_removed,
         "errors": errors[:20],
         "total_processed": created + updated + skipped,
     }

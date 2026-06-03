@@ -1635,7 +1635,11 @@ async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"message": "User deactivated successfully"}
+    # Cascade: shed current/future GP targets so the user disappears from
+    # Target vs Actual and target-setting screens (past months kept for history).
+    from helpers.target_cleanup import remove_current_future_targets
+    targets_removed = await remove_current_future_targets(db, employee_id)
+    return {"message": "User deactivated successfully", "targets_removed": targets_removed}
 
 @router.post("/users/{employee_id}/reactivate")
 async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):

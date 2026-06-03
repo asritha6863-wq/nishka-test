@@ -701,6 +701,10 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     """
     role = (u.get("role") or "").lower()
     desig = (u.get("designation") or "").upper()
+    # Resigned / deactivated staff never carry a target (hides them from the
+    # performance-review grid and the unassigned-salespeople list).
+    if u.get("is_active") is False:
+        return False
     if role == "director" or "DIRECTOR" in desig:
         return False
     branch = (u.get("branch") or u.get("branch_id") or "").upper()
@@ -732,6 +736,7 @@ async def get_unassigned_salespeople(
     # 2. Lookup users matching those names with NO director_id
     user_query: Dict = {
         "name": {"$in": list(sp_names)},
+        "is_active": {"$ne": False},
         "$or": [
             {"director_id": {"$exists": False}},
             {"director_id": None},
@@ -2248,7 +2253,7 @@ async def get_performance_dashboard(
     blocked_names: set = set()
     async for _u in db["users"].find(
         {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
-             "section": 1, "branch": 1, "branch_id": 1, "role": 1}
+             "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1}
     ):
         _nm = (_u.get("name") or "").strip().upper()
         if _nm and not _is_sales_target_eligible(_u):
