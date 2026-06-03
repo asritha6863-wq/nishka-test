@@ -829,15 +829,16 @@ function renderDashboardContent(data, month, year) {
   if (data.branch_summary && data.branch_summary.length > 0) {
     html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:20px" data-testid="dash-branch-cards">';
     data.branch_summary.forEach((bs, idx) => {
-      const achColor = bs.achievement_pct >= 100 ? '#2d6a4f' : bs.achievement_pct >= 80 ? '#e9c46a' : '#e76f51';
-      const barWidth = Math.min(bs.achievement_pct, 150);
+      const gpAch = (bs.gp_achievement_pct != null ? bs.gp_achievement_pct : 0);
+      const achColor = gpAch >= 100 ? '#2d6a4f' : gpAch >= 80 ? '#e9c46a' : '#e76f51';
+      const barWidth = Math.min(gpAch, 150);
       const spList = branchSPMap[bs.branch] || [];
       html += `<div style="background:#fff;border:1px solid #e0e0e0;border-radius:10px;overflow:hidden;border-left:4px solid ${achColor}">`;
       html += `<div style="padding:16px;cursor:pointer" onclick="toggleBranchDrill(${idx})" data-testid="dash-branch-card-${bs.branch}">`;
       html += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">`;
       html += `<span style="font-weight:700;color:#1a1a2e;font-size:15px">${bs.branch}</span>`;
       html += `<div style="display:flex;align-items:center;gap:8px">`;
-      html += `<span style="font-size:20px;font-weight:800;color:${achColor}">${bs.achievement_pct}%</span>`;
+      html += `<span style="font-size:20px;font-weight:800;color:${achColor}">${gpAch}%</span>`;
       html += `<i class="fa fa-chevron-down branch-drill-icon" id="drill-icon-${idx}" style="color:#888;transition:transform 0.2s;font-size:12px"></i>`;
       html += `</div></div>`;
       // Progress bar
@@ -845,10 +846,8 @@ function renderDashboardContent(data, month, year) {
       html += `<div style="width:${Math.min(barWidth, 100)}%;height:100%;background:${achColor};border-radius:4px;transition:width 0.5s"></div>`;
       html += `</div>`;
       html += `<div style="font-size:12px;color:#555;line-height:1.8">`;
-      html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
-      html += `Target: <strong>AED ${bs.target_amount.toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
-      html += `Gross Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; `;
-      html += `Bills: <strong>${bs.total_bills}</strong> &bull; Team: <strong>${bs.salespeople_count}</strong><br>`;
+      html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; Bills: <strong>${bs.total_bills}</strong> &bull; Team: <strong>${bs.salespeople_count}</strong><br>`;
+      html += `Gross Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> / GP Target: <strong>AED ${(bs.gp_target_amount||0).toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
       html += `Incentive: <strong style="color:#4361ee">AED ${bs.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</strong>`;
       html += `</div></div>`;
       // Drill-down: salespeople list (hidden by default)

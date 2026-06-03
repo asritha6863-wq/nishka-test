@@ -2327,6 +2327,7 @@ async def get_performance_dashboard(
                 "total_sales": 0, "total_profit": 0, "total_bills": 0,
                 "total_gross_wt": 0, "salespeople_count": 0,
                 "target_amount": branch_targets.get(br, 0),
+                "gp_target_amount": 0,
                 "total_incentive": 0
             }
         bs = branch_summary[br]
@@ -2335,6 +2336,7 @@ async def get_performance_dashboard(
         bs["total_bills"] += r["total_bills"]
         bs["total_gross_wt"] += r["total_gross_wt"]
         bs["salespeople_count"] += 1
+        bs["gp_target_amount"] += r.get("gp_target_amount", 0) or 0
         bs["total_incentive"] += r["incentive"]["total_incentive"]
 
     for br, bs in branch_summary.items():
@@ -2342,7 +2344,13 @@ async def get_performance_dashboard(
         bs["total_profit"] = round(bs["total_profit"], 2)
         bs["total_gross_wt"] = round(bs["total_gross_wt"], 3)
         bs["total_incentive"] = round(bs["total_incentive"], 2)
+        bs["gp_target_amount"] = round(bs["gp_target_amount"], 2)
+        # Sales-based achievement (kept for reference/back-compat)
         bs["achievement_pct"] = round((bs["total_sales"] / bs["target_amount"] * 100) if bs["target_amount"] > 0 else 0, 1)
+        # GP-based achievement = branch GP ÷ sum of the branch's salespeople GP-targets.
+        # This is what the dashboard now headlines so branch cards match the
+        # (GP-based) salesperson rows beneath them.
+        bs["gp_achievement_pct"] = round((bs["total_profit"] / bs["gp_target_amount"] * 100) if bs["gp_target_amount"] > 0 else 0, 1)
 
     return {
         "month": month,
