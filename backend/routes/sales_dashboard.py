@@ -4194,8 +4194,11 @@ async def get_targets_vs_actuals(
         b = (u.get("branch_id") or "").strip().upper()
         dsg = (u.get("designation") or "").upper()
         # Directors / managers / management / HO / explicit non-sales designations
+        # OR resigned/deactivated staff (is_active=False) — a resigned salesperson
+        # keeps their old target row, so without this they linger in Target vs Actual.
         if (
-            r in non_sales_roles
+            u.get("is_active") is False
+            or r in non_sales_roles
             or b in ("HO", "HEAD OFFICE", "HEADOFFICE")
             or "DIRECTOR" in dsg
             or "ACCOUNT" in dsg
