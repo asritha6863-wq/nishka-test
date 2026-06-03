@@ -8,6 +8,7 @@
     "check:dates": "python3 ../scripts/check-dates.py",
     "prebuild": "yarn check:undef && yarn check:dates",
     "build": "expo export --platform web",
+    "postbuild": "node scripts/inject-head.js",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "ios": "expo start --ios",
