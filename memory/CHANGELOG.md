@@ -1,5 +1,23 @@
 # Nishka One - Changelog
 
+## 2026-06-03 (pm) — Target/branch data cleanup + invoice-branch attribution (v213.112)
+
+⚠️ Preview shares LIVE prod Atlas. Data fixes below are ALREADY live in prod; code fixes need a Render redeploy.
+
+### Data cleanup (DATA — live now, just refresh)
+- **Employee 168 de-duped**: was showing twice ("BIBIN BABU" with sales + placeholder "BIPIN BIPIN" with a target). Renamed user 168 → BIBIN BABU, deleted duplicate "BIPIN BIPIN" May target, consolidated to one row/month (Apr 32,417 · May 15,000 · Jun 25,000), updated alias employee_name. Dashboard now shows ONE 168 — BIBIN BABU.
+- **Test data swept**: deleted "ALIAS TEST" target rows (BARSHA). Full DB sweep (users/targets/invoices/aliases) for TEST/DEMO/DUMMY/placeholder patterns — only ALIAS TEST + BIPIN found.
+- Note: "SALIH MUHAMMED" (141, HAMDAN, active) is a DIFFERENT person from resigned 027 (MUHAMMED SALIH); 027 is correctly excluded by the is_active filter (prod still shows it until redeploy).
+
+### Salesperson → physical-store (invoice) branch — option (b)
+- `routes/sales_dashboard.py` `/v2/targets`: a salesperson is now grouped under the branch where they actually BILLED (dominant invoice branch by value), not their home/target branch. Fixes Meena Bazar staff who work at other stores previously showing under Meena Bazar with 0 sales. Falls back to target/home branch when they have no sales in the period. (`/performance` already grouped by invoice branch.)
+- Verified: March 2026 — MUHAMMED MAHADI → HAMDAN (80,647), CHAND → MUSAFFAH (414,194), JIJIN → HAMDAN; 0 left under Meena.
+- Test: `tests/test_v213_112_salesperson_invoice_branch.py` (invariant: actual>0 rows sit under dominant invoice branch). Plus `test_v213_110` re-run green.
+
+### Branch cards GP-based (from earlier this session)
+- `/performance` branch_summary now exposes `gp_target_amount` + `gp_achievement_pct`; Portal `static/js/sales-dashboard.js` branch card headlines GP achievement + shows "GP Target".
+
+
 ## 2026-06-03 — Deactivation cascade, resigned-staff hiding, branding & portal (v213.110/111)
 
 Fork session. ⚠️ Preview shares the LIVE production Atlas DB (`nishka_production`). All backend/frontend code changes below require a Render REDEPLOY to take effect on production.

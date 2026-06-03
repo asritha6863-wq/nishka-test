@@ -4407,6 +4407,28 @@ async def get_targets_vs_actuals(
             if _info.get("branch_id"):
                 name_to_branch[_sp] = str(_info["branch_id"]).upper()
 
+    # Option (b) — credit a salesperson to the PHYSICAL STORE where they billed.
+    # Some staff (e.g. Meena Bazar) are assigned to one branch but make their
+    # bills at other stores. Group them under the branch where they actually
+    # sold (their dominant invoice branch by sales value), so their sales show
+    # against them instead of appearing as 0 under their home branch. Falls
+    # back to target/home branch only when they have no sales in the period.
+    sp_invoice_branch: Dict[str, str] = {}
+    _sp_branch_amts: Dict[str, Dict[str, float]] = {}
+    _inv_branch_rows = await db[SALES_COL].aggregate([
+        {"$match": match_filter},
+        {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}, "amt": {"$sum": "$sales_amount"}}},
+    ]).to_list(None)
+    for _r in _inv_branch_rows:
+        _spn = _r["_id"].get("sp")
+        _brn = (_r["_id"].get("br") or "").upper()
+        if not _spn or not _brn:
+            continue
+        _bucket = _sp_branch_amts.setdefault(_spn, {})
+        _bucket[_brn] = _bucket.get(_brn, 0) + (_r.get("amt") or 0)
+    for _spn, _brmap in _sp_branch_amts.items():
+        sp_invoice_branch[_spn] = max(_brmap.items(), key=lambda kv: kv[1])[0]
+
     sp_rows = []
     for sp in all_sps:
         if not sp:
@@ -4443,7 +4465,7 @@ async def get_targets_vs_actuals(
             "type": "salesperson",
             "name": sp,
             "employee_code": name_to_code.get(sp, ""),
-            "branch": (_nb(emp_branch.get(sp) or name_to_branch.get(sp) or "") or "Unassigned"),
+            "branch": (_nb(sp_invoice_branch.get(sp) or emp_branch.get(sp) or name_to_branch.get(sp) or "") or "Unassigned"),
             "target": target,
             "gp_target": gp_target,
             # v212.8 (18/05/2026): full-month un-prorated targets so mobile
