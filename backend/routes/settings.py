@@ -10,6 +10,7 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import DEFAULT_SCORE_WEIGHTS, get_score_weights
+from helpers.permissions import is_full_access
 
 router = APIRouter(prefix="/api", tags=["Settings"])
 
@@ -324,3 +325,62 @@ async def update_general_settings(update: GeneralSettingsUpdate):
     )
     settings = await db.settings.find_one({"setting_type": "general"}, {"_id": 0})
     return {k: v for k, v in settings.items() if k != "_id"}
+
+
+# ========== ADMIN-TAB ACCESS ALLOWLIST ==========
+# Controls which employee IDs see the mobile Admin (gear) tab. SuperAdmin role
+# ALWAYS sees the tab regardless of this list. Previously hardcoded in the
+# frontend (`_layout.tsx` ADMIN_TAB_ALLOWED_IDS = ['007','110']) — now editable
+# from the Admin panel (HR → Admin Tab Access).
+DEFAULT_ADMIN_TAB_IDS = ["007", "110"]
+
+
+class AdminTabAccessUpdate(BaseModel):
+    employee_ids: List[str]
+    actor_employee_id: Optional[str] = None
+    actor_role: Optional[str] = None
+
+
+@router.get("/settings/admin-tab-access")
+async def get_admin_tab_access():
+    """Return the list of employee IDs allowed to see the Admin (gear) tab.
+    SuperAdmin role always has access on top of this list."""
+    rec = await db.settings.find_one({"setting_type": "admin_tab_access"}, {"_id": 0})
+    ids = rec.get("employee_ids") if rec else None
+    if ids is None:
+        ids = list(DEFAULT_ADMIN_TAB_IDS)
+    return {
+        "employee_ids": ids,
+        "note": "SuperAdmin role always has Admin-tab access regardless of this list.",
+    }
+
+
+@router.put("/settings/admin-tab-access")
+async def update_admin_tab_access(update: AdminTabAccessUpdate):
+    """Update the Admin-tab allowlist. Only SuperAdmin or the owner (007) may change it."""
+    actor_id = (update.actor_employee_id or "").strip()
+    actor = await db.users.find_one({"employee_id": actor_id}, {"_id": 0, "role": 1})
+    actor_role = (actor or {}).get("role") or (update.actor_role or "")
+    if not is_full_access(actor_id, actor_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Only SuperAdmin or the owner (007) can change Admin tab access.",
+        )
+    # Sanitise: trimmed, de-duplicated, non-empty strings
+    ids: List[str] = []
+    for x in update.employee_ids:
+        s = str(x).strip()
+        if s and s not in ids:
+            ids.append(s)
+    await db.settings.update_one(
+        {"setting_type": "admin_tab_access"},
+        {"$set": {
+            "setting_type": "admin_tab_access",
+            "employee_ids": ids,
+            "updated_at": datetime.utcnow().isoformat(),
+            "updated_by": actor_id,
+        }},
+        upsert=True,
+    )
+    return {"employee_ids": ids, "message": "Admin tab access updated successfully."}
+

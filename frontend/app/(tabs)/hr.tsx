@@ -18,7 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
-const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string] }[] = [
+const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string]; fullAccess?: boolean }[] = [
   { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories', perm: ['forms', 'add'] },
   { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms', perm: ['forms', 'view'] },
   { route: '/hr/profile-requests', emoji: '🔔', color: '#DC2626', title: 'Profile Requests', sub: 'Approve/reject employee profile edits', perm: ['employees', 'update'] },
@@ -35,6 +35,7 @@ const actions: { route: string; emoji: string; color: string; title: string; sub
   { route: '/hr/quarterly-reviews', emoji: '📅', color: '#00BCD4', title: 'Quarterly Reviews', sub: '100% qualitative assessments', perm: ['appraisals', 'view'] },
   { route: '/hr/annual-summary', emoji: '📈', color: '#FF5722', title: 'Annual Summary', sub: 'Yearly performance reports', perm: ['appraisals', 'view'] },
   { route: '/hr/module-settings', emoji: '🔐', color: '#607D8B', title: 'Module Access', sub: 'Control module visibility per role', perm: ['roles_permissions', 'view'] },
+  { route: '/hr/admin-tab-access', emoji: '🛡️', color: '#455A64', title: 'Admin Tab Access', sub: 'Control who sees the Admin (⚙️) tab', fullAccess: true },
 ];
 
 export default function HRPanel() {
@@ -43,6 +44,7 @@ export default function HRPanel() {
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const setPermissions = useAuthStore((state) => state.setPermissions);
   const permissions = useAuthStore((state) => state.permissions);
+  const isFullAccess = (user?.role || '').toLowerCase() === 'superadmin' || String(user?.employee_id || '') === '007';
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -121,7 +123,7 @@ export default function HRPanel() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick Actions</Text>
           {actions
-            .filter((a) => !a.perm || hasPermission(a.perm[0], a.perm[1]))
+            .filter((a) => (a.fullAccess ? isFullAccess : (!a.perm || hasPermission(a.perm[0], a.perm[1]))))
             .map((a) => (
             <TouchableOpacity
               key={a.route}

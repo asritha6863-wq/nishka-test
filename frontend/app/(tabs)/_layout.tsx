@@ -138,6 +138,19 @@ export default function TabsLayout() {
   const config = getTabsForRole(role);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [modulePerms, setModulePerms] = useState<Record<string, boolean>>({});
+  // Admin (gear) tab allowlist — configurable from HR → Admin Tab Access.
+  // Defaults to the historical hardcoded set until the backend value loads.
+  const [adminTabIds, setAdminTabIds] = useState<string[]>(['007', '110']);
+
+  // Fetch the configurable Admin-tab allowlist once on mount.
+  useEffect(() => {
+    api.get('/settings/admin-tab-access')
+      .then((res) => {
+        const ids = res.data?.employee_ids;
+        if (Array.isArray(ids)) setAdminTabIds(ids.map((x: any) => String(x)));
+      })
+      .catch(() => {});
+  }, []);
 
   // Fetch module permissions for the logged-in user
   const loadModulePerms = useCallback(async () => {
@@ -187,11 +200,11 @@ export default function TabsLayout() {
     };
   }, [user?.employee_id]);
 
-  // Admin (⚙️) tab is restricted to SuperAdmin, 007 (owner) and Jiji (HR 110).
-  // No other role — including other COO/Chairman/HOD/MD/HR — may see the gear
-  // (user request 03/06/2026). Jiji's visible sub-sections INSIDE Admin still
+  // Admin (⚙️) tab is restricted to SuperAdmin plus a configurable allowlist of
+  // employee IDs (managed at HR → Admin Tab Access; defaults to 007 + 110).
+  // No other role — including other COO/Chairman/HOD/MD/HR — sees the gear
+  // unless explicitly added. Jiji's visible sub-sections INSIDE Admin still
   // follow her module permissions, configured via Module Access Settings.
-  const ADMIN_TAB_ALLOWED_IDS = ['007', '110'];
 
   // Check if a tab should be visible: must be in role config AND allowed by module permissions
   const isTabVisible = (tabName: string) => {
@@ -199,7 +212,7 @@ export default function TabsLayout() {
     if (tabName === 'hr') {
       const eid = (user?.employee_id || '').toString().toLowerCase();
       const isSuper = (user?.role || '').toLowerCase() === 'superadmin';
-      return isSuper || ADMIN_TAB_ALLOWED_IDS.includes(eid);
+      return isSuper || adminTabIds.some((id) => String(id).toLowerCase() === eid);
     }
     if (!config.tabs.includes(tabName)) return false;
     // index, profile are always shown if in role config

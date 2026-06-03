@@ -8,6 +8,8 @@ import {
   TextInput,
   ActivityIndicator,
   RefreshControl,
+  Platform,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -158,6 +160,50 @@ export default function TargetAuditLog() {
     });
   }, [normalized, branch, search, fieldFilter]);
 
+  // Export the currently-filtered audit entries to a CSV (one row per change).
+  // Respects every active filter (year/month/branch/employee/field).
+  const handleExport = () => {
+    if (filtered.length === 0) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert('Nothing to export for the current filter.');
+      return;
+    }
+    const csvEscape = (v: any) => {
+      const sv = String(v ?? '');
+      return /[",\n]/.test(sv) ? `"${sv.replace(/"/g, '""')}"` : sv;
+    };
+    const rows: string[][] = [[
+      'Employee', 'Branch', 'Period', 'Field', 'Old (AED)', 'New (AED)', 'Changed By', 'Role', 'Source', 'Changed At',
+    ]];
+    filtered.forEach((e) => {
+      const period = e.month ? `${MONTHS[e.month - 1]} ${e.year}` : String(e.year);
+      e.changes.forEach((c) => {
+        rows.push([
+          e.employeeName, e.branch, period, c.label,
+          String(Math.round(c.oldValue)), String(Math.round(c.newValue)),
+          e.by, e.role, e.source, formatDateTimeDDMMYYYY(e.at),
+        ]);
+      });
+    });
+    const csv = rows.map((r) => r.map(csvEscape).join(',')).join('\n');
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
+    const filename = `Target_Audit_Log_${stamp}.csv`;
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } else {
+      Share.share({ message: csv, title: filename }).catch(() => {});
+    }
+  };
+
   if (!allowed) {
     return (
       <SafeAreaView style={styles.container}>
@@ -185,7 +231,16 @@ export default function TargetAuditLog() {
           <Text style={styles.headerTitle}>Target Audit Log</Text>
           <Text style={styles.headerSub}>Who changed which target, when</Text>
         </View>
-        <View style={{ width: 40 }} />
+        <TouchableOpacity
+          style={[styles.exportBtn, filtered.length === 0 && { opacity: 0.4 }]}
+          onPress={handleExport}
+          disabled={filtered.length === 0}
+          testID="audit-export-csv"
+          data-testid="audit-export-csv"
+        >
+          <Ionicons name="download-outline" size={16} color={Colors.white} />
+          <Text style={styles.exportBtnText}>CSV</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Filters */}
@@ -387,6 +442,16 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
   headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
+  exportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  exportBtnText: { color: Colors.white, fontWeight: '700', fontSize: 12 },
   centerFill: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   deniedTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary, marginTop: 14 },
   deniedText: { fontSize: 13, color: Colors.textSecondary, marginTop: 6, textAlign: 'center' },
