@@ -684,11 +684,14 @@ async def download_template(template_type: str, branch_id: str = None):
     wb = Workbook()
     ws = wb.active
     
-    # Get employees for the selected branch (or all)
-    query = {}
+    # Get employees for the selected branch (or all).
+    # Exclude resigned / deactivated staff (is_active == False) from EVERY
+    # template type — they must never reappear in a downloadable roster
+    # (user report 03/06/2026: resigned staff still showing in targets file).
+    query = {"is_active": {"$ne": False}}
     if branch_id:
         query["branch_id"] = branch_id
-    employees = await db.users.find(query, {"_id": 0, "employee_id": 1, "branch_id": 1, "name": 1, "role": 1}).to_list(1000)
+    employees = await db.users.find(query, {"_id": 0, "employee_id": 1, "branch_id": 1, "name": 1, "role": 1, "is_active": 1}).to_list(1000)
     # Filter out non-employee roles for templates
     emp_list = [e for e in employees if e.get("role") not in ("superadmin",)]
     
@@ -702,13 +705,15 @@ async def download_template(template_type: str, branch_id: str = None):
         # to canonical BARSHA/KARAMA on save.
         ws.title = "Targets"
         ws.append(["Employee ID", "Employee Name", "Location", "GP target Amount"])
-        # Skip non-salesperson roles AND head-office branches so the
-        # template only contains revenue-generating salespeople at the
-        # actual sales floor (user request 15/05/2026 — "remove HO employees
-        # from that list").
+        # Skip clearly non-sales / leadership roles AND head-office branches so
+        # the template only contains revenue-generating staff at the actual
+        # sales floor. STORE MANAGERS ARE INCLUDED (user request 03/06/2026 —
+        # "I can't find managers' name of store") — they carry a GP target too.
+        # Head-office managers/employees are still excluded via the branch
+        # filter below ("I don't need HO employees and managers").
         non_sales_roles = {
             "superadmin", "director", "cluster_director", "zonal_director",
-            "hod", "coo", "hr", "chairman", "md", "manager",
+            "hod", "coo", "hr", "chairman", "md",
             "accountant", "accounts", "it",
         }
         non_sales_branches = {"HO", "HEAD OFFICE", "HEADOFFICE", "HEAD-OFFICE"}

@@ -1,4 +1,20 @@
 # Nishka One - Changelog
+## 2026-06-03 — Admin-tab RBAC + Targets-template fixes (v213.109)
+
+Three user-reported fixes (verified via downloaded Excel + multi-role screenshots).
+
+### 1) Admin (⚙️) tab restricted (frontend `app/(tabs)/_layout.tsx`)
+- The Admin gear tab now shows ONLY for SuperAdmin (role), 007 (JAVEED, owner) and 110 (JIJI SAJITHA, HR). All other roles — incl. other COO (006), Chairman (001), HOD, MD, directors — no longer see it. `isTabVisible('hr')` gate added (`ADMIN_TAB_ALLOWED_IDS = ['007','110']` + role==='superadmin'), overriding role config.
+- Jiji's sub-sections INSIDE Admin still follow her module permissions (Module Access Settings) — unchanged.
+- Verified: 001→no Admin; superadmin→Admin shown; 110→Admin shown.
+
+### 2) Store managers now in Targets template (backend `routes/reports.py` /excel/template/targets)
+- Removed `"manager"` from `non_sales_roles`, so STORE managers (e.g. DEHIN/KARAMA, YAKOOB/MUSAFFAH, SUNIL/BARSHA, LAKSHMANAN/HAMDAN) now appear with a GP target. HO managers/employees stay excluded via the existing HO branch filter.
+
+### 3) Resigned employees removed from templates (same endpoint)
+- The user query had NO active filter — resigned/deactivated staff (is_active=False) were leaking into the roster. Added `is_active: {$ne: False}` to the shared template query (applies to targets/sales/attendance/incentive templates).
+- Verified via real download: targets template now 80 rows (was 98), 4 store managers present, 0 resigned (MUHAMMED SALIH, EMIL THOMAS, SANJUDAS, VIVEK… all gone), 0 HO rows.
+
 ## 2026-06-02 — sales.tsx refactor: split 5,045-line screen into 4 modules (v213.108)
 
 P2 maintainability refactor (user-approved). PURE structural extraction — ZERO logic/behavior change. Regression-clean: testing agent iteration_196.json = 100% frontend, 0 console errors, 0 red screens, 0 broken modals.

@@ -187,11 +187,23 @@ export default function TabsLayout() {
     };
   }, [user?.employee_id]);
 
+  // Admin (⚙️) tab is restricted to SuperAdmin, 007 (owner) and Jiji (HR 110).
+  // No other role — including other COO/Chairman/HOD/MD/HR — may see the gear
+  // (user request 03/06/2026). Jiji's visible sub-sections INSIDE Admin still
+  // follow her module permissions, configured via Module Access Settings.
+  const ADMIN_TAB_ALLOWED_IDS = ['007', '110'];
+
   // Check if a tab should be visible: must be in role config AND allowed by module permissions
   const isTabVisible = (tabName: string) => {
+    // Admin tab gate — overrides role config so leadership roles lose the gear.
+    if (tabName === 'hr') {
+      const eid = (user?.employee_id || '').toString().toLowerCase();
+      const isSuper = (user?.role || '').toLowerCase() === 'superadmin';
+      return isSuper || ADMIN_TAB_ALLOWED_IDS.includes(eid);
+    }
     if (!config.tabs.includes(tabName)) return false;
-    // index, profile, hr (admin) are always shown if in role config
-    if (['index', 'profile', 'hr'].includes(tabName)) return true;
+    // index, profile are always shown if in role config
+    if (['index', 'profile'].includes(tabName)) return true;
     // If permissions haven't loaded yet, fall back to role config
     if (Object.keys(modulePerms).length === 0) return true;
     const permKey = TAB_PERMISSION_MAP[tabName];
