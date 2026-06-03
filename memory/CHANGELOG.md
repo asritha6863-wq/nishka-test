@@ -1,4 +1,30 @@
 # Nishka One - Changelog
+
+## 2026-06-03 — Deactivation cascade, resigned-staff hiding, branding & portal (v213.110/111)
+
+Fork session. ⚠️ Preview shares the LIVE production Atlas DB (`nishka_production`). All backend/frontend code changes below require a Render REDEPLOY to take effect on production.
+
+### Deactivation cascade — inactive/resigned staff fully neutralised
+- New helper `helpers/target_cleanup.py::remove_current_future_targets(db, employee_id)` — deletes an employee's CURRENT + FUTURE `employee_sales_targets` rows (UAE-anchored; past months kept for history/incentives).
+- Wired into all deactivation paths: `routes/employee_import.py` (import-excel rows flagged resigned via Status col or `mark_as_inactive`; the `deactivate_missing` active-list reconciliation loop; import-url) and `routes/users.py::deactivate_user` (single Disable button). Import response now reports `… GP target(s) removed` + `targets_removed` field.
+- Login was ALREADY blocked for `is_active=False` (`auth.py:106`).
+- Hide-everywhere (Q4): `_is_sales_target_eligible()` now returns False for `is_active=False` → drops inactive from the Performance grid (blocked_names) AND `/targets/unassigned-salespeople` (added `is_active:{$ne:False}` to its user_query + `is_active` to both projections). `/v2/targets` already excluded inactive (see below); suggestions/copy helper already filtered.
+- One-time prod cleanup run (user-approved): removed 2 lingering June-2026 GP targets for already-resigned 145 (NOORUDHEEN) & 153 (LOKESH); 0 inactive staff now hold any current/future target.
+- Tests: `tests/test_v213_111_deactivation_target_cascade.py` (2) + `tests/test_v213_110_resigned_excluded_from_targets.py` (2) — all pass.
+
+### Resigned 027 fix — Target vs Actual
+- `routes/sales_dashboard.py` `/v2/targets`: `exclude_names` now also excludes `is_active is False`. Resigned salespeople (who keep their last target row) no longer linger at 0%. Verified: all 35→37 resigned excluded, active intact.
+
+### Employee Management stale count ("35 vs 37")
+- `static/js/employees.js`: the post-import re-render fetched `/api/users` WITHOUT cache-busting → browser served stale data so the Resigned/Inactive badge lagged. Added `?_t=Date.now()` + `cache:'no-store'`. (Upload itself was always correct — DB had 37.)
+
+### WhatsApp/social link-preview + favicon branding (frontend)
+- Root cause: `assets/images/favicon.png` was the Emergent "e" logo and the page had NO Open Graph tags → WhatsApp showed the Emergent icon.
+- Fix: replaced web favicon with the Nishka emblem (`nishka_emblem_only.png`); added `public/nishka-social.png`, `public/nishka-icon-512.png`, `public/favicon.ico` (Nishka); new `scripts/inject-head.js` (wired as `postbuild`) injects Open Graph/Twitter tags + Nishka favicon into `dist/index.html` after every `expo export` (Expo single-output ignores `app/+html.tsx`). NOTE: WhatsApp caches previews per-URL — append `?v=2` to force re-scrape after deploy.
+
+### Backend root serves Admin Portal
+- `routes/portal.py` + `server.py`: bare `https://api.nishkaone.nishkajewellery.com/` now serves the Admin Portal (extracted `render_portal_html()`, added `@app.get("/")` before the SPA catch-all). `/api/portal` still works.
+
 ## 2026-06-03 — Admin-tab RBAC + Targets-template fixes (v213.109)
 
 Three user-reported fixes (verified via downloaded Excel + multi-role screenshots).
