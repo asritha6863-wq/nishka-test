@@ -57,7 +57,7 @@ export const EntryView: React.FC<EntryViewProps> = ({
         </View>
       ) : null}
 
-      <View style={liveStyles.summaryBanner} data-testid="shift-summary-banner">
+      <View style={liveStyles.summaryBanner} testID="shift-summary-banner" data-testid="shift-summary-banner">
         <View style={liveStyles.summaryRow}>
           <View style={liveStyles.summaryItem}>
             <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>
@@ -102,6 +102,27 @@ export const EntryView: React.FC<EntryViewProps> = ({
               <Text style={{ fontSize: 11, color: WColors.info, fontWeight: '600' }}>Edit Target</Text>
             </TouchableOpacity>
           )}
+        </View>
+      ) : !isBasicEmployee && Array.isArray(s?.targets_breakdown) ? (
+        <View style={liveStyles.targetBar} testID="targets-breakdown" data-testid="targets-breakdown">
+          <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text, marginBottom: 8 }}>Daily Targets by Store</Text>
+          {s.targets_breakdown.length === 0 ? (
+            <Text style={{ fontSize: 12, color: WColors.textLight }}>No store targets set yet. Each store's manager/director sets that store's daily target from their own branch view.</Text>
+          ) : s.targets_breakdown.map((t: any) => {
+            const pct = Math.min(t.percentage, 100);
+            const col = t.percentage >= 100 ? '#10B981' : t.percentage >= 70 ? WColors.accent : WColors.primary;
+            return (
+              <View key={t.branch} style={{ marginBottom: 8 }} testID={`target-row-${t.branch}`} data-testid={`target-row-${t.branch}`}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: WColors.text }}>{t.branch}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: col }}>{t.current}/{t.daily_target} · {pct.toFixed(0)}%</Text>
+                </View>
+                <View style={liveStyles.progressTrack}>
+                  <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
+                </View>
+              </View>
+            );
+          })}
         </View>
       ) : !isBasicEmployee && (isBranchMgmt || isOperational) ? (
         <TouchableOpacity style={liveStyles.setTargetBtn} onPress={() => setShowSetTarget(true)} data-testid="btn-set-target">

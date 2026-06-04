@@ -710,26 +710,48 @@ async def get_shift_summary(
             "customers": c,
         })
 
-    # Get target for this branch
-    target_branch = query.get("branch") or (user.get("branch_id") or "").upper() or None
+    # ── Daily Target ──
+    # The daily target tracks SHOPPING groups only — SCHEME (installment) customers
+    # are NOT counted as a walk-in group (user rule 2026-06-04). Targets are PER
+    # RETAIL STORE; non-retail branches (e.g. HO) have no target. For a single-branch
+    # viewer we show that store's progress; for an all-branches executive viewer
+    # (superadmin/coo/...) we return a per-store breakdown instead of a single bar.
     target_info = None
-    if target_branch:
-        target_doc = await db.walk_in_targets.find_one(
-            {"branch": target_branch},
-            {"_id": 0}
-        )
+    targets_breakdown = None
+
+    if "branch" in query:
+        # Single-branch scope (store logger/manager/director, or an explicit branch filter)
+        tb = query["branch"]
+        target_doc = await db.walk_in_targets.find_one({"branch": tb}, {"_id": 0})
         if target_doc and target_doc.get("daily_target", 0) > 0:
-            # Count groups only for this specific branch if user sees all
-            if "branch" not in query and target_branch:
-                branch_groups = await db.walk_in_live_entries.count_documents({"date": today, "branch": target_branch})
-            else:
-                branch_groups = total_groups
+            current = purchase_groups  # excludes scheme
+            dt = target_doc["daily_target"]
             target_info = {
-                "daily_target": target_doc["daily_target"],
-                "current": branch_groups,
-                "percentage": round((branch_groups / target_doc["daily_target"]) * 100, 1) if target_doc["daily_target"] > 0 else 0,
-                "branch": target_branch,
+                "daily_target": dt,
+                "current": current,
+                "percentage": round((current / dt) * 100, 1) if dt > 0 else 0,
+                "branch": tb,
             }
+    else:
+        # All-branches executive view: per-store breakdown of retail stores that
+        # have a target set. (Always a list so the UI can distinguish this mode.)
+        targets_breakdown = []
+        target_docs = await db.walk_in_targets.find({"daily_target": {"$gt": 0}}, {"_id": 0}).to_list(100)
+        if target_docs:
+            bp = await db.walk_in_live_entries.aggregate([
+                {"$match": {"date": today, "category": "purchase"}},
+                {"$group": {"_id": "$branch", "groups": {"$sum": 1}}},
+            ]).to_list(200)
+            bpmap = {r["_id"]: r["groups"] for r in bp}
+            for t in sorted(target_docs, key=lambda x: x.get("branch", "")):
+                cur = bpmap.get(t["branch"], 0)
+                dt = t["daily_target"]
+                targets_breakdown.append({
+                    "branch": t["branch"],
+                    "daily_target": dt,
+                    "current": cur,
+                    "percentage": round((cur / dt) * 100, 1) if dt > 0 else 0,
+                })
 
     return {
         "date": today,
@@ -740,6 +762,7 @@ async def get_shift_summary(
         "employees": employees,
         "hourly": hourly,
         "target": target_info,
+        "targets_breakdown": targets_breakdown,
     }
 
 
