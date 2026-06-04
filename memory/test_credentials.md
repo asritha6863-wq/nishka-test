@@ -29,6 +29,11 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
 - **IMPORTANT (fork env, 2026-06-04):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://talent-mgmt-suite.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `talent-mgmt-suite` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
 
+## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)
+- **Daily Sales Brief (morning_brief)**: 12:00 PM UAE, daily. Email → javeed@nishkajewellery.com + chairman@morickapgroup.com (Chairman 001). WhatsApp → +971564562916 (Chairman, auto-resolved). channels {email:true, whatsapp:true}.
+- **Weekly Stock Radar (weekly_radar)**: Mondays 09:00 UAE. Email → javeed@nishkajewellery.com + vibin@nishkajewellery.com (Vibin 006). WhatsApp → +971509276916 (Vibin, MANUAL OVERRIDE — his stored mobile `9739090916` was missing country code). channels {email:true, whatsapp:true}.
+- NOTE: schedule config lives in shared MongoDB Atlas (preview+prod share it) so it's already live; but the WhatsApp DISPATCH CODE only runs in prod after a Render redeploy.
+
 ## WhatsApp (ConnectPanels / Engati) — WORKING & DELIVERING as of 2026-06-04
 - Template `nishka_one_alert` (Utility) is APPROVED by Meta. Live delivery to +971502800896 CONFIRMED by user (screenshot).
 - **ROOT-CAUSE FIX**: template's registered language is **`en_US`** (NOT `en`). Config `notification_channels.template_lang` was `en` → Engati reported "template no longer available". Updated to `en_US` → delivers. ALWAYS match the template's WABA language exactly.
