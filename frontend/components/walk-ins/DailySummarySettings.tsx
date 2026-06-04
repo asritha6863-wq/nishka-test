@@ -26,7 +26,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     } catch { notify('Error', 'Failed to load daily-summary settings'); }
     setLoading(false);
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [eid]);
 
   const saveGlobal = async (patch: any) => {
     setSaving(true);

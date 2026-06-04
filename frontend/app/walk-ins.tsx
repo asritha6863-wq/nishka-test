@@ -253,7 +253,7 @@ export default function WalkInsScreen() {
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabBar}>
         {tabs.map(t => (
-          <TouchableOpacity key={t.key} style={[styles.tab, view === t.key && styles.tabActive]} onPress={() => setView(t.key)} data-testid={`tab-${t.key}`}>
+          <TouchableOpacity key={t.key} style={[styles.tab, view === t.key && styles.tabActive]} onPress={() => setView(t.key)} testID={`tab-${t.key}`} data-testid={`tab-${t.key}`}>
             <Ionicons name={t.icon as any} size={14} color={view === t.key ? WColors.white : WColors.textLight} />
             <Text style={[styles.tabText, view === t.key && styles.tabTextActive]}>{t.label}</Text>
           </TouchableOpacity>
