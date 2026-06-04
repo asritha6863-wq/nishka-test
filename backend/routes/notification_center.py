@@ -27,6 +27,7 @@ DEFAULT_EVENTS = [
     {"event_type": "salary_slip_generated", "label": "Salary Slip Generated", "category": "Payroll"},
     {"event_type": "leave_approved", "label": "Leave Approved", "category": "HR"},
     {"event_type": "leave_rejected", "label": "Leave Rejected", "category": "HR"},
+    {"event_type": "new_leave_request", "label": "New Leave Request (to approver)", "category": "HR"},
     {"event_type": "birthday_wishes", "label": "Birthday Wishes", "category": "HR"},
     {"event_type": "work_anniversary_wishes", "label": "Work Anniversary Wishes", "category": "HR"},
     {"event_type": "joining_anniversary_wishes", "label": "Joining Anniversary Wishes", "category": "HR"},
@@ -140,6 +141,25 @@ DEFAULT_TEMPLATES = {
         },
         "whatsapp": {"subject": "", "body": "Dear {{employee_name}}, your {{leave_type}} leave from {{from_date}} to {{to_date}} has been REJECTED. Reason: {{rejection_reason}}. Contact your manager for details. - Nishka Jewellery"},
         "sms": {"subject": "", "body": "Dear {{employee_name}}, your leave ({{from_date}}-{{to_date}}) is REJECTED. Contact your manager. - Nishka Jewellery"},
+    },
+    "new_leave_request": {
+        "email": {
+            "subject": "Nishka One - New Leave Request from {{employee_name}}",
+            "body": _tpl("New Leave Request", """
+                <p>Hi <strong>{{approver_name}}</strong>,</p>
+                <p><strong>{{employee_name}}</strong> has submitted a new leave request awaiting your review.</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Leave Type</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{leave_type}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>From</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{from_date}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>To</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{to_date}}</td></tr>
+                  <tr><td style="padding:8px 12px;border:1px solid #eee"><strong>Days</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{days}}</td></tr>
+                  <tr style="background:#f8f8f8"><td style="padding:8px 12px;border:1px solid #eee"><strong>Reason</strong></td><td style="padding:8px 12px;border:1px solid #eee">{{reason}}</td></tr>
+                </table>
+                <p>Please review and action it in the Nishka One app.</p>
+            """),
+        },
+        "whatsapp": {"subject": "", "body": "New leave request: {{employee_name}} has requested {{leave_type}} leave from {{from_date}} to {{to_date}} ({{days}} days). Reason: {{reason}}. Please review in the Nishka One app. - Nishka Jewellery"},
+        "sms": {"subject": "", "body": "New leave request from {{employee_name}} ({{from_date}}-{{to_date}}). Review in Nishka One app."},
     },
     "birthday_wishes": {
         "email": {

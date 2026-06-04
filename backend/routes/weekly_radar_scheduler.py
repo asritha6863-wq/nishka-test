@@ -25,7 +25,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 from database import db
-from helpers.email_settings import get_settings, get_scheduler, log_send
+from helpers.email_settings import get_settings, get_scheduler, log_send, resolve_targets
 from helpers.gp_expr import SAFE_GP_EXPR
 from fastapi import APIRouter
 
@@ -314,6 +314,46 @@ async def _build_weekly_radar_html() -> tuple[str, str]:
     return subject, html
 
 
+async def _build_weekly_radar_whatsapp_text() -> str:
+    """Compact plain-text headline of the weekly radar for WhatsApp."""
+    latest = await _latest_data_date()
+    if not latest:
+        return "Weekly Stock Radar — no sales data yet."
+    latest_d = datetime.strptime(latest, "%Y-%m-%d").date()
+    tw_from = (latest_d - timedelta(days=6)).isoformat()
+    tw_to = latest
+    pw_from = (latest_d - timedelta(days=13)).isoformat()
+    pw_to = (latest_d - timedelta(days=7)).isoformat()
+    this_kpi, prior_kpi, leaderboard = await asyncio.gather(
+        _window_kpis(tw_from, tw_to),
+        _window_kpis(pw_from, pw_to),
+        _branch_leaderboard(tw_from, tw_to),
+    )
+
+    def pct(cur, prev):
+        if prev <= 0:
+            return ""
+        p = (cur - prev) / prev * 100
+        return f" ({'▲' if p >= 0 else '▼'}{abs(p):,.0f}%)"
+
+    def dfmt(s):
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%d/%m")
+
+    lead = "\n".join(
+        f"  {i + 1}. {b['branch']}: AED {b['gp']:,.0f}"
+        for i, b in enumerate(leaderboard[:4])
+    ) or "  —"
+    return (
+        f"*Weekly Stock Radar* — {dfmt(tw_from)}–{dfmt(tw_to)}\n\n"
+        f"*This week vs prior week*\n"
+        f"  Turnover: AED {this_kpi['turnover']:,.0f}{pct(this_kpi['turnover'], prior_kpi['turnover'])}\n"
+        f"  Gross Profit: AED {this_kpi['gp']:,.0f}{pct(this_kpi['gp'], prior_kpi['gp'])}\n"
+        f"  Bills: {this_kpi['bills']:,.0f}\n\n"
+        f"*Branch GP leaderboard*\n{lead}\n\n"
+        f"Full radar (slow stock + fast movers) emailed — open the Nishka One app."
+    )
+
+
 # ── Fire + loop ──────────────────────────────────────────────────
 async def fire_weekly_radar(force: bool = False) -> dict:
     """Send the weekly radar. Idempotent per ISO-week unless force=True."""
@@ -326,23 +366,20 @@ async def fire_weekly_radar(force: bool = False) -> dict:
     if not (force or scheduler_cfg.get("enabled", False)):
         return {"skipped": True, "reason": "scheduler disabled"}
 
-    recipients = scheduler_cfg.get("recipients") or []
-    if not recipients:
+    channels = scheduler_cfg.get("channels") or {"email": True, "whatsapp": False}
+    do_email = bool(channels.get("email", True))
+    do_whatsapp = bool(channels.get("whatsapp", False))
+
+    targets = await resolve_targets(scheduler_cfg)
+    recipients = targets["emails"]
+    if do_email and not recipients:
         default_rcpt = settings.get("default_recipient")
         if default_rcpt:
             recipients = [default_rcpt]
-    if not recipients:
-        return {"skipped": True, "reason": "no recipients configured"}
+    phones = targets["phones"]
 
-    smtp = settings.get("smtp") or {}
-    username = smtp.get("username") or ""
-    password = smtp.get("password") or ""
-    if not username or not password:
-        msg = "SMTP credentials not configured"
-        for r in recipients:
-            await log_send(scheduler_key="weekly_radar", status="failed",
-                            recipient=r, subject="", error=msg)
-        return {"sent": 0, "skipped": True, "reason": msg}
+    if not (do_email and recipients) and not (do_whatsapp and phones):
+        return {"skipped": True, "reason": "no channels/recipients configured"}
 
     try:
         subject, html = await _build_weekly_radar_html()
@@ -351,39 +388,79 @@ async def fire_weekly_radar(force: bool = False) -> dict:
         await _record_fire(week_key, recipients, False, str(e))
         return {"sent": 0, "failed": True, "error": str(e)}
 
-    host = smtp.get("host") or "smtp.office365.com"
-    port = int(smtp.get("port") or 587)
-    from_email = smtp.get("from_email") or username
-    from_name = smtp.get("from_name") or "Nishka One"
-    use_tls = bool(smtp.get("tls", True))
-
     sent = 0
     failures: list = []
-    for to in recipients:
-        msg = MIMEMultipart("alternative")
-        msg["From"] = f"{from_name} <{from_email}>"
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.attach(MIMEText(html, "html"))
-        try:
-            with smtplib.SMTP(host, port, timeout=25) as conn:
-                if use_tls:
-                    conn.starttls()
-                conn.login(username, password)
-                conn.sendmail(from_email, [to], msg.as_string())
-            await log_send(scheduler_key="weekly_radar", status="ok",
-                            recipient=to, subject=subject)
-            sent += 1
-        except Exception as e:
-            await log_send(scheduler_key="weekly_radar", status="failed",
-                            recipient=to, subject=subject, error=str(e))
-            failures.append({"recipient": to, "error": str(e)})
+    wa_sent = 0
+    wa_failures: list = []
 
-    success = sent > 0 and not failures
-    await _record_fire(week_key, recipients, success,
-                        "; ".join(f["error"] for f in failures))
-    return {"sent": sent, "failures": failures, "subject": subject,
-             "week_key": week_key, "force": force}
+    # ── Email ────────────────────────────────────────────────────
+    if do_email and recipients:
+        smtp = settings.get("smtp") or {}
+        username = smtp.get("username") or ""
+        password = smtp.get("password") or ""
+        if not username or not password:
+            msg = "SMTP credentials not configured"
+            for r in recipients:
+                await log_send(scheduler_key="weekly_radar", status="failed",
+                                recipient=r, subject="", error=msg)
+            failures.append({"recipient": "email", "error": msg})
+        else:
+            host = smtp.get("host") or "smtp.office365.com"
+            port = int(smtp.get("port") or 587)
+            from_email = smtp.get("from_email") or username
+            from_name = smtp.get("from_name") or "Nishka One"
+            use_tls = bool(smtp.get("tls", True))
+            for to in recipients:
+                msg = MIMEMultipart("alternative")
+                msg["From"] = f"{from_name} <{from_email}>"
+                msg["To"] = to
+                msg["Subject"] = subject
+                msg.attach(MIMEText(html, "html"))
+                try:
+                    with smtplib.SMTP(host, port, timeout=25) as conn:
+                        if use_tls:
+                            conn.starttls()
+                        conn.login(username, password)
+                        conn.sendmail(from_email, [to], msg.as_string())
+                    await log_send(scheduler_key="weekly_radar", status="ok",
+                                    recipient=to, subject=subject)
+                    sent += 1
+                except Exception as e:
+                    await log_send(scheduler_key="weekly_radar", status="failed",
+                                    recipient=to, subject=subject, error=str(e))
+                    failures.append({"recipient": to, "error": str(e)})
+
+    # ── WhatsApp (short headline) ────────────────────────────────
+    if do_whatsapp and phones:
+        try:
+            wa_text = await _build_weekly_radar_whatsapp_text()
+        except Exception as e:
+            logger.exception(f"[weekly-radar] whatsapp text build failed: {e}")
+            wa_text = "Weekly Stock Radar is ready — open the Nishka One app for details."
+        from routes.whatsapp_service import send_whatsapp_text
+        for ph in phones:
+            try:
+                res = await send_whatsapp_text(ph, wa_text)
+                ok = bool(res.get("success"))
+                await log_send(scheduler_key="weekly_radar",
+                                status="ok" if ok else "failed",
+                                recipient=f"WA {ph}", subject=subject,
+                                error="" if ok else str(res.get("error")))
+                if ok:
+                    wa_sent += 1
+                else:
+                    wa_failures.append({"recipient": ph, "error": res.get("error")})
+            except Exception as e:
+                await log_send(scheduler_key="weekly_radar", status="failed",
+                                recipient=f"WA {ph}", subject=subject, error=str(e))
+                wa_failures.append({"recipient": ph, "error": str(e)})
+
+    success = (sent > 0 or wa_sent > 0) and not failures and not wa_failures
+    await _record_fire(week_key, recipients + [f"WA {p}" for p in phones], success,
+                        "; ".join(f["error"] for f in (failures + wa_failures) if f.get("error")))
+    return {"sent": sent, "failures": failures,
+             "whatsapp_sent": wa_sent, "whatsapp_failures": wa_failures,
+             "subject": subject, "week_key": week_key, "force": force}
 
 
 async def _loop():

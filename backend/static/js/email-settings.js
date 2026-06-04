@@ -6,6 +6,8 @@
 const ES_DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']; // 0=Mon..6=Sun
 
 let _esState = null;
+let _esDir = { employees: [], roles: [] };   // recipient directory
+let _esHealth = {};                          // per-scheduler last-send
 
 async function renderEmailSettings(c) {
   c.innerHTML = `
@@ -13,8 +15,9 @@ async function renderEmailSettings(c) {
       <div style="margin-bottom:18px">
         <h2 style="margin:0;color:#1E1B2E;font-size:22px;font-weight:700">Email Settings</h2>
         <p style="color:#6B7280;font-size:13px;margin:4px 0 0">
-          Single source of truth for every outbound email — SMTP credentials, per-scheduler
-          toggles, fire times, recipients, and the last 50 send attempts.
+          Single source of truth for outbound notifications — SMTP credentials, per-report
+          schedules (time + days), Email + WhatsApp channels, recipient targeting by person/role,
+          and the last 50 send attempts.
         </p>
       </div>
 
@@ -27,12 +30,16 @@ async function renderEmailSettings(c) {
 }
 
 async function _esLoad() {
-  const [r1, r2] = await Promise.all([
+  const [r1, r2, r3, r4] = await Promise.all([
     fetch(API + '/email-settings'),
     fetch(API + '/email-settings/log?limit=50'),
+    fetch(API + '/email-settings/recipients-directory'),
+    fetch(API + '/email-settings/scheduler-health'),
   ]);
   _esState = await r1.json();
   const log = await r2.json();
+  try { _esDir = await r3.json(); } catch (e) { _esDir = { employees: [], roles: [] }; }
+  try { _esHealth = await r4.json(); } catch (e) { _esHealth = {}; }
   _esRenderSmtp();
   _esRenderSchedulers();
   _esRenderLog(log.rows || []);
@@ -93,21 +100,96 @@ function _esRenderSmtp() {
   `;
 }
 
+function _esHealthBadge(key) {
+  const hb = _esHealth[key];
+  if (!hb || !hb.last_sent) {
+    return '<span data-testid="es-health-' + key + '" style="font-size:10px;color:#9CA3AF;background:#F3F4F6;padding:2px 8px;border-radius:10px;white-space:nowrap">No sends yet</span>';
+  }
+  const ok = hb.status === 'ok';
+  const when = (hb.last_sent || '').slice(0, 16).replace('T', ' ');
+  return '<span data-testid="es-health-' + key + '" title="' + (hb.recipient || '') + '" style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;white-space:nowrap;background:' + (ok ? '#D1FAE5' : '#FEE2E2') + ';color:' + (ok ? '#065F46' : '#991B1B') + '">'
+    + (ok ? '✅' : '❌') + ' Last sent: ' + when + ' → ' + (hb.recipient || '—') + '</span>';
+}
+
+function _esSched(key) {
+  return (_esState.schedulers || []).find(s => s.key === key);
+}
+
+function _esEmpLabel(id) {
+  const e = (_esDir.employees || []).find(x => String(x.employee_id) === String(id));
+  return e ? (e.employee_id + ' · ' + (e.name || '')) : id;
+}
+
+function _esRenderChips(key) {
+  const s = _esSched(key);
+  if (!s) return;
+  const empHost = document.getElementById('es-emp-chips-' + key);
+  const roleHost = document.getElementById('es-role-chips-' + key);
+  if (empHost) {
+    empHost.innerHTML = (s.recipient_employee_ids || []).map(id =>
+      '<span style="display:inline-flex;align-items:center;gap:4px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px">'
+      + _esEmpLabel(id)
+      + '<i class="fas fa-times" data-testid="es-emp-remove-' + key + '-' + id + '" onclick="_esRemoveEmp(\'' + key + '\',\'' + id + '\')" style="cursor:pointer;color:#6366F1"></i></span>'
+    ).join('') || '<span style="font-size:11px;color:#9CA3AF;font-style:italic">No people selected</span>';
+  }
+  if (roleHost) {
+    roleHost.innerHTML = (s.recipient_roles || []).map(role =>
+      '<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px">'
+      + 'All ' + role + 's'
+      + '<i class="fas fa-times" data-testid="es-role-remove-' + key + '-' + role + '" onclick="_esRemoveRole(\'' + key + '\',\'' + role + '\')" style="cursor:pointer;color:#D97706"></i></span>'
+    ).join('') || '';
+  }
+}
+
+function _esAddEmp(key) {
+  const sel = document.getElementById('es-emp-select-' + key);
+  if (!sel || !sel.value) return;
+  const s = _esSched(key);
+  s.recipient_employee_ids = s.recipient_employee_ids || [];
+  if (!s.recipient_employee_ids.includes(sel.value)) s.recipient_employee_ids.push(sel.value);
+  _esRenderChips(key);
+}
+function _esRemoveEmp(key, id) {
+  const s = _esSched(key);
+  s.recipient_employee_ids = (s.recipient_employee_ids || []).filter(x => String(x) !== String(id));
+  _esRenderChips(key);
+}
+function _esAddRole(key) {
+  const sel = document.getElementById('es-role-select-' + key);
+  if (!sel || !sel.value) return;
+  const s = _esSched(key);
+  s.recipient_roles = s.recipient_roles || [];
+  if (!s.recipient_roles.includes(sel.value)) s.recipient_roles.push(sel.value);
+  _esRenderChips(key);
+}
+function _esRemoveRole(key, role) {
+  const s = _esSched(key);
+  s.recipient_roles = (s.recipient_roles || []).filter(x => x !== role);
+  _esRenderChips(key);
+}
+
 function _esRenderSchedulers() {
   const host = document.getElementById('es-schedulers-section');
+  const inp = 'padding:5px 8px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px';
+  const empOpts = '<option value="">— pick a person —</option>' +
+    (_esDir.employees || []).map(e => '<option value="' + e.employee_id + '">' + e.employee_id + ' · ' + (e.name || '') + (e.role ? ' (' + e.role + ')' : '') + '</option>').join('');
+  const roleOpts = '<option value="">— pick a role —</option>' +
+    (_esDir.roles || []).map(r => '<option value="' + r + '">All ' + r + 's</option>').join('');
+
   let h = `
     <div class="card" style="padding:18px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <h3 style="margin:0;font-size:16px;font-weight:700;color:#0F172A">
-          <i class="fas fa-clock" style="color:#C04365;margin-right:8px"></i>Notification Schedulers
+          <i class="fas fa-clock" style="color:#C04365;margin-right:8px"></i>Notification Schedules
         </h3>
         <button onclick="_esSaveSchedulers()" data-testid="es-save-schedulers" style="padding:8px 18px;background:#10B981;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:12px">
-          <i class="fas fa-save" style="margin-right:6px"></i>Save All Schedulers
+          <i class="fas fa-save" style="margin-right:6px"></i>Save All Schedules
         </button>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px">
   `;
-  (_esState.schedulers || []).forEach((s, i) => {
+  (_esState.schedulers || []).forEach((s) => {
+    const isReport = (s.key === 'morning_brief' || s.key === 'weekly_radar');
     const daysSet = new Set(s.days_of_week || [0,1,2,3,4,5,6]);
     const daysHtml = ES_DAYS.map((d, idx) => `
       <label style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#374151;margin-right:6px;cursor:pointer">
@@ -115,7 +197,66 @@ function _esRenderSchedulers() {
         <span>${d}</span>
       </label>
     `).join('');
-    const isManual = (s.recipients || []).length === 0 && s.key !== 'morning_brief' && s.key !== 'weekly_radar';
+    const channels = s.channels || { email: true, whatsapp: false };
+    const isManual = !isReport && (s.recipients || []).length === 0;
+
+    let body;
+    if (isReport) {
+      body = `
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;font-size:12px">
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Fire Time UAE:</span>
+          <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'09:00'}" style="width:120px;${inp}" />
+
+          <span style="color:#6B7280;font-weight:600">Days:</span>
+          <div>${daysHtml}</div>
+
+          <span style="color:#6B7280;font-weight:600;padding-top:3px">Channels:</span>
+          <div style="display:flex;gap:16px">
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:#374151">
+              <input type="checkbox" data-testid="es-ch-email-${s.key}" id="es-ch-email-${s.key}" ${channels.email ? 'checked' : ''} />
+              <i class="fas fa-envelope" style="color:#6366F1"></i> Email
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:#374151">
+              <input type="checkbox" data-testid="es-ch-whatsapp-${s.key}" id="es-ch-whatsapp-${s.key}" ${channels.whatsapp ? 'checked' : ''} />
+              <i class="fab fa-whatsapp" style="color:#25D366"></i> WhatsApp
+            </label>
+          </div>
+
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Send to (people / roles):</span>
+          <div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+              <select id="es-emp-select-${s.key}" data-testid="es-emp-select-${s.key}" style="${inp};max-width:300px">${empOpts}</select>
+              <button onclick="_esAddEmp('${s.key}')" data-testid="es-emp-add-${s.key}" style="padding:5px 12px;background:#6366F1;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600">+ Person</button>
+              <select id="es-role-select-${s.key}" data-testid="es-role-select-${s.key}" style="${inp};max-width:180px">${roleOpts}</select>
+              <button onclick="_esAddRole('${s.key}')" data-testid="es-role-add-${s.key}" style="padding:5px 12px;background:#D97706;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600">+ Role</button>
+            </div>
+            <div id="es-emp-chips-${s.key}" data-testid="es-emp-chips-${s.key}"></div>
+            <div id="es-role-chips-${s.key}" data-testid="es-role-chips-${s.key}"></div>
+            <div style="font-size:10px;color:#9CA3AF;margin-top:3px">Email auto-resolves from each person/role. WhatsApp uses their mobile (best-effort) unless you override below.</div>
+          </div>
+
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">WhatsApp numbers:</span>
+          <input id="es-wa-${s.key}" data-testid="es-wa-${s.key}" value="${(s.whatsapp_recipients||[]).join(', ')}" placeholder="+9715xxxxxxxx, +91xxxxxxxxxx (overrides auto numbers)" style="${inp};width:100%;max-width:500px" />
+
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Extra emails:</span>
+          <input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="optional external email1@..., email2@..." style="${inp};width:100%;max-width:500px" />
+        </div>
+      `;
+    } else {
+      body = `
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;font-size:12px">
+          <span style="color:#6B7280;font-weight:600">Fire Time UAE:</span>
+          <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'09:00'}" style="width:120px;${inp}" />
+          <span style="color:#6B7280;font-weight:600">Days:</span>
+          <div>${daysHtml}</div>
+          <span style="color:#6B7280;font-weight:600">Recipients:</span>
+          ${isManual
+            ? '<div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto-resolved at send time (HR/SuperAdmin lookup).</div>'
+            : `<input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="email1@..., email2@..." style="${inp};width:100%;max-width:500px" />`}
+        </div>
+      `;
+    }
+
     h += `
       <div style="padding:12px;border:1px solid #F0F0F0;border-radius:8px;background:${s.enabled ? '#F9FFFA' : '#FEF2F2'}">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px">
@@ -132,19 +273,9 @@ function _esRenderSchedulers() {
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
           </div>
+          ${_esHealthBadge(s.key)}
         </div>
-        <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;font-size:12px">
-          <span style="color:#6B7280;font-weight:600">Fire Time UAE:</span>
-          <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'09:00'}" style="width:120px;padding:5px 8px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px" />
-
-          <span style="color:#6B7280;font-weight:600">Days:</span>
-          <div>${daysHtml}</div>
-
-          <span style="color:#6B7280;font-weight:600">Recipients:</span>
-          ${isManual
-            ? '<div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto-resolved at send time (HR/SuperAdmin lookup).</div>'
-            : `<input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="email1@..., email2@..." style="padding:5px 8px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px;width:100%;max-width:500px" />`}
-        </div>
+        ${body}
       </div>
     `;
   });
@@ -154,6 +285,9 @@ function _esRenderSchedulers() {
     </div>
   `;
   host.innerHTML = h;
+  (_esState.schedulers || []).forEach((s) => {
+    if (s.key === 'morning_brief' || s.key === 'weekly_radar') _esRenderChips(s.key);
+  });
 }
 
 function _esRenderLog(rows) {
@@ -266,10 +400,28 @@ async function _esSaveSchedulers() {
     const recipients = rcptInput
       ? rcptInput.value.split(',').map(x => x.trim()).filter(Boolean)
       : (s.recipients || []);
-    patch.schedulers.push({
+
+    const row = {
       key: s.key, enabled, fire_time_uae: time,
       days_of_week: days, recipients,
-    });
+    };
+
+    // Multi-channel report schedulers carry channels + recipient targeting
+    const emailCh = document.getElementById('es-ch-email-' + s.key);
+    const waCh = document.getElementById('es-ch-whatsapp-' + s.key);
+    if (emailCh || waCh) {
+      row.channels = {
+        email: emailCh ? emailCh.checked : true,
+        whatsapp: waCh ? waCh.checked : false,
+      };
+      row.recipient_employee_ids = s.recipient_employee_ids || [];
+      row.recipient_roles = s.recipient_roles || [];
+      const waInput = document.getElementById('es-wa-' + s.key);
+      row.whatsapp_recipients = waInput
+        ? waInput.value.split(',').map(x => x.trim()).filter(Boolean)
+        : (s.whatsapp_recipients || []);
+    }
+    patch.schedulers.push(row);
   });
   try {
     const r = await fetch(API + '/email-settings', {
@@ -292,12 +444,15 @@ async function _esRunMorningBrief() {
     const r = await fetch(API + '/email-settings/morning-brief/run-now', { method: 'POST' });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
-    if (data.sent > 0) {
-      t.innerHTML = '<span style="color:#10B981;font-weight:600">Morning Brief sent to ' + data.sent + ' recipient(s).</span>';
+    const parts = [];
+    if (data.sent > 0) parts.push(data.sent + ' email(s)');
+    if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
+    if (parts.length) {
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Morning Brief sent: ' + parts.join(' + ') + '.</span>';
     } else if (data.skipped) {
       t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
     } else {
-      t.innerHTML = '<span style="color:#DC2626">No emails sent. Check the activity log below.</span>';
+      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check the activity log below.</span>';
     }
     setTimeout(() => _esLoad(), 1500);
   } catch (e) {
@@ -312,12 +467,15 @@ async function _esRunWeeklyRadar() {
     const r = await fetch(API + '/email-settings/weekly-radar/run-now', { method: 'POST' });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
-    if (data.sent > 0) {
-      t.innerHTML = '<span style="color:#10B981;font-weight:600">Weekly Radar sent to ' + data.sent + ' recipient(s).</span>';
+    const parts = [];
+    if (data.sent > 0) parts.push(data.sent + ' email(s)');
+    if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
+    if (parts.length) {
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Weekly Radar sent: ' + parts.join(' + ') + '.</span>';
     } else if (data.skipped) {
       t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
     } else {
-      t.innerHTML = '<span style="color:#DC2626">No emails sent. Check the activity log below.</span>';
+      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check the activity log below.</span>';
     }
     setTimeout(() => _esLoad(), 1500);
   } catch (e) {

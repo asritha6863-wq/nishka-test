@@ -51,7 +51,7 @@ async def find_todays_celebrations():
     users = await db.users.find(
         {"is_active": {"$ne": False}},
         {"_id": 0, "employee_id": 1, "name": 1, "email": 1, "work_email": 1,
-         "personal_email": 1, "date_of_birth": 1, "date_of_joining": 1,
+         "personal_email": 1, "mobile_number": 1, "date_of_birth": 1, "date_of_joining": 1,
          "branch_id": 1, "department": 1, "designation": 1}
     ).to_list(2000)
 
@@ -98,6 +98,7 @@ async def find_todays_celebrations():
 async def send_hr_notifications(celebrations: dict, dry_run: bool = False):
     """Send notifications for today's celebrations using the notification dispatcher."""
     from routes.notification_center import send_notification
+    from helpers.email_settings import normalize_phone_intl
 
     results = {"birthday_emails": 0, "anniversary_emails": 0, "errors": [], "details": []}
 
@@ -116,9 +117,10 @@ async def send_hr_notifications(celebrations: dict, dry_run: bool = False):
             results["birthday_emails"] += 1
             continue
         try:
+            wa_phone = normalize_phone_intl(emp.get("mobile_number"))
             res = await send_notification(
                 "birthday_wishes",
-                {"email": [emp["email"]]},
+                {"email": [emp["email"]], "whatsapp": [wa_phone] if wa_phone else []},
                 data
             )
             results["birthday_emails"] += 1
@@ -141,9 +143,10 @@ async def send_hr_notifications(celebrations: dict, dry_run: bool = False):
             results["anniversary_emails"] += 1
             continue
         try:
+            wa_phone = normalize_phone_intl(emp.get("mobile_number"))
             res = await send_notification(
                 "work_anniversary_wishes",
-                {"email": [emp["email"]]},
+                {"email": [emp["email"]], "whatsapp": [wa_phone] if wa_phone else []},
                 data
             )
             results["anniversary_emails"] += 1

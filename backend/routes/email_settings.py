@@ -1,14 +1,15 @@
 """v213.77 — REST API for the Email Settings hub."""
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict
 from datetime import datetime, timezone
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from helpers.email_settings import (
-    get_settings, save_settings, get_recent_log, log_send,
+    get_settings, save_settings, get_recent_log, log_send, normalize_phone_intl,
 )
+from database import db
 import logging
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,10 @@ class SchedulerPatch(BaseModel):
     fire_time_uae: Optional[str] = None  # "HH:MM"
     days_of_week: Optional[List[int]] = None
     recipients: Optional[List[str]] = None
+    channels: Optional[Dict[str, bool]] = None
+    recipient_employee_ids: Optional[List[str]] = None
+    recipient_roles: Optional[List[str]] = None
+    whatsapp_recipients: Optional[List[str]] = None
 
 
 class SettingsPatch(BaseModel):
@@ -131,6 +136,54 @@ async def test_send(body: TestSendBody):
 async def recent_log(limit: int = 50):
     rows = await get_recent_log(limit=min(max(limit, 1), 100))
     return {"count": len(rows), "rows": rows}
+
+
+@router.get("/recipients-directory")
+async def recipients_directory():
+    """Lightweight employee + role directory for the recipient picker.
+    Returns each active employee with their resolved email + best-effort
+    international WhatsApp number."""
+    employees = []
+    roles_set = set()
+    proj = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "email": 1,
+            "work_email": 1, "mobile_number": 1, "branch_id": 1}
+    cur = db.users.find({"is_active": {"$ne": False}}, proj).sort("employee_id", 1)
+    async for u in cur:
+        em = (u.get("work_email") or u.get("email") or "").strip()
+        employees.append({
+            "employee_id": u.get("employee_id"),
+            "name": u.get("name"),
+            "role": u.get("role"),
+            "branch": u.get("branch_id"),
+            "email": em if "@" in em else "",
+            "mobile": normalize_phone_intl(u.get("mobile_number")) or "",
+        })
+        if u.get("role"):
+            roles_set.add(u.get("role"))
+    return {"employees": employees, "roles": sorted(roles_set)}
+
+
+@router.get("/scheduler-health")
+async def scheduler_health():
+    """Per-scheduler last-send summary for the health badge."""
+    pipeline = [
+        {"$sort": {"sent_at": -1}},
+        {"$group": {
+            "_id": "$scheduler_key",
+            "last_sent": {"$first": "$sent_at"},
+            "status": {"$first": "$status"},
+            "recipient": {"$first": "$recipient"},
+        }},
+    ]
+    out = {}
+    async for r in db.email_send_log.aggregate(pipeline):
+        sa = r.get("last_sent")
+        out[r["_id"]] = {
+            "last_sent": sa.isoformat() if hasattr(sa, "isoformat") else sa,
+            "status": r.get("status"),
+            "recipient": r.get("recipient"),
+        }
+    return out
 
 
 @router.post("/morning-brief/run-now")

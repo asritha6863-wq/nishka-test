@@ -10,6 +10,9 @@ from datetime import datetime, timezone, timedelta
 from database import db
 import uuid
 import math
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Attendance"])
 
@@ -17,6 +20,41 @@ router = APIRouter(prefix="/api", tags=["Attendance"])
 UAE_TZ = timezone(timedelta(hours=4))
 
 FACE_MATCH_THRESHOLD = 0.6  # Euclidean distance threshold for face match
+
+
+async def _resolve_employee_contacts(employee_id: str) -> dict:
+    """Resolve an employee's name + email + best-effort WhatsApp number."""
+    from helpers.email_settings import normalize_phone_intl
+    u = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "name": 1, "email": 1, "work_email": 1, "mobile_number": 1},
+    )
+    if not u:
+        return {"name": None, "emails": [], "phones": []}
+    em = (u.get("work_email") or u.get("email") or "").strip()
+    ph = normalize_phone_intl(u.get("mobile_number"))
+    return {
+        "name": u.get("name"),
+        "emails": [em] if "@" in em else [],
+        "phones": [ph] if ph else [],
+    }
+
+
+async def _safe_send_leave_notification(event_type: str, target_employee_id: str, data: dict):
+    """Fire a leave notification (email + WhatsApp + push) to a target
+    employee. Never raises — notification failure must not break the
+    leave workflow."""
+    try:
+        from routes.notification_center import send_notification
+        contacts = await _resolve_employee_contacts(target_employee_id)
+        recipients = {
+            "email": contacts["emails"],
+            "whatsapp": contacts["phones"],
+            "push_employee_ids": [target_employee_id],
+        }
+        await send_notification(event_type, recipients, data)
+    except Exception as e:
+        logger.warning(f"[leave-notify] {event_type} -> {target_employee_id} failed: {e}")
 
 def _to_uae_iso(val):
     """Convert a datetime value to UAE timezone ISO string."""
@@ -847,7 +885,20 @@ async def create_leave_request(request: LeaveRequest):
     }
     
     await db.leave_requests.insert_one(leave_record)
-    
+
+    # Notify the approver of the new request (email + WhatsApp + push) — non-blocking
+    if approver_id:
+        approver = await db.users.find_one({"employee_id": approver_id}, {"_id": 0, "name": 1})
+        await _safe_send_leave_notification("new_leave_request", approver_id, {
+            "employee_name": employee.get("name") or request.employee_id,
+            "approver_name": (approver or {}).get("name") or "there",
+            "leave_type": request.leave_type,
+            "from_date": request.start_date,
+            "to_date": request.end_date,
+            "days": str(days_count),
+            "reason": request.reason or "—",
+        })
+
     return {
         "message": "Leave request submitted successfully",
         "leave_id": leave_id,
@@ -1024,6 +1075,19 @@ async def process_leave_action(
             )
             current += timedelta(days=1)
     
+    # Notify the employee of the decision (email + WhatsApp + push) — non-blocking
+    event = "leave_approved" if request.action == "approve" else "leave_rejected"
+    approver = await db.users.find_one({"employee_id": action_by}, {"_id": 0, "name": 1})
+    await _safe_send_leave_notification(event, leave["employee_id"], {
+        "employee_name": leave.get("employee_name") or leave.get("employee_id"),
+        "leave_type": leave.get("leave_type"),
+        "from_date": leave.get("start_date"),
+        "to_date": leave.get("end_date"),
+        "days": str(leave.get("days_count")),
+        "approved_by": (approver or {}).get("name") or action_by,
+        "rejection_reason": update_data.get("rejection_reason") or "—",
+    })
+
     return {
         "message": f"Leave request {request.action}d successfully",
         "leave_id": leave_id,

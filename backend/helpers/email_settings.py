@@ -29,6 +29,10 @@ SCHEDULER_DEFAULTS: list = [
         "fire_time_uae": "13:00",
         "days_of_week": [0, 1, 2, 3, 4, 5, 6],  # 0=Mon, 6=Sun
         "recipients": ["javeed@nishkajewellery.com"],
+        "channels": {"email": True, "whatsapp": False},
+        "recipient_employee_ids": [],   # e.g. ["001"] → resolves email + WhatsApp
+        "recipient_roles": [],          # e.g. ["chairman"] → all users of that role
+        "whatsapp_recipients": [],      # manual phone override (authoritative when set)
         "description": "Daily one-glance recap (3 spotlight bullets + DTD KPI table).",
     },
     {
@@ -38,6 +42,10 @@ SCHEDULER_DEFAULTS: list = [
         "fire_time_uae": "09:00",
         "days_of_week": [0],  # Mondays only
         "recipients": ["javeed@nishkajewellery.com"],
+        "channels": {"email": True, "whatsapp": False},
+        "recipient_employee_ids": [],
+        "recipient_roles": [],
+        "whatsapp_recipients": [],
         "description": "Weekly turnover/GP vs prior week + slow-dead stock + fast movers + branch leaderboard.",
     },
     {
@@ -151,6 +159,20 @@ async def save_settings(patch: dict, updated_by: str = "") -> dict:
                     merged["recipients"] = [merged["recipients"]]
                 merged["recipients"] = [r.strip() for r in (merged.get("recipients") or [])
                                           if isinstance(r, str) and r.strip()]
+                # Normalize the multi-channel recipient targeting fields.
+                for _lk in ("recipient_employee_ids", "recipient_roles", "whatsapp_recipients"):
+                    val = merged.get(_lk)
+                    if isinstance(val, str):
+                        val = [val]
+                    merged[_lk] = [str(x).strip() for x in (val or [])
+                                    if isinstance(x, (str, int)) and str(x).strip()]
+                # Channels: keep a clean {email, whatsapp} bool dict.
+                ch = merged.get("channels")
+                if isinstance(ch, dict):
+                    merged["channels"] = {
+                        "email": bool(ch.get("email", True)),
+                        "whatsapp": bool(ch.get("whatsapp", False)),
+                    }
                 out_list.append(merged)
             else:
                 out_list.append(s)
@@ -213,3 +235,100 @@ async def get_recent_log(limit: int = 50) -> list:
             row["sent_at"] = sa.isoformat()
         out.append(row)
     return out
+
+
+# ── Multi-channel recipient resolution (v213.119) ────────────────
+import re as _re
+
+
+def normalize_phone_intl(raw, default_cc: str = "971"):
+    """Best-effort normalise a stored phone number to E.164-ish (+<cc><number>).
+
+    Stored Nishka mobiles are messy (e.g. '564562916', '0505397202',
+    '9739090916', '564562916.0'). This makes a UAE-aware best guess. The
+    portal recipient picker surfaces the result so the user can override a
+    wrong guess via the per-scheduler WhatsApp-numbers box.
+    """
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.endswith(".0"):
+        s = s[:-2]
+    plus = s.startswith("+")
+    digits = _re.sub(r"\D", "", s)
+    if not digits:
+        return None
+    if plus:
+        return "+" + digits
+    if digits.startswith("00"):
+        return "+" + digits[2:]
+    if digits.startswith(default_cc) and len(digits) >= 11:
+        return "+" + digits
+    # UAE local with leading 0 (e.g. 0505397202)
+    if digits.startswith("0") and len(digits) == 10:
+        return "+" + default_cc + digits[1:]
+    # UAE mobile without leading 0 (e.g. 564562916 → 9 digits, starts 5)
+    if len(digits) == 9 and digits.startswith("5"):
+        return "+" + default_cc + digits
+    # already carries some country code
+    if len(digits) >= 11:
+        return "+" + digits
+    # ambiguous → best-effort: prefix the default country code
+    return "+" + default_cc + digits
+
+
+def _pick_email(u: dict):
+    em = (u.get("work_email") or u.get("email") or "").strip()
+    return em if "@" in em else None
+
+
+async def resolve_targets(cfg: dict) -> dict:
+    """Resolve a scheduler config's recipient targeting into concrete
+    email + phone lists.
+
+    emails  = explicit `recipients` (raw) + work/personal email of every
+              picked employee + every user holding a picked role.
+    phones  = if `whatsapp_recipients` is non-empty it is AUTHORITATIVE
+              (user-typed override); otherwise the normalised mobile of
+              every picked employee + role member.
+    """
+    emails: list = []
+    phones: list = []
+
+    for e in (cfg.get("recipients") or []):
+        if isinstance(e, str) and "@" in e:
+            emails.append(e.strip())
+
+    eids = [str(x).strip() for x in (cfg.get("recipient_employee_ids") or []) if str(x).strip()]
+    roles = [str(x).strip().lower() for x in (cfg.get("recipient_roles") or []) if str(x).strip()]
+
+    resolved_phones: list = []
+    if eids or roles:
+        ors = []
+        if eids:
+            ors.append({"employee_id": {"$in": eids}})
+        if roles:
+            ors.append({"role": {"$in": roles}})
+        proj = {"_id": 0, "employee_id": 1, "email": 1, "work_email": 1,
+                "mobile_number": 1, "is_active": 1}
+        async for u in db.users.find({"$or": ors}, proj):
+            if u.get("is_active") is False:
+                continue
+            em = _pick_email(u)
+            if em:
+                emails.append(em)
+            ph = normalize_phone_intl(u.get("mobile_number"))
+            if ph:
+                resolved_phones.append(ph)
+
+    manual = [normalize_phone_intl(p) for p in (cfg.get("whatsapp_recipients") or [])]
+    manual = [p for p in manual if p]
+    # Manual override wins when present; else use resolved employee/role phones.
+    phones = manual if manual else resolved_phones
+
+    return {
+        "emails": list(dict.fromkeys(emails)),
+        "phones": list(dict.fromkeys(phones)),
+    }

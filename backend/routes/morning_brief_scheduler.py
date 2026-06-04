@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from database import db
-from helpers.email_settings import get_settings, get_scheduler, log_send
+from helpers.email_settings import get_settings, get_scheduler, log_send, resolve_targets
 from fastapi import APIRouter
 
 logger = logging.getLogger(__name__)
@@ -188,6 +188,30 @@ async def _build_morning_brief_html() -> tuple[str, str]:
     return subject, html
 
 
+async def _build_morning_brief_whatsapp_text() -> str:
+    """Compact plain-text headline of the daily brief for WhatsApp."""
+    today = _now_uae().date()
+    date_str = today.strftime("%d/%m/%Y")
+    from routes.sales_dashboard import _category_periodicity_breakdown
+    dd_iso = today.isoformat()
+    cats = await _category_periodicity_breakdown(
+        year=today.year, month=today.month, date_from=dd_iso, date_to=dd_iso)
+    dtd_sales = sum((c.get("dtd") or {}).get("sales", 0) or 0 for c in (cats or []))
+    dtd_gp    = sum((c.get("dtd") or {}).get("gp", 0) or 0    for c in (cats or []))
+    mtd_sales = sum((c.get("mtd") or {}).get("sales", 0) or 0 for c in (cats or []))
+    mtd_gp    = sum((c.get("mtd") or {}).get("gp", 0) or 0    for c in (cats or []))
+    return (
+        f"*Daily Sales Brief* — {date_str}\n\n"
+        f"*Today (DTD)*\n"
+        f"  Sales: AED {dtd_sales:,.0f}\n"
+        f"  Gross Profit: AED {dtd_gp:,.0f}\n\n"
+        f"*Month-to-date*\n"
+        f"  Sales: AED {mtd_sales:,.0f}\n"
+        f"  Gross Profit: AED {mtd_gp:,.0f}\n\n"
+        f"Full breakdown emailed to leadership — open the Nishka One app for details."
+    )
+
+
 async def fire_morning_brief(force: bool = False) -> dict:
     """Send the brief. Returns a summary. Idempotent per fire-date unless
     `force=True`."""
@@ -201,23 +225,20 @@ async def fire_morning_brief(force: bool = False) -> dict:
     if not (force or scheduler_cfg.get("enabled", True)):
         return {"skipped": True, "reason": "scheduler disabled"}
 
-    recipients = scheduler_cfg.get("recipients") or []
-    if not recipients:
+    channels = scheduler_cfg.get("channels") or {"email": True, "whatsapp": False}
+    do_email = bool(channels.get("email", True))
+    do_whatsapp = bool(channels.get("whatsapp", False))
+
+    targets = await resolve_targets(scheduler_cfg)
+    recipients = targets["emails"]
+    if do_email and not recipients:
         default_rcpt = settings.get("default_recipient")
         if default_rcpt:
             recipients = [default_rcpt]
-    if not recipients:
-        return {"skipped": True, "reason": "no recipients configured"}
+    phones = targets["phones"]
 
-    smtp = settings.get("smtp") or {}
-    username = smtp.get("username") or ""
-    password = smtp.get("password") or ""
-    if not username or not password:
-        msg = "SMTP credentials not configured"
-        for r in recipients:
-            await log_send(scheduler_key="morning_brief", status="failed",
-                            recipient=r, subject="", error=msg)
-        return {"sent": 0, "skipped": True, "reason": msg}
+    if not (do_email and recipients) and not (do_whatsapp and phones):
+        return {"skipped": True, "reason": "no channels/recipients configured"}
 
     try:
         subject, html = await _build_morning_brief_html()
@@ -226,39 +247,79 @@ async def fire_morning_brief(force: bool = False) -> dict:
         await _record_fire(fire_date, recipients, False, str(e))
         return {"sent": 0, "failed": True, "error": str(e)}
 
-    host = smtp.get("host") or "smtp.office365.com"
-    port = int(smtp.get("port") or 587)
-    from_email = smtp.get("from_email") or username
-    from_name = smtp.get("from_name") or "Nishka One"
-    use_tls = bool(smtp.get("tls", True))
-
     sent = 0
     failures: list = []
-    for to in recipients:
-        msg = MIMEMultipart("alternative")
-        msg["From"] = f"{from_name} <{from_email}>"
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.attach(MIMEText(html, "html"))
-        try:
-            with smtplib.SMTP(host, port, timeout=25) as conn:
-                if use_tls:
-                    conn.starttls()
-                conn.login(username, password)
-                conn.sendmail(from_email, [to], msg.as_string())
-            await log_send(scheduler_key="morning_brief", status="ok",
-                            recipient=to, subject=subject)
-            sent += 1
-        except Exception as e:
-            await log_send(scheduler_key="morning_brief", status="failed",
-                            recipient=to, subject=subject, error=str(e))
-            failures.append({"recipient": to, "error": str(e)})
+    wa_sent = 0
+    wa_failures: list = []
 
-    success = sent > 0 and not failures
-    await _record_fire(fire_date, recipients, success,
-                        "; ".join(f["error"] for f in failures))
-    return {"sent": sent, "failures": failures, "subject": subject,
-             "fire_date": fire_date, "force": force}
+    # ── Email ────────────────────────────────────────────────────
+    if do_email and recipients:
+        smtp = settings.get("smtp") or {}
+        username = smtp.get("username") or ""
+        password = smtp.get("password") or ""
+        if not username or not password:
+            msg = "SMTP credentials not configured"
+            for r in recipients:
+                await log_send(scheduler_key="morning_brief", status="failed",
+                                recipient=r, subject="", error=msg)
+            failures.append({"recipient": "email", "error": msg})
+        else:
+            host = smtp.get("host") or "smtp.office365.com"
+            port = int(smtp.get("port") or 587)
+            from_email = smtp.get("from_email") or username
+            from_name = smtp.get("from_name") or "Nishka One"
+            use_tls = bool(smtp.get("tls", True))
+            for to in recipients:
+                msg = MIMEMultipart("alternative")
+                msg["From"] = f"{from_name} <{from_email}>"
+                msg["To"] = to
+                msg["Subject"] = subject
+                msg.attach(MIMEText(html, "html"))
+                try:
+                    with smtplib.SMTP(host, port, timeout=25) as conn:
+                        if use_tls:
+                            conn.starttls()
+                        conn.login(username, password)
+                        conn.sendmail(from_email, [to], msg.as_string())
+                    await log_send(scheduler_key="morning_brief", status="ok",
+                                    recipient=to, subject=subject)
+                    sent += 1
+                except Exception as e:
+                    await log_send(scheduler_key="morning_brief", status="failed",
+                                    recipient=to, subject=subject, error=str(e))
+                    failures.append({"recipient": to, "error": str(e)})
+
+    # ── WhatsApp (short headline) ────────────────────────────────
+    if do_whatsapp and phones:
+        try:
+            wa_text = await _build_morning_brief_whatsapp_text()
+        except Exception as e:
+            logger.exception(f"[morning-brief] whatsapp text build failed: {e}")
+            wa_text = f"Daily Sales Brief — {_now_uae().strftime('%d/%m/%Y')}. Open the Nishka One app for details."
+        from routes.whatsapp_service import send_whatsapp_text
+        for ph in phones:
+            try:
+                res = await send_whatsapp_text(ph, wa_text)
+                ok = bool(res.get("success"))
+                await log_send(scheduler_key="morning_brief",
+                                status="ok" if ok else "failed",
+                                recipient=f"WA {ph}", subject=subject,
+                                error="" if ok else str(res.get("error")))
+                if ok:
+                    wa_sent += 1
+                else:
+                    wa_failures.append({"recipient": ph, "error": res.get("error")})
+            except Exception as e:
+                await log_send(scheduler_key="morning_brief", status="failed",
+                                recipient=f"WA {ph}", subject=subject, error=str(e))
+                wa_failures.append({"recipient": ph, "error": str(e)})
+
+    success = (sent > 0 or wa_sent > 0) and not failures and not wa_failures
+    await _record_fire(fire_date, recipients + [f"WA {p}" for p in phones], success,
+                        "; ".join(f["error"] for f in (failures + wa_failures) if f.get("error")))
+    return {"sent": sent, "failures": failures,
+             "whatsapp_sent": wa_sent, "whatsapp_failures": wa_failures,
+             "subject": subject, "fire_date": fire_date, "force": force}
 
 
 # ── Background loop ──────────────────────────────────────────────

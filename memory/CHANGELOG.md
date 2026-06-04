@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-05 (fork) — WhatsApp LIVE + multi-channel Notification Schedules (v213.119)
+
+### WhatsApp delivery UNBLOCKED 🎉 (root cause = language code)
+- Template `nishka_one_alert` (Utility) was **approved by Meta**. First live test still failed ("template no longer available") — **root cause: the template is registered with WABA language `en_US`, but config `notification_channels.template_lang` was `en`.** Fixed to `en_US` → **delivery CONFIRMED by user** (+971502800896, screenshot).
+- Discovered Engati exposes a template list endpoint: `GET {api_base}/bot-api/v1.0/customer/{cid}/bot/{bot}/templates?limit=500` (Auth: `Basic <api_key>`) → returns `waba_templates[]` with exact `language`. Namespace (shared): `48802c7b_aafe_4620_98d8_ff8df912f76e` (not needed; v2 resolves by name+lang).
+- `notification_template_name` already = `nishka_one_alert`.
+
+### Multi-channel Notification Schedules (Email Settings hub upgrade)
+User ask: "settings like email settings — which message type goes to whom, which day & time (e.g. daily sales report 12pm to Chairman; stock report to Mr Vibin 006)." Built per-report multi-channel routing:
+- **helpers/email_settings.py**: each scheduler now has `channels{email,whatsapp}`, `recipient_employee_ids[]`, `recipient_roles[]`, `whatsapp_recipients[]`. Added `normalize_phone_intl()` (UAE-aware best-effort E.164 — DB mobiles are dirty, e.g. `564562916`→`+971564562916`, `0505397202`→`+971...`) and `resolve_targets(cfg)` → `{emails, phones}`. **Rule: whatsapp_recipients (manual) is AUTHORITATIVE when set; else phones come from picked employees/roles. Emails always = raw recipients + employee/role emails.**
+- **routes/email_settings.py**: extended `SchedulerPatch` with the new fields; new `GET /api/email-settings/recipients-directory` (employees{id,name,role,email,mobile} + roles) and `GET /api/email-settings/scheduler-health` (per-scheduler last send for the health badge).
+- **morning_brief_scheduler.py + weekly_radar_scheduler.py**: now multi-channel. Email path unchanged; added `_build_*_whatsapp_text()` compact headlines and WhatsApp dispatch to resolved phones. run-now returns `whatsapp_sent`/`whatsapp_failures`. ✅ Verified live: morning_brief run-now → `whatsapp_sent:1` to +971502800896.
+- **static/js/email-settings.js**: per-report UI — Email/WhatsApp channel checkboxes, recipient picker (person dropdown + role dropdown → removable chips), WhatsApp-numbers override box, Extra-emails box, and a **health badge** ("✅ Last sent: <time> → <recipient>"). Verified rendering via portal screenshot.
+
+### Per-employee event WhatsApp wiring
+- **notification_center.py**: added `new_leave_request` event + template (email/whatsapp/sms). (Fixed an editing mishap that briefly truncated the birthday email body — restored + regression-tested.)
+- **attendance.py**: `create_leave_request` now notifies the **approver** (new_leave_request); `process_leave_action` notifies the **employee** (leave_approved/leave_rejected) — Email + WhatsApp + push, via non-blocking `_safe_send_leave_notification` (resolves contact via `normalize_phone_intl`).
+- **hr_scheduler.py**: birthday/work-anniversary sends now include the employee's WhatsApp number.
+- **DB**: enabled `whatsapp` on event configs `birthday_wishes, work_anniversary_wishes, joining_anniversary_wishes, leave_approved, leave_rejected, new_leave_request` (notification_event_config). ✅ Verified leave_approved WhatsApp dispatch to +971502800896 returns success.
+- Regression suite: `tests/test_v213_117_notification_routing.py` (16 tests, all pass).
+
+### Still pending
+- ⏳ **Render redeploy** required to push all of the above (WhatsApp integration from prev session + this fork's work) to production.
+- Many employee `mobile_number`s are dirty/non-UAE (e.g. 006 Vibin is +91). For digests, use the WhatsApp-numbers override box; for per-employee events, malformed numbers silently skip WhatsApp (email/push still go).
+
+
 ## 2026-06-04 (night) — WhatsApp notifications via ConnectPanels/Engati (v213.118)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. New code needs a Render redeploy. **BLOCKED on user: an approved WhatsApp template (`nishka_one_alert`) must exist before messages deliver.**
