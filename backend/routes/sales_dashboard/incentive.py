@@ -1,0 +1,919 @@
+# ruff: noqa: F403, F405
+"""Incentive (my-bills, summary, audit, top-salespeople) endpoints — extracted verbatim from the former
+routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
+shared names (router, constants, helpers, imports) come from `.core`."""
+from .core import *  # noqa: F401,F403
+from .dashboard import get_dashboard_v2  # noqa: F401
+
+
+@router.get("/my-bills/{employee_id}")
+async def get_my_bills(
+    employee_id: str,
+    year: int = Query(..., ge=2020, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Return the logged-in salesperson's invoices for a given month,
+    grouped to one row per bill (since each invoice can span multiple
+    article rows).
+
+    Powers the "My Bills" mini-timeline on the Incentives tab. Strictly
+    scoped to the caller's own sales_person — no other-salesperson data is
+    ever returned by this endpoint.
+    """
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "role": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    user_name = user.get("name") or ""
+    # Date range for the month
+    from datetime import date
+    start = date(year, month, 1).isoformat()
+    end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1).isoformat()
+
+    pipeline = [
+        {"$match": {
+            "sales_person": user_name,
+            "date": {"$gte": start, "$lt": end},
+        }},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": "$invoice_no",
+            "date": {"$first": "$date"},
+            "branch": {"$first": "$branch"},
+            "total_sales": {"$sum": "$net_amount"},
+            "total_gp": {"$sum": "$_row_gp"},
+            "article_count": {"$sum": 1},
+            "is_return": {"$max": "$is_return"},
+        }},
+        {"$sort": {"date": -1, "_id": -1}},
+        {"$limit": limit},
+        {"$project": {
+            "_id": 0,
+            "invoice_no": "$_id",
+            "date": 1,
+            "branch": 1,
+            "total_sales": {"$round": ["$total_sales", 2]},
+            "total_gp": {"$round": ["$total_gp", 2]},
+            "gp_pct": {
+                "$cond": [
+                    {"$gt": ["$total_sales", 0]},
+                    {"$round": [{"$multiply": [{"$divide": ["$total_gp", "$total_sales"]}, 100]}, 1]},
+                    0,
+                ]
+            },
+            "article_count": 1,
+            "is_return": 1,
+        }},
+    ]
+    bills = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    # Running averages across all returned bills (for the threshold dot).
+    total_sales_sum = sum(b.get("total_sales", 0) or 0 for b in bills) or 0
+    total_gp_sum = sum(b.get("total_gp", 0) or 0 for b in bills) or 0
+    avg_gp_pct = round((total_gp_sum / total_sales_sum) * 100, 1) if total_sales_sum > 0 else 0
+
+    # Tag every bill as 'above' / 'below' the user's own avg threshold so the
+    # UI can render green / red dots without re-computing.
+    for b in bills:
+        b["above_avg_gp"] = (b.get("gp_pct", 0) >= avg_gp_pct) if avg_gp_pct > 0 else True
+
+    return {
+        "employee_id": employee_id,
+        "user_name": user_name,
+        "year": year,
+        "month": month,
+        "avg_gp_pct": avg_gp_pct,
+        "bill_count": len(bills),
+        "total_sales": round(total_sales_sum, 2),
+        "total_gp": round(total_gp_sum, 2),
+        "bills": bills,
+    }
+
+
+@router.get("/my-incentive-summary/{employee_id}")
+async def get_my_incentive_summary(
+    employee_id: str,
+    year: int = Query(...),
+    months_back: int = Query(3, ge=1, le=12),
+):
+    """Roll up an employee's sales incentive across the last N months so the
+    'Total Earned' card on the Incentives tab can show a real cumulative
+    figure instead of zero.
+
+    Returns per-month breakdown plus annual aggregates: total direct payout
+    (the 75% the employee actually pockets), total pool contribution (kept
+    for HR visibility), and total special-duty AED.
+    """
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Build the (year, month) tuples we want to query, including the current.
+    now = datetime.now(timezone.utc) + timedelta(hours=4)  # UAE
+    today_year = now.year
+    today_month = now.month
+    target_months: list[tuple[int, int]] = []
+    y, m = today_year, today_month
+    for _ in range(months_back):
+        target_months.append((y, m))
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    # Keep only months <= today and only the requested year (or one prior).
+    target_months = [(yy, mm) for (yy, mm) in target_months if (yy, mm) <= (today_year, today_month)]
+
+    # Fan-out the per-month dashboard calls in parallel so increasing
+    # months_back from 3 → 6 doesn't multiply the tab's load time. Each
+    # board call is a multi-aggregation pipeline so this matters a lot.
+    import asyncio as _aio
+
+    async def _safe_board(yy: int, mm: int):
+        try:
+            return (yy, mm, await get_dashboard_v2(
+                employee_id=employee_id, period="month", year=yy, month=mm,
+                from_date=None, to_date=None, branch=None, article_type=None,
+            ))
+        except HTTPException:
+            return (yy, mm, None)
+
+    boards = await _aio.gather(*[_safe_board(yy, mm) for (yy, mm) in target_months])
+    # Also fan-out special-duty lookups.
+    sd_setting = await db["incentive_settings"].find_one(
+        {"is_active": True}, {"_id": 0, "special_duty_aed_per_day": 1},
+    )
+    sd_rate = (sd_setting or {}).get("special_duty_aed_per_day") or 0
+
+    months_payload: list[dict] = []
+    total_direct = 0.0
+    total_pool = 0.0
+    total_gross = 0.0
+    total_special_duty = 0.0
+    for (yy, mm, board) in boards:
+        if not board:
+            continue
+        md = (board or {}).get("my_data") or {}
+        inc = md.get("incentive") or {}
+        direct = float(inc.get("direct_to_staff", inc.get("total_incentive", 0)) or 0)
+        pool = float(inc.get("common_pool_contribution", 0) or 0)
+        gross = float(inc.get("gross_incentive", direct + pool) or 0)
+        sd_doc = await db["special_duty_log"].find_one(
+            {"employee_id": employee_id, "year": yy, "month": mm}, {"_id": 0, "days": 1},
+        )
+        days = (sd_doc or {}).get("days", 0) or 0
+        sd_aed = round(days * sd_rate, 2)
+
+        months_payload.append({
+            "year": yy, "month": mm,
+            # Expose Sales% and GP% separately so the frontend can render
+            # two distinct sparklines — historically only `achievement_pct`
+            # was exposed (= gp_achievement_pct preferred).
+            "sales_achievement_pct": md.get("achievement_pct") or 0,
+            "gp_achievement_pct": md.get("gp_achievement_pct") or 0,
+            "achievement_pct": md.get("gp_achievement_pct") or md.get("achievement_pct") or 0,
+            "eligible": inc.get("eligible", True),
+            "direct_to_staff": round(direct, 2),
+            "common_pool_contribution": round(pool, 2),
+            "gross_incentive": round(gross, 2),
+            "special_duty_aed": sd_aed,
+            "total_payout": round(direct + sd_aed, 2),
+        })
+        total_direct += direct
+        total_pool += pool
+        total_gross += gross
+        total_special_duty += sd_aed
+
+    return {
+        "employee_id": employee_id,
+        "user_name": user.get("name"),
+        "months_back": months_back,
+        "year": year,
+        "months": months_payload,
+        "total_direct": round(total_direct, 2),
+        "total_common_pool": round(total_pool, 2),
+        "total_gross": round(total_gross, 2),
+        "total_special_duty": round(total_special_duty, 2),
+        # Headline number for the 'Total Earned' card — what the employee
+        # actually takes home before scheme incentives.
+        "total_earned": round(total_direct + total_special_duty, 2),
+    }
+
+
+# ============ COMPARE TO PEERS — anonymous branch trend ============
+
+@router.get("/branch-incentive-trend/{employee_id}")
+async def get_branch_incentive_trend(
+    employee_id: str,
+    months_back: int = Query(3, ge=1, le=6),
+):
+    """Anonymous branch peer-average payouts for the same N months returned
+    by `/my-incentive-summary`. Powers the "Compare to peers" toggle on
+    the Incentives tab — overlays a faint line on the salesperson's
+    3-month trend bars so they can see where they stand vs the branch
+    median, with zero name leakage.
+
+    Privacy guarantees:
+    - Returns only an anonymous average per month
+    - Suppresses the average if fewer than 3 active salespeople in the
+      branch that month (n<3 → returns null for that month).
+    - Excludes the caller's own data from the average so the comparison
+      is a true peer benchmark.
+    """
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "name": 1, "branch_id": 1, "role": 1},
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    self_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    if not branch_id:
+        return {
+            "employee_id": employee_id, "branch": None, "months": [],
+            "reason": "no_branch",
+        }
+
+    # Build target (year, month) list — same logic as my-incentive-summary
+    # so the bars line up perfectly with the salesperson's own trend.
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today_y, today_m = now.year, now.month
+    months: list[tuple[int, int]] = []
+    y, m = today_y, today_m
+    for _ in range(months_back):
+        months.append((y, m))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+
+    # Resolve branch variants — the user's stored branch_id may be
+    # "AL Karama" but the sales collection uses "KARAMA". Normalize the
+    # user's branch and expand to every DB variant via the same logic
+    # used by /v2/dashboard.
+    user_branch_raw = (user.get("branch_id") or "").upper()
+    sales_branches = await db[SALES_COL].distinct("branch")
+    sales_set = {b.upper() for b in sales_branches if b}
+
+    def _norm(s: str) -> str:
+        s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+        out = []
+        for c in s:
+            if not out or c != out[-1]:
+                out.append(c)
+        return "".join(out)
+
+    user_norm = _norm(user_branch_raw)
+    branch_variants = set()
+    for sb in sales_set:
+        if sb in user_branch_raw or user_branch_raw in sb or _norm(sb) == user_norm:
+            branch_variants.add(sb)
+    branch_variants.update(get_all_variants(user_branch_raw))
+    if not branch_variants:
+        branch_variants = {user_branch_raw}
+    branch_variants = list(branch_variants)
+
+    setting = await get_incentive_setting()
+
+    import calendar
+    out_months: list[dict] = []
+    for (yy, mm) in months:
+        last_day = calendar.monthrange(yy, mm)[1]
+        date_from = f"{yy}-{mm:02d}-01"
+        date_to = f"{yy}-{mm:02d}-{last_day}"
+        match = {
+            "date": {"$gte": date_from, "$lte": date_to},
+            "branch": {"$in": branch_variants},
+        }
+        # Aggregate per salesperson × article — enough data to run
+        # calc_incentive for every peer.
+        pipe = [
+            {"$match": match},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$group": {
+                "_id": {"sp": "$sales_person", "art": "$article_type"},
+                "gross_wt": {"$sum": "$gross_wt"},
+                "sales": {"$sum": "$sales_amount"},
+                "collected_making": {"$sum": "$collected_making"},
+                "gp": {"$sum": "$_row_gp"},
+                "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+                "invoices": {"$addToSet": "$invoice_no"},
+            }},
+        ]
+        rows = await db[SALES_COL].aggregate(pipe).to_list(None)
+        # Roll up per salesperson
+        per_sp: dict[str, dict] = {}
+        for r in rows:
+            sp = r["_id"]["sp"]
+            cat = r["_id"]["art"]
+            if sp not in per_sp:
+                per_sp[sp] = {
+                    "gold_gjw_wt": 0.0, "gold_gp": 0.0,
+                    "diamond_making": 0.0, "diamond_gp": 0.0,
+                    "precious_making": 0.0, "precious_gp": 0.0,
+                    "uncut_making": 0.0, "uncut_gp": 0.0,
+                    "total_pieces": 0, "total_bills": set(),
+                    "total_sales": 0.0, "total_gp": 0.0,
+                }
+            b = per_sp[sp]
+            b["total_pieces"] += int(r.get("pieces", 0) or 0)
+            b["total_bills"].update(r.get("invoices") or [])
+            b["total_sales"] += r.get("sales", 0) or 0
+            b["total_gp"] += r.get("gp", 0) or 0
+            if cat == "GJW":
+                b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+                b["gold_gp"] += r.get("gp", 0) or 0
+            elif cat == "GCGB":
+                b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
+                b["gold_gp"] += r.get("gp", 0) or 0
+            elif cat == "DJW":
+                b["diamond_making"] += r.get("collected_making", 0) or 0
+                b["diamond_gp"] += r.get("gp", 0) or 0
+            elif cat == "PTJW":
+                b["diamond_gp"] += r.get("gp", 0) or 0
+            elif cat == "PRJW":
+                b["precious_making"] += r.get("collected_making", 0) or 0
+                b["precious_gp"] += r.get("gp", 0) or 0
+            elif cat == "UDJW":
+                b["uncut_making"] += r.get("collected_making", 0) or 0
+                b["uncut_gp"] += r.get("gp", 0) or 0
+        # Per-peer payouts (exclude self for true peer view)
+        peer_payouts: list[float] = []
+        for sp_name, b in per_sp.items():
+            if sp_name and self_name and (sp_name.upper() == self_name or
+                                          self_name in sp_name.upper() or
+                                          sp_name.upper() in self_name):
+                continue
+            # Need GP target to compute achievement %. Fall back gracefully
+            # if no target set — skip that peer rather than miscount.
+            tdoc = await db[EMP_TARGETS_COL].find_one(
+                {"year": yy, "month": mm, "employee_name": sp_name},
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1},
+            )
+            sales_t = float((tdoc or {}).get("target_amount") or 0)
+            gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
+            if sales_t <= 0 and gp_t <= 0:
+                # No target — skip rather than feed 0% to calc_incentive
+                continue
+            ach_pct = (b["total_sales"] / sales_t * 100) if sales_t > 0 else (
+                b["total_gp"] / gp_t * 100 if gp_t > 0 else 0
+            )
+            sd_input = {
+                **b,
+                "total_bills": len(b["total_bills"]),
+            }
+            sd_input.pop("total_sales", None); sd_input.pop("total_gp", None)
+            inc = calc_incentive(ach_pct, sd_input, setting)
+            direct = float(inc.get("direct_to_staff", inc.get("total_incentive", 0)) or 0)
+            peer_payouts.append(direct)
+        n = len(peer_payouts)
+        avg = (sum(peer_payouts) / n) if n > 0 else 0.0
+        median = 0.0
+        if n > 0:
+            srt = sorted(peer_payouts)
+            mid = n // 2
+            median = srt[mid] if n % 2 else (srt[mid - 1] + srt[mid]) / 2
+        out_months.append({
+            "year": yy, "month": mm,
+            "peer_count": n,
+            # Suppress when fewer than 3 peers — protects anonymity & gives
+            # the user a clearer "not enough data" signal.
+            "avg_direct_to_staff": round(avg, 2) if n >= 3 else None,
+            "median_direct_to_staff": round(median, 2) if n >= 3 else None,
+        })
+
+    return {
+        "employee_id": employee_id,
+        "branch": branch_id,
+        "months_back": months_back,
+        "months": out_months,
+    }
+
+
+# ============ INCENTIVE AUDIT — retroactive top-up identifier ============
+
+@router.get("/incentive-audit")
+async def incentive_audit(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: str | None = Query(None),
+    min_topup_aed: float = Query(0.0, ge=0),
+):
+    """Per-salesperson incentive recompute with the corrected pieces math.
+
+    Surfaces how much retroactive top-up each salesperson is owed because
+    of the May-2026 `pieces` → `pcs` field-name bug — the pieces incentive
+    silently came out to AED 0 since the 08/05 policy launched. This
+    endpoint re-runs `calc_incentive` for everyone with sales in the
+    period and exposes:
+      • `direct_now`            — corrected 75% direct take
+      • `direct_before_fix`     — what the buggy old math returned
+                                  (i.e. without pieces)
+      • `topup_owed`            — direct_now - direct_before_fix
+                                  (= pieces_incentive × 75%)
+
+    Filters: optional `branch` (case-insensitive variants resolved),
+    optional `min_topup_aed` to hide noise.
+    """
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{last_day}"
+
+    match: dict = {"date": {"$gte": date_from, "$lte": date_to}}
+    if branch:
+        # Resolve branch to all DB variants
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+
+        def _norm(s: str) -> str:
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+
+        user_norm = _norm(branch)
+        variants = {sb for sb in sales_set
+                    if sb in branch.upper() or branch.upper() in sb or _norm(sb) == user_norm}
+        variants.update(get_all_variants(branch.upper()))
+        if variants:
+            match["branch"] = {"$in": list(variants)}
+
+    pipe = [
+        {"$match": match},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "art": "$article_type"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "sales": {"$sum": "$sales_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "gp": {"$sum": "$_row_gp"},
+            "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipe).to_list(None)
+
+    # Roll up per salesperson
+    per_sp: dict[str, dict] = {}
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = r["_id"]["branch"]
+        cat = r["_id"]["art"]
+        if sp not in per_sp:
+            per_sp[sp] = {
+                "name": sp, "branch": br,
+                "gold_gjw_wt": 0.0, "gold_gp": 0.0,
+                "diamond_making": 0.0, "diamond_gp": 0.0,
+                "precious_making": 0.0, "precious_gp": 0.0,
+                "uncut_making": 0.0, "uncut_gp": 0.0,
+                "total_pieces": 0, "total_bills": set(),
+                "total_sales": 0.0, "total_gp": 0.0,
+            }
+        b = per_sp[sp]
+        b["total_pieces"] += int(r.get("pieces", 0) or 0)
+        b["total_bills"].update(r.get("invoices") or [])
+        b["total_sales"] += r.get("sales", 0) or 0
+        b["total_gp"] += r.get("gp", 0) or 0
+        r_wt = r.get("gross_wt", 0) or 0
+        r_gp = r.get("gp", 0) or 0
+        if cat == "GJW":
+            b["gold_gjw_wt"] += r_wt
+            b["gold_gp"] += r_gp
+        elif cat == "GCGB":
+            b["gold_gjw_wt"] += r_wt
+            b["gold_gp"] += r_gp
+        elif cat == "DJW":
+            b["diamond_making"] += r.get("collected_making", 0) or 0
+            b["diamond_gp"] += r_gp
+        elif cat == "PTJW":
+            b["diamond_gp"] += r_gp
+        elif cat == "PRJW":
+            b["precious_making"] += r.get("collected_making", 0) or 0
+            b["precious_gp"] += r_gp
+        elif cat == "UDJW":
+            b["uncut_making"] += r.get("collected_making", 0) or 0
+            b["uncut_gp"] += r_gp
+
+    setting = await get_incentive_setting()
+    pool_pct = float(setting.get("common_pool_pct") or 0)
+    pool_pct = max(0.0, min(100.0, pool_pct))
+    direct_pct = (100.0 - pool_pct) / 100.0
+
+    salespeople: list[dict] = []
+    total_topup = 0.0
+    for sp_name, b in per_sp.items():
+        # Lookup target to get achievement %
+        tdoc = await db[EMP_TARGETS_COL].find_one(
+            {"year": year, "month": month, "employee_name": sp_name},
+            {"_id": 0, "target_amount": 1, "gp_target_amount": 1},
+        )
+        sales_t = float((tdoc or {}).get("target_amount") or 0)
+        gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
+        if sales_t <= 0 and gp_t <= 0:
+            ach_pct = 0
+        else:
+            ach_pct = (b["total_sales"] / sales_t * 100) if sales_t > 0 else (
+                b["total_gp"] / gp_t * 100
+            )
+
+        # Resolve employee_id for the salesperson name (best-effort, may
+        # not exist for ad-hoc names captured in invoices).
+        user_doc = await db.users.find_one(
+            {"name": sp_name},
+            {"_id": 0, "employee_id": 1},
+        )
+        emp_id = (user_doc or {}).get("employee_id") if user_doc else None
+
+        sd_input = {
+            k: b[k] for k in (
+                "gold_gjw_wt", "diamond_making", "precious_making", "uncut_making",
+                "gold_gp", "diamond_gp", "precious_gp", "uncut_gp", "total_pieces",
+            )
+        }
+        sd_input["total_bills"] = len(b["total_bills"])
+        # Corrected math — includes pieces incentive.
+        inc_now = calc_incentive(ach_pct, sd_input, setting)
+        # Simulate the pre-fix math (pieces always read as 0).
+        sd_before = dict(sd_input, total_pieces=0)
+        inc_before = calc_incentive(ach_pct, sd_before, setting)
+        direct_now = float(inc_now.get("direct_to_staff") or 0)
+        direct_before = float(inc_before.get("direct_to_staff") or 0)
+        topup = round(direct_now - direct_before, 2)
+        pieces_inc = float(inc_now.get("pieces_incentive") or 0)
+        if topup < min_topup_aed:
+            continue
+        total_topup += topup
+        salespeople.append({
+            "employee_id": emp_id,
+            "name": sp_name,
+            "branch": b["branch"],
+            "total_sales": round(b["total_sales"], 2),
+            "total_gp": round(b["total_gp"], 2),
+            "achievement_pct": round(ach_pct, 1),
+            "total_pieces": b["total_pieces"],
+            "total_bills": len(b["total_bills"]),
+            "pieces_incentive": round(pieces_inc, 2),
+            "direct_now": round(direct_now, 2),
+            "direct_before_fix": round(direct_before, 2),
+            "topup_owed": topup,
+        })
+
+    salespeople.sort(key=lambda x: x["topup_owed"], reverse=True)
+    return {
+        "year": year,
+        "month": month,
+        "branch": branch,
+        "pool_pct": pool_pct,
+        "direct_share_pct": round(direct_pct * 100, 2),
+        "salespeople": salespeople,
+        "summary": {
+            "salespeople_count": len(salespeople),
+            "total_topup_owed": round(total_topup, 2),
+            "total_pieces_credited": sum(s["total_pieces"] for s in salespeople),
+        },
+    }
+
+
+# ============================================================================
+# /incentive-audit/notify — fan-out retroactive top-up notifications
+# ============================================================================
+# Companion to /incentive-audit. Re-runs the same audit to find salespeople
+# owed retroactive top-up for the given (year, month), then for each affected
+# employee:
+#   1. Drops an in-app notification into the Notification Center
+#   2. Sends an Expo push (best-effort — silently skipped if no token)
+#   3. Logs to `incentive_topup_notifications` so repeated calls are idempotent
+#
+# Authorisation: only director / coo / md / chairman / hr / superadmin can
+# trigger this. The same roles that already see the Audit page.
+@router.post("/incentive-audit/notify")
+async def notify_underpaid_employees(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: str | None = Query(None),
+    min_topup_aed: float = Query(1.0, ge=0),
+    notified_by: str = Query(..., description="Caller's employee_id"),
+    dry_run: bool = Query(False, description="Preview without sending"),
+):
+    """Notify each salesperson with an outstanding incentive top-up.
+
+    Idempotent — calling twice for the same (employee_id, year, month)
+    only sends the notification once. Returns counts so HR can sanity-check
+    the rollout before/after a real send.
+    """
+    # ---- 1. AuthZ ---------------------------------------------------------
+    actor = await db.users.find_one(
+        {"employee_id": notified_by},
+        {"_id": 0, "role": 1, "name": 1},
+    )
+    if not actor:
+        raise HTTPException(status_code=404, detail=f"Caller {notified_by} not found")
+    actor_role = (actor.get("role") or "").lower()
+    allowed_roles = {"director", "coo", "md", "chairman", "hr", "superadmin"}
+    if actor_role not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Role '{actor_role}' not permitted to notify underpaid employees. "
+                   f"Required: {sorted(allowed_roles)}"
+        )
+
+    # ---- 2. Reuse the audit endpoint to get the list ----------------------
+    audit = await incentive_audit(
+        year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
+    )
+    candidates = audit.get("salespeople") or []
+
+    if not candidates:
+        return {
+            "year": year, "month": month, "branch": branch,
+            "dry_run": dry_run,
+            "matched_count": 0,
+            "notified_count": 0,
+            "push_sent_count": 0,
+            "skipped_already_notified": 0,
+            "skipped_no_employee_id": 0,
+            "total_topup_aed": 0.0,
+            "details": [],
+        }
+
+    # ---- 3. Fan-out -------------------------------------------------------
+    from helpers.notifications import create_notification
+    from routes.push_service import send_push_to_employees
+
+    NOTIF_LOG_COL = "incentive_topup_notifications"
+    matched_count = len(candidates)
+    notified_count = 0
+    push_sent_count = 0
+    skipped_already = 0
+    skipped_no_id = 0
+    total_topup_paid_out = 0.0
+    details: list[dict] = []
+
+    month_label = datetime(year, month, 1).strftime("%B %Y")
+
+    for sp in candidates:
+        emp_id = sp.get("employee_id")
+        topup = float(sp.get("topup_owed") or 0)
+        pieces = int(sp.get("total_pieces") or 0)
+        name = sp.get("name") or "(unknown)"
+
+        if not emp_id:
+            skipped_no_id += 1
+            details.append({
+                "name": name, "employee_id": None, "topup_owed": topup,
+                "status": "skipped_no_employee_id",
+            })
+            continue
+
+        # Idempotency — bail if we've already notified this person for the
+        # same period.
+        existing = await db[NOTIF_LOG_COL].find_one(
+            {"employee_id": emp_id, "year": year, "month": month},
+            {"_id": 0, "sent_at": 1},
+        )
+        if existing:
+            skipped_already += 1
+            details.append({
+                "name": name, "employee_id": emp_id, "topup_owed": topup,
+                "status": "skipped_already_notified",
+                "previously_sent_at": existing.get("sent_at"),
+            })
+            continue
+
+        title = f"Incentive top-up: AED {topup:.2f} owed"
+        # Friendly first name (drops surnames so notification reads naturally).
+        first_name = name.split()[0].title() if name else ""
+        body = (
+            f"Hi {first_name}, you're owed an extra AED {topup:.2f} for "
+            f"{month_label} — {pieces} piece(s) were left out of your "
+            f"incentive due to a calculation bug. Payroll will top this up."
+        )
+
+        if dry_run:
+            details.append({
+                "name": name, "employee_id": emp_id, "topup_owed": topup,
+                "status": "would_notify",
+                "title": title, "body": body,
+            })
+            continue
+
+        # In-app notification (always fires — even if Expo token absent).
+        try:
+            await create_notification(
+                title=title,
+                message=body,
+                notification_type="incentive_topup",
+                recipient_employee_id=emp_id,
+                reference_type="incentive_audit",
+                reference_id=f"{year}-{month:02d}",
+            )
+            notified_count += 1
+        except Exception as e:
+            logger.warning(f"In-app notification failed for {emp_id}: {e}")
+
+        # Expo push (best-effort — many employees may not have a token).
+        try:
+            push_result = await send_push_to_employees(
+                employee_ids=[emp_id],
+                title=title,
+                body=body,
+                data={
+                    "type": "incentive_topup",
+                    "year": year,
+                    "month": month,
+                    "topup_owed": topup,
+                },
+            )
+            if push_result.get("success") and push_result.get("sent", 0) > 0:
+                push_sent_count += push_result["sent"]
+        except Exception as e:
+            logger.warning(f"Push notification failed for {emp_id}: {e}")
+
+        # Audit log entry (one per recipient, one per period).
+        await db[NOTIF_LOG_COL].insert_one({
+            "employee_id": emp_id,
+            "name": name,
+            "year": year,
+            "month": month,
+            "branch": sp.get("branch"),
+            "topup_owed": topup,
+            "pieces": pieces,
+            "achievement_pct": sp.get("achievement_pct"),
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+            "sent_by": notified_by,
+            "sent_by_name": actor.get("name"),
+            "sent_by_role": actor_role,
+        })
+        total_topup_paid_out += topup
+        details.append({
+            "name": name, "employee_id": emp_id, "topup_owed": topup,
+            "status": "notified",
+        })
+
+    return {
+        "year": year, "month": month, "branch": branch,
+        "dry_run": dry_run,
+        "matched_count": matched_count,
+        "notified_count": notified_count,
+        "push_sent_count": push_sent_count,
+        "skipped_already_notified": skipped_already,
+        "skipped_no_employee_id": skipped_no_id,
+        "total_topup_aed": round(total_topup_paid_out, 2),
+        "details": details,
+    }
+
+
+# ----------------------------------------------------------------------------
+# /incentive-audit/notification-status — quick health check for the UI
+@router.get("/incentive-audit/notification-status")
+async def notification_status(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+):
+    """Return the count of salespeople already notified for the given period
+    so the UI can disable the button (or show a 'Resend' link) appropriately."""
+    cnt = await db["incentive_topup_notifications"].count_documents(
+        {"year": year, "month": month}
+    )
+    last = await db["incentive_topup_notifications"].find_one(
+        {"year": year, "month": month},
+        {"_id": 0, "sent_at": 1, "sent_by_name": 1},
+        sort=[("sent_at", -1)],
+    )
+    return {
+        "year": year, "month": month,
+        "already_notified_count": cnt,
+        "last_sent_at": (last or {}).get("sent_at"),
+        "last_sent_by": (last or {}).get("sent_by_name"),
+    }
+
+
+# ============================================================================
+# /sales-dashboard/top-salespeople — cross-branch leaderboard
+# ============================================================================
+# Powers the "Top Salespeople (Company-wide)" mobile page. Returns the top N
+# salespeople ranked by sales / GP / pieces / bills over a date window, with
+# branch tagging so leadership can see the company-wide leaderboard at a
+# glance. Reuses the same SAFE_GP_EXPR + sales_invoices schema as every
+# other dashboard so the numbers stay consistent.
+@router.get("/top-salespeople")
+async def top_salespeople_leaderboard(
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None, ge=0, le=12),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    sort_by: str = Query("gp", description="gp | sales | pieces | bills — default GP because the company optimises for profitability"),
+    limit: int = Query(10, ge=1, le=200),
+    branch: Optional[str] = Query(None, description="Optional single-branch filter"),
+):
+    """Top N salespeople across all branches over a date window.
+
+    Date resolution mirrors the branch-performance endpoint:
+      • explicit start_date + end_date wins
+      • else year + (month>0) → single month
+      • else year alone → full year
+      • else current month
+    """
+    now = datetime.utcnow()
+    if start_date and end_date:
+        sd = start_date[:10]
+        ed = end_date[:10]
+    elif year and month and month > 0:
+        sd = f"{year}-{month:02d}-01"
+        ed = f"{year}-{month:02d}-31"
+    elif year:
+        sd = f"{year}-01-01"
+        ed = f"{year}-12-31"
+    else:
+        y = now.year
+        m = now.month
+        sd = f"{y}-{m:02d}-01"
+        ed = f"{y}-{m:02d}-31"
+
+    try:
+        from helpers.gp_expr import SAFE_GP_EXPR
+    except Exception:
+        SAFE_GP_EXPR = {"$ifNull": ["$profit", 0]}
+
+    sort_field_map = {
+        "sales":  "total_sales",
+        "gp":     "total_gp",
+        "pieces": "total_pieces",
+        "bills":  "total_bills",
+    }
+    sort_field = sort_field_map.get(sort_by, "total_sales")
+
+    match: dict = {"date": {"$gte": sd, "$lte": ed}}
+    if branch:
+        match["branch"] = branch.upper()
+
+    pipe = [
+        {"$match": match},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": {
+                "name": {"$ifNull": ["$sales_person", "Unknown"]},
+                "emp_id": {"$ifNull": ["$sales_person_id", None]},
+            },
+            "total_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+            "total_gp": {"$sum": "$_row_gp"},
+            "total_pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            "total_bills": {"$sum": 1},  # one row ≈ one line item; close enough for ranking
+            "branches": {"$addToSet": "$branch"},
+        }},
+        {"$match": {sort_field: {"$gt": 0}}},
+        {"$sort": {sort_field: -1}},
+        {"$limit": limit},
+    ]
+    rows = await db["sales_invoices"].aggregate(pipe).to_list(None)
+
+    # Enrich with primary branch (most-frequent), employee_id lookup.
+    user_docs = await db.users.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1},
+    ).to_list(None)
+    name_to_user = {(u.get("name") or "").upper(): u for u in user_docs}
+
+    leaderboard = []
+    for rank, row in enumerate(rows, start=1):
+        sp_name = (row["_id"].get("name") or "").strip()
+        emp_id_from_invoice = row["_id"].get("emp_id")
+        user_match = name_to_user.get(sp_name.upper(), {})
+        total_sales = round(row.get("total_sales") or 0, 2)
+        total_gp = round(row.get("total_gp") or 0, 2)
+        leaderboard.append({
+            "rank": rank,
+            "employee_id": emp_id_from_invoice or user_match.get("employee_id") or "",
+            "name": sp_name or user_match.get("name") or "Unknown",
+            "designation": user_match.get("designation") or "",
+            "primary_branch": (row.get("branches") or [None])[0],
+            "branches": [b for b in (row.get("branches") or []) if b],
+            "total_sales": total_sales,
+            "total_gp": total_gp,
+            "gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales > 0 else 0.0,
+            "total_pieces": int(row.get("total_pieces") or 0),
+            "total_bills": int(row.get("total_bills") or 0),
+        })
+
+    return {
+        "date_from": sd,
+        "date_to": ed,
+        "sort_by": sort_by,
+        "branch_filter": branch,
+        "count": len(leaderboard),
+        "results": leaderboard,
+    }
+
+
+# ============================================================================
+# /v2/export-report-async — "Email me when ready" flow
+# ============================================================================
+# Kills the recurring "Download failed. Please try again." class of bugs that
+# plagues us on Render's free tier (hard 30s request timeout, even with our
+# lite mode). User clicks "Email me", we return HTTP 202 immediately with a
+# job_id, then a background asyncio task generates the PDF/Excel using the
+# same _generate_pdf / _generate_excel helpers and emails it as an
+# attachment using the SMTP credentials already wired up in email_service.
+

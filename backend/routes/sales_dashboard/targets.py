@@ -1,0 +1,1826 @@
+# ruff: noqa: F403, F405
+"""Targets endpoints — extracted verbatim from the former
+routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
+shared names (router, constants, helpers, imports) come from `.core`."""
+from .core import *  # noqa: F401,F403
+from .core import _is_sales_target_eligible  # noqa: F401
+
+
+@router.post("/targets/branch")
+async def set_branch_target(
+    branch: str = Query(...),
+    month: int = Query(...),
+    year: int = Query(...),
+    target_amount: float = Query(...),
+    created_by: str = Query("SYSTEM")
+):
+    """Set monthly sales target for a branch."""
+    await db[TARGETS_COL].update_one(
+        {"branch": branch.upper(), "month": month, "year": year},
+        {"$set": {
+            "branch": branch.upper(),
+            "month": month,
+            "year": year,
+            "target_amount": target_amount,
+            "updated_by": created_by,
+            "updated_at": datetime.now(timezone.utc).isoformat()
+        }},
+        upsert=True
+    )
+    return {"success": True, "branch": branch.upper(), "month": month, "year": year, "target_amount": target_amount}
+
+
+@router.get("/targets/branch")
+async def get_branch_targets(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    branch: Optional[str] = None
+):
+    """Get branch sales targets."""
+    query = {}
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    if branch:
+        query["branch"] = branch.upper()
+    targets = []
+    async for doc in db[TARGETS_COL].find(query, {"_id": 0}):
+        targets.append(doc)
+    return {"targets": targets}
+
+
+@router.post("/targets/branch/bulk")
+async def set_branch_targets_bulk(
+    data: List[Dict],
+    created_by: str = Query("SYSTEM")
+):
+    """Set targets for multiple branches at once. Each item: {branch, month, year, target_amount}"""
+    updated = 0
+    for item in data:
+        await db[TARGETS_COL].update_one(
+            {"branch": item["branch"].upper(), "month": item["month"], "year": item["year"]},
+            {"$set": {
+                "branch": item["branch"].upper(),
+                "month": item["month"],
+                "year": item["year"],
+                "target_amount": item["target_amount"],
+                "updated_by": created_by,
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }},
+            upsert=True
+        )
+        updated += 1
+    return {"success": True, "updated": updated}
+
+
+# ============ EMPLOYEE TARGETS CRUD ============
+
+@router.post("/targets/employee")
+async def set_employee_target(
+    employee_name: str = Query(...),
+    branch: str = Query(...),
+    month: int = Query(...),
+    year: int = Query(...),
+    target_amount: float = Query(...),
+    assigned_by: str = Query("SYSTEM")
+):
+    """Set monthly sales target for an individual employee (salesperson)."""
+    await db[EMP_TARGETS_COL].update_one(
+        {"employee_name": employee_name.upper(), "branch": branch.upper(), "month": month, "year": year},
+        {"$set": {
+            "employee_name": employee_name.upper(),
+            "branch": branch.upper(),
+            "month": month,
+            "year": year,
+            "target_amount": target_amount,
+            "assigned_by": assigned_by,
+            "updated_at": datetime.now(timezone.utc).isoformat()
+        }},
+        upsert=True
+    )
+    return {"success": True, "employee_name": employee_name.upper(), "target_amount": target_amount}
+
+
+@router.get("/targets/employee")
+async def get_employee_targets(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    branch: Optional[str] = None,
+    employee_name: Optional[str] = None
+):
+    """Get employee sales targets."""
+    query = {}
+    if month is not None:
+        query["month"] = month
+    if year is not None:
+        query["year"] = year
+    if branch:
+        query["branch"] = branch.upper()
+    if employee_name:
+        query["employee_name"] = employee_name.upper()
+    targets = []
+    async for doc in db[EMP_TARGETS_COL].find(query, {"_id": 0}):
+        targets.append(doc)
+    return {"targets": targets}
+
+
+@router.post("/targets/employee/bulk")
+async def set_employee_targets_bulk(
+    data: List[Dict],
+    assigned_by: str = Query("SYSTEM")
+):
+    """Set targets for multiple employees. Each item:
+    {employee_name, branch, month, year, target_amount, gp_target_amount?}.
+
+    Server-side authorization: only users with role in
+    {director, coo, chairman, md, superadmin} may persist target changes.
+    Every change is recorded in `employee_target_audit` for traceability.
+    """
+    # Resolve role from assigned_by (employee_id). Block if not permitted.
+    actor_role = ""
+    actor_name = ""
+    actor_primary_branch = ""
+    if assigned_by and assigned_by.upper() != "SYSTEM":
+        actor = await db.users.find_one(
+            {"employee_id": assigned_by},
+            {"_id": 0, "role": 1, "name": 1, "branch_id": 1}
+        )
+        actor_role = (actor or {}).get("role", "").lower()
+        actor_name = (actor or {}).get("name", "")
+        actor_primary_branch = (actor or {}).get("branch_id", "") or ""
+        # v213.53 — HR added as an allowed role for setting sales targets.
+        # The Permission Center grants HR access to the page; without this
+        # the front-end let them onto the form but the backend POST then
+        # returned 403 ("Access Restricted" via API). Matched against the
+        # frontend gate in `employee-sales-targets.tsx`.
+        allowed = {"director", "coo", "chairman", "md", "superadmin", "hr"}
+        if actor_role not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{actor_role or 'unknown'}' not permitted to set salesperson targets. "
+                       f"Required: {sorted(allowed)}"
+            )
+
+    # Roles that may edit any branch (HQ-level). Directors are scoped to their
+    # PRIMARY branch only — this prevents two directors sharing a branch (e.g.
+    # SAMEER + SHINOJ both seeing BARSHA) from accidentally overwriting each
+    # other's targets. v213.53 — HR is a head-office role, so they bypass
+    # branch scoping (same as COO/MD/Chairman/SuperAdmin).
+    bypass_branch_lock = {"superadmin", "coo", "chairman", "md", "hr"}
+
+    # ── Branch alias canonicaliser ────────────────────────────────────────
+    # users.branch_id is stored in mixed-case ("AL Karama", "Al Barsha",
+    # "Mussafah") while sales_invoices.branch & employee_sales_targets.branch
+    # are stored short+UPPER ("KARAMA", "BARSHA", "MUSAFFAH"). A simple
+    # case-fold compare would always fail, which previously caused EVERY
+    # director's save to be silently blocked. Map both sides to a canonical
+    # key so the lock works correctly.
+    _BRANCH_ALIASES = {
+        "KARAMA":   {"ALKARAMA", "KARAMA"},
+        "BARSHA":   {"ALBARSHA", "BARSHA"},
+        "HAMDAN":   {"HAMDAN"},
+        "MUSAFFAH": {"MUSAFFAH", "MUSSAFAH", "MUSSAFFAH"},
+        "MEENABAZAR": {"MEENABAZAR", "MEENABAZAAR"},
+        "HO":       {"HO", "HEADOFFICE"},
+    }
+    def _canon_branch(b: str) -> str:
+        """Map any branch-string variant to its canonical short key."""
+        key = "".join(ch for ch in str(b or "").upper() if ch.isalnum())
+        if not key:
+            return ""
+        for canon, aliases in _BRANCH_ALIASES.items():
+            if key in aliases:
+                return canon
+        return key  # unknown branch → use raw key (still consistent compare)
+    actor_primary_key = _canon_branch(actor_primary_branch)
+    enforce_lock = actor_role == "director" and actor_primary_key and actor_role not in bypass_branch_lock
+
+    updated = 0
+    skipped_locked: List[str] = []
+    audit_inserts = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for item in data:
+        emp_name = item["employee_name"].upper()
+        # Skip Excel/validation artefacts (e.g. "VALID") that surface as
+        # phantom salespeople in Target vs Actual. See helpers/data_hygiene.py.
+        if emp_name.strip() in JUNK_TARGET_NAMES:
+            continue
+        branch = item["branch"].upper()
+        month = item["month"]
+        year = item["year"]
+        new_sales = float(item.get("target_amount") or 0)
+        new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
+
+        # Primary-branch lock: directors can only mutate rows of their primary store.
+        if enforce_lock and _canon_branch(branch) != actor_primary_key:
+            skipped_locked.append(f"{emp_name} ({branch})")
+            continue
+
+        # Read existing for diff
+        existing = await db[EMP_TARGETS_COL].find_one(
+            {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
+            {"_id": 0, "target_amount": 1, "gp_target_amount": 1}
+        ) or {}
+        old_sales = float(existing.get("target_amount") or 0)
+        old_gp = float(existing.get("gp_target_amount") or 0)
+
+        set_doc: Dict = {
+            "employee_name": emp_name,
+            "branch": branch,
+            "month": month,
+            "year": year,
+            "target_amount": new_sales,
+            "assigned_by": assigned_by,
+            "updated_at": now_iso,
+        }
+        if new_gp is not None:
+            set_doc["gp_target_amount"] = new_gp
+
+        await db[EMP_TARGETS_COL].update_one(
+            {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
+            {"$set": set_doc},
+            upsert=True
+        )
+        updated += 1
+
+        # Audit entries: one per changed field
+        if abs(old_sales - new_sales) > 0.01:
+            audit_inserts.append({
+                "employee_name": emp_name, "branch": branch, "month": month, "year": year,
+                "field": "target_amount", "old_value": old_sales, "new_value": new_sales,
+                "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
+                "changed_at": now_iso,
+            })
+        if new_gp is not None and abs(old_gp - new_gp) > 0.01:
+            audit_inserts.append({
+                "employee_name": emp_name, "branch": branch, "month": month, "year": year,
+                "field": "gp_target_amount", "old_value": old_gp, "new_value": new_gp,
+                "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
+                "changed_at": now_iso,
+            })
+
+    if audit_inserts:
+        await db.employee_target_audit.insert_many(audit_inserts)
+
+    return {
+        "success": True,
+        "updated": updated,
+        "audit_entries": len(audit_inserts),
+        "skipped_locked": skipped_locked,
+        "skipped_count": len(skipped_locked),
+    }
+
+
+@router.get("/targets/audit")
+async def get_target_audit(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    employee_name: Optional[str] = None,
+    branch: Optional[str] = None,
+    limit: int = 200,
+):
+    """List target-change audit entries — newest first.
+
+    Filters: year/month, employee_name (exact, upper-cased), branch (upper).
+    """
+    q: Dict = {}
+    if year is not None: q["year"] = int(year)
+    if month is not None: q["month"] = int(month)
+    if employee_name: q["employee_name"] = employee_name.upper()
+    if branch: q["branch"] = branch.upper()
+    out = []
+    async for r in db.employee_target_audit.find(q, {"_id": 0}).sort("changed_at", -1).limit(max(1, min(int(limit), 1000))):
+        out.append(r)
+    return {"count": len(out), "entries": out}
+
+
+@router.get("/targets/last-edited")
+async def get_target_last_edited(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+):
+    """Return the most recent GP-target audit entry per salesperson for a given month.
+
+    Powers the inline "Updated by X · N ago" caption on each row of the
+    Set Sales Targets screen.
+    """
+    pipeline = [
+        {"$match": {"year": int(year), "month": int(month), "field": "gp_target_amount"}},
+        {"$sort": {"changed_at": -1}},
+        {"$group": {
+            "_id": "$employee_name",
+            "changed_by": {"$first": "$changed_by"},
+            "changed_by_name": {"$first": "$changed_by_name"},
+            "changed_by_role": {"$first": "$changed_by_role"},
+            "changed_at": {"$first": "$changed_at"},
+            "new_value": {"$first": "$new_value"},
+        }},
+    ]
+    out: Dict[str, Dict] = {}
+    async for r in db.employee_target_audit.aggregate(pipeline):
+        out[r["_id"]] = {
+            "by_id": r.get("changed_by"),
+            "by_name": r.get("changed_by_name"),
+            "by_role": r.get("changed_by_role"),
+            "at": r.get("changed_at"),
+            "value": r.get("new_value"),
+        }
+    return {"year": int(year), "month": int(month), "rows": out}
+
+
+# ============ Salesperson Sales/GP Target — Excel Template & Bulk Upload ============
+# Allows web admins to download a populated Excel template (1 row per
+# salesperson currently in `employee_sales_targets` for the selected
+# year+month or, if none, every active gold-sales employee), edit the two
+# target columns, and re-upload.  The same `/targets/employee/bulk` write-path
+# is reused so RBAC scoping and audit logging are preserved.
+
+
+
+@router.get("/targets/employee/template")
+async def download_employee_target_template(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    branch: Optional[str] = None,
+    copy_from_year: Optional[int] = Query(None, description="Pre-fill target columns with values from this year (paired with copy_from_month). Typically previous month."),
+    copy_from_month: Optional[int] = Query(None, ge=1, le=12, description="Pre-fill target columns with values from this month."),
+):
+    """Download a pre-filled Excel template for salesperson Sales+GP targets.
+
+    Rows are populated from the most recent saved targets for the selected
+    (year, month). Empty rows are auto-included for any active salesperson not
+    yet present.  Editing the 2 numeric columns and re-uploading via
+    `/targets/employee/upload` will upsert all rows in one shot.
+
+    When `copy_from_year` + `copy_from_month` are provided, the target_amount &
+    gp_target_amount columns are seeded from those source rows instead of the
+    destination (year, month). Useful for the "Copy last month's targets"
+    pre-fill workflow — admin then only tweaks the rows that have changed.
+    """
+    # 1) Pull existing targets for the destination month FIRST — even when a
+    # copy_from is provided, we still surface rows that already exist for the
+    # destination so the admin doesn't accidentally overwrite work-in-progress
+    # by re-uploading the seeded template.
+    q: Dict = {"year": int(year), "month": int(month)}
+    if branch:
+        q["branch"] = branch.upper()
+    existing: Dict[str, dict] = {}
+    async for r in db.employee_sales_targets.find(q, {"_id": 0}):
+        emp_key = (r.get("employee_name") or "").upper().strip()
+        if emp_key:
+            existing[emp_key] = r
+
+    # 1b) If copy_from is specified, layer source-month targets BEHIND the
+    # destination rows. We only seed amounts for employees who don't already
+    # have an explicit destination row — admin's in-progress edits win.
+    copy_summary = {"source_year": None, "source_month": None, "rows_seeded": 0}
+    if copy_from_year is not None and copy_from_month is not None:
+        copy_summary["source_year"] = int(copy_from_year)
+        copy_summary["source_month"] = int(copy_from_month)
+        src_q: Dict = {"year": int(copy_from_year), "month": int(copy_from_month)}
+        if branch:
+            src_q["branch"] = branch.upper()
+        async for sr in db.employee_sales_targets.find(src_q, {"_id": 0}):
+            emp_key = (sr.get("employee_name") or "").upper().strip()
+            if not emp_key:
+                continue
+            if emp_key in existing:
+                # Destination row already exists — only fill blanks (target=0).
+                # This preserves an admin's prior decision to set a 0 target.
+                dest = existing[emp_key]
+                seeded = False
+                if not float(dest.get("target_amount") or 0):
+                    dest["target_amount"] = float(sr.get("target_amount") or 0)
+                    seeded = bool(dest["target_amount"])
+                if not float(dest.get("gp_target_amount") or 0):
+                    dest["gp_target_amount"] = float(sr.get("gp_target_amount") or 0)
+                    seeded = seeded or bool(dest["gp_target_amount"])
+                if seeded:
+                    copy_summary["rows_seeded"] += 1
+            else:
+                # New row — seed amounts + branch from the source row.
+                existing[emp_key] = {
+                    "employee_name": sr.get("employee_name", emp_key),
+                    "branch": sr.get("branch", ""),
+                    "target_amount": float(sr.get("target_amount") or 0),
+                    "gp_target_amount": float(sr.get("gp_target_amount") or 0),
+                }
+                if existing[emp_key]["target_amount"] or existing[emp_key]["gp_target_amount"]:
+                    copy_summary["rows_seeded"] += 1
+
+    # 2) Resigned roster — never seed targets for staff who have left.
+    from helpers.branch_scope import normalize_branch as _nb
+    resigned_names = set()
+    async for u in db.users.find({"is_active": False}, {"_id": 0, "name": 1}):
+        rn = (u.get("name") or "").upper().strip()
+        if rn:
+            resigned_names.add(rn)
+
+    # 2a) Add any salesperson seen in `sales_invoices` recently but missing here
+    #     (skip anyone who has since resigned).
+    fallback_pipeline = [
+        {"$match": {"sales_person": {"$ne": None, "$ne": ""}}},
+        {"$group": {
+            "_id": {"name": {"$toUpper": "$sales_person"}, "branch": {"$toUpper": "$branch"}},
+        }},
+    ]
+    if branch:
+        fallback_pipeline[0]["$match"]["branch"] = branch.upper()
+    async for r in db.sales_invoices.aggregate(fallback_pipeline):
+        nm = (r["_id"].get("name") or "").strip()
+        br = (r["_id"].get("branch") or "").strip()
+        if nm and nm not in existing and nm not in resigned_names:
+            existing[nm] = {"employee_name": nm, "branch": br, "target_amount": 0, "gp_target_amount": 0}
+
+    # 2b) Include EVERY active STORE employee (all designations, incl. managers)
+    #     from the user roster — even those with no sales yet — so the admin can
+    #     set a target for the whole team. Head-office (HO) staff are excluded;
+    #     resigned staff are already filtered out by the is_active check.
+    target_branch_canon = _nb(branch) if branch else None
+    async for u in db.users.find(
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "name": 1, "branch_id": 1, "branch": 1},
+    ):
+        nm = (u.get("name") or "").upper().strip()
+        if not nm:
+            continue
+        ub = _nb(u.get("branch_id") or u.get("branch") or "")
+        if not ub or ub == "HO":
+            continue  # office / unassigned — not a store employee
+        if target_branch_canon and ub != target_branch_canon:
+            continue
+        if nm not in existing:
+            existing[nm] = {"employee_name": nm, "branch": ub, "target_amount": 0, "gp_target_amount": 0}
+
+    # 3) Build workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Salesperson Targets"
+
+    headers = ["employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"]
+    ws.append(headers)
+    # Header style
+    hf = Font(bold=True, color="FFFFFF", size=11)
+    hfill = PatternFill("solid", fgColor="C04365")
+    for c in ws[1]:
+        c.font = hf
+        c.fill = hfill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+
+    for emp_key, r in sorted(existing.items()):
+        ws.append([
+            r.get("employee_name", emp_key),
+            r.get("branch", ""),
+            int(year),
+            int(month),
+            float(r.get("target_amount") or 0),
+            float(r.get("gp_target_amount") or 0),
+        ])
+
+    # Freeze header, set column widths
+    ws.freeze_panes = "A2"
+    widths = {"A": 32, "B": 14, "C": 8, "D": 8, "E": 18, "F": 18}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    # Instructions sheet
+    ins = wb.create_sheet("README")
+    notes = [
+        ["How to use this template"],
+        [""],
+        ["1. Edit the two right-most columns:"],
+        ["   • target_amount  — monthly Sales target (AED)"],
+        ["   • gp_target_amount — monthly GP target (AED)"],
+        [""],
+        ["2. Do NOT rename column headers (row 1)."],
+        ["3. employee_name + branch + year + month form the unique key — re-uploading overwrites existing rows."],
+        ["4. Leaving a row's amount as 0 will store 0 (i.e., 'no target')."],
+        ["5. After editing, save as .xlsx and re-upload via 'Upload Salesperson Targets'."],
+    ]
+    if copy_summary["source_year"] is not None:
+        notes.extend([
+            [""],
+            [f"NOTE: target columns were pre-seeded from {copy_summary['source_month']:02d}-{copy_summary['source_year']} "
+             f"({copy_summary['rows_seeded']} rows). Review and adjust before re-uploading — re-uploading "
+             f"this file as-is will copy last month's numbers into {month:02d}-{year}."],
+        ])
+    for r in notes:
+        ins.append(r)
+    ins.column_dimensions["A"].width = 110
+
+    try:
+        from helpers.excel_branding import brand_workbook
+        subtitle = f"{month:02d}-{year}  ·  Branch: {branch or 'ALL'}"
+        if copy_summary["source_year"] is not None:
+            subtitle += f"  ·  Seeded from {copy_summary['source_month']:02d}-{copy_summary['source_year']}"
+        brand_workbook(wb, title="Salesperson Targets Template",
+                       subtitle=subtitle,
+                       span_cols=6)
+    except Exception:
+        pass
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    bname = (branch or "all-branches").upper().replace(" ", "-")
+    suffix = ""
+    if copy_summary["source_year"] is not None:
+        suffix = f"_seeded-{copy_summary['source_month']:02d}-{copy_summary['source_year']}"
+    filename = f"salesperson-targets-template_{month:02d}-{year}{suffix}_{bname}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Rows-Seeded": str(copy_summary["rows_seeded"]),
+        },
+    )
+
+
+@router.post("/targets/employee/upload")
+async def upload_employee_targets_excel(
+    file: UploadFile = File(...),
+    overwrite: bool = Form(True),
+):
+    """Bulk-upsert salesperson Sales+GP targets from an Excel file.
+
+    Expected columns (case-insensitive, order-independent):
+      employee_name, branch, year, month, target_amount, gp_target_amount
+    """
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
+
+    raw_headers = []
+    header_row_idx = 1
+    for r_idx in range(1, min(15, ws.max_row + 1)):
+        row_vals = [str(c.value or "").strip().lower() for c in ws[r_idx]]
+        if "employee_name" in row_vals and "branch" in row_vals:
+            raw_headers = row_vals
+            header_row_idx = r_idx
+            break
+    if not raw_headers:
+        raw_headers = [str(c.value or "").strip().lower() for c in ws[1]]
+    required = {"employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"}
+    missing = required - set(raw_headers)
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
+    col_idx = {h: i for i, h in enumerate(raw_headers)}
+
+    updated = 0
+    inserted = 0
+    audit_inserts: List[Dict] = []
+    errors: List[str] = []
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=header_row_idx + 1, values_only=True), start=header_row_idx + 1):
+        try:
+            name = str(row[col_idx["employee_name"]] or "").strip().upper()
+            br = str(row[col_idx["branch"]] or "").strip().upper()
+            yy = int(row[col_idx["year"]] or 0)
+            mo = int(row[col_idx["month"]] or 0)
+            sales_t = float(row[col_idx["target_amount"]] or 0)
+            gp_t = float(row[col_idx["gp_target_amount"]] or 0)
+        except Exception as e:
+            errors.append(f"Row {row_idx}: parse error — {e}")
+            continue
+
+        if not name or not br or yy < 2000 or mo < 1 or mo > 12:
+            errors.append(f"Row {row_idx}: missing employee_name/branch/year/month")
+            continue
+
+        key = {"employee_name": name, "branch": br, "year": yy, "month": mo}
+        prev = await db.employee_sales_targets.find_one(key, {"_id": 0}) or {}
+        prev_sales = float(prev.get("target_amount") or 0)
+        prev_gp = float(prev.get("gp_target_amount") or 0)
+
+        if not overwrite and prev:
+            continue
+
+        await db.employee_sales_targets.update_one(
+            key,
+            {"$set": {
+                **key,
+                "target_amount": sales_t,
+                "gp_target_amount": gp_t,
+                "updated_at": datetime.now(timezone.utc),
+            }, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
+        if prev:
+            updated += 1
+        else:
+            inserted += 1
+
+        if prev_sales != sales_t or prev_gp != gp_t:
+            audit_inserts.append({
+                "audit_id": str(uuid.uuid4()),
+                "employee_name": name,
+                "branch": br,
+                "year": yy,
+                "month": mo,
+                "field_sales_prev": prev_sales,
+                "field_sales_new": sales_t,
+                "field_gp_prev": prev_gp,
+                "field_gp_new": gp_t,
+                "changed_at": datetime.now(timezone.utc),
+                "changed_by": "excel-upload",
+                "source": "excel-upload",
+            })
+
+    if audit_inserts:
+        await db.employee_target_audit.insert_many(audit_inserts)
+
+    return {
+        "success": True,
+        "rows_processed": updated + inserted,
+        "inserted": inserted,
+        "updated": updated,
+        "audit_entries": len(audit_inserts),
+        "errors": errors,
+    }
+
+
+# ============ UNASSIGNED SALESPEOPLE (no director_id) ============
+# Helps directors / superadmins quickly identify salespeople who haven't been
+# linked to a primary director and one-click-claim them. Without this mapping,
+# multiple directors sharing a branch see each other's salespeople.
+
+
+
+@router.get("/targets/unassigned-salespeople")
+async def get_unassigned_salespeople(
+    employee_id: Optional[str] = Query(None, description="Caller's employee_id for branch scoping"),
+):
+    """Salespeople (those who appear in sales_invoices) with no director_id set.
+
+    For directors/managers, scoped to their assigned branches. For
+    superadmin / coo / md / chairman, returns all unassigned salespeople
+    across the company.
+
+    Returns: {count, can_assign, director_employee_id, salespeople:[{name, branch}]}.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    # 1. Names that actually appear in sales_invoices
+    sp_names_raw = await db[SALES_COL].distinct("sales_person")
+    sp_names = {str(sp).upper().strip() for sp in sp_names_raw if sp and str(sp).strip()}
+
+    # 2. Lookup users matching those names with NO director_id
+    user_query: Dict = {
+        "name": {"$in": list(sp_names)},
+        "is_active": {"$ne": False},
+        "$or": [
+            {"director_id": {"$exists": False}},
+            {"director_id": None},
+            {"director_id": ""},
+        ],
+    }
+    unassigned = []
+    async for u in db.users.find(
+        user_query,
+        {"_id": 0, "name": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1,
+         "employee_id": 1, "designation": 1, "department": 1, "section": 1, "role": 1},
+    ):
+        unassigned.append(u)
+
+    # 2b. Branches that already have a Director assigned in Branch Management.
+    # A salesperson whose branch has a configured director is considered owned
+    # by that branch director — the Branch Management "approver" IS the line of
+    # ownership — so they must NOT appear as "unassigned" even if the per-user
+    # director_id cascade (routes/branches.py, v213.68) has not yet run for
+    # them (e.g. directors were set before the cascade existed). This keeps the
+    # unassigned banner in sync with what the admin sets on Branch Management.
+    branches_with_director: set = set()
+    async for b in db.masters.find(
+        {"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}
+    ):
+        meta = b.get("metadata") or {}
+        if str(meta.get("director_id") or "").strip():
+            canon = normalize_branch(b.get("value") or meta.get("branch_id") or "")
+            if canon:
+                branches_with_director.add(canon)
+
+    def branch_has_director(u: Dict) -> bool:
+        u_branches = u.get("assigned_branches") or [u.get("branch") or u.get("branch_id") or ""]
+        u_norm = {normalize_branch(b) for b in u_branches if b}
+        return bool(u_norm & branches_with_director)
+
+    # 3. Branch-scope for non-admin callers
+    allowed: Optional[List[str]] = None
+    actor_role = ""
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        actor = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+        actor_role = (actor or {}).get("role", "").lower()
+
+    def in_scope(u: Dict) -> bool:
+        if allowed is None:
+            return True  # global view
+        u_branches = u.get("assigned_branches") or [u.get("branch") or u.get("branch_id") or ""]
+        u_norm = {normalize_branch(b) for b in u_branches if b}
+        return bool(u_norm & set(allowed))
+
+    rows = [
+        {
+            "name": u.get("name"),
+            "branch": (u.get("branch") or u.get("branch_id") or
+                       (u.get("assigned_branches") or [""])[0] or ""),
+            "designation": u.get("designation") or "",
+            "employee_id": u.get("employee_id") or "",
+        }
+        for u in unassigned if in_scope(u) and _is_sales_target_eligible(u) and not branch_has_director(u)
+    ]
+    rows.sort(key=lambda r: (r.get("branch") or "", r.get("name") or ""))
+
+    # Only directors can self-assign; admins manage via Employee Management.
+    can_assign = actor_role == "director"
+
+    return {
+        "count": len(rows),
+        "can_assign": can_assign,
+        "director_employee_id": employee_id if can_assign else None,
+        "scope": "global" if allowed is None else "branch",
+        "salespeople": rows,
+    }
+
+
+@router.post("/targets/assign-director")
+async def assign_director_to_salespeople(
+    data: Dict,
+    assigned_by: str = Query(..., description="Caller's employee_id (must be director/admin role)"),
+):
+    """Set director_id on one or more user documents.
+
+    Body: {employee_ids: ["045", "159"], director_employee_id: "043"}
+       or (legacy): {employee_names: ["NAME1"], director_employee_id: "043"}
+
+    Authorization: only director (claiming for self), coo, md, chairman, or
+    superadmin may write director_id. A director may only assign to themselves.
+    """
+    actor = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "role": 1, "name": 1})
+    if not actor:
+        raise HTTPException(status_code=404, detail=f"Caller {assigned_by} not found")
+    actor_role = (actor.get("role") or "").lower()
+    allowed_roles = {"director", "coo", "md", "chairman", "superadmin"}
+    if actor_role not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Role '{actor_role}' not permitted to assign directors. Required: {sorted(allowed_roles)}"
+        )
+
+    target_director = (data.get("director_employee_id") or "").strip()
+    employee_ids: List[str] = [str(eid).strip() for eid in (data.get("employee_ids") or []) if str(eid).strip()]
+    names: List[str] = [str(n).upper().strip() for n in (data.get("employee_names") or []) if str(n).strip()]
+    if not target_director or (not employee_ids and not names):
+        raise HTTPException(status_code=400, detail="employee_ids (or employee_names) and director_employee_id are required")
+
+    # Director can only claim to themselves
+    if actor_role == "director" and target_director != assigned_by:
+        raise HTTPException(
+            status_code=403,
+            detail="Directors may only assign salespeople to themselves."
+        )
+
+    # Confirm the target director exists & is actually a director
+    director_doc = await db.users.find_one(
+        {"employee_id": target_director},
+        {"_id": 0, "role": 1, "name": 1}
+    )
+    if not director_doc:
+        raise HTTPException(status_code=404, detail=f"Target director {target_director} not found")
+    if (director_doc.get("role") or "").lower() != "director":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Target user {target_director} is role '{director_doc.get('role')}', not director"
+        )
+
+    # Prefer employee_id (unique) over name (potential duplicates)
+    match_filter: Dict
+    if employee_ids:
+        match_filter = {"employee_id": {"$in": employee_ids}}
+    else:
+        match_filter = {"name": {"$in": names}}
+
+    res = await db.users.update_many(
+        match_filter,
+        {"$set": {"director_id": target_director, "director_updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+
+    return {
+        "success": True,
+        "matched": res.matched_count,
+        "modified": res.modified_count,
+        "director_employee_id": target_director,
+        "director_name": director_doc.get("name"),
+    }
+
+
+# ============ GP RECONCILIATION CSV EXPORT ============
+# Streams a per-row safe-GP breakdown for a branch + month so users can
+# verify the dashboard against their Excel without leaving the app.
+
+@router.get("/gp-reconciliation/export")
+async def export_gp_reconciliation(
+    year: int = Query(...),
+    month: int = Query(...),
+    branch: Optional[str] = Query(None, description="Filter to a single branch (case-insensitive)"),
+    employee_id: Optional[str] = Query(None, description="For director / manager scoping"),
+    format: str = Query("csv", regex="^(csv|xlsx)$", description="csv (plain) or xlsx (color-coded)"),
+):
+    """Per-invoice GP breakdown export. Columns: date, invoice, salesperson,
+    article_type, category, net_amount, collected_making, making_cost,
+    stone_collected, stone_cost, discount, gp, gp_pct.
+
+    `format=xlsx` returns a coloured workbook: red for negative GP, amber for
+    GP% < 3%, green for GP% > 8%. `format=csv` is the plain default.
+
+    Director / manager callers are scoped to their assigned branches.
+    """
+    from helpers.branch_scope import get_user_allowed_branches
+
+    # Date range
+    from calendar import monthrange
+    last_day = monthrange(year, month)[1]
+    start = f"{year}-{month:02d}-01"
+    end = f"{year}-{month:02d}-{last_day:02d}"
+
+    # Branch scoping
+    allowed_branches: Optional[List[str]] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = list(allowed)
+
+    target_branches: Optional[List[str]] = None
+    if branch:
+        b_norm = branch.strip().upper()
+        if allowed_branches is not None and b_norm not in {a.upper() for a in allowed_branches}:
+            raise HTTPException(status_code=403, detail=f"You don't have access to branch '{branch}'")
+        target_branches = [b_norm]
+    elif allowed_branches is not None:
+        target_branches = [a.upper() for a in allowed_branches]
+
+    match: Dict = {"date": {"$gte": start, "$lte": end}}
+    if target_branches:
+        match["branch"] = {"$in": target_branches}
+
+    HEADERS = [
+        "Date", "Invoice", "Branch", "Salesperson", "Article Type", "Category",
+        "Net Amount (AED)", "Collected Making (AED)", "Making Cost (AED)",
+        "Stone Collected (AED)", "Stone Cost (AED)", "Discount (AED)",
+        "GP (AED)", "GP %",
+    ]
+    proj = {
+        "_id": 0, "date": 1, "invoice_no": 1, "branch": 1, "sales_person": 1,
+        "article_type": 1, "category": 1, "net_amount": 1,
+        "collected_making": 1, "making_cost": 1,
+        "stone_collected": 1, "stone_cost": 1, "discount": 1, "profit": 1,
+    }
+
+    def _row_values(r: Dict) -> List:
+        net = float(r.get("net_amount") or 0)
+        cm = max(float(r.get("collected_making") or 0), 0.0)
+        mc = float(r.get("making_cost") or 0)
+        sc_collected = max(float(r.get("stone_collected") or 0), 0.0)
+        sc_cost = float(r.get("stone_cost") or 0)
+        disc = float(r.get("discount") or 0)
+        article = r.get("article_type") or ""
+        if article in ("GJW", "GCGB"):
+            gp = (cm - mc) + (sc_collected - sc_cost)
+        else:
+            gp = float(r.get("profit") or 0)
+        gp_pct = round(gp / net * 100, 2) if net else 0.0
+        return [
+            r.get("date") or "",
+            r.get("invoice_no") or "",
+            r.get("branch") or "",
+            r.get("sales_person") or "",
+            article,
+            r.get("category") or "",
+            round(net, 2), round(cm, 2), round(mc, 2),
+            round(sc_collected, 2), round(sc_cost, 2), round(disc, 2),
+            round(gp, 2), round(gp_pct, 2),
+        ]
+
+    fname_branch = (target_branches[0] if target_branches and len(target_branches) == 1 else "all-branches")
+
+    if format == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+        from io import BytesIO
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"{fname_branch[:20]}_{year}-{month:02d}"
+
+        # Styles
+        header_fill = PatternFill(start_color="8B1A3A", end_color="8B1A3A", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True, size=11)
+        red_fill = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")
+        amber_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+        green_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+        footer_fill = PatternFill(start_color="2D1B27", end_color="2D1B27", fill_type="solid")
+        footer_font = Font(color="FFFFFF", bold=True, size=11)
+        thick_border = Border(top=Side(style="medium", color="8B1A3A"))
+
+        # Header row (sheet 1)
+        for col_idx, h in enumerate(HEADERS, 1):
+            cell = ws.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        # Data rows + per-salesperson AND per-category aggregation
+        from collections import defaultdict
+        sp_agg: Dict[str, Dict[str, float]] = defaultdict(lambda: {
+            "branch": "", "bills": 0, "sales": 0.0, "gp": 0.0,
+            "neg_rows": 0, "low_margin_rows": 0, "high_margin_rows": 0,
+        })
+        cat_agg: Dict[str, Dict[str, float]] = defaultdict(lambda: {
+            "rows": 0, "sales": 0.0, "gp": 0.0,
+            "neg_rows": 0, "low_margin_rows": 0, "high_margin_rows": 0,
+            "invoices": set(),
+        })
+        total_sales = total_gp = 0.0
+        invoice_set: set = set()
+
+        row_idx = 2
+        cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
+        async for r in cursor:
+            values = _row_values(r)
+            net = values[6]; gp = values[12]; gp_pct = values[13]
+            fill = None
+            if gp < 0:
+                fill = red_fill
+            elif net > 0 and gp_pct < 3:
+                fill = amber_fill
+            elif gp_pct > 8:
+                fill = green_fill
+            for col_idx, v in enumerate(values, 1):
+                cell = ws.cell(row=row_idx, column=col_idx, value=v)
+                if fill is not None:
+                    cell.fill = fill
+            row_idx += 1
+
+            # Aggregate per salesperson AND per category
+            sp = (r.get("sales_person") or "—").strip().upper()
+            br = (r.get("branch") or "").upper()
+            cat = (r.get("category") or "—").strip().upper() or "—"
+            agg = sp_agg[sp]
+            if not agg["branch"]:
+                agg["branch"] = br
+            agg["sales"] += net
+            agg["gp"] += gp
+            inv = r.get("invoice_no") or ""
+            if inv:
+                invoice_set.add((sp, inv))
+            if gp < 0: agg["neg_rows"] += 1
+            elif net > 0 and gp_pct < 3: agg["low_margin_rows"] += 1
+            elif gp_pct > 8: agg["high_margin_rows"] += 1
+
+            cat_a = cat_agg[cat]
+            cat_a["rows"] += 1
+            cat_a["sales"] += net
+            cat_a["gp"] += gp
+            if inv:
+                cat_a["invoices"].add(inv)
+            if gp < 0: cat_a["neg_rows"] += 1
+            elif net > 0 and gp_pct < 3: cat_a["low_margin_rows"] += 1
+            elif gp_pct > 8: cat_a["high_margin_rows"] += 1
+
+            total_sales += net
+            total_gp += gp
+
+        # Footer totals row
+        weighted_pct = round(total_gp / total_sales * 100, 2) if total_sales else 0.0
+        footer_values = [
+            "TOTALS", "", "", "", "", "",
+            round(total_sales, 2), "", "", "", "", "",
+            round(total_gp, 2), weighted_pct,
+        ]
+        for col_idx, v in enumerate(footer_values, 1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx > 5 else "center", vertical="center")
+
+        # Column widths + freeze
+        widths = [12, 18, 12, 26, 12, 18, 14, 16, 14, 14, 14, 14, 14, 8]
+        for col_idx, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(col_idx)].width = w
+        ws.freeze_panes = "A2"
+
+        # ---- Sheet 2: Per-salesperson summary ----
+        ws2 = wb.create_sheet("By Salesperson")
+        SP_HEADERS = [
+            "Salesperson", "Branch", "Bills",
+            "Sales (AED)", "GP (AED)", "GP %",
+            "Negative-GP rows", "Low-margin rows (<3%)", "High-margin rows (>8%)",
+        ]
+        for col_idx, h in enumerate(SP_HEADERS, 1):
+            cell = ws2.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        # Count distinct invoices per salesperson
+        bills_by_sp: Dict[str, int] = defaultdict(int)
+        for sp, _inv in invoice_set:
+            bills_by_sp[sp] += 1
+
+        # Sort salespeople by GP descending so leaders are at top
+        sorted_sp = sorted(sp_agg.items(), key=lambda x: -x[1]["gp"])
+        sp_total_sales = sp_total_gp = 0.0
+        r2 = 2
+        for sp, info in sorted_sp:
+            sales = round(info["sales"], 2)
+            gp = round(info["gp"], 2)
+            pct = round(gp / sales * 100, 2) if sales else 0.0
+            row_vals = [
+                sp, info["branch"], bills_by_sp.get(sp, 0),
+                sales, gp, pct,
+                info["neg_rows"], info["low_margin_rows"], info["high_margin_rows"],
+            ]
+            row_fill = None
+            if gp < 0:
+                row_fill = red_fill
+            elif pct < 3 and sales > 0:
+                row_fill = amber_fill
+            elif pct > 8:
+                row_fill = green_fill
+            for col_idx, v in enumerate(row_vals, 1):
+                cell = ws2.cell(row=r2, column=col_idx, value=v)
+                if row_fill is not None:
+                    cell.fill = row_fill
+            sp_total_sales += sales
+            sp_total_gp += gp
+            r2 += 1
+
+        # Footer row in sheet 2
+        sp_weighted_pct = round(sp_total_gp / sp_total_sales * 100, 2) if sp_total_sales else 0.0
+        sp_footer = [
+            "TOTALS", "", sum(bills_by_sp.values()),
+            round(sp_total_sales, 2), round(sp_total_gp, 2), sp_weighted_pct,
+            sum(i["neg_rows"] for _, i in sp_agg.items()),
+            sum(i["low_margin_rows"] for _, i in sp_agg.items()),
+            sum(i["high_margin_rows"] for _, i in sp_agg.items()),
+        ]
+        for col_idx, v in enumerate(sp_footer, 1):
+            cell = ws2.cell(row=r2, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx >= 3 else "center")
+
+        sp_widths = [28, 14, 8, 14, 14, 8, 14, 18, 18]
+        for col_idx, w in enumerate(sp_widths, 1):
+            ws2.column_dimensions[get_column_letter(col_idx)].width = w
+        ws2.freeze_panes = "A2"
+
+        # ---- Sheet 3: Per-category summary ----
+        ws3 = wb.create_sheet("By Category")
+        CAT_HEADERS = [
+            "Category", "Bills", "Lines",
+            "Sales (AED)", "GP (AED)", "GP %",
+            "Negative-GP rows", "Low-margin rows (<3%)", "High-margin rows (>8%)",
+        ]
+        for col_idx, h in enumerate(CAT_HEADERS, 1):
+            cell = ws3.cell(row=1, column=col_idx, value=h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        sorted_cat = sorted(cat_agg.items(), key=lambda x: -x[1]["sales"])
+        cat_total_sales = cat_total_gp = 0.0
+        cat_total_lines = cat_total_bills = 0
+        r3 = 2
+        for cat, info in sorted_cat:
+            sales = round(info["sales"], 2)
+            gp = round(info["gp"], 2)
+            pct = round(gp / sales * 100, 2) if sales else 0.0
+            bills = len(info["invoices"])
+            row_vals = [
+                cat, bills, info["rows"],
+                sales, gp, pct,
+                info["neg_rows"], info["low_margin_rows"], info["high_margin_rows"],
+            ]
+            row_fill = None
+            if gp < 0:
+                row_fill = red_fill
+            elif sales > 0 and pct < 3:
+                row_fill = amber_fill
+            elif pct > 8:
+                row_fill = green_fill
+            for col_idx, v in enumerate(row_vals, 1):
+                cell = ws3.cell(row=r3, column=col_idx, value=v)
+                if row_fill is not None:
+                    cell.fill = row_fill
+            cat_total_sales += sales
+            cat_total_gp += gp
+            cat_total_lines += info["rows"]
+            cat_total_bills += bills
+            r3 += 1
+
+        cat_weighted_pct = round(cat_total_gp / cat_total_sales * 100, 2) if cat_total_sales else 0.0
+        cat_footer = [
+            "TOTALS", cat_total_bills, cat_total_lines,
+            round(cat_total_sales, 2), round(cat_total_gp, 2), cat_weighted_pct,
+            sum(i["neg_rows"] for _, i in cat_agg.items()),
+            sum(i["low_margin_rows"] for _, i in cat_agg.items()),
+            sum(i["high_margin_rows"] for _, i in cat_agg.items()),
+        ]
+        for col_idx, v in enumerate(cat_footer, 1):
+            cell = ws3.cell(row=r3, column=col_idx, value=v)
+            cell.fill = footer_fill
+            cell.font = footer_font
+            cell.border = thick_border
+            cell.alignment = Alignment(horizontal="right" if col_idx >= 2 else "center")
+
+        cat_widths = [22, 8, 10, 14, 14, 8, 14, 18, 18]
+        for col_idx, w in enumerate(cat_widths, 1):
+            ws3.column_dimensions[get_column_letter(col_idx)].width = w
+        ws3.freeze_panes = "A2"
+
+        # Apply Nishka brand band (logo + title + tagline) to all sheets.
+        # `brand_all_sheets` inserts 5 rows at the top of each sheet, so
+        # the existing data + freeze_panes shift down automatically.
+        try:
+            from helpers.excel_branding import brand_all_sheets
+            from calendar import month_name as _mn
+            period_label = f"{_mn[month]} {year}"
+            scope_label = fname_branch.replace("-", " ").upper()
+            brand_all_sheets(
+                wb,
+                title=f"GP Reconciliation · {scope_label}",
+                subtitle=f"Nishka Jewellery · {period_label}",
+                span_cols=14,
+            )
+            # After branding, header rows are now at row 6 (band occupies 1-5),
+            # so the freeze on each sheet should sit just below the band header.
+            for sheet in wb.sheetnames:
+                wb[sheet].freeze_panes = "A7"
+        except Exception as _be:
+            logger.warning(f"gp-reconciliation: branding skipped — {_be}")
+
+        bio = BytesIO()
+        wb.save(bio)
+        bio.seek(0)
+        filename = f"gp-reconciliation_{month:02d}-{year}_{fname_branch}.xlsx"
+        return StreamingResponse(
+            iter([bio.getvalue()]),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Default: plain CSV
+    async def csv_iter():
+        buf = StringIO()
+        w = csv.writer(buf)
+        w.writerow(HEADERS)
+        yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+
+        cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
+        async for r in cursor:
+            w.writerow(_row_values(r))
+            yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+
+    filename = f"gp-reconciliation_{month:02d}-{year}_{fname_branch}.csv"
+    return StreamingResponse(
+        csv_iter(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ============ TARGET SUGGESTIONS ============
+# Suggests next-month sales targets per salesperson based on last 3 months of
+# actual sales × 1.10 (10% growth nudge). Helps directors avoid typing numbers
+# blindly — they can auto-fill, then review and adjust before saving.
+
+@router.get("/targets/suggestions")
+async def get_target_suggestions(
+    year: int = Query(...),
+    month: int = Query(...),
+    growth_pct: float = Query(10.0, ge=-50, le=200, description="Growth percent over 3-month avg"),
+    months_lookback: int = Query(3, ge=1, le=12),
+    employee_id: Optional[str] = Query(None, description="For role-based branch scoping"),
+):
+    """Per-salesperson suggested targets: avg(last N months sales) × (1 + growth_pct/100).
+
+    Returns a map keyed by sales_person → suggested target AED + the underlying
+    monthly history so the UI can show 'why this number'.
+    """
+    import calendar
+
+    # Build the lookback window — N calendar months ending the month BEFORE the target month
+    months: list[tuple[int, int]] = []
+    yy, mm = year, month
+    for _ in range(int(months_lookback)):
+        # Step back one month
+        if mm == 1:
+            yy -= 1; mm = 12
+        else:
+            mm -= 1
+        months.append((yy, mm))
+
+    if not months:
+        return {"year": year, "month": month, "suggestions": [], "history_months": []}
+
+    # Build list of date-range matchers for the $or
+    date_clauses = []
+    for (yy, mm) in months:
+        last_day = calendar.monthrange(yy, mm)[1]
+        date_clauses.append({
+            "date": {"$gte": f"{yy}-{mm:02d}-01", "$lte": f"{yy}-{mm:02d}-{last_day}"}
+        })
+
+    pipeline = [
+        {"$match": {"$or": date_clauses, "sales_person": {"$ne": None, "$exists": True, "$ne": ""}}},
+        {"$group": {
+            "_id": {
+                "sp": "$sales_person",
+                "branch": "$branch",
+                "year": {"$toInt": {"$substr": ["$date", 0, 4]}},
+                "month": {"$toInt": {"$substr": ["$date", 5, 2]}},
+            },
+            "sales": {"$sum": "$net_amount"},
+            "gp": {"$sum": SAFE_GP_EXPR},
+        }},
+    ]
+
+    # name -> {branch, monthly: {(y,m): {sales, gp}}}
+    by_sp: dict = {}
+    async for r in db[SALES_COL].aggregate(pipeline):
+        sp = (r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        bucket = by_sp.setdefault(sp, {"branch": r["_id"].get("branch") or "", "monthly": {}})
+        bucket["monthly"][(r["_id"]["year"], r["_id"]["month"])] = {
+            "sales": float(r.get("sales") or 0),
+            "gp": float(r.get("gp") or 0),
+        }
+
+    # Look up historical targets for each (salesperson, year, month) so we can
+    # show achievement % per month — used by the trend sparkline in the UI.
+    target_lookup: dict = {}
+    target_query = {
+        "year": {"$in": list({yy for (yy, _) in months})},
+        "month": {"$in": list({mm for (_, mm) in months})},
+    }
+    async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
+        key = (
+            (t.get("employee_name") or "").upper().strip(),
+            int(t.get("year") or 0),
+            int(t.get("month") or 0),
+        )
+        target_lookup[key] = float(t.get("target_amount") or 0)
+
+    factor = 1.0 + float(growth_pct) / 100.0
+    suggestions = []
+    for sp, info in by_sp.items():
+        history = []
+        for (yy, mm) in months:
+            cell = info["monthly"].get((yy, mm), {"sales": 0.0, "gp": 0.0})
+            cell_gp_pct = round((cell["gp"] / cell["sales"]) * 100, 2) if cell["sales"] else 0.0
+            t_amt = target_lookup.get((sp.upper().strip(), yy, mm), 0.0)
+            ach_pct = round((cell["sales"] / t_amt) * 100, 1) if t_amt else None
+            history.append({
+                "year": yy, "month": mm,
+                "sales": round(cell["sales"], 2),
+                "gp": round(cell["gp"], 2),
+                "gp_pct": cell_gp_pct,
+                "target": round(t_amt, 2),
+                "achievement_pct": ach_pct,
+            })
+
+        # Trend slope (linear regression) — uses achievement_pct when available,
+        # falls back to raw sales so we can still classify direction even when
+        # no historical targets were set. History is reverse-chronological in
+        # `months` so reverse it for x = time-ascending.
+        chronological = list(reversed(history))
+        ach_series = [h["achievement_pct"] for h in chronological if h["achievement_pct"] is not None]
+        if len(ach_series) >= 2:
+            series = ach_series
+            unit = "pts"
+        else:
+            series = [h["sales"] for h in chronological]
+            unit = "sales"
+
+        n = len(series)
+        if n >= 2:
+            sx = sum(range(n))
+            sy = sum(series)
+            sxy = sum(i * v for i, v in enumerate(series))
+            sxx = sum(i * i for i in range(n))
+            denom = (n * sxx) - (sx * sx)
+            slope = ((n * sxy) - (sx * sy)) / denom if denom else 0.0
+            mean_y = sy / n if n else 0.0
+            # For sales-based slope, compare slope as % of mean to make the
+            # threshold scale-invariant.
+            slope_pct_of_mean = (slope / mean_y) * 100 if mean_y else 0.0
+
+            if unit == "pts":
+                if slope > 5:    trend_arrow, trend_label = "up",   "improving"
+                elif slope < -5: trend_arrow, trend_label = "down", "declining"
+                else:            trend_arrow, trend_label = "flat", "stable"
+            else:  # sales-based — use % of mean threshold
+                if slope_pct_of_mean > 5:    trend_arrow, trend_label = "up",   "improving"
+                elif slope_pct_of_mean < -5: trend_arrow, trend_label = "down", "declining"
+                else:                        trend_arrow, trend_label = "flat", "stable"
+            trend_slope = round(slope, 2)
+        else:
+            trend_arrow, trend_label, trend_slope = "flat", "insufficient data", 0.0
+        avg_sales = sum(h["sales"] for h in history) / max(len(history), 1)
+        total_sales = sum(h["sales"] for h in history)
+        total_gp = sum(h["gp"] for h in history)
+        avg_gp_pct = round((total_gp / total_sales) * 100, 2) if total_sales else 0.0
+        suggested = round(avg_sales * factor, 0)
+
+        # GP health classification — used to amber-flag low-margin salespeople
+        # so directors don't set aggressive sales targets on margin-leaky reps.
+        if avg_gp_pct < 0:
+            gp_health = "loss"
+            gp_note = "Loss-making — investigate before setting any target"
+        elif avg_gp_pct < 3:
+            gp_health = "low"
+            gp_note = f"Low GP% ({avg_gp_pct}%) — consider a conservative target or coaching"
+        elif avg_gp_pct < 5:
+            gp_health = "watch"
+            gp_note = f"Borderline GP% ({avg_gp_pct}%) — monitor closely"
+        else:
+            gp_health = "good"
+            gp_note = ""
+
+        suggestions.append({
+            "salesperson": sp,
+            "branch": info["branch"],
+            "history": history,
+            "avg_sales": round(avg_sales, 2),
+            "avg_gp_pct": avg_gp_pct,
+            "gp_health": gp_health,
+            "gp_note": gp_note,
+            "suggested_target": suggested,
+            "growth_pct": growth_pct,
+            "trend_arrow": trend_arrow,
+            "trend_label": trend_label,
+            "trend_slope": trend_slope,
+        })
+
+    suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
+
+    # Apply scoping (directors limited to either their assigned salespeople OR
+    # branches; admins bypass).
+    scope_mode = "global"
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches, normalize_branch, get_directee_names
+        directees = await get_directee_names(db, employee_id)
+        if directees:
+            # OPTION A — director_id mapping is set up. Only show those salespeople.
+            suggestions = [s for s in suggestions if (s.get("salesperson") or "").upper().strip() in directees]
+            scope_mode = "director_id"
+        else:
+            allowed = await get_user_allowed_branches(db, employee_id)
+            if allowed is not None:
+                allowed_set = set(allowed)
+                suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
+                scope_mode = "branch_fallback"
+
+    return {
+        "year": year,
+        "month": month,
+        "growth_pct": growth_pct,
+        "history_months": [{"year": yy, "month": mm} for (yy, mm) in months],
+        "count": len(suggestions),
+        "scope_mode": scope_mode,
+        "suggestions": suggestions,
+    }
+
+
+# ============ PERFORMANCE REVIEW ============
+# Director-only monthly review screen — for any past month, who hit / missed
+# their target, by how much, and which categories under-delivered. Surfaces
+# patterns that drive the monthly review meeting.
+
+@router.get("/targets/branch-curve")
+async def get_branch_target_curve(
+    source_branch: str = Query(..., description="Branch to lift the per-rank curve FROM (e.g. KARAMA)"),
+    dest_branch: str = Query(..., description="Branch to project targets ONTO (e.g. MUSAFFAH)"),
+    year: int = Query(..., description="Target year for the projection (e.g. 2026)"),
+    month: int = Query(..., ge=1, le=12, description="Target month 1..12"),
+    source_year: Optional[int] = Query(None, description="Year to read source-branch curve from (default = year)"),
+    source_month: Optional[int] = Query(None, description="Month to read source-branch curve from (default = month-1)"),
+):
+    """v213.56 — "Apply branch curve" projection.
+
+    Lifts the per-rank GP-target curve from a SOURCE branch (e.g. KARAMA in
+    April) and projects it onto the SALESPEOPLE LIST of the DEST branch
+    (e.g. MUSAFFAH in May). HR uses this for monthly planning sessions
+    when they want to align target ambition across branches WITHOUT
+    one-by-one tweaks.
+
+    Algorithm (intentionally simple — explainable to non-engineering
+    leadership):
+      1. Read source-branch salespeople's GP targets for (source_year,
+         source_month). Sort DESC → curve = [T1, T2, T3, …].
+      2. Read dest-branch salespeople from the latest target snapshot for
+         (year, month) — preserves whatever order ops uses. If no
+         snapshot, list all sales_invoices.sales_person rows tagged to
+         dest_branch and rank by last-30-day GP.
+      3. Map by rank: dest[i].suggested_gp_target = curve[min(i, len-1)].
+      4. The matching sales target uses the source-branch's per-rank
+         GP-to-sales ratio when available; falls back to dest's existing
+         sales target × (curve[i] / dest_current_gp[i]).
+    """
+    if not source_branch or not dest_branch:
+        raise HTTPException(status_code=400, detail="source_branch and dest_branch are required")
+
+    src_year = source_year or year
+    src_month = source_month or (month - 1 if month > 1 else 12)
+    if src_month == 12 and src_year == year and month == 1:
+        src_year -= 1
+
+    # 1. Source curve — GP targets descending.
+    source_targets: List[Dict] = []
+    async for doc in db[EMP_TARGETS_COL].find(
+        {"branch": source_branch.upper(), "year": src_year, "month": src_month},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+    ):
+        source_targets.append(doc)
+    if not source_targets:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No source targets found for {source_branch.upper()} {src_year}-{src_month:02d}. "
+                   f"Pick a month where {source_branch.upper()} has saved targets first.",
+        )
+
+    source_curve = sorted(
+        source_targets,
+        key=lambda x: -(x.get("gp_target_amount") or 0),
+    )
+    # Drop zeros from the curve — they'd dilute the projection.
+    source_curve = [s for s in source_curve if (s.get("gp_target_amount") or 0) > 0]
+    if not source_curve:
+        raise HTTPException(
+            status_code=404,
+            detail=f"All {source_branch.upper()} {src_year}-{src_month:02d} targets are zero — no curve to lift.",
+        )
+
+    # Per-rank GP-to-sales ratio so we can derive a sales target too.
+    src_ratios: List[float] = []
+    for s in source_curve:
+        sales_t = s.get("target_amount") or 0
+        gp_t = s.get("gp_target_amount") or 0
+        src_ratios.append((gp_t / sales_t) if sales_t > 0 else 0.0)
+
+    # 2. Destination list — prefer the existing target snapshot to preserve
+    # the salesperson ORDER ops sees; fall back to invoice-driven discovery.
+    dest_rows: List[Dict] = []
+    async for doc in db[EMP_TARGETS_COL].find(
+        {"branch": dest_branch.upper(), "year": year, "month": month},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+    ):
+        dest_rows.append(doc)
+
+    if not dest_rows:
+        # Discover from sales_invoices over last 60 days.
+        from datetime import datetime as _dt, timedelta as _td
+        cutoff = (_dt.now() - _td(days=60)).strftime("%Y-%m-%d")
+        pipeline = [
+            {"$match": {"branch": dest_branch.upper(), "date": {"$gte": cutoff}}},
+            {"$group": {
+                "_id": "$sales_person",
+                "gp_30d": {"$sum": "$profit"},
+                "sales_30d": {"$sum": "$net_amount"},
+            }},
+            {"$sort": {"gp_30d": -1}},
+        ]
+        async for r in db.sales_invoices.aggregate(pipeline):
+            dest_rows.append({
+                "employee_id": "",
+                "employee_name": r["_id"],
+                "target_amount": 0,
+                "gp_target_amount": 0,
+                "_gp_30d": r.get("gp_30d", 0),
+            })
+
+    if not dest_rows:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No salespeople found for {dest_branch.upper()} in {year}-{month:02d} or recent invoices.",
+        )
+
+    # 3. Sort destination by current GP target DESC so the rank mapping is
+    # meaningful (top performer maps to top of curve). Tie-break on existing
+    # sales target, then on the 30-day GP discovery proxy.
+    dest_rows.sort(
+        key=lambda x: (
+            -(x.get("gp_target_amount") or 0),
+            -(x.get("target_amount") or 0),
+            -(x.get("_gp_30d") or 0),
+        ),
+    )
+
+    # 4. Map per-rank.
+    projections: List[Dict] = []
+    n_src = len(source_curve)
+    for i, d in enumerate(dest_rows):
+        src_idx = min(i, n_src - 1)
+        src = source_curve[src_idx]
+        new_gp = float(src.get("gp_target_amount") or 0)
+        # Sales target — try the source's own ratio; fall back to dest's
+        # current ratio when source has none.
+        ratio = src_ratios[src_idx] if src_idx < len(src_ratios) and src_ratios[src_idx] > 0 else 0
+        new_sales = (new_gp / ratio) if ratio > 0 else float(d.get("target_amount") or 0)
+
+        projections.append({
+            "employee_id": d.get("employee_id") or "",
+            "employee_name": d.get("employee_name", ""),
+            "current_target_amount": float(d.get("target_amount") or 0),
+            "current_gp_target_amount": float(d.get("gp_target_amount") or 0),
+            "suggested_target_amount": round(new_sales, 0),
+            "suggested_gp_target_amount": round(new_gp, 0),
+            "rank_mapped_from": src_idx + 1,
+            "source_rank_name": src.get("employee_name", ""),
+            "source_rank_target": new_gp,
+        })
+
+    return {
+        "source_branch": source_branch.upper(),
+        "source_year": src_year,
+        "source_month": src_month,
+        "source_curve_size": n_src,
+        "dest_branch": dest_branch.upper(),
+        "dest_year": year,
+        "dest_month": month,
+        "dest_size": len(dest_rows),
+        "projections": projections,
+    }
+
+
+@router.get("/targets/growth-projection")
+async def get_growth_projection(
+    growth_pct: float = Query(..., description="MoM growth %, e.g. 15 = +15%"),
+    year: int = Query(..., description="Target year for the projection"),
+    month: int = Query(..., ge=1, le=12, description="Target month 1..12"),
+    ref_year: Optional[int] = Query(None, description="Reference year for actuals (default = previous month's year)"),
+    ref_month: Optional[int] = Query(None, description="Reference month for actuals (default = previous month)"),
+    branch: Optional[str] = Query(None, description="Filter to a single branch (Directors). Omit for all branches."),
+):
+    """v213.57 — Growth-based bulk target projection.
+
+    Pick a target MoM growth % (e.g. +15%), and the endpoint computes
+    `suggested_gp_target = ref_actual_gp × (1 + growth_pct/100)` for every
+    salesperson active in `(ref_year, ref_month)`. The same multiplier is
+    applied to `sales_amount` to produce a sales target.
+
+    HQ users (no `branch` filter) get every branch's projection in one
+    call. Directors pass their `branch_id` so they only see their own.
+
+    Why this matters: combined with `branch-curve`, HR can draft a full
+    quarterly plan in minutes — pick +15% growth, preview every branch's
+    new curve, apply per branch, save.
+    """
+    if growth_pct < -50 or growth_pct > 500:
+        raise HTTPException(status_code=400, detail="growth_pct must be between -50 and 500")
+
+    r_year = ref_year or year
+    r_month = ref_month or (month - 1 if month > 1 else 12)
+    if r_month == 12 and r_year == year and month == 1:
+        r_year -= 1
+
+    multiplier = 1.0 + (growth_pct / 100.0)
+
+    # Aggregate actuals from sales_invoices for the reference month.
+    date_from = f"{r_year:04d}-{r_month:02d}-01"
+    # Last day of month
+    from calendar import monthrange
+    last_day = monthrange(r_year, r_month)[1]
+    date_to = f"{r_year:04d}-{r_month:02d}-{last_day:02d}"
+
+    match_stage = {
+        "date": {"$gte": date_from, "$lte": date_to},
+        "branch": {"$nin": ["HO", "HEAD OFFICE", "HEADOFFICE"]},
+    }
+    if branch:
+        match_stage["branch"] = branch.upper()
+
+    pipeline = [
+        {"$match": match_stage},
+        {"$group": {
+            "_id": {"branch": "$branch", "sales_person": "$sales_person"},
+            "actual_gp": {"$sum": "$profit"},
+            "actual_sales": {"$sum": "$net_amount"},
+            "bills": {"$sum": 1},
+        }},
+        {"$match": {"actual_gp": {"$gt": 0}}},
+        {"$sort": {"actual_gp": -1}},
+    ]
+
+    by_branch: dict = {}
+    projections: list = []
+    async for r in db.sales_invoices.aggregate(pipeline):
+        b = r["_id"]["branch"]
+        sp = r["_id"]["sales_person"]
+        actual_gp = float(r.get("actual_gp") or 0)
+        actual_sales = float(r.get("actual_sales") or 0)
+        suggested_gp = round(actual_gp * multiplier, 0)
+        suggested_sales = round(actual_sales * multiplier, 0)
+        row = {
+            "branch": b,
+            "sales_person": sp,
+            "ref_actual_gp": round(actual_gp, 0),
+            "ref_actual_sales": round(actual_sales, 0),
+            "ref_bills": int(r.get("bills") or 0),
+            "suggested_gp_target_amount": suggested_gp,
+            "suggested_target_amount": suggested_sales,
+        }
+        projections.append(row)
+        by_branch.setdefault(b, {"count": 0, "total_ref_gp": 0, "total_suggested_gp": 0})
+        by_branch[b]["count"] += 1
+        by_branch[b]["total_ref_gp"] += actual_gp
+        by_branch[b]["total_suggested_gp"] += suggested_gp
+
+    if not projections:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No actuals found for {r_year}-{r_month:02d}"
+                   + (f" in {branch.upper()}" if branch else "")
+                   + ". Pick a different reference month.",
+        )
+
+    return {
+        "growth_pct": growth_pct,
+        "multiplier": multiplier,
+        "ref_year": r_year,
+        "ref_month": r_month,
+        "target_year": year,
+        "target_month": month,
+        "branch_filter": branch.upper() if branch else None,
+        "summary_by_branch": [
+            {
+                "branch": b,
+                "count": v["count"],
+                "ref_total_gp": round(v["total_ref_gp"], 0),
+                "suggested_total_gp": round(v["total_suggested_gp"], 0),
+            }
+            for b, v in sorted(by_branch.items())
+        ],
+        "projections": projections,
+    }
+
+
+
+
+@router.get("/targets/performance-review")
+async def get_performance_review(
+    year: int = Query(...),
+    month: int = Query(...),
+    employee_id: Optional[str] = Query(None, description="Director's employee_id for branch scoping"),
+):
+    """For each salesperson assigned to the user's branches, return:
+    - Sales actual vs target + achievement %
+    - GP actual + GP %
+    - Status: hit / missed / nearly / no-target
+    - Category breakdown (gold/coins/diamond) for the month
+
+    Server-side branch-scoping via `employee_id`. Directors see only their
+    assigned branches; superadmin/coo/md/chairman see all.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{last_day}"
+
+    # Aggregate sales by salesperson for the month
+    pipeline = [
+        {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "at": "$article_type"},
+            "sales": {"$sum": "$net_amount"},
+            "gp": {"$sum": SAFE_GP_EXPR},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+    ]
+    by_sp: dict = {}
+    async for r in db[SALES_COL].aggregate(pipeline):
+        sp = (r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        bucket = by_sp.setdefault(sp, {
+            "branch": r["_id"].get("branch") or "",
+            "by_cat": {},
+            "total_sales": 0.0, "total_gp": 0.0, "bills": set(),
+        })
+        at = (r["_id"].get("at") or "").upper()
+        cat_key = "gold" if at == "GJW" else "coins" if at == "GCGB" else "diamond" if at == "DJW" else "other"
+        cat = bucket["by_cat"].setdefault(cat_key, {"sales": 0.0, "gp": 0.0})
+        cat["sales"] += float(r.get("sales") or 0)
+        cat["gp"] += float(r.get("gp") or 0)
+        bucket["total_sales"] += float(r.get("sales") or 0)
+        bucket["total_gp"] += float(r.get("gp") or 0)
+        bucket["bills"].update(r.get("invoices") or [])
+
+    # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
+    # because sales ≠ GP and would silently misreport achievement %).
+    target_map: dict = {}
+    async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
+        sp_name = (t.get("employee_name") or "").upper().strip()
+        gp_t = t.get("gp_target_amount")
+        if gp_t is not None and gp_t > 0:
+            target_map[sp_name] = float(gp_t)
+
+    # Branch scope
+    allowed_branches: Optional[set] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = set(allowed)
+
+    results = []
+    for sp, info in by_sp.items():
+        branch_norm = normalize_branch(info["branch"])
+        if allowed_branches is not None and branch_norm not in allowed_branches:
+            continue
+        target = target_map.get(sp.upper().strip(), 0.0)
+        # Achievement % is GP-actual vs GP-target (matches the director's chosen metric)
+        ach_pct = round((info["total_gp"] / target) * 100, 1) if target else None
+        gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0
+
+        if target == 0:
+            status = "no_target"
+        elif ach_pct >= 95:
+            status = "hit"
+        elif ach_pct >= 70:
+            status = "nearly"
+        else:
+            status = "missed"
+
+        # Category split
+        cats = []
+        for ck in ("gold", "coins", "diamond", "other"):
+            c = info["by_cat"].get(ck, {"sales": 0.0, "gp": 0.0})
+            if c["sales"] == 0 and c["gp"] == 0:
+                continue
+            cats.append({
+                "category": ck,
+                "sales": round(c["sales"], 2),
+                "gp": round(c["gp"], 2),
+                "gp_pct": round((c["gp"] / c["sales"]) * 100, 2) if c["sales"] else 0.0,
+            })
+
+        results.append({
+            "salesperson": sp,
+            "branch": info["branch"],
+            "sales": round(info["total_sales"], 2),
+            "gp_target": round(target, 2),
+            "gap": round(info["total_gp"] - target, 2) if target else 0.0,
+            "achievement_pct": ach_pct,
+            "gp": round(info["total_gp"], 2),
+            "gp_pct": gp_pct,
+            "bill_count": len(info["bills"]),
+            "status": status,
+            "categories": cats,
+        })
+
+    results.sort(key=lambda x: (x["achievement_pct"] or 0), reverse=True)
+
+    # Headline summary
+    hits = sum(1 for r in results if r["status"] == "hit")
+    nearly = sum(1 for r in results if r["status"] == "nearly")
+    missed = sum(1 for r in results if r["status"] == "missed")
+    no_t = sum(1 for r in results if r["status"] == "no_target")
+    total_sales = sum(r["sales"] for r in results)
+    total_target = sum(r["gp_target"] for r in results)
+    total_gp = sum(r["gp"] for r in results)
+
+    return {
+        "year": year,
+        "month": month,
+        "metric": "gp",  # achievement is now driven by GP, not sales
+        "summary": {
+            "salesperson_count": len(results),
+            "hit_count": hits,
+            "nearly_count": nearly,
+            "missed_count": missed,
+            "no_target_count": no_t,
+            "total_sales": round(total_sales, 2),
+            "total_gp_target": round(total_target, 2),
+            "total_gp": round(total_gp, 2),
+            "total_achievement_pct": round((total_gp / total_target) * 100, 1) if total_target else None,
+            "total_gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales else 0.0,
+        },
+        "rows": results,
+    }
+
+
+# ============ INCENTIVE CALCULATION ============
+
+

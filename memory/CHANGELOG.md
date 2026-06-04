@@ -1,5 +1,24 @@
 # Nishka One - Changelog
 
+## 2026-06-04 (eve) — REFACTOR: split sales_dashboard.py into a package (v213.117)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. Code-only structural change → needs a Render redeploy. **Zero behaviour change** (verbatim move).
+
+### P2 maintainability — `routes/sales_dashboard.py` (9,762 lines) → `routes/sales_dashboard/` package
+Pure structural extraction (no logic rewritten). The single mega-module is now a package whose submodules attach endpoints to one shared `router` re-exported from `core`:
+- `core.py` — shared `router`, all module constants (branch maps, ARTICLE_LABELS, GOLD/STUDDED types, slabs, role sets) + cross-cutting helpers (`normalize_branch`, `get_all_variants`, `get_inactive_branch_aliases`, `_INACTIVE_CACHE`, `calc_incentive`, `get_incentive_slabs/setting`, `_build_gold_making_discount`, `_is_sales_target_eligible`) + consolidated imports.
+- `targets.py`, `dashboard.py`, `purity_pivot.py`, `velocity.py`, `periodicity.py`, `incentive.py`, `exports.py` — each does `from .core import *` (file-level `# ruff: noqa: F403,F405`) + targeted sibling imports along the DAG: `core → {periodicity,dashboard,purity_pivot,targets} → {incentive(→dashboard), velocity(→purity_pivot)} → exports(→dashboard,periodicity,incentive,reports.pdf_generator)`.
+- `__init__.py` — imports all submodules (registers routes) and **re-exports the identical public API** so every external importer (`server`, `morning_brief_scheduler`, `scheduled_reports`, `incentive_nudge_scheduler`, `branches`, `schemes`, `reports.pdf_generator`) keeps working unchanged. `server.py` NOT modified.
+- Tooling: built via a one-shot slicer script (`sed`-style exact line ranges, byte-preserving), original backed up to `/tmp/sales_dashboard_ORIGINAL.py`, then removed.
+
+### Verification
+- Import parity: **55 routes registered == 55 in original**; all public re-exports resolve; full `server` imports cleanly (731 app routes); no circular imports.
+- Endpoint smoke: `/v2/latest-date`, `/v2/dashboard`, `/v2/trend`, `/top-salespeople`, `/targets/*`, `/stock-velocity-radar`, `/export-report-direct` all 200 with real data; required-param endpoints correctly 422; `/growth-projection` 200/400/404 as before.
+- Regression: ran the **226 sales-dashboard `localhost:8001` tests → 225 passed**; the 1 refactor-related failure (`test_v213_71` read the old `routes/sales_dashboard.py` source path) was fixed to read the package dir → now passes. The other 9 full-suite failures are PRE-EXISTING/environmental and untouched by this change: 6× missing `pdftotext` binary, 1× live-DB users with UPPERCASE roles (`test_v213_93`), 2× `sales.tsx` frontend-content asserts (`test_v213_3`, from the prior frontend refactor).
+- Frontend smoke: login page renders, e2e path intact.
+- NOTE: ~85 lint items (E701/E702/F841/F601) are pre-existing style nits moved verbatim — intentionally NOT fixed (zero-behaviour rule). No F405/F821 undefined-name errors (proves no missing imports).
+
+
 ## 2026-06-04 (pm) — Weekly Stock Radar email dispatcher (v213.116)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. New backend router/scheduler + portal JS need a Render redeploy to reach production.

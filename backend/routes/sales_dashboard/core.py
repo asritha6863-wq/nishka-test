@@ -1,0 +1,484 @@
+"""
+Sales Dashboard API — shared core (constants, low-level helpers, router).
+
+Split out of the former single ~9.8k-line routes/sales_dashboard.py (v213.117).
+`core` owns the shared APIRouter, all module-level constants and the
+cross-cutting helper functions. The domain submodules (targets, dashboard,
+purity_pivot, velocity, periodicity, incentive, exports) attach their
+endpoints to this same router. Behaviour is byte-for-byte identical to the
+pre-split module.
+"""
+import csv
+import uuid
+import asyncio
+import logging
+import io
+from datetime import datetime, timezone, timedelta
+from io import StringIO
+from typing import Optional, List, Dict
+
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form, Body
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+
+from database import db
+from helpers.data_hygiene import JUNK_TARGET_NAMES
+from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR
+
+router = APIRouter(prefix="/api/sales-dashboard", tags=["Sales Dashboard"])
+logger = logging.getLogger(__name__)
+
+SALES_COL = "sales_invoices"
+TARGETS_COL = "branch_sales_targets"
+EMP_TARGETS_COL = "employee_sales_targets"
+INCENTIVE_COL = "incentive_settings"
+VISIBILITY_COL = "sales_visibility_settings"
+
+# ⚠️ Excel "Profit" column is unreliable for Gold (some rows have profit values
+# 100s× the net amount due to bad Excel formulas). Always recompute Gold GP from
+# `(collected_making − making_cost) + (stone_collected − stone_cost)` on the fly.
+# Diamond/Studded keep the raw profit column (more reliable for those types).
+# GP expression — single source of truth, see helpers/gp_expr.py
+
+DEFAULT_TARGET_SLABS = [
+    {"min_achievement": 0, "max_achievement": 59.99, "gold_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_per_bill": 0},
+    {"min_achievement": 60, "max_achievement": 79.99, "gold_per_gm": 25, "diamond_pct": 0.75, "precious_pct": 0.75, "uncut_pct": 0.75, "bills_per_bill": 0},
+    {"min_achievement": 80, "max_achievement": 99.99, "gold_per_gm": 40, "diamond_pct": 1.00, "precious_pct": 1.00, "uncut_pct": 1.00, "bills_per_bill": 0},
+    {"min_achievement": 100, "max_achievement": None, "gold_per_gm": 50, "diamond_pct": 1.25, "precious_pct": 1.25, "uncut_pct": 1.25, "bills_per_bill": 0},
+]
+
+
+def _is_sales_target_eligible(u: Dict) -> bool:
+    """Whether an employee should carry an individual sales target.
+
+    v213.94 (per user) — eligibility is driven by **Department OR Section**
+    containing "SALES" (e.g. Department="RETAIL SALES", Section="Sales"),
+    with Designation kept as a fallback signal. Store Directors never carry a
+    target (they manage, they don't sell), and Head-Office staff (IT,
+    Barcoding, Marketing…) are excluded since they're not in a store.
+    """
+    role = (u.get("role") or "").lower()
+    desig = (u.get("designation") or "").upper()
+    # Resigned / deactivated staff never carry a target (hides them from the
+    # performance-review grid and the unassigned-salespeople list).
+    if u.get("is_active") is False:
+        return False
+    if role == "director" or "DIRECTOR" in desig:
+        return False
+    branch = (u.get("branch") or u.get("branch_id") or "").upper()
+    if branch in {"HO", "HEAD OFFICE", "HEADOFFICE"}:
+        return False
+    dept = (u.get("department") or "").upper()
+    section = (u.get("section") or "").upper()
+    return ("SALES" in dept) or ("SALES" in section) or ("SALES" in desig)
+
+
+
+
+async def get_incentive_slabs():
+    """Get active incentive slab configuration (slabs only)."""
+    setting = await db[INCENTIVE_COL].find_one({}, {"_id": 0})
+    if setting and setting.get("target_slabs"):
+        return setting["target_slabs"]
+    return DEFAULT_TARGET_SLABS
+
+
+async def get_incentive_setting():
+    """Get the FULL active incentive setting doc — includes top-level
+    policy fields (eligibility threshold, common-pool split, special-duty
+    AED/day, scheme % etc.) that calc_incentive needs for the new 08/05/2026
+    structure."""
+    setting = await db[INCENTIVE_COL].find_one({}, {"_id": 0})
+    if not setting:
+        return {"target_slabs": DEFAULT_TARGET_SLABS}
+    return setting
+
+
+def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
+    """Calculate incentive based on achievement % and slab rates.
+
+    Accepts either a list of slabs (legacy) or a full setting dict that
+    carries the new 08/05/2026 policy fields (min_eligibility_pct,
+    common_pool_pct, pool_store_pct, pool_ho_pct). When the setting dict
+    is supplied, the new gold_gp_rate / other_gp_rate / pieces_aed math is
+    applied. Otherwise we fall back to the legacy gold-per-gm + per-
+    category-% formula so older callers keep working.
+    """
+    # Accept either a raw slab list or a full setting dict.
+    if isinstance(slabs_or_setting, dict) and "target_slabs" in slabs_or_setting:
+        setting = slabs_or_setting
+        slabs = setting.get("target_slabs") or []
+    else:
+        setting = {}
+        slabs = slabs_or_setting or []
+    if not slabs:
+        slabs = [{
+            "min_achievement": 0, "max_achievement": None,
+            "gold_fills_per_gm": 0, "diamond_pct": 0, "precious_pct": 0,
+            "uncut_pct": 0, "bills_incentive_per_bill": 0,
+        }]
+
+    # Eligibility floor — below this, no incentive is paid (08/05/2026 policy).
+    min_elig = setting.get("min_eligibility_pct")
+    pool_pct_for_floor = setting.get("common_pool_pct") or 0
+    if min_elig is not None and achievement_pct < min_elig:
+        return {
+            "slab_applied": {
+                "min_achievement": 0,
+                "max_achievement": min_elig,
+                "gold_per_gm": 0,
+                "gold_fills_per_gm": 0,
+                "description": "Not eligible (<{}% GP)".format(min_elig),
+            },
+            "eligible": False,
+            "min_eligibility_pct": min_elig,
+            "gold_incentive": 0.0,
+            "gold_incentive_gp_part": 0.0,
+            "gold_incentive_weight_part": 0.0,
+            "diamond_incentive": 0.0,
+            "precious_incentive": 0.0,
+            "uncut_incentive": 0.0,
+            "bills_incentive": 0.0,
+            "pieces_incentive": 0.0,
+            "gross_incentive": 0.0,
+            "direct_to_staff": 0.0,
+            "common_pool_contribution": 0.0,
+            "common_pool_pct": pool_pct_for_floor,
+            "total_incentive": 0.0,
+        }
+
+    matched_slab = slabs[0]
+    for slab in slabs:
+        mn = slab.get("min_achievement", 0)
+        mx = slab.get("max_achievement")
+        if mx is None:
+            if achievement_pct >= mn:
+                matched_slab = slab
+                break
+        elif mn <= achievement_pct <= mx:
+            matched_slab = slab
+            break
+
+    # Slab-driven rates — new policy fields take precedence when set.
+    gold_per_gm = matched_slab.get("gold_per_gm", matched_slab.get("gold_fills_per_gm", 0)) or 0
+    diamond_pct = matched_slab.get("diamond_pct", 0) or 0
+    precious_pct = matched_slab.get("precious_pct", 0) or 0
+    uncut_pct = matched_slab.get("uncut_pct", 0) or 0
+    bills_per_bill = matched_slab.get("bills_per_bill", matched_slab.get("bills_incentive_per_bill", 0)) or 0
+    # New policy fields
+    gold_gp_rate = matched_slab.get("gold_gp_rate", 0) or 0       # % of gold GP
+    other_gp_rate = matched_slab.get("other_gp_rate", 0) or 0     # % across non-gold GP
+    pieces_aed = matched_slab.get("pieces_aed", 0) or 0           # AED per piece
+
+    # Sales-side inputs.
+    gold_wt = sales_data.get("gold_gjw_wt", 0) or 0
+    gold_gp_val = sales_data.get("gold_gp", 0) or 0
+    diamond_making = sales_data.get("diamond_making", 0) or 0
+    precious_making = sales_data.get("precious_making", 0) or 0
+    uncut_making = sales_data.get("uncut_making", 0) or 0
+    diamond_gp_val = sales_data.get("diamond_gp", diamond_making) or 0
+    precious_gp_val = sales_data.get("precious_gp", precious_making) or 0
+    uncut_gp_val = sales_data.get("uncut_gp", uncut_making) or 0
+    total_bills = sales_data.get("total_bills", 0) or 0
+    total_pieces = sales_data.get("total_pieces", 0) or 0
+
+    # === Gold incentive ===
+    # The 08/05/2026 policy combines two streams: a % of gold GP (gold_gp_rate)
+    # AND a fixed AED-per-gram weight component (gold_per_gm). Either can be
+    # zero — legacy settings only use the per-gram component.
+    gold_incentive_gp = (gold_gp_val * gold_gp_rate / 100.0) if gold_gp_rate else 0.0
+    gold_incentive_wt = gold_wt * gold_per_gm
+    gold_incentive = gold_incentive_gp + gold_incentive_wt
+
+    # === Non-gold (diamond/precious/uncut) ===
+    # New policy: a SINGLE other_gp_rate applied across diamond+precious+uncut
+    # GP. Legacy: separate per-category percentages on the making charge.
+    if other_gp_rate:
+        other_gp_total = diamond_gp_val + precious_gp_val + uncut_gp_val
+        other_incentive = other_gp_total * other_gp_rate / 100.0
+        # Allocate proportionally so the breakdown stays informative.
+        denom = other_gp_total or 1.0
+        diamond_incentive = other_incentive * (diamond_gp_val / denom)
+        precious_incentive = other_incentive * (precious_gp_val / denom)
+        uncut_incentive = other_incentive * (uncut_gp_val / denom)
+    else:
+        diamond_incentive = diamond_making * (diamond_pct / 100.0)
+        precious_incentive = precious_making * (precious_pct / 100.0)
+        uncut_incentive = uncut_making * (uncut_pct / 100.0)
+
+    bills_incentive = total_bills * bills_per_bill
+    pieces_incentive = total_pieces * pieces_aed
+
+    # === Gross & pool split ===
+    # Floor each component & the gross at 0 so negative GP / returns don't
+    # render confusing 'negative incentive' chips on the salesperson tile.
+    gold_incentive = max(0.0, gold_incentive)
+    diamond_incentive = max(0.0, diamond_incentive)
+    precious_incentive = max(0.0, precious_incentive)
+    uncut_incentive = max(0.0, uncut_incentive)
+    bills_incentive = max(0.0, bills_incentive)
+    pieces_incentive = max(0.0, pieces_incentive)
+    gross = gold_incentive + diamond_incentive + precious_incentive + uncut_incentive + bills_incentive + pieces_incentive
+
+    # Common-pool contribution — 25% of gross goes to the team pool when the
+    # new policy is in force; remainder is the salesperson's direct payout.
+    pool_pct = setting.get("common_pool_pct")
+    if pool_pct is None:
+        pool_pct = 0  # legacy behaviour — no pool
+    pool_pct = max(0.0, min(100.0, float(pool_pct)))
+    pool_contribution = gross * pool_pct / 100.0
+    direct_to_staff = gross - pool_contribution
+
+    return {
+        "slab_applied": matched_slab,
+        "eligible": True,
+        "min_eligibility_pct": min_elig,
+        "gold_incentive": round(gold_incentive, 2),
+        "gold_incentive_gp_part": round(gold_incentive_gp, 2),
+        "gold_incentive_weight_part": round(gold_incentive_wt, 2),
+        "diamond_incentive": round(diamond_incentive, 2),
+        "precious_incentive": round(precious_incentive, 2),
+        "uncut_incentive": round(uncut_incentive, 2),
+        "bills_incentive": round(bills_incentive, 2),
+        "pieces_incentive": round(pieces_incentive, 2),
+        "gross_incentive": round(gross, 2),
+        "direct_to_staff": round(direct_to_staff, 2),
+        "common_pool_contribution": round(pool_contribution, 2),
+        "common_pool_pct": pool_pct,
+        # total_incentive kept for backwards compatibility with existing UI —
+        # under the new policy it represents the DIRECT payout (after pool).
+        "total_incentive": round(direct_to_staff if pool_pct > 0 else gross, 2),
+    }
+
+
+# ============ DASHBOARD API ============
+
+
+
+MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "hr", "hod"}
+# Roles that see their assigned branches
+DIRECTOR_ROLES = {"director", "cluster_director", "zonal_director"}
+# HO branch identifier
+HO_BRANCH = "HEAD OFFICE"
+
+
+
+DEFAULT_VISIBILITY = {
+    "employee":  {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": False, "branch_sales": False, "all_branches": False},
+    "manager":   {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": False},
+    "director":  {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": False},
+    "coo":       {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": True},
+    "hr":        {"own_sales": False, "own_target": False, "own_incentive": False, "own_ranking": False, "team_sales": True, "branch_sales": True, "all_branches": True},
+    "md":        {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": True},
+    "chairman":  {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": True},
+    "superadmin": {"own_sales": True, "own_target": True, "own_incentive": True, "own_ranking": True, "team_sales": True, "branch_sales": True, "all_branches": True},
+}
+
+
+
+
+ARTICLE_LABELS = {
+    "GJW": "Gold Jewellery",
+    "GCGB": "Gold Coins & Bars",
+    "DJW": "Diamond Jewellery",
+    "PRJW": "Precious Stone",
+    "UDJW": "Uncut Diamond",
+    "PTJW": "Platinum Jewellery",
+    "OTHER": "Other"
+}
+GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
+STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
+
+# v212.0 (16/05/2026): Gold Making Discount thresholds — user-approved.
+# These tier the % of making waived from the price tag at the till.
+#   < GREEN   → healthy margin, no flag
+#   < AMBER   → watch
+#   ≥ AMBER   → alert (banner on dashboard, red chip on PDF cover)
+GOLD_MAKING_DISCOUNT_GREEN = 30.0
+GOLD_MAKING_DISCOUNT_AMBER = 50.0
+
+
+
+
+def _build_gold_making_discount(making_amount: float,
+                                 collected_making: float,
+                                 by_article_rows: list,
+                                 by_branch_rows: list) -> dict:
+    """Produce the Gold Making Discount payload — combined + GJW vs GCGB
+    + per-branch + threshold tier. Returns an honest "available: False"
+    flag when `making_amount` is zero across the entire period (old data
+    ingested before v212.0 lacks the gross column so we can't compute
+    the discount — show a friendly empty state instead of a fake 100%).
+    """
+
+    def _tier(pct: float) -> str:
+        if pct is None:
+            return "unknown"
+        if pct < GOLD_MAKING_DISCOUNT_GREEN:
+            return "green"
+        if pct < GOLD_MAKING_DISCOUNT_AMBER:
+            return "amber"
+        return "red"
+
+    def _row(ma: float, cm: float, mc: float = 0.0, net: float = 0.0) -> dict:
+        ma = round(ma or 0, 2)
+        cm = round(cm or 0, 2)
+        mc = round(mc or 0, 2)
+        net = round(net or 0, 2)
+        discount = round(ma - cm, 2)
+        pct = round((discount / ma) * 100, 1) if ma > 0 else None
+        # v213.82 — Making % = Making Profit / Net Sales × 100
+        # (mirrors the "Making %" column shown in the mobile app's
+        # Gross Profit Breakdown modal).
+        making_profit = round(cm - mc, 2)
+        making_pct = round((making_profit / net) * 100, 1) if net > 0 else None
+        return {
+            "making_amount": ma,
+            "collected_making": cm,
+            "making_cost": mc,
+            "net_amount": net,
+            "making_profit": making_profit,
+            "making_pct": making_pct,
+            "discount_aed": discount,
+            "discount_pct": pct,
+            "tier": _tier(pct),
+        }
+
+    by_article = {}
+    for r in by_article_rows or []:
+        code = r.get("_id")
+        if code in ("GJW", "GCGB"):
+            by_article[code] = _row(
+                r.get("making_amount"), r.get("collected_making"),
+                r.get("making_cost"), r.get("net_amount"),
+            )
+
+    # Aggregate per-branch (rows arrive as branch+article pairs — we sum to branch level)
+    branch_acc: dict = {}
+    for r in by_branch_rows or []:
+        key = (r.get("_id") or {}).get("branch")
+        if not key:
+            continue
+        b = branch_acc.setdefault(key, {"making_amount": 0.0, "collected_making": 0.0,
+                                         "making_cost": 0.0, "net_amount": 0.0,
+                                         "gjw": {"making_amount": 0.0, "collected_making": 0.0,
+                                                  "making_cost": 0.0, "net_amount": 0.0},
+                                         "gcgb": {"making_amount": 0.0, "collected_making": 0.0,
+                                                   "making_cost": 0.0, "net_amount": 0.0}})
+        ma = float(r.get("making_amount") or 0)
+        cm = float(r.get("collected_making") or 0)
+        mc = float(r.get("making_cost") or 0)
+        net = float(r.get("net_amount") or 0)
+        b["making_amount"] += ma
+        b["collected_making"] += cm
+        b["making_cost"] += mc
+        b["net_amount"] += net
+        art = (r.get("_id") or {}).get("article_type", "").upper()
+        if art == "GJW":
+            b["gjw"]["making_amount"] += ma
+            b["gjw"]["collected_making"] += cm
+            b["gjw"]["making_cost"] += mc
+            b["gjw"]["net_amount"] += net
+        elif art == "GCGB":
+            b["gcgb"]["making_amount"] += ma
+            b["gcgb"]["collected_making"] += cm
+            b["gcgb"]["making_cost"] += mc
+            b["gcgb"]["net_amount"] += net
+    by_branch = []
+    for branch_name, acc in branch_acc.items():
+        item = _row(acc["making_amount"], acc["collected_making"],
+                     acc["making_cost"], acc["net_amount"])
+        item["branch"] = branch_name
+        item["gjw"]  = _row(acc["gjw"]["making_amount"], acc["gjw"]["collected_making"],
+                             acc["gjw"]["making_cost"], acc["gjw"]["net_amount"])
+        item["gcgb"] = _row(acc["gcgb"]["making_amount"], acc["gcgb"]["collected_making"],
+                             acc["gcgb"]["making_cost"], acc["gcgb"]["net_amount"])
+        by_branch.append(item)
+    # Sort branches by discount % desc (laggard first — directors see the worst offender)
+    by_branch.sort(key=lambda x: (x.get("discount_pct") or 0), reverse=True)
+
+    # v213.82 — Sum making_cost + net_amount across all branches so the
+    # Combined row's Making % is consistent with the per-branch rows.
+    total_making_cost = sum((acc.get("making_cost") or 0) for acc in branch_acc.values())
+    total_net_amount  = sum((acc.get("net_amount")  or 0) for acc in branch_acc.values())
+    combined = _row(making_amount, collected_making,
+                     total_making_cost, total_net_amount)
+    return {
+        # When no rows in the period carried `making_amount`, the metric is
+        # not computable. Tell the client honestly instead of showing "0%".
+        "available": (making_amount or 0) > 0,
+        "thresholds": {"green": GOLD_MAKING_DISCOUNT_GREEN, "amber": GOLD_MAKING_DISCOUNT_AMBER},
+        "combined": combined,
+        "by_article": by_article,   # {"GJW": {...}, "GCGB": {...}}
+        "by_branch": by_branch,     # list sorted by discount % desc
+    }
+
+
+# Canonical branch names — all variants map to these
+
+
+BRANCH_CANONICAL_MAP = {
+    "AL BARSHA": "BARSHA",
+    "AL KARAMA": "KARAMA",
+    "MUSSAFAH": "MUSAFFAH",
+    "MUSSAFFAH": "MUSAFFAH",
+    "AL MUSAFFAH": "MUSAFFAH",
+    "AL MUSSAFAH": "MUSAFFAH",
+    "AL MUSSAFFAH": "MUSAFFAH",
+    "AL HAMDAN": "HAMDAN",
+    "HEAD OFFICE": "HO",
+}
+
+def normalize_branch(name: str) -> str:
+    """Convert any branch variant to its canonical name."""
+    upper = (name or "").strip().upper()
+    return BRANCH_CANONICAL_MAP.get(upper, upper)
+
+def get_all_variants(canonical: str) -> list:
+    """Given a canonical branch name, return all DB variants that map to it."""
+    variants = {canonical}
+    for variant, canon in BRANCH_CANONICAL_MAP.items():
+        if canon == canonical:
+            variants.add(variant)
+    return list(variants)
+
+
+# v213.70 — Inactive-branch suppression. Branches admin marks a branch
+# inactive when it's closed / discontinued; from that moment the branch's
+# historical invoices must stop polluting Top-Branch, Top-Earner and
+# Compare-Branches aggregations (it's a business-rule "soft delete").
+# Result is cached for 60 seconds so the master collection isn't hit on
+# every dashboard request.
+import time as _t
+_INACTIVE_CACHE: dict = {"expires": 0.0, "values": set()}
+
+
+async def get_inactive_branch_aliases() -> set:
+    """Return every alias spelling for branches whose master record is
+    explicitly inactive. The cache is keyed on wall-clock seconds — short
+    TTL keeps the dashboard responsive while still picking up
+    Branches-admin toggles within ~1 minute."""
+    now = _t.time()
+    if _INACTIVE_CACHE["expires"] > now:
+        return _INACTIVE_CACHE["values"]
+
+    inactive = set()
+    cursor = db["masters"].find(
+        {"master_type": "branch", "metadata.is_active": False},
+        {"_id": 0, "value": 1, "metadata": 1},
+    )
+    async for m in cursor:
+        canonical = (m.get("value") or "").strip().upper()
+        legacy = ((m.get("metadata") or {}).get("branch_id") or "").strip().upper()
+        if canonical:
+            inactive.add(canonical)
+            inactive.update(get_all_variants(canonical))
+        if legacy:
+            inactive.add(legacy)
+    _INACTIVE_CACHE["values"] = inactive
+    _INACTIVE_CACHE["expires"] = now + 60.0
+    return inactive
+
+
+

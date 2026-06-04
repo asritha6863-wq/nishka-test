@@ -1,0 +1,2231 @@
+# ruff: noqa: F403, F405
+"""Dashboard (performance, my-dashboard, visibility, v2) endpoints — extracted verbatim from the former
+routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
+shared names (router, constants, helpers, imports) come from `.core`."""
+from .core import *  # noqa: F401,F403
+from .core import _build_gold_making_discount, _is_sales_target_eligible  # noqa: F401
+
+
+@router.get("/performance")
+async def get_performance_dashboard(
+    month: int = Query(...),
+    year: int = Query(...),
+    branch: Optional[str] = Query(None),
+    employee_name: Optional[str] = Query(None),
+    employee_id: Optional[str] = Query(None, description="For role-based branch scoping"),
+):
+    """
+    Get sales performance data with target achievement and incentive calculation.
+    Returns per-salesperson data with targets, actuals, achievement %, and incentives.
+
+    When `employee_id` is supplied, results are scoped to the user's allowed
+    branches (directors → assigned_branches; admins → all).
+    """
+    # Build date range for the month
+    from_date = f"{year}-{month:02d}-01"
+    if month == 12:
+        to_date = f"{year + 1}-01-01"
+    else:
+        to_date = f"{year}-{month + 1:02d}-01"
+    # Use day before next month start
+    import calendar
+    last_day = calendar.monthrange(year, month)[1]
+    to_date = f"{year}-{month:02d}-{last_day}"
+
+    # Resolve branch scope from employee_id (if provided)
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    allowed_branches: Optional[set] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = set(allowed)
+
+    # Get actual sales from sales_invoices (includes returns — negative amounts net out)
+    match_filter = {
+        "date": {"$gte": from_date, "$lte": to_date}
+    }
+    if branch:
+        match_filter["branch"] = branch.upper()
+    if employee_name:
+        match_filter["sales_person"] = employee_name.upper()
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
+            "invoices": {"$addToSet": "$invoice_no"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_wt": {"$sum": "$net_wt"},
+            "sales_amount": {"$sum": "$sales_amount"},
+            "net_amount": {"$sum": "$net_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "profit": {"$sum": SAFE_GP_EXPR}
+        }}
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    # Resolve directee filter (Option A) once per request
+    from helpers.branch_scope import get_directee_names as _gd, normalize_branch as _nbr2
+    directees: set = set()
+    if employee_id:
+        directees = await _gd(db, employee_id)
+
+    # Build per-salesperson data
+    sp_map = {}
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = r["_id"]["branch"]
+        cat = r["_id"]["cat"]
+        bills = len(r["invoices"])
+
+        # Director scoping precedence:
+        # 1. If user has any directees mapped → strict (only those salespeople)
+        # 2. Else fall back to assigned_branches
+        if directees:
+            if (sp or "").upper().strip() not in directees:
+                continue
+        elif allowed_branches is not None and _nbr2(br) not in allowed_branches:
+            continue
+
+        if sp not in sp_map:
+            sp_map[sp] = {
+                "sales_person": sp,
+                "branch": br,
+                "total_sales": 0,
+                "total_net": 0,
+                "total_profit": 0,
+                "total_gross_wt": 0,
+                "total_bills": 0,
+                "gold_gjw_wt": 0,
+                "diamond_making": 0,
+                "precious_making": 0,
+                "uncut_making": 0,
+                "categories": {}
+            }
+
+        s = sp_map[sp]
+        s["total_sales"] += r["sales_amount"]
+        s["total_net"] += r["net_amount"]
+        s["total_profit"] += r["profit"]
+        s["total_gross_wt"] += r["gross_wt"]
+        s["total_bills"] += bills
+        s["categories"][cat] = {
+            "bills": bills,
+            "gross_wt": round(r["gross_wt"], 3),
+            "sales_amount": round(r["sales_amount"], 2),
+            "collected_making": round(r["collected_making"], 2),
+            "profit": round(r["profit"], 2)
+        }
+
+        # Accumulate incentive-eligible amounts. GCGB (Gold Coin / Bullion)
+        # rolls into the same gold weight bucket as GJW so the calculator
+        # credits coin sales the same as jewellery sales — the policy
+        # treats both as "yellow metal" for the gold incentive component.
+        if cat in ("GJW", "GCGB"):
+            s["gold_gjw_wt"] += r["gross_wt"]
+        elif cat == "DJW":
+            s["diamond_making"] += r["collected_making"]
+        elif cat == "PRJW":
+            s["precious_making"] += r["collected_making"]
+        elif cat == "UDJW":
+            s["uncut_making"] += r["collected_making"]
+
+    # Get targets — read BOTH sales (target_amount) AND GP (gp_target_amount)
+    # so the dashboard reflects whichever metric directors uploaded. The new
+    # /excel/upload-targets flow (v200) only sets gp_target_amount; previously
+    # this endpoint ignored it entirely and showed "Not set" for every row.
+    # Normalize the employee_name key to UPPERCASE to match sales_invoices.sales_person.
+    target_query = {"month": month, "year": year}
+    if branch:
+        target_query["branch"] = branch.upper()
+
+    emp_targets = {}      # sales target
+    emp_gp_targets = {}   # gp target
+    async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
+        key = (t.get("employee_name") or "").strip().upper()
+        if not key:
+            continue
+        st = float(t.get("target_amount") or 0)
+        gt = float(t.get("gp_target_amount") or 0)
+        if st:
+            emp_targets[key] = emp_targets.get(key, 0) + st
+        if gt:
+            emp_gp_targets[key] = emp_gp_targets.get(key, 0) + gt
+
+    branch_targets = {}
+    btq = {"month": month, "year": year}
+    if branch:
+        btq["branch"] = branch.upper()
+    async for t in db[TARGETS_COL].find(btq, {"_id": 0}):
+        branch_targets[t["branch"]] = t.get("target_amount", 0)
+
+    # Fallback: if no legacy `branch_sales_targets` entries, pull from
+    # `branch_monthly_targets` populated by the Nishka "Target Branch Wise" Excel
+    # upload (/api/excel/upload-nishka-targets). Sums all categories × products
+    # for metric=sales so the dashboard agrees with the Nishka heatmap.
+    if not branch_targets:
+        mtq = {"year": year, "month": month, "metric": "sales"}
+        if branch:
+            mtq["branch"] = branch.lower()
+        async for t in db["branch_monthly_targets"].find(mtq, {"_id": 0}):
+            br = (t.get("branch") or "").upper()
+            if not br:
+                continue
+            branch_targets[br] = branch_targets.get(br, 0) + float(t.get("amount") or 0)
+
+    # Get incentive slabs PLUS top-level policy fields (min_eligibility_pct,
+    # common_pool_pct, gold_gp_rate etc.). Passing the FULL setting dict —
+    # not just the bare slab list — is critical: calc_incentive's eligibility
+    # floor (08/05/2026 policy: <30% GP → AED 0) only fires when the full
+    # setting is supplied. Bug fix v206 (15/05/2026): previously this endpoint
+    # passed `slabs` (list) which silently bypassed the floor and produced
+    # AED 64.63 incentives for salespeople at 6% achievement — mobile
+    # /v2/dashboard correctly returned AED 0 for the same person, hence the
+    # user's complaint "incentive amount different across app and backend".
+    setting = await get_incentive_setting()
+    slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
+
+    # v213.93/94 — Exclude KNOWN non-salespeople from the target-setting grid.
+    # Head-Office staff (IT, Barcoding, Marketing…) and Store Directors appear
+    # in sales_invoices but must NOT carry an individual sales target. A name is
+    # blocked only when it positively matches a user who is NOT target-eligible
+    # (Director, HO branch, or no "SALES" in department/section/designation);
+    # unmatched invoice names are kept. Mirrors /targets/unassigned-salespeople.
+    blocked_names: set = set()
+    async for _u in db["users"].find(
+        {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
+             "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1}
+    ):
+        _nm = (_u.get("name") or "").strip().upper()
+        if _nm and not _is_sales_target_eligible(_u):
+            blocked_names.add(_nm)
+
+    # Calculate performance for each salesperson
+    # Match-key is UPPERCASE (sales_invoices.sales_person is always upper).
+    # When ONLY gp_target_amount is uploaded (the new format flow), we fall
+    # back to GP-vs-GP comparison so the dashboard doesn't show "Not set".
+    results = []
+    for sp_name, s in sp_map.items():
+        match_key = (sp_name or "").strip().upper()
+        if match_key in blocked_names:
+            continue  # not a target-eligible salesperson (HO / Director / non-sales)
+        sales_target = emp_targets.get(match_key, 0)
+        gp_target = emp_gp_targets.get(match_key, 0)
+        if sales_target > 0:
+            target = sales_target
+            achievement_pct = (s["total_sales"] / target * 100)
+            target_metric = "sales"
+        elif gp_target > 0:
+            target = gp_target
+            achievement_pct = (s["total_profit"] / target * 100) if target > 0 else 0
+            target_metric = "gp"
+        else:
+            target = 0
+            achievement_pct = 0
+            target_metric = "none"
+
+        # Pass the FULL setting dict (not just `slabs`) so calc_incentive's
+        # min_eligibility_pct floor fires correctly. v206 fix — was passing
+        # `slabs` list, which made setting={} inside calc_incentive and
+        # silently bypassed the 30% eligibility floor.
+        incentive = calc_incentive(achievement_pct, s, setting)
+
+        results.append({
+            "sales_person": sp_name,
+            "branch": s["branch"],
+            "total_sales": round(s["total_sales"], 2),
+            "total_net": round(s["total_net"], 2),
+            "total_profit": round(s["total_profit"], 2),
+            "total_gross_wt": round(s["total_gross_wt"], 3),
+            "total_bills": s["total_bills"],
+            "target_amount": target,
+            "gp_target_amount": gp_target,
+            "sales_target_amount": sales_target,
+            "target_metric": target_metric,
+            "achievement_pct": round(achievement_pct, 1),
+            "incentive": incentive,
+            "categories": s["categories"]
+        })
+
+    # Sort by total_sales descending (ranking)
+    # Rank by GP (total_profit) descending — the company optimises for
+    # profitability, not raw turnover. A salesperson doing AED 144k at
+    # 35% margin (~51k GP) outranks one doing AED 442k at 4% margin
+    # (~17k GP). Ties broken by raw sales so the leaderboard is stable.
+    results.sort(key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
+
+    # Add rank
+    for i, r in enumerate(results):
+        r["rank"] = i + 1
+
+    # Branch summary
+    branch_summary = {}
+    for r in results:
+        br = r["branch"]
+        if br not in branch_summary:
+            branch_summary[br] = {
+                "branch": br,
+                "total_sales": 0, "total_profit": 0, "total_bills": 0,
+                "total_gross_wt": 0, "salespeople_count": 0,
+                "target_amount": branch_targets.get(br, 0),
+                "gp_target_amount": 0,
+                "total_incentive": 0
+            }
+        bs = branch_summary[br]
+        bs["total_sales"] += r["total_sales"]
+        bs["total_profit"] += r["total_profit"]
+        bs["total_bills"] += r["total_bills"]
+        bs["total_gross_wt"] += r["total_gross_wt"]
+        bs["salespeople_count"] += 1
+        bs["gp_target_amount"] += r.get("gp_target_amount", 0) or 0
+        bs["total_incentive"] += r["incentive"]["total_incentive"]
+
+    for br, bs in branch_summary.items():
+        bs["total_sales"] = round(bs["total_sales"], 2)
+        bs["total_profit"] = round(bs["total_profit"], 2)
+        bs["total_gross_wt"] = round(bs["total_gross_wt"], 3)
+        bs["total_incentive"] = round(bs["total_incentive"], 2)
+        bs["gp_target_amount"] = round(bs["gp_target_amount"], 2)
+        # Sales-based achievement (kept for reference/back-compat)
+        bs["achievement_pct"] = round((bs["total_sales"] / bs["target_amount"] * 100) if bs["target_amount"] > 0 else 0, 1)
+        # GP-based achievement = branch GP ÷ sum of the branch's salespeople GP-targets.
+        # This is what the dashboard now headlines so branch cards match the
+        # (GP-based) salesperson rows beneath them.
+        bs["gp_achievement_pct"] = round((bs["total_profit"] / bs["gp_target_amount"] * 100) if bs["gp_target_amount"] > 0 else 0, 1)
+
+    return {
+        "month": month,
+        "year": year,
+        "branch_filter": branch,
+        "salespeople": results,
+        "branch_summary": list(branch_summary.values()),
+        "slabs_used": slabs,
+        # Actual latest invoice date for the queried window (not the end-of-month).
+        # Prevents the dashboard from claiming "data till 30/04/2026" when the
+        # most recent invoice is actually dated 22/04.
+        "last_data_date": (
+            (await db[SALES_COL].find_one(match_filter, {"_id": 0, "date": 1}, sort=[("date", -1)]) or {}).get("date")
+            or to_date
+        ),
+    }
+
+
+# ============ ROLE-BASED DASHBOARD FOR MOBILE ============
+
+# Roles that see all data
+
+
+@router.get("/my-dashboard")
+async def get_my_dashboard(
+    employee_id: str = Query(...),
+    month: int = Query(...),
+    year: int = Query(...)
+):
+    """
+    Role-based sales dashboard.
+    - Management: all branches
+    - Directors/Zonal/Cluster: their assigned_branches
+    - Employees: own sales + ranking in their branch
+    - HO employees: returns empty (no sales dashboard)
+    """
+    import calendar
+
+    # Lookup user
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    user_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    # HO employees (non-management, non-director) get no sales dashboard
+    if role not in MANAGEMENT_ROLES and role not in DIRECTOR_ROLES and role != "manager":
+        if branch_id == HO_BRANCH or branch_id == "HO":
+            return {
+                "access": "none",
+                "reason": "HO employees do not have a sales dashboard",
+                "month": month, "year": year
+            }
+
+    # Build date range
+    last_day = calendar.monthrange(year, month)[1]
+    from_date = f"{year}-{month:02d}-01"
+    to_date = f"{year}-{month:02d}-{last_day}"
+
+    # Determine which branches to query
+    branch_filter = None
+    if role in MANAGEMENT_ROLES:
+        branch_filter = None  # all branches
+    elif role in DIRECTOR_ROLES:
+        if assigned_branches:
+            branch_filter = [b.upper() for b in assigned_branches]
+        elif branch_id:
+            branch_filter = [branch_id]
+        else:
+            branch_filter = None
+    elif role == "manager":
+        branch_filter = [branch_id] if branch_id else None
+    else:
+        # Regular employee: their own branch
+        branch_filter = [branch_id] if branch_id else None
+
+    # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
+    if branch_filter is not None:
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+        expanded = set(branch_filter)
+        def _norm(s):
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+        for ab in list(branch_filter):
+            ab_upper = ab.upper()
+            ab_norm = _norm(ab)
+            for sb in sales_set:
+                sb_norm = _norm(sb)
+                if sb in ab_upper or ab_upper in sb or ab_norm == sb_norm:
+                    expanded.add(sb)
+                elif ab_norm in sb_norm or sb_norm in ab_norm:
+                    expanded.add(sb)
+        branch_filter = list(expanded)
+
+    # Build match filter
+    match_filter = {
+        "date": {"$gte": from_date, "$lte": to_date}
+    }
+    if branch_filter:
+        if len(branch_filter) == 1:
+            match_filter["branch"] = branch_filter[0]
+        else:
+            match_filter["branch"] = {"$in": branch_filter}
+
+    # Aggregate sales by salesperson
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
+            "invoices": {"$addToSet": "$invoice_no"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_wt": {"$sum": "$net_wt"},
+            "sales_amount": {"$sum": "$sales_amount"},
+            "net_amount": {"$sum": "$net_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "profit": {"$sum": SAFE_GP_EXPR}
+        }}
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    # Build per-salesperson data
+    sp_map = {}
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = normalize_branch(r["_id"]["branch"])
+        cat = r["_id"]["cat"]
+        bills = len(r["invoices"])
+        if sp not in sp_map:
+            sp_map[sp] = {
+                "sales_person": sp, "branch": br,
+                "total_sales": 0, "total_net": 0, "total_profit": 0,
+                "total_gross_wt": 0, "total_bills": 0,
+                "gold_gjw_wt": 0, "diamond_making": 0,
+                "precious_making": 0, "uncut_making": 0,
+                "categories": {}
+            }
+        s = sp_map[sp]
+        s["total_sales"] += r["sales_amount"]
+        s["total_net"] += r["net_amount"]
+        s["total_profit"] += r["profit"]
+        s["total_gross_wt"] += r["gross_wt"]
+        s["total_bills"] += bills
+        s["categories"][cat] = {
+            "bills": bills, "gross_wt": round(r["gross_wt"], 3),
+            "sales_amount": round(r["sales_amount"], 2),
+            "collected_making": round(r["collected_making"], 2),
+            "profit": round(r["profit"], 2)
+        }
+        if cat in ("GJW", "GCGB"):
+            s["gold_gjw_wt"] += r["gross_wt"]
+        elif cat == "DJW":
+            s["diamond_making"] += r["collected_making"]
+        elif cat == "PRJW":
+            s["precious_making"] += r["collected_making"]
+        elif cat == "UDJW":
+            s["uncut_making"] += r["collected_making"]
+
+    # Get targets
+    emp_targets = {}
+    async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
+        emp_targets[t["employee_name"]] = t.get("target_amount", 0)
+    branch_targets = {}
+    async for t in db[TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
+        branch_targets[t["branch"]] = t.get("target_amount", 0)
+
+    slabs = await get_incentive_slabs()
+
+    results = []
+    for sp_name, s in sp_map.items():
+        target = emp_targets.get(sp_name, 0)
+        achievement_pct = (s["total_sales"] / target * 100) if target > 0 else 0
+        incentive = calc_incentive(achievement_pct, s, slabs)
+        results.append({
+            "sales_person": sp_name, "branch": s["branch"],
+            "total_sales": round(s["total_sales"], 2),
+            "total_net": round(s["total_net"], 2),
+            "total_profit": round(s["total_profit"], 2),
+            "total_gross_wt": round(s["total_gross_wt"], 3),
+            "total_bills": s["total_bills"],
+            "target_amount": target,
+            "achievement_pct": round(achievement_pct, 1),
+            "incentive": incentive, "categories": s["categories"]
+        })
+    # Rank by GP (total_profit) descending — profitability over volume.
+    # Ties broken by sales so the order is deterministic.
+    results.sort(key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
+    for i, r in enumerate(results):
+        r["rank"] = i + 1
+
+    # Branch summary
+    branch_summary = {}
+    for r in results:
+        br = r["branch"]
+        if br not in branch_summary:
+            branch_summary[br] = {
+                "branch": br, "total_sales": 0, "total_profit": 0,
+                "total_bills": 0, "total_gross_wt": 0, "salespeople_count": 0,
+                "target_amount": branch_targets.get(br, 0), "total_incentive": 0,
+                "salespeople": []
+            }
+        bs = branch_summary[br]
+        bs["total_sales"] += r["total_sales"]
+        bs["total_profit"] += r["total_profit"]
+        bs["total_bills"] += r["total_bills"]
+        bs["total_gross_wt"] += r["total_gross_wt"]
+        bs["salespeople_count"] += 1
+        bs["total_incentive"] += r["incentive"]["total_incentive"]
+        bs["salespeople"].append(r)
+    for br, bs in branch_summary.items():
+        bs["total_sales"] = round(bs["total_sales"], 2)
+        bs["total_profit"] = round(bs["total_profit"], 2)
+        bs["total_gross_wt"] = round(bs["total_gross_wt"], 3)
+        bs["total_incentive"] = round(bs["total_incentive"], 2)
+        bs["achievement_pct"] = round((bs["total_sales"] / bs["target_amount"] * 100) if bs["target_amount"] > 0 else 0, 1)
+
+    # Find user's own data
+    my_data = None
+    my_rank = None
+    for r in results:
+        if r["sales_person"] == user_name or user_name in r["sales_person"] or r["sales_person"] in user_name:
+            my_data = r
+            my_rank = r["rank"]
+            break
+
+    # Get last data date
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}},
+        {"_id": 0, "date": 1},
+        sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+
+    # Determine access level
+    if role in MANAGEMENT_ROLES:
+        access = "full"
+    elif role in DIRECTOR_ROLES:
+        access = "director"
+    elif role == "manager":
+        access = "manager"
+    else:
+        access = "employee"
+
+    return {
+        "access": access,
+        "role": role,
+        "user_name": user_name,
+        "assigned_branches": assigned_branches,
+        "month": month,
+        "year": year,
+        "last_data_date": last_data_date,
+        "my_data": my_data,
+        "my_rank": my_rank,
+        "total_salespeople": len(results),
+        "salespeople": results if access != "employee" else [],
+        "branch_summary": sorted(branch_summary.values(), key=lambda x: x["total_sales"], reverse=True),
+        "slabs_used": slabs
+    }
+
+
+# ============ VISIBILITY SETTINGS ============
+
+
+
+@router.get("/visibility")
+async def get_visibility_settings():
+    """Get sales dashboard visibility settings per role."""
+    doc = await db[VISIBILITY_COL].find_one({}, {"_id": 0})
+    if doc and doc.get("roles"):
+        return {"roles": doc["roles"]}
+    return {"roles": DEFAULT_VISIBILITY}
+
+
+@router.put("/visibility")
+async def update_visibility_settings(roles: Dict[str, Dict[str, bool]]):
+    """Update sales dashboard visibility settings per role."""
+    await db[VISIBILITY_COL].update_one(
+        {},
+        {"$set": {"roles": roles, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True
+    )
+    return {"success": True, "roles": roles}
+
+
+# ============ ENHANCED DASHBOARD V2 (Revamped) ============
+
+
+
+@router.get("/v2/dashboard")
+async def get_dashboard_v2(
+    employee_id: str = Query(...),
+    period: str = Query("year", description="year, month, or custom"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    branch: Optional[str] = Query(None),
+    article_type: Optional[str] = Query(None, description="GJW,GCGB,DJW,PRJW,UDJW"),
+    purity: Optional[str] = Query(None, description="14K,18K,22K,24K — multi CSV"),
+):
+    """
+    Enhanced sales dashboard with flexible date filtering and KPI summary.
+    Supports year, month, or custom date range.
+    """
+    import calendar
+
+    # Lookup user
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    user_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+    # Portal-access branch scope — if the user has a non-empty
+    # `portal_branches` list (set via the Portal Access modal), tighten
+    # the visible branches to that list. Designed for per-branch
+    # accountants: they see only their assigned branch(es) in the Sales
+    # Dashboard. Loaded lazily here to keep the main projection clean.
+    pb_doc = await db["users"].find_one(
+        {"employee_id": employee_id}, {"_id": 0, "portal_branches": 1}
+    )
+    portal_branches = [(b or "").upper() for b in ((pb_doc or {}).get("portal_branches") or []) if b]
+
+    # Determine date range
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from = from_date
+        date_to = to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        # Default: full year
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Role-based branch visibility
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None  # all
+    elif role in DIRECTOR_ROLES:
+        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+    elif role == "manager":
+        allowed_branches = [branch_id] if branch_id else None
+    else:
+        allowed_branches = [branch_id] if branch_id else None
+
+    # Portal-access branch override — when set, REPLACES whatever role-
+    # based scope said. Lets us give a non-director user (e.g. Accounts)
+    # a specific branch view that's narrower than their role would
+    # otherwise permit.
+    if portal_branches:
+        allowed_branches = portal_branches
+
+    # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
+    if allowed_branches is not None:
+        sales_branches = await db[SALES_COL].distinct("branch")
+        sales_set = {b.upper() for b in sales_branches if b}
+        expanded = set(allowed_branches)
+        def _norm(s):
+            """Normalize: uppercase, strip prefixes, collapse consecutive duplicate chars."""
+            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
+            out = []
+            for c in s:
+                if not out or c != out[-1]:
+                    out.append(c)
+            return "".join(out)
+        for ab in list(allowed_branches):
+            ab_upper = ab.upper()
+            ab_norm = _norm(ab)
+            for sb in sales_set:
+                sb_norm = _norm(sb)
+                if sb in ab_upper or ab_upper in sb or ab_norm == sb_norm:
+                    expanded.add(sb)
+                elif ab_norm in sb_norm or sb_norm in ab_norm:
+                    expanded.add(sb)
+        allowed_branches = list(expanded)
+
+    # Apply branch filter (user-selected, supports comma-separated multi-select)
+    # User sends canonical names; expand them to all DB variants for querying
+    effective_branches = allowed_branches
+    if branch:
+        selected_canonical = [b.strip().upper() for b in branch.split(",") if b.strip()]
+        # Expand each canonical name to all its DB variants
+        expanded_selected = set()
+        for cn in selected_canonical:
+            expanded_selected.update(get_all_variants(cn))
+        if allowed_branches is None:
+            effective_branches = list(expanded_selected)
+        else:
+            allowed_set = set(allowed_branches)
+            effective_branches = [b for b in expanded_selected if b in allowed_set]
+            if not effective_branches:
+                effective_branches = []
+
+    # Build match filter
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to}
+    }
+    if effective_branches is not None:
+        if len(effective_branches) == 0:
+            return {"access": "none", "reason": "No access to selected branch"}
+        elif len(effective_branches) == 1:
+            match_filter["branch"] = effective_branches[0]
+        else:
+            match_filter["branch"] = {"$in": effective_branches}
+    else:
+        # v213.51 — User instruction: sales aggregations must NOT include
+        # the HO branch (head-office is not a retail store). Incentive
+        # calculations DO include HO and live in a separate code path
+        # (see routes/incentives.py).
+        # v213.70 — Inactive branches (closed / discontinued via Branches
+        # admin) are likewise excluded from every aggregation.
+        excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+        excluded_branches.update(await get_inactive_branch_aliases())
+        match_filter["branch"] = {"$nin": list(excluded_branches)}
+
+    if article_type:
+        types = [t.strip().upper() for t in article_type.split(",") if t.strip()]
+        if types:
+            match_filter["article_type"] = {"$in": types}
+
+    # v213.66 — Purity multi-select filter. Values 14K / 18K / 22K / 24K
+    # match the canonical karat tags written by the Excel upload pipeline.
+    # v213.71 — Defensive: this function is invoked from FastAPI as an HTTP
+    # route AND directly from internal callers (e.g. export-report-direct).
+    # Internal callers don't pass `purity`, so the Query(None) default leaks
+    # through as a Query OBJECT (not None). Guard with isinstance(str) so
+    # the wrong-type case is a no-op instead of an AttributeError 500.
+    if isinstance(purity, str) and purity:
+        purities = [p.strip().upper().replace("KT", "K") for p in purity.split(",") if p.strip()]
+        if purities:
+            match_filter["purity"] = {"$in": purities}
+
+    # Aggregate: by salesperson + article type + branch
+    pipeline = [
+        {"$match": match_filter},
+        {"$facet": {
+            "by_sp": [
+                {"$group": {
+                    "_id": {"sp": "$sales_person", "branch": "$branch"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_wt": {"$sum": "$net_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
+                }}
+            ],
+            "by_article": [
+                {"$group": {
+                    "_id": "$article_type",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                }},
+                {"$sort": {"sales_amount": -1}}
+            ],
+            "by_branch": [
+                {"$group": {
+                    "_id": "$branch",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "salespeople": {"$addToSet": "$sales_person"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    # v209 (15/05/2026): sum the NET column too so per-branch
+                    # consumers can use the post-discount figure when the
+                    # label says "Turnover (Net)". Without this the PDF
+                    # Branch-wise Performance table showed pre-discount
+                    # AED 1,575,229.06 while the header/KPI Summary already
+                    # used the AED 1,509,470.63 net total.
+                    "net_amount": {"$sum": "$net_amount"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
+                }},
+                {"$sort": {"sales_amount": -1}}
+            ],
+            "gold_weight": [
+                {"$match": {"$or": [
+                    {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
+                    {"file_type": "gold"}
+                ]}},
+                {"$group": {
+                    "_id": None,
+                    "total_gold_wt": {"$sum": "$gross_wt"},
+                    "gold_collected_making": {"$sum": "$collected_making"},
+                    "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "gold_stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "gold_stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    # v212.0 (16/05/2026): gross "Making Amt." (charged to customer) so we
+                    # can compute Gold Making Discount = (making_amount − collected_making).
+                    "gold_making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
+                }}
+            ],
+            # v212.0 (16/05/2026): per-article (GJW vs GCGB) Gold Making Discount.
+            # User explicitly asked to "Also split GJW vs GCGB separately" so directors
+            # can see which line (Jewellery vs Coins/Bars) is being discounted more
+            # aggressively. Pre-fix the dashboard only exposed a combined "Gold GP" view.
+            # v213.82 — Also collect making_cost + net_amount so the
+            # downstream payload can compute "Making %" (= making_profit /
+            # net_amount × 100), the same KPI shown in the mobile app's
+            # Gross Profit Breakdown modal. User explicitly asked to swap
+            # the "Collected %" column for "Making %" in the PDF.
+            "gold_making_discount_by_article": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": "$article_type",
+                    "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"making_amount": -1}}
+            ],
+            # v212.0 (16/05/2026): per-branch Gold Making Discount. User asked for
+            # this so directors can spot branches that systematically over-discount
+            # (e.g., one branch giving 60% off making vs the chain's 30% baseline).
+            "gold_making_discount_by_branch": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "article_type": "$article_type"},
+                    "making_amount": {"$sum": {"$ifNull": ["$making_amount", 0]}},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+            ],
+            "diamond_profit": [
+                {"$match": {"file_type": {"$ne": "gold"}}},
+                {"$group": {
+                    "_id": None,
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                }}
+            ],
+            "studded_breakdown": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {
+                    "_id": "$article_type",
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "diamond_charge": {"$sum": {"$ifNull": ["$diamond_charge", 0]}},
+                    "diamond_charge_collected": {"$sum": {"$ifNull": ["$diamond_charge_collected", 0]}},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"profit": -1}}
+            ],
+            "branch_gold_purity": [
+                {"$match": {"article_type": {"$in": ["GJW", "GCGB"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "purity": "$purity"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
+            "branch_studded_articles": [
+                {"$match": {"article_type": {"$in": ["DJW", "PRJW", "UDJW", "PTJW"]}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "article_type": "$article_type"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
+            "overall": [
+                {"$group": {
+                    "_id": None,
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "branches": {"$addToSet": "$branch"},
+                    "dates": {"$addToSet": "$date"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "net_amount": {"$sum": "$net_amount"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                }}
+            ],
+            "gold_invoices": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+            ],
+            "studded_invoices": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+            ],
+            "gold_by_purity": [
+                {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
+                {"$group": {
+                    "_id": "$purity",
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
+            "studded_by_purity": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {
+                    "_id": "$purity",
+                    "net_amount": {"$sum": "$net_amount"},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "invoices": {"$addToSet": "$invoice_no"},
+                }},
+                {"$sort": {"profit": -1}}
+            ]
+        }}
+    ]
+
+    result = await db[SALES_COL].aggregate(pipeline).to_list(1)
+    facets = result[0] if result else {}
+
+    overall = facets.get("overall", [{}])[0] if facets.get("overall") else {}
+    gold_wt_data = facets.get("gold_weight", [{}])[0] if facets.get("gold_weight") else {}
+    diamond_profit_data = facets.get("diamond_profit", [{}])[0] if facets.get("diamond_profit") else {}
+
+    total_invoices = len(overall.get("invoices", []))
+    total_sales = round(overall.get("sales_amount", 0), 2)
+    # Gross Profit = Gold Making Profit + Gold Stone Profit + Diamond/Studded Profit
+    gold_collected = round(gold_wt_data.get("gold_collected_making", 0), 2)
+    gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2)
+    # v212.0 (16/05/2026): gross Making Amt. — pair with gold_collected to get
+    # the Gold Making Discount (amount waived from the price tag at the till).
+    gold_making_amount_total = round(gold_wt_data.get("gold_making_amount", 0), 2)
+    gold_making_profit = round(gold_collected - gold_cost, 2)
+    gold_stone_collected = round(gold_wt_data.get("gold_stone_collected", 0), 2)
+    gold_stone_cost_val = round(gold_wt_data.get("gold_stone_cost", 0), 2)
+    gold_stone_profit = round(gold_stone_collected - gold_stone_cost_val, 2)
+    gold_gross_profit = round(gold_making_profit + gold_stone_profit, 2)
+    diamond_profit = round(diamond_profit_data.get("profit", 0), 2)
+    total_profit = round(gold_gross_profit + diamond_profit, 2)
+    total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
+    # Gross Weight = only GJW + GCGB (gold items)
+    total_gross_wt = total_gold_weight
+
+    # Average Sale = Total Sales / Number of days that have actual data
+    data_dates = overall.get("dates", [])
+    num_data_days = len([d for d in data_dates if d]) if data_dates else 0
+    # Fallback: use calendar days if no distinct dates available
+    if num_data_days == 0:
+        from datetime import date as date_type
+        try:
+            d_from = date_type.fromisoformat(date_from)
+            d_to = date_type.fromisoformat(date_to)
+            num_data_days = max((d_to - d_from).days + 1, 1)
+        except Exception:
+            num_data_days = 1
+
+    turnover_net = round(overall.get("net_amount", 0), 2)
+    avg_sale = round(total_sales / num_data_days, 2) if total_sales > 0 else 0
+    avg_turnover = round(turnover_net / num_data_days, 2) if turnover_net > 0 else 0
+    avg_weight = round(total_gold_weight / num_data_days, 3) if total_gold_weight > 0 else 0
+
+    # Breakdown computations
+    by_article_data = facets.get("by_article", [])
+    gold_invoices_data = facets.get("gold_invoices", [{}])[0] if facets.get("gold_invoices") else {}
+    studded_invoices_data = facets.get("studded_invoices", [{}])[0] if facets.get("studded_invoices") else {}
+
+    # Turnover breakdown (gold vs studded)
+    gold_turnover = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in GOLD_WEIGHT_TYPES), 2)
+    studded_turnover = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in STUDDED_TYPES), 2)
+
+    # Gold weight breakdown (GJW vs GCGB)
+    gjw_weight = round(sum(a.get("gross_wt", 0) for a in by_article_data if a["_id"] == "GJW"), 3)
+    gcgb_weight = round(sum(a.get("gross_wt", 0) for a in by_article_data if a["_id"] == "GCGB"), 3)
+
+    # Bills breakdown (unique invoices per category)
+    gold_bills = len(gold_invoices_data.get("invoices", []))
+    studded_bills = len(studded_invoices_data.get("invoices", []))
+
+    # Studded value and breakdown
+    studded_value = round(sum(a.get("net_amount", 0) for a in by_article_data if a["_id"] in STUDDED_TYPES), 2)
+    studded_breakdown = {
+        ARTICLE_LABELS.get(a["_id"], a["_id"]): round(a.get("net_amount", 0), 2)
+        for a in by_article_data if a["_id"] in STUDDED_TYPES
+    }
+
+    # Studded profit breakdown by article type (DJW, PRJW, UDJW, PTJW) — with making/discount/diamond data
+    studded_profit_data = facets.get("studded_breakdown", [])
+    studded_profit_breakdown = {}
+    for sb in studded_profit_data:
+        label = ARTICLE_LABELS.get(sb["_id"], sb["_id"])
+        article_code = sb["_id"]
+        sb_net = sb.get("net_amount", 0)
+        sb_collected_making = sb.get("collected_making", 0)
+        sb_making_cost = sb.get("making_cost", 0)
+        sb_making = round(sb_collected_making - sb_making_cost, 2)
+        sb_discount = round(sb.get("discount", 0), 2)
+        sb_diamond_charge = round(sb.get("diamond_charge", 0), 2)
+        sb_diamond_collected = round(sb.get("diamond_charge_collected", 0), 2)
+        sb_diamond_discount = round(sb_diamond_charge - sb_diamond_collected, 2) if sb_diamond_charge > 0 else 0
+
+        # Per-article discount logic:
+        # DJW: Diamond Disc % (diamond charge based) — Making Profit NOT reliable for DJW
+        # PRJW/UDJW: MC Disc % (discount / collected_making) + Net Disc %
+        # PTJW: Net Disc % only
+        if article_code == "DJW":
+            special_pct = round(sb_diamond_discount / sb_diamond_charge * 100, 2) if sb_diamond_charge > 0 else 0
+            special_label = "Dm"
+        elif article_code in ("PRJW", "UDJW"):
+            # MC Disc % = discount / collected_making (making amount)
+            special_pct = round(sb_discount / sb_collected_making * 100, 2) if sb_collected_making > 0 else 0
+            special_label = "MC"
+        else:  # PTJW or other — Net Disc % only
+            special_pct = 0
+            special_label = "-"
+
+        studded_profit_breakdown[label] = {
+            "profit": round(sb.get("profit", 0), 2),
+            "making_profit": sb_making,
+            "discount": sb_discount,
+            "net_amount": round(sb_net, 2),
+            "diamond_charge": sb_diamond_charge,
+            "diamond_charge_collected": sb_diamond_collected,
+            "diamond_discount": sb_diamond_discount,
+            "special_discount_pct": special_pct,
+            "special_discount_label": special_label,
+            "net_discount_pct": round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0,
+            "making_profit_pct": round(sb_making / sb_net * 100, 2) if sb_net > 0 else 0,
+            "discount_pct": round(sb_discount / sb_net * 100, 2) if sb_net > 0 else 0,
+        }
+
+    # Gold purity breakdown (22K, 18K, 24K, etc.) — with profit data
+    gold_purity_data = facets.get("gold_by_purity", [])
+    gold_purity_breakdown = {}
+    for gp in gold_purity_data:
+        purity_label = gp["_id"] or "OTHER"
+        gp_making = round(gp.get("collected_making", 0) - gp.get("making_cost", 0), 2)
+        gp_stone = round(gp.get("stone_collected", 0) - gp.get("stone_cost", 0), 2)
+        gp_net = gp.get("net_amount", 0)
+        gp_discount = round(gp.get("discount", 0), 2)
+        gold_purity_breakdown[purity_label] = {
+            "net_amount": round(gp_net, 2),
+            "gross_wt": round(gp.get("gross_wt", 0), 3),
+            "bills": len(gp.get("invoices", [])),
+            "making_profit": gp_making,
+            "stone_profit": gp_stone,
+            "total_profit": round(gp_making + gp_stone, 2),
+            "discount": gp_discount,
+            "making_profit_pct": round(gp_making / gp_net * 100, 2) if gp_net > 0 else 0,
+            "discount_pct": round(gp_discount / gp_net * 100, 2) if gp_net > 0 else 0,
+        }
+
+    # Studded purity breakdown (18K, 14K, etc.) — profit by karat
+    studded_purity_data = facets.get("studded_by_purity", [])
+    studded_purity_breakdown = {}
+    for sp in studded_purity_data:
+        purity_label = sp["_id"] or "OTHER"
+        sp_net = sp.get("net_amount", 0)
+        sp_discount = round(sp.get("discount", 0), 2)
+        studded_purity_breakdown[purity_label] = {
+            "net_amount": round(sp_net, 2),
+            "gross_wt": round(sp.get("gross_wt", 0), 3),
+            "bills": len(sp.get("invoices", [])),
+            "profit": round(sp.get("profit", 0), 2),
+            "discount": sp_discount,
+            "discount_pct": round(sp_discount / sp_net * 100, 2) if sp_net > 0 else 0,
+        }
+
+    # Averages per data day
+    avg_studded = round(studded_value / num_data_days, 2) if num_data_days > 0 and studded_value > 0 else 0
+    avg_bills = round(total_invoices / num_data_days, 1) if num_data_days > 0 and total_invoices > 0 else 0
+    avg_gold_turnover = round(gold_turnover / num_data_days, 2) if num_data_days > 0 and gold_turnover > 0 else 0
+    avg_studded_turnover = round(studded_turnover / num_data_days, 2) if num_data_days > 0 and studded_turnover > 0 else 0
+    avg_gjw_weight = round(gjw_weight / num_data_days, 3) if num_data_days > 0 and gjw_weight > 0 else 0
+    avg_gcgb_weight = round(gcgb_weight / num_data_days, 3) if num_data_days > 0 and gcgb_weight > 0 else 0
+    avg_gold_bills = round(gold_bills / num_data_days, 1) if num_data_days > 0 and gold_bills > 0 else 0
+    avg_studded_bills = round(studded_bills / num_data_days, 1) if num_data_days > 0 and studded_bills > 0 else 0
+    avg_studded_breakdown = {
+        name: round(val / num_data_days, 2) if num_data_days > 0 else 0
+        for name, val in studded_breakdown.items()
+    }
+
+    # KPI Summary
+    kpi = {
+        "total_sales": total_sales,
+        "total_turnover": total_sales,
+        "turnover_net": turnover_net,
+        "average_sale": avg_sale,
+        "avg_turnover": avg_turnover,
+        "avg_weight": avg_weight,
+        "num_data_days": num_data_days,
+        "total_gold_weight": total_gold_weight,
+        "gross_profit": total_profit,
+        "gold_making_profit": gold_making_profit,
+        "gold_stone_profit": gold_stone_profit,
+        "gold_stone_collected": gold_stone_collected,
+        "gold_stone_cost": gold_stone_cost_val,
+        "gold_gross_profit": gold_gross_profit,
+        "gold_collected_making": gold_collected,
+        "gold_making_cost": gold_cost,
+        # v212.0 (16/05/2026): Gold Making Discount surface — combined +
+        # GJW vs GCGB split + per-branch + threshold tier. User asked for
+        # "Both Mobile/Web Dashboard tile + PDF cover KPI tile + drill-down
+        # breakdowns" so the whole stack of values must ship together.
+        "gold_making_discount": _build_gold_making_discount(
+            gold_making_amount_total,
+            gold_collected,
+            facets.get("gold_making_discount_by_article", []),
+            facets.get("gold_making_discount_by_branch", []),
+        ),
+        "diamond_profit": diamond_profit,
+        "studded_profit_breakdown": studded_profit_breakdown,
+        "diamond_silver_value": studded_value,
+        "studded_breakdown": studded_breakdown,
+        "gold_turnover": gold_turnover,
+        "gold_purity_breakdown": gold_purity_breakdown,
+        "studded_purity_breakdown": studded_purity_breakdown,
+        "studded_turnover": studded_turnover,
+        "gjw_weight": gjw_weight,
+        "gcgb_weight": gcgb_weight,
+        "gold_bills": gold_bills,
+        "studded_bills": studded_bills,
+        "avg_studded": avg_studded,
+        "avg_bills": avg_bills,
+        "avg_gold_turnover": avg_gold_turnover,
+        "avg_studded_turnover": avg_studded_turnover,
+        "avg_gjw_weight": avg_gjw_weight,
+        "avg_gcgb_weight": avg_gcgb_weight,
+        "avg_gold_bills": avg_gold_bills,
+        "avg_studded_bills": avg_studded_bills,
+        "avg_studded_breakdown": avg_studded_breakdown,
+        "total_collected_making": round(overall.get("collected_making", 0), 2),
+        "total_bills": total_invoices,
+        "total_weight": total_gross_wt,
+        "branches_count": len(overall.get("branches", [])),
+        "total_salespeople": len(set(
+            s["_id"]["sp"] for s in facets.get("by_sp", [])
+        )),
+    }
+
+    # Hidden article types to exclude from display
+    HIDDEN_ARTICLES = {"OTHER"}
+
+    # Article breakdown (exclude hidden article types)
+    # Gold types: profit = Making Profit + Stone Profit (no metal margin)
+    # Studded types: profit = raw profit from DB
+    article_breakdown = []
+    for a in facets.get("by_article", []):
+        if a["_id"] in HIDDEN_ARTICLES:
+            continue
+        if a["_id"] in GOLD_WEIGHT_TYPES:
+            a_making = a.get("collected_making", 0) - a.get("making_cost", 0)
+            a_stone = a.get("stone_collected", 0) - a.get("stone_cost", 0)
+            corrected_profit = round(a_making + a_stone, 2)
+        else:
+            corrected_profit = round(a["profit"], 2)
+        article_breakdown.append({
+            "article_type": a["_id"],
+            "label": ARTICLE_LABELS.get(a["_id"], a["_id"]),
+            "bills": len(a.get("invoices", [])),
+            "gross_wt": round(a["gross_wt"], 3),
+            "sales_amount": round(a["sales_amount"], 2),
+            "profit": corrected_profit,
+            "is_gold": a["_id"] in GOLD_WEIGHT_TYPES,
+        })
+
+    # Branch breakdown — normalize and merge variants into canonical names
+    # Gold types: profit = Making Profit + Stone Profit (no metal margin)
+    branch_breakdown_map = {}
+    for b in facets.get("by_branch", []):
+        canonical = normalize_branch(b["_id"])
+        if canonical not in branch_breakdown_map:
+            branch_breakdown_map[canonical] = {
+                "branch": canonical,
+                "bills": 0,
+                "salespeople": set(),
+                "gross_wt": 0,
+                "sales_amount": 0,
+                "net_amount": 0,
+                "profit": 0,
+            }
+        entry = branch_breakdown_map[canonical]
+        entry["bills"] += len(b.get("invoices", []))
+        entry["salespeople"].update(b.get("salespeople", []))
+        entry["gross_wt"] += b["gross_wt"]
+        entry["sales_amount"] += b["sales_amount"]
+        # v209 (15/05/2026): also surface NET (post-discount) so the PDF
+        # Branch-wise Performance table can show the same figure the KPI
+        # Summary uses. Without this the report contradicted itself —
+        # header & branch-table showed gross, summary showed net.
+        entry["net_amount"] += b.get("net_amount", b["sales_amount"])
+        # Corrected profit: gold = making + stone, studded = raw profit
+        b_gold_making = b.get("gold_collected_making", 0) - b.get("gold_making_cost", 0)
+        b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
+        b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0)
+        entry["profit"] += b_corrected_profit
+
+    # Per-branch studded value (sum of studded article NET amounts) — mirrors
+    # the overall STUDDED VALUE KPI so the Branch-wise Performance table can
+    # show each branch's studded contribution alongside Gold Wt. (v213.98)
+    branch_studded_value_map = {}
+    for _sv in facets.get("branch_studded_articles", []):
+        _br_sv = normalize_branch(_sv["_id"]["branch"])
+        branch_studded_value_map[_br_sv] = branch_studded_value_map.get(_br_sv, 0) + _sv.get("net_amount", 0)
+
+    branch_breakdown = []
+    for entry in sorted(branch_breakdown_map.values(), key=lambda x: x["sales_amount"], reverse=True):
+        branch_breakdown.append({
+            "branch": entry["branch"],
+            "bills": entry["bills"],
+            "salespeople_count": len(entry["salespeople"]),
+            "gross_wt": round(entry["gross_wt"], 3),
+            "sales_amount": round(entry["sales_amount"], 2),
+            "net_amount": round(entry["net_amount"], 2),
+            "profit": round(entry["profit"], 2),
+            "studded_value": round(branch_studded_value_map.get(entry["branch"], 0), 2),
+        })
+
+    # Branch-wise Gold Purity Breakdown
+    branch_gold_purity = {}
+    for item in facets.get("branch_gold_purity", []):
+        br = normalize_branch(item["_id"]["branch"])
+        purity = item["_id"]["purity"] or "OTHER"
+        if br not in branch_gold_purity:
+            branch_gold_purity[br] = {}
+        branch_gold_purity[br][purity] = {
+            "net_amount": round(item.get("net_amount", 0), 2),
+            "gross_wt": round(item.get("gross_wt", 0), 3),
+            "bills": len(item.get("invoices", [])),
+        }
+
+    # Branch-wise Studded Article Breakdown
+    branch_studded_articles = {}
+    for item in facets.get("branch_studded_articles", []):
+        br = normalize_branch(item["_id"]["branch"])
+        art = item["_id"]["article_type"]
+        label = ARTICLE_LABELS.get(art, art)
+        if br not in branch_studded_articles:
+            branch_studded_articles[br] = {}
+        branch_studded_articles[br][label] = {
+            "net_amount": round(item.get("net_amount", 0), 2),
+            "gross_wt": round(item.get("gross_wt", 0), 3),
+            "bills": len(item.get("invoices", [])),
+            "profit": round(item.get("profit", 0), 2),
+        }
+
+    # Salesperson rankings — corrected profit: gold = making + stone, studded = raw profit
+    sp_map = {}
+    for s in facets.get("by_sp", []):
+        sp = s["_id"]["sp"]
+        br = normalize_branch(s["_id"]["branch"])
+        if sp not in sp_map:
+            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0}
+        sp_map[sp]["total_sales"] += s["sales_amount"]
+        # Corrected profit: gold = making + stone, studded = raw profit
+        s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
+        s_gold_stone = s.get("gold_stone_collected", 0) - s.get("gold_stone_cost", 0)
+        s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0)
+        sp_map[sp]["total_profit"] += s_corrected_profit
+        sp_map[sp]["total_gross_wt"] += s["gross_wt"]
+        sp_map[sp]["total_bills"] += len(s.get("invoices", []))
+
+    # Rank by GP (total_profit) descending — see /performance for rationale.
+    # Ties broken by sales so the order is deterministic.
+    salespeople = sorted(
+        sp_map.values(),
+        key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)),
+        reverse=True,
+    )
+    for i, sp in enumerate(salespeople):
+        sp["rank"] = i + 1
+        sp["total_sales"] = round(sp["total_sales"], 2)
+        sp["total_profit"] = round(sp["total_profit"], 2)
+        sp["total_gross_wt"] = round(sp["total_gross_wt"], 3)
+
+    # Find current user's data
+    my_data = None
+    for sp in salespeople:
+        if sp["sales_person"] == user_name or user_name in sp["sales_person"] or sp["sales_person"] in user_name:
+            my_data = sp
+            break
+
+    # Attach target + incentive for the logged-in user.
+    # We only compute for the current user (not the whole salespeople list)
+    # to keep this endpoint snappy — employees never need the full list anyway.
+    if my_data:
+        # Resolve the month used for the target lookup. Always prefer the
+        # explicit `month` arg; fall back to today's month for yearly/custom
+        # views so the most recent monthly target is shown rather than nothing.
+        target_month = month or now.month
+        target_year = year
+        # BUG FIX (v206 — 15/05/2026): include branch in the target lookup
+        # so an orphan stub row in a DIFFERENT branch (e.g. a stale KARAMA
+        # row left over from a transfer) doesn't shadow the real target row
+        # in the user's current branch. Also prefer the row with non-zero
+        # gp_target_amount when multiple exist (defensive against legacy
+        # duplicate rows from the pre-v206 upload bug).
+        target_filter = {
+            "year": target_year,
+            "month": target_month,
+            "employee_name": my_data["sales_person"],
+        }
+        candidate_targets = await db[EMP_TARGETS_COL].find(target_filter, {"_id": 0}).to_list(None)
+        # Resolve the user's branch (UPPER, normalized) so we can prefer rows
+        # in that branch over any orphan stubs in other branches.
+        _user_branch = ""
+        try:
+            from helpers.branch_scope import normalize_branch as _nb_v206
+            _user_doc = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "branch_id": 1}) or {}
+            _user_branch = _nb_v206((_user_doc.get("branch_id") or ""))
+        except Exception:
+            pass
+        emp_target_doc: Optional[dict] = None
+        if candidate_targets:
+            def _score(d):
+                s = 0
+                if _user_branch and (d.get("branch") or "").upper() == _user_branch:
+                    s += 100
+                if float(d.get("gp_target_amount") or 0) > 0:
+                    s += 10
+                if float(d.get("target_amount") or 0) > 0:
+                    s += 5
+                return s
+            candidate_targets.sort(key=_score, reverse=True)
+            emp_target_doc = candidate_targets[0]
+        sales_target = float((emp_target_doc or {}).get("target_amount", 0) or 0)
+        gp_target = float((emp_target_doc or {}).get("gp_target_amount", 0) or 0)
+
+        # Per-article aggregation scoped to the user (needed for incentive math).
+        my_match = {**match_filter, "sales_person": my_data["sales_person"]}
+        art_rows = await db[SALES_COL].aggregate([
+            {"$match": my_match},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$group": {
+                "_id": "$article_type",
+                "gross_wt": {"$sum": "$gross_wt"},
+                "sales_amount": {"$sum": "$sales_amount"},
+                "collected_making": {"$sum": "$collected_making"},
+                "gp": {"$sum": "$_row_gp"},
+                "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            }},
+        ]).to_list(None)
+        sd = {
+            "gold_gjw_wt": 0.0,
+            "diamond_making": 0.0,
+            "precious_making": 0.0,
+            "uncut_making": 0.0,
+            # New 08/05/2026 policy inputs.
+            "gold_gp": 0.0,
+            "diamond_gp": 0.0,
+            "precious_gp": 0.0,
+            "uncut_gp": 0.0,
+            "total_pieces": 0,
+            "total_bills": my_data.get("total_bills", 0),
+        }
+        # Per-article presentation buckets so the mobile UI can show
+        # Total / Gold / Diamond breakdowns alongside the aggregate row.
+        # `gold_*` = GJW + GCGB (yellow metal). `diamond_*` = DJW + PTJW +
+        # UDJW + PRJW — the broader "studded" bucket. This is purely a
+        # display roll-up so Gold + Diamond reconciles to the headline
+        # totals on the My Sales / My GP / Weight cards; calc_incentive
+        # still treats Diamond/Uncut/Precious as distinct streams with
+        # their own rates.
+        gold_sales_val = 0.0
+        gold_wt_val = 0.0
+        gold_profit_val = 0.0
+        diamond_sales_val = 0.0
+        diamond_wt_val = 0.0
+        diamond_profit_val = 0.0
+        for r in art_rows:
+            cat = r.get("_id")
+            sd["total_pieces"] += int(r.get("pieces", 0) or 0)
+            r_wt = r.get("gross_wt", 0) or 0
+            r_sales = r.get("sales_amount", 0) or 0
+            r_gp = r.get("gp", 0) or 0
+            if cat in ("GJW", "GCGB"):
+                gold_sales_val += r_sales
+                gold_wt_val += r_wt
+                gold_profit_val += r_gp
+            elif cat in ("DJW", "PTJW", "UDJW", "PRJW"):
+                diamond_sales_val += r_sales
+                diamond_wt_val += r_wt
+                diamond_profit_val += r_gp
+            if cat in ("GJW", "GCGB"):
+                sd["gold_gjw_wt"] += r_wt
+                sd["gold_gp"] += r_gp
+            elif cat == "DJW":
+                sd["diamond_making"] += r.get("collected_making", 0) or 0
+                sd["diamond_gp"] += r_gp
+            elif cat == "PRJW":
+                sd["precious_making"] += r.get("collected_making", 0) or 0
+                sd["precious_gp"] += r_gp
+            elif cat == "UDJW":
+                sd["uncut_making"] += r.get("collected_making", 0) or 0
+                sd["uncut_gp"] += r_gp
+
+        achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
+        gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
+        # Load the FULL incentive setting (includes top-level policy fields
+        # like eligibility threshold, pool split). calc_incentive falls back
+        # to legacy math when the new fields are absent.
+        setting = await get_incentive_setting()
+        slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
+        # When the user is on a GP-driven target (no sales target set), use
+        # GP achievement to pick the slab so the forecast/incentive math
+        # stays meaningful. Otherwise stick with the historical sales-based
+        # achievement.
+        slab_match_pct = achievement_pct if sales_target > 0 else gp_achievement_pct
+        incentive = calc_incentive(slab_match_pct, sd, setting)
+
+        # Forecast the next slab — what does the user need to push to the
+        # next higher tier? This powers the "Incentive Forecast" nudge on
+        # the Sales tab. If they're already at the top tier, `next_slab` is
+        # None and the widget hides.
+        next_slab = None
+        gp_needed_for_next = None
+        sales_needed_for_next = None
+        forecast_basis = None  # "sales" | "gp" — drives the nudge phrasing
+        active_target = sales_target if sales_target > 0 else gp_target
+        active_actual = my_data["total_sales"] if sales_target > 0 else my_data["total_profit"]
+        if active_target > 0 and active_actual is not None:
+            forecast_basis = "sales" if sales_target > 0 else "gp"
+            upcoming = [
+                s for s in slabs
+                if (s.get("min_achievement") or 0) > slab_match_pct
+            ]
+            if upcoming:
+                next_slab = min(upcoming, key=lambda s: s.get("min_achievement") or 0)
+                # Guard: a "next" slab is only useful if it actually offers a
+                # better gold rate than what the user is on right now. This
+                # prevents degenerate suggestions like "to unlock 0.15 AED/gm"
+                # for a user already on 0.15 AED/gm (happens with negative
+                # achievement that falls back to the lowest slab).
+                current_rate = (
+                    incentive.get("slab_applied", {}).get("gold_per_gm")
+                    or incentive.get("slab_applied", {}).get("gold_fills_per_gm")
+                    or 0
+                )
+                next_rate = next_slab.get("gold_per_gm") or next_slab.get("gold_fills_per_gm") or 0
+                if next_rate <= current_rate:
+                    next_slab = None
+                else:
+                    target_pct = next_slab.get("min_achievement") or 0
+                    # How much MORE of the active metric is required.
+                    needed = max(0.0, (target_pct / 100.0) * active_target - active_actual)
+                    if forecast_basis == "sales":
+                        sales_needed_for_next = round(needed, 2)
+                        # Approximate GP uplift using the user's running GP ratio.
+                        if my_data["total_sales"] > 0 and my_data["total_profit"] is not None:
+                            gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                            gp_needed_for_next = round(max(0.0, needed * gp_ratio), 2)
+                    else:
+                        gp_needed_for_next = round(needed, 2)
+                        # Approximate sales uplift using running GP ratio.
+                        if my_data["total_profit"] not in (None, 0) and my_data["total_sales"] > 0:
+                            gp_ratio = my_data["total_profit"] / my_data["total_sales"]
+                            if gp_ratio > 0:
+                                sales_needed_for_next = round(max(0.0, needed / gp_ratio), 2)
+
+        my_data["target_amount"] = round(sales_target, 2)
+        my_data["gp_target_amount"] = round(gp_target, 2)
+        my_data["achievement_pct"] = round(achievement_pct, 1)
+        my_data["gp_achievement_pct"] = round(gp_achievement_pct, 1)
+        my_data["target_month"] = target_month
+        my_data["target_year"] = target_year
+        my_data["incentive"] = incentive
+        my_data["next_slab"] = next_slab
+        my_data["sales_needed_for_next_slab"] = sales_needed_for_next
+        my_data["gp_needed_for_next_slab"] = gp_needed_for_next
+        my_data["forecast_basis"] = forecast_basis
+        # Product-mix breakdown (Gold = GJW+GCGB, Diamond = DJW+PTJW). Surfaces
+        # on the Incentives tab so the user can reconcile against Excel
+        # without confusing total-vs-gold weight numbers.
+        my_data["gold_sales"] = round(gold_sales_val, 2)
+        my_data["gold_gross_wt"] = round(gold_wt_val, 3)
+        my_data["gold_profit"] = round(gold_profit_val, 2)
+        my_data["diamond_sales"] = round(diamond_sales_val, 2)
+        my_data["diamond_gross_wt"] = round(diamond_wt_val, 3)
+        my_data["diamond_profit"] = round(diamond_profit_val, 2)
+
+    # Last data date
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+
+    # Available article types for filter (exclude OTHER)
+    all_articles = await db[SALES_COL].distinct("article_type")
+    available_articles = [{"key": a, "label": ARTICLE_LABELS.get(a, a)} for a in sorted(all_articles) if a and a not in HIDDEN_ARTICLES]
+
+    # Available branches for filter — branches with actual data in the
+    # current period PLUS every active branch master (so newly-created
+    # branches surface in the dropdown immediately, even before the first
+    # Excel upload).
+    avail_match = {"date": {"$gte": date_from, "$lte": date_to}}
+    if allowed_branches is not None:
+        if len(allowed_branches) == 1:
+            avail_match["branch"] = allowed_branches[0]
+        elif len(allowed_branches) > 1:
+            avail_match["branch"] = {"$in": allowed_branches}
+    avail_branches_raw = await db[SALES_COL].distinct("branch", avail_match)
+    branches_with_data = set()
+    for b in avail_branches_raw:
+        if b:
+            branches_with_data.add(normalize_branch(b))
+
+    # v213.69 — Also surface every active configured branch master.
+    # Without this, new branches like "SILVER-MUSSAFAH" never appear in
+    # Sales Turnover filters until somebody uploads invoices for them.
+    masters_branches = await db["masters"].find(
+        {
+            "master_type": "branch",
+            "$or": [
+                {"metadata.is_active": {"$exists": False}},
+                {"metadata.is_active": True},
+            ],
+        },
+        {"_id": 0, "value": 1, "metadata": 1},
+    ).to_list(500)
+    for m in masters_branches:
+        # Prefer the canonical-cased `value` (e.g. "SILVER-MUSSAFAH"),
+        # fall back to the legacy `metadata.branch_id` when value missing.
+        label = m.get("value") or (m.get("metadata") or {}).get("branch_id") or ""
+        if label:
+            branches_with_data.add(normalize_branch(label))
+
+    # v213.70 — Final pass: strip inactive branches even if their historical
+    # invoices are still in the collection. Branches admin = source of truth.
+    _inactive = await get_inactive_branch_aliases()
+    if _inactive:
+        inactive_norm = {normalize_branch(b) for b in _inactive}
+        branches_with_data = {b for b in branches_with_data if b not in inactive_norm}
+
+    available_branches = sorted(branches_with_data)
+
+    # Access level
+    if role in MANAGEMENT_ROLES:
+        access = "full"
+    elif role in DIRECTOR_ROLES:
+        access = "director"
+    elif role == "manager":
+        access = "manager"
+    else:
+        access = "employee"
+
+    return {
+        "access": access,
+        "role": role,
+        "user_name": user_name,
+        "period": period,
+        "year": year,
+        "month": month,
+        "date_from": date_from,
+        "date_to": date_to,
+        "last_data_date": last_data_date,
+        "kpi": kpi,
+        "article_breakdown": article_breakdown,
+        "branch_breakdown": branch_breakdown,
+        "branch_gold_purity": branch_gold_purity,
+        "branch_studded_articles": branch_studded_articles,
+        "salespeople": salespeople if access != "employee" else [],
+        "my_data": my_data,
+        "total_salespeople": len(salespeople),
+        "available_articles": available_articles,
+        "available_branches": available_branches,
+    }
+
+
+# ============ LATEST DATA DATE ============
+
+@router.get("/v2/latest-date")
+async def get_latest_data_date():
+    """Returns the most recent date in the sales_invoices collection."""
+    last_date_doc = await db[SALES_COL].find_one(
+        {"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)]
+    )
+    last_data_date = last_date_doc["date"] if last_date_doc else None
+    return {"last_data_date": last_data_date}
+
+
+# ============ TREND DATA (Daily Sales) ============
+
+@router.get("/v2/trend")
+async def get_sales_trend(
+    employee_id: str = Query(...),
+    period: str = Query("custom"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+):
+    """
+    Returns daily aggregated sales data for charting.
+    Response: { daily: [{date, amount}, ...] }
+    """
+    import calendar
+
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from = from_date
+        date_to = to_date
+    elif period == "month" and month and month > 0:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    # Role-based branch visibility
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None
+    elif role in DIRECTOR_ROLES:
+        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+    elif role == "manager":
+        allowed_branches = [branch_id] if branch_id else None
+    else:
+        allowed_branches = [branch_id] if branch_id else None
+
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to}
+    }
+    if allowed_branches is not None:
+        if len(allowed_branches) == 1:
+            match_filter["branch"] = allowed_branches[0]
+        else:
+            match_filter["branch"] = {"$in": allowed_branches}
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": "$date",
+            "amount": {"$sum": "$sales_amount"},
+        }},
+        {"$sort": {"_id": 1}}
+    ]
+
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    daily = [{"date": r["_id"], "amount": round(r["amount"], 2)} for r in rows if r["_id"]]
+
+    return {"daily": daily}
+
+
+# ============ TARGETS VS ACTUALS ============
+
+@router.get("/v2/targets")
+async def get_targets_vs_actuals(
+    employee_id: str = Query(...),
+    year: int = Query(...),
+    month: Optional[int] = Query(0),
+    branch: Optional[str] = Query(None, description="Optional CSV of branch names to scope on top of role-based visibility"),
+    period: Optional[str] = Query(None, description="'month' | 'year' | 'custom' — when 'custom' supply from_date+to_date"),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD — used when period=custom"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD — used when period=custom"),
+):
+    """
+    Returns branch and salesperson targets vs actuals for comparison.
+    Response: { items: [{type, name, target, actual, gp_target?, gp_actual}, ...] }
+
+    Salesperson list excludes directors / managers / HO desk staff so the
+    leaderboard only shows actual revenue-generating salespeople. Items are
+    sorted highest achievement first (branches first, then salespeople), so
+    directors can scan the ranking at a glance.
+
+    Date scope resolution (matches `/v2/dashboard`):
+      • period='custom' + from_date + to_date → that exact range.
+        Targets are PRO-RATED by days-in-range / days-in-month so a
+        single-day pick doesn't compare full-month targets against
+        one-day actuals (the headline "200% over" bug).
+      • month > 0 → that single month (full month range, no pro-rating).
+      • month = 0 → full year.
+    """
+    import calendar
+    from datetime import date as _date
+
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+
+    # --- Date range + pro-ration factor ---------------------------------
+    # `target_proration` scales each monthly target so a partial range
+    # (e.g., one day) compares against an equivalent slice of the target.
+    # 1.0 = full month/year, 0.032 = 1 of 31 days, etc.
+    is_custom = (period or "").lower() == "custom" and from_date and to_date
+    target_proration: float = 1.0
+    target_month_for_lookup: Optional[int] = None  # which month's target row to load
+    ytd_filter_max_month: Optional[int] = None     # year-mode only: cap target months at YTD
+
+    if is_custom:
+        date_from = str(from_date)[:10]
+        date_to = str(to_date)[:10]
+        # Parse range
+        try:
+            d1 = _date.fromisoformat(date_from)
+            d2 = _date.fromisoformat(date_to)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid from_date / to_date format. Expected YYYY-MM-DD.")
+        if d2 < d1:
+            d1, d2 = d2, d1
+            date_from, date_to = date_to, date_from
+        days_in_range = (d2 - d1).days + 1
+        # Only pro-rate when the range fits inside a single month — otherwise
+        # we don't have a clean denominator. Cross-month ranges fall back to
+        # full-month targets (the legacy behavior; rare in practice since
+        # the UI's date picker is normally same-month).
+        if d1.year == d2.year and d1.month == d2.month:
+            target_month_for_lookup = d1.month
+            year = d1.year  # ensure target lookup uses the actual month-year
+            days_in_month = calendar.monthrange(d1.year, d1.month)[1]
+            target_proration = days_in_range / days_in_month
+        else:
+            target_month_for_lookup = None  # use full-year target sum
+    elif month and month > 0:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+        target_month_for_lookup = month
+        target_proration = 1.0
+    else:
+        # Year mode → YTD (Jan 1 → today) for the current year, full year for
+        # past years. The user explicitly asked for this behaviour:
+        # "If I click year it should show TILL DATE target achievement."
+        # We also scope the target lookup to months 1..current_month so a
+        # year-view doesn't compare YTD actuals against full-year targets
+        # (which would show 50% even if every month was on track).
+        date_from = f"{year}-01-01"
+        today = _date.today()
+        if today.year == year:
+            date_to = today.isoformat()
+            ytd_month = today.month
+            target_month_for_lookup = None  # sum months 1..ytd_month below
+            ytd_filter_max_month = ytd_month
+        elif year < today.year:
+            date_to = f"{year}-12-31"
+            target_month_for_lookup = None
+            ytd_filter_max_month = 12
+        else:
+            # future year — no actuals, just show all uploaded targets
+            date_to = f"{year}-12-31"
+            target_month_for_lookup = None
+            ytd_filter_max_month = 12
+        target_proration = 1.0
+
+    # Role-based branch visibility — produce list of normalized variants
+    # (e.g., user has "AL BARSHA" assigned but DB stores "BARSHA"; we expand
+    # to match both). Bypassed for management roles.
+    from helpers.branch_scope import normalize_branch as _nb
+    allowed_branches = None
+    if role in MANAGEMENT_ROLES:
+        allowed_branches = None
+    elif role in DIRECTOR_ROLES:
+        raw = assigned_branches if assigned_branches else ([branch_id] if branch_id else [])
+        if raw:
+            variants: set = set()
+            for b in raw:
+                if not b:
+                    continue
+                u = str(b).upper()
+                variants.add(u)
+                variants.add(_nb(b))
+                variants.add(f"AL {_nb(b)}")
+            allowed_branches = sorted(variants)
+        else:
+            allowed_branches = None
+    elif role == "manager":
+        if branch_id:
+            n = _nb(branch_id)
+            allowed_branches = sorted({branch_id, n, f"AL {n}"})
+        else:
+            allowed_branches = None
+    else:
+        if branch_id:
+            n = _nb(branch_id)
+            allowed_branches = sorted({branch_id, n, f"AL {n}"})
+        else:
+            allowed_branches = None
+
+    # UI branch filter — narrows the role-based set further. Skip when the
+    # caller picks "all" / empty / no filter.
+    ui_branches = None
+    if branch and branch.strip().lower() not in ("", "all"):
+        wanted: set = set()
+        for raw in str(branch).split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            u = raw.upper()
+            wanted.add(u)
+            wanted.add(_nb(raw))
+            wanted.add(f"AL {_nb(raw)}")
+        ui_branches = sorted(wanted)
+        if allowed_branches is not None:
+            # Intersect with the role-allowed set so a user can never widen
+            # their scope by passing extra branches in the query.
+            allowed_lower = {b.upper() for b in allowed_branches}
+            ui_branches = [b for b in ui_branches if b.upper() in allowed_lower]
+        allowed_branches = ui_branches if ui_branches else allowed_branches
+
+    items = []
+
+    # --- Branch Targets ---
+    # Read from `branch_monthly_targets` (populated by the Excel uploader).
+    # Fall back to legacy `branch_sales_targets` if no targets are found.
+    branch_targets = {}
+    target_query_new = {"year": year, "metric": "sales", "category": {"$ne": "__rollup__"}}
+    if target_month_for_lookup and target_month_for_lookup > 0:
+        target_query_new["month"] = target_month_for_lookup
+    elif ytd_filter_max_month and ytd_filter_max_month < 12:
+        # Year mode for the current year — only sum targets for months 1..today.month
+        # so we compare YTD targets against YTD actuals (not full-year targets).
+        target_query_new["month"] = {"$lte": ytd_filter_max_month}
+    async for t in db["branch_monthly_targets"].find(target_query_new, {"_id": 0}):
+        # branch is lowercase in the new collection
+        br = (t.get("branch") or "").upper()
+        if allowed_branches is not None and br not in [b.upper() for b in allowed_branches]:
+            continue
+        branch_targets[br] = branch_targets.get(br, 0) + float(t.get("amount") or 0)
+
+    # Legacy fallback (manual UI-set targets)
+    if not branch_targets:
+        legacy_query = {"year": year}
+        if target_month_for_lookup and target_month_for_lookup > 0:
+            legacy_query["month"] = target_month_for_lookup
+        elif ytd_filter_max_month and ytd_filter_max_month < 12:
+            legacy_query["month"] = {"$lte": ytd_filter_max_month}
+        if allowed_branches is not None:
+            legacy_query["branch"] = {"$in": allowed_branches}
+        async for t in db[TARGETS_COL].find(legacy_query, {"_id": 0}):
+            br = (t.get("branch") or "").upper()
+            branch_targets[br] = branch_targets.get(br, 0) + t.get("target_amount", 0)
+
+    # Apply target pro-ration so partial-range comparisons are honest
+    # (single-day pick vs monthly target = 200% over otherwise).
+    # v212.8 (18/05/2026): keep the un-prorated branch totals too so the
+    # mobile UI can show "Target for selected days · Monthly total".
+    branch_targets_full = dict(branch_targets)
+    if target_proration != 1.0:
+        branch_targets = {k: v * target_proration for k, v in branch_targets.items()}
+
+    # Get actuals per branch
+    match_filter = {
+        "date": {"$gte": date_from, "$lte": date_to}
+    }
+    if allowed_branches is not None:
+        match_filter["branch"] = {"$in": allowed_branches}
+
+    # Pull both Sales AND GP actuals in a single pipeline so the frontend can
+    # render the appropriate comparison (sales-vs-sales or gp-vs-gp) based on
+    # which target is set. GP uses the same SAFE_GP_EXPR formula as every other
+    # endpoint so numbers reconcile across dashboards.
+    branch_actuals_pipeline = [
+        {"$match": match_filter},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {
+            "_id": "$branch",
+            "actual": {"$sum": "$sales_amount"},
+            "gp_actual": {"$sum": "$_row_gp"},
+        }}
+    ]
+    branch_actual_rows = await db[SALES_COL].aggregate(branch_actuals_pipeline).to_list(None)
+    branch_actuals = {r["_id"]: round(r["actual"], 2) for r in branch_actual_rows if r["_id"]}
+    branch_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in branch_actual_rows if r["_id"]}
+
+    # Build a name-based exclusion set: any user whose role is
+    # director/manager/management OR whose branch_id is HO is NOT a
+    # salesperson and should be hidden from the salesperson rows. We match by
+    # canonical UPPER name (the same key sales_invoices.sales_person uses).
+    non_sales_roles = MANAGEMENT_ROLES | DIRECTOR_ROLES | {"manager", "it", "accountant", "accounts"}
+    exclude_names: set = set()
+    async for u in db["users"].find(
+        {},
+        {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "designation": 1, "is_active": 1},
+    ):
+        nm = (u.get("name") or "").strip().upper()
+        if not nm:
+            continue
+        r = (u.get("role") or "").lower()
+        b = (u.get("branch_id") or "").strip().upper()
+        dsg = (u.get("designation") or "").upper()
+        # Directors / managers / management / HO / explicit non-sales designations
+        # OR resigned/deactivated staff (is_active=False) — a resigned salesperson
+        # keeps their old target row, so without this they linger in Target vs Actual.
+        if (
+            u.get("is_active") is False
+            or r in non_sales_roles
+            or b in ("HO", "HEAD OFFICE", "HEADOFFICE")
+            or "DIRECTOR" in dsg
+            or "ACCOUNT" in dsg
+            or "HR" in dsg
+            or "CHAIRMAN" in dsg
+            or "COO" in dsg
+        ):
+            exclude_names.add(nm)
+
+    branch_rows = []
+    all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
+    for br in all_branches:
+        target = round(branch_targets.get(br, 0), 2)
+        actual = branch_actuals.get(br, 0)
+        gp_actual = branch_gp_actuals.get(br, 0)
+        # Branch achievement: sales-based when target > 0; GP-based otherwise
+        # (matches the frontend TargetCard logic).
+        pct = (actual / target * 100) if target > 0 else 0
+        branch_rows.append({
+            "type": "branch",
+            "name": br,
+            "target": target,
+            # v212.8 (18/05/2026): full-month un-prorated target so mobile
+            # can display both values for clarity.
+            "target_full": round(branch_targets_full.get(br, 0), 2),
+            "actual": actual,
+            "gp_actual": gp_actual,
+            "_pct": round(pct, 2),
+        })
+    # Branch rows ranked by achievement % desc.
+    branch_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
+    for r in branch_rows:
+        r.pop("_pct", None)
+        items.append(r)
+
+    # --- Salesperson Targets ---
+    emp_target_query = {"year": year}
+    if target_month_for_lookup and target_month_for_lookup > 0:
+        emp_target_query["month"] = target_month_for_lookup
+    elif ytd_filter_max_month and ytd_filter_max_month < 12:
+        # Year mode for the current year — cap target sum at YTD month so
+        # we don't compare YTD actuals against full-year targets.
+        emp_target_query["month"] = {"$lte": ytd_filter_max_month}
+    if allowed_branches is not None:
+        emp_target_query["branch"] = {"$in": allowed_branches}
+
+    emp_targets: Dict[str, float] = {}
+    emp_gp_targets: Dict[str, float] = {}
+    # Track which months each person has a target for. In year mode we use
+    # this to scope their actuals to only those months, so a salesperson
+    # who only has a May target doesn't appear as "200% over" when YTD
+    # actuals include Jan-May. Apples to apples.
+    #
+    # We track SALES-target months and GP-target months SEPARATELY because
+    # the same salesperson can have (a) GP-only target in April, (b) Sales
+    # target in May. Without separation, year mode would compare April+May
+    # GP actual against May sales target — meaningless.
+    emp_sales_target_months: Dict[str, set] = {}
+    emp_gp_target_months: Dict[str, set] = {}
+    branch_target_months: Dict[str, set] = {}
+    # Branch each salesperson belongs to (from their uploaded target row) so the
+    # UI can group the Person list branch-wise. (v213.101)
+    emp_branch: Dict[str, str] = {}
+    # Provenance — answers "where is this target coming from?" The user
+    # explicitly asked: "I want to know from where the target is getting
+    # calculated." We surface the LATEST upload's assigned_by + updated_at
+    # per salesperson so the UI can show "uploaded 12/05/2026 by superadmin".
+    emp_latest_assigned_by: Dict[str, str] = {}
+    emp_latest_updated_at: Dict[str, str] = {}
+    async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
+        sp = t["employee_name"]
+        if t.get("branch"):
+            emp_branch.setdefault(sp, str(t["branch"]).upper())
+        st_amt = (t.get("target_amount") or 0)
+        gp_amt = (t.get("gp_target_amount") or 0)
+        if st_amt:
+            emp_targets[sp] = emp_targets.get(sp, 0) + st_amt
+        if gp_amt:
+            emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + gp_amt
+        m = t.get("month")
+        if m:
+            m_int = int(m)
+            if st_amt:
+                emp_sales_target_months.setdefault(sp, set()).add(m_int)
+            if gp_amt:
+                emp_gp_target_months.setdefault(sp, set()).add(m_int)
+            br = (t.get("branch") or "").upper()
+            if br and (st_amt or gp_amt):
+                branch_target_months.setdefault(br, set()).add(m_int)
+        # Provenance: keep the most recent upload timestamp per person.
+        # `updated_at` may be a datetime (newer records) or an ISO string
+        # (legacy) — coerce to string for safe string-comparison.
+        ua_raw = t.get("updated_at")
+        ua = str(ua_raw)[:25] if ua_raw else ""
+        if ua:
+            existing_ua = emp_latest_updated_at.get(sp)
+            if (not existing_ua) or (ua > existing_ua):
+                emp_latest_updated_at[sp] = ua
+                emp_latest_assigned_by[sp] = t.get("assigned_by") or ""
+
+    # Pro-rate salesperson targets for partial ranges.
+    # v212.8 (18/05/2026): keep the un-prorated "full month" values too so
+    # the mobile UI can display BOTH numbers ("Target: AED 16,300 for 4
+    # days · Monthly: AED 112,100"). Pre-fix the user complained that the
+    # mobile-displayed target didn't match what was uploaded — the upload
+    # was the monthly figure but the UI only showed the prorated slice
+    # with no indication it had been scaled.
+    emp_targets_full = dict(emp_targets)
+    emp_gp_targets_full = dict(emp_gp_targets)
+    if target_proration != 1.0:
+        emp_targets = {k: v * target_proration for k, v in emp_targets.items()}
+        emp_gp_targets = {k: v * target_proration for k, v in emp_gp_targets.items()}
+
+    # In year mode for the current year, scope actuals per-person to the
+    # months that person has a target. This makes the year view honest:
+    # if you uploaded only May targets, year mode shows May vs May, not
+    # May target vs Jan-May YTD actuals (the "in millions" complaint).
+    scope_by_person = bool(ytd_filter_max_month) and ytd_filter_max_month < 12
+
+    if scope_by_person:
+        # Per-month aggregation — we'll filter rows by per-person months.
+        sp_actuals_pipeline = [
+            {"$match": match_filter},
+            {"$addFields": {
+                "_row_gp": SAFE_GP_EXPR,
+                "_month": {"$toInt": {"$substr": ["$date", 5, 2]}},
+            }},
+            {"$group": {
+                "_id": {"sp": "$sales_person", "month": "$_month"},
+                "actual": {"$sum": "$sales_amount"},
+                "gp_actual": {"$sum": "$_row_gp"},
+            }}
+        ]
+        sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
+        sp_actuals: Dict[str, float] = {}
+        sp_gp_actuals: Dict[str, float] = {}
+        for r in sp_actual_rows:
+            sp_name = r["_id"].get("sp")
+            mth = r["_id"].get("month")
+            if not sp_name or not mth:
+                continue
+            # Apples-to-apples: count sales actuals only for months that
+            # had a SALES target, and GP actuals only for months that had
+            # a GP target. Falls back to "count everything" when person
+            # has no target uploaded so the leaderboard still shows them.
+            sales_months = emp_sales_target_months.get(sp_name)
+            gp_months = emp_gp_target_months.get(sp_name)
+            has_any_target = bool(sales_months or gp_months)
+
+            if not has_any_target:
+                # No target uploaded → use all months (legacy fallback).
+                sp_actuals[sp_name] = sp_actuals.get(sp_name, 0) + (r.get("actual") or 0)
+                sp_gp_actuals[sp_name] = sp_gp_actuals.get(sp_name, 0) + (r.get("gp_actual") or 0)
+            else:
+                if sales_months and mth in sales_months:
+                    sp_actuals[sp_name] = sp_actuals.get(sp_name, 0) + (r.get("actual") or 0)
+                if gp_months and mth in gp_months:
+                    sp_gp_actuals[sp_name] = sp_gp_actuals.get(sp_name, 0) + (r.get("gp_actual") or 0)
+        sp_actuals = {k: round(v, 2) for k, v in sp_actuals.items()}
+        sp_gp_actuals = {k: round(v, 2) for k, v in sp_gp_actuals.items()}
+    else:
+        sp_actuals_pipeline = [
+            {"$match": match_filter},
+            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$group": {
+                "_id": "$sales_person",
+                "actual": {"$sum": "$sales_amount"},
+                "gp_actual": {"$sum": "$_row_gp"},
+            }}
+        ]
+        sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
+        sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
+        sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
+
+    all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys())
+                  + list(sp_actuals.keys()) + list(sp_gp_actuals.keys()))
+
+    # Look up employee_id for every salesperson row in a single batch query
+    # so we can render "046 — SAMBASIVA PAILA" instead of just the name. The
+    # user explicitly asked: "we can make it emp code not by name."
+    # v213.104 (01/06/2026): resolve sales names → employee code using
+    # exact + admin alias + safe unique auto-match (handles long/mismatched
+    # names like "NITHYALAKSHMI M" → "NITHYALAKSHMI MUPPIDATHI", "ABDELGALIL
+    # NEMR" → the full 4-part name). Falls back to "" when no confident match.
+    name_to_code: Dict[str, str] = {}
+    name_to_branch: Dict[str, str] = {}
+    if all_sps:
+        from helpers.salesperson_match import resolve_salesperson_codes
+        _resolved = await resolve_salesperson_codes(db, list(all_sps))
+        for _sp, _info in _resolved.items():
+            if _info.get("code"):
+                name_to_code[_sp] = _info["code"]
+            if _info.get("branch_id"):
+                name_to_branch[_sp] = str(_info["branch_id"]).upper()
+
+    # Option (b) — credit a salesperson to the PHYSICAL STORE where they billed.
+    # Some staff (e.g. Meena Bazar) are assigned to one branch but make their
+    # bills at other stores. Group them under the branch where they actually
+    # sold (their dominant invoice branch by sales value), so their sales show
+    # against them instead of appearing as 0 under their home branch. Falls
+    # back to target/home branch only when they have no sales in the period.
+    sp_invoice_branch: Dict[str, str] = {}
+    _sp_branch_amts: Dict[str, Dict[str, float]] = {}
+    _inv_branch_rows = await db[SALES_COL].aggregate([
+        {"$match": match_filter},
+        {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}, "amt": {"$sum": "$sales_amount"}}},
+    ]).to_list(None)
+    for _r in _inv_branch_rows:
+        _spn = _r["_id"].get("sp")
+        _brn = (_r["_id"].get("br") or "").upper()
+        if not _spn or not _brn:
+            continue
+        _bucket = _sp_branch_amts.setdefault(_spn, {})
+        _bucket[_brn] = _bucket.get(_brn, 0) + (_r.get("amt") or 0)
+    for _spn, _brmap in _sp_branch_amts.items():
+        sp_invoice_branch[_spn] = max(_brmap.items(), key=lambda kv: kv[1])[0]
+
+    sp_rows = []
+    for sp in all_sps:
+        if not sp:
+            continue
+        # Hide directors / managers / management / HO / accounts from the
+        # leaderboard — the user asked specifically: "I don't want to show
+        # directors or HO employees in the list."
+        if sp.strip().upper() in exclude_names:
+            continue
+        target = round(emp_targets.get(sp, 0), 2)
+        gp_target = round(emp_gp_targets.get(sp, 0), 2)
+        # v212.8 (18/05/2026): full-month (un-prorated) targets exposed
+        # alongside the prorated values so the mobile UI can render
+        # "Target: AED 16,300 for 4 days · Monthly: AED 112,100" — fixes the
+        # user-reported confusion where the on-screen target didn't match
+        # the uploaded value.
+        target_full = round(emp_targets_full.get(sp, 0), 2)
+        gp_target_full = round(emp_gp_targets_full.get(sp, 0), 2)
+        actual = sp_actuals.get(sp, 0)
+        gp_actual = sp_gp_actuals.get(sp, 0)
+        # Effective achievement %: GP-vs-GP when only gp_target is set
+        # (matches frontend TargetCard logic). Sales-vs-sales otherwise.
+        if gp_target > 0 and target == 0:
+            pct = (gp_actual / gp_target * 100) if gp_target > 0 else 0
+        elif target > 0:
+            pct = (actual / target * 100) if target > 0 else 0
+        else:
+            pct = -1  # no target set → push to bottom of the ranking
+        # Sorted list of months that contributed to this row's totals — so
+        # the UI can render "Calculated from: May 2026" tooltips.
+        sales_months_list = sorted(emp_sales_target_months.get(sp, set()))
+        gp_months_list = sorted(emp_gp_target_months.get(sp, set()))
+        sp_rows.append({
+            "type": "salesperson",
+            "name": sp,
+            "employee_code": name_to_code.get(sp, ""),
+            "branch": (_nb(sp_invoice_branch.get(sp) or emp_branch.get(sp) or name_to_branch.get(sp) or "") or "Unassigned"),
+            "target": target,
+            "gp_target": gp_target,
+            # v212.8 (18/05/2026): full-month un-prorated targets so mobile
+            # can show both numbers when a custom date range narrows the
+            # display.
+            "target_full": target_full,
+            "gp_target_full": gp_target_full,
+            "actual": actual,
+            "gp_actual": gp_actual,
+            "sales_target_months": sales_months_list,
+            "gp_target_months": gp_months_list,
+            "last_updated_at": emp_latest_updated_at.get(sp, ""),
+            "uploaded_by": emp_latest_assigned_by.get(sp, ""),
+            "_pct": round(pct, 2),
+        })
+    # Salesperson rows ranked by achievement % desc — highest first, no-target
+    # rows last.
+    sp_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
+    for r in sp_rows:
+        r.pop("_pct", None)
+        items.append(r)
+
+    return {
+        "items": items,
+        "date_from": date_from,
+        "date_to": date_to,
+        "target_proration": round(target_proration, 4),
+    }
+
+
+
+
