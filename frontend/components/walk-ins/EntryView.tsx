@@ -82,7 +82,7 @@ export const EntryView: React.FC<EntryViewProps> = ({
       </View>
 
       {!isBasicEmployee && s?.target ? (
-        <View style={liveStyles.targetBar} data-testid="target-progress">
+        <View style={liveStyles.targetBar} testID="target-progress" data-testid="target-progress">
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>
               Daily Target: {s.target.current}/{s.target.daily_target} groups
@@ -98,7 +98,7 @@ export const EntryView: React.FC<EntryViewProps> = ({
             }]} />
           </View>
           {(isBranchMgmt || isOperational) && (
-            <TouchableOpacity onPress={() => { setTargetInput(String(s.target.daily_target)); setShowSetTarget(true); }} style={{ marginTop: 4 }} data-testid="btn-edit-target">
+            <TouchableOpacity onPress={() => { setTargetInput(String(s.target.daily_target)); setShowSetTarget(true); }} style={{ marginTop: 4 }} testID="btn-edit-target" data-testid="btn-edit-target">
               <Text style={{ fontSize: 11, color: WColors.info, fontWeight: '600' }}>Edit Target</Text>
             </TouchableOpacity>
           )}
@@ -125,7 +125,7 @@ export const EntryView: React.FC<EntryViewProps> = ({
           })}
         </View>
       ) : !isBasicEmployee && (isBranchMgmt || isOperational) ? (
-        <TouchableOpacity style={liveStyles.setTargetBtn} onPress={() => setShowSetTarget(true)} data-testid="btn-set-target">
+        <TouchableOpacity style={liveStyles.setTargetBtn} onPress={() => setShowSetTarget(true)} testID="btn-set-target" data-testid="btn-set-target">
           <Ionicons name="flag-outline" size={16} color={WColors.primary} />
           <Text style={{ fontSize: 13, fontWeight: '600', color: WColors.primary, marginLeft: 6 }}>Set Daily Target</Text>
         </TouchableOpacity>
