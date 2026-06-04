@@ -34,11 +34,11 @@ SCHEDULER_DEFAULTS: list = [
     {
         "key": "weekly_radar",
         "label": "📊 Weekly Stock Radar",
-        "enabled": False,
+        "enabled": True,
         "fire_time_uae": "09:00",
         "days_of_week": [0],  # Mondays only
         "recipients": ["javeed@nishkajewellery.com"],
-        "description": "Weekly stock turnover + ageing snapshot.",
+        "description": "Weekly turnover/GP vs prior week + slow-dead stock + fast movers + branch leaderboard.",
     },
     {
         "key": "audit_day3_reminder",

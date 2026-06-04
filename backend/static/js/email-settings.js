@@ -126,6 +126,9 @@ function _esRenderSchedulers() {
               ${s.key === 'morning_brief'
                 ? '<button onclick="_esRunMorningBrief()" data-testid="es-run-morning-brief" style="margin-left:8px;padding:3px 10px;background:#F59E0B;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
                 : ''}
+              ${s.key === 'weekly_radar'
+                ? '<button onclick="_esRunWeeklyRadar()" data-testid="es-run-weekly-radar" style="margin-left:8px;padding:3px 10px;background:#2563EB;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
+                : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
           </div>
@@ -291,6 +294,26 @@ async function _esRunMorningBrief() {
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
     if (data.sent > 0) {
       t.innerHTML = '<span style="color:#10B981;font-weight:600">Morning Brief sent to ' + data.sent + ' recipient(s).</span>';
+    } else if (data.skipped) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
+    } else {
+      t.innerHTML = '<span style="color:#DC2626">No emails sent. Check the activity log below.</span>';
+    }
+    setTimeout(() => _esLoad(), 1500);
+  } catch (e) {
+    t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
+
+async function _esRunWeeklyRadar() {
+  const t = document.getElementById('es-sched-toast');
+  t.innerHTML = '<span style="color:#6B7280">Triggering Weekly Stock Radar send…</span>';
+  try {
+    const r = await fetch(API + '/email-settings/weekly-radar/run-now', { method: 'POST' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    if (data.sent > 0) {
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Weekly Radar sent to ' + data.sent + ' recipient(s).</span>';
     } else if (data.skipped) {
       t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
     } else {

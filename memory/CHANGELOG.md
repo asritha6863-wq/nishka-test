@@ -1,5 +1,22 @@
 # Nishka One - Changelog
 
+## 2026-06-04 (pm) — Weekly Stock Radar email dispatcher (v213.116)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. New backend router/scheduler + portal JS need a Render redeploy to reach production.
+
+### NEW FEATURE — Weekly Stock Radar email (Mondays 09:00 UAE, configurable)
+User confirmed scope: **1c** (manage recipients in Email Settings; default just javeed) + **2a** (all branches combined). 4 sections per email, last 7 days vs prior 7 days:
+1. **Headline KPIs** — Turnover / GP / Bills this week vs prior week with ▲/▼ %.
+2. **🐢 Slow / Dead Stock** — products that sold in the trailing 90 days but ZERO pieces in the last 30, ranked by AED tied up (self-contained aggregation — no dependency on the radar endpoint).
+3. **🔥 Fast Movers** — top 10 products by sales value this week.
+4. **🏆 Branch Leaderboard** — each retail branch's weekly GP, ranked (HO excluded).
+- New `routes/weekly_radar_scheduler.py` (router `/api/weekly-radar`, scheduler registered in `server.py`): `_build_weekly_radar_html`, `fire_weekly_radar` (idempotent per ISO-week unless force), `/preview` endpoint, 1-min polling loop (Mondays at `fire_time_uae`). GP uses canonical `SAFE_GP_EXPR`. NOTE: did NOT call the FastAPI `stock_velocity_radar` endpoint directly — its `Query(...)` defaults don't resolve when called as a plain coroutine.
+- `routes/email_settings.py`: new `POST /weekly-radar/run-now` (force fire).
+- `helpers/email_settings.py`: `weekly_radar` default flipped `enabled: False → True`; description updated.
+- Portal `static/js/email-settings.js`: blue "Run Now" button for weekly_radar (`es-run-weekly-radar`) + `_esRunWeeklyRadar()`. (Recipients box + enable toggle + fire-time already existed for weekly_radar.)
+- Verified: `/preview` 200 (subject "[Nishka] Weekly Stock Radar · 28/05–03/06/2026", all 4 sections, 12.6KB), run-now → `sent:1`, real data (this wk 3.52M/272K vs prior 5.15M/423K; leaderboard KARAMA/MUSAFFAH/HAMDAN/BARSHA; movers 22 KARAT CHAIN/BANGLE/NECKLACE; stalled INGOT/BLACK BEEDS), HO excluded. 5 pytests pass (`test_v213_116_weekly_radar.py` + `test_v213_115` rewritten HTTP-only to avoid motor multi-loop flakiness).
+
+
 ## 2026-06-04 — M365 SMTP UNBLOCKED + Morning Brief tie-break crash fix (v213.115)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. Code change (morning_brief) needs a Render redeploy; the credential write is already live in prod DB.

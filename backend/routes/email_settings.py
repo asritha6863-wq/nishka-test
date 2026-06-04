@@ -139,3 +139,10 @@ async def run_morning_brief_now():
     Useful for the 'Test it now' button on the portal page."""
     from routes.morning_brief_scheduler import fire_morning_brief
     return await fire_morning_brief(force=True)
+
+
+@router.post("/weekly-radar/run-now")
+async def run_weekly_radar_now():
+    """Manual fire of the Weekly Stock Radar (bypasses the schedule)."""
+    from routes.weekly_radar_scheduler import fire_weekly_radar
+    return await fire_weekly_radar(force=True)
