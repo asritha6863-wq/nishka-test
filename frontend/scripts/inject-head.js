@@ -34,7 +34,7 @@ const HEAD = `
     <meta name="theme-color" content="#8B1A3A" />
 
     <!-- Favicon & app icons (Nishka emblem) -->
-    <link rel="icon" type="image/png" href="/nishka-social.png" />
+    <link rel="icon" type="image/png" href="/nishka-icon-512.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/nishka-icon-512.png" />
 

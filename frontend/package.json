@@ -7,7 +7,7 @@
     "check:undef": "bash scripts/check-undef.sh",
     "check:dates": "python3 ../scripts/check-dates.py",
     "prebuild": "yarn check:undef && yarn check:dates",
-    "build": "expo export --platform web",
+    "build": "expo export --platform web && node scripts/inject-head.js",
     "postbuild": "node scripts/inject-head.js",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",

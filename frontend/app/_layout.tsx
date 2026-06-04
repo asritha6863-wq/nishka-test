@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router';
 import { useEffect, useState, useCallback } from 'react';
 import { useAuthStore } from '../store/authStore';
-import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, ScrollView, FlatList, SectionList } from 'react-native';
+import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList } from 'react-native';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
@@ -33,7 +33,53 @@ const LOGO_URL = 'https://static.prod-images.emergentagent.com/jobs/ad7d127f-61b
 // Prevent auto-hiding splash screen
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+// ===== Force official domain: hard-block the raw onrender.com frontend URL =====
+// Users must reach the app only via the white-labeled custom domain. This is a
+// bundle-level guard (always ships with the JS) that complements the pre-JS
+// guard injected into index.html by scripts/inject-head.js.
+const OFFICIAL_SITE = 'https://nishkaone.nishkajewellery.com';
+const BLOCKED_HOSTS = ['nishka-frontend.onrender.com'];
+
+function isBlockedDomain() {
+  return (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    BLOCKED_HOSTS.includes(window.location.hostname)
+  );
+}
+
+function DomainBlockScreen() {
+  return (
+    <View style={blockStyles.wrap}>
+      <Image
+        source={{ uri: `${OFFICIAL_SITE}/nishka-icon-512.png` }}
+        style={blockStyles.logo}
+        resizeMode="contain"
+      />
+      <Text style={blockStyles.title}>This address has moved</Text>
+      <Text style={blockStyles.sub}>
+        Nishka One is now available only at the official secure address.
+      </Text>
+      <Pressable
+        style={blockStyles.btn}
+        onPress={() => {
+          if (typeof window !== 'undefined') window.location.href = OFFICIAL_SITE;
+        }}
+      >
+        <Text style={blockStyles.btnText}>Go to nishkaone.nishkajewellery.com</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export default function RootLayout() {
+  if (isBlockedDomain()) {
+    return <DomainBlockScreen />;
+  }
+  return <RootLayoutInner />;
+}
+
+function RootLayoutInner() {
   const loadUser = useAuthStore((state) => state.loadUser);
   const user = useAuthStore((state) => state.user);
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -306,5 +352,48 @@ const styles = StyleSheet.create({
     fontSize: 8,
     color: '#666',
     marginTop: 2,
+  },
+});
+
+const blockStyles = StyleSheet.create({
+  wrap: {
+    flex: 1,
+    minHeight: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FDF5F7',
+    paddingHorizontal: 24,
+  },
+  logo: {
+    width: 96,
+    height: 96,
+    borderRadius: 22,
+    marginBottom: 22,
+  },
+  title: {
+    color: '#C04365',
+    fontSize: 26,
+    fontWeight: '800',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  sub: {
+    color: '#555',
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+    marginBottom: 28,
+    maxWidth: 420,
+  },
+  btn: {
+    backgroundColor: '#C04365',
+    paddingVertical: 14,
+    paddingHorizontal: 30,
+    borderRadius: 999,
+  },
+  btnText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 16,
   },
 });
