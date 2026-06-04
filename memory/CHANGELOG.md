@@ -1,5 +1,29 @@
 # Nishka One - Changelog
 
+## 2026-06-03 (pm) — Target merge + configurable Admin tab + Audit-log CSV export (v213.113)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. Data fix below is ALREADY live; code changes need a Render redeploy.
+
+### Data fix — "NAKOOR KOPPAN" orphan target merged into 018 (DATA — live now)
+- The dashboard showed an unknown "NAKOOR KOPPAN" (May-2026, MUSAFFAH, GP 80,000, NO employee_id) — an unmatched row from a target Excel upload (0 invoices ever billed under that name vs 306 under YAKOOB). Employee 018 = YAKOOB KOPPAN.
+- Per user (option b): merged — set YAKOOB 018's May-2026 GP target 25,000 → 80,000, deleted the orphan NAKOOR row. One clean May row remains (June stays 25,000). Logged a manual entry in `employee_target_audit` for traceability. Verified gone from live `/v2/targets`.
+- The "May target shows a June date" was just the `updated_at` upload timestamp; the TargetCard caption already labels it "uploaded <date>" — left as-is per user (option a).
+
+### Configurable Admin (⚙️) tab allowlist (P2)
+- Was hardcoded in `app/(tabs)/_layout.tsx` (`ADMIN_TAB_ALLOWED_IDS=['007','110']`). Now editable from HR → Admin Tab Access.
+- Backend `routes/settings.py`: `GET/PUT /api/settings/admin-tab-access` (`db.settings` setting_type `admin_tab_access`, default `['007','110']`). PUT gated by `helpers.permissions.is_full_access` → only SuperAdmin or owner 007 (looks up actor role server-side; falls back to client role for the superadmin login which has a users doc). Sanitises (trim/dedupe/non-empty).
+- Frontend: `_layout.tsx` fetches the list into `adminTabIds` (default 007/110 until loaded); `isTabVisible('hr')` = role superadmin OR employee_id in allowlist. New screen `app/hr/admin-tab-access.tsx` (search/add/remove chips + Save, full-access gated, web-aware alerts); registered in `app/_layout.tsx`; new HR card in `hr.tsx` (`fullAccess:true`, shown only to superadmin/007). SuperAdmin always sees the tab regardless of the list.
+- Also fixed: HR quick-action cards now pass `testID` (RN-Web strips raw `data-testid`), so all `hr-action-*` cards are testid-addressable.
+
+### Target Audit Log — Export to CSV (P2)
+- `app/director/target-audit-log.tsx`: new red "CSV" header button (`audit-export-csv`). Exports the CURRENTLY-FILTERED entries (year/month/branch/employee/field), one row per change, columns: Employee, Branch, Period, Field, Old/New (AED), Changed By, Role, Source, Changed At. Web download via Blob+anchor (UTF-8 BOM for Excel); native fallback to Share. Filename `Target_Audit_Log_DD-MM-YYYY.csv`. Disabled with a "Nothing to export" alert when 0 entries.
+
+### Verified
+- Backend: curl + `tests/test_v213_113_admin_tab_access.py` (4 pass — GET default, non-admin PUT 403, superadmin idempotent PUT, owner 007 sanitises; prod-safe — restores original list).
+- Frontend: testing agent iteration_197.json = 5/5 features functional (Admin Tab Access card→screen, add/remove chips, tab gate respects allowlist [001/014 hidden, 110 shown], config screen access-restricted for non-full-access HR 110, CSV download `Target_Audit_Log_03-06-2026.csv` with 157 entries). Live allowlist left at `['007','110']`.
+- ⚠️ Requires REDEPLOY (backend settings endpoints + all frontend changes) to reach production.
+
+
 ## 2026-06-03 (pm) — Target/branch data cleanup + invoice-branch attribution (v213.112)
 
 ⚠️ Preview shares LIVE prod Atlas. Data fixes below are ALREADY live in prod; code fixes need a Render redeploy.

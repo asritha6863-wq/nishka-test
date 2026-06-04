@@ -129,6 +129,7 @@ export default function HRPanel() {
               key={a.route}
               style={styles.actionCard}
               onPress={() => router.push(a.route as any)}
+              testID={`hr-action-${a.route.split('/').pop()}`}
               data-testid={`hr-action-${a.route.split('/').pop()}`}
             >
               <View style={[styles.actionIconContainer, { backgroundColor: a.color + '15' }]}>
