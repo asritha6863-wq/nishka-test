@@ -1,5 +1,33 @@
 # Nishka One - Changelog
 
+## 2026-06-04 — Walk-In Daily Summary + /walk-ins infinite-loop fix (v213.114)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. Code changes need a Render redeploy.
+
+### NEW FEATURE — Walk-In Daily Summary (per-store digest to manager+director, combined to COO)
+User request: when store employees log walk-in entries, each store's daily totals must reach that store's MANAGER + DIRECTOR (in-app + WhatsApp), with a per-store send time settable by the store DIRECTOR, and the COO gets a combined all-stores report — all controlled from Walk-In → Settings.
+- Backend `routes/walk_in_summary.py` (NEW, router `/api/walk-ins/daily-summary`, scheduler registered in `server.py`):
+  - `GET/PUT /settings` (global: enabled, channels{in_app,whatsapp}, recipient_roles, default_send_time, coo{enabled,send_time,mode}; PUT gated to superadmin/coo).
+  - `PUT /branch-time` (per-store HH:MM; gated to superadmin/coo OR the store's director).
+  - `GET /preview` (non-destructive: summary + resolved recipients), `POST /send-now` (force send; superadmin/coo for COO, director for own store).
+  - Recipient resolution via `branches` master (`director_id`/`manager_id`) PLUS normalized role matching on `users` (`helpers.branch_scope.normalize_branch` handles MUSSAFAH↔MUSAFFAH, "AL KARAMA"↔KARAMA, MEENA BAZAR, etc.). Phone = `mobile_number`.
+  - Scheduler polls every minute (UAE), fires each store at its send_time (default 21:30) and the COO combined at coo.send_time (22:00); deduped via `walk_in_summary_fire_log`. Settings persisted in `walk_in_summary_settings`.
+  - ⚠️ WhatsApp wired via `routes.whatsapp_service.send_whatsapp_text` but is a graceful no-op until Meta Cloud API keys exist (whatsapp_failed counts shown). In-app works now. COO emailed report is future (blocked on SMTP).
+- Frontend: NEW `components/walk-ins/DailySummarySettings.tsx` (enable/channels/role-chips/default-time, per-store time list with director-scoped editing + "Now" send, COO card with mode + "Send COO report now"); rendered in the Walk-In Settings tab (`app/walk-ins.tsx`). Time inputs use `onBlur`+dirty-check (RN-Web `onEndEditing` doesn't fire on web blur).
+
+### BUG FIX — /walk-ins infinite render loop (pre-existing, P0 for this screen)
+`app/walk-ins.tsx` selector `useAuthStore((s)=>s.permissions?.walk_ins || [], shallow)` returned a NEW array each render; under Zustand v5 the hook ignores the 2nd equality arg → `useSyncExternalStore` "getSnapshot should be cached" → "Maximum update depth exceeded" (LogBox overlay blocked the whole screen). Fixed by selecting the raw stable ref and applying `|| []` OUTSIDE the selector. Also added `testID` to the sub-tab buttons (RN-Web strips raw `data-testid` on TouchableOpacity).
+
+### Verified
+- Backend: curl (settings 200, branch-time 200 superadmin & KARAMA-director / 403 non-director & non-admin, send-now in_app_sent=3 whatsapp_failed=3, preview recipient resolution correct incl. director 107 via assigned_branches normalization).
+- Frontend: testing agent iterations 198→201. Final iteration_201 = 100% (Features A–E + regression): /walk-ins mounts with no loop, settings UI renders, per-store time persists ('custom' marker), default-time persists, Send-Now delivers in-app + shows 'WhatsApp: 0 (failed N)'.
+- All send-now test notifications + fire-log cleaned; live `walk_in_summary_settings` left at intended defaults (enabled, in-app+whatsapp, manager+director, 21:30, COO combined 22:00).
+- ⚠️ Requires REDEPLOY (new backend router/scheduler + all frontend changes) to reach production.
+
+### Known / deferred (from testing)
+- Login submit button "Enter the Hub" has no `accessibilityRole='button'`/cursor:pointer (pre-existing; Playwright can't click it, works via Enter key & real taps). Not in feature scope.
+
+
 ## 2026-06-03 (pm) — Target merge + configurable Admin tab + Audit-log CSV export (v213.113)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. Data fix below is ALREADY live; code changes need a Render redeploy.
