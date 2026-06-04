@@ -29,6 +29,15 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
 - **IMPORTANT (fork env, 2026-06-04):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://talent-mgmt-suite.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `talent-mgmt-suite` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
 
+## WhatsApp (ConnectPanels / Engati) — WORKING & DELIVERING as of 2026-06-04
+- Template `nishka_one_alert` (Utility) is APPROVED by Meta. Live delivery to +971502800896 CONFIRMED by user (screenshot).
+- **ROOT-CAUSE FIX**: template's registered language is **`en_US`** (NOT `en`). Config `notification_channels.template_lang` was `en` → Engati reported "template no longer available". Updated to `en_US` → delivers. ALWAYS match the template's WABA language exactly.
+- Namespace (shared, customer-level): `48802c7b_aafe_4620_98d8_ff8df912f76e` (currently NOT sent; v2 resolves by name+lang — works without it).
+- List all WABA templates + their exact language via Engati v1.0 endpoint:
+  `GET {api_base}/bot-api/v1.0/customer/{customer_id}/bot/{bot_key}/templates?limit=500` (Authorization: Basic <api_key>). Returns `waba_templates[]` with name/language/status/components.
+- Body of `nishka_one_alert`: `🔔 *Nishka One*\n\n{{1}}\n\nAutomated notification - please do not reply` (single {{1}} body var).
+- Test endpoint: `POST /api/whatsapp/engati/send-notification {phone, message, title}`. Central app router `routes.whatsapp_service.send_whatsapp_text` routes through Engati automatically.
+
 ## SMTP / Email (M365) — WORKING as of 2026-06-04
 - Mailbox `nishkaone@nishkajewellery.com` via `smtp.office365.com:587` STARTTLS now AUTHENTICATES successfully (App Password "smtpapp"). The user disabled M365 Security Defaults + enabled Authenticated SMTP, which cleared the long-standing `535 5.7.139` block.
 - App Password is stored in DB (`email_config`, `email_settings.smtp`, `notification_channels`) — NOT in this file (it's a secret).
