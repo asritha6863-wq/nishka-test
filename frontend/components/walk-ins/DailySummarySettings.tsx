@@ -112,7 +112,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             style={[s.input, { width: 84 }]} placeholder="21:30" editable={canGlobal}
             value={edits.__default ?? st.default_send_time}
             onChangeText={(v) => setEdits(p => ({ ...p, __default: v }))}
-            onEndEditing={() => canGlobal && saveGlobal({ default_send_time: (edits.__default ?? st.default_send_time) })}
+            onBlur={() => { if (canGlobal) { const v = edits.__default ?? st.default_send_time; if (v && v !== st.default_send_time) saveGlobal({ default_send_time: v }); } }}
             testID="ds-default-time"
           />
         </View>
@@ -128,7 +128,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
               style={[s.input, { width: 70, opacity: b.can_edit ? 1 : 0.5 }]} editable={!!b.can_edit}
               value={edits[b.canonical] ?? b.send_time}
               onChangeText={(v) => setEdits(p => ({ ...p, [b.canonical]: v }))}
-              onEndEditing={() => b.can_edit && saveBranchTime(b.canonical, edits[b.canonical] ?? b.send_time)}
+              onBlur={() => { if (b.can_edit) { const v = edits[b.canonical] ?? b.send_time; if (v && v !== b.send_time) saveBranchTime(b.canonical, v); } }}
               testID={`ds-time-${b.canonical}`}
             />
             {!!b.can_edit && (
@@ -153,7 +153,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
               style={[s.input, { width: 84 }]} placeholder="22:00"
               value={edits.__coo ?? coo.send_time}
               onChangeText={(v) => setEdits(p => ({ ...p, __coo: v }))}
-              onEndEditing={() => saveGlobal({ coo: { ...coo, send_time: (edits.__coo ?? coo.send_time) } })}
+              onBlur={() => { const v = edits.__coo ?? coo.send_time; if (v && v !== coo.send_time) saveGlobal({ coo: { ...coo, send_time: v } }); }}
               testID="ds-coo-time"
             />
           </View>
