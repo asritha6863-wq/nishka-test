@@ -27,7 +27,12 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-02):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://employee-targets-hub.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `employee-targets-hub` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
+- **IMPORTANT (fork env, 2026-06-04):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://talent-mgmt-suite.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `talent-mgmt-suite` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
+
+## SMTP / Email (M365) — WORKING as of 2026-06-04
+- Mailbox `nishkaone@nishkajewellery.com` via `smtp.office365.com:587` STARTTLS now AUTHENTICATES successfully (App Password "smtpapp"). The user disabled M365 Security Defaults + enabled Authenticated SMTP, which cleared the long-standing `535 5.7.139` block.
+- App Password is stored in DB (`email_config`, `email_settings.smtp`, `notification_channels`) — NOT in this file (it's a secret).
+- Verified: raw socket AUTH+send OK, in-app `send_email()` OK, audit reminder/escalation emails sending, Morning Brief `/api/email-settings/morning-brief/run-now` → `sent:1, failures:[]`.
 - Health check: GET /api/health
 - Login: POST /api/login with {"employee_id": "006", "password": "1"}
 

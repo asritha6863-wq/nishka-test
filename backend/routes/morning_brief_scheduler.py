@@ -97,7 +97,8 @@ async def _build_morning_brief_html() -> tuple[str, str]:
                 f"(AED {dtd_gp:,.0f} GP today vs AED {(ytd_gp/ytd_days):,.0f}/day YTD)."))
         # Top salesperson today
         best_sp = max(
-            ((sp.get("dtd") or {}).get("gp", 0), sp) for sp in (sps or [])
+            (((sp.get("dtd") or {}).get("gp", 0) or 0, sp) for sp in (sps or [])),
+            key=lambda t: t[0],
         ) if sps else None
         if best_sp and best_sp[0] > 0:
             sp = best_sp[1]

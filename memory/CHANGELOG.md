@@ -1,5 +1,24 @@
 # Nishka One - Changelog
 
+## 2026-06-04 — M365 SMTP UNBLOCKED + Morning Brief tie-break crash fix (v213.115)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. Code change (morning_brief) needs a Render redeploy; the credential write is already live in prod DB.
+
+### M365 SMTP now AUTHENTICATES (13-fork blocker cleared)
+- User disabled **Security Defaults** + enabled **Authenticated SMTP** in the M365 admin center, then supplied App Password "smtpapp" for `nishkaone@nishkajewellery.com`. The previous `535 5.7.139 Authentication unsuccessful, user is locked by your organization's security defaults policy` is resolved.
+- Stored the App Password in all 3 credential stores (direct prod DB write, user-approved): `email_config` (email_service/notifications/scheduled_audits), `email_settings.smtp` (Email Settings hub + morning_brief/weekly_radar schedulers — was EMPTY before, so those schedulers had no creds), and `notification_channels`.
+- Verified: raw socket AUTH+send OK; in-app `send_email()` → success; backend logs show audit reminders/escalations now `Sent to N recipients`; Morning Brief run-now → `sent:1, failures:[]`. (NB: SMTP Basic Auth valid until Dec 2026 per Microsoft's timeline.)
+
+### BUG FIX — Morning Brief body builder crashed (`'>' not supported between dict and dict`)
+- `routes/morning_brief_scheduler.py::_build_morning_brief_html` picked the top salesperson with `max((gp, sp) for sp in sps)`. When ≥2 salespeople tie on GP (commonly 0), Python compared the 2nd tuple element (the `sp` dict) → TypeError. This only surfaced once SMTP started working (it previously died at auth first).
+- Fix: `max(..., key=lambda t: t[0])` so only the numeric GP is compared.
+- Tests: `tests/test_v213_115_morning_brief_tie_fix.py` (2 pass — isolated tie repro + live HTML build).
+
+### Still open
+- **Weekly Radar Email Dispatcher** is NOT yet implemented — `weekly_radar` exists only as a disabled config stub in `helpers/email_settings.py` SCHEDULER_DEFAULTS; no fire function/body builder exists. Build task (awaiting user go-ahead on scope).
+- WhatsApp/SMS still mocked (waiting on Meta Cloud API keys).
+
+
 ## 2026-06-04 — Walk-In Daily Summary + /walk-ins infinite-loop fix (v213.114)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. Code changes need a Render redeploy.
