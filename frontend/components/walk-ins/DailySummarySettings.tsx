@@ -1,0 +1,200 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, TextInput, Switch, Alert, ActivityIndicator, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { api } from '../../services/api';
+import { WColors } from './constants';
+
+const notify = (title: string, msg: string) => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`${title}\n\n${msg}`);
+  else Alert.alert(title, msg);
+};
+
+const COO_MODES = ['combined', 'per_store', 'both'];
+
+export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
+  const eid = user?.employee_id;
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const r = await api.get(`/walk-ins/daily-summary/settings?employee_id=${eid}`);
+      setData(r.data);
+    } catch { notify('Error', 'Failed to load daily-summary settings'); }
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+
+  const saveGlobal = async (patch: any) => {
+    setSaving(true);
+    try { await api.put(`/walk-ins/daily-summary/settings?employee_id=${eid}`, patch); await load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to save'); }
+    setSaving(false);
+  };
+
+  const saveBranchTime = async (canonical: string, time: string) => {
+    setSaving(true);
+    try { await api.put(`/walk-ins/daily-summary/branch-time?employee_id=${eid}`, { branch: canonical, send_time: time }); await load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to save time'); }
+    setSaving(false);
+  };
+
+  const sendNow = async (branch?: string, label?: string) => {
+    setSaving(true);
+    try {
+      const q = branch ? `&branch=${encodeURIComponent(branch)}` : '';
+      const r = await api.post(`/walk-ins/daily-summary/send-now?employee_id=${eid}${q}`);
+      const d = r.data || {};
+      notify('Summary sent', `${label || 'COO report'} sent to ${d.recipients ?? d.in_app_sent ?? 0} recipient(s).\nIn-app: ${d.in_app_sent ?? 0} · WhatsApp: ${d.whatsapp_sent ?? 0}${(d.whatsapp_failed ? ` (failed ${d.whatsapp_failed})` : '')}`);
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send'); }
+    setSaving(false);
+  };
+
+  if (loading) return <View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator size="large" color={WColors.primary} /></View>;
+  if (!data) return <Text style={{ padding: 20, color: WColors.textLight }}>Failed to load daily-summary settings</Text>;
+
+  const st = data.settings || {};
+  const canGlobal = !!data.can_edit_global;
+  const roles: string[] = st.recipient_roles || [];
+  const channels = st.channels || {};
+  const coo = st.coo || {};
+
+  const toggleRole = (role: string) => {
+    if (!canGlobal) return;
+    saveGlobal({ recipient_roles: roles.includes(role) ? roles.filter(r => r !== role) : [...roles, role] });
+  };
+
+  return (
+    <View style={{ flex: 1, marginTop: 4 }} data-testid="daily-summary-settings" testID="daily-summary-settings">
+      <View style={s.divider} />
+
+      <View style={s.section}>
+        <View style={s.rowBetween}>
+          <Text style={s.sectionTitle}>Daily Walk-In Summary</Text>
+          <Switch value={st.enabled !== false} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ enabled: v })} testID="ds-enabled" />
+        </View>
+        <Text style={s.desc}>Each store's daily walk-in totals are sent to its manager &amp; director. The COO gets a combined all-stores report. Send times are per store and can be set by the store director.</Text>
+        {!canGlobal && <Text style={s.note}>You can edit only your store's send time below. Global options are managed by SuperAdmin / COO.</Text>}
+      </View>
+
+      <View style={s.section}>
+        <Text style={s.sectionTitle}>Channels</Text>
+        <View style={s.rowBetween}>
+          <Text style={s.fieldLabel}>In-app notification</Text>
+          <Switch value={channels.in_app !== false} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ channels: { ...channels, in_app: v } })} testID="ds-channel-inapp" />
+        </View>
+        <View style={s.rowBetween}>
+          <Text style={s.fieldLabel}>WhatsApp</Text>
+          <Switch value={!!channels.whatsapp} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ channels: { ...channels, whatsapp: v } })} testID="ds-channel-whatsapp" />
+        </View>
+        {!!channels.whatsapp && <Text style={s.note}>WhatsApp delivers only once Meta Cloud API keys are configured.</Text>}
+      </View>
+
+      <View style={s.section}>
+        <Text style={s.sectionTitle}>Who gets each store's summary</Text>
+        <View style={s.chipWrap}>
+          {['manager', 'director'].map(role => (
+            <TouchableOpacity key={role} onPress={() => toggleRole(role)} style={[s.roleChip, roles.includes(role) && s.roleChipActive, !canGlobal && { opacity: 0.6 }]} testID={`ds-role-${role}`} data-testid={`ds-role-${role}`}>
+              <Text style={[s.roleChipText, roles.includes(role) && { color: '#FFF' }]}>{role}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <View style={s.section}>
+        <Text style={s.sectionTitle}>Daily send time (UAE)</Text>
+        <View style={s.rowBetween}>
+          <Text style={s.fieldLabel}>Default (all stores)</Text>
+          <TextInput
+            style={[s.input, { width: 84 }]} placeholder="21:30" editable={canGlobal}
+            value={edits.__default ?? st.default_send_time}
+            onChangeText={(v) => setEdits(p => ({ ...p, __default: v }))}
+            onEndEditing={() => canGlobal && saveGlobal({ default_send_time: (edits.__default ?? st.default_send_time) })}
+            testID="ds-default-time"
+          />
+        </View>
+
+        <Text style={[s.fieldLabel, { marginTop: 12, marginBottom: 4 }]}>Per-store override</Text>
+        {(data.branches || []).map((b: any) => (
+          <View key={b.canonical} style={s.branchRow} testID={`ds-branch-${b.canonical}`}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.branchName}>{b.name}</Text>
+              <Text style={s.branchMeta}>{b.is_custom ? 'custom' : 'default'} · mgr {b.manager_id || '—'} · dir {b.director_id || '—'}</Text>
+            </View>
+            <TextInput
+              style={[s.input, { width: 70, opacity: b.can_edit ? 1 : 0.5 }]} editable={!!b.can_edit}
+              value={edits[b.canonical] ?? b.send_time}
+              onChangeText={(v) => setEdits(p => ({ ...p, [b.canonical]: v }))}
+              onEndEditing={() => b.can_edit && saveBranchTime(b.canonical, edits[b.canonical] ?? b.send_time)}
+              testID={`ds-time-${b.canonical}`}
+            />
+            {!!b.can_edit && (
+              <TouchableOpacity style={s.sendBtn} onPress={() => sendNow(b.canonical, b.name)} testID={`ds-sendnow-${b.canonical}`} data-testid={`ds-sendnow-${b.canonical}`}>
+                <Ionicons name="paper-plane" size={13} color="#FFF" />
+                <Text style={s.sendBtnText}>Now</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ))}
+      </View>
+
+      {canGlobal && (
+        <View style={s.section}>
+          <View style={s.rowBetween}>
+            <Text style={s.sectionTitle}>COO — combined all-stores report</Text>
+            <Switch value={coo.enabled !== false} onValueChange={(v) => saveGlobal({ coo: { ...coo, enabled: v } })} testID="ds-coo-enabled" />
+          </View>
+          <View style={s.rowBetween}>
+            <Text style={s.fieldLabel}>Send time (UAE)</Text>
+            <TextInput
+              style={[s.input, { width: 84 }]} placeholder="22:00"
+              value={edits.__coo ?? coo.send_time}
+              onChangeText={(v) => setEdits(p => ({ ...p, __coo: v }))}
+              onEndEditing={() => saveGlobal({ coo: { ...coo, send_time: (edits.__coo ?? coo.send_time) } })}
+              testID="ds-coo-time"
+            />
+          </View>
+          <Text style={[s.fieldLabel, { marginTop: 8, marginBottom: 4 }]}>Report mode</Text>
+          <View style={s.chipWrap}>
+            {COO_MODES.map(m => (
+              <TouchableOpacity key={m} onPress={() => saveGlobal({ coo: { ...coo, mode: m } })} style={[s.roleChip, coo.mode === m && s.roleChipActive]} testID={`ds-coo-mode-${m}`}>
+                <Text style={[s.roleChipText, coo.mode === m && { color: '#FFF' }]}>{m.replace('_', ' ')}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TouchableOpacity style={s.sendBtnWide} onPress={() => sendNow(undefined, 'COO report')} testID="ds-coo-sendnow" data-testid="ds-coo-sendnow">
+            <Ionicons name="paper-plane" size={15} color="#FFF" />
+            <Text style={s.sendBtnText}>Send COO report now</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {saving && <View style={s.overlay}><ActivityIndicator size="large" color={WColors.primary} /></View>}
+    </View>
+  );
+};
+
+const s = {
+  divider: { height: 1, backgroundColor: '#E5E7EB', marginVertical: 12 } as any,
+  section: { backgroundColor: '#FFF', borderRadius: 10, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' } as any,
+  sectionTitle: { fontSize: 14, fontWeight: '700' as const, color: WColors.text },
+  desc: { fontSize: 11, color: WColors.textLight, marginTop: 6, lineHeight: 16 },
+  note: { fontSize: 11, color: '#B45309', marginTop: 6 },
+  rowBetween: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, marginTop: 4 },
+  fieldLabel: { fontSize: 12, fontWeight: '600' as const, color: WColors.text },
+  input: { backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, padding: 8, fontSize: 13, textAlign: 'center' as const } as any,
+  chipWrap: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6, marginTop: 8 },
+  roleChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E5E7EB' } as any,
+  roleChipActive: { backgroundColor: WColors.primary, borderColor: WColors.primary },
+  roleChipText: { fontSize: 11, fontWeight: '600' as const, color: WColors.textLight },
+  branchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F3F4F6' },
+  branchName: { fontSize: 13, fontWeight: '600' as const, color: WColors.text },
+  branchMeta: { fontSize: 10, color: WColors.textLight, marginTop: 1 },
+  sendBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, backgroundColor: WColors.primary, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 8 },
+  sendBtnWide: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 6, backgroundColor: WColors.primary, paddingVertical: 11, borderRadius: 8, marginTop: 12 },
+  sendBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' as const },
+  overlay: { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.1)', justifyContent: 'center' as const, alignItems: 'center' as const },
+};

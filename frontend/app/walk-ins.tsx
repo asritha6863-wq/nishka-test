@@ -12,6 +12,7 @@ import { InsightsView } from '../components/walk-ins/InsightsView';
 import { BillLinkView } from '../components/walk-ins/BillLinkView';
 import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } from '../components/walk-ins/Modals';
 import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
+import { DailySummarySettings } from '../components/walk-ins/DailySummarySettings';
 import { shallow } from 'zustand/shallow';
 
 import { BackButton } from '../components/BackButton';
@@ -299,6 +300,7 @@ export default function WalkInsScreen() {
             {view === 'billlink' && <BillLinkView data={billLinkData} loading={billLinkLoading} />}
             {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} />}
             {view === 'settings' && <EscalationSettings user={user} />}
+            {view === 'settings' && <DailySummarySettings user={user} />}
           </>
         )}
         <View style={{ height: 40 }} />

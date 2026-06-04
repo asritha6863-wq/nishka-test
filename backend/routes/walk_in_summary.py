@@ -1,0 +1,479 @@
+"""Walk-In Daily Summary — per-store daily digest to manager + director, and a
+combined all-stores digest to the COO.
+
+User request (04/06/2026): when store employees log walk-in entries, the store's
+MANAGER and DIRECTOR should receive a daily summary (in-app + WhatsApp), with the
+fire-time settable PER STORE by the store director. The COO receives a combined
+report of all stores. Everything is controlled from Walk-In -> Settings.
+
+Recipients are resolved through the `branches` master (`director_id` / `manager_id`)
+PLUS normalized role matching against `users` (handles the MUSSAFAH/MUSAFFAH and
+"AL KARAMA"/"KARAMA" branch-name inconsistencies via helpers.branch_scope).
+
+⚠️ WhatsApp delivery is wired but only fires when Meta Cloud API keys are present
+(routes.whatsapp_service.get_whatsapp_config). Until then it is a graceful no-op;
+in-app notifications always work.
+"""
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from database import db
+from helpers.branch_scope import normalize_branch
+from helpers.notifications import create_bulk_notifications
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/walk-ins/daily-summary", tags=["Walk-In Daily Summary"])
+
+UAE_OFFSET = timedelta(hours=4)
+CHECK_INTERVAL_SEC = 60
+SETTINGS_COLLECTION = "walk_in_summary_settings"
+FIRE_LOG_COLLECTION = "walk_in_summary_fire_log"
+
+DIRECTOR_ROLES = ["director", "cluster_director", "zonal_director"]
+GLOBAL_EDIT_ROLES = ["superadmin", "coo"]
+COO_ROLES = ["coo"]
+
+DEFAULT_DAILY_SUMMARY = {
+    "enabled": True,
+    "channels": {"in_app": True, "whatsapp": True},
+    "recipient_roles": ["manager", "director"],
+    "default_send_time": "21:30",   # UAE HH:MM fallback when a store has no override
+    "branch_send_times": {},        # { CANONICAL_BRANCH: "HH:MM" }
+    "coo": {"enabled": True, "send_time": "22:00", "mode": "combined"},  # combined | per_store | both
+}
+
+_task = None
+
+
+def _now_uae() -> datetime:
+    return datetime.utcnow() + UAE_OFFSET
+
+
+def _clean_phone(p: Optional[str]) -> str:
+    if not p:
+        return ""
+    return "".join(ch for ch in str(p) if ch.isdigit())
+
+
+# ── Settings persistence ─────────────────────────────────────────
+async def get_summary_settings() -> dict:
+    doc = await db[SETTINGS_COLLECTION].find_one({}, {"_id": 0})
+    if not doc:
+        return dict(DEFAULT_DAILY_SUMMARY)
+    # Merge defaults so new keys appear for old saved docs.
+    merged = dict(DEFAULT_DAILY_SUMMARY)
+    merged.update(doc)
+    merged["channels"] = {**DEFAULT_DAILY_SUMMARY["channels"], **(doc.get("channels") or {})}
+    merged["coo"] = {**DEFAULT_DAILY_SUMMARY["coo"], **(doc.get("coo") or {})}
+    merged["branch_send_times"] = doc.get("branch_send_times") or {}
+    return merged
+
+
+async def _save_summary_settings(patch: dict):
+    await db[SETTINGS_COLLECTION].update_one({}, {"$set": patch}, upsert=True)
+
+
+# ── Branch master + recipient resolution ─────────────────────────
+async def _branch_master() -> List[dict]:
+    out = []
+    async for b in db.branches.find({}, {"_id": 0}):
+        name = b.get("name") or b.get("branch_name") or b.get("branch_id") or ""
+        meta = b.get("metadata") or {}
+        out.append({
+            "name": name,
+            "canonical": normalize_branch(name),
+            "director_id": b.get("director_id") or meta.get("director_id") or "",
+            "manager_id": b.get("manager_id") or meta.get("manager_id") or "",
+        })
+    return out
+
+
+async def _resolve_recipient_ids(canonical: str, roles: List[str], branch_doc: dict) -> Dict[str, set]:
+    """Return {role_group: set(employee_ids)} for a canonical branch."""
+    out: Dict[str, set] = {"manager": set(), "director": set()}
+
+    if "manager" in roles:
+        if branch_doc.get("manager_id"):
+            out["manager"].add(str(branch_doc["manager_id"]))
+        async for u in db.users.find(
+            {"role": "manager", "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "branch_id": 1},
+        ):
+            if normalize_branch(u.get("branch_id")) == canonical:
+                out["manager"].add(str(u["employee_id"]))
+
+    if "director" in roles:
+        if branch_doc.get("director_id"):
+            out["director"].add(str(branch_doc["director_id"]))
+        async for u in db.users.find(
+            {"role": {"$in": DIRECTOR_ROLES}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},
+        ):
+            bid = normalize_branch(u.get("branch_id"))
+            assigned = {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
+            if bid == canonical or canonical in assigned:
+                out["director"].add(str(u["employee_id"]))
+
+    return out
+
+
+async def _load_recipient_docs(employee_ids: List[str]) -> List[dict]:
+    if not employee_ids:
+        return []
+    docs = await db.users.find(
+        {"employee_id": {"$in": list(set(employee_ids))}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
+    ).to_list(200)
+    return docs
+
+
+# ── Summary computation ──────────────────────────────────────────
+async def _all_entries_today(date_str: str) -> List[dict]:
+    return await db.walk_in_live_entries.find(
+        {"date": date_str},
+        {"_id": 0, "branch": 1, "group_size": 1, "category": 1},
+    ).to_list(20000)
+
+
+def _summarize(rows: List[dict]) -> dict:
+    total_groups = len(rows)
+    total_customers = sum(int(e.get("group_size") or 0) for e in rows)
+    conv_groups = sum(1 for e in rows if e.get("category") == "purchase")
+    conv_customers = sum(int(e.get("group_size") or 0) for e in rows if e.get("category") == "purchase")
+    conv_rate = round(conv_groups / total_groups * 100) if total_groups else 0
+    return {
+        "walk_ins": total_groups,
+        "customers": total_customers,
+        "conversions": conv_groups,
+        "conversion_customers": conv_customers,
+        "conversion_rate": conv_rate,
+    }
+
+
+def _branch_message(label: str, s: dict, date_str_disp: str) -> str:
+    return (
+        f"Walk-In Daily Summary — {label} ({date_str_disp})\n"
+        f"Walk-ins: {s['walk_ins']} groups ({s['customers']} customers)\n"
+        f"Conversions: {s['conversions']} ({s['conversion_rate']}%)"
+    )
+
+
+# ── Dispatch (in-app + WhatsApp) ─────────────────────────────────
+async def _dispatch(recipient_docs: List[dict], title: str, message: str,
+                    channels: dict, reference_id: str) -> dict:
+    emp_ids = [d["employee_id"] for d in recipient_docs]
+    in_app_sent = 0
+    wa_sent = 0
+    wa_failed = 0
+    if channels.get("in_app", True) and emp_ids:
+        in_app_sent = await create_bulk_notifications(
+            employee_ids=emp_ids,
+            title=title,
+            message=message,
+            notification_type="walk_in_daily_summary",
+            reference_type="walk_in_summary",
+            reference_id=reference_id,
+        )
+    if channels.get("whatsapp", False):
+        try:
+            from routes.whatsapp_service import send_whatsapp_text
+            for d in recipient_docs:
+                phone = _clean_phone(d.get("mobile_number") or d.get("work_phone"))
+                if not phone:
+                    continue
+                res = await send_whatsapp_text(phone, f"*{title}*\n{message}")
+                if res.get("success"):
+                    wa_sent += 1
+                else:
+                    wa_failed += 1
+        except Exception as e:
+            logger.warning(f"[walk-in-summary] WhatsApp dispatch failed: {e}")
+    return {"recipients": len(emp_ids), "in_app_sent": in_app_sent,
+            "whatsapp_sent": wa_sent, "whatsapp_failed": wa_failed}
+
+
+# ── Fire functions ───────────────────────────────────────────────
+async def _already_fired(scope: str, key: str, fire_date: str) -> bool:
+    return await db[FIRE_LOG_COLLECTION].find_one(
+        {"scope": scope, "key": key, "fire_date": fire_date}) is not None
+
+
+async def _record_fire(scope: str, key: str, fire_date: str, result: dict):
+    await db[FIRE_LOG_COLLECTION].insert_one({
+        "scope": scope, "key": key, "fire_date": fire_date,
+        "result": result, "ran_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
+    """Send one store's daily summary to its manager(s) + director(s)."""
+    settings = await get_summary_settings()
+    if not (force or settings.get("enabled", True)):
+        return {"skipped": True, "reason": "disabled"}
+
+    now = _now_uae()
+    fire_date = now.strftime("%Y-%m-%d")
+    if not force and await _already_fired("branch", canonical, fire_date):
+        return {"skipped": True, "reason": "already fired today"}
+
+    master = await _branch_master()
+    branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
+    label = branch_doc.get("name") or canonical
+
+    roles = settings.get("recipient_roles") or ["manager", "director"]
+    rec = await _resolve_recipient_ids(canonical, roles, branch_doc)
+    all_ids = list(rec["manager"] | rec["director"])
+    docs = await _load_recipient_docs(all_ids)
+
+    rows = [e for e in await _all_entries_today(fire_date) if normalize_branch(e.get("branch")) == canonical]
+    summ = _summarize(rows)
+    msg = _branch_message(label, summ, now.strftime("%d/%m/%Y"))
+    title = f"Daily Walk-Ins — {label}"
+
+    disp = await _dispatch(docs, title, msg, settings.get("channels") or {}, f"{canonical}_{fire_date}")
+    result = {"branch": canonical, "label": label, "summary": summ, **disp}
+    await _record_fire("branch", canonical, fire_date, result)
+    return result
+
+
+async def fire_coo_summary(force: bool = False) -> dict:
+    """Send the combined all-stores summary to the COO."""
+    settings = await get_summary_settings()
+    coo_cfg = settings.get("coo") or {}
+    if not (force or (settings.get("enabled", True) and coo_cfg.get("enabled", True))):
+        return {"skipped": True, "reason": "coo disabled"}
+
+    now = _now_uae()
+    fire_date = now.strftime("%Y-%m-%d")
+    if not force and await _already_fired("coo", "COO", fire_date):
+        return {"skipped": True, "reason": "already fired today"}
+
+    master = await _branch_master()
+    entries = await _all_entries_today(fire_date)
+    per_branch = []
+    company = {"walk_ins": 0, "customers": 0, "conversions": 0}
+    for b in master:
+        rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
+        if not rows:
+            continue
+        s = _summarize(rows)
+        per_branch.append((b["name"] or b["canonical"], s))
+        company["walk_ins"] += s["walk_ins"]
+        company["customers"] += s["customers"]
+        company["conversions"] += s["conversions"]
+    company["conversion_rate"] = round(company["conversions"] / company["walk_ins"] * 100) if company["walk_ins"] else 0
+
+    lines = [f"Walk-In Daily Report — All Stores ({now.strftime('%d/%m/%Y')})"]
+    lines.append(f"TOTAL: {company['walk_ins']} walk-ins, {company['conversions']} conv ({company['conversion_rate']}%)")
+    for name, s in sorted(per_branch, key=lambda x: -x[1]["walk_ins"]):
+        lines.append(f"• {name}: {s['walk_ins']} walk-ins, {s['conversions']} conv ({s['conversion_rate']}%)")
+    if not per_branch:
+        lines.append("No walk-ins logged today across stores.")
+    msg = "\n".join(lines)
+
+    coo_docs = await db.users.find(
+        {"role": {"$in": COO_ROLES}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
+    ).to_list(50)
+    disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
+                           settings.get("channels") or {}, f"COO_{fire_date}")
+    result = {"scope": "coo", "company": company, "branches": len(per_branch), **disp}
+    await _record_fire("coo", "COO", fire_date, result)
+    return result
+
+
+# ── Scheduler loop ───────────────────────────────────────────────
+def _time_matches(now: datetime, hhmm: str) -> bool:
+    try:
+        hh, mm = (int(x) for x in hhmm.split(":"))
+    except Exception:
+        return False
+    return now.hour == hh and mm <= now.minute < mm + 2
+
+
+async def _loop():
+    logger.info("[walk-in-summary] scheduler loop started (1-minute polling)")
+    while True:
+        try:
+            settings = await get_summary_settings()
+            if settings.get("enabled", True):
+                now = _now_uae()
+                default_time = settings.get("default_send_time", "21:30")
+                branch_times = settings.get("branch_send_times") or {}
+                for b in await _branch_master():
+                    t = branch_times.get(b["canonical"]) or default_time
+                    if _time_matches(now, t):
+                        await fire_branch_summary(b["canonical"], force=False)
+                coo_cfg = settings.get("coo") or {}
+                if coo_cfg.get("enabled", True) and _time_matches(now, coo_cfg.get("send_time", "22:00")):
+                    await fire_coo_summary(force=False)
+        except Exception as e:
+            logger.error(f"[walk-in-summary] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_walk_in_summary_scheduler():
+    global _task
+    _task = asyncio.ensure_future(_loop())
+    logger.info("[walk-in-summary] scheduler task created")
+
+
+# ── Permissions ──────────────────────────────────────────────────
+async def _get_role(employee_id: str) -> str:
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    return (u or {}).get("role", "") or ""
+
+
+async def _can_edit_branch(employee_id: str, role: str, canonical: str, branch_doc: dict) -> bool:
+    if role in GLOBAL_EDIT_ROLES:
+        return True
+    if role in DIRECTOR_ROLES:
+        if str(branch_doc.get("director_id") or "") == str(employee_id):
+            return True
+        u = await db.users.find_one(
+            {"employee_id": employee_id},
+            {"_id": 0, "branch_id": 1, "assigned_branches": 1},
+        )
+        if u:
+            bid = normalize_branch(u.get("branch_id"))
+            assigned = {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
+            if bid == canonical or canonical in assigned:
+                return True
+    return False
+
+
+# ── Endpoints ────────────────────────────────────────────────────
+class GlobalSettingsUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    channels: Optional[dict] = None
+    recipient_roles: Optional[List[str]] = None
+    default_send_time: Optional[str] = None
+    coo: Optional[dict] = None
+
+
+class BranchTimeUpdate(BaseModel):
+    branch: str
+    send_time: str
+
+
+@router.get("/settings")
+async def get_settings_endpoint(employee_id: str = Query(...)):
+    settings = await get_summary_settings()
+    role = await _get_role(employee_id)
+    master = await _branch_master()
+    branch_times = settings.get("branch_send_times") or {}
+    branches = []
+    for b in master:
+        branches.append({
+            "canonical": b["canonical"],
+            "name": b["name"],
+            "send_time": branch_times.get(b["canonical"]) or settings.get("default_send_time", "21:30"),
+            "is_custom": b["canonical"] in branch_times,
+            "director_id": b["director_id"],
+            "manager_id": b["manager_id"],
+            "can_edit": await _can_edit_branch(employee_id, role, b["canonical"], b),
+        })
+    return {
+        "settings": {k: v for k, v in settings.items() if k != "branch_send_times"},
+        "branches": branches,
+        "can_edit_global": role in GLOBAL_EDIT_ROLES,
+        "your_role": role,
+    }
+
+
+@router.put("/settings")
+async def update_settings_endpoint(update: GlobalSettingsUpdate, employee_id: str = Query(...)):
+    role = await _get_role(employee_id)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can edit daily-summary settings.")
+    patch = {k: v for k, v in update.dict().items() if v is not None}
+    if patch:
+        await _save_summary_settings(patch)
+    return await get_summary_settings()
+
+
+@router.put("/branch-time")
+async def update_branch_time(update: BranchTimeUpdate, employee_id: str = Query(...)):
+    role = await _get_role(employee_id)
+    canonical = normalize_branch(update.branch)
+    master = await _branch_master()
+    branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+    if not branch_doc:
+        raise HTTPException(404, f"Unknown branch '{update.branch}'")
+    if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+        raise HTTPException(403, "You can only set the time for stores you direct.")
+    # Validate HH:MM
+    try:
+        hh, mm = (int(x) for x in update.send_time.split(":"))
+        assert 0 <= hh < 24 and 0 <= mm < 60
+        norm_time = f"{hh:02d}:{mm:02d}"
+    except Exception:
+        raise HTTPException(400, "send_time must be HH:MM (24h).")
+    settings = await get_summary_settings()
+    branch_times = settings.get("branch_send_times") or {}
+    branch_times[canonical] = norm_time
+    await _save_summary_settings({"branch_send_times": branch_times})
+    return {"branch": canonical, "send_time": norm_time, "message": "Send time updated."}
+
+
+@router.get("/preview")
+async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] = None):
+    """Compute (without sending) the summary + resolved recipients for a branch,
+    or the COO combined report when branch is omitted/COO."""
+    settings = await get_summary_settings()
+    now = _now_uae()
+    fire_date = now.strftime("%Y-%m-%d")
+    entries = await _all_entries_today(fire_date)
+    if branch and branch.upper() != "COO":
+        canonical = normalize_branch(branch)
+        master = await _branch_master()
+        branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
+        rows = [e for e in entries if normalize_branch(e.get("branch")) == canonical]
+        summ = _summarize(rows)
+        rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or [], branch_doc)
+        docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
+        return {
+            "scope": "branch", "branch": canonical, "label": branch_doc.get("name") or canonical,
+            "summary": summ,
+            "message": _branch_message(branch_doc.get("name") or canonical, summ, now.strftime("%d/%m/%Y")),
+            "recipients": [{"employee_id": d["employee_id"], "name": d.get("name"),
+                            "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in docs],
+        }
+    # COO preview
+    master = await _branch_master()
+    per_branch = []
+    company = {"walk_ins": 0, "conversions": 0}
+    for b in master:
+        rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
+        if not rows:
+            continue
+        s = _summarize(rows)
+        per_branch.append({"branch": b["name"] or b["canonical"], **s})
+        company["walk_ins"] += s["walk_ins"]
+        company["conversions"] += s["conversions"]
+    company["conversion_rate"] = round(company["conversions"] / company["walk_ins"] * 100) if company["walk_ins"] else 0
+    return {"scope": "coo", "company": company, "per_branch": per_branch}
+
+
+@router.post("/send-now")
+async def send_now_endpoint(employee_id: str = Query(...), branch: Optional[str] = None):
+    """Force-send a summary immediately (manager/director/coo). For testing or
+    on-demand dispatch. Branch omitted/'COO' => COO combined."""
+    role = await _get_role(employee_id)
+    if branch and branch.upper() != "COO":
+        canonical = normalize_branch(branch)
+        master = await _branch_master()
+        branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+        if not branch_doc:
+            raise HTTPException(404, f"Unknown branch '{branch}'")
+        if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+            raise HTTPException(403, "Not authorized to send this store's summary.")
+        return await fire_branch_summary(canonical, force=True)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can send the COO report.")
+    return await fire_coo_summary(force=True)

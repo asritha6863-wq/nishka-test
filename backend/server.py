@@ -122,6 +122,8 @@ app.include_router(release_notes.router)  # v213.54 — Leadership release notes
 app.include_router(unassigned_director_reminder.router)  # v213.63 — Stale-unassigned reminder
 app.include_router(email_settings.router)  # v213.77 — Centralized email settings hub
 app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotlight Brief
+from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
+app.include_router(walk_in_summary.router)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -411,6 +413,9 @@ async def startup_db_client():
         # schedule from the portal without redeploy.
         from routes.morning_brief_scheduler import start_morning_brief_scheduler
         start_morning_brief_scheduler()
+
+        from routes.walk_in_summary import start_walk_in_summary_scheduler
+        start_walk_in_summary_scheduler()
 
         # Initialize Emergent Object Storage for audit archives
         try:
