@@ -48,6 +48,7 @@ async function _esLoad() {
 function _esRenderSmtp() {
   const smtp = _esState.smtp || {};
   const host = document.getElementById('es-smtp-section');
+  if (!host) return;
   host.innerHTML = `
     <div class="card" style="padding:18px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
@@ -129,14 +130,14 @@ function _esRenderChips(key) {
     empHost.innerHTML = (s.recipient_employee_ids || []).map(id =>
       '<span style="display:inline-flex;align-items:center;gap:4px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px">'
       + _esEmpLabel(id)
-      + '<i class="fas fa-times" data-testid="es-emp-remove-' + key + '-' + id + '" onclick="_esRemoveEmp(\'' + key + '\',\'' + id + '\')" style="cursor:pointer;color:#6366F1"></i></span>'
+      + '<span data-testid="es-emp-remove-' + key + '-' + id + '" onclick="_esRemoveEmp(\'' + key + '\',\'' + id + '\')" style="cursor:pointer;color:#6366F1;font-weight:700;font-size:14px;line-height:1;padding:0 2px">&times;</span></span>'
     ).join('') || '<span style="font-size:11px;color:#9CA3AF;font-style:italic">No people selected</span>';
   }
   if (roleHost) {
     roleHost.innerHTML = (s.recipient_roles || []).map(role =>
       '<span style="display:inline-flex;align-items:center;gap:4px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px">'
       + 'All ' + role + 's'
-      + '<i class="fas fa-times" data-testid="es-role-remove-' + key + '-' + role + '" onclick="_esRemoveRole(\'' + key + '\',\'' + role + '\')" style="cursor:pointer;color:#D97706"></i></span>'
+      + '<span data-testid="es-role-remove-' + key + '-' + role + '" onclick="_esRemoveRole(\'' + key + '\',\'' + role + '\')" style="cursor:pointer;color:#D97706;font-weight:700;font-size:14px;line-height:1;padding:0 2px">&times;</span></span>'
     ).join('') || '';
   }
 }
@@ -170,6 +171,7 @@ function _esRemoveRole(key, role) {
 
 function _esRenderSchedulers() {
   const host = document.getElementById('es-schedulers-section');
+  if (!host) return;
   const inp = 'padding:5px 8px;border:1px solid #D1D5DB;border-radius:5px;font-size:12px';
   const empOpts = '<option value="">— pick a person —</option>' +
     (_esDir.employees || []).map(e => '<option value="' + e.employee_id + '">' + e.employee_id + ' · ' + (e.name || '') + (e.role ? ' (' + e.role + ')' : '') + '</option>').join('');
@@ -292,6 +294,7 @@ function _esRenderSchedulers() {
 
 function _esRenderLog(rows) {
   const host = document.getElementById('es-log-section');
+  if (!host) return;
   let h = `
     <div class="card" style="padding:18px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
@@ -430,8 +433,9 @@ async function _esSaveSchedulers() {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
-    t.innerHTML = '<span style="color:#10B981;font-weight:600">All schedulers saved.</span>';
-    setTimeout(() => _esLoad(), 600);
+    await _esLoad();
+    const t2 = document.getElementById('es-sched-toast');
+    if (t2) t2.innerHTML = '<span style="color:#10B981;font-weight:600">✅ All schedules saved.</span>';
   } catch (e) {
     t.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>';
   }
