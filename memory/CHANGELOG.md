@@ -1,5 +1,29 @@
 # Nishka One - Changelog
 
+## 2026-06-04 (night) — WhatsApp notifications via ConnectPanels/Engati (v213.118)
+
+Fork session. ⚠️ Preview shares LIVE prod Atlas. New code needs a Render redeploy. **BLOCKED on user: an approved WhatsApp template (`nishka_one_alert`) must exist before messages deliver.**
+
+### Cracked the provider + built the integration
+- The user's "WhatsApp panel" is **ConnectPanels** (app.connectpanels.com, by ADLINKS) — reverse-engineered (admin SPA bundle `/admin/static/js/index.*.js`) to be a **white-label of Engati** (public docs at help.engati.ai). The send API is Engati's **Broadcast Wrapper API (v2)**.
+- **Endpoint:** `POST https://api.connectpanels.com/bot-api/v2.0/customer/{customer_id}/bot/{bot_key}/broadcast`
+  - Auth header: `Authorization: Basic <API key>` (literal "Basic " + raw key, NOT base64).
+  - Body: `{broadcastTitle, publishedOn, platform:"whatsapp", users:[{phoneNumber}], payload:{type:"WHATSAPP_TEMPLATE", content:[{type:"TEMPLATE", template:{name, language:{code,policy}, components:[...]}}]}, status:null}`.
+  - Success: HTTP 200 `{"responseObject": true}`. Namespace NOT required (v2 resolves it).
+- **Credentials (live, stored in DB `notification_channels` channel="whatsapp" provider="engati"):** customer_id `115750`, bot_key `81213d268de64628`, api_key `2558eb9c-...-HWF6hZi`, sender (Meta) number `+971547047726`, api_base `https://api.connectpanels.com`. Test recipient: `+971502800896`.
+- **New module `routes/whatsapp_engati.py`** (router `/api/whatsapp`): `get_engati_config`, `send_engati_template`, `send_whatsapp_notification` (injects message into the configured template's {{1}} body), endpoints `/engati/test`, `/engati/send-notification`, `/engati/config-status`. Registered in server.py.
+- **Central routing:** `routes/whatsapp_service.py::send_whatsapp_text` now routes through Engati when provider="engati" is configured (falls back to Meta Cloud otherwise). So ALL existing WhatsApp call sites — Walk-In daily summary (`walk_in_summary.py`), notification-center dispatch for every event (`notification_center.py:1000`), and the test endpoint — use ConnectPanels automatically. Verified: `send_whatsapp_text(...)` → `{success:true, provider:"engati"}`.
+
+### Verified vs blocked
+- ✅ Live API send to +971502800896 returned `responseObject:true` (auth + endpoint + send PROVEN against the user's account; their own "WRAPPER_API (Ext.)" broadcasts show fully delivered).
+- ❌ Delivery FAILED for the test because I borrowed their existing `alert_template` (a **Marketing** template; Meta throttles marketing to non-opted-in numbers — Broadcast History showed Failed 1/1). The 113 existing templates are all customer-marketing → not usable for staff alerts.
+- 🔒 **BLOCKER:** Need a **Utility** template `nishka_one_alert` (body `🔔 *Nishka One*\n\n{{1}}`, footer "Automated notification - please do not reply"). User chose "I create it" (option b), but programmatic portal login failed (login API base `https://app.connectpanels.com/portal`, CSRF auth-gated, `/portal/v2/login` returned 500) — too fragile/risky on a live account. So the template must be created in the portal UI (user task) + Meta approval. Config field `notification_template_name` currently = `alert_template` (interim) — **switch to `nishka_one_alert` once approved.**
+
+### Remaining once template approved
+- Switch `notification_template_name` → `nishka_one_alert`, re-test live delivery.
+- User wants WhatsApp on ALL alerts: Walk-In summary + leave approve/reject + new leave request + Daily Brief/Weekly Radar headline + birthday. notification_center events + walk-in summary are already routed; need to (a) enable `whatsapp` on those event configs + ensure recipient phone numbers populate, and (b) add a `send_whatsapp_text` call to the Daily Brief & Weekly Radar schedulers (currently email-only).
+
+
 ## 2026-06-04 (eve) — REFACTOR: split sales_dashboard.py into a package (v213.117)
 
 Fork session. ⚠️ Preview shares LIVE prod Atlas. Code-only structural change → needs a Render redeploy. **Zero behaviour change** (verbatim move).

@@ -27,9 +27,29 @@ async def send_whatsapp_text(
     config: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
-    Send a text message via WhatsApp Cloud API.
-    recipient_phone: International format without + (e.g., '971547047726')
+    Send a text message via WhatsApp.
+
+    v213.118: If an Engati/ConnectPanels channel is configured (provider="engati"),
+    route through the approved `nishka_one_alert` template (WhatsApp policy requires
+    proactive messages to be templates). Otherwise fall back to the Meta Cloud API
+    text path below. `message_text` becomes the template's {{1}} body variable.
+    recipient_phone: International format (e.g., '971547047726' or '+9715...').
     """
+    # Prefer Engati (ConnectPanels) when configured — single integration point so
+    # every existing WhatsApp call site (walk-in summary, notification center, etc.)
+    # uses it automatically.
+    try:
+        from routes.whatsapp_engati import get_engati_config, send_whatsapp_notification
+        engati_cfg = await get_engati_config()
+        if engati_cfg and engati_cfg.get("enabled", True):
+            res = await send_whatsapp_notification(recipient_phone, message_text, config=engati_cfg)
+            # Normalise to the {success, message_id/error} shape used by callers.
+            if res.get("success"):
+                return {"success": True, "message_id": "engati", "provider": "engati"}
+            return {"success": False, "error": res.get("error") or str(res.get("response")), "provider": "engati"}
+    except Exception as e:
+        logger.error(f"Engati WhatsApp routing failed, falling back to Meta Cloud: {e}")
+
     if not config:
         config = await get_whatsapp_config()
     if not config:
