@@ -131,6 +131,50 @@ async def send_engati_template(
 
 
 # ── Endpoints ────────────────────────────────────────────────────
+async def send_whatsapp_notification(
+    phone: str,
+    message: str,
+    *,
+    template_name: Optional[str] = None,
+    title: str = "Nishka One Notification",
+    config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Send an internal notification by injecting `message` into the configured
+    template's single body variable {{1}}. The template name comes from config
+    (`notification_template_name`) unless overridden. This is the path the app's
+    notification dispatch uses for WhatsApp."""
+    if config is None:
+        config = await get_engati_config()
+    if not config:
+        return {"success": False, "error": "Engati WhatsApp not configured"}
+    name = template_name or config.get("notification_template_name") or "alert_template"
+    lang = config.get("template_lang") or "en"
+    template = {
+        "name": name,
+        "language": {"code": lang, "policy": "deterministic"},
+        "components": [
+            {"type": "body", "parameters": [{"type": "text", "text": message}]}
+        ],
+    }
+    return await send_engati_template(phone, template, title=title, config=config)
+
+
+class EngatiNotifyRequest(BaseModel):
+    phone: str
+    message: str
+    template_name: Optional[str] = None
+    title: Optional[str] = "Nishka One Notification"
+
+
+@router.post("/engati/send-notification")
+async def engati_send_notification(req: EngatiNotifyRequest):
+    """Send an internal notification message via the configured body-{{1}} template."""
+    return await send_whatsapp_notification(
+        req.phone, req.message, template_name=req.template_name,
+        title=req.title or "Nishka One Notification",
+    )
+
+
 class EngatiTestRequest(BaseModel):
     phone: str
     template: Dict[str, Any]
