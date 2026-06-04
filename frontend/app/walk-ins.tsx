@@ -61,11 +61,12 @@ export default function WalkInsScreen() {
   const { isOperational, isManager, isBranchMgmt, isDirector, isManagerLevel } = getRoleFlags(user?.role);
   const isBasicEmployee = !isManager && !isBranchMgmt && !isOperational && !isDirector && !isManagerLevel;
   
-  // Use shallow comparison to prevent infinite re-renders from Zustand store updates
-  const walkInsPerms = useAuthStore(
-    (state) => state.permissions?.walk_ins || [],
-    shallow
-  );
+  // Zustand v5: the hook ignores a 2nd equality arg, so a selector must NOT
+  // build a new array/object each call. Select the raw (stable) reference and
+  // apply the `|| []` fallback OUTSIDE the selector to avoid an infinite
+  // re-render loop ("getSnapshot should be cached" / "Maximum update depth").
+  const walkInsPermsRaw = useAuthStore((state) => state.permissions?.walk_ins);
+  const walkInsPerms = walkInsPermsRaw || [];
   const hasViewPermission = walkInsPerms.includes('view');
   const hasAddPermission = walkInsPerms.includes('add');
   const hasUpdatePermission = walkInsPerms.includes('update');
