@@ -5,7 +5,7 @@ All routes are organized in /app/backend/routes/
 """
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from starlette.middleware.cors import CORSMiddleware
 import logging
 import os
@@ -252,6 +252,43 @@ async def safety_mode_middleware(request: Request, call_next):
                     "hint": "Perform this action on the live Render site (https://nishka-backend.onrender.com) instead, or ask the admin to disable Safety Mode.",
                 }
             )
+    return await call_next(request)
+
+
+# ============ FORCE OFFICIAL DOMAIN (block raw onrender.com page access) ============
+# The app is reached via the white-labeled custom domains
+# (nishkaone.nishkajewellery.com / api.nishkaone.nishkajewellery.com). Users must
+# NOT browse the raw Render URLs. We hard-block ONLY browser PAGE requests
+# (GET + Accept: text/html) to the onrender hosts — all /api/* data endpoints,
+# health checks and link-preview assets keep working so the production app and
+# its API are never affected.
+_RENDER_BLOCK_HOSTS = {"nishka-backend.onrender.com", "nishka-frontend.onrender.com"}
+_OFFICIAL_PORTAL_URL = "https://api.nishkaone.nishkajewellery.com"
+_RENDER_BLOCK_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Nishka One — Use the official address</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:#FDF5F7;color:#1A1A1A;text-align:center;padding:24px">
+<div style="max-width:520px">
+<img src="%s/api/portal-assets/img/nishka-icon-512.png" alt="Nishka One" style="width:96px;height:96px;border-radius:22px;margin:0 auto 22px;display:block;box-shadow:0 8px 24px rgba(192,67,101,.18)">
+<h1 style="color:#C04365;font-size:26px;margin:0 0 12px;font-weight:800">This address has moved</h1>
+<p style="font-size:16px;line-height:1.6;margin:0 0 28px;color:#555">Nishka One is now available only at the official secure address.</p>
+<a href="%s" style="display:inline-block;background:#C04365;color:#fff;text-decoration:none;font-weight:700;padding:14px 30px;border-radius:999px;font-size:16px">Go to api.nishkaone.nishkajewellery.com</a>
+</div></body></html>""" % (_OFFICIAL_PORTAL_URL, _OFFICIAL_PORTAL_URL)
+
+
+@app.middleware("http")
+async def force_official_domain_middleware(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0].strip().lower()
+    if host in _RENDER_BLOCK_HOSTS:
+        path = request.url.path or ""
+        accept = (request.headers.get("accept") or "").lower()
+        # Block only real browser navigations (HTML page loads); never APIs/assets/health.
+        is_page = (
+            request.method == "GET"
+            and "text/html" in accept
+            and (not path.startswith("/api/") or path == "/api/portal")
+        )
+        if is_page:
+            return HTMLResponse(content=_RENDER_BLOCK_HTML, status_code=403)
     return await call_next(request)
 
 
