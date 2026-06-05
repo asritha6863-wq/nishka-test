@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+import { isoToDisplayDateTime } from '../../utils/dateFormat';
 
 const STATUS_COLORS: Record<string,string> = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444',cancelled:'#9CA3AF'};
 const STATUS_LABELS: Record<string,string> = {created:'New',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',cancelled:'Cancelled'};
@@ -382,7 +383,7 @@ export default function TasksPage() {
                   <Text style={s.sectionTitle}>Comments ({(detail.comments||[]).length})</Text>
                   {(detail.comments||[]).map(cm => (
                     <View key={cm.id} style={s.commentBox}>
-                      <View style={s.commentHead}><Text style={s.commentName}>{cm.employee_name||cm.employee_id}</Text><Text style={s.commentTime}>{cm.created_at?.slice(0,16).replace('T',' ')}</Text></View>
+                      <View style={s.commentHead}><Text style={s.commentName}>{cm.employee_name||cm.employee_id}</Text><Text style={s.commentTime}>{isoToDisplayDateTime(cm.created_at)}</Text></View>
                       <Text style={s.commentBody}>{cm.text}</Text>
                     </View>
                   ))}
@@ -399,7 +400,7 @@ export default function TasksPage() {
                   <View style={s.section}>
                     <Text style={s.sectionTitle}>Activity</Text>
                     {(detail.activity_log||[]).slice().reverse().slice(0,5).map((log,i) => (
-                      <View key={i} style={s.logRow}><Text style={s.logTime}>{log.at?.slice(0,16).replace('T',' ')}</Text><Text style={s.logTxt}>{log.by}: {log.action}{log.details?' - '+log.details:''}</Text></View>
+                      <View key={i} style={s.logRow}><Text style={s.logTime}>{isoToDisplayDateTime(log.at)}</Text><Text style={s.logTxt}>{log.by}: {log.action}{log.details?' - '+log.details:''}</Text></View>
                     ))}
                   </View>
                 )}

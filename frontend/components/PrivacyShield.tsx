@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Platform, AppState, AppStateStatus } from 'reac
 import * as ScreenCapture from 'expo-screen-capture';
 import { useAuthStore } from '../store/authStore';
 import Colors from '../constants/Colors';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 interface PrivacyShieldProps {
   children: React.ReactNode;
@@ -123,13 +124,7 @@ export const PrivacyShield: React.FC<PrivacyShieldProps> = ({
   }, []);
 
   const formatTimestamp = () => {
-    return currentTime.toLocaleString('en-US', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return formatDateTimeDDMMYYYY(currentTime);
   };
 
   return (
@@ -186,12 +181,7 @@ export const Watermark: React.FC = () => {
   if (!user || Platform.OS !== 'web') return null;
 
   const formatTimestamp = () => {
-    return currentTime.toLocaleString('en-US', {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return formatDateTimeDDMMYYYY(currentTime);
   };
 
   return (

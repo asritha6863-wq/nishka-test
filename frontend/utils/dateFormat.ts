@@ -105,6 +105,19 @@ export const isoToDisplayDate = (isoDate?: string | null): string => {
 };
 
 /**
+ * Convert an ISO datetime string (YYYY-MM-DDTHH:MM...) directly to
+ * DD/MM/YYYY HH:MM display format. Pure string manipulation — no Date
+ * re-parse, so the clock time is never timezone-shifted.
+ */
+export const isoToDisplayDateTime = (isoDate?: string | null): string => {
+  if (!isoDate) return '';
+  const s = String(isoDate).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}`;
+  return isoToDisplayDate(s);
+};
+
+/**
  * Format a date for display with day name: "Mon 13/04/2026"
  */
 export const formatDateWithDay = (dateInput?: string | Date | null): string => {

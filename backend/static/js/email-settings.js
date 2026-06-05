@@ -322,7 +322,7 @@ function _esRenderLog(rows) {
       const ok = r.status === 'ok';
       h += `
         <tr style="border-bottom:1px solid #F0F0F0">
-          <td style="padding:8px;font-family:monospace;font-size:11px;color:#6B7280">${(r.sent_at||'').slice(0,19).replace('T',' ')}</td>
+          <td style="padding:8px;font-family:monospace;font-size:11px;color:#6B7280">${window.fmtDateTimeStr(r.sent_at||'')}</td>
           <td style="padding:8px">${r.scheduler_key || '—'}</td>
           <td style="padding:8px">${r.recipient || '—'}</td>
           <td style="padding:8px;color:#6B7280">${(r.subject||'').slice(0,60)}</td>

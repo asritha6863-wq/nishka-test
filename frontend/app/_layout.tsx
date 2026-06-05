@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
 import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '../constants/Colors';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 // Globally hide scroll indicators & disable bouncy overscroll across the entire app
 // so every page feels like a clean enterprise tool. Individual screens may still
@@ -197,12 +198,7 @@ function RootLayoutInner() {
   }
 
   const formatTimestamp = () => {
-    return currentTime.toLocaleString('en-US', {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return formatDateTimeDDMMYYYY(currentTime);
   };
 
   return (

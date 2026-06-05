@@ -47,6 +47,19 @@
     );
   }
 
+  // Pure-string ISO → DD/MM/YYYY HH:MM (NO timezone re-parse). Use for
+  // values that are already in the desired timezone (audit logs, "Created"
+  // columns, CSV exports) so the displayed clock time is never shifted.
+  function ddmmyyyyHHmmStr(value) {
+    if (!value) return '';
+    const s = String(value).trim();
+    if (!s) return '';
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if (m) return m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5];
+    return ddmmyyyy(s);
+  }
+
   global.fmtDate = ddmmyyyy;
   global.fmtDateTime = ddmmyyyyHHmm;
+  global.fmtDateTimeStr = ddmmyyyyHHmmStr;
 })(window);

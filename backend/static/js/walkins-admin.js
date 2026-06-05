@@ -171,7 +171,7 @@ function wiExportCSV() {
   const rows = [['Time (UAE)','Branch','Logger ID','Logger Name','Group Size','Category']];
   entries.forEach(e => {
     const t = e.timestamp ? new Date(e.timestamp) : null;
-    const uae = t ? new Date(t.getTime() + 4*3600*1000).toISOString().replace('T',' ').slice(0,16) : '-';
+    const uae = t ? window.fmtDateTimeStr(new Date(t.getTime() + 4*3600*1000).toISOString()) : '-';
     rows.push([uae, e.branch||'', e.employee_id||'', e.employee_name||'', e.group_size||0, e.category||'']);
   });
   const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');

@@ -2508,9 +2508,3 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
 }
 
 export { BreakdownModal };
-    />
-    </Modal>
-  );
-}
-
-export { BreakdownModal };
