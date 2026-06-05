@@ -121,6 +121,23 @@ export default function WalkInsScreen() {
     else loadAnalytics();
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
 
+  // Auto-refresh the current view so manager/director dashboards reflect new
+  // walk-ins (and rush status) within seconds — no manual refresh needed.
+  // Entry/live view polls faster; heavier analytics polls less often. On web we
+  // skip polling while the tab is hidden to avoid wasted calls.
+  useEffect(() => {
+    if (!user?.employee_id) return;
+    const ms = view === 'entry' ? 12000 : 30000;
+    const tick = () => {
+      if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
+      else if (view === 'billlink') { /* skip — user-driven */ }
+      else { loadAnalytics(); }
+    };
+    const id = setInterval(tick, ms);
+    return () => clearInterval(id);
+  }, [view, selectedDate, selectedYear, selectedMonth, filterBranch, user?.employee_id, loadAnalytics]);
+
   // ─── Data Loading ─────────────────────────────────────
   const loadBranches = async () => { try { const r = await api.get(`/walk-ins/branches?employee_id=${user?.employee_id}`); setBranches(r.data.all_branches || []); if (!entryBranch && r.data.all_branches?.length) setEntryBranch(r.data.all_branches[0]); } catch {} };
   const loadLiveFeed = async () => { if (!user?.employee_id) return; try { const r = await api.get(`/walk-ins/live-feed?employee_id=${user.employee_id}&limit=15`); setLiveFeed(r.data.entries || []); } catch {} };

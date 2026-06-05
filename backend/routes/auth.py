@@ -158,6 +158,48 @@ async def unlock_account(employee_id: str, request: Request = None):
     return {"message": f"Account {employee_id} has been unlocked successfully"}
 
 
+@router.get("/locked-accounts")
+async def get_locked_accounts():
+    """Return the list of employee_ids that are currently locked out.
+
+    Lockout is audit-based (recent `login_failed` entries), mirroring the
+    login flow, so this is the source of truth the Password Management screen
+    needs to show real lock status and an Unlock action.
+    """
+    MAX_ATTEMPTS = 3
+    LOCKOUT_WINDOW_HOURS = 1
+    lockout_settings = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0})
+    if lockout_settings and lockout_settings.get("config"):
+        lc = lockout_settings["config"]
+        MAX_ATTEMPTS = lc.get("max_attempts", 3)
+        LOCKOUT_WINDOW_HOURS = lc.get("lockout_window_hours", 1)
+
+    from_time = datetime.utcnow() - timedelta(hours=LOCKOUT_WINDOW_HOURS)
+    candidates = await db.audit_log.aggregate([
+        {"$match": {"action": "login_failed", "timestamp": {"$gte": from_time}}},
+        {"$group": {"_id": "$employee_id", "fails": {"$sum": 1}}},
+        {"$match": {"fails": {"$gte": MAX_ATTEMPTS}}},
+    ]).to_list(500)
+
+    locked = []
+    for c in candidates:
+        eid = c["_id"]
+        last_unlock = await db.audit_log.find_one(
+            {"employee_id": eid, "action": {"$in": ["login", "account_unlocked"]}, "timestamp": {"$gte": from_time}},
+            sort=[("timestamp", -1)]
+        )
+        if last_unlock:
+            fails_after = await db.audit_log.count_documents({
+                "employee_id": eid, "action": "login_failed",
+                "timestamp": {"$gte": last_unlock["timestamp"]}
+            })
+            if fails_after >= MAX_ATTEMPTS:
+                locked.append(eid)
+        else:
+            locked.append(eid)
+    return {"locked": locked, "count": len(locked)}
+
+
 @router.post("/password/validate")
 async def validate_password(request: PasswordValidateRequest):
     """Validate password strength without saving"""
@@ -286,14 +328,17 @@ class AdminPasswordReset(BaseModel):
 @router.post("/admin-reset-password")
 async def admin_reset_password(req: AdminPasswordReset, request: Request):
     """Admin endpoint to reset any user's password."""
-    # Verify requester is admin
+    # Verify requester is privileged (admin flag OR a senior role)
     requester = await db.users.find_one({"employee_id": req.requested_by})
-    if not requester or not requester.get("is_admin"):
+    _req_role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or _req_role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
     
     user = await db.users.find_one({"employee_id": req.employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
     
     hashed = hash_password(req.new_password)
     await db.users.update_one(
@@ -301,7 +346,19 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
         {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
     )
     
-    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    # Resetting the password must ALSO clear the audit-based lockout, otherwise
+    # the account stays "temporarily locked" (lockout is computed from recent
+    # login_failed entries) and the user still cannot log in.
+    await db.audit_log.delete_many({
+        "employee_id": req.employee_id,
+        "action": {"$in": ["login_failed", "login_blocked"]}
+    })
+    await log_audit(
+        employee_id=req.employee_id,
+        action="account_unlocked",
+        details=f"Lockout cleared via admin password reset by {req.requested_by}",
+        ip_address=real_ip
+    )
     await log_audit(
         employee_id=req.requested_by,
         action="password_reset",
@@ -309,7 +366,7 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
         ip_address=real_ip
     )
     
-    return {"success": True, "message": f"Password for {req.employee_id} has been reset"}
+    return {"success": True, "message": f"Password for {req.employee_id} has been reset and account unlocked"}
 
 
 

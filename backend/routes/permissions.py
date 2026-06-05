@@ -512,10 +512,14 @@ async def get_my_modules(employee_id: str):
     }
     
     # Layer 1: Role RBAC defaults from code
-    effective_rbac = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    # v213.118 — use the normalized lowercase role_key. User records sometimes
+    # store the role uppercase ("EMPLOYEE"/"MANAGER"/"DIRECTOR"). Looking up
+    # DEFAULT_RBAC_PERMISSIONS with the raw role then returns {} and the user
+    # loses EVERY module (walk_ins included). Keyed dicts are all lowercase.
+    effective_rbac = dict(DEFAULT_RBAC_PERMISSIONS.get(role_key, {}))
     
     # Layer 2: Saved role RBAC from DB (admin-configured role permissions override code defaults)
-    saved_role_rbac = await db.rbac_permissions.find_one({"role": role})
+    saved_role_rbac = await db.rbac_permissions.find_one({"role": {"$in": [role, role_key]}})
     if saved_role_rbac and saved_role_rbac.get("permissions"):
         effective_rbac.update(saved_role_rbac["permissions"])
     

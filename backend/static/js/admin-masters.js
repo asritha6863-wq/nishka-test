@@ -501,43 +501,59 @@ async function renderUserPermControl(c) {
 // ========== PASSWORD MANAGEMENT ==========
 async function renderPasswordManagement(c) {
   try {
-    const res = await fetch(API+'/users');
-    const users = await res.json();
+    const [usersRes, lockedRes] = await Promise.all([
+      fetch(API+'/users'),
+      fetch(API+'/locked-accounts').catch(()=>null)
+    ]);
+    const users = await usersRes.json();
+    let lockedSet = new Set();
+    try { if (lockedRes && lockedRes.ok) { const ld = await lockedRes.json(); (ld.locked||[]).forEach(id=>lockedSet.add(id)); } } catch(e){}
     users.sort((a,b) => a.employee_id.localeCompare(b.employee_id));
-    
+
     let html = '<div class="card"><h3>Password Management</h3>';
-    html += '<p style="color:#666;margin-bottom:16px">View and manage employee passwords. Current default password for all employees is <strong>1</strong>. In production, default will be Date of Birth.</p>';
-    
+    html += '<p style="color:#666;margin-bottom:16px">View and manage employee passwords. Current default password for all employees is <strong>1</strong>. Resetting a password also unlocks a locked account.</p>';
+
     html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px">';
     html += '<div style="text-align:center;padding:16px;background:#DBEAFE;border-radius:8px"><h2 style="color:#1D4ED8;margin:0">'+users.length+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Employees</p></div>';
-    const lockedUsers = users.filter(u => u.is_locked).length;
-    html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0">'+lockedUsers+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Locked Accounts</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0" data-testid="locked-count">'+lockedSet.size+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Locked Accounts</p></div>';
     html += '</div>';
-    
+
     html += '<div style="margin-bottom:16px"><input type="text" id="pwd-search" placeholder="Search by ID, name or department..." oninput="filterPasswordTable(this.value)" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:500px;font-size:14px"></div>';
-    
+
     html += '<div style="overflow-x:auto"><table id="pwd-table"><tr><th>Employee ID</th><th>Name</th><th>Department</th><th>Role</th><th>Current Password</th><th>Status</th><th>Actions</th></tr>';
-    
+
     users.forEach(u => {
-      const defaultPwd = '1';
-      const isLocked = u.is_locked || false;
+      const isLocked = lockedSet.has(u.employee_id);
       const statusColor = isLocked ? '#EF4444' : '#10B981';
       const statusText = isLocked ? 'Locked' : 'Active';
-      
+      const nm = (u.name||'Unknown').replace(/'/g,"\\'");
+
       html += '<tr data-search="'+(u.employee_id||'')+' '+(u.name||'')+' '+(u.department||'')+'">';
       html += '<td><strong>'+(u.employee_id||'')+'</strong></td>';
       html += '<td>'+(u.name||'Unknown')+'</td>';
       html += '<td>'+(u.department||'-')+'</td>';
       html += '<td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px">'+(u.role||'employee').toUpperCase()+'</span></td>';
-      html += '<td style="font-family:monospace;font-weight:600">'+defaultPwd+'</td>';
+      html += '<td style="font-family:monospace;font-weight:600">1</td>';
       html += '<td><span style="background:'+statusColor+'20;color:'+statusColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+statusText+'</span></td>';
-      html += '<td><button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:11px" onclick="resetEmployeePassword(\''+u.employee_id+'\',\''+u.name+'\')">Reset to Default</button></td>';
-      html += '</tr>';
+      html += '<td style="white-space:nowrap">';
+      if (isLocked) {
+        html += '<button class="btn" data-testid="unlock-btn-'+u.employee_id+'" style="background:#F59E0B;color:#fff;padding:4px 12px;font-size:11px;margin-right:6px" onclick="unlockEmployeeAccount(\''+u.employee_id+'\',\''+nm+'\')">Unlock</button>';
+      }
+      html += '<button class="btn" data-testid="reset-pwd-btn-'+u.employee_id+'" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:11px" onclick="resetEmployeePassword(\''+u.employee_id+'\',\''+nm+'\')">Reset to Default</button>';
+      html += '</td></tr>';
     });
-    
+
     html += '</table></div></div>';
     c.innerHTML = html;
-    
+
+    window._pwdErr = function(d) {
+      if (!d) return 'Request failed';
+      if (typeof d.detail === 'string') return d.detail;
+      if (Array.isArray(d.detail)) return d.detail.map(x=>x.msg||JSON.stringify(x)).join('; ');
+      if (d.detail) return JSON.stringify(d.detail);
+      return d.message || 'Request failed';
+    };
+
     window.filterPasswordTable = function(query) {
       const rows = document.querySelectorAll('#pwd-table tr[data-search]');
       const q = query.toLowerCase();
@@ -546,17 +562,28 @@ async function renderPasswordManagement(c) {
         row.style.display = searchText.includes(q) ? '' : 'none';
       });
     };
-    
+
     window.resetEmployeePassword = async function(eid, name) {
-      if (!confirm('Reset password for '+name+' ('+eid+') to default "1"?')) return;
+      if (!confirm('Reset password for '+name+' ('+eid+') to default "1"? This also unlocks the account.')) return;
       try {
         const res = await fetch(API+'/admin-reset-password', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({employee_id: eid, new_password: '1', admin_id: currentUser.employee_id})
+          body: JSON.stringify({employee_id: eid, new_password: '1', requested_by: currentUser.employee_id})
         });
-        if (res.ok) { alert('Password reset to "1" for '+eid); renderPasswordManagement(c); }
-        else { const d = await res.json(); alert('Error: '+(d.detail||'Reset failed')); }
+        const d = await res.json().catch(()=>({}));
+        if (res.ok) { alert('Password reset to "1" and account unlocked for '+eid); renderPasswordManagement(c); }
+        else { alert('Error: '+window._pwdErr(d)); }
+      } catch(e) { alert('Error: '+e.message); }
+    };
+
+    window.unlockEmployeeAccount = async function(eid, name) {
+      if (!confirm('Unlock account for '+name+' ('+eid+')?')) return;
+      try {
+        const res = await fetch(API+'/unlock-account/'+eid, {method:'POST'});
+        const d = await res.json().catch(()=>({}));
+        if (res.ok) { alert('Account '+eid+' unlocked'); renderPasswordManagement(c); }
+        else { alert('Error: '+window._pwdErr(d)); }
       } catch(e) { alert('Error: '+e.message); }
     };
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }

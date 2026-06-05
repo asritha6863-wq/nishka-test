@@ -1,3 +1,64 @@
+// ===== Searchable employee picker (active employees only) =====
+// Replaces long native <select> lists for Manager/Director/HOD/Reviewers so the
+// admin can TYPE to filter, and resigned/inactive staff are excluded.
+// The hidden <input id="..."> keeps the same id the save code reads, so the
+// existing form-submit logic is untouched.
+function _empEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function _empSelectHTML(id, emps, selected){
+  selected = selected || '';
+  const sel = emps.find(e => e.employee_id === selected);
+  const selLabel = sel ? (sel.employee_id + ' - ' + sel.name) : '';
+  let opts = '<div class="emp-opt" data-id="" data-search="" onmousedown="_empSelPick(event,\''+id+'\',\'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;color:#999;border-bottom:1px solid #f3f3f3">-- None --</div>';
+  emps.forEach(e => {
+    const label = e.employee_id + ' - ' + e.name;
+    opts += '<div class="emp-opt" data-id="'+_empEsc(e.employee_id)+'" data-search="'+_empEsc((e.employee_id+' '+e.name).toLowerCase())+'" onmousedown="_empSelPick(event,\''+id+'\',\''+_empEsc(e.employee_id)+'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f3f3f3">'+_empEsc(label)+'</div>';
+  });
+  let h = '<div class="emp-select" style="position:relative">';
+  h += '<input type="hidden" id="'+id+'" value="'+_empEsc(selected)+'">';
+  h += '<input type="text" id="'+id+'_disp" autocomplete="off" placeholder="-- Search name / ID --" value="'+_empEsc(selLabel)+'" onfocus="_empSelOpen(\''+id+'\')" oninput="_empSelFilter(\''+id+'\')" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;box-sizing:border-box">';
+  h += '<div id="'+id+'_list" class="emp-select-list" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:240px;overflow:auto;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.12)">'+opts+'</div>';
+  h += '</div>';
+  return h;
+}
+function _empSelOpen(id){ const l=document.getElementById(id+'_list'); if(l) l.style.display='block'; }
+function _empSelFilter(id){
+  const disp=document.getElementById(id+'_disp'); const l=document.getElementById(id+'_list');
+  if(!disp||!l) return; l.style.display='block';
+  const q=disp.value.toLowerCase();
+  l.querySelectorAll('.emp-opt').forEach(o=>{
+    if(o.getAttribute('data-id')===''){ o.style.display=''; return; }
+    const s=o.getAttribute('data-search');
+    o.style.display = (!q || (s && s.indexOf(q)!==-1)) ? '' : 'none';
+  });
+}
+function _empSelPick(ev, id, val){
+  if(ev && ev.preventDefault) ev.preventDefault();
+  const hidden=document.getElementById(id); const disp=document.getElementById(id+'_disp'); const l=document.getElementById(id+'_list');
+  if(hidden) hidden.value=val;
+  if(disp){
+    if(val && l){ const o=l.querySelector('.emp-opt[data-id="'+val+'"]'); disp.value = o ? o.textContent : val; }
+    else disp.value='';
+  }
+  if(l) l.style.display='none';
+}
+// Keep an already-assigned (possibly resigned) person visible in the list.
+function _empPickList(all, selected){
+  if(selected && !all.some(e=>e.employee_id===selected)){
+    const s=(window._allUsersCache||all).find(e=>e.employee_id===selected);
+    if(s) return [s].concat(all);
+  }
+  return all;
+}
+if(!document.getElementById('_emp_sel_closer')){
+  const _t=document.createElement('span'); _t.id='_emp_sel_closer'; _t.style.display='none'; document.body.appendChild(_t);
+  document.addEventListener('mousedown', function(e){
+    if(!e.target.closest || !e.target.closest('.emp-select')){
+      document.querySelectorAll('.emp-select-list').forEach(l=>l.style.display='none');
+    }
+  });
+}
+
+
 async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
   try {
@@ -378,13 +439,14 @@ function showCreateEmployeeForm() {
   
   // Hierarchy
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Reporting Hierarchy</h4>';
-  const mgrOpts = '<option value="">--</option>'+users.filter(u=>['manager','director','hod','coo','chairman','superadmin'].includes(u.role)).map(u=>'<option value="'+u.employee_id+'">'+u.name+' ('+u.employee_id+')</option>').join('');
-  html += '<div class="form-row"><div class="form-group"><label>Manager</label><select id="emp-manager_id">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="emp-director_id">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>HOD</label><select id="emp-hod_id">'+mgrOpts+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Reviewer 1</label><select id="emp-reviewer_1">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>Reviewer 2</label><select id="emp-reviewer_2">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>Reviewer 3</label><select id="emp-reviewer_3">'+mgrOpts+'</select></div></div>';
+  window._allUsersCache = users;
+  const mgrList = users.filter(u => ['manager','director','hod','coo','chairman','superadmin'].includes((u.role||'').toLowerCase()) && u.is_active !== false);
+  html += '<div class="form-row"><div class="form-group"><label>Manager</label>'+_empSelectHTML('emp-manager_id', mgrList, '')+'</div>';
+  html += '<div class="form-group"><label>Director</label>'+_empSelectHTML('emp-director_id', mgrList, '')+'</div>';
+  html += '<div class="form-group"><label>HOD</label>'+_empSelectHTML('emp-hod_id', mgrList, '')+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Reviewer 1</label>'+_empSelectHTML('emp-reviewer_1', mgrList, '')+'</div>';
+  html += '<div class="form-group"><label>Reviewer 2</label>'+_empSelectHTML('emp-reviewer_2', mgrList, '')+'</div>';
+  html += '<div class="form-group"><label>Reviewer 3</label>'+_empSelectHTML('emp-reviewer_3', mgrList, '')+'</div></div>';
   
   // Identity Documents (UAE)
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Identity Documents (UAE)</h4>';
@@ -709,11 +771,13 @@ async function editEmployee(eid) {
   
   // Reporting
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Reporting Hierarchy</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Manager</label><select id="edit-manager_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.manager_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="edit-director_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.director_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>HOD</label><select id="edit-hod_id"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.hod_id===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div>';
-  html += '<div class="form-group"><label>Reviewer 1</label><select id="edit-reviewer_1"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_1===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Reviewer 2</label><select id="edit-reviewer_2"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_2===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div><div class="form-group"><label>Reviewer 3</label><select id="edit-reviewer_3"><option value="">--</option>'+users.filter(x=>x.employee_id!==eid).map(x=>'<option value="'+x.employee_id+'"'+(u.reviewer_3===x.employee_id?' selected':'')+'>'+x.employee_id+' - '+x.name+'</option>').join('')+'</select></div></div>';
+  window._allUsersCache = users;
+  const _empActive = users.filter(x => x.employee_id !== eid && x.is_active !== false);
+  html += '<div class="form-row"><div class="form-group"><label>Manager</label>'+_empSelectHTML('edit-manager_id', _empPickList(_empActive, u.manager_id), u.manager_id)+'</div>';
+  html += '<div class="form-group"><label>Director</label>'+_empSelectHTML('edit-director_id', _empPickList(_empActive, u.director_id), u.director_id)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>HOD</label>'+_empSelectHTML('edit-hod_id', _empPickList(_empActive, u.hod_id), u.hod_id)+'</div>';
+  html += '<div class="form-group"><label>Reviewer 1</label>'+_empSelectHTML('edit-reviewer_1', _empPickList(_empActive, u.reviewer_1), u.reviewer_1)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Reviewer 2</label>'+_empSelectHTML('edit-reviewer_2', _empPickList(_empActive, u.reviewer_2), u.reviewer_2)+'</div><div class="form-group"><label>Reviewer 3</label>'+_empSelectHTML('edit-reviewer_3', _empPickList(_empActive, u.reviewer_3), u.reviewer_3)+'</div></div>';
   
   // Assigned Branches (for director, cluster_director, zonal_director)
   // Use canonical branch.name (UPPERCASE) so the list never shows the typo
