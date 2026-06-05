@@ -672,6 +672,11 @@ async def export_stock_detail(
     if format.lower() not in ("xlsx", "pdf"):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
+    # RBAC: downloads must respect the Permission Center 'export' toggle.
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="You don't have export permission for Sales Dashboard.")
 
     # v212.4 (18/05/2026): when `purity` is omitted (Level-1 Gold Weight
     # Breakdown "Download" buttons), fan-out to ALL 4 purities so the

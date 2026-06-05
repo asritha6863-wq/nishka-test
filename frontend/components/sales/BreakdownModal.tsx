@@ -623,7 +623,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // collection). User-approved scope: flat by default, with chips at the top
   // to pivot (Group by Supplier / Sub-Brand / Collection / Gender / etc).
   const [stockDrill, setStockDrill] = useState<{
-    purity: string, product?: string, articleType?: string, category?: string,
+    purity: string, product?: string, articleType?: string, category?: string, subCategory?: string,
     groupBy: string | null, data: any, loading: boolean,
   } | null>(null);
   // v213.11 (19/05/2026): Stock-Drill toolkit state — Search + Sort
@@ -764,7 +764,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // the modal re-calls this with a different `groupBy` for one-tap pivots.
   const fetchStockDetail = async (
     purity: string,
-    args: {product?: string; articleType?: string; category?: string; groupBy?: string | null},
+    args: {product?: string; articleType?: string; category?: string; subCategory?: string; groupBy?: string | null},
   ) => {
     if (!filterParams) return;
     // v213.27: if the caller did NOT explicitly specify a groupBy (i.e.
@@ -1354,6 +1354,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                 on-screen list below) AND get passed to the backend so the
                 downloaded file matches what the user sees. */}
             <View style={{marginTop:10,gap:8}} data-testid="stock-drill-toolkit">
+              {canExport && (
               <View style={{flexDirection:'row',gap:8}}>
                 <TouchableOpacity
                   onPress={() => {
@@ -1480,6 +1481,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                   </Text>
                 </TouchableOpacity>
               </View>
+              )}
               {/* Search */}
               <TextInput
                 value={stockSearch}
@@ -1711,7 +1713,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                       // v213.27: groupBy omitted so persisted pivot auto-applies.
                       product: categoryDrill.product,
                       articleType: categoryDrill.articleType,
-                      category: c.category,
+                      subCategory: c.category,
                     })}
                     activeOpacity={0.7}
                     style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}}
@@ -1793,7 +1795,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                   when the user taps Download PDF / Excel so the exported
                   file matches what they see. */}
               <View style={{backgroundColor:'#F8FAFC',borderRadius:10,padding:10,marginBottom:10,gap:8}} data-testid="products-controls">
-                {/* Download row */}
+                {/* Download row — gated behind the Permission Center export toggle */}
+                {canExport && (
                 <View style={{flexDirection:'row',gap:8}}>
                   <TouchableOpacity
                     onPress={() => handleProductsDownload('pdf')}
@@ -1816,6 +1819,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                     </Text>
                   </TouchableOpacity>
                 </View>
+                )}
                 {/* v213.15 (19/05/2026): Group-By tabs — same pivot options
                     as the Stock Drill modal. Switches the on-screen list
                     between per-product / per-supplier / per-collection /
@@ -2499,6 +2503,12 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
         selected={exportScopeArticles}
         onDone={(v) => { setExportScopeArticles(v); setShowExportArticlePicker(false); }}
       />
+    </Modal>
+  );
+}
+
+export { BreakdownModal };
+    />
     </Modal>
   );
 }

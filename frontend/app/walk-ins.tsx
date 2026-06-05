@@ -139,7 +139,7 @@ export default function WalkInsScreen() {
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch, user?.employee_id, loadAnalytics]);
 
   // ─── Data Loading ─────────────────────────────────────
-  const loadBranches = async () => { try { const r = await api.get(`/walk-ins/branches?employee_id=${user?.employee_id}`); setBranches(r.data.all_branches || []); if (!entryBranch && r.data.all_branches?.length) setEntryBranch(r.data.all_branches[0]); } catch {} };
+  const loadBranches = async () => { try { const r = await api.get(`/walk-ins/branches?employee_id=${user?.employee_id}`); const all = r.data.all_branches || []; setBranches(all); /* Only auto-select when the user is scoped to a single store. Multi-branch users (HO/COO) must explicitly pick so bulk entries never silently default to one specific store. */ if (!entryBranch && all.length === 1) setEntryBranch(all[0]); } catch {} };
   const loadLiveFeed = async () => { if (!user?.employee_id) return; try { const r = await api.get(`/walk-ins/live-feed?employee_id=${user.employee_id}&limit=15`); setLiveFeed(r.data.entries || []); } catch {} };
   const loadShiftSummary = async () => { if (!user?.employee_id) return; try { const r = await api.get(`/walk-ins/shift-summary?employee_id=${user.employee_id}`); setShiftSummary(r.data); } catch {} };
   const loadBillLinking = async () => { if (!user?.employee_id) return; setBillLinkLoading(true); try { const bp = filterBranch ? `&branch=${filterBranch}` : ''; const r = await api.get(`/walk-ins/bill-linking/daily?employee_id=${user.employee_id}&date=${selectedDate}${bp}`); setBillLinkData(r.data); } catch { setBillLinkData(null); } setBillLinkLoading(false); };

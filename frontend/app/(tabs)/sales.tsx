@@ -29,6 +29,10 @@ function toDisplay(iso: string) { return iso ? iso.split('-').reverse().join('/'
 
 export default function SalesTab() {
   const user = useAuthStore((s) => s.user);
+  // RBAC: Sales download (PDF/Excel) buttons respect the Permission Center
+  // 'export' toggle. Directors with export turned off see no download buttons.
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canExport = hasPermission('sales_dashboard', 'export');
   const router = useRouter();
   const [salesAllowed, setSalesAllowed] = useState<boolean | null>(null);
   const [period, setPeriod] = useState<PeriodType>('custom');
@@ -1582,6 +1586,7 @@ export default function SalesTab() {
 
           {/* Toolkit row 2 — Search + Sort + Download */}
           <View style={{padding:10,backgroundColor:'#fff',borderBottomWidth:1,borderBottomColor:'#E5E7EB',gap:8}}>
+            {canExport && (
             <View style={{flexDirection:'row',gap:6}}>
               <TouchableOpacity
                 onPress={() => handlePivotDownload('pdf')}
@@ -1604,6 +1609,7 @@ export default function SalesTab() {
                 </Text>
               </TouchableOpacity>
             </View>
+            )}
             <TextInput
               value={pivotSearch}
               onChangeText={setPivotSearch}

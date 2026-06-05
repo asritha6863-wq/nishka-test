@@ -310,9 +310,13 @@ async def export_dashboard_pivot(
     search: Optional[str] = Query(None),
 ):
     """v213.17 — Export of the dashboard pivot view as XLSX or PDF."""
+    from fastapi import HTTPException
     if format.lower() not in ("xlsx", "pdf"):
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
+    # RBAC: downloads must respect the Permission Center 'export' toggle.
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+        raise HTTPException(status_code=403, detail="You don't have export permission for Sales Dashboard.")
 
     data = await dashboard_pivot(
         employee_id=employee_id, dimension=dimension, article_type=article_type,
@@ -527,6 +531,11 @@ async def export_purity_products(
     if format.lower() not in ("xlsx", "pdf"):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
+    # RBAC: downloads must respect the Permission Center 'export' toggle.
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="You don't have export permission for Sales Dashboard.")
 
     # Reuse the existing aggregation by calling get_purity_products directly.
     summary = await get_purity_products(
@@ -808,10 +817,17 @@ async def get_product_categories(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
+    # NOTE (v213.119): the drill-down "Category" level groups by the real
+    # Excel sub-category (CASTING / MACHINE MADE / HAND MADE / HOLLOW / …).
+    # The legacy `category` field only ever holds the article-type label
+    # ("GOLD JEWELLERY" / "GOLD COINS & BARS") so grouping on it produced a
+    # single useless row that auto-skipped. `sub_category` is the granular
+    # field users think of as "Category". Empty values bucket as
+    # "UNCATEGORIZED" (round-trips to the stock-detail filter).
     pipeline = [
         {"$match": match_filter},
         {"$group": {
-            "_id": "$category",
+            "_id": {"$ifNull": ["$sub_category", ""]},
             "gross_wt": {"$sum": "$gross_wt"},
             "net_amount": {"$sum": "$net_amount"},
             "diamond_carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
@@ -823,7 +839,7 @@ async def get_product_categories(
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
     categories = []
     for r in rows:
-        cat_name = r["_id"] or "UNKNOWN CATEGORY"
+        cat_name = (str(r["_id"]).strip() if r["_id"] else "") or "UNCATEGORIZED"
         categories.append({
             "category": cat_name,
             "gross_wt": round(r["gross_wt"], 3),
@@ -840,6 +856,7 @@ async def get_stock_detail(
     employee_id: str = Query(...),
     purity: str = Query(..., description="22K / 24K / 18K / 14K — required so the result set stays bounded"),
     product: Optional[str] = Query(None, description="Optional narrower filter, e.g. '22 KARAT CHAIN'"),
+    sub_category: Optional[str] = Query(None, description="Optional Category (Excel sub-category) filter, e.g. 'CASTING' / 'MACHINE MADE'. 'UNCATEGORIZED' matches rows with no sub-category."),
     article_type: Optional[str] = Query(None, description="GJW / GCGB / DJW / PRJW / UDJW / PTJW. Defaults to gold types when omitted."),
     period: str = Query("month"),
     year: int = Query(None),
@@ -898,6 +915,18 @@ async def get_stock_detail(
     }
     if product:
         match_filter["product"] = product
+    # v213.119: optional Category (Excel sub-category) filter forwarded from
+    # the drill-down "Category" level. "UNCATEGORIZED"/"—"/"" matches rows
+    # with a missing/empty sub_category so the bucket round-trips correctly.
+    if sub_category is not None:
+        sc = str(sub_category).strip()
+        if sc.upper() in ("UNCATEGORIZED", "—", ""):
+            match_filter["$or"] = [
+                {"sub_category": {"$in": [None, ""]}},
+                {"sub_category": {"$exists": False}},
+            ]
+        else:
+            match_filter["sub_category"] = sc
 
     # v212.2: branch scope — apply user privacy FIRST, then the explicit
     # `branch` query filter on top. A user limited to HAMDAN cannot get
