@@ -1571,7 +1571,14 @@ async def get_dashboard_v2(
 
     available_branches = sorted(branches_with_data)
 
-    # Access level
+    # v213.119 — Scope the branch PICKER to the user's allowed branches.
+    # Data is already branch-scoped via effective_branches, but the filter list
+    # itself was leaking every company branch to directors/managers. They must
+    # only SEE their permitted branches. Management roles (allowed_branches None)
+    # still see all.
+    if allowed_branches is not None:
+        _allowed_norm = {normalize_branch(b) for b in allowed_branches}
+        available_branches = [b for b in available_branches if normalize_branch(b) in _allowed_norm]
     if role in MANAGEMENT_ROLES:
         access = "full"
     elif role in DIRECTOR_ROLES:
