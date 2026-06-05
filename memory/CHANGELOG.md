@@ -1653,3 +1653,18 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
   - Fixed refactor-stale source-string guards that read the removed `routes/sales_dashboard.py` (now a package): `test_v213_51/52/53/73/74/75` read the `sales_dashboard/` package concat; updated 3 genuinely-stale asserts (HO `excluded_branches`, pdf `("DTD",…)` literal, branch-wise DTD row label). All these tests now PASS.
 - **Env note**: preview shares prod Mongo (`nishka_production`). Preview serves static `web-build` (Apr-23) → backend + portal changes are live on preview, RN frontend changes are NOT (Render deploy required).
 
+
+## 2026-06-05 (cont. 3) — Pytest quarantine of data-dependent tests (option 1b)
+- **Goal:** keep CI deterministic — run only logic/source-guard tests; quarantine tests that need a live server / matching production seed data.
+- **`tests/conftest.py` (new):** auto-detects data-dependent tests at **function granularity** and skips them by default (clear skip reason). Detection is structural (no per-file edits):
+  - Function body matches live patterns (`requests.`, `httpx`, `TestClient`, `{BASE_URL}`/`{API}`, `self.session.`, `_db.`, `MongoClient`, Mongo ops).
+  - **Transitive helper closure** (AST fixpoint): catches chains like `test → _ppm_chains → _drill → requests.get`.
+  - **Class scanning:** `unittest.TestCase` classes whose `setUp`/fixtures/attrs hit the server (e.g. `self.session = requests.Session()`).
+  - Pure source/logic guards (read files + assert strings) are NOT matched → still run.
+- **Escape hatch:** `RUN_LIVE_DATA=1 python -m pytest` runs the full integration suite (server must be up on :8001 + matching data).
+- **Stale source guards fixed (were reading paths that moved in refactors):**
+  - `test_v212_8` prorated-banner → reads `components/sales/SalesComponents.tsx` (was `app/(tabs)/sales.tsx`).
+  - `test_v213_3` slow-PDF banner / switch-to-excel → reads `components/sales/BreakdownModal.tsx`.
+  - `test_v213_51` GP-suffix-drop / name-trim → reads `SalesComponents.tsx`. (sales.tsx was split into components last session; features were relocated, not dropped.)
+- **Result:** `python -m pytest` → **213 passed, 2524 skipped, 0 failed in ~8s** (was timing out at 120s+ with hundreds of failures hitting prod). `RUN_LIVE_DATA=1` confirmed un-skips live tests.
+- **Note:** running the live suite against the shared **production** Mongo issues writes (POST/DELETE /api/forms etc.) — quarantining by default also protects prod from incidental test mutations.
