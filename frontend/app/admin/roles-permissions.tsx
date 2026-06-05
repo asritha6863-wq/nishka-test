@@ -68,6 +68,14 @@ const MODULES = [
       { key: 'sales_reports', name: 'Sales Reports', permissions: ['view', 'export'] },
     ]
   },
+  {
+    category: 'Operations',
+    modules: [
+      { key: 'walk_ins', name: 'Walk-Ins', permissions: ['view', 'add', 'update', 'delete', 'export', 'approve', 'assign'] },
+      { key: 'task_management', name: 'Task Management', permissions: ['view', 'add', 'update', 'delete', 'assign'] },
+      { key: 'crm', name: 'CRM', permissions: ['view', 'add', 'update', 'delete', 'export'] },
+    ]
+  },
 ];
 
 // Default role permissions

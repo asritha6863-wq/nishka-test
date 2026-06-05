@@ -1628,3 +1628,13 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - **Walk-in reflection delay (P1)**: `walk-ins.tsx` had no auto-refresh — managers/directors saw new entries only on manual refresh. Added polling (entry view 12s, analytics 30s; skips hidden web tabs).
 - ⚠️ Issues 1, the password UI, and walk-in polling are CODE changes that take effect on the **next Render deploy**. Issue 2 (RBAC) is already LIVE via the DB normalization.
 - Open: "fix the time of UAE" needs a specific symptom from the user (code uses consistent UTC+4).
+
+## 2026-06-05 (cont.) — Permission system consolidation + Sales branch scoping
+- **Root cause of "backend vs frontend always different" (the recurring permission pain)**: TWO parallel permission systems existed — the **RBAC Permission Center** (`rbac_permissions` + `user_rbac_overrides`, authoritative, read by `get_my_modules`) and the older **"Module Access Settings"** screen (`/hr/module-settings` → `module_permissions`, whose toggles are OVERRIDDEN by RBAC and which didn't even list Walk-Ins).
+- **Fix (user chose option a — single source of truth)**:
+  - Retired `app/hr/module-settings.tsx` → now a "Module access has moved" notice + button to the Permission Center (`/admin/roles-permissions`).
+  - Added **Operations** category (Walk-Ins, Task Management, CRM) to the authoritative in-app Permission Center `app/admin/roles-permissions.tsx`. Saving there writes `rbac_permissions` (and auto-syncs `module_permissions`), so Walk-Ins is now manageable and consistent everywhere.
+  - Repointed the HR hub "Module Access" tile → `/admin/roles-permissions` ("Roles & Permissions").
+- **Sales branch visibility (privacy)**: `available_branches` in `/api/sales-dashboard/v2/dashboard` was unscoped — directors/managers saw every company branch in the picker. Now scoped to the user's allowed branches. Verified LIVE on preview: director 012 → only `KARAMA`; COO 007 (full) → all branches. (`dashboard.py`)
+- ⏳ All of the above are CODE changes → live on next Render deploy.
+- Still open (need deeper work / info): 007 walk-in entry defaulting to KARAMA + missing bulk-upload; targets-not-updating; Gold→Product drilldown download + Category breakdown; portal Permission-Center tab sync (152-SUNAND); "UAE time" specifics.
