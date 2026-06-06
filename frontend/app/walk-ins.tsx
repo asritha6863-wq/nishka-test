@@ -136,7 +136,7 @@ export default function WalkInsScreen() {
     };
     const id = setInterval(tick, ms);
     return () => clearInterval(id);
-  }, [view, selectedDate, selectedYear, selectedMonth, filterBranch, user?.employee_id, loadAnalytics]);
+  }, [view, selectedDate, selectedYear, selectedMonth, filterBranch, user?.employee_id]);
 
   // ─── Data Loading ─────────────────────────────────────
   const loadBranches = async () => { try { const r = await api.get(`/walk-ins/branches?employee_id=${user?.employee_id}`); const all = r.data.all_branches || []; setBranches(all); /* Only auto-select when the user is scoped to a single store. Multi-branch users (HO/COO) must explicitly pick so bulk entries never silently default to one specific store. */ if (!entryBranch && all.length === 1) setEntryBranch(all[0]); } catch {} };

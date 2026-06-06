@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Walk-In Tracker blank-screen fix + document-expiry badges
+
+### Bug fix: Walk-In Tracker went blank for everyone (`app/walk-ins.tsx`)
+- Root cause: a `useEffect` dependency array (line 139) referenced `loadAnalytics`, but that `const useCallback` is declared *below* the effect → Temporal Dead Zone crash **"Cannot access 'loadAnalytics' before initialization"** thrown during render → whole screen blank for all users.
+- Fix: removed `loadAnalytics` from that effect's deps. Behavior-preserving — every dependency of `loadAnalytics` (view, dates, filterBranch, employee_id) is already in the effect's deps, so the polling interval is recreated with a fresh `loadAnalytics` whenever it changes.
+- Verified live on the dev build (Metro restarted to clear CI-mode bundle cache): `/walk-ins` renders the Entry keypad + stats, no TDZ error. ⚠️ This is RN code — needs **Save to GitHub → redeploy** to reach production (nishkaone.nishkajewellery.com).
+
+### Improvement: live document-expiry badge in Portal edit form (`static/js/employees.js`)
+- `_expiryBadge(ddmmyyyy)` + `_renderExpiryBadge(id)`: shows a colored pill next to Passport / Emirates ID / Visa / Labour Card / Insurance expiry — **EXPIRED · Nd ago** (red), **Expires today** (red), **Nd left** (amber ≤30/≤90, green otherwise). Updates live as the date is typed or picked; hidden when empty/invalid.
+- Verified live (emp 012): Passport 01/01/2020 → red "EXPIRED · 2348d ago"; Emirates ID 01/10/2027 → green "482d left"; Labour Card 28/08/2027 → green. Node thresholds checked.
+- Tests: `test_portal_expiry_badge` added (11/11 file total). JS valid.
+
+
 ## 2026-06-06 (fork) — Cross-field date sanity checks (v213.123)
 
 Per user request, on top of single-date validation (v213.122):

@@ -104,15 +104,16 @@ function _dateMask(inp){
     pk.value = (m && _isRealDate(m[1],m[2],m[3])) ? (m[3]+'-'+m[2]+'-'+m[1]) : '';
   }
   _dateApplyState(inp, false);
+  _renderExpiryBadge(inp.id);
 }
 function _datePickSync(pk){
   const txt = document.getElementById(pk.id.replace(/_pick$/,''));
   if(txt && pk.value){
     const m = pk.value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if(m){ txt.value = m[3]+'/'+m[2]+'/'+m[1]; _dateApplyState(txt, false); }
+    if(m){ txt.value = m[3]+'/'+m[2]+'/'+m[1]; _dateApplyState(txt, false); _renderExpiryBadge(txt.id); }
   }
 }
-function _dateField(id, isoValue){
+function _dateField(id, isoValue, isExpiry){
   const iso = isoValue || '';
   const disp = (window.fmtDate ? fmtDate(iso) : iso);
   let h = '<div>';
@@ -122,8 +123,33 @@ function _dateField(id, isoValue){
   h += '<input type="date" id="'+id+'_pick" value="'+iso+'" onchange="_datePickSync(this)" onclick="try{this.showPicker()}catch(e){}" title="Pick date" style="position:absolute;right:0;top:0;width:36px;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0">';
   h += '</div>';
   h += '<div id="'+id+'_err" style="display:none;color:#dc2626;font-size:11px;margin-top:3px">Invalid date — enter a real DD/MM/YYYY</div>';
+  if(isExpiry){ var _b=_expiryBadge(disp); h += '<span id="'+id+'_badge" style="'+(_b?('display:inline-block;color:'+_b.color+';background:'+_b.bg):'display:none')+';font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-top:5px">'+(_b?_b.text:'')+'</span>'; }
   h += '</div>';
   return h;
+}
+// Expiry helpers: live "X days left / EXPIRED" pill for document-expiry fields.
+function _expiryBadge(ddmmyyyy){
+  const m = String(ddmmyyyy||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if(!m || !_isRealDate(m[1],m[2],m[3])) return null;
+  const exp = new Date(+m[3], +m[2]-1, +m[1]);
+  const today = new Date(); today.setHours(0,0,0,0);
+  const days = Math.round((exp - today)/86400000);
+  if(days < 0)  return {text:'EXPIRED · '+Math.abs(days)+'d ago', color:'#991B1B', bg:'#FEE2E2'};
+  if(days === 0) return {text:'Expires today', color:'#991B1B', bg:'#FEE2E2'};
+  if(days <= 30) return {text:days+'d left', color:'#92400E', bg:'#FEF3C7'};
+  if(days <= 90) return {text:days+'d left', color:'#854D0E', bg:'#FEF9C3'};
+  return {text:days+'d left', color:'#166534', bg:'#DCFCE7'};
+}
+function _renderExpiryBadge(id){
+  const badge = document.getElementById(id+'_badge');
+  const inp = document.getElementById(id);
+  if(!badge || !inp) return;
+  const b = _expiryBadge(inp.value);
+  if(!b){ badge.style.display='none'; return; }
+  badge.textContent = b.text;
+  badge.style.color = b.color;
+  badge.style.backgroundColor = b.bg;
+  badge.style.display = 'inline-block';
 }
 // Validate every date box under a form prefix ('edit-' / 'emp-'). Flags the
 // offenders red and returns the list of human-readable field names with bad
@@ -856,11 +882,11 @@ async function editEmployee(eid) {
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="edit-passport_number" value="'+(u.passport_number||'')+'"></div><div class="form-group"><label>Passport Issue Date</label>'+_dateField('edit-passport_issue_date', u.passport_issue_date_iso)+'</div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label>'+_dateField('edit-passport_expiry', u.passport_expiry_iso)+'</div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('edit-emirates_id_issue_date', u.emirates_id_issue_date_iso)+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('edit-emirates_id_expiry', u.emirates_id_expiry_iso)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label>'+_dateField('edit-passport_expiry', u.passport_expiry_iso, true)+'</div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('edit-emirates_id_issue_date', u.emirates_id_issue_date_iso)+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('edit-emirates_id_expiry', u.emirates_id_expiry_iso, true)+'</div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('edit-visa_issue_date', u.visa_issue_date_iso)+'</div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label>'+_dateField('edit-visa_expiry', u.visa_expiry_iso)+'</div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'').toLowerCase()===(v||'').toLowerCase()?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label>'+_dateField('edit-labour_card_expiry', u.labour_card_expiry_iso)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label>'+_dateField('edit-visa_expiry', u.visa_expiry_iso, true)+'</div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'').toLowerCase()===(v||'').toLowerCase()?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label>'+_dateField('edit-labour_card_expiry', u.labour_card_expiry_iso, true)+'</div></div>';
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
@@ -889,7 +915,7 @@ async function editEmployee(eid) {
   // Insurance
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Insurance</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="edit-medical_insurance_number" value="'+(u.medical_insurance_number||'')+'"></div><div class="form-group"><label>Insurance Provider</label><input id="edit-insurance_provider" value="'+(u.insurance_provider||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Insurance Card Expiry</label>'+_dateField('edit-insurance_card_expiry', u.insurance_card_expiry_iso||u.insurance_card_expiry)+'</div><div class="form-group"><label>Coverage Type</label><select id="edit-coverage_type"><option value="">--</option>'+['BASIC','ENHANCED','PREMIUM'].map(c=>'<option value="'+c+'"'+((u.coverage_type||'').toUpperCase()===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Insurance Card Expiry</label>'+_dateField('edit-insurance_card_expiry', u.insurance_card_expiry_iso||u.insurance_card_expiry, true)+'</div><div class="form-group"><label>Coverage Type</label><select id="edit-coverage_type"><option value="">--</option>'+['BASIC','ENHANCED','PREMIUM'].map(c=>'<option value="'+c+'"'+((u.coverage_type||'').toUpperCase()===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div></div>';
   
   // Company Assets
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Company Assets</h4>';
