@@ -1,5 +1,19 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Case-insensitive dropdown audit (v213.121)
+
+Follow-up to v213.120: user asked to audit Nationality/Religion/Marital Status (and any other) Portal edit dropdowns for the same case-mismatch blank bug that hit Gender.
+
+### Read-only DB audit (160 live users) — findings
+- Ran a one-off audit comparing every stored user field value against its dropdown option source. **Result: with the LIVE option sources the portal actually consumes (`/api/masters`, `/api/departments` — both return UPPERCASE), all values already match exactly → no dropdown currently renders blank.** Nationality/Religion/Mother-Tongue/Role were already case-insensitive; the rest matched by coincidence of casing.
+- (Note: an initial pass compared `department` against the raw `departments` collection which stores Title Case → looked like 154 mismatches, but `/api/departments` uppercases on the way out, so the form already matched. Verified live: emp 012 dept dropdown shows `RETAIL SALES` selected.)
+
+### Defensive fix applied anyway (`static/js/employees.js`)
+- Converted all remaining exact-case (`===`) edit-form dropdown selection checks to case-insensitive: department, designation, blood_group, marital_status, employment_type, grade, section, visa_type, payment_mode, emergency_contact_relationship, bank_name, coverage_type, uniform_size. (`toLowerCase()===toLowerCase()`, or `toUpperCase()===` for hard-coded uppercase option lists.) This is a strict superset of exact match (zero regression risk) and future-proofs against the exact recurring bug class that broke Gender — e.g. if the option source is ever switched to the Title-Case `departments` collection or data is re-imported in a different case.
+- Verified live (emp 012): Designation/Department/Role/Nationality/Blood Group/Religion/Mother Tongue all render their saved value selected; genuinely-empty fields (Gender, Marital Status for this user) correctly show `--`.
+- Regression test added (`test_portal_edit_dropdowns_are_case_insensitive`, 8/8 file total). JS valid.
+
+
 ## 2026-06-06 (fork) — Portal Employee Mgmt sync fixes: Gender + DD/MM/YYYY date picker (v213.120)
 
 User report: "Employee Management (Portal) not synchronised with Employee Profile (Frontend)" — Gender showed `--` in Portal edit form but `MALE` in RN app, and the native `<input type="date">` rendered in browser locale (YYYY-MM-DD) instead of mandated DD/MM/YYYY. Chose option C (text box + calendar picker).
