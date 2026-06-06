@@ -1824,3 +1824,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - **must_change_password audit:** 0/160 forced — nobody is currently prompted to change.
 - **Regression test:** `tests/test_dob_default_password.py` (6 pure-logic tests, runs in default CI lane) — all pass.
 
+
+## 2026-06-06 — Finalize: ESLint no-undef cleanup in Portal JS (v213.130)
+- **Resolved blocking ESLint errors** (149 total across 3 portal bundles) that were blocking finalization of the prior session's branch case-insensitivity fix (105 rescued employee profiles), 422 walk-in endpoint fixes, GST timestamps, and the Notification Routing panel.
+- Added `/* global ... */` directives to the top of `walkins-admin.js`, `employees.js`, and `admin-masters.js` declaring the shared cross-`<script>` globals (`API`, `currentUser`, `normalizeBranch`, `fmtDate`, `fmtDateTime`, `fmtDateTimeGST`, `navigate`, `currentPage`, `checkAuth`, `renderPage`, `toggleAdminAccess`, `loadUserPermsById`). Portal intentionally shares globals across script tags (NOT ES modules), so these were false positives.
+- Fixed 2 genuine `no-empty` warnings (empty catch blocks) in `employees.js` and `admin-masters.js` with explanatory comments.
+- **Verified:** `lint_javascript` → 0 blocking on all 3 files; `node --check` clean on all 3; `pytest` → 252 passed, 2524 skipped, 0 failed; `/portal` + static JS return 200.

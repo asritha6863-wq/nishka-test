@@ -1,3 +1,5 @@
+/* global API, currentUser, normalizeBranch, fmtDate, fmtDateTime, fmtDateTimeGST, navigate, currentPage */
+
 // ===== Searchable employee picker (active employees only) =====
 // Replaces long native <select> lists for Manager/Director/HOD/Reviewers so the
 // admin can TYPE to filter, and resigned/inactive staff are excluded.
@@ -776,7 +778,7 @@ async function editEmployee(eid) {
   
   // Load masters for dynamic dropdowns
   let mastersData = {};
-  try { const mres = await fetch(API+'/masters'); mastersData = await mres.json(); } catch(e) {}
+  try { const mres = await fetch(API+'/masters'); mastersData = await mres.json(); } catch(e) { /* masters fetch failed; keep defaults */ }
   const mGet = (type) => (mastersData[type]||[]).map(i=>i.value);
   
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';

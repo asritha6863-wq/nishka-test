@@ -1,3 +1,5 @@
+/* global API, currentUser, normalizeBranch, fmtDate, fmtDateTime, fmtDateTimeGST, navigate, checkAuth, renderPage, toggleAdminAccess, loadUserPermsById */
+
 // ==================== HELPDESK / SLA SETTINGS ====================
 
 async function renderLoginAudit(c) {
@@ -507,7 +509,7 @@ async function renderPasswordManagement(c) {
     ]);
     const users = await usersRes.json();
     let lockedSet = new Set();
-    try { if (lockedRes && lockedRes.ok) { const ld = await lockedRes.json(); (ld.locked||[]).forEach(id=>lockedSet.add(id)); } } catch(e){}
+    try { if (lockedRes && lockedRes.ok) { const ld = await lockedRes.json(); (ld.locked||[]).forEach(id=>lockedSet.add(id)); } } catch(e){ /* locked list optional */ }
     users.sort((a,b) => a.employee_id.localeCompare(b.employee_id));
 
     // Default password = employee Date of Birth as DDMMYYYY (e.g. 1986-10-25 -> 25101986).

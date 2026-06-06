@@ -1,3 +1,5 @@
+/* global API, currentUser, normalizeBranch, fmtDate, fmtDateTime, fmtDateTimeGST, navigate */
+
 // ============ WALK-INS ADMIN PORTAL ============
 // Admin view: filter/inspect/delete live entries, manage daily logger, view per-branch stats.
 
