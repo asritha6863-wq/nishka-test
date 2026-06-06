@@ -64,6 +64,31 @@ if(!document.getElementById('_emp_sel_closer')){
 // (kept transparent/off the visible flow so the OS locale's YYYY-MM-DD never
 // leaks). The text box keeps the field id the save code reads; on save it sends
 // DD/MM/YYYY and the backend normalizes it to ISO. isoValue is YYYY-MM-DD.
+function _isRealDate(d, m, y){
+  d=+d; m=+m; y=+y;
+  if(m<1 || m>12 || y<1900 || y>2100) return false;
+  const leap = (y%4===0 && y%100!==0) || y%400===0;
+  const dim = [31, leap?29:28, 31,30,31,30,31,31,30,31,30,31];
+  return d>=1 && d<=dim[m-1];
+}
+function _dateStrValid(str){
+  const m = String(str||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? _isRealDate(m[1], m[2], m[3]) : false;
+}
+// Toggle red/normal state on a date text box. force=true also flags an
+// incomplete entry (used on save); while typing we only flag a COMPLETE but
+// impossible date like 31/02/1990. Returns true when the field is OK.
+function _dateApplyState(inp, force){
+  const err = document.getElementById(inp.id+'_err');
+  const v = inp.value || '';
+  let bad = false;
+  if(v.length === 10) bad = !_dateStrValid(v);
+  else if(v.length > 0 && force) bad = true;
+  inp.style.borderColor = bad ? '#dc2626' : '#F0D4DB';
+  inp.style.backgroundColor = bad ? '#FEF2F2' : '';
+  if(err) err.style.display = bad ? 'block' : 'none';
+  return !bad;
+}
 function _dateMask(inp){
   let v = String(inp.value).replace(/[^0-9]/g,'').slice(0,8);
   let out = v;
@@ -73,25 +98,43 @@ function _dateMask(inp){
   const pk = document.getElementById(inp.id+'_pick');
   if(pk){
     const m = out.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    pk.value = m ? (m[3]+'-'+m[2]+'-'+m[1]) : '';
+    pk.value = (m && _isRealDate(m[1],m[2],m[3])) ? (m[3]+'-'+m[2]+'-'+m[1]) : '';
   }
+  _dateApplyState(inp, false);
 }
 function _datePickSync(pk){
   const txt = document.getElementById(pk.id.replace(/_pick$/,''));
   if(txt && pk.value){
     const m = pk.value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if(m) txt.value = m[3]+'/'+m[2]+'/'+m[1];
+    if(m){ txt.value = m[3]+'/'+m[2]+'/'+m[1]; _dateApplyState(txt, false); }
   }
 }
 function _dateField(id, isoValue){
   const iso = isoValue || '';
   const disp = (window.fmtDate ? fmtDate(iso) : iso);
-  let h = '<div style="position:relative">';
-  h += '<input type="text" id="'+id+'" value="'+(disp||'')+'" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric" autocomplete="off" oninput="_dateMask(this)" style="width:100%;padding:8px;padding-right:36px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;box-sizing:border-box">';
+  let h = '<div>';
+  h += '<div style="position:relative">';
+  h += '<input type="text" id="'+id+'" value="'+(disp||'')+'" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric" autocomplete="off" oninput="_dateMask(this)" onblur="_dateApplyState(this,true)" style="width:100%;padding:8px;padding-right:36px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;box-sizing:border-box">';
   h += '<span style="position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;display:flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C04365" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>';
   h += '<input type="date" id="'+id+'_pick" value="'+iso+'" onchange="_datePickSync(this)" onclick="try{this.showPicker()}catch(e){}" title="Pick date" style="position:absolute;right:0;top:0;width:36px;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0">';
   h += '</div>';
+  h += '<div id="'+id+'_err" style="display:none;color:#dc2626;font-size:11px;margin-top:3px">Invalid date — enter a real DD/MM/YYYY</div>';
+  h += '</div>';
   return h;
+}
+// Validate every date box under a form prefix ('edit-' / 'emp-'). Flags the
+// offenders red and returns the list of human-readable field names with bad
+// (impossible OR incomplete) dates. Empty fields are allowed.
+function _validateDateFields(prefix){
+  const ids = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
+    'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
+    'labour_card_expiry','insurance_card_expiry'];
+  const bad = [];
+  ids.forEach(f=>{
+    const el = document.getElementById(prefix+f);
+    if(el && el.value && !_dateApplyState(el, true)) bad.push(f.replace(/_/g,' '));
+  });
+  return bad;
 }
 
 
@@ -642,6 +685,9 @@ async function submitCreateEmployee() {
   }
   if(!body.password) body.password = 'test123';
   
+  const _badDatesC = _validateDateFields('emp-');
+  if(_badDatesC.length){ alert('Please fix these date field(s): '+_badDatesC.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
+  
   try {
     const res = await fetch(API+'/employees/full?requested_by='+currentUser.employee_id, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(res.ok) { alert('Employee created successfully!'); closeEmployeeModal(); navigate('users'); }
@@ -934,6 +980,8 @@ async function submitEditEmployee(eid) {
       }
     }
   }
+  const _badDatesE = _validateDateFields('edit-');
+  if(_badDatesE.length){ alert('Please fix these date field(s): '+_badDatesE.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(res.ok) { alert('Employee updated!'); closeEmployeeModal(); navigate('users'); }

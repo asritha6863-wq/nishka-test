@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Inline DD/MM/YYYY date validation (v213.122)
+
+Per user request: stop admins saving impossible/incomplete dates into employee profiles.
+
+### `static/js/employees.js`
+- Added `_isRealDate(d,m,y)` (leap-year aware day-in-month check, year 1900–2100) and `_dateStrValid(str)`.
+- `_dateApplyState(inp, force)`: turns a date box **red border + light-red fill + inline "Invalid date — enter a real DD/MM/YYYY"** message when the value is a complete-but-impossible date (e.g. 31/02/1990); with `force` (on blur / on save) it also flags incomplete entries. Empty fields stay allowed.
+- Wired into `_dateMask` (live while typing), `_datePickSync`, and added `onblur` + an `_err` span in `_dateField`.
+- `_validateDateFields(prefix)` runs over all 10 date boxes; both `submitCreateEmployee` (`emp-`) and `submitEditEmployee` (`edit-`) now **block save** with an alert listing the offending fields if any date is bad. Picker-selected dates are always valid; the `_pick` hidden input is only synced when the typed date is real.
+- Verified live (emp 012): typing `31/02/1990` → red border (`rgb(220,38,38)`) + error shown; logic unit-checked in node across leap years / impossible dates (12/12 cases pass).
+- Tests: `test_portal_date_validation_present_and_wired` added (9/9 file total). JS valid, backend healthy.
+
+
 ## 2026-06-06 (fork) — Case-insensitive dropdown audit (v213.121)
 
 Follow-up to v213.120: user asked to audit Nationality/Religion/Marital Status (and any other) Portal edit dropdowns for the same case-mismatch blank bug that hit Gender.
