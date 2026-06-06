@@ -87,8 +87,32 @@
     );
   }
 
+  // Branch-name normalizer — mirrors backend helpers/branch_scope.normalize_branch
+  // so the portal folds every store-name spelling/casing ("Al Karama","AL KARAMA",
+  // "karama","Mussafah") to ONE canonical key ("KARAMA","MUSAFFAH"). Fixes dropdowns
+  // and filters that compared an UPPERCASE users.branch_id against a title-case
+  // branches.branch_id (e.g. the Employee-Edit Branch field showing blank).
+  var _BRANCH_ALIAS_MAP = {
+    'BARSHA': 'BARSHA', 'AL BARSHA': 'BARSHA',
+    'KARAMA': 'KARAMA', 'AL KARAMA': 'KARAMA',
+    'MUSAFFAH': 'MUSAFFAH', 'MUSSAFAH': 'MUSAFFAH', 'MUSSAFFAH': 'MUSAFFAH', 'MUSAFAH': 'MUSAFFAH',
+    'AL MUSAFFAH': 'MUSAFFAH', 'AL MUSSAFAH': 'MUSAFFAH', 'AL MUSSAFFAH': 'MUSAFFAH',
+    'HAMDAN': 'HAMDAN', 'AL HAMDAN': 'HAMDAN',
+    'HEAD OFFICE': 'HO', 'HO': 'HO'
+  };
+  function normalizeBranch(name) {
+    if (!name) return '';
+    var s = String(name).trim().replace(/^al[\s-]+/i, '');
+    var upper = s.toUpperCase().trim();
+    if (_BRANCH_ALIAS_MAP[upper]) return _BRANCH_ALIAS_MAP[upper];
+    var fullUpper = String(name).trim().toUpperCase();
+    if (_BRANCH_ALIAS_MAP[fullUpper]) return _BRANCH_ALIAS_MAP[fullUpper];
+    return upper;
+  }
+
   global.fmtDate = ddmmyyyy;
   global.fmtDateTime = ddmmyyyyHHmm;
   global.fmtDateTimeStr = ddmmyyyyHHmmStr;
   global.fmtDateTimeGST = ddmmyyyyHHmmGST;
+  global.normalizeBranch = normalizeBranch;
 })(window);

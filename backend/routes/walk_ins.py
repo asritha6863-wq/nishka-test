@@ -191,10 +191,14 @@ async def notification_routing(branch: str = Query(..., description="Branch name
     Resolution mirrors the live alert paths (branch-normalized)."""
     canon = normalize_branch(branch)
     esc = await get_escalation_settings()
+    tests = {}
+    async for t in db.walk_in_routing_tests.find({"branch": canon}, {"_id": 0}):
+        tests[t.get("channel_key")] = t.get("last_tested_at")
     channels = []
     for meta in await _walkin_channels_meta(esc):
         ids = await _resolve_channel_ids(canon, meta["roles"])
-        channels.append({**meta, "recipients": await _detail_recipients(ids)})
+        channels.append({**meta, "recipients": await _detail_recipients(ids),
+                         "last_tested_at": tests.get(meta["key"])})
     return {"branch": canon, "channels": channels}
 
 
@@ -255,6 +259,13 @@ async def notification_routing_test(req: RoutingTestRequest):
                 logger.warning(f"Routing test WhatsApp to {phone} failed: {e}")
                 whatsapp_failed += 1
 
+    await db.walk_in_routing_tests.update_one(
+        {"branch": canon, "channel_key": req.channel_key},
+        {"$set": {"last_tested_at": datetime.now(timezone.utc).isoformat(),
+                  "last_recipient_count": len(recipients),
+                  "last_included_whatsapp": req.include_whatsapp}},
+        upsert=True,
+    )
     return {
         "channel": meta["label"], "branch": canon,
         "recipient_count": len(recipients),

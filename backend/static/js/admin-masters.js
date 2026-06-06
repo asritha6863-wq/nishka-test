@@ -1445,7 +1445,7 @@ function taRenderTable() {
   const fieldLabel = {manager_id:'Manager',director_id:'Director',hod_id:'HOD',reviewer_1:'Reviewer 1',reviewer_2:'Reviewer 2',reviewer_3:'Reviewer 3'}[field] || field;
   
   let filtered = _taEmployees;
-  if (_taSelectedBranch) filtered = filtered.filter(e => e.branch_id === _taSelectedBranch);
+  if (_taSelectedBranch) filtered = filtered.filter(e => (window.normalizeBranch?normalizeBranch(e.branch_id):e.branch_id) === (window.normalizeBranch?normalizeBranch(_taSelectedBranch):_taSelectedBranch));
   
   // Apply text search
   const searchEl = document.getElementById('ta-search');

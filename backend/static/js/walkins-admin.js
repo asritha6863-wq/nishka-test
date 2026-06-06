@@ -73,14 +73,14 @@ async function wiLoadBranches() {
     const sel = document.getElementById('wi-branch');
     const rt = document.getElementById('wi-rt-branch');
     for (const b of (list || [])) {
-      const val = b.branch_code || b.name || b.code;
-      const txt = b.name || b.branch_code;
+      const canon = (window.normalizeBranch ? normalizeBranch(b.branch_id || b.name || b.branch_code || b.code) : (b.branch_id || b.name || b.branch_code || b.code));
+      const txt = b.name || b.branch_code || canon;
       const o = document.createElement('option');
-      o.value = val; o.textContent = txt;
+      o.value = canon; o.textContent = txt;
       sel.appendChild(o);
       if (rt) {
         const o2 = document.createElement('option');
-        o2.value = val; o2.textContent = txt;
+        o2.value = canon; o2.textContent = txt;
         rt.appendChild(o2);
       }
     }
@@ -112,9 +112,11 @@ async function wiLoadRouting() {
       const count = recips.length;
       const badge = count ? `${count} recipient${count > 1 ? 's' : ''}` : 'EMPTY';
       const badgeColor = count ? '#10B981' : '#DC2626';
+      const testedTxt = ch.last_tested_at ? ('\u2713 tested ' + (window.fmtDateTimeGST ? window.fmtDateTimeGST(ch.last_tested_at) : ch.last_tested_at)) : 'never tested';
+      const testedColor = ch.last_tested_at ? '#10B981' : '#9CA3AF';
       return `<div style="margin-bottom:14px;border:1px solid #E5E7EB;border-radius:8px;overflow:hidden">
         <div style="background:#F9FAFB;padding:8px 12px;font-weight:600;color:#1A1A2E;display:flex;justify-content:space-between;align-items:center;gap:10px">
-          <span>${esc(ch.label)}</span>
+          <span>${esc(ch.label)} <span style="font-weight:400;font-size:11px;color:${testedColor}" data-testid="walkin-routing-tested-${esc(ch.key)}">· ${esc(testedTxt)}</span></span>
           <span style="display:flex;align-items:center;gap:12px">
             <span style="color:${badgeColor};font-size:12px">${badge} <span style="color:#9CA3AF;font-weight:400">· roles: ${esc((ch.roles||[]).join(', '))}</span></span>
             ${count ? `<button onclick="wiSendTestAlert('${esc(data.branch)}','${esc(ch.key)}',this)" data-testid="walkin-routing-test-${esc(ch.key)}" style="padding:5px 12px;background:#fff;color:#8B1A3A;border:1px solid #8B1A3A;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">Send test →</button>` : ''}
@@ -174,7 +176,8 @@ async function wiRefresh() {
 
 async function wiLoadStats() {
   try {
-    const qs = `?date=${_wiFilters.date}${_wiFilters.branch !== 'ALL' ? '&branch=' + _wiFilters.branch : ''}`;  // date-fmt-ok: API query param (ISO required)
+    const eid = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+    const qs = `?employee_id=${encodeURIComponent(eid)}&date=${_wiFilters.date}${_wiFilters.branch !== 'ALL' ? '&branch=' + encodeURIComponent(_wiFilters.branch) : ''}`;  // date-fmt-ok: API query param (ISO required)
     const r = await fetch(API + '/walk-ins/entries' + qs);
     const entries = r.ok ? await r.json() : [];
     const total = entries.reduce((a, e) => a + (e.group_size || 0), 0);
@@ -247,12 +250,14 @@ async function wiLoadLogger() {
   const box = document.getElementById('wi-logger');
   try {
     const branch = _wiFilters.branch === 'ALL' ? '' : _wiFilters.branch;
-    const r = await fetch(API + '/walk-ins/logger-assignment' + (branch ? `?branch=${branch}` : ''));
-    const list = r.ok ? await r.json() : [];
-    if (!list || !list.length) { box.innerHTML = '<span style="color:#94A3B8;">No logger assigned today.</span>'; return; }
-    box.innerHTML = list.map(l => `
+    if (!branch) { box.innerHTML = '<span style="color:#94A3B8;">Select a specific branch to see its assigned logger(s).</span>'; return; }
+    const r = await fetch(API + '/walk-ins/logger-assignment?branch=' + encodeURIComponent(branch) + '&date=' + encodeURIComponent(_wiFilters.date));
+    const doc = r.ok ? await r.json() : null;
+    const emps = (doc && doc.assigned_employees) || [];
+    if (!emps.length) { box.innerHTML = '<span style="color:#94A3B8;">No logger assigned for ' + branch + ' on this date.</span>'; return; }
+    box.innerHTML = emps.map(l => `
       <div style="display:inline-block;background:#FDF2F8;border:1px solid #F9A8D4;padding:8px 12px;border-radius:6px;margin-right:8px;margin-bottom:6px;">
-        <b>${l.branch || ''}</b>: ${l.employee_name || l.employee_id} <span style="color:#94A3B8;">(${l.employee_id})</span>
+        <b>${(doc && doc.branch) || branch}</b>: ${l.name || l.employee_name || l.employee_id} <span style="color:#94A3B8;">(${l.employee_id})</span>
       </div>
     `).join('');
   } catch (e) { box.innerHTML = `<span style="color:#DC2626;">${e}</span>`; }
