@@ -191,7 +191,7 @@ function _esRenderSchedulers() {
       <div style="display:flex;flex-direction:column;gap:10px">
   `;
   (_esState.schedulers || []).forEach((s) => {
-    const isReport = (s.key === 'morning_brief' || s.key === 'weekly_radar');
+    const isReport = (s.key === 'morning_brief' || s.key === 'weekly_radar' || s.key === 'sales_report');
     const daysSet = new Set(s.days_of_week || [0,1,2,3,4,5,6]);
     const daysHtml = ES_DAYS.map((d, idx) => `
       <label style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#374151;margin-right:6px;cursor:pointer">
@@ -271,6 +271,9 @@ function _esRenderSchedulers() {
                 : ''}
               ${s.key === 'weekly_radar'
                 ? '<button onclick="_esRunWeeklyRadar()" data-testid="es-run-weekly-radar" style="margin-left:8px;padding:3px 10px;background:#2563EB;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
+                : ''}
+              ${s.key === 'sales_report'
+                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
                 : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
@@ -423,6 +426,12 @@ async function _esSaveSchedulers() {
       row.whatsapp_recipients = waInput
         ? waInput.value.split(',').map(x => x.trim()).filter(Boolean)
         : (s.whatsapp_recipients || []);
+      const freqEl = document.getElementById('es-freq-' + s.key);
+      if (freqEl) {
+        row.frequency = freqEl.value;
+        const domEl = document.getElementById('es-dom-' + s.key);
+        row.day_of_month = domEl ? (parseInt(domEl.value, 10) || 1) : (s.day_of_month || 1);
+      }
     }
     patch.schedulers.push(row);
   });
@@ -464,18 +473,18 @@ async function _esRunMorningBrief() {
   }
 }
 
-async function _esRunWeeklyRadar() {
+async function _esRunSalesReport() {
   const t = document.getElementById('es-sched-toast');
-  t.innerHTML = '<span style="color:#6B7280">Triggering Weekly Stock Radar send…</span>';
+  t.innerHTML = '<span style="color:#6B7280">Building & sending the Daily Sales Report…</span>';
   try {
-    const r = await fetch(API + '/email-settings/weekly-radar/run-now', { method: 'POST' });
+    const r = await fetch(API + '/email-settings/sales-report/run-now', { method: 'POST' });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
     const parts = [];
     if (data.sent > 0) parts.push(data.sent + ' email(s)');
     if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
     if (parts.length) {
-      t.innerHTML = '<span style="color:#10B981;font-weight:600">Weekly Radar sent: ' + parts.join(' + ') + '.</span>';
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Sales Report sent: ' + parts.join(' + ') + ' (for ' + (data.day || 'yesterday') + ').</span>';
     } else if (data.skipped) {
       t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
     } else {
@@ -485,4 +494,27 @@ async function _esRunWeeklyRadar() {
   } catch (e) {
     t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
   }
+}
+
+function _esToggleFreq(key) {
+  const sel = document.getElementById('es-freq-' + key);
+  const wrap = document.getElementById('es-dom-wrap-' + key);
+  if (sel && wrap) wrap.style.display = (sel.value === 'monthly') ? 'inline-flex' : 'none';
+}
+="color:#10B981;font-weight:600">Sales Report sent: ' + parts.join(' + ') + ' (for ' + (data.day || 'yesterday') + ').</span>';
+    } else if (data.skipped) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
+    } else {
+      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check the activity log below.</span>';
+    }
+    setTimeout(() => _esLoad(), 1500);
+  } catch (e) {
+    t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
+
+function _esToggleFreq(key) {
+  const sel = document.getElementById('es-freq-' + key);
+  const wrap = document.getElementById('es-dom-wrap-' + key);
+  if (sel && wrap) wrap.style.display = (sel.value === 'monthly') ? 'inline-flex' : 'none';
 }

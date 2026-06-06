@@ -199,3 +199,10 @@ async def run_weekly_radar_now():
     """Manual fire of the Weekly Stock Radar (bypasses the schedule)."""
     from routes.weekly_radar_scheduler import fire_weekly_radar
     return await fire_weekly_radar(force=True)
+
+
+@router.post("/sales-report/run-now")
+async def run_sales_report_now():
+    """Manual fire of the Daily Sales Report PDF (bypasses the schedule)."""
+    from routes.sales_report_scheduler import fire_sales_report
+    return await fire_sales_report(force=True)

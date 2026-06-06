@@ -65,8 +65,12 @@ async def _resolve_recipient_emails(req: dict) -> List[str]:
     return out
 
 
-async def _build_and_send(job: dict) -> dict:
-    """Build PDF for the job and email it. Returns status dict."""
+async def build_pdf_for_job(job: dict):
+    """Build the Sales Report PDF for a job dict; returns (pdf_bytes, period_info).
+
+    job keys: period ('custom'|'month'|'year'), year, month, from_date, to_date,
+    label, branches (post-fetch branch filter). Reused by the on-demand scheduled
+    reports AND the Email-Settings 'sales_report' daily job."""
     # Resolve a sender identity — pick a superadmin for role-based data access
     sa = await db.users.find_one({"role": "superadmin"}, {"_id": 0, "employee_id": 1})
     sender_emp_id = (sa or {}).get("employee_id") or "superadmin"
@@ -209,6 +213,12 @@ async def _build_and_send(job: dict) -> dict:
     async for chunk in resp.body_iterator:
         buf.write(chunk if isinstance(chunk, bytes) else chunk.encode())
     pdf_bytes = buf.getvalue()
+    return pdf_bytes, period_info
+
+
+async def _build_and_send(job: dict) -> dict:
+    """Build PDF for the job and email it. Returns status dict."""
+    pdf_bytes, period_info = await build_pdf_for_job(job)
 
     # Resolve recipients
     to_emails = await _resolve_recipient_emails(job)

@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm, salesperson_aliases, gp_distribution
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler
 
 # API documentation metadata
 tags_metadata = [
@@ -124,6 +124,7 @@ app.include_router(email_settings.router)  # v213.77 — Centralized email setti
 app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotlight Brief
 app.include_router(weekly_radar_scheduler.router)  # v213.116 — Weekly Stock Radar
 app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (ConnectPanels)
+app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
 app.include_router(walk_in_summary.router)
 
@@ -458,6 +459,10 @@ async def startup_db_client():
         # centralized email_settings store under key 'weekly_radar'.
         from routes.weekly_radar_scheduler import start_weekly_radar_scheduler
         start_weekly_radar_scheduler()
+
+        # v213.125 — Daily Sales Report (PDF) — Email Settings key 'sales_report'
+        from routes.sales_report_scheduler import start_sales_report_scheduler
+        start_sales_report_scheduler()
 
         from routes.walk_in_summary import start_walk_in_summary_scheduler
         start_walk_in_summary_scheduler()

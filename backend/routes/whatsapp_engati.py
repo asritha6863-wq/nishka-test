@@ -130,6 +130,41 @@ async def send_engati_template(
         return {"success": False, "error": str(e)}
 
 
+async def send_engati_document(
+    phone: str,
+    doc_url: str,
+    filename: str,
+    caption: str,
+    *,
+    template_name: str,
+    config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Send a PDF/document via an APPROVED document-header WhatsApp template.
+
+    Requires a template (name=`template_name`) approved in the WhatsApp Business
+    account with a DOCUMENT header + a single body text variable. Without such a
+    template WhatsApp blocks proactive media, so callers fall back to text+link.
+    """
+    if config is None:
+        config = await get_engati_config()
+    if not config:
+        return {"success": False, "error": "Engati WhatsApp not configured"}
+    lang = config.get("template_lang") or "en"
+    namespace = config.get("namespace")
+    template: Dict[str, Any] = {
+        "name": template_name,
+        "language": {"code": lang, "policy": "deterministic"},
+        "components": [
+            {"type": "header", "parameters": [
+                {"type": "document", "document": {"link": doc_url, "filename": filename}}]},
+            {"type": "body", "parameters": [{"type": "text", "text": caption}]},
+        ],
+    }
+    if namespace:
+        template["namespace"] = namespace
+    return await send_engati_template(phone, template, title="Nishka Sales Report", config=config)
+
+
 # ── Endpoints ────────────────────────────────────────────────────
 async def send_whatsapp_notification(
     phone: str,

@@ -84,6 +84,21 @@ SCHEDULER_DEFAULTS: list = [
         "recipients": [],
         "description": "Monthly payroll cycle reminder (day-25).",
     },
+    {
+        "key": "sales_report",
+        "label": "📈 Daily Sales Report (PDF)",
+        "enabled": False,
+        "fire_time_uae": "08:30",
+        "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+        "frequency": "weekly",       # 'weekly' → use days_of_week | 'monthly' → use day_of_month
+        "day_of_month": 1,
+        "recipients": [],
+        "channels": {"email": True, "whatsapp": False},
+        "recipient_employee_ids": [],
+        "recipient_roles": [],
+        "whatsapp_recipients": [],
+        "description": "Yesterday's turnover/GP sales PDF. Whole-company for SuperAdmin/COO, branch-only for directors/managers. Email carries the PDF; WhatsApp sends a summary + secure download link.",
+    },
 ]
 
 

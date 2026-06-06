@@ -1,0 +1,386 @@
+"""v213.125 — Daily Sales Report (PDF) dispatcher.
+
+Emails (and WhatsApps a summary of) the turnover sales-report PDF for the
+PREVIOUS full day. Configured from the centralized Email Settings page under
+scheduler key 'sales_report' (fire-time, days/monthly-day, channels, recipients).
+
+Scope is role-aware (user choice):
+  • SuperAdmin / COO / Chairman / Admin, typed extra-emails, manual WhatsApp
+    numbers          → WHOLE-COMPANY (all branches) PDF.
+  • Directors / Managers (any branch-bound role) → only THEIR branch's PDF.
+
+Channels:
+  • Email  → PDF attached (reliable).
+  • WhatsApp → short turnover/GP summary + a secure download link to the PDF
+    (WhatsApp policy blocks arbitrary proactive media unless a doc-header template
+    is approved; if `report_template_name` is set on the Engati config we send the
+    real document, otherwise we send the summary + link).
+"""
+import os
+import base64
+import secrets
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
+
+from database import db
+from helpers.email_settings import (
+    get_settings, get_scheduler, log_send, normalize_phone_intl,
+)
+from helpers.gp_expr import SAFE_GP_EXPR
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/sales-report", tags=["Daily Sales Report"])
+
+UAE_OFFSET = timedelta(hours=4)
+CHECK_INTERVAL_SEC = 60
+SALES_COL = "sales_invoices"
+FIRE_LOG_COLLECTION = "sales_report_fire_log"
+PDF_CACHE_COL = "sales_report_pdf_cache"
+HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
+# Roles that receive the whole-company report; everyone else is branch-scoped.
+WHOLE_COMPANY_ROLES = {"superadmin", "coo", "chairman", "admin", "ceo", "md"}
+
+_task = None
+
+
+def _now_uae() -> datetime:
+    return datetime.utcnow() + UAE_OFFSET
+
+
+def _yesterday_iso() -> str:
+    return (_now_uae().date() - timedelta(days=1)).isoformat()
+
+
+def _ddmmyyyy(iso: str) -> str:
+    try:
+        return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except Exception:
+        return iso
+
+
+def _file_link(token: str) -> str | None:
+    base = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    return f"{base}/api/sales-report/file/{token}" if base else None
+
+
+# ── Idempotency ──────────────────────────────────────────────────
+async def _already_fired(day_key: str) -> bool:
+    return await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}) is not None
+
+
+async def _record_fire(day_key: str, recipients: list, success: bool, error: str = ""):
+    await db[FIRE_LOG_COLLECTION].insert_one({
+        "day_key": day_key,
+        "recipients": recipients,
+        "success": success,
+        "error": (error or "")[:300],
+        "ran_at": datetime.now(timezone.utc),
+    })
+
+
+# ── KPI for the summary (ties to the canonical GP formula) ───────
+async def _day_kpis(day: str, branches: list) -> dict:
+    match: dict = {"date": day, "branch": {"$nin": HO_EXCLUDE}}
+    if branches:
+        from routes.sales_dashboard import get_all_variants as _gav
+        expanded: set = set()
+        for b in branches:
+            if b:
+                expanded.update(_gav(str(b).strip().upper()))
+        if expanded:
+            match["branch"] = {"$in": list(expanded)}
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": None,
+            "turnover": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+            "gp": {"$sum": SAFE_GP_EXPR},
+            "invoices": {"$addToSet": "$invoice_no"},
+        }},
+        {"$project": {"turnover": 1, "gp": 1, "bills": {"$size": "$invoices"}}},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(1)
+    if rows:
+        r = rows[0]
+        return {"turnover": r.get("turnover", 0) or 0,
+                "gp": r.get("gp", 0) or 0,
+                "bills": r.get("bills", 0) or 0}
+    return {"turnover": 0, "gp": 0, "bills": 0}
+
+
+# ── PDF cache (so WhatsApp can link to it) ───────────────────────
+async def _cache_pdf(pdf_bytes: bytes, filename: str) -> str:
+    token = secrets.token_urlsafe(16)
+    await db[PDF_CACHE_COL].insert_one({
+        "token": token,
+        "filename": filename,
+        "pdf_b64": base64.b64encode(pdf_bytes).decode(),
+        "created_at": datetime.now(timezone.utc),
+    })
+    return token
+
+
+@router.get("/file/{token}")
+async def get_report_file(token: str):
+    doc = await db[PDF_CACHE_COL].find_one({"token": token}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Report not found or expired")
+    pdf = base64.b64decode(doc["pdf_b64"])
+    fn = doc.get("filename", "Sales_Report.pdf")
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{fn}"'})
+
+
+# ── Recipient resolution (with role + branch scope) ──────────────
+async def _resolve_scoped_recipients(cfg: dict) -> list:
+    out: list = []
+    seen: set = set()
+
+    def _add(email, phone, scope, branch):
+        key = (email or "", phone or "", scope, branch or "")
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"email": email, "phone": phone, "scope": scope, "branch": branch})
+
+    # Typed extra emails → whole-company (leadership / external).
+    for e in (cfg.get("recipients") or []):
+        if isinstance(e, str) and "@" in e:
+            _add(e.strip(), None, "company", None)
+    # Manual WhatsApp overrides → whole-company.
+    for p in (cfg.get("whatsapp_recipients") or []):
+        ph = normalize_phone_intl(p)
+        if ph:
+            _add(None, ph, "company", None)
+
+    eids = [str(x).strip() for x in (cfg.get("recipient_employee_ids") or []) if str(x).strip()]
+    roles = [str(x).strip().lower() for x in (cfg.get("recipient_roles") or []) if str(x).strip()]
+    if eids or roles:
+        ors: list = []
+        if eids:
+            ors.append({"employee_id": {"$in": eids}})
+        if roles:
+            ors.append({"role": {"$in": roles}})
+        proj = {"_id": 0, "employee_id": 1, "role": 1, "branch": 1,
+                "email": 1, "work_email": 1, "mobile_number": 1, "is_active": 1}
+        async for u in db.users.find({"$or": ors}, proj):
+            if u.get("is_active") is False:
+                continue
+            role = (u.get("role") or "").lower()
+            email = (u.get("work_email") or u.get("email") or "").strip() or None
+            if email and "@" not in email:
+                email = None
+            phone = normalize_phone_intl(u.get("mobile_number"))
+            branch = (u.get("branch") or "").strip().upper() or None
+            if role in WHOLE_COMPANY_ROLES or not branch:
+                _add(email, phone, "company", None)
+            else:
+                _add(email, phone, "branch", branch)
+    return out
+
+
+# ── Body builders ────────────────────────────────────────────────
+def _margin(kpi: dict) -> float:
+    return (kpi["gp"] / kpi["turnover"] * 100) if kpi.get("turnover") else 0.0
+
+
+def _email_html(scope_name: str, day_disp: str, kpi: dict) -> str:
+    return f"""<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#111827;line-height:1.55;padding:18px 0">
+  <div style="max-width:560px;margin:0 auto">
+    <h2 style="margin:0 0 2px;color:#0F172A">Nishka One · Daily Sales Report</h2>
+    <div style="color:#6B7280;font-size:12px;margin-bottom:12px">{scope_name} · {day_disp}</div>
+    <table style="border-collapse:collapse;font-size:13px;width:100%;max-width:420px">
+      <tr style="background:#0F172A;color:#fff"><th style="padding:8px 10px;text-align:left">Metric</th><th style="padding:8px 10px;text-align:right">Value</th></tr>
+      <tr style="background:#F9FAFB"><td style="padding:7px 10px"><b>Turnover (AED)</b></td><td style="padding:7px 10px;text-align:right;font-family:monospace">{kpi['turnover']:,.0f}</td></tr>
+      <tr><td style="padding:7px 10px"><b>Gross Profit (AED)</b></td><td style="padding:7px 10px;text-align:right;font-family:monospace">{kpi['gp']:,.0f}</td></tr>
+      <tr style="background:#F9FAFB"><td style="padding:7px 10px"><b>Profit Margin</b></td><td style="padding:7px 10px;text-align:right;font-family:monospace">{_margin(kpi):.1f}%</td></tr>
+      <tr><td style="padding:7px 10px"><b>Bills</b></td><td style="padding:7px 10px;text-align:right;font-family:monospace">{kpi['bills']:,.0f}</td></tr>
+    </table>
+    <p style="margin:14px 0 0">The full turnover breakdown (purity, targets, salespeople, trend) is attached as a PDF.</p>
+    <div style="color:#9CA3AF;font-size:11px;margin-top:20px;border-top:1px solid #E5E7EB;padding-top:10px">Automated daily report · Nishka One · Generated {_now_uae().strftime('%d/%m/%Y %H:%M')} GST.</div>
+  </div></body></html>"""
+
+
+def _wa_text(scope_name: str, day_disp: str, kpi: dict, link: str | None) -> str:
+    t = (f"*Nishka Daily Sales* — {scope_name}\n{day_disp}\n\n"
+         f"Turnover: AED {kpi['turnover']:,.0f}\n"
+         f"Gross Profit: AED {kpi['gp']:,.0f} ({_margin(kpi):.1f}%)\n"
+         f"Bills: {kpi['bills']:,.0f}\n\n")
+    t += (f"Full PDF report: {link}" if link else "Full PDF report has been emailed to you.")
+    return t
+
+
+async def _send_whatsapp(phone: str, text: str, link: str | None, filename: str) -> dict:
+    """Prefer a real document attachment when a doc-header template is configured
+    on the Engati channel (`report_template_name`); otherwise send summary + link."""
+    try:
+        from routes.whatsapp_engati import get_engati_config, send_engati_document
+        cfg = await get_engati_config()
+        doc_tmpl = (cfg or {}).get("report_template_name")
+        if cfg and doc_tmpl and link:
+            return await send_engati_document(
+                phone, link, filename, text, template_name=doc_tmpl, config=cfg)
+    except Exception as e:
+        logger.warning(f"[sales-report] doc WhatsApp failed, falling back to text+link: {e}")
+    from routes.whatsapp_service import send_whatsapp_text
+    return await send_whatsapp_text(phone, text)
+
+
+# ── Fire ─────────────────────────────────────────────────────────
+async def fire_sales_report(force: bool = False) -> dict:
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    if not force and await _already_fired(day_key):
+        return {"skipped": True, "reason": "already fired today", "day_key": day_key}
+
+    cfg = await get_scheduler("sales_report")
+    if not (force or cfg.get("enabled", False)):
+        return {"skipped": True, "reason": "scheduler disabled"}
+
+    channels = cfg.get("channels") or {"email": True, "whatsapp": False}
+    do_email = bool(channels.get("email", True))
+    do_whatsapp = bool(channels.get("whatsapp", False))
+
+    recips = await _resolve_scoped_recipients(cfg)
+    if not recips:
+        return {"skipped": True, "reason": "no recipients configured"}
+
+    yday = _yesterday_iso()
+    yday_disp = _ddmmyyyy(yday)
+
+    # Build each distinct scope's PDF once, then fan out.
+    from routes.scheduled_reports import build_pdf_for_job, _send_email_with_pdf
+    pdf_cache: dict = {}
+
+    async def _get_scope(scope_key: str, branches: list, scope_name: str):
+        if scope_key in pdf_cache:
+            return pdf_cache[scope_key]
+        job = {"period": "custom", "from_date": yday, "to_date": yday,
+               "label": f"Daily Sales · {scope_name} · {yday_disp}", "branches": branches}
+        pdf_bytes, _pi = await build_pdf_for_job(job)
+        kpi = await _day_kpis(yday, branches)
+        sn = (branches[0] if branches else "AllBranches").replace(" ", "_")
+        filename = f"Sales_Report_{yday.replace('-', '')}_{sn}.pdf"
+        token = await _cache_pdf(pdf_bytes, filename)
+        pdf_cache[scope_key] = (pdf_bytes, filename, kpi, token, scope_name)
+        return pdf_cache[scope_key]
+
+    sent = 0
+    wa_sent = 0
+    failures: list = []
+    wa_failures: list = []
+
+    for rc in recips:
+        if rc["scope"] == "company":
+            scope_key, branches, scope_name = "__company__", [], "All Branches"
+        else:
+            b = rc["branch"]
+            scope_key, branches, scope_name = f"branch::{b}", [b], b
+        try:
+            pdf_bytes, filename, kpi, token, scope_name = await _get_scope(scope_key, branches, scope_name)
+        except Exception as e:
+            logger.exception(f"[sales-report] PDF build failed for {scope_key}: {e}")
+            failures.append({"recipient": rc.get("email") or rc.get("phone"), "error": f"PDF build: {e}"})
+            continue
+
+        if do_email and rc.get("email"):
+            subject = f"Nishka — Daily Sales Report ({scope_name}) · {yday_disp}"
+            html = _email_html(scope_name, yday_disp, kpi)
+            try:
+                res = await _send_email_with_pdf([rc["email"]], subject, html, pdf_bytes, filename)
+                ok = bool(res.get("success"))
+                await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
+                               recipient=rc["email"], subject=subject,
+                               error="" if ok else str(res.get("error")))
+                if ok:
+                    sent += 1
+                else:
+                    failures.append({"recipient": rc["email"], "error": res.get("error")})
+            except Exception as e:
+                await log_send(scheduler_key="sales_report", status="failed",
+                               recipient=rc["email"], subject=subject, error=str(e))
+                failures.append({"recipient": rc["email"], "error": str(e)})
+
+        if do_whatsapp and rc.get("phone"):
+            link = _file_link(token)
+            wa_text = _wa_text(scope_name, yday_disp, kpi, link)
+            try:
+                res = await _send_whatsapp(rc["phone"], wa_text, link, filename)
+                ok = bool(res.get("success"))
+                await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
+                               recipient=f"WA {rc['phone']}", subject="Daily Sales Report",
+                               error="" if ok else str(res.get("error")))
+                if ok:
+                    wa_sent += 1
+                else:
+                    wa_failures.append({"recipient": rc["phone"], "error": res.get("error")})
+            except Exception as e:
+                await log_send(scheduler_key="sales_report", status="failed",
+                               recipient=f"WA {rc['phone']}", subject="Daily Sales Report", error=str(e))
+                wa_failures.append({"recipient": rc["phone"], "error": str(e)})
+
+    success = (sent > 0 or wa_sent > 0) and not failures and not wa_failures
+    await _record_fire(day_key, [r.get("email") or f"WA {r.get('phone')}" for r in recips], success,
+                       "; ".join(f["error"] for f in (failures + wa_failures) if f.get("error")))
+    return {"sent": sent, "whatsapp_sent": wa_sent, "failures": failures,
+            "whatsapp_failures": wa_failures, "day": yday, "scopes": list(pdf_cache.keys()),
+            "force": force}
+
+
+# ── Loop + lifecycle ─────────────────────────────────────────────
+async def _loop():
+    logger.info("[sales-report] scheduler loop started (1-minute polling)")
+    # TTL: auto-purge cached PDFs after 14 days.
+    try:
+        await db[PDF_CACHE_COL].create_index("created_at", expireAfterSeconds=14 * 24 * 3600)
+    except Exception as e:
+        logger.warning(f"[sales-report] TTL index create skipped: {e}")
+    while True:
+        try:
+            settings = await get_settings()
+            cfg = next((s for s in (settings.get("schedulers") or [])
+                        if s.get("key") == "sales_report"), None)
+            if cfg and cfg.get("enabled", False):
+                now = _now_uae()
+                fire_time = cfg.get("fire_time_uae", "08:30")
+                try:
+                    hh, mm = map(int, fire_time.split(":"))
+                except Exception:
+                    hh, mm = 8, 30
+                freq = (cfg.get("frequency") or "weekly").lower()
+                if freq == "monthly":
+                    day_ok = now.day == int(cfg.get("day_of_month") or 1)
+                else:
+                    day_ok = now.weekday() in (cfg.get("days_of_week") or [0, 1, 2, 3, 4, 5, 6])
+                if day_ok and now.hour == hh and mm <= now.minute < mm + 2:
+                    await fire_sales_report(force=False)
+        except Exception as e:
+            logger.error(f"[sales-report] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_sales_report_scheduler():
+    global _task
+    _task = asyncio.ensure_future(_loop())
+    logger.info("[sales-report] scheduler task created")
+
+
+@router.get("/preview")
+async def preview():
+    """Lightweight preview — yesterday's whole-company headline + resolved recipient count."""
+    cfg = await get_scheduler("sales_report")
+    yday = _yesterday_iso()
+    kpi = await _day_kpis(yday, [])
+    recips = await _resolve_scoped_recipients(cfg)
+    return {
+        "day": yday, "day_display": _ddmmyyyy(yday),
+        "whole_company_kpi": kpi,
+        "recipient_count": len(recips),
+        "email_recipients": [r["email"] for r in recips if r.get("email")],
+        "whatsapp_recipients": [r["phone"] for r in recips if r.get("phone")],
+        "frequency": cfg.get("frequency", "weekly"),
+        "enabled": cfg.get("enabled", False),
+    }
