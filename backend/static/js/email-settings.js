@@ -107,7 +107,7 @@ function _esHealthBadge(key) {
     return '<span data-testid="es-health-' + key + '" style="font-size:10px;color:#9CA3AF;background:#F3F4F6;padding:2px 8px;border-radius:10px;white-space:nowrap">No sends yet</span>';
   }
   const ok = hb.status === 'ok';
-  const when = (hb.last_sent || '').slice(0, 16).replace('T', ' ');
+  const when = window.fmtDateTimeGST(hb.last_sent);
   return '<span data-testid="es-health-' + key + '" title="' + (hb.recipient || '') + '" style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;white-space:nowrap;background:' + (ok ? '#D1FAE5' : '#FEE2E2') + ';color:' + (ok ? '#065F46' : '#991B1B') + '">'
     + (ok ? '✅' : '❌') + ' Last sent: ' + when + ' → ' + (hb.recipient || '—') + '</span>';
 }
@@ -347,7 +347,7 @@ function _esRenderLog(rows) {
       const ok = r.status === 'ok';
       h += `
         <tr style="border-bottom:1px solid #F0F0F0">
-          <td style="padding:8px;font-family:monospace;font-size:11px;color:#6B7280">${window.fmtDateTimeStr(r.sent_at||'')}</td>
+          <td style="padding:8px;font-family:monospace;font-size:11px;color:#6B7280">${window.fmtDateTimeGST(r.sent_at||'')}</td>
           <td style="padding:8px">${r.scheduler_key || '—'}</td>
           <td style="padding:8px">${r.recipient || '—'}</td>
           <td style="padding:8px;color:#6B7280">${(r.subject||'').slice(0,60)}</td>

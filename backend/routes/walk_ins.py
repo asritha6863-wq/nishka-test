@@ -10,6 +10,7 @@ from datetime import datetime, timezone, timedelta
 from database import db
 from bson import ObjectId
 from helpers.date_format import fmt_range
+from helpers.branch_scope import normalize_branch
 import math
 import os
 import logging
@@ -90,12 +91,13 @@ async def get_branch_staff_count(branch: str):
     """Get count of staff currently checked in at a branch today."""
     now = datetime.now(timezone.utc) + timedelta(hours=4)
     today = now.strftime("%Y-%m-%d")
-    # Get employees assigned to this branch
-    branch_employees = await db.users.find(
-        {"branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
-        {"_id": 0, "employee_id": 1}
-    ).to_list(500)
-    emp_ids = [e["employee_id"] for e in branch_employees]
+    # Get employees assigned to this branch (normalized so 'AL KARAMA' == 'KARAMA')
+    canon = normalize_branch(branch)
+    emp_ids = [
+        u["employee_id"]
+        async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "branch_id": 1})
+        if normalize_branch(u.get("branch_id")) == canon
+    ]
     if not emp_ids:
         return {"total_assigned": 0, "checked_in": 0, "employee_ids": []}
     # Check attendance for today
@@ -108,6 +110,29 @@ async def get_branch_staff_count(branch: str):
         "checked_in": len(checked_in),
         "employee_ids": [c["employee_id"] for c in checked_in],
     }
+
+async def _branch_role_recipients(branch: str, role: str) -> list:
+    """Employee IDs holding `role` whose ACTUAL posting (users.branch_id or
+    assigned_branches), normalized, matches this branch.
+
+    Root-cause fix: walk-in entries are logged under inconsistent branch spellings
+    (e.g. 'AL KARAMA' vs 'KARAMA'). The previous exact regex match against
+    users.branch_id resolved 'AL KARAMA' entries to ZERO recipients, so the branch
+    manager/director silently missed Rush/SLA escalations. normalize_branch collapses
+    both forms to one canonical key before matching.
+    """
+    canon = normalize_branch(branch)
+    out: list = []
+    async for u in db.users.find(
+        {"role": role, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},
+    ):
+        ubr = normalize_branch(u.get("branch_id"))
+        assigned = {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
+        if ubr == canon or canon in assigned:
+            out.append(u["employee_id"])
+    return out
+
 
 async def check_rush_and_alert(branch: str, employee_name: str):
     """Check if rush thresholds are exceeded and send tiered alerts."""
@@ -153,12 +178,8 @@ async def check_rush_and_alert(branch: str, employee_name: str):
                 role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
                 recipients.extend([u["employee_id"] for u in role_users])
             else:
-                # Branch-specific roles
-                role_users = await db.users.find(
-                    {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
-                    {"_id": 0, "employee_id": 1}
-                ).to_list(50)
-                recipients.extend([u["employee_id"] for u in role_users])
+                # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
+                recipients.extend(await _branch_role_recipients(branch, role))
         if recipients:
             await create_bulk_notifications(
                 employee_ids=list(set(recipients)),
@@ -949,7 +970,7 @@ async def update_escalation_config(body: dict, employee_id: str = Query(...)):
     if "rush_tiers" in body:
         for tier in body["rush_tiers"]:
             if not all(k in tier for k in ["level", "groups", "window_minutes", "notify_roles", "cooldown_minutes", "label"]):
-                raise HTTPException(400, f"Invalid tier: missing required fields")
+                raise HTTPException(400, "Invalid tier: missing required fields")
             tier.setdefault("enabled", True)
 
     # Validate auto_escalation
@@ -1076,12 +1097,10 @@ async def check_unattended_sla(branch: str):
     for role in notify_roles:
         if role in ["coo", "md", "chairman", "superadmin", "hr"]:
             role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+            recipients.extend([u["employee_id"] for u in role_users])
         else:
-            role_users = await db.users.find(
-                {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
-                {"_id": 0, "employee_id": 1}
-            ).to_list(50)
-        recipients.extend([u["employee_id"] for u in role_users])
+            # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
+            recipients.extend(await _branch_role_recipients(branch, role))
 
     if recipients:
         total_groups = len(old_entries)
@@ -1177,12 +1196,10 @@ async def check_auto_escalation(branch: str):
     for role in next_tier["notify_roles"]:
         if role in ["coo", "md", "chairman", "superadmin", "hr"]:
             role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+            recipients.extend([u["employee_id"] for u in role_users])
         else:
-            role_users = await db.users.find(
-                {"role": role, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
-                {"_id": 0, "employee_id": 1}
-            ).to_list(50)
-        recipients.extend([u["employee_id"] for u in role_users])
+            # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
+            recipients.extend(await _branch_role_recipients(branch, role))
 
     if recipients:
         staff = await get_branch_staff_count(branch)

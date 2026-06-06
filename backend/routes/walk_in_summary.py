@@ -93,13 +93,38 @@ async def _branch_master() -> List[dict]:
     return out
 
 
+async def _belongs_to_branch(emp_id: str, canonical: str) -> bool:
+    """True only if the employee's ACTUAL posting (branch_id / assigned_branches),
+    normalized, matches this branch. Used to validate branch-master IDs so a stale
+    master entry (e.g. Hamdan.manager_id pointing at a KARAMA manager) cannot leak
+    one branch's digest to another branch's staff."""
+    if not emp_id:
+        return False
+    u = await db.users.find_one(
+        {"employee_id": str(emp_id), "is_active": {"$ne": False}},
+        {"_id": 0, "branch_id": 1, "assigned_branches": 1},
+    )
+    if not u:
+        return False
+    if normalize_branch(u.get("branch_id")) == canonical:
+        return True
+    return canonical in {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
+
+
 async def _resolve_recipient_ids(canonical: str, roles: List[str], branch_doc: dict) -> Dict[str, set]:
-    """Return {role_group: set(employee_ids)} for a canonical branch."""
+    """Return {role_group: set(employee_ids)} for a canonical branch.
+
+    Recipients resolve from each employee's ACTUAL posting (users.branch_id /
+    assigned_branches), normalized. A branch-master manager_id/director_id is only
+    honored when that employee truly belongs to this branch — this prevents a stale
+    master entry from cross-posting one branch's summary to another branch's staff.
+    """
     out: Dict[str, set] = {"manager": set(), "director": set()}
 
     if "manager" in roles:
-        if branch_doc.get("manager_id"):
-            out["manager"].add(str(branch_doc["manager_id"]))
+        mid = branch_doc.get("manager_id")
+        if mid and await _belongs_to_branch(mid, canonical):
+            out["manager"].add(str(mid))
         async for u in db.users.find(
             {"role": "manager", "is_active": {"$ne": False}},
             {"_id": 0, "employee_id": 1, "branch_id": 1},
@@ -108,8 +133,9 @@ async def _resolve_recipient_ids(canonical: str, roles: List[str], branch_doc: d
                 out["manager"].add(str(u["employee_id"]))
 
     if "director" in roles:
-        if branch_doc.get("director_id"):
-            out["director"].add(str(branch_doc["director_id"]))
+        did = branch_doc.get("director_id")
+        if did and await _belongs_to_branch(did, canonical):
+            out["director"].add(str(did))
         async for u in db.users.find(
             {"role": {"$in": DIRECTOR_ROLES}, "is_active": {"$ne": False}},
             {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},

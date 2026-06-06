@@ -182,9 +182,7 @@ async function srLoadJobs() {
           ${jobs.map(j => {
             let uaeStr = '';
             try {
-              const dt = new Date(j.scheduled_at_utc);
-              dt.setHours(dt.getHours() + 4); // UAE offset
-              uaeStr = window.fmtDateTimeStr(dt.toISOString());
+              uaeStr = window.fmtDateTimeGST(j.scheduled_at_utc);
             } catch(e) { uaeStr = j.scheduled_at_utc; }
             const s = j.status || 'pending';
             const rec = (j.recurrence || 'once');

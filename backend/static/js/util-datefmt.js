@@ -59,7 +59,36 @@
     return ddmmyyyy(s);
   }
 
+  // UTC ISO/Date → DD/MM/YYYY HH:MM GST. Backend stores timestamps in UTC
+  // (datetime.now(timezone.utc)); the Nishka business runs on UAE time (GST,
+  // UTC+4). Use this for any backend-stored "sent_at / created_at" so the
+  // displayed clock matches the schedule's UAE fire-time (root-cause fix for
+  // the "Last sent 08:00 vs scheduled 12:00" 4-hour discrepancy).
+  function ddmmyyyyHHmmGST(value) {
+    if (!value) return '';
+    let d;
+    if (value instanceof Date) {
+      d = value;
+    } else {
+      let s = String(value).trim();
+      if (!s) return '';
+      // If the string carries no timezone designator, it is a UTC backend
+      // timestamp → tag it as UTC so Date parses it correctly.
+      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s) && !/([zZ]|[+\-]\d{2}:?\d{2})$/.test(s)) {
+        s = s.replace(' ', 'T') + 'Z';
+      }
+      d = new Date(s);
+    }
+    if (isNaN(d)) return ddmmyyyyHHmmStr(value);
+    const u = new Date(d.getTime() + 4 * 3600 * 1000); // shift to UAE (UTC+4)
+    return (
+      pad2(u.getUTCDate()) + '/' + pad2(u.getUTCMonth() + 1) + '/' + u.getUTCFullYear() +
+      ' ' + pad2(u.getUTCHours()) + ':' + pad2(u.getUTCMinutes()) + ' GST'
+    );
+  }
+
   global.fmtDate = ddmmyyyy;
   global.fmtDateTime = ddmmyyyyHHmm;
   global.fmtDateTimeStr = ddmmyyyyHHmmStr;
+  global.fmtDateTimeGST = ddmmyyyyHHmmGST;
 })(window);

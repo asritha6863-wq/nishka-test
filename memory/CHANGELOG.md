@@ -1,5 +1,25 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Walk-in notification routing + GST timestamps (v213.126)
+
+User report: "Lakshman got Hamdan notifications", Lakshman & Shinoj NOT getting walk-in escalations, and portal times don't match WhatsApp times. Three confirmed root causes, all fixed.
+
+### A. Missed escalations — branch-spelling split ('AL KARAMA' vs 'KARAMA')
+Walk-in entries are logged under two spellings. The Rush/SLA/auto-escalation recipient resolution regex-matched the raw branch string against `users.branch_id`, so **'AL KARAMA' entries resolved to ZERO recipients** → branch manager (Lakshman/133) & director (Shinoj/012) silently missed alerts. 'KARAMA' entries worked.
+- Added `_branch_role_recipients(branch, role)` in `routes/walk_ins.py` → resolves via `normalize_branch()` so every spelling maps to one canonical key. Applied to **all three** branch-specific paths: `check_rush_and_alert`, `check_unattended_sla`, auto-escalation. Also normalized `get_branch_staff_count` (previously returned 0/0 for 'AL KARAMA' → now 27/20). Verified: KARAMA / AL KARAMA / Al Karama all resolve to manager=133, director includes 012.
+
+### B. Cross-branch leak — Lakshman got the HAMDAN daily summary
+The Branches master had stale ownership: **Hamdan.manager_id=133 (Lakshman)** and **Barsha.director_id=012 (Shinoj)**, contradicting both employees' posting branch (KARAMA). `walk_in_summary._resolve_recipient_ids` blindly trusted those master IDs.
+- Hardened: added `_belongs_to_branch()` — a branch-master manager_id/director_id is only honored when that employee's ACTUAL posting (branch_id / assigned_branches) matches the branch. Stale IDs can no longer misroute.
+- Data: cleared the two wrong master IDs (Hamdan.manager_id, Barsha.director_id). Verified: even with a forced stale manager_id=133, Hamdan no longer includes Lakshman; KARAMA correctly includes 133 & 012.
+
+### C. Time discrepancy — portal showed UTC, schedules fire in UAE (GST, UTC+4)
+"Last sent 08:00" was UTC; the brief actually fires 12:00 noon UAE → the 4-hour gap.
+- Added `fmtDateTimeGST(utcValue)` in `static/js/util-datefmt.js` (UTC→UTC+4, ' GST' label, handles bare/Z/+00:00 ISO + day rollover). Applied to Email Settings "Last sent" badge + activity log, task-management timestamps, scheduled-reports. Verified in portal: Sales Report "Last sent 06/06/2026 14:51 GST", Morning Brief "12:00 GST".
+
+Tests: `tests/test_v213_126_walkin_branch_and_gst.py` (4 deterministic). Full suite: **239 passed, 2524 skipped**. Both route files lint-clean (also fixed a pre-existing F541).
+
+
 ## 2026-06-06 (fork) — Daily Sales Report (PDF) scheduler finalized (v213.125)
 
 Resumed the in-progress P0 item. The scheduler backend (`routes/sales_report_scheduler.py`) was already wired; this session fixed the broken portal UI + a persistence bug, then verified end-to-end with a real send.

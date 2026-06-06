@@ -437,7 +437,7 @@ async function tmShowDetail(taskId) {
   html += '<div><strong>Assigned By:</strong> '+tmUserName(task.assigned_by)+' ('+task.assigned_by+')</div>';
   html += '<div><strong>Due Date:</strong> <span style="'+(isOverdue?'color:#EF4444;font-weight:600':'')+'">'+(task.due_date?window.fmtDate(task.due_date):'None')+'</span></div>';
   html += '<div><strong>Category:</strong> <span style="text-transform:capitalize">'+(task.category||'general')+'</span></div>';
-  html += '<div><strong>Created:</strong> '+(task.created_at?window.fmtDateTimeStr(task.created_at):'-')+'</div>';
+  html += '<div><strong>Created:</strong> '+(task.created_at?window.fmtDateTimeGST(task.created_at):'-')+'</div>';
   if (task.is_recurring) html += '<div><strong>Recurring:</strong> '+(task.recurrence_pattern||'daily')+'</div>';
   if (task.dependencies && task.dependencies.length > 0) html += '<div style="grid-column:1/3"><strong>Dependencies:</strong> '+task.dependencies.join(', ')+'</div>';
   html += '</div>';
@@ -484,7 +484,7 @@ async function tmShowDetail(taskId) {
   html += '<div style="margin-bottom:16px"><h4 style="font-size:14px;margin-bottom:8px">Comments ('+(task.comments||[]).length+')</h4>';
   (task.comments||[]).forEach(cm => {
     html += '<div style="background:#F9FAFB;border-radius:8px;padding:10px;margin-bottom:6px">';
-    html += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><strong style="font-size:12px;color:#C04365">'+(cm.employee_name||cm.employee_id)+'</strong><span style="font-size:11px;color:#999">'+(cm.created_at?window.fmtDateTimeStr(cm.created_at):'-')+'</span></div>';
+    html += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><strong style="font-size:12px;color:#C04365">'+(cm.employee_name||cm.employee_id)+'</strong><span style="font-size:11px;color:#999">'+(cm.created_at?window.fmtDateTimeGST(cm.created_at):'-')+'</span></div>';
     html += '<div style="font-size:13px;line-height:1.4">'+cm.text+'</div></div>';
   });
   html += '<div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="tm-comment-input" data-testid="tm-comment-input" placeholder="Add a comment..." style="flex:1;padding:8px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
@@ -902,9 +902,9 @@ function tmExportCSV() {
       stTotal,
       stDone,
       (t.comments||[]).length,
-      t.created_at?window.fmtDateTimeStr(t.created_at):'',
-      t.accepted_at?window.fmtDateTimeStr(t.accepted_at):'',
-      t.completed_at?window.fmtDateTimeStr(t.completed_at):''
+      t.created_at?window.fmtDateTimeGST(t.created_at):'',
+      t.accepted_at?window.fmtDateTimeGST(t.accepted_at):'',
+      t.completed_at?window.fmtDateTimeGST(t.completed_at):''
     ].join(',');
   });
 
