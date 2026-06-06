@@ -1,5 +1,16 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Cross-field date sanity checks (v213.123)
+
+Per user request, on top of single-date validation (v213.122):
+
+### `static/js/employees.js`
+- `_dateToNum(str)` → comparable YYYYMMDD (null if empty/invalid). `_flagDateField(id,msg)` marks a field red + custom inline message. `_dateApplyState` now resets the inline message to the default single-date text when it flags, so a stale cross-field message never leaks.
+- `_validateDateLogic(prefix)`: blocks save (Add + Edit) when **Passport / Emirates ID / Visa expiry precedes its issue date**, or when **Date of Joining precedes Date of Birth**. Only compares when both dates are present and individually valid; equal dates are allowed.
+- Verified live (emp 012): Passport Issue 10/05/2020 + Expiry 09/05/2019 → expiry field red (`rgb(220,38,38)`) + inline "Expiry is before the issue date"; `_validateDateLogic` returned the blocking message. Node logic checks 6/6 pass.
+- Tests: `test_portal_cross_field_date_logic` added (10/10 file total). JS valid; backend healthy.
+
+
 ## 2026-06-06 (fork) — Inline DD/MM/YYYY date validation (v213.122)
 
 Per user request: stop admins saving impossible/incomplete dates into employee profiles.

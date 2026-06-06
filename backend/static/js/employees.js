@@ -86,7 +86,10 @@ function _dateApplyState(inp, force){
   else if(v.length > 0 && force) bad = true;
   inp.style.borderColor = bad ? '#dc2626' : '#F0D4DB';
   inp.style.backgroundColor = bad ? '#FEF2F2' : '';
-  if(err) err.style.display = bad ? 'block' : 'none';
+  if(err){
+    if(bad){ err.textContent = 'Invalid date — enter a real DD/MM/YYYY'; err.style.display = 'block'; }
+    else { err.style.display = 'none'; }
+  }
   return !bad;
 }
 function _dateMask(inp){
@@ -135,6 +138,46 @@ function _validateDateFields(prefix){
     if(el && el.value && !_dateApplyState(el, true)) bad.push(f.replace(/_/g,' '));
   });
   return bad;
+}
+// DD/MM/YYYY -> comparable YYYYMMDD number, or null if empty/invalid.
+function _dateToNum(str){
+  const m = String(str||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if(!m || !_isRealDate(m[1],m[2],m[3])) return null;
+  return +(m[3]+m[2]+m[1]);
+}
+function _flagDateField(id, msg){
+  const el = document.getElementById(id);
+  if(!el) return;
+  el.style.borderColor = '#dc2626';
+  el.style.backgroundColor = '#FEF2F2';
+  const e = document.getElementById(id+'_err');
+  if(e){ e.textContent = msg; e.style.display = 'block'; }
+}
+// Cross-field sanity: a document's expiry can't precede its issue date, and a
+// person can't join before they were born. Only checks when both dates are
+// present AND individually valid. Returns human-readable error messages.
+function _validateDateLogic(prefix){
+  const errs = [];
+  const pairs = [
+    ['passport_issue_date','passport_expiry','Passport Expiry is before its Issue Date'],
+    ['emirates_id_issue_date','emirates_id_expiry','Emirates ID Expiry is before its Issue Date'],
+    ['visa_issue_date','visa_expiry','Visa Expiry is before its Issue Date'],
+  ];
+  pairs.forEach(p=>{
+    const iss = _dateToNum((document.getElementById(prefix+p[0])||{}).value);
+    const exp = _dateToNum((document.getElementById(prefix+p[1])||{}).value);
+    if(iss!==null && exp!==null && exp < iss){
+      errs.push(p[2]);
+      _flagDateField(prefix+p[1], 'Expiry is before the issue date');
+    }
+  });
+  const dob = _dateToNum((document.getElementById(prefix+'date_of_birth')||{}).value);
+  const doj = _dateToNum((document.getElementById(prefix+'date_of_joining')||{}).value);
+  if(dob!==null && doj!==null && doj < dob){
+    errs.push('Date of Joining is before Date of Birth');
+    _flagDateField(prefix+'date_of_joining', 'Joining date is before date of birth');
+  }
+  return errs;
 }
 
 
@@ -687,6 +730,8 @@ async function submitCreateEmployee() {
   
   const _badDatesC = _validateDateFields('emp-');
   if(_badDatesC.length){ alert('Please fix these date field(s): '+_badDatesC.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
+  const _dateLogicC = _validateDateLogic('emp-');
+  if(_dateLogicC.length){ alert('Please fix these date issues:\n• '+_dateLogicC.join('\n• ')); return; }
   
   try {
     const res = await fetch(API+'/employees/full?requested_by='+currentUser.employee_id, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -982,6 +1027,8 @@ async function submitEditEmployee(eid) {
   }
   const _badDatesE = _validateDateFields('edit-');
   if(_badDatesE.length){ alert('Please fix these date field(s): '+_badDatesE.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
+  const _dateLogicE = _validateDateLogic('edit-');
+  if(_dateLogicE.length){ alert('Please fix these date issues:\n• '+_dateLogicE.join('\n• ')); return; }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(res.ok) { alert('Employee updated!'); closeEmployeeModal(); navigate('users'); }
