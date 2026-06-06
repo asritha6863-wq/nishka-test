@@ -30,6 +30,20 @@ async function renderWalkInsAdmin(c) {
         <button onclick="wiExportCSV()" style="padding:9px 14px;background:#fff;color:#10B981;border:1px solid #10B981;border-radius:6px;font-weight:600;cursor:pointer;">Export CSV</button>
       </div>
 
+      <!-- Notification Routing -->
+      <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:14px;margin-bottom:16px;">
+        <h3 style="margin:0 0 4px 0;color:#8B1A3A;">🔔 Notification Routing</h3>
+        <p style="color:#64748B;font-size:12px;margin:0 0 10px 0;">See exactly who receives each walk-in alert for a branch — catch a mis-posting before it goes out.</p>
+        <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <label style="display:block;font-weight:600;font-size:12px;color:#6B7280;">Branch</label>
+            <select id="wi-rt-branch" data-testid="walkin-routing-branch" style="padding:8px;border:1px solid #E5E7EB;border-radius:6px;min-width:200px;"></select>
+          </div>
+          <button onclick="wiLoadRouting()" data-testid="walkin-routing-check-btn" style="padding:9px 18px;background:#8B1A3A;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">Check Routing</button>
+        </div>
+        <div id="wi-routing" data-testid="walkin-routing-result" style="color:#64748B;">Pick a branch and click <strong>Check Routing</strong>.</div>
+      </div>
+
       <!-- Stats Tiles -->
       <div id="wi-stats" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;"></div>
 
@@ -54,13 +68,63 @@ async function wiLoadBranches() {
     const r = await fetch(API + '/branches');
     const list = await r.json();
     const sel = document.getElementById('wi-branch');
+    const rt = document.getElementById('wi-rt-branch');
     for (const b of (list || [])) {
+      const val = b.branch_code || b.name || b.code;
+      const txt = b.name || b.branch_code;
       const o = document.createElement('option');
-      o.value = b.branch_code || b.name || b.code;
-      o.textContent = b.name || b.branch_code;
+      o.value = val; o.textContent = txt;
       sel.appendChild(o);
+      if (rt) {
+        const o2 = document.createElement('option');
+        o2.value = val; o2.textContent = txt;
+        rt.appendChild(o2);
+      }
     }
   } catch (e) { /* silent */ }
+}
+
+async function wiLoadRouting() {
+  const sel = document.getElementById('wi-rt-branch');
+  const branch = sel ? sel.value : '';
+  const box = document.getElementById('wi-routing');
+  if (!branch) { box.innerHTML = '<span style="color:#DC2626">Select a branch first.</span>'; return; }
+  box.innerHTML = 'Resolving recipients…';
+  try {
+    const r = await fetch(API + '/walk-ins/notification-routing?branch=' + encodeURIComponent(branch));
+    const data = await r.json();
+    if (!data || !data.channels) { box.innerHTML = '<span style="color:#DC2626">No data returned.</span>'; return; }
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    box.innerHTML = data.channels.map(ch => {
+      const recips = ch.recipients || [];
+      const rows = recips.length
+        ? recips.map(p => `<tr style="border-top:1px solid #F1F5F9">
+            <td style="padding:6px 10px;font-family:monospace">${esc(p.employee_id)}</td>
+            <td style="padding:6px 10px">${esc(p.name)}</td>
+            <td style="padding:6px 10px"><span style="background:#EEF2FF;color:#4361ee;padding:2px 8px;border-radius:10px;font-size:11px">${esc(p.role)}</span></td>
+            <td style="padding:6px 10px;font-size:12px">${p.email ? esc(p.email) : '<span style="color:#DC2626">— none —</span>'}</td>
+            <td style="padding:6px 10px;font-size:12px">${p.whatsapp ? esc(p.whatsapp) : '<span style="color:#DC2626">— none —</span>'}</td>
+          </tr>`).join('')
+        : `<tr><td colspan="5" style="padding:8px 10px;color:#DC2626;font-weight:600">⚠ No recipients — this alert would reach NOBODY.</td></tr>`;
+      const count = recips.length;
+      const badge = count ? `${count} recipient${count > 1 ? 's' : ''}` : 'EMPTY';
+      const badgeColor = count ? '#10B981' : '#DC2626';
+      return `<div style="margin-bottom:14px;border:1px solid #E5E7EB;border-radius:8px;overflow:hidden">
+        <div style="background:#F9FAFB;padding:8px 12px;font-weight:600;color:#1A1A2E;display:flex;justify-content:space-between;align-items:center">
+          <span>${esc(ch.label)}</span>
+          <span style="color:${badgeColor};font-size:12px">${badge} <span style="color:#9CA3AF;font-weight:400">· roles: ${esc((ch.roles||[]).join(', '))}</span></span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead><tr style="color:#6B7280;text-align:left">
+            <th style="padding:6px 10px">ID</th><th style="padding:6px 10px">Name</th><th style="padding:6px 10px">Role</th><th style="padding:6px 10px">Email</th><th style="padding:6px 10px">WhatsApp</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+    }).join('') + `<div style="font-size:11px;color:#9CA3AF;margin-top:4px">Branch resolved as: <strong>${esc(data.branch)}</strong></div>`;
+  } catch (e) {
+    box.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>';
+  }
 }
 
 async function wiRefresh() {

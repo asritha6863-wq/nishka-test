@@ -71,6 +71,25 @@ def normalize_branch(name: Optional[str]) -> str:
     return upper
 
 
+def branch_match_regex(name: Optional[str]) -> dict:
+    """A Mongo case-insensitive regex matching EVERY known spelling of a
+    branch's canonical form. Use for queries against collections whose `branch`
+    field may hold mixed spellings (walk-ins, targets, invoices), e.g.::
+
+        db.x.find({"branch": branch_match_regex("KARAMA")})
+
+    matches 'KARAMA', 'Al Karama', 'AL KARAMA', etc. — so a store-name
+    capitalization/spelling mismatch can never hide rows again.
+    """
+    canon = normalize_branch(name)
+    variants = {k for k, v in _BRANCH_ALIAS_MAP.items() if v == canon}
+    variants.add(canon)
+    alts = "|".join(sorted(re.escape(v) for v in variants if v))
+    if not alts:
+        alts = re.escape(canon)
+    return {"$regex": f"^({alts})$", "$options": "i"}
+
+
 async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[List[str]]:
     """Return list of normalized branches the user can access.
 

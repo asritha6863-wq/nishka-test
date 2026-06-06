@@ -134,6 +134,69 @@ async def _branch_role_recipients(branch: str, role: str) -> list:
     return out
 
 
+@router.get("/notification-routing")
+async def notification_routing(branch: str = Query(..., description="Branch name (any spelling)")):
+    """Preview exactly who receives each walk-in alert for a branch — so a
+    mis-posting (wrong/empty recipient list) is caught before it goes out.
+    Resolution mirrors the live alert paths (branch-normalized)."""
+    canon = normalize_branch(branch)
+    esc = await get_escalation_settings()
+    rush_tiers = esc.get("rush_tiers", DEFAULT_RUSH_SETTINGS["tiers"])
+    sla_roles = (esc.get("unattended_sla") or {}).get("notify_roles", ["manager"])
+    GLOBAL = {"coo", "md", "chairman", "superadmin", "hr"}
+
+    async def _resolve(roles):
+        ids = set()
+        for role in roles or []:
+            if role in GLOBAL:
+                async for u in db.users.find({"role": role}, {"_id": 0, "employee_id": 1}):
+                    ids.add(u["employee_id"])
+            else:
+                for eid in await _branch_role_recipients(canon, role):
+                    ids.add(eid)
+        return ids
+
+    async def _detail(ids):
+        out = []
+        async for u in db.users.find(
+            {"employee_id": {"$in": list(ids)}},
+            {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
+             "email": 1, "work_email": 1, "mobile_number": 1},
+        ):
+            out.append({
+                "employee_id": u.get("employee_id"),
+                "name": u.get("name") or "",
+                "role": u.get("role") or "",
+                "email": u.get("email") or u.get("work_email") or "",
+                "whatsapp": u.get("mobile_number") or "",
+            })
+        return sorted(out, key=lambda x: (x["role"], x["name"]))
+
+    channels = [{
+        "key": "daily_summary",
+        "label": "Daily Walk-In Summary",
+        "roles": ["manager", "director"],
+        "recipients": await _detail(await _resolve(["manager", "director"])),
+    }]
+    for tier in rush_tiers:
+        if not tier.get("enabled", True):
+            continue
+        roles = tier.get("notify_roles", [])
+        channels.append({
+            "key": f"rush_l{tier.get('level')}",
+            "label": f"{tier.get('label', 'Rush')} (\u2265{tier.get('groups')} groups)",
+            "roles": roles,
+            "recipients": await _detail(await _resolve(roles)),
+        })
+    channels.append({
+        "key": "unattended_sla",
+        "label": "Unattended SLA",
+        "roles": sla_roles,
+        "recipients": await _detail(await _resolve(sla_roles)),
+    })
+    return {"branch": canon, "channels": channels}
+
+
 async def check_rush_and_alert(branch: str, employee_name: str):
     """Check if rush thresholds are exceeded and send tiered alerts."""
     from helpers.notifications import create_notification, create_bulk_notifications
@@ -470,7 +533,7 @@ async def record_live_entry(entry: LiveWalkInEntry):
     if not user:
         raise HTTPException(404, "Employee not found")
 
-    branch = (entry.branch or user.get("branch_id", "")).upper()
+    branch = normalize_branch(entry.branch or user.get("branch_id", ""))
     if not branch:
         raise HTTPException(400, "Branch not determined")
 

@@ -1,5 +1,28 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Branch-match hardening, store-name standardization, Notification Routing panel (v213.127)
+
+Follow-up to the walk-in routing fixes, all user-approved.
+
+### Hardened the same "AL KARAMA"/"KARAMA" defect in 2 more modules
+- `helpers/branch_scope.py`: added `branch_match_regex(name)` — a case-insensitive Mongo regex matching EVERY known spelling of a branch's canonical form.
+- `gp_distribution.py`: GP-target lookup + history aggregation now use `branch_match_regex` (was raw `^{branch}$` → could miss "Al Karama" rows).
+- `unassigned_director_reminder.py`: existing-director lookup now uses `branch_match_regex`.
+
+### Store-name standardization (at source + data migration)
+- Walk-in live-entry creation now stores `normalize_branch(...)` (canonical) instead of raw `.upper()` — new entries can't split into "AL KARAMA"/"KARAMA" again.
+- One-time migration folded existing records: walk_in_live_entries (14), walk_ins (6), rush_alerts (5) → "AL KARAMA"→"KARAMA". Other walk-in collections already canonical.
+
+### NEW: Notification Routing health panel (Walk-Ins Admin)
+- Backend: `GET /api/walk-ins/notification-routing?branch=` returns, per alert (Daily Summary, each Rush tier, Unattended SLA), the exact resolved recipients (id, name, role, email, WhatsApp) using the same normalized logic as the live paths. Empty lists are flagged.
+- Portal: a "🔔 Notification Routing" card in Walk-Ins Admin — pick a branch → see who gets each alert, so a mis-posting is caught before it goes out. Verified visually (KARAMA → Shinoj/012 + Lakshman/133 + directors; High Rush → all COOs).
+
+Tests: `tests/test_v213_127_branch_match_and_routing.py` (5 deterministic). Full suite: **244 passed, 2524 skipped**. Lints clean.
+
+### Open: designation/role "caps" bugs
+DB audit shows roles are clean lowercase and designations consistent UPPERCASE (no case-collisions), so any remaining "caps" issue is likely a specific UI dropdown/filter screen. Awaiting concrete examples (screen + employee/store) from the user to target precisely.
+
+
 ## 2026-06-06 (fork) — Walk-in notification routing + GST timestamps (v213.126)
 
 User report: "Lakshman got Hamdan notifications", Lakshman & Shinoj NOT getting walk-in escalations, and portal times don't match WhatsApp times. Three confirmed root causes, all fixed.

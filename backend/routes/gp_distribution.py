@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from database import db, EMERGENT_AVAILABLE, EMERGENT_LLM_KEY, LlmChat, UserMessage
-from helpers.branch_scope import normalize_branch
+from helpers.branch_scope import normalize_branch, branch_match_regex
 from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
 
 router = APIRouter(prefix="/api", tags=["Targets"])
@@ -57,7 +57,7 @@ async def get_distribution_team(
     # 1. Branch GP target from the HR "Store Sales Targets" screen.
     gp_doc = await db[SALES_TARGETS_COL].find_one(
         {"category": "gp", "month": month, "year": year,
-         "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
+         "branch_id": branch_match_regex(branch)},
         {"_id": 0, "target": 1},
     )
     branch_gp_target = float(gp_doc.get("target")) if gp_doc else 0.0
@@ -105,7 +105,7 @@ async def get_distribution_team(
     sp_gp = {}
     pipeline = [
         {"$match": {"date": {"$gte": date_from, "$lte": date_to},
-                    "branch": {"$regex": f"^{canon}$", "$options": "i"}}},
+                    "branch": branch_match_regex(canon)}},
         {"$group": {"_id": "$sales_person", "gp": {"$sum": "$profit"}}},
     ]
     async for r in db.sales_invoices.aggregate(pipeline):
