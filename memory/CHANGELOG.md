@@ -1,5 +1,26 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Daily Sales Report (PDF) scheduler finalized (v213.125)
+
+Resumed the in-progress P0 item. The scheduler backend (`routes/sales_report_scheduler.py`) was already wired; this session fixed the broken portal UI + a persistence bug, then verified end-to-end with a real send.
+
+### Bugs fixed
+- **Corrupted `static/js/email-settings.js` tail (P0 blocker):** the prior fork left a duplicated/garbled block (a dangling `="color…` line + a second `_esToggleFreq`) → **JS SyntaxError that broke the entire Email Settings page**. Removed the garbage; `node -c` clean.
+- **Monthly "on day N" control never rendered:** the save logic + `_esToggleFreq()` referenced `es-freq-`/`es-dom-` elements that were never drawn. Added a Frequency dropdown (Weekly / Monthly-on-day-N) + day-of-month selector to the Sales Report card (only), with show/hide on change.
+- **`frequency`/`day_of_month` silently dropped by the API:** `SchedulerPatch` (in `routes/email_settings.py`) lacked these two fields, so Pydantic stripped them on PUT → the monthly schedule could never persist. Added both fields. Confirmed round-trip via API.
+- **Sales-report recipient chips didn't render on load:** added `sales_report` to the `_esRenderChips` init loop.
+- **`PUBLIC_BASE_URL` pointed at the dead `nishka-perf-mgmt-7` host** (404s on every `/api/*`) → the WhatsApp PDF download link (and all audit links) were broken. Repointed to the live backend host `scheduler-jobs.preview.emergentagent.com`. WhatsApp link now resolves (HTTP 200, application/pdf).
+
+### Verified (real send, per user request — option b, recipient Javeed/007)
+- `POST /api/email-settings/sales-report/run-now` → `sent:1, whatsapp_sent:1, failures:[]` for 05/06/2026 (whole-company scope, since 007 = COO).
+- Activity Log shows both rows **OK**; health badge green. PDF valid (25.5 KB). Screenshot confirms the Monthly-on-day-N control renders (`display:flex`, day=15) and the 007 recipient chip.
+- Tests: `tests/test_v213_125_sales_report_scheduler.py` (5 deterministic) — all pass. Full suite: **235 passed, 2524 skipped**.
+- Final live config: `sales_report` enabled, **weekly/all-days** (daily) @ 08:30 UAE, Email+WhatsApp, recipient 007. User can adjust frequency/recipients in the portal.
+
+### ⚠️ Env note for next agent
+`frontend/.env` `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7…`) is STALE and 404s on `/api/*`. The **live backend** is `EXPO_PUBLIC_BACKEND_URL` = `https://scheduler-jobs.preview.emergentagent.com` (serves `/api/*` and `/api/portal`). Use that host for curl/screenshots in this pod.
+
+
 ## 2026-06-06 (fork) — Walk-In Tracker blank-screen fix + document-expiry badges
 
 ### Bug fix: Walk-In Tracker went blank for everyone (`app/walk-ins.tsx`)

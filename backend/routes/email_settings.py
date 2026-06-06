@@ -50,6 +50,8 @@ class SchedulerPatch(BaseModel):
     recipient_employee_ids: Optional[List[str]] = None
     recipient_roles: Optional[List[str]] = None
     whatsapp_recipients: Optional[List[str]] = None
+    frequency: Optional[str] = None       # 'weekly' | 'monthly'
+    day_of_month: Optional[int] = None    # 1..31 (used when frequency='monthly')
 
 
 class SettingsPatch(BaseModel):

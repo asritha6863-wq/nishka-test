@@ -202,12 +202,34 @@ function _esRenderSchedulers() {
     const channels = s.channels || { email: true, whatsapp: false };
     const isManual = !isReport && (s.recipients || []).length === 0;
 
+    const isSalesReport = (s.key === 'sales_report');
+    const freq = s.frequency || 'weekly';
+    const dom = s.day_of_month || 1;
+    const domOpts = Array.from({ length: 31 }, (_, i) => i + 1)
+      .map(d => `<option value="${d}" ${dom === d ? 'selected' : ''}>${d}</option>`).join('');
+    const freqRow = isSalesReport ? `
+      <span style="color:#6B7280;font-weight:600;padding-top:5px">Frequency:</span>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <select id="es-freq-${s.key}" data-testid="es-freq-${s.key}" onchange="_esToggleFreq('${s.key}')" style="${inp}">
+          <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>Weekly (specific days)</option>
+          <option value="monthly" ${freq === 'monthly' ? 'selected' : ''}>Monthly (on day N)</option>
+        </select>
+        <span id="es-dom-wrap-${s.key}" style="display:${freq === 'monthly' ? 'inline-flex' : 'none'};align-items:center;gap:6px;font-size:12px;color:#374151">
+          on day
+          <select id="es-dom-${s.key}" data-testid="es-dom-${s.key}" style="${inp};width:70px">${domOpts}</select>
+          of each month
+        </span>
+      </div>
+    ` : '';
+
     let body;
     if (isReport) {
       body = `
         <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;font-size:12px">
           <span style="color:#6B7280;font-weight:600;padding-top:5px">Fire Time UAE:</span>
           <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'09:00'}" style="width:120px;${inp}" />
+
+          ${freqRow}
 
           <span style="color:#6B7280;font-weight:600">Days:</span>
           <div>${daysHtml}</div>
@@ -291,7 +313,7 @@ function _esRenderSchedulers() {
   `;
   host.innerHTML = h;
   (_esState.schedulers || []).forEach((s) => {
-    if (s.key === 'morning_brief' || s.key === 'weekly_radar') _esRenderChips(s.key);
+    if (s.key === 'morning_brief' || s.key === 'weekly_radar' || s.key === 'sales_report') _esRenderChips(s.key);
   });
 }
 
@@ -485,23 +507,6 @@ async function _esRunSalesReport() {
     if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
     if (parts.length) {
       t.innerHTML = '<span style="color:#10B981;font-weight:600">Sales Report sent: ' + parts.join(' + ') + ' (for ' + (data.day || 'yesterday') + ').</span>';
-    } else if (data.skipped) {
-      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
-    } else {
-      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check the activity log below.</span>';
-    }
-    setTimeout(() => _esLoad(), 1500);
-  } catch (e) {
-    t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
-  }
-}
-
-function _esToggleFreq(key) {
-  const sel = document.getElementById('es-freq-' + key);
-  const wrap = document.getElementById('es-dom-wrap-' + key);
-  if (sel && wrap) wrap.style.display = (sel.value === 'monthly') ? 'inline-flex' : 'none';
-}
-="color:#10B981;font-weight:600">Sales Report sent: ' + parts.join(' + ') + ' (for ' + (data.day || 'yesterday') + ').</span>';
     } else if (data.skipped) {
       t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
     } else {
