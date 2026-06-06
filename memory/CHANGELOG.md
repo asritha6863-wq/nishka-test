@@ -1,5 +1,22 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — Portal Employee Mgmt sync fixes: Gender + DD/MM/YYYY date picker (v213.120)
+
+User report: "Employee Management (Portal) not synchronised with Employee Profile (Frontend)" — Gender showed `--` in Portal edit form but `MALE` in RN app, and the native `<input type="date">` rendered in browser locale (YYYY-MM-DD) instead of mandated DD/MM/YYYY. Chose option C (text box + calendar picker).
+
+### Fixes (`static/js/employees.js`)
+- **Gender blank bug — root cause:** edit dropdown options were `Male/Female` but DB stores UPPERCASE `MALE/FEMALE`, so the exact-case `===` check never matched → nothing selected. Fixed to UPPERCASE options + case-insensitive match `((u.gender||'').toUpperCase()===g)`. Verified live on emp 001 → shows `MALE`.
+- **Date fields → DD/MM/YYYY:** new reusable helpers `_dateField(id, isoValue)`, `_dateMask(inp)`, `_datePickSync(pk)`. Renders a masked text box (auto-inserts slashes, e.g. `25101986`→`25/10/1986`, placeholder DD/MM/YYYY) + a lucide calendar SVG with a transparent native `<input type="date">` overlay that opens the OS picker and writes back DD/MM/YYYY. Replaced ALL visible native date inputs in BOTH the Add and Edit employee forms (DOB, Joining, Passport issue/expiry, Emirates ID issue/expiry, Visa issue/expiry, Labour Card, Insurance). Verified live: DOB shows `20/07/1985`, DOJ `01/05/2023`.
+
+### Backend (`routes/users.py`)
+- Added DD/MM/YYYY (and DD-MM-YYYY) → ISO `YYYY-MM-DD` normalization in BOTH `create_employee_full` and `update_employee_full` (`_dmy_date_fields`, includes labour_card_expiry + insurance_card_expiry) so the masked text input round-trips correctly and the RN frontend keeps reading ISO dates. (`update_user`/`PUT /users/{id}` already had this.)
+- Cleared 13 pre-existing ruff blockers in this file (bare `except:` → `except Exception:`; split 2 E702 semicolon lines that re-popped already-removed `_id`/`password`). Behavior-preserving.
+
+### Tests
+- `tests/test_v213_120_portal_date_gender.py` (7 passing, deterministic) — DD/MM/YYYY→ISO transform incl. single-digit + dash forms, ISO left untouched, both endpoints contain normalization, gender match is case-insensitive, no native date inputs remain.
+- NOTE: live SAVE round-trip not exercised because preview Safety Mode blocks writes; logic covered by unit tests + GET `_iso` mapping.
+
+
 ## 2026-06-05 (fork) — WhatsApp LIVE + multi-channel Notification Schedules (v213.119)
 
 ### WhatsApp delivery UNBLOCKED 🎉 (root cause = language code)

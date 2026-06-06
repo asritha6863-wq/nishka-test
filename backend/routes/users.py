@@ -500,7 +500,7 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
     user_dict.pop("_id", None)
     user_dict.pop("password")
 
-    user_dict.pop("_id", None); user_dict.pop("password", None); return user_dict
+    return user_dict
 
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
@@ -545,6 +545,16 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     for field in TEXT_FIELDS_UPPER_CREATE:
         if field in employee_dict and isinstance(employee_dict[field], str):
             employee_dict[field] = employee_dict[field].strip().upper()
+    # Normalize date fields: convert DD/MM/YYYY (or DD-MM-YYYY) to ISO YYYY-MM-DD
+    _dmy_date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
+                        'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
+                        'labour_card_expiry','insurance_card_expiry']
+    for _df in _dmy_date_fields:
+        _v = employee_dict.get(_df)
+        if _v and isinstance(_v, str):
+            _m = re.match(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$', _v.strip())
+            if _m:
+                employee_dict[_df] = f"{_m.group(3)}-{_m.group(2).zfill(2)}-{_m.group(1).zfill(2)}"
     # Strip numbers from name fields
     NAME_FIELDS = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
     for field in NAME_FIELDS:
@@ -615,7 +625,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
                         "alert_threshold_days": alert_days,
                         "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                     })
-            except:
+            except Exception:
                 pass
     
     check_expiry(employee_data.passport_expiry, "Passport", "passport")
@@ -678,7 +688,7 @@ async def get_next_employee_id(prefix: str = "EMP"):
             num = int(num_part)
             if num > max_num:
                 max_num = num
-        except:
+        except Exception:
             continue
     
     next_num = max_num + 1
@@ -700,7 +710,7 @@ async def generate_password_from_dob(dob: str):
             try:
                 date_obj = datetime.strptime(dob, fmt)
                 break
-            except:
+            except Exception:
                 continue
         
         if not date_obj:
@@ -752,7 +762,7 @@ async def get_today_celebrations():
                         "years": age,
                         "message": f"Happy {age}th Birthday!"
                     })
-            except:
+            except Exception:
                 pass
         
         # Check wedding anniversary
@@ -771,7 +781,7 @@ async def get_today_celebrations():
                         "years": years,
                         "message": f"Happy {years} Year Wedding Anniversary!"
                     })
-            except:
+            except Exception:
                 pass
         
         # Check work anniversary
@@ -790,7 +800,7 @@ async def get_today_celebrations():
                         "years": years,
                         "message": f"Congratulations on completing {years} years with us!"
                     })
-            except:
+            except Exception:
                 pass
     
     # Count totals
@@ -860,7 +870,7 @@ async def get_expiring_documents():
                             "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning",
                             "threshold_days": info["days"]
                         })
-                except:
+                except Exception:
                     pass
     
     # Sort by days until expiry
@@ -920,7 +930,7 @@ async def get_employee_full(employee_id: str):
                         "alert_threshold_days": alert_days,
                         "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                     })
-            except:
+            except Exception:
                 pass
     
     check_expiry(employee.get("passport_expiry"), "Passport", "passport")
@@ -1005,6 +1015,16 @@ async def update_employee_full(employee_id: str, update_data: dict):
         update_data["email"] = update_data["email"].strip().lower()
     if "hobbies" in update_data and isinstance(update_data["hobbies"], list):
         update_data["hobbies"] = [h.strip().upper() for h in update_data["hobbies"] if isinstance(h, str)]
+    # Normalize date fields: convert DD/MM/YYYY (or DD-MM-YYYY) to ISO YYYY-MM-DD
+    _dmy_date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
+                        'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
+                        'labour_card_expiry','insurance_card_expiry']
+    for _df in _dmy_date_fields:
+        _v = update_data.get(_df)
+        if _v and isinstance(_v, str):
+            _m = re.match(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$', _v.strip())
+            if _m:
+                update_data[_df] = f"{_m.group(3)}-{_m.group(2).zfill(2)}-{_m.group(1).zfill(2)}"
     
     # Recalculate name if name parts are updated
     if any(k in update_data for k in ["first_name", "middle_name", "last_name"]):
@@ -1085,7 +1105,7 @@ async def get_expiring_documents_list(days: int = None):
                             "threshold_days": threshold,
                             "status": "expired" if days_until < 0 else "critical" if days_until <= 30 else "warning"
                         })
-                except:
+                except Exception:
                     pass
         
         check_expiry(emp.get("passport_expiry"), "Passport", "passport")
@@ -1520,7 +1540,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
     updated.pop("password", None)
-    updated.pop("_id", None); updated.pop("password", None); return updated
+    return updated
 
 
 @router.post("/users/{employee_id}/profile-picture")

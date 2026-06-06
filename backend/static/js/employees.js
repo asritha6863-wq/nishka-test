@@ -58,6 +58,43 @@ if(!document.getElementById('_emp_sel_closer')){
   });
 }
 
+// ===== DD/MM/YYYY date field with calendar picker (UAE format, strict) =====
+// Renders a visible text box that ALWAYS shows DD/MM/YYYY (auto-masked while
+// typing) plus a small calendar button that opens the browser's native picker
+// (kept transparent/off the visible flow so the OS locale's YYYY-MM-DD never
+// leaks). The text box keeps the field id the save code reads; on save it sends
+// DD/MM/YYYY and the backend normalizes it to ISO. isoValue is YYYY-MM-DD.
+function _dateMask(inp){
+  let v = String(inp.value).replace(/[^0-9]/g,'').slice(0,8);
+  let out = v;
+  if(v.length > 4) out = v.slice(0,2)+'/'+v.slice(2,4)+'/'+v.slice(4);
+  else if(v.length > 2) out = v.slice(0,2)+'/'+v.slice(2);
+  inp.value = out;
+  const pk = document.getElementById(inp.id+'_pick');
+  if(pk){
+    const m = out.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    pk.value = m ? (m[3]+'-'+m[2]+'-'+m[1]) : '';
+  }
+}
+function _datePickSync(pk){
+  const txt = document.getElementById(pk.id.replace(/_pick$/,''));
+  if(txt && pk.value){
+    const m = pk.value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if(m) txt.value = m[3]+'/'+m[2]+'/'+m[1];
+  }
+}
+function _dateField(id, isoValue){
+  const iso = isoValue || '';
+  const disp = (window.fmtDate ? fmtDate(iso) : iso);
+  let h = '<div style="position:relative">';
+  h += '<input type="text" id="'+id+'" value="'+(disp||'')+'" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric" autocomplete="off" oninput="_dateMask(this)" style="width:100%;padding:8px;padding-right:36px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;box-sizing:border-box">';
+  h += '<span style="position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;display:flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C04365" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>';
+  h += '<input type="date" id="'+id+'_pick" value="'+iso+'" onchange="_datePickSync(this)" onclick="try{this.showPicker()}catch(e){}" title="Pick date" style="position:absolute;right:0;top:0;width:36px;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0">';
+  h += '</div>';
+  return h;
+}
+
+
 
 async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
@@ -409,7 +446,7 @@ function showCreateEmployeeForm() {
   const _relListAdd = ['Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say'];
   const _langListAdd = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
   html += '<div class="form-row"><div class="form-group"><label>Mobile *</label><div style="display:flex;gap:4px"><select id="emp-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-mobile_number" style="flex:1"></div></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label><input id="emp-date_of_birth" type="date"></div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option><option>Male</option><option>Female</option><option>Other</option></select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label>'+_dateField('emp-date_of_birth','')+'</div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option><option>Male</option><option>Female</option><option>Other</option></select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" type="email" placeholder="name@personal.com"></div><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="emp-alt_phone_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-alternate_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option><option>SINGLE</option><option>MARRIED</option><option>DIVORCED</option><option>WIDOWED</option></select></div></div>';
   
   // UAE Address
@@ -429,7 +466,7 @@ function showCreateEmployeeForm() {
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Employment Information</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Role *</label><select id="emp-role">'+(masterRoles.length>0?masterRoles:roles).map(r=>'<option value="'+r+'">'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Designation</label><select id="emp-designation"><option value="">-- Select --</option>'+designations.map(d=>'<option value="'+d+'">'+d+'</option>').join('')+'</select></div>';
-  html += '<div class="form-group"><label>Date of Joining</label><input id="emp-date_of_joining" type="date"></div></div>';
+  html += '<div class="form-group"><label>Date of Joining</label>'+_dateField('emp-date_of_joining','')+'</div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="emp-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'">'+b.name+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Department</label><select id="emp-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'">'+d.name+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
@@ -450,9 +487,9 @@ function showCreateEmployeeForm() {
   
   // Identity Documents (UAE)
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Identity Documents (UAE)</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Issue Date</label><input id="emp-passport_issue_date" type="date"></div><div class="form-group"><label>Passport Expiry</label><input id="emp-passport_expiry" type="date"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div><div class="form-group"><label>Emirates ID Issue Date</label><input id="emp-emirates_id_issue_date" type="date"></div><div class="form-group"><label>Emirates ID Expiry</label><input id="emp-emirates_id_expiry" type="date"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label><input id="emp-visa_issue_date" type="date"></div><div class="form-group"><label>Visa Expiry</label><input id="emp-visa_expiry" type="date"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Issue Date</label>'+_dateField('emp-passport_issue_date','')+'</div><div class="form-group"><label>Passport Expiry</label>'+_dateField('emp-passport_expiry','')+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('emp-emirates_id_issue_date','')+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('emp-emirates_id_expiry','')+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('emp-visa_issue_date','')+'</div><div class="form-group"><label>Visa Expiry</label>'+_dateField('emp-visa_expiry','')+'</div></div>';
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
@@ -467,7 +504,7 @@ function showCreateEmployeeForm() {
   
   // Insurance
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Insurance</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="emp-medical_insurance_number"></div><div class="form-group"><label>Insurance Provider</label><input id="emp-insurance_provider"></div><div class="form-group"><label>Insurance Card Expiry</label><input type="date" id="emp-insurance_card_expiry"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="emp-medical_insurance_number"></div><div class="form-group"><label>Insurance Provider</label><input id="emp-insurance_provider"></div><div class="form-group"><label>Insurance Card Expiry</label>'+_dateField('emp-insurance_card_expiry','')+'</div></div>';
   
   // Company Assets
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Company Assets</h4>';
@@ -693,14 +730,14 @@ async function editEmployee(eid) {
   _mobNum = _mobNum.replace(/[^0-9]/g,'');
   
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label><input type="date" id="edit-date_of_birth" value="'+(u.date_of_birth_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label>'+_dateField('edit-date_of_birth', u.date_of_birth_iso)+'</div></div>';
   // Parse existing alternate phone: detect country code
   let _altCC = '+971', _altNum = u.alternate_phone || '';
   for(const cc of _ccList) { if(_altNum.startsWith(cc.code)) { _altCC = cc.code; _altNum = _altNum.slice(cc.code.length); break; } }
   _altNum = _altNum.replace(/[^0-9]/g,'');
   
   html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="edit-personal_email" type="email" value="'+(u.personal_email||'')+'"></div><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="edit-alt_phone_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_altCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-alternate_phone" value="'+_altNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Gender</label><select id="edit-gender"><option value="">--</option>'+['Male','Female'].map(g=>'<option value="'+g+'"'+(u.gender===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="edit-nationality"><option value="">--</option>'+_natList.map(n=>'<option value="'+n+'"'+((u.nationality||'').toLowerCase()===n.toLowerCase()?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Gender</label><select id="edit-gender"><option value="">--</option>'+['MALE','FEMALE','OTHER'].map(g=>'<option value="'+g+'"'+(((u.gender||'').toUpperCase()===g)?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="edit-nationality"><option value="">--</option>'+_natList.map(n=>'<option value="'+n+'"'+((u.nationality||'').toLowerCase()===n.toLowerCase()?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Blood Group</label><select id="edit-blood_group"><option value="">--</option>'+_bgList.map(g=>'<option value="'+g+'"'+(u.blood_group===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Marital Status</label><select id="edit-marital_status"><option value="">--</option>'+['SINGLE','MARRIED','DIVORCED','WIDOWED'].map(s=>'<option value="'+s+'"'+((u.marital_status||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Religion</label><select id="edit-religion"><option value="">--</option>'+_relList.map(r=>'<option value="'+r+'"'+((u.religion||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r+'</option>').join('')+'</select></div><div class="form-group"><label>Mother Tongue</label><select id="edit-mother_tongue"><option value="">--</option>'+_langList.map(l=>'<option value="'+l+'"'+((u.mother_tongue||'').toLowerCase()===l.toLowerCase()?' selected':'')+'>'+l+'</option>').join('')+'</select></div></div>';
   
@@ -722,17 +759,17 @@ async function editEmployee(eid) {
   
   // Employment
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label><input type="date" id="edit-date_of_joining" value="'+(u.date_of_joining_iso||'')+'"></div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label>'+_dateField('edit-date_of_joining', u.date_of_joining_iso)+'</div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'')===g?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="edit-passport_number" value="'+(u.passport_number||'')+'"></div><div class="form-group"><label>Passport Issue Date</label><input type="date" id="edit-passport_issue_date" value="'+(u.passport_issue_date_iso||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label><input type="date" id="edit-passport_expiry" value="'+(u.passport_expiry_iso||'')+'"></div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label><input type="date" id="edit-emirates_id_issue_date" value="'+(u.emirates_id_issue_date_iso||'')+'"></div><div class="form-group"><label>Emirates ID Expiry</label><input type="date" id="edit-emirates_id_expiry" value="'+(u.emirates_id_expiry_iso||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label><input type="date" id="edit-visa_issue_date" value="'+(u.visa_issue_date_iso||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label><input type="date" id="edit-visa_expiry" value="'+(u.visa_expiry_iso||'')+'"></div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'')===v?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label><input type="date" id="edit-labour_card_expiry" value="'+(u.labour_card_expiry_iso||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="edit-passport_number" value="'+(u.passport_number||'')+'"></div><div class="form-group"><label>Passport Issue Date</label>'+_dateField('edit-passport_issue_date', u.passport_issue_date_iso)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label>'+_dateField('edit-passport_expiry', u.passport_expiry_iso)+'</div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('edit-emirates_id_issue_date', u.emirates_id_issue_date_iso)+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('edit-emirates_id_expiry', u.emirates_id_expiry_iso)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('edit-visa_issue_date', u.visa_issue_date_iso)+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label>'+_dateField('edit-visa_expiry', u.visa_expiry_iso)+'</div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'')===v?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label>'+_dateField('edit-labour_card_expiry', u.labour_card_expiry_iso)+'</div></div>';
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Emergency Contact</h4>';
@@ -761,7 +798,7 @@ async function editEmployee(eid) {
   // Insurance
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Insurance</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Medical Insurance No.</label><input id="edit-medical_insurance_number" value="'+(u.medical_insurance_number||'')+'"></div><div class="form-group"><label>Insurance Provider</label><input id="edit-insurance_provider" value="'+(u.insurance_provider||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Insurance Card Expiry</label><input type="date" id="edit-insurance_card_expiry" value="'+(u.insurance_card_expiry_iso||u.insurance_card_expiry||'')+'"></div><div class="form-group"><label>Coverage Type</label><select id="edit-coverage_type"><option value="">--</option>'+['BASIC','ENHANCED','PREMIUM'].map(c=>'<option value="'+c+'"'+((u.coverage_type||'')===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Insurance Card Expiry</label>'+_dateField('edit-insurance_card_expiry', u.insurance_card_expiry_iso||u.insurance_card_expiry)+'</div><div class="form-group"><label>Coverage Type</label><select id="edit-coverage_type"><option value="">--</option>'+['BASIC','ENHANCED','PREMIUM'].map(c=>'<option value="'+c+'"'+((u.coverage_type||'')===c?' selected':'')+'>'+c+'</option>').join('')+'</select></div></div>';
   
   // Company Assets
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Company Assets</h4>';
