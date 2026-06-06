@@ -510,12 +510,26 @@ async function renderPasswordManagement(c) {
     try { if (lockedRes && lockedRes.ok) { const ld = await lockedRes.json(); (ld.locked||[]).forEach(id=>lockedSet.add(id)); } } catch(e){}
     users.sort((a,b) => a.employee_id.localeCompare(b.employee_id));
 
-    let html = '<div class="card"><h3>Password Management</h3>';
-    html += '<p style="color:#666;margin-bottom:16px">View and manage employee passwords. Current default password for all employees is <strong>1</strong>. Resetting a password also unlocks a locked account.</p>';
+    // Default password = employee Date of Birth as DDMMYYYY (e.g. 1986-10-25 -> 25101986).
+    // Employees with no DOB on record fall back to "1".
+    function _defaultPwd(dob){
+      if(!dob) return {pw:'1', hasDob:false};
+      const s=String(dob).trim();
+      let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if(m) return {pw:m[3]+m[2]+m[1], hasDob:true};
+      m=s.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+      if(m) return {pw:m[1]+m[2]+m[3], hasDob:true};
+      return {pw:'1', hasDob:false};
+    }
+    const missingDob = users.filter(u => !_defaultPwd(u.date_of_birth).hasDob).length;
 
-    html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px">';
+    let html = '<div class="card"><h3>Password Management</h3>';
+    html += '<p style="color:#666;margin-bottom:16px">Each employee\'s default password is their <strong>Date of Birth in DDMMYYYY</strong> format (e.g. 25-10-1986 → <strong>25101986</strong>). Employees with no DOB on record default to <strong>1</strong> until a DOB is added. The default stays valid until the employee changes it. Resetting also unlocks a locked account.</p>';
+
+    html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:20px">';
     html += '<div style="text-align:center;padding:16px;background:#DBEAFE;border-radius:8px"><h2 style="color:#1D4ED8;margin:0">'+users.length+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Employees</p></div>';
     html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0" data-testid="locked-count">'+lockedSet.size+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Locked Accounts</p></div>';
+    html += '<div style="text-align:center;padding:16px;background:#FEF3C7;border-radius:8px"><h2 style="color:#B45309;margin:0" data-testid="missing-dob-count">'+missingDob+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Missing DOB (default 1)</p></div>';
     html += '</div>';
 
     html += '<div style="margin-bottom:16px"><input type="text" id="pwd-search" placeholder="Search by ID, name or department..." oninput="filterPasswordTable(this.value)" style="padding:10px;border:1px solid #ddd;border-radius:8px;width:100%;max-width:500px;font-size:14px"></div>';
@@ -533,7 +547,8 @@ async function renderPasswordManagement(c) {
       html += '<td>'+(u.name||'Unknown')+'</td>';
       html += '<td>'+(u.department||'-')+'</td>';
       html += '<td><span style="background:#F8E8EC;color:#C04365;padding:2px 8px;border-radius:4px;font-size:11px">'+(u.role||'employee').toUpperCase()+'</span></td>';
-      html += '<td style="font-family:monospace;font-weight:600">1</td>';
+      const _dp = _defaultPwd(u.date_of_birth);
+      html += '<td style="font-family:monospace;font-weight:600">'+_dp.pw+(_dp.hasDob?'':' <span style="color:#B45309;font-weight:400;font-size:10px">(no DOB)</span>')+'</td>';
       html += '<td><span style="background:'+statusColor+'20;color:'+statusColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+statusText+'</span></td>';
       html += '<td style="white-space:nowrap">';
       if (isLocked) {
@@ -564,15 +579,15 @@ async function renderPasswordManagement(c) {
     };
 
     window.resetEmployeePassword = async function(eid, name) {
-      if (!confirm('Reset password for '+name+' ('+eid+') to default "1"? This also unlocks the account.')) return;
+      if (!confirm('Reset password for '+name+' ('+eid+') to their default (Date of Birth as DDMMYYYY, or 1 if no DOB on record)? This also unlocks the account.')) return;
       try {
-        const res = await fetch(API+'/admin-reset-password', {
+        const res = await fetch(API+'/admin-reset-to-default', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({employee_id: eid, new_password: '1', requested_by: currentUser.employee_id})
+          body: JSON.stringify({employee_id: eid, requested_by: currentUser.employee_id})
         });
         const d = await res.json().catch(()=>({}));
-        if (res.ok) { alert('Password reset to "1" and account unlocked for '+eid); renderPasswordManagement(c); }
+        if (res.ok) { alert('Password for '+eid+' reset to default ('+(d.has_dob?('DOB → '+d.default_password):'no DOB → 1')+') and account unlocked'); renderPasswordManagement(c); }
         else { alert('Error: '+window._pwdErr(d)); }
       } catch(e) { alert('Error: '+e.message); }
     };

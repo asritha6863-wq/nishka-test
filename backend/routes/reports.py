@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.scoring import generate_ai_summary
-from helpers.auth import hash_password
+from helpers.auth import hash_password, default_password_from_dob
 import io
 import bcrypt
 from openpyxl import Workbook, load_workbook
@@ -286,9 +286,14 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
                     )
                     updated += 1
                 else:
-                    row_data['password'] = hashed_default
+                    # Default password = DOB as DDMMYYYY (falls back to the
+                    # provided default when the employee has no DOB on record).
+                    row_data['password'] = (
+                        hash_password(default_password_from_dob(row_data['date_of_birth']))
+                        if row_data.get('date_of_birth') else hashed_default
+                    )
                     row_data['created_at'] = datetime.utcnow()
-                    row_data['must_change_password'] = True
+                    row_data['must_change_password'] = False
                     await db.users.insert_one(row_data)
                     created += 1
             except Exception as e:

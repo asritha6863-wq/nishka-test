@@ -13,6 +13,38 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
 
+# Sentinel used when an employee has no Date of Birth on record. Kept as the
+# legacy default so accounts created before DOB-defaults still work.
+DEFAULT_PASSWORD_FALLBACK = "1"
+
+
+def default_password_from_dob(date_of_birth) -> str:
+    """Derive an employee's DEFAULT password from their Date of Birth as
+    DDMMYYYY (e.g. '1986-10-25' -> '25101986').
+
+    Accepts an ISO date string (with or without a time component) or a
+    date/datetime object. Falls back to ``DEFAULT_PASSWORD_FALLBACK`` ('1')
+    when the DOB is missing or unparseable, so every employee always has a
+    usable default. This is the single source of truth for the default
+    password — used by the admin "reset to default" flow and employee import.
+    """
+    if not date_of_birth:
+        return DEFAULT_PASSWORD_FALLBACK
+    s = str(date_of_birth).strip()
+    if not s:
+        return DEFAULT_PASSWORD_FALLBACK
+    # ISO 'YYYY-MM-DD' (optionally followed by 'T...' / ' ...').
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', s)
+    if m:
+        year, month, day = m.group(1), m.group(2), m.group(3)
+        return f"{day}{month}{year}"
+    # Already DD/MM/YYYY or DD-MM-YYYY.
+    m = re.match(r'^(\d{2})[/-](\d{2})[/-](\d{4})$', s)
+    if m:
+        return f"{m.group(1)}{m.group(2)}{m.group(3)}"
+    return DEFAULT_PASSWORD_FALLBACK
+
+
 def validate_password_strength(password: str) -> dict:
     """
     Validate password strength - Strong requirements:

@@ -139,6 +139,25 @@ export default function Login() {
     };
   }, []);
 
+  // Web only: remove the browser's default black focus outline on inputs and
+  // hide the native password "reveal" / autofill icons (we provide our own eye
+  // toggle), so the password field looks clean instead of a black box + extra icon.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const id = 'nishka-input-clean-css';
+    if (document.getElementById(id)) return;
+    const style = document.createElement('style');
+    style.id = id;
+    style.textContent = `
+      input:focus, input:focus-visible { outline: none !important; box-shadow: none !important; }
+      input::-ms-reveal, input::-ms-clear { display: none !important; }
+      input::-webkit-credentials-auto-fill-button,
+      input::-webkit-contacts-auto-fill-button,
+      input::-webkit-strong-password-auto-fill-button { visibility: hidden !important; display: none !important; pointer-events: none; }
+    `;
+    document.head.appendChild(style);
+  }, []);
+
   // Manual retry function
   const handleRetryConnection = async () => {
     setServerStatus('checking');
@@ -380,8 +399,8 @@ export default function Login() {
                 editable={!loading}
                 onSubmitEditing={handleLogin}
               />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-                <Text style={{ fontSize: 18 }}>{showPassword ? '🙈' : '👁️'}</Text>
+              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} data-testid="toggle-password" style={{ padding: 4 }}>
+                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -446,8 +465,8 @@ export default function Login() {
                   secureTextEntry={!showNewPassword}
                   editable={!changingPassword}
                 />
-                <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} data-testid="toggle-new-password">
-                  <Text style={{ fontSize: 18 }}>{showNewPassword ? '🙈' : '👁️'}</Text>
+                <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} data-testid="toggle-new-password" style={{ padding: 4 }}>
+                  <Ionicons name={showNewPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={Colors.textPrimary} />
                 </TouchableOpacity>
               </View>
               
@@ -467,8 +486,8 @@ export default function Login() {
                   secureTextEntry={!showConfirmPassword}
                   editable={!changingPassword}
                 />
-                <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} data-testid="toggle-confirm-password">
-                  <Text style={{ fontSize: 18 }}>{showConfirmPassword ? '🙈' : '👁️'}</Text>
+                <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} data-testid="toggle-confirm-password" style={{ padding: 4 }}>
+                  <Ionicons name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={Colors.textPrimary} />
                 </TouchableOpacity>
               </View>
               

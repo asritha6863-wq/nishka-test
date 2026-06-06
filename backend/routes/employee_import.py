@@ -9,7 +9,7 @@ import logging
 import re
 
 from database import db
-from helpers.auth import hash_password
+from helpers.auth import hash_password, default_password_from_dob
 from helpers.branch_scope import normalize_branch
 from helpers.target_cleanup import remove_current_future_targets
 
@@ -400,7 +400,10 @@ async def import_employees_from_excel(
                     targets_removed += await remove_current_future_targets(db, emp_id)
             else:
                 # Create new employee
-                employee["password"] = hash_password(default_password)
+                employee["password"] = hash_password(
+                    default_password_from_dob(employee.get("date_of_birth"))
+                    if employee.get("date_of_birth") else default_password
+                )
                 employee["created_at"] = datetime.utcnow().isoformat()
                 employee["updated_at"] = datetime.utcnow().isoformat()
                 if "is_active" not in employee:
@@ -513,7 +516,10 @@ async def import_employees_from_url(body: dict):
                 if employee.get("is_active") is False:
                     targets_removed += await remove_current_future_targets(db, emp_id)
             else:
-                employee["password"] = hash_password(default_password)
+                employee["password"] = hash_password(
+                    default_password_from_dob(employee.get("date_of_birth"))
+                    if employee.get("date_of_birth") else default_password
+                )
                 employee["created_at"] = datetime.utcnow().isoformat()
                 employee["updated_at"] = datetime.utcnow().isoformat()
                 if "is_active" not in employee:
@@ -586,7 +592,10 @@ async def migrate_employees(
                         await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
                         updated += 1
                     else:
-                        employee["password"] = hash_password(default_password)
+                        employee["password"] = hash_password(
+                    default_password_from_dob(employee.get("date_of_birth"))
+                    if employee.get("date_of_birth") else default_password
+                )
                         employee["created_at"] = datetime.utcnow().isoformat()
                         employee["updated_at"] = datetime.utcnow().isoformat()
                         await db.users.insert_one(employee)
@@ -624,7 +633,10 @@ async def migrate_employees(
                         await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
                         updated += 1
                     else:
-                        employee["password"] = hash_password(default_password)
+                        employee["password"] = hash_password(
+                    default_password_from_dob(employee.get("date_of_birth"))
+                    if employee.get("date_of_birth") else default_password
+                )
                         employee["created_at"] = datetime.utcnow().isoformat()
                         employee["updated_at"] = datetime.utcnow().isoformat()
                         await db.users.insert_one(employee)

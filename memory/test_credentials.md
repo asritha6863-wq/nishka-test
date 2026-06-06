@@ -14,6 +14,9 @@
 | Employee (sales) | 022 | 1 | KARAMA | |
 | Employee (sales, GCGB-affected) | 050 | 1 | MUSAFFAH | Asmita — pin direct_to_staff = AED 175.73 |
 
+> **Default-password scheme (P3, 2026-06-06):** New default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`; 001 → `20071985`). Employees with **no DOB on record default to `1`** (157/160 currently have no DOB). The accounts above still log in with `1` because existing passwords were NOT bulk-rewritten — only NEW employee imports and admin "Reset to Default" actions apply the DOB-derived password. Login still works with whatever the account's current password is.
+
+
 ## Velocity Radar Drill (v213.35-37) — fixture supplier
 The May-2026 seed reliably surfaces **PPM CHAINS  GOLD AND JEWELLERY AND DIAMOND TR** as
 the top-fading row (sub_brand `—`, collection `GENERIC`).

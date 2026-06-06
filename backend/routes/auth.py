@@ -10,7 +10,7 @@ import os
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password
+from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob
 from helpers.audit import log_audit
 
 router = APIRouter(prefix="/api", tags=["Auth"])
@@ -367,6 +367,60 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
     )
     
     return {"success": True, "message": f"Password for {req.employee_id} has been reset and account unlocked"}
+
+
+class AdminResetToDefault(BaseModel):
+    employee_id: str
+    requested_by: str
+
+@router.post("/admin-reset-to-default")
+async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
+    """Reset an employee's password to their DOB-derived default (DDMMYYYY,
+    e.g. DOB 1986-10-25 -> '25101986'), or the fallback '1' when they have no
+    Date of Birth on record. Clears lockout and does NOT force a password
+    change — the default stays valid until the user changes it themselves."""
+    requester = await db.users.find_one({"employee_id": req.requested_by})
+    _req_role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or _req_role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+        raise HTTPException(status_code=403, detail="Only admins can reset passwords")
+
+    user = await db.users.find_one({"employee_id": req.employee_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+
+    has_dob = bool(user.get("date_of_birth"))
+    default_pw = default_password_from_dob(user.get("date_of_birth"))
+    hashed = hash_password(default_pw)
+    await db.users.update_one(
+        {"employee_id": req.employee_id},
+        {"$set": {
+            "password": hashed,
+            "must_change_password": False,
+            "is_locked": False,
+            "failed_login_attempts": 0,
+            "password_reset_at": datetime.utcnow(),
+            "password_reset_by": req.requested_by,
+        }}
+    )
+    # Clear the audit-based lockout so the account isn't still "temporarily locked".
+    await db.audit_log.delete_many({
+        "employee_id": req.employee_id,
+        "action": {"$in": ["login_failed", "login_blocked"]}
+    })
+    await log_audit(employee_id=req.employee_id, action="account_unlocked",
+                    details=f"Lockout cleared via reset-to-default by {req.requested_by}", ip_address=real_ip)
+    await log_audit(employee_id=req.requested_by, action="password_reset",
+                    details=f"Reset {req.employee_id} to default password ({'DOB' if has_dob else 'fallback 1'})", ip_address=real_ip)
+
+    return {
+        "success": True,
+        "employee_id": req.employee_id,
+        "has_dob": has_dob,
+        "default_password": default_pw,
+        "message": f"Password for {req.employee_id} reset to default ({'DOB' if has_dob else 'no DOB → 1'}) and account unlocked",
+    }
 
 
 
