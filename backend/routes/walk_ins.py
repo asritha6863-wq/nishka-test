@@ -134,6 +134,56 @@ async def _branch_role_recipients(branch: str, role: str) -> list:
     return out
 
 
+async def _walkin_channels_meta(esc: dict) -> list:
+    """Ordered alert channels for a branch as {key, label, roles}."""
+    rush_tiers = esc.get("rush_tiers", DEFAULT_RUSH_SETTINGS["tiers"])
+    sla_roles = (esc.get("unattended_sla") or {}).get("notify_roles", ["manager"])
+    meta = [{"key": "daily_summary", "label": "Daily Walk-In Summary",
+             "roles": ["manager", "director"]}]
+    for tier in rush_tiers:
+        if not tier.get("enabled", True):
+            continue
+        meta.append({
+            "key": f"rush_l{tier.get('level')}",
+            "label": f"{tier.get('label', 'Rush')} (\u2265{tier.get('groups')} groups)",
+            "roles": tier.get("notify_roles", []),
+        })
+    meta.append({"key": "unattended_sla", "label": "Unattended SLA", "roles": sla_roles})
+    return meta
+
+
+async def _resolve_channel_ids(canon: str, roles: list) -> set:
+    """Resolve employee IDs for a set of roles — global roles see all branches,
+    branch roles are normalized (so 'AL KARAMA' == 'KARAMA')."""
+    GLOBAL = {"coo", "md", "chairman", "superadmin", "hr"}
+    ids = set()
+    for role in roles or []:
+        if role in GLOBAL:
+            async for u in db.users.find({"role": role}, {"_id": 0, "employee_id": 1}):
+                ids.add(u["employee_id"])
+        else:
+            for eid in await _branch_role_recipients(canon, role):
+                ids.add(eid)
+    return ids
+
+
+async def _detail_recipients(ids: set) -> list:
+    out = []
+    async for u in db.users.find(
+        {"employee_id": {"$in": list(ids)}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
+         "email": 1, "work_email": 1, "mobile_number": 1},
+    ):
+        out.append({
+            "employee_id": u.get("employee_id"),
+            "name": u.get("name") or "",
+            "role": u.get("role") or "",
+            "email": u.get("email") or u.get("work_email") or "",
+            "whatsapp": u.get("mobile_number") or "",
+        })
+    return sorted(out, key=lambda x: (x["role"], x["name"]))
+
+
 @router.get("/notification-routing")
 async def notification_routing(branch: str = Query(..., description="Branch name (any spelling)")):
     """Preview exactly who receives each walk-in alert for a branch — so a
@@ -141,60 +191,77 @@ async def notification_routing(branch: str = Query(..., description="Branch name
     Resolution mirrors the live alert paths (branch-normalized)."""
     canon = normalize_branch(branch)
     esc = await get_escalation_settings()
-    rush_tiers = esc.get("rush_tiers", DEFAULT_RUSH_SETTINGS["tiers"])
-    sla_roles = (esc.get("unattended_sla") or {}).get("notify_roles", ["manager"])
-    GLOBAL = {"coo", "md", "chairman", "superadmin", "hr"}
-
-    async def _resolve(roles):
-        ids = set()
-        for role in roles or []:
-            if role in GLOBAL:
-                async for u in db.users.find({"role": role}, {"_id": 0, "employee_id": 1}):
-                    ids.add(u["employee_id"])
-            else:
-                for eid in await _branch_role_recipients(canon, role):
-                    ids.add(eid)
-        return ids
-
-    async def _detail(ids):
-        out = []
-        async for u in db.users.find(
-            {"employee_id": {"$in": list(ids)}},
-            {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
-             "email": 1, "work_email": 1, "mobile_number": 1},
-        ):
-            out.append({
-                "employee_id": u.get("employee_id"),
-                "name": u.get("name") or "",
-                "role": u.get("role") or "",
-                "email": u.get("email") or u.get("work_email") or "",
-                "whatsapp": u.get("mobile_number") or "",
-            })
-        return sorted(out, key=lambda x: (x["role"], x["name"]))
-
-    channels = [{
-        "key": "daily_summary",
-        "label": "Daily Walk-In Summary",
-        "roles": ["manager", "director"],
-        "recipients": await _detail(await _resolve(["manager", "director"])),
-    }]
-    for tier in rush_tiers:
-        if not tier.get("enabled", True):
-            continue
-        roles = tier.get("notify_roles", [])
-        channels.append({
-            "key": f"rush_l{tier.get('level')}",
-            "label": f"{tier.get('label', 'Rush')} (\u2265{tier.get('groups')} groups)",
-            "roles": roles,
-            "recipients": await _detail(await _resolve(roles)),
-        })
-    channels.append({
-        "key": "unattended_sla",
-        "label": "Unattended SLA",
-        "roles": sla_roles,
-        "recipients": await _detail(await _resolve(sla_roles)),
-    })
+    channels = []
+    for meta in await _walkin_channels_meta(esc):
+        ids = await _resolve_channel_ids(canon, meta["roles"])
+        channels.append({**meta, "recipients": await _detail_recipients(ids)})
     return {"branch": canon, "channels": channels}
+
+
+class RoutingTestRequest(BaseModel):
+    branch: str
+    channel_key: str
+    include_whatsapp: bool = False
+
+
+@router.post("/notification-routing/test")
+async def notification_routing_test(req: RoutingTestRequest):
+    """Send a clearly-labelled TEST alert to a channel's resolved recipients so
+    you can confirm the right people are reachable. In-app always (same path as
+    real walk-in alerts); WhatsApp optionally (approved template)."""
+    from helpers.notifications import create_bulk_notifications
+
+    canon = normalize_branch(req.branch)
+    esc = await get_escalation_settings()
+    meta = next((m for m in await _walkin_channels_meta(esc) if m["key"] == req.channel_key), None)
+    if not meta:
+        raise HTTPException(404, f"Unknown channel '{req.channel_key}'")
+
+    recipients = await _detail_recipients(await _resolve_channel_ids(canon, meta["roles"]))
+    if not recipients:
+        return {"channel": meta["label"], "branch": canon, "recipient_count": 0,
+                "in_app_sent": 0, "whatsapp_sent": 0, "whatsapp_failed": 0,
+                "note": "No recipients configured — nobody would receive this alert."}
+
+    emp_ids = [r["employee_id"] for r in recipients]
+    in_app_sent = await create_bulk_notifications(
+        employee_ids=emp_ids,
+        title=f"\U0001F514 TEST — Walk-in routing check ({canon})",
+        message=(f"This is a TEST of the '{meta['label']}' alert for {canon}. "
+                 f"You received it because you're configured as a recipient. No action needed."),
+        notification_type="routing_test",
+        reference_type="walk_in_routing_test",
+        reference_id=f"{canon}_{req.channel_key}",
+    )
+
+    whatsapp_sent = 0
+    whatsapp_failed = 0
+    if req.include_whatsapp:
+        from routes.whatsapp_service import send_whatsapp_text
+        text = (f"\U0001F514 Nishka TEST alert — '{meta['label']}' routing for {canon}. "
+                f"You're set up to receive these walk-in alerts. No action needed.")
+        for r in recipients:
+            phone = (r.get("whatsapp") or "").strip()
+            if not phone:
+                whatsapp_failed += 1
+                continue
+            try:
+                res = await send_whatsapp_text(phone, text)
+                if res.get("success"):
+                    whatsapp_sent += 1
+                else:
+                    whatsapp_failed += 1
+            except Exception as e:
+                logger.warning(f"Routing test WhatsApp to {phone} failed: {e}")
+                whatsapp_failed += 1
+
+    return {
+        "channel": meta["label"], "branch": canon,
+        "recipient_count": len(recipients),
+        "in_app_sent": in_app_sent,
+        "whatsapp_sent": whatsapp_sent,
+        "whatsapp_failed": whatsapp_failed,
+    }
 
 
 async def check_rush_and_alert(branch: str, employee_name: str):

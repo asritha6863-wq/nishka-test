@@ -1,5 +1,16 @@
 # Nishka One - Changelog
 
+## 2026-06-06 (fork) — "Send test alert" on the Notification Routing panel (v213.128)
+
+User-approved enhancement: verify a branch's people are actually reachable before relying on alerts.
+- Backend `POST /api/walk-ins/notification-routing/test` {branch, channel_key, include_whatsapp}: resolves the channel's recipients (same normalized logic) and sends a clearly-labelled TEST — in-app always (`create_bulk_notifications`, the exact live walk-in path), WhatsApp opt-in via the approved `nishka_one_alert` template. Returns recipient_count / in_app_sent / whatsapp_sent / whatsapp_failed; unknown channel → 404.
+- Refactored the routing resolution into shared helpers (`_walkin_channels_meta`, `_resolve_channel_ids`, `_detail_recipients`) used by both the GET preview and POST test.
+- Portal: each channel card gets a "Send test →" button (confirm dialog), plus an "Also send WhatsApp (live)" toggle. Result shown via alert.
+- Verified: GET preview + POST test (4 recipients, in_app_sent=4) via curl; 404 for bad channel; panel + buttons render (screenshot). Cleaned the test notifications afterward.
+
+Tests: `tests/test_v213_128_routing_test_send.py` (3 deterministic). Full suite: **247 passed, 2524 skipped**. Lint clean.
+
+
 ## 2026-06-06 (fork) — Branch-match hardening, store-name standardization, Notification Routing panel (v213.127)
 
 Follow-up to the walk-in routing fixes, all user-approved.

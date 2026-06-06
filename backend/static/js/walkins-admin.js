@@ -40,6 +40,9 @@ async function renderWalkInsAdmin(c) {
             <select id="wi-rt-branch" data-testid="walkin-routing-branch" style="padding:8px;border:1px solid #E5E7EB;border-radius:6px;min-width:200px;"></select>
           </div>
           <button onclick="wiLoadRouting()" data-testid="walkin-routing-check-btn" style="padding:9px 18px;background:#8B1A3A;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">Check Routing</button>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;cursor:pointer;">
+            <input type="checkbox" id="wi-rt-whatsapp" data-testid="walkin-routing-whatsapp-toggle" /> Also send WhatsApp (live)
+          </label>
         </div>
         <div id="wi-routing" data-testid="walkin-routing-result" style="color:#64748B;">Pick a branch and click <strong>Check Routing</strong>.</div>
       </div>
@@ -110,9 +113,12 @@ async function wiLoadRouting() {
       const badge = count ? `${count} recipient${count > 1 ? 's' : ''}` : 'EMPTY';
       const badgeColor = count ? '#10B981' : '#DC2626';
       return `<div style="margin-bottom:14px;border:1px solid #E5E7EB;border-radius:8px;overflow:hidden">
-        <div style="background:#F9FAFB;padding:8px 12px;font-weight:600;color:#1A1A2E;display:flex;justify-content:space-between;align-items:center">
+        <div style="background:#F9FAFB;padding:8px 12px;font-weight:600;color:#1A1A2E;display:flex;justify-content:space-between;align-items:center;gap:10px">
           <span>${esc(ch.label)}</span>
-          <span style="color:${badgeColor};font-size:12px">${badge} <span style="color:#9CA3AF;font-weight:400">· roles: ${esc((ch.roles||[]).join(', '))}</span></span>
+          <span style="display:flex;align-items:center;gap:12px">
+            <span style="color:${badgeColor};font-size:12px">${badge} <span style="color:#9CA3AF;font-weight:400">· roles: ${esc((ch.roles||[]).join(', '))}</span></span>
+            ${count ? `<button onclick="wiSendTestAlert('${esc(data.branch)}','${esc(ch.key)}',this)" data-testid="walkin-routing-test-${esc(ch.key)}" style="padding:5px 12px;background:#fff;color:#8B1A3A;border:1px solid #8B1A3A;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer">Send test →</button>` : ''}
+          </span>
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:13px">
           <thead><tr style="color:#6B7280;text-align:left">
@@ -124,6 +130,39 @@ async function wiLoadRouting() {
     }).join('') + `<div style="font-size:11px;color:#9CA3AF;margin-top:4px">Branch resolved as: <strong>${esc(data.branch)}</strong></div>`;
   } catch (e) {
     box.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>';
+  }
+}
+
+async function wiSendTestAlert(branch, channelKey, btn) {
+  const wa = document.getElementById('wi-rt-whatsapp');
+  const includeWhatsapp = !!(wa && wa.checked);
+  const confirmMsg = 'Send a TEST alert for this channel to ALL configured recipients of ' + branch + '?'
+    + (includeWhatsapp
+        ? '\n\n⚠ This WILL send a live WhatsApp message to each recipient.'
+        : '\n\n(In-app notification only — no WhatsApp.)');
+  if (!confirm(confirmMsg)) return;
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  try {
+    const r = await fetch(API + '/walk-ins/notification-routing/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch: branch, channel_key: channelKey, include_whatsapp: includeWhatsapp }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      alert('Test failed: ' + (d.detail || ('HTTP ' + r.status)));
+    } else {
+      alert('✅ Test sent: ' + (d.channel || channelKey)
+        + '\nRecipients: ' + d.recipient_count
+        + '\nIn-app delivered: ' + d.in_app_sent
+        + (includeWhatsapp ? ('\nWhatsApp sent: ' + d.whatsapp_sent + ' · failed: ' + d.whatsapp_failed) : '')
+        + (d.note ? ('\n\n' + d.note) : ''));
+    }
+  } catch (e) {
+    alert('Test failed: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
   }
 }
 
