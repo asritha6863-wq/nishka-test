@@ -1830,3 +1830,20 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Added `/* global ... */` directives to the top of `walkins-admin.js`, `employees.js`, and `admin-masters.js` declaring the shared cross-`<script>` globals (`API`, `currentUser`, `normalizeBranch`, `fmtDate`, `fmtDateTime`, `fmtDateTimeGST`, `navigate`, `currentPage`, `checkAuth`, `renderPage`, `toggleAdminAccess`, `loadUserPermsById`). Portal intentionally shares globals across script tags (NOT ES modules), so these were false positives.
 - Fixed 2 genuine `no-empty` warnings (empty catch blocks) in `employees.js` and `admin-masters.js` with explanatory comments.
 - **Verified:** `lint_javascript` → 0 blocking on all 3 files; `node --check` clean on all 3; `pytest` → 252 passed, 2524 skipped, 0 failed; `/portal` + static JS return 200.
+
+## 2026-06-08 — Employee Excel import: map ALL fields (DOB/Branch/Email/Mobile/Marital) + DOB password bulk-reset
+- **ROOT CAUSE found:** `routes/employee_import.py::parse_excel_row` never read **Date of Birth**, **Branch** (it used Section), plain **Email**, **mobile no** (+ PREFIX), or **marital status** — so HR's "Staff details" uploads silently dropped those columns. Fixed mapping:
+  - `branch` column → `branch_id` (normalised; HO/KARAMA/BARSHA/MUSAFFAH/HAMDAN/MEENA BAZAR).
+  - `date of birth` → `date_of_birth` (ISO; shows DD/MM/YYYY in UI).
+  - `email` → `work_email` + `email` (official mail).
+  - `mobile no` + `prefix` → `mobile_number` (e.g. `+971502800896`).
+  - `marital status` → `marital_status`; `emergency contact` → `emergency_contact_phone`.
+- Updated the portal Import dialog note to list the recognised columns.
+- **The user's encrypted .xlsx is actually an OLE2/Agile-encrypted file (open-password `1`)** — handled by existing `_decrypt_if_needed` (msoffcrypto).
+- **Verified** via the real parser on the actual file: 122/122 rows, DOB 122/122 (ISO), branch 122/122 (all canonical), email 121/122, mobile 121/122, marital 122/122.
+- **EXECUTED LIVE (Option B, user-approved) against prod Atlas `nishka_production`** (preview shares the prod DB; Safety Mode blocks the HTTP route, so ran as a one-off `$set`-only script — no deletes, no role changes):
+  - Import: **122 updated**, 0 created.
+  - **DOB password bulk-reset: 122 active employees** → password = DOB DDMMYYYY, lockout cleared, `must_change_password=False`. `superadmin` (no DOB) stays `1`. 38 resigned/not-in-file accounts untouched.
+  - Verified on live API: login `057`/`05081988` ✅, `014`/`28021978` ✅, old `1` → 401 ✅; `/api/users` shows official email `afnas.ck@nishkajewellery.com` ✅.
+- pytest green; lint clean (employee_import.py, employees.js).
+- **⚠️ DEPLOY NEEDED:** the importer code fix lives in preview only. User must "Save to GitHub" so FUTURE portal imports on the live Render site also map these columns (the DATA is already live since the DB is shared). test_credentials.md updated with new DOB passwords.

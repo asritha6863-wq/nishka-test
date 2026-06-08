@@ -1,20 +1,23 @@
 # Test Credentials
 
 ## User Accounts
-| Role | Employee ID | Password | Branch | Notes |
-|------|------------|----------|--------|-------|
-| SuperAdmin | superadmin | 1 | ALL | Email: javeed@nishkajewellery.com (v213.71 — all test mails route here) |
-| Chairman | 001 | 1 | ALL | NISHIN THASLIM — primary all-branches test account |
-| COO | 006 | 1 | HO | |
-| Director | 043 | 1 | HO | |
-| Director | 098 | 1 | HAMDAN | Branch-scope privacy test (HAMDAN only) |
-| HR | 110 | 1 | HO | |
-| Manager | 012 | 1 | BARSHA | |
-| Employee (sales) | 014 | 1 | KARAMA | |
-| Employee (sales) | 022 | 1 | KARAMA | |
-| Employee (sales, GCGB-affected) | 050 | 1 | MUSAFFAH | Asmita — pin direct_to_staff = AED 175.73 |
+> **UPDATED 2026-06-08:** All 122 active employees were imported from the HR "Staff details updated" Excel and had their passwords reset to **DOB as DDMMYYYY**. `superadmin` keeps `1` (no DOB). Passwords below are the current DOB-derived values.
 
-> **Default-password scheme (P3, 2026-06-06):** New default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`; 001 → `20071985`). Employees with **no DOB on record default to `1`** (157/160 currently have no DOB). The accounts above still log in with `1` because existing passwords were NOT bulk-rewritten — only NEW employee imports and admin "Reset to Default" actions apply the DOB-derived password. Login still works with whatever the account's current password is.
+| Role | Employee ID | Password (DOB DDMMYYYY) | Branch | Notes |
+|------|------------|----------|--------|-------|
+| SuperAdmin | superadmin | 1 | ALL | NO DOB → stays `1`. Email: javeed@nishkajewellery.com |
+| Chairman | 001 | 21051983 | HO | NISHIN THASLIM — DOB 21/05/1983 |
+| COO | 006 | 01061985 | HO | VIBIN — DOB 01/06/1985 |
+| COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
+| Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
+| Director | 098 | 01061994 | MEENA BAZAR | DOB 01/06/1994 (branch now MEENA BAZAR per HR sheet) |
+| HR | 110 | 27101994 | HO | DOB 27/10/1994 |
+| Director | 012 | 08121981 | BARSHA | DOB 08/12/1981 |
+| Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
+| Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
+| Employee (sales) | 050 | 06071998 | MUSAFFAH | Asmita — DOB 06/07/1998 |
+
+> **Default-password scheme (P3):** Default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`). Employees with **no DOB default to `1`**. As of 2026-06-08 all 122 active employees (DOB on record) were bulk-reset to their DOB password; the 38 resigned/not-in-file accounts are unchanged. `must_change_password=False` (DOB IS the working password, no forced change).
 
 
 ## Velocity Radar Drill (v213.35-37) — fixture supplier
