@@ -244,7 +244,7 @@ async def seed_masters():
     defaults = {
         "employment_type": ["Full-time", "Part-time", "Contract", "Temporary", "Intern"],
         "designation": ["Chairman", "COO", "Director", "Manager", "Team Lead", "Senior Executive", "Executive", "Trainee"],
-        "role": ["employee", "manager", "director", "cluster_director", "zonal_director", "hod", "hr", "coo", "chairman", "managing_director", "superadmin"],
+        "role": ["employee", "manager", "director", "cluster_director", "zonal_director", "hod", "hr", "coo", "chairman", "md", "superadmin"],
         "grade": ["A", "B", "C", "D", "E"],
         "section": ["Administration", "Sales", "Operations", "Accounts", "Workshop", "Marketing"],
         "religion": ["Islam", "Christianity", "Hinduism", "Buddhism", "Sikhism", "Judaism", "Zoroastrianism", "Jainism", "Bahai", "Other", "Prefer not to say"],
