@@ -1,5 +1,15 @@
 # Nishka One - Changelog
 
+## 2026-06-08 (fork) — Excel parser consolidation: single `extract_sales_row()` source of truth (v213.133)
+
+User-approved optional refactor: `routes/excel_upload.py` had two row parsers — `/upload` (persistence) and `/parse` (preview) — that each re-implemented column mapping, type coercion and article-type detection, with subtle drift (`/parse` recognised only 3 invoice-column variants vs `/upload`'s 6, and `/parse` lacked the purity product-name fallback).
+- Extracted one shared `extract_sales_row(row, col_map, file_type)` helper. Both endpoints now call it, so column-name aliases / coercion / article-type fallback live in ONE place and can never drift again. `/parse` preview now matches the data `/upload` actually saves.
+- Per-row text reads in the helper use `str(... or "").strip()` (carries the v213.132 numeric-cell fix to both paths). Endpoint-specific logic stays put: synthetic invoice numbers, dedup fingerprints, sales-person defaults, profit sanitisation (byte-identical, still reads from row), and the two different aggregations.
+- `article_type_base` (pre-fallback) is preserved for `/upload`'s `category` derivation so historical behaviour is unchanged.
+
+Verified by **before/after snapshot diff** (in-process, throwaway DB): `/upload` stored rows + response and `/parse` diamond preview are byte-identical; the ONLY delta is the gold `/parse` carat fields rendering `0`→`0.0` (int→float) — numerically identical and invisible at the JSON boundary (JS parses both as `0`). Lint 0 blockers; full suite **261 passed, 0 failed**.
+
+
 ## 2026-06-08 (fork) — Gold Sales Excel upload no longer crashes on numeric cells (v213.132)
 
 P0 fix (user screenshot "WHY ITS GET FAILED" — 500: `'float' object has no attribute 'strip'`).

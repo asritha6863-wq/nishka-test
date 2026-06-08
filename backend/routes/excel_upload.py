@@ -260,6 +260,102 @@ def get_cell(row, col_map, *keys, default=None):
     return default
 
 
+def extract_sales_row(row, col_map, file_type):
+    """Single source of truth for mapping ONE JewelStep Excel data row to
+    normalized fields. Shared by the persistence path (`/upload`) and the
+    preview path (`/parse`) so both use identical column-mapping and type
+    coercion. Returns ``None`` for spacer / "TOTAL" rows.
+
+    Every text column is read through ``str(... or "").strip()`` so a numeric
+    Excel cell (openpyxl coerces whole numbers to int / decimals to float)
+    can never raise ``'float' object has no attribute 'strip'`` (v213.132).
+
+    Callers keep their own business logic: synthetic invoice numbers, dedup
+    fingerprints, sales-person defaults, profit sanitisation and aggregation.
+    `article_type` is post-fallback; `article_type_base` is the raw
+    `detect_article_type` result (used by /upload's category derivation to
+    preserve historical behaviour).
+    """
+    branch_raw = get_cell(row, col_map, "Branch")
+    if not branch_raw or str(branch_raw).strip().upper() == "TOTAL":
+        return None
+
+    article_raw = str(get_cell(row, col_map, "Article") or "").strip()
+    article_type_base = detect_article_type(article_raw)
+    article_type = article_type_base
+    product_name = str(get_cell(row, col_map, "Product") or "").strip()
+
+    sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
+    invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
+    is_return = is_sales_return(invoice_no) or sales_amount < 0
+
+    net_amount_raw = get_cell(row, col_map, "Net Amount", "Net_Amount", "Net Amt", "Net_Amt", "Net_Amt_")
+    net_amount = safe_float(net_amount_raw) if net_amount_raw is not None else sales_amount
+
+    date_raw = get_cell(row, col_map, "Date", "Inv Date", "Inv. Date", "Invoice Date", "Trans Date", "Transaction Date")
+
+    diamond_carat = 0.0
+    gemstone_carat = 0.0
+    if file_type == "diamond_stone":
+        diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
+        gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
+        if article_type == "OTHER":
+            product = str(get_cell(row, col_map, "Product", "Product Category", "Category") or "").upper()
+            if "PLATINUM" in product or "PTJW" in product:
+                article_type = "PTJW"
+            elif "UD " in product or "UNCUT" in product:
+                article_type = "UDJW"
+            elif "PR " in product or "PRECIOUS" in product:
+                article_type = "PRJW"
+            elif "DMD" in product or "DIAMOND" in product:
+                article_type = "DJW"
+    elif file_type == "gold" and article_type == "OTHER":
+        article_type = "GJW"
+
+    pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
+    if pcs == 0:
+        pcs = 1
+
+    return {
+        "branch_name": str(branch_raw).strip().upper(),
+        "sp_name": normalize_sales_person(str(get_cell(row, col_map, "Sales Person", "Sales_Person") or "")),
+        "invoice_no": invoice_no,
+        "date_raw": date_raw,
+        "date_str": parse_excel_date(date_raw),
+        "article_raw": article_raw,
+        "article_type": article_type,
+        "article_type_base": article_type_base,
+        "product_name": product_name,
+        "purity": parse_purity(get_cell(row, col_map, "Purity"), product_name),
+        "sales_amount": sales_amount,
+        "net_amount": net_amount,
+        "is_return": is_return,
+        "gross_wt": safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt")),
+        "net_wt": safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net")),
+        "profit": safe_float(get_cell(row, col_map, "Profit")),
+        "collected_making": safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected")),
+        "making_amount": safe_float(get_cell(row, col_map, "Making Amt.", "Making_Amt.", "Making Amt", "Making_Amt", "Making Amount", "Making_Amount", "MakingAmt", "Mkng Amt", "Mkng_Amt")),
+        "making_cost": safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge")),
+        "category_val": str(get_cell(row, col_map, "Category", "Category_") or "").strip(),
+        "sub_category": str(get_cell(row, col_map, "SUB CATEGORY", "Sub Category", "Sub_Category") or "").strip(),
+        "supplier_name": str(get_cell(row, col_map, "Supplier Name", "Supplier_Name", "Supplier") or "").strip(),
+        "sub_brand": str(get_cell(row, col_map, "SUB BRAND", "Sub Brand", "Sub_Brand", "SubBrand") or "").strip(),
+        "gender": str(get_cell(row, col_map, "GENDER", "Gender") or "").strip(),
+        "metal_color": str(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color") or "").strip(),
+        "collection": str(get_cell(row, col_map, "COLLECTION", "Collection") or "").strip(),
+        "product_desc": str(get_cell(row, col_map, "Product", "Product_") or "").strip(),
+        "barcode_val": str(get_cell(row, col_map, "Barcode", "Barcode_") or "").strip(),
+        "stone_collected": safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected")),
+        "stone_cost": safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost")),
+        "discount": safe_float(get_cell(row, col_map, "Discount", "Discount Amt", "Discount_Amt", "Disc", "Disc Amt")),
+        "diamond_charge": safe_float(get_cell(row, col_map, "Diamond Charge", "Diamond_Charge")),
+        "diamond_charge_collected": safe_float(get_cell(row, col_map, "Diamond Charge Collected", "Diamond_Charge_Collected")),
+        "pcs": pcs,
+        "diamond_carat": diamond_carat,
+        "gemstone_carat": gemstone_carat,
+    }
+
+
 # ============== UPLOAD & SAVE ==============
 
 @router.get("/data-coverage")
@@ -527,32 +623,27 @@ async def upload_and_save(
         total_rows = 0
 
         for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
-            branch_val = get_cell(row, col_map, "Branch")
-            if not branch_val or str(branch_val).strip().upper() == "TOTAL":
+            f = extract_sales_row(row, col_map, file_type)
+            if f is None:
                 continue
 
-            branch_name = str(branch_val).strip().upper()
+            branch_name = f["branch_name"]
             branch_set.add(branch_name)
             total_rows += 1
 
-            sp_raw = get_cell(row, col_map, "Sales Person", "Sales_Person")
-            sp_name = normalize_sales_person(str(sp_raw) if sp_raw else "")
-            if not sp_name:
-                sp_name = "UNASSIGNED"
+            sp_name = f["sp_name"] or "UNASSIGNED"
 
-            invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
+            invoice_no = f["invoice_no"]
             if not invoice_no:
                 # Generate synthetic invoice from row data when column doesn't exist
                 invoice_no = f"{batch_id}-{branch_name}-{total_rows}"
 
             all_invoice_nos.add(invoice_no)
 
-            # Parse date - try multiple column name variations
-            date_raw = get_cell(row, col_map, "Date", "Inv Date", "Inv. Date", "Invoice Date", "Trans Date", "Transaction Date")
-            date_str = parse_excel_date(date_raw)
-
-            if not date_str and date_raw is not None and total_rows <= 3:
-                logger.warning(f"Unparsable date in row {total_rows}: raw={date_raw!r}, type={type(date_raw).__name__}")
+            # Date is parsed inside extract_sales_row (multiple column variants).
+            date_str = f["date_str"]
+            if not date_str and f["date_raw"] is not None and total_rows <= 3:
+                logger.warning(f"Unparsable date in row {total_rows}: raw={f['date_raw']!r}, type={type(f['date_raw']).__name__}")
 
             if date_str:
                 if date_min is None or date_str < date_min:
@@ -560,24 +651,17 @@ async def upload_and_save(
                 if date_max is None or date_str > date_max:
                     date_max = date_str
 
-            # Parse fields
-            article_raw = str(get_cell(row, col_map, "Article") or "").strip()
-            article_type = detect_article_type(article_raw)
-            product_name = str(get_cell(row, col_map, "Product") or "").strip()
-            purity = parse_purity(get_cell(row, col_map, "Purity"), product_name)
+            article_raw = f["article_raw"]
+            article_type = f["article_type"]
+            product_name = f["product_name"]
+            purity = f["purity"]
+            sales_amount = f["sales_amount"]
+            is_return = f["is_return"]
+            net_amount = f["net_amount"]
+            gross_wt = f["gross_wt"]
+            net_wt = f["net_wt"]
 
-            sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
-            is_return = is_sales_return(invoice_no)
-            if sales_amount < 0:
-                is_return = True
-
-            # Net Amount: try multiple column names, fallback to sales_amount
-            net_amount_raw = get_cell(row, col_map, "Net Amount", "Net_Amount", "Net Amt", "Net_Amt", "Net_Amt_")
-            net_amount = safe_float(net_amount_raw) if net_amount_raw is not None else sales_amount
-
-            gross_wt = safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt"))
-            net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
-            profit = safe_float(get_cell(row, col_map, "Profit"))
+            profit = f["profit"]
             # v213.59 — Sanity-check the Excel `Profit` column. Real-world
             # JewelStep exports sometimes contain rogue formula artefacts
             # (e.g. `-4,937,767` profit on a `5,348` sale) which then
@@ -596,39 +680,30 @@ async def upload_and_save(
                     _recomputed = 0.0
                 profit = _recomputed
 
-            collected_making = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
-            # v212.0 (16/05/2026): also ingest the GROSS "Making Amt." column so
-            # we can compute Gold Making Discount = (making_amount − collected_making).
-            # Pre-fix the gross figure was only used to compute `collected_making`
-            # and then thrown away (see v157 migration notes); the importer
-            # therefore had no field to populate, so the discount metric was
-            # impossible to derive without re-reading the source file.
-            making_amount = safe_float(get_cell(row, col_map, "Making Amt.", "Making_Amt.", "Making Amt", "Making_Amt", "Making Amount", "Making_Amount", "MakingAmt", "Mkng Amt", "Mkng_Amt"))
-            making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
-            # v212.2 (18/05/2026): persist stock attributes so the Gold Weight
-            # Breakdown drill-down can show item-level detail (Category /
-            # Sub Category / Supplier / Sub Brand / Gender / Metal Color /
-            # Collection). Pre-v212.2 these columns were read from Excel but
-            # immediately discarded — only the numeric totals were kept.
-            category_val = str(get_cell(row, col_map, "Category", "Category_") or "").strip()
-            sub_category = str(get_cell(row, col_map, "SUB CATEGORY", "Sub Category", "Sub_Category") or "").strip()
-            supplier_name = str(get_cell(row, col_map, "Supplier Name", "Supplier_Name", "Supplier") or "").strip()
-            sub_brand = str(get_cell(row, col_map, "SUB BRAND", "Sub Brand", "Sub_Brand", "SubBrand") or "").strip()
-            gender = str(get_cell(row, col_map, "GENDER", "Gender") or "").strip()
-            metal_color = str(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color") or "").strip()
-            collection = str(get_cell(row, col_map, "COLLECTION", "Collection") or "").strip()
-            product_desc = str(get_cell(row, col_map, "Product", "Product_") or "").strip()
-            barcode_val = str(get_cell(row, col_map, "Barcode", "Barcode_") or "").strip()
-            stone_collected = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected"))
-            stone_cost = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost"))
-            discount = safe_float(get_cell(row, col_map, "Discount", "Discount Amt", "Discount_Amt", "Disc", "Disc Amt"))
-            diamond_charge = safe_float(get_cell(row, col_map, "Diamond Charge", "Diamond_Charge"))
-            diamond_charge_collected = safe_float(get_cell(row, col_map, "Diamond Charge Collected", "Diamond_Charge_Collected"))
-            pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
-            if pcs == 0:
-                pcs = 1
+            collected_making = f["collected_making"]
+            making_amount = f["making_amount"]
+            making_cost = f["making_cost"]
+            category_val = f["category_val"]
+            sub_category = f["sub_category"]
+            supplier_name = f["supplier_name"]
+            sub_brand = f["sub_brand"]
+            gender = f["gender"]
+            metal_color = f["metal_color"]
+            collection = f["collection"]
+            product_desc = f["product_desc"]
+            barcode_val = f["barcode_val"]
+            stone_collected = f["stone_collected"]
+            stone_cost = f["stone_cost"]
+            discount = f["discount"]
+            diamond_charge = f["diamond_charge"]
+            diamond_charge_collected = f["diamond_charge_collected"]
+            pcs = f["pcs"]
+            diamond_carat = f["diamond_carat"]
+            gemstone_carat = f["gemstone_carat"]
 
-            # Extract category (Gold: col M, Diamond: col H - header-based, not position-based)
+            # Extract category (Gold: col M, Diamond: col H - header-based, not position-based).
+            # Uses the PRE-fallback article type (article_type_base) for the
+            # ARTICLE_TO_CATEGORY fallback to preserve historical behaviour.
             category_raw = str(get_cell(row, col_map, "Category") or "").strip().upper()
             if not category_raw or category_raw == "UNKNOWN CATEGORY":
                 # Fallback: derive category from article_type
@@ -640,26 +715,7 @@ async def upload_and_save(
                     "UDJW": "UNCUT DIAMOND",
                     "PTJW": "PLATINUM",
                 }
-                category_raw = ARTICLE_TO_CATEGORY.get(article_type, article_type or "UNCATEGORIZED")
-
-            diamond_carat = 0.0
-            gemstone_carat = 0.0
-            if file_type == "diamond_stone":
-                diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
-                gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
-                if article_type == "OTHER":
-                    product = str(get_cell(row, col_map, "Product", "Product Category", "Category") or "").upper()
-                    if "PLATINUM" in product or "PTJW" in product:
-                        article_type = "PTJW"
-                    elif "UD " in product or "UNCUT" in product:
-                        article_type = "UDJW"
-                    elif "PR " in product or "PRECIOUS" in product:
-                        article_type = "PRJW"
-                    elif "DMD" in product or "DIAMOND" in product:
-                        article_type = "DJW"
-            elif file_type == "gold" and article_type == "OTHER":
-                # Gold file upload without clear article marker defaults to GJW
-                article_type = "GJW"
+                category_raw = ARTICLE_TO_CATEGORY.get(f["article_type_base"], f["article_type_base"] or "UNCATEGORIZED")
 
             # Create content fingerprint for robust dedup (handles re-uploads without invoice_no)
             fp_str = f"{date_str}|{branch_name}|{sp_name}|{article_type}|{round(gross_wt,3)}|{round(sales_amount,2)}|{round(net_amount,2)}|{round(profit,2)}|{round(collected_making,2)}"
@@ -2052,11 +2108,11 @@ async def parse_excel(
         branch_set = set()
 
         for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
-            branch_val = get_cell(row, col_map, "Branch")
-            if not branch_val or str(branch_val).strip().upper() == "TOTAL":
+            f = extract_sales_row(row, col_map, file_type)
+            if f is None:
                 continue
 
-            branch_name = str(branch_val).strip().upper()
+            branch_name = f["branch_name"]
             branch_set.add(branch_name)
 
             if branch_filter and branch_name != branch_filter.upper():
@@ -2065,49 +2121,23 @@ async def parse_excel(
 
             total_rows += 1
 
-            sp_raw = get_cell(row, col_map, "Sales Person", "Sales_Person")
-            sp_name = normalize_sales_person(str(sp_raw) if sp_raw else "")
+            sp_name = f["sp_name"]
             if not sp_name:
                 skipped_rows += 1
                 continue
 
-            invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.") or "").strip()
-            article_raw = str(get_cell(row, col_map, "Article") or "").strip()
-
-            is_return = is_sales_return(invoice_no)
-            sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
-            if sales_amount < 0:
-                is_return = True
-
-            gross_wt = safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt"))
-            net_wt = safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net"))
-            profit = safe_float(get_cell(row, col_map, "Profit"))
-            collected_making = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
-            pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
-            if pcs == 0:
-                pcs = 1
-
-            purity = parse_purity(get_cell(row, col_map, "Purity"))
-            article_type = detect_article_type(article_raw)
-
-            if file_type == "diamond_stone" and article_type == "OTHER":
-                product = str(get_cell(row, col_map, "Product", "Product Category", "Category") or "").upper()
-                if "PLATINUM" in product or "PTJW" in product:
-                    article_type = "PTJW"
-                elif "UD " in product or "UNCUT" in product:
-                    article_type = "UDJW"
-                elif "PR " in product or "PRECIOUS" in product:
-                    article_type = "PRJW"
-                elif "DMD" in product or "DIAMOND" in product:
-                    article_type = "DJW"
-            elif file_type == "gold" and article_type == "OTHER":
-                article_type = "GJW"
-
-            diamond_carat = 0
-            gemstone_carat = 0
-            if file_type == "diamond_stone":
-                diamond_carat = safe_float(get_cell(row, col_map, "Diamond Carat", "Diamond_Carat", "D CT"))
-                gemstone_carat = safe_float(get_cell(row, col_map, "GemStone Carat", "Gemstone_Carat"))
+            invoice_no = f["invoice_no"]
+            is_return = f["is_return"]
+            sales_amount = f["sales_amount"]
+            gross_wt = f["gross_wt"]
+            net_wt = f["net_wt"]
+            profit = f["profit"]
+            collected_making = f["collected_making"]
+            pcs = f["pcs"]
+            purity = f["purity"]
+            article_type = f["article_type"]
+            diamond_carat = f["diamond_carat"]
+            gemstone_carat = f["gemstone_carat"]
 
             if sp_name not in salespeople:
                 salespeople[sp_name] = {
