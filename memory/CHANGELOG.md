@@ -1,5 +1,16 @@
 # Nishka One - Changelog
 
+## 2026-06-08 (fork) — Gold Sales Excel upload no longer crashes on numeric cells (v213.132)
+
+P0 fix (user screenshot "WHY ITS GET FAILED" — 500: `'float' object has no attribute 'strip'`).
+- Root cause: openpyxl coerces numeric Excel cells to Python float/int; the importer called `.strip()`/`.upper()` directly on `get_cell(...)` for text columns (Category, Barcode, Supplier, Product, etc.). When those columns held a number, the parse raised AttributeError → 500.
+- Fix (already partly applied last session, now finalized): every text-column read in `routes/excel_upload.py` is wrapped in `str(... or "").strip()`. Verified via grep that ZERO unguarded `.strip()/.upper()/.lower()` calls on a raw `get_cell()` remain.
+- Cleaned 10 blocking `ruff` errors in `excel_upload.py`: removed 4 dead locals (`has_real_invoice`, `pcs_val`, `pre`, `making_cost`) and split 6 one-line `if: return` statements (E701).
+- Fixed regression test `test_v213_132_gold_upload_numeric_cells.py` assertions (openpyxl reads whole numbers as int → `123.0` → `"123"`).
+
+Verified: `lint_python` 0 blockers; 9/9 numeric+import tests + 22 upload-related tests pass; full in-process e2e of `upload_and_save` against a THROWAWAY temp DB (prod-clone untouched) → success=True, 2 rows inserted, numeric cells stored as strings ("123","9876543210","4567","55.5"). NOTE: live `/api/excel-upload/*` POST is blocked in preview by SAFETY_MODE (by design); the fix is live on the Render production backend after redeploy. ⚠️ Requires REDEPLOY.
+
+
 ## 2026-06-06 (fork) — "Send test alert" on the Notification Routing panel (v213.128)
 
 User-approved enhancement: verify a branch's people are actually reachable before relying on alerts.

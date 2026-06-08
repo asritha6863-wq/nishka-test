@@ -541,7 +541,6 @@ async def upload_and_save(
                 sp_name = "UNASSIGNED"
 
             invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
-            has_real_invoice = bool(invoice_no)
             if not invoice_no:
                 # Generate synthetic invoice from row data when column doesn't exist
                 invoice_no = f"{batch_id}-{branch_name}-{total_rows}"
@@ -620,7 +619,6 @@ async def upload_and_save(
             collection = str(get_cell(row, col_map, "COLLECTION", "Collection") or "").strip()
             product_desc = str(get_cell(row, col_map, "Product", "Product_") or "").strip()
             barcode_val = str(get_cell(row, col_map, "Barcode", "Barcode_") or "").strip()
-            pcs_val = safe_float(get_cell(row, col_map, "Pcs", "Pcs.", "PCS", "Pieces"))
             stone_collected = safe_float(get_cell(row, col_map, "Stone Charge", "Stone_Charge", "Stone Amt. Collected", "Stone_Amt_Collected", "Stone Collected", "Stone_Collected", "Stone Amt Collected", "Stone Charge Collected", "Stone_Charge_Collected", "St. Amt Collected", "St Amt Collected"))
             stone_cost = safe_float(get_cell(row, col_map, "Stone Cost", "Stone_Cost", "St. Cost", "St Cost", "Stone Actual Cost", "Stone_Actual_Cost"))
             discount = safe_float(get_cell(row, col_map, "Discount", "Discount Amt", "Discount_Amt", "Disc", "Disc Amt"))
@@ -1387,11 +1385,14 @@ async def get_last_upload():
                 dt = dt.replace(tzinfo=timezone.utc)
             delta = datetime.now(timezone.utc) - dt
             secs = int(delta.total_seconds())
-            if secs < 60: return f"{secs}s ago"
+            if secs < 60:
+                return f"{secs}s ago"
             mins = secs // 60
-            if mins < 60: return f"{mins} min ago"
+            if mins < 60:
+                return f"{mins} min ago"
             hrs = mins // 60
-            if hrs < 24: return f"{hrs}h {mins % 60}m ago"
+            if hrs < 24:
+                return f"{hrs}h {mins % 60}m ago"
             days = hrs // 24
             return f"{days}d ago"
         except Exception:
@@ -1518,11 +1519,14 @@ async def get_targets_last_upload():
                 dt = dt.replace(tzinfo=timezone.utc)
             delta = datetime.now(timezone.utc) - dt
             secs = int(delta.total_seconds())
-            if secs < 60: return f"{secs}s ago"
+            if secs < 60:
+                return f"{secs}s ago"
             mins = secs // 60
-            if mins < 60: return f"{mins} min ago"
+            if mins < 60:
+                return f"{mins} min ago"
             hrs = mins // 60
-            if hrs < 24: return f"{hrs}h {mins % 60}m ago"
+            if hrs < 24:
+                return f"{hrs}h {mins % 60}m ago"
             return f"{hrs // 24}d ago"
         except Exception:
             return ""
@@ -1674,7 +1678,6 @@ async def cleanup_target_ghosts(
     sample = []
     async for d in db.employee_sales_targets.find(ghost_filter, {"_id": 0, "employee_id": 1, "employee_name": 1, "branch": 1}).limit(20):
         sample.append(d)
-    pre = await db.employee_sales_targets.count_documents(ghost_filter)
     res = await db.employee_sales_targets.delete_many(ghost_filter)
 
     # Normalize naive `updated_at` datetimes → UTC-aware ISO strings.
@@ -2081,7 +2084,6 @@ async def parse_excel(
             profit = safe_float(get_cell(row, col_map, "Profit"))
             collected_making = safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected"))
             pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
-            making_cost = safe_float(get_cell(row, col_map, "Making Cost", "Making_Cost", "Mkng Cost", "Mkng_Cost", "Making Charge", "Making_Charge"))
             if pcs == 0:
                 pcs = 1
 
