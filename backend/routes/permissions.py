@@ -673,6 +673,80 @@ async def create_custom_role(role: RoleCreate):
 
     return {k: v for k, v in role_doc.items() if k != "_id"}
 
+@router.post("/roles/clone")
+async def clone_role(payload: dict):
+    """Create a new role by copying an existing role's permissions (one-tap duplicate).
+
+    Body: { source_role_id, role_id, name, description? }
+    Copies the SOURCE role's effective RBAC + module permissions to the new role,
+    and keeps the Master Settings "role" list in sync.
+    """
+    source_role_id = (payload.get("source_role_id") or "").strip()
+    role_id = (payload.get("role_id") or "").strip().lower().replace(" ", "_")
+    name = (payload.get("name") or "").strip()
+    description = payload.get("description") or ""
+
+    if not source_role_id or not role_id or not name:
+        raise HTTPException(status_code=400, detail="source_role_id, role_id and name are required")
+
+    # Source must exist (system or custom)
+    if source_role_id not in SYSTEM_ROLES and not await db.custom_roles.find_one({"role_id": source_role_id}):
+        raise HTTPException(status_code=404, detail=f"Source role '{source_role_id}' not found")
+
+    # Target must not exist
+    if role_id in SYSTEM_ROLES or await db.custom_roles.find_one({"role_id": role_id}):
+        raise HTTPException(status_code=400, detail=f"Role '{role_id}' already exists")
+
+    now = datetime.utcnow().isoformat()
+
+    # Effective RBAC permissions of the source = defaults merged with saved overrides
+    eff_rbac = dict(DEFAULT_RBAC_PERMISSIONS.get(source_role_id, {}))
+    saved_rbac = await db.rbac_permissions.find_one({"role": source_role_id})
+    if saved_rbac and saved_rbac.get("permissions"):
+        eff_rbac.update(saved_rbac["permissions"])
+
+    # Effective module visibility of the source = defaults merged with saved overrides
+    eff_modules = dict(DEFAULT_MODULE_PERMISSIONS.get(source_role_id, {}))
+    saved_mod = await db.module_permissions.find_one({"role": source_role_id})
+    if saved_mod and saved_mod.get("modules"):
+        eff_modules.update(saved_mod["modules"])
+
+    role_doc = {
+        "role_id": role_id,
+        "name": name,
+        "description": description,
+        "is_system": False,
+        "is_active": True,
+        "created_at": now,
+        "cloned_from": source_role_id,
+    }
+    await db.custom_roles.insert_one(role_doc)
+
+    await db.rbac_permissions.update_one(
+        {"role": role_id},
+        {"$set": {"role": role_id, "permissions": eff_rbac, "updated_at": now}},
+        upsert=True,
+    )
+    if eff_modules:
+        await db.module_permissions.update_one(
+            {"role": role_id},
+            {"$set": {"role": role_id, "modules": eff_modules, "updated_at": now}},
+            upsert=True,
+        )
+
+    # Keep the Master Settings "role" dropdown in sync (single source of truth = /api/roles)
+    await db.masters.update_one(
+        {"master_type": "role", "value": role_id},
+        {"$setOnInsert": {
+            "item_id": str(uuid.uuid4()), "master_type": "role",
+            "value": role_id, "created_at": now,
+        }},
+        upsert=True,
+    )
+
+    return {k: v for k, v in role_doc.items() if k != "_id"}
+
+
 @router.put("/roles/{role_id}")
 async def update_role(role_id: str, update: RoleUpdate):
     """Update role metadata (name, description, active status)"""

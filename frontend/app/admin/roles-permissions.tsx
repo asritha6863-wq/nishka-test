@@ -175,6 +175,7 @@ export default function RolesPermissionsPage() {
   const [permissions, setPermissions] = useState<Record<string, Record<string, string[]>>>({});
   const [showAddRoleModal, setShowAddRoleModal] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
+  const [cloneSource, setCloneSource] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<string[]>(['Administration', 'HR Management']);
 
@@ -271,32 +272,35 @@ export default function RolesPermissionsPage() {
 
   const addRole = async () => {
     if (!newRoleName.trim()) return;
-    
+
     const roleKey = newRoleName.toLowerCase().replace(/\s+/g, '_');
-    
+
     try {
-      // Create role via API
-      await api.post('/roles', {
-        role_id: roleKey,
-        name: newRoleName,
-        description: ''
-      });
-      
-      // Add to local state
-      setRoles(prev => [...prev, {
-        role_id: roleKey,
-        name: newRoleName,
-        is_system: false,
-        is_active: true
-      }]);
-      
-      // Initialize empty permissions for new role
-      setPermissions(prev => ({
-        ...prev,
-        [roleKey]: {}
-      }));
-      
+      if (cloneSource) {
+        // Clone: create the role copying the source role's permissions in one tap
+        await api.post('/roles/clone', {
+          source_role_id: cloneSource,
+          role_id: roleKey,
+          name: newRoleName,
+          description: '',
+        });
+      } else {
+        await api.post('/roles', {
+          role_id: roleKey,
+          name: newRoleName,
+          description: '',
+        });
+      }
+
+      // Refresh roles + permissions so the (cloned) permissions reflect immediately
+      try {
+        const [rolesRes, permRes] = await Promise.all([api.get('/roles'), api.get('/permissions')]);
+        setRoles(rolesRes.data || []);
+        setPermissions(permRes.data || {});
+      } catch {}
+
       setNewRoleName('');
+      setCloneSource('');
       setShowAddRoleModal(false);
       setSelectedRole(roleKey);
     } catch (error: any) {
@@ -323,7 +327,7 @@ export default function RolesPermissionsPage() {
         <View style={styles.loadingContainer}>
           <Ionicons name="lock-closed" size={48} color={Colors.primary} />
           <Text style={[styles.loadingText, { fontSize: 18, fontWeight: '700', marginTop: 16 }]}>Access Denied</Text>
-          <Text style={[styles.loadingText, { marginTop: 8 }]}>You don't have permission to view Roles & Permissions.</Text>
+          <Text style={[styles.loadingText, { marginTop: 8 }]}>You do not have permission to view Roles &amp; Permissions.</Text>
           <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 20, backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 10, borderRadius: 8 }}>
             <Text style={{ color: '#fff', fontWeight: '600' }}>Go Back</Text>
           </TouchableOpacity>
@@ -483,20 +487,39 @@ export default function RolesPermissionsPage() {
       <Modal visible={showAddRoleModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Add New Role</Text>
+            <Text style={styles.modalTitle} data-testid="add-role-modal-title">{cloneSource ? 'Duplicate Role' : 'Add New Role'}</Text>
             <TextInput
               style={styles.modalInput}
               placeholder="Role Name"
               value={newRoleName}
               onChangeText={setNewRoleName}
               placeholderTextColor={Colors.textSecondary}
+              data-testid="new-role-name-input"
             />
+            <Text style={styles.cloneLabel}>Copy permissions from (optional)</Text>
+            <View style={styles.cloneChips}>
+              <TouchableOpacity
+                style={[styles.cloneChip, cloneSource === '' && styles.cloneChipActive]}
+                onPress={() => setCloneSource('')}
+                data-testid="clone-source-none">
+                <Text style={[styles.cloneChipText, cloneSource === '' && styles.cloneChipTextActive]}>None (blank)</Text>
+              </TouchableOpacity>
+              {roles.map((r: any) => (
+                <TouchableOpacity
+                  key={r.role_id}
+                  style={[styles.cloneChip, cloneSource === r.role_id && styles.cloneChipActive]}
+                  onPress={() => setCloneSource(r.role_id)}
+                  data-testid={`clone-source-${r.role_id}`}>
+                  <Text style={[styles.cloneChipText, cloneSource === r.role_id && styles.cloneChipTextActive]}>{r.name}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <View style={styles.modalButtons}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setShowAddRoleModal(false)}>
+              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => { setShowAddRoleModal(false); setNewRoleName(''); setCloneSource(''); }}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveBtn} onPress={addRole}>
-                <Text style={styles.modalSaveText}>Add Role</Text>
+              <TouchableOpacity style={styles.modalSaveBtn} onPress={addRole} data-testid="save-new-role-btn">
+                <Text style={styles.modalSaveText}>{cloneSource ? 'Clone Role' : 'Add Role'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -803,6 +826,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalSaveText: {
+    color: Colors.white,
+    fontWeight: '600',
+  },
+  cloneLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginBottom: 8,
+  },
+  cloneChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 16,
+  },
+  cloneChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: '#F9FAFB',
+  },
+  cloneChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  cloneChipText: {
+    fontSize: 12,
+    color: Colors.text,
+    textTransform: 'capitalize',
+  },
+  cloneChipTextActive: {
     color: Colors.white,
     fontWeight: '600',
   },
