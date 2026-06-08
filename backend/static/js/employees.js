@@ -241,7 +241,6 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
     html += '<button class="btn status-filter-btn" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">All ('+users.length+')</button>';
     html += '<button class="btn status-filter-btn active-filter" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">Active ('+activeCount+')</button>';
-    html += '<button class="btn status-filter-btn" data-filter="inactive" onclick="filterByStatus(\'inactive\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">Resigned / Inactive ('+inactiveCount+')</button>';
     html += '</div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';

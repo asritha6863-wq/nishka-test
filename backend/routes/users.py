@@ -1131,8 +1131,12 @@ async def get_expiring_documents_list(days: int = None):
     }
 
 @router.get("/users")
-async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None):
+async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False):
     query = {}
+    if not include_inactive:
+        # Resigned / inactive employees are hidden everywhere by default.
+        # Pass include_inactive=true only from explicit admin tooling.
+        query["is_active"] = {"$ne": False}
     if role:
         query["role"] = role
     if branch_id:
@@ -1161,7 +1165,7 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
 @router.get("/users/team-assignments")
 async def get_team_assignments(branch_id: Optional[str] = None):
     """Get all employees with their current manager/director/hod assignments"""
-    query = {}
+    query = {"is_active": {"$ne": False}}
     if branch_id:
         query["branch_id"] = branch_id
     
@@ -1177,7 +1181,7 @@ async def get_managers_list():
     """Get all users who can be managers/directors/HODs"""
     mgr_roles = ["manager", "director", "cluster_director", "zonal_director", "hod", "coo", "chairman", "superadmin", "hr"]
     users = await db.users.find(
-        {"role": {"$in": mgr_roles}},
+        {"role": {"$in": mgr_roles}, "is_active": {"$ne": False}},
         {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "designation": 1}
     ).to_list(500)
     return users
@@ -1922,7 +1926,7 @@ async def get_my_team(employee_id: str):
     if role in ("superadmin", "chairman", "md", "coo", "hr"):
         # Senior leadership + HR sees all employees
         team = await db.users.find(
-            {"employee_id": {"$ne": employee_id}},
+            {"employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
             {"_id": 0, "password": 0}
         ).to_list(2000)
     elif role in ("director", "cluster_director", "zonal_director"):
@@ -1941,7 +1945,7 @@ async def get_my_team(employee_id: str):
         
         if assigned_branches:
             team = await db.users.find(
-                {"branch_id": {"$in": list(assigned_branches)}, "employee_id": {"$ne": employee_id}},
+                {"branch_id": {"$in": list(assigned_branches)}, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
                 {"_id": 0, "password": 0}
             ).to_list(2000)
         else:
@@ -1952,6 +1956,7 @@ async def get_my_team(employee_id: str):
         if my_branch:
             team = await db.users.find(
                 {
+                    "is_active": {"$ne": False},
                     "$or": [
                         # Same branch, excluding senior roles
                         {"branch_id": my_branch, "employee_id": {"$ne": employee_id}, "role": {"$nin": list(senior_roles)}},
@@ -1977,13 +1982,13 @@ async def get_my_team(employee_id: str):
         # HODs see their department
         dept = user.get("department")
         team = await db.users.find(
-            {"department": dept, "employee_id": {"$ne": employee_id}},
+            {"department": dept, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
             {"_id": 0, "password": 0}
         ).to_list(2000) if dept else []
     else:
         # Staff/employees see their branch colleagues
         team = await db.users.find(
-            {"branch_id": my_branch, "employee_id": {"$ne": employee_id}},
+            {"branch_id": my_branch, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}},
             {"_id": 0, "password": 0}
         ).to_list(2000) if my_branch else []
     
@@ -1992,7 +1997,7 @@ async def get_my_team(employee_id: str):
 
 @router.get("/users/branch/{branch_id}")
 async def get_branch_users(branch_id: str):
-    users = await db.users.find({"branch_id": branch_id}).to_list(1000)
+    users = await db.users.find({"branch_id": branch_id, "is_active": {"$ne": False}}).to_list(1000)
     for user in users:
         user["id"] = str(user["_id"])
         user.pop("_id")
@@ -2016,7 +2021,7 @@ async def get_director_team(director_id: str):
         raise HTTPException(status_code=404, detail="Director not found")
     
     # Get all users in the same branch
-    team = await db.users.find({"branch_id": director["branch_id"], "role": {"$ne": "hr"}}).to_list(1000)
+    team = await db.users.find({"branch_id": director["branch_id"], "role": {"$ne": "hr"}, "is_active": {"$ne": False}}).to_list(1000)
     for user in team:
         user["id"] = str(user["_id"])
         user.pop("_id")

@@ -1847,3 +1847,14 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
   - Verified on live API: login `057`/`05081988` ✅, `014`/`28021978` ✅, old `1` → 401 ✅; `/api/users` shows official email `afnas.ck@nishkajewellery.com` ✅.
 - pytest green; lint clean (employee_import.py, employees.js).
 - **⚠️ DEPLOY NEEDED:** the importer code fix lives in preview only. User must "Save to GitHub" so FUTURE portal imports on the live Render site also map these columns (the DATA is already live since the DB is shared). test_credentials.md updated with new DOB passwords.
+
+## 2026-06-08 — Hide resigned/inactive employees everywhere (frontend + backend)
+- User requirement: resigned/inactive employees must be completely blocked AND their names hidden across the whole app. Active employees (with DOB) stay logged in.
+- **Verified all 37 inactive already login-blocked** (each has `is_active=False`; login endpoint returns 403 "account disabled"; none has a DOB password) — no change needed for blocking.
+- **Backend: filter `is_active != False` from every employee LIST/SELECTION endpoint** in `routes/users.py` so inactive staff disappear from all frontends (Portal + RN) at the source:
+  - `GET /api/users` (added `include_inactive` query param, default False = hidden; admin escape hatch only).
+  - `team-assignments`, `managers-list`, `get_team` (all role branches), `branch/{id}`, `manager/{id}/team`, `director/{id}/team`.
+  - `GET /api/users/{id}` (single) left unfiltered so historical lookups by ID still work.
+- **Portal:** removed the "Resigned / Inactive" tab from Employee Management (`employees.js`).
+- Verified (preview): default `/api/users`=123 (no inactive), `?include_inactive=true`=160; managers-list=29; team-assignments=123 (no inactive); inactive emp 136 absent; active login (050/06071998) = 200. pytest 259 passed; lint clean.
+- **⚠️ DEPLOY NEEDED:** this is CODE (filtering). Live Render site still shows inactive until the user clicks "Save to GitHub" to redeploy. (Data/passwords already live since DB is shared.)
