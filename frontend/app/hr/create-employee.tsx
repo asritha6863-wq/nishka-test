@@ -368,6 +368,7 @@ export default function CreateEmployeePage() {
   const [directors, setDirectors] = useState<any[]>([]);
   const [hods, setHods] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
+  const [rolesList, setRolesList] = useState<any[]>([]);
   // Masters data (loaded from backend)
   const [mastersData, setMastersData] = useState<Record<string, string[]>>({});
 
@@ -386,7 +387,7 @@ export default function CreateEmployeePage() {
 
   const loadDropdownData = async () => {
     try {
-      const [branchRes, deptRes, mgrRes, dirRes, hodRes, allUsersRes, mastersRes] = await Promise.all([
+      const [branchRes, deptRes, mgrRes, dirRes, hodRes, allUsersRes, mastersRes, rolesRes] = await Promise.all([
         api.get('/branches'),
         api.get('/departments'),
         api.get('/users?role=manager'),
@@ -394,6 +395,7 @@ export default function CreateEmployeePage() {
         api.get('/users?role=hod'),
         api.get('/users'),
         api.get('/masters'),
+        api.get('/roles'),
       ]);
       setBranches(branchRes.data || []);
       setDepartments(deptRes.data || []);
@@ -401,6 +403,7 @@ export default function CreateEmployeePage() {
       setDirectors(dirRes.data || []);
       setHods(hodRes.data || []);
       setAllUsers(allUsersRes.data || []);
+      setRolesList(rolesRes.data || []);
       
       // Parse masters data - API returns {type: [{item_id, value, ...}], ...}
       const masters = mastersRes.data || {};
@@ -1146,7 +1149,7 @@ export default function CreateEmployeePage() {
     <View style={styles.sectionContent}>
       <Text style={styles.sectionDescription}>Employment and role information</Text>
       
-      {renderPicker('Role (System Access)', 'role', ROLES.map(r => ({ label: r.toUpperCase(), value: r })), true)}
+      {renderPicker('Role (System Access)', 'role', (rolesList.length > 0 ? rolesList.map((r: any) => ({ label: r.name, value: r.role_id })) : ROLES.map(r => ({ label: r.toUpperCase(), value: r }))), true)}
       {renderPicker('Branch', 'branch_id', branches.map(b => ({ label: b.name, value: b.branch_id })))}
       {renderPicker('Department', 'department', departments.map(d => ({ label: d.name, value: d.name })))}
       {renderPicker('Designation', 'designation', designations)}

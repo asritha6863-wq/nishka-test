@@ -9,7 +9,7 @@ import logging
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, verify_permission, get_user_permissions, is_full_access, ALL_ACTIONS
+from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -250,7 +250,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "walk_ins": "walk_ins",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
@@ -366,7 +366,7 @@ async def update_role_module_permissions(role: str, update: ModulePermissionUpda
         "updated_at": datetime.utcnow()
     }
     
-    result = await db.module_permissions.update_one(
+    await db.module_permissions.update_one(
         {"role": role},
         {"$set": update_data},
         upsert=True
@@ -561,7 +561,7 @@ async def get_my_modules(employee_id: str):
             modules[mod_key] = False
     
     # Dependency enforcement: Form Scores tile requires Forms access
-    if modules.get("forms") == False:
+    if modules.get("forms") is False:
         modules["form-scores"] = False
 
     # v213.107 — Per-tile Sales sub-view gate from "Module Access Settings".
@@ -660,7 +660,17 @@ async def create_custom_role(role: RoleCreate):
         {"$set": {"role": role.role_id, "permissions": {}, "updated_at": datetime.utcnow().isoformat()}},
         upsert=True
     )
-    
+
+    # Keep the Master Settings "role" dropdown in sync (single source of truth = /api/roles)
+    await db.masters.update_one(
+        {"master_type": "role", "value": role.role_id},
+        {"$setOnInsert": {
+            "item_id": str(uuid.uuid4()), "master_type": "role",
+            "value": role.role_id, "created_at": datetime.utcnow().isoformat(),
+        }},
+        upsert=True,
+    )
+
     return {k: v for k, v in role_doc.items() if k != "_id"}
 
 @router.put("/roles/{role_id}")
@@ -672,7 +682,7 @@ async def update_role(role_id: str, update: RoleUpdate):
     
     update_data["updated_at"] = datetime.utcnow().isoformat()
     
-    result = await db.custom_roles.update_one(
+    await db.custom_roles.update_one(
         {"role_id": role_id},
         {"$set": update_data},
         upsert=True  # Create entry if doesn't exist (for system roles)
@@ -693,7 +703,10 @@ async def delete_role(role_id: str):
     
     # Delete associated permissions
     await db.rbac_permissions.delete_one({"role": role_id})
-    
+
+    # Keep the Master Settings "role" dropdown in sync
+    await db.masters.delete_many({"master_type": "role", "value": role_id})
+
     return {"message": "Role deleted successfully", "role_id": role_id}
 
 @router.get("/permissions")

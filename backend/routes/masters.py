@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 import uuid
 from database import db
 
+try:
+    from helpers.permissions import SYSTEM_ROLES
+except Exception:  # pragma: no cover - defensive
+    SYSTEM_ROLES = []
+
 router = APIRouter(prefix="/api", tags=["Masters"])
 
 # Simple master types (just value)
@@ -91,6 +96,25 @@ async def create_master_item(item: MasterItemCreate):
         doc["metadata"] = item.metadata
     await db.masters.insert_one(doc)
     doc.pop("_id", None)
+
+    # Adding a role here must also create the RBAC role so the role list stays
+    # in sync everywhere (Master Settings <-> Roles & Permissions <-> dropdowns).
+    if item.master_type == "role" and processed_value not in SYSTEM_ROLES:
+        if not await db.custom_roles.find_one({"role_id": processed_value}):
+            await db.custom_roles.insert_one({
+                "role_id": processed_value,
+                "name": processed_value.replace("_", " ").title(),
+                "description": "",
+                "is_system": False,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+        await db.rbac_permissions.update_one(
+            {"role": processed_value},
+            {"$setOnInsert": {"role": processed_value, "permissions": {},
+                              "updated_at": datetime.now(timezone.utc).isoformat()}},
+            upsert=True,
+        )
     return doc
 
 
@@ -119,9 +143,16 @@ async def update_master_item(item_id: str, update: MasterItemUpdate):
 @router.delete("/masters/{item_id}")
 async def delete_master_item(item_id: str):
     """Delete a master item"""
+    doc = await db.masters.find_one({"item_id": item_id})
     result = await db.masters.delete_one({"item_id": item_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Master item not found")
+    # Deleting a (non-system) role here must also remove its RBAC role, to stay in sync.
+    if doc and doc.get("master_type") == "role":
+        val = doc.get("value")
+        if val and val not in SYSTEM_ROLES:
+            await db.custom_roles.delete_one({"role_id": val})
+            await db.rbac_permissions.delete_one({"role": val})
     return {"success": True, "message": "Master item deleted"}
 
 

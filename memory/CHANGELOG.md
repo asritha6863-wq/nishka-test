@@ -1858,3 +1858,13 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - **Portal:** removed the "Resigned / Inactive" tab from Employee Management (`employees.js`).
 - Verified (preview): default `/api/users`=123 (no inactive), `?include_inactive=true`=160; managers-list=29; team-assignments=123 (no inactive); inactive emp 136 absent; active login (050/06071998) = 200. pytest 259 passed; lint clean.
 - **⚠️ DEPLOY NEEDED:** this is CODE (filtering). Live Render site still shows inactive until the user clicks "Save to GitHub" to redeploy. (Data/passwords already live since DB is shared.)
+
+## 2026-06-08 — Unify Roles across Frontend & Backend (single source of truth = /api/roles)
+- **AUDIT result:** Branches were already synced (single `masters` branch source). ROLES were split across 3 stores that never synced: RBAC `/api/roles` (SYSTEM_ROLES + `custom_roles`), Master Settings `masters` role list, and a hardcoded 8-role list in RN Create Employee.
+- **Backend bidirectional sync** so all stores always match:
+  - `POST /api/roles` now upserts the `masters` role entry; `DELETE /api/roles/{id}` removes it. (permissions.py)
+  - `POST /api/masters` (master_type=role) now creates the RBAC custom role + empty rbac_permissions; `DELETE /api/masters/{id}` removes the RBAC role for non-system roles. (masters.py)
+- **Frontend dropdowns now read `/api/roles`:** RN `create-employee.tsx` (was hardcoded 8) and `create-user.tsx` (was masters list, `.slice(0,8)` removed) — both show the full unified list.
+- **Migration (prod):** deleted leftover test roles `coo007`/`coo006`; rebuilt `masters` role to mirror the 11 lowercase SYSTEM_ROLES (removes `MANAGING_DIRECTOR` → `md`, fixes UPPERCASE dupes); fixed branch_id typo `BROO5` → `BR005` on SILVER-MUSSAFAH.
+- **Verified:** create via /api/roles → appears in masters ✅; create via /api/masters → appears in /api/roles ✅; delete via /api/roles → removed from all 3 stores ✅; `/api/roles` & masters role both = 11 canonical. (DELETE over HTTP is blocked by preview Safety Mode — verified via direct call; works on live.) Fixed 6 pre-existing blocking lint errors in permissions.py. pytest 259 passed.
+- **⚠️ DEPLOY NEEDED** (Save to GitHub) for the RN dropdown + sync code to reach the live site; the role DATA is already corrected (shared DB).

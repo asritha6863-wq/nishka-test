@@ -116,6 +116,7 @@ export default function CreateUser() {
   const [existingDepartments, setExistingDepartments] = useState<string[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [masters, setMasters] = useState<any>({});
+  const [rolesList, setRolesList] = useState<any[]>([]);
   const [profilePicture, setProfilePicture] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -187,6 +188,8 @@ export default function CreateUser() {
         const { default: apiInst } = await import('../../services/api');
         const mastersRes = await apiInst.get('/masters');
         setMasters(mastersRes.data || {});
+        const rolesRes = await apiInst.get('/roles');
+        setRolesList(rolesRes.data || []);
       } catch {}
     } catch (error) {
       console.error('Error loading data:', error);
@@ -469,15 +472,16 @@ export default function CreateUser() {
     const managers = allUsers.filter(u => u.role === 'manager');
     const directors = allUsers.filter(u => u.role === 'director');
     const hods = allUsers.filter(u => u.role === 'hod');
-    const roleOptions = masterList('role').length > 0 ? masterList('role') :
-      ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'chairman', 'superadmin'];
+    const roleOptions = rolesList.length > 0 ? rolesList.map((r: any) => r.role_id) :
+      (masterList('role').length > 0 ? masterList('role') :
+      ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'md', 'cluster_director', 'zonal_director', 'chairman', 'superadmin']);
 
     return (
       <View style={styles.tabContent}>
         <SectionTitle title="Employment Details" />
 
         <FieldLabel label="Role" required />
-        <ChipSelector options={roleOptions.slice(0, 8)} selected={form.role}
+        <ChipSelector options={roleOptions} selected={form.role}
           onSelect={v => updateForm('role', v)} />
 
         <FieldLabel label="Designation" />
