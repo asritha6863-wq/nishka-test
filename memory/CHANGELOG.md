@@ -1,5 +1,15 @@
 # Nishka One - Changelog
 
+## 2026-06-08 (fork) — Downloadable "rejected rows" CSV for upload pre-flight (v213.135)
+
+User-approved follow-up to v213.134. When the pre-flight report finds issues, HR can now download an exact list of the problem rows to fix in the source sheet and re-upload — instead of hunting through it manually.
+- New READ-ONLY `POST /api/excel-upload/rejected-rows-csv`: re-parses the file and streams `text/csv` (Content-Disposition attachment + `X-Rejected-Row-Count` header) listing every flagged row: Excel Row, Severity (WARNING/INFO), Issues (semicolon-joined, e.g. "Missing Date; Missing Sales Person"), Branch, Date, Invoice No, Sales Person, Sales/Net/Profit. Exempt from Safety Mode (no writes).
+- Refactor: extracted shared `_detect_row_issues()` + `_issue_sample()` + `_ISSUE_META`/`_ISSUE_SHORT` constants so `/validate` and `/rejected-rows-csv` use ONE detection implementation (no drift). `/validate` output is unchanged (its 4 tests still pass).
+- Portal: report now shows a "Download issues (CSV)" button (only when issues exist) → `downloadRejectedRows()` fetches the CSV as a blob and triggers a browser download.
+
+Verified: lint 0 blockers (py+js); 6 pytest cases (4 validate + 2 CSV) + full suite **267 passed, 0 failed**; live `/rejected-rows-csv` curl (200, correct headers + rows) AND full browser test (report → Download button → actual CSV file downloaded with correct rows).
+
+
 ## 2026-06-08 (fork) — Upload pre-flight data-quality report (v213.134)
 
 User-approved enhancement. Before committing a monthly sales upload, HR now sees a data-quality report so source-file issues are caught up front instead of in the dashboards.

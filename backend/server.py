@@ -202,6 +202,7 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     # writes), so it must work in preview even though it lives under the
     # /excel-upload/ POST-block namespace.
     "/api/excel-upload/validate",
+    "/api/excel-upload/rejected-rows-csv",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

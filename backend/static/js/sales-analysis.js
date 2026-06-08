@@ -223,8 +223,11 @@ function renderValidationReport(type, report, statusDiv) {
     html += '<div style="color:#2d6a4f;font-size:12px;margin-top:6px"><i class="fa fa-check-circle"></i> No data-quality issues detected.</div>';
   }
 
-  html += '<div style="margin-top:10px;display:flex;gap:8px">';
+  html += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">';
   html += '<button onclick="doSalesUpload(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save ' + (s.valid_rows || 0) + ' rows &rarr;</button>';
+  if ((report.total_issue_rows || 0) > 0) {
+    html += '<button onclick="downloadRejectedRows(\'' + type + '\')" data-testid="' + type + '-download-issues-btn" style="padding:7px 14px;background:#fff;color:#b45309;border:1px solid #f59e0b;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600"><i class="fa fa-download" style="margin-right:4px"></i>Download issues (CSV)</button>';
+  }
   html += '<button onclick="cancelSalesUpload(\'' + type + '\')" data-testid="' + type + '-cancel-upload-btn" style="padding:7px 14px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;font-size:12px">Cancel</button>';
   html += '</div></div>';
   statusDiv.innerHTML = html;
@@ -235,6 +238,33 @@ function cancelSalesUpload(type) {
   if (fileInput) fileInput.value = '';
   const statusDiv = document.getElementById(type + '-upload-status');
   if (statusDiv) statusDiv.innerHTML = '';
+}
+
+async function downloadRejectedRows(type) {
+  const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
+  const file = fileInput && fileInput.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await fetch(API + '/excel-upload/rejected-rows-csv', { method: 'POST', body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Could not generate CSV' }));
+      throw new Error(err.detail || 'Could not generate CSV');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (file.name.replace(/\.[^.]+$/, '') || 'upload') + '_rejected_rows.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    const statusDiv = document.getElementById(type + '-upload-status');
+    if (statusDiv) statusDiv.insertAdjacentHTML('beforeend', '<div style="color:#e76f51;font-size:11px;margin-top:4px">' + _saEsc(e.message) + '</div>');
+  }
 }
 
 
