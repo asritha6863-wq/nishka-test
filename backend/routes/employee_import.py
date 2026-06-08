@@ -231,7 +231,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     # Location → branch_id (normalized to the app's canonical branch names,
     # e.g. "AL Karama"→"KARAMA", "Mussafah"→"MUSAFFAH", so imported employees
     # line up with the Sales dashboard / branch grouping / hierarchy).
-    location = clean_text(get('location')) or clean_text(get('section'))
+    location = clean_text(get('branch')) or clean_text(get('location')) or clean_text(get('section'))
     branch_id = None
     if location:
         branch_id = normalize_branch(location)
@@ -262,7 +262,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
             role = "hod"
 
     # Emails
-    work_email = clean_text(get('bussiness email') or get('bussiness   email'))
+    work_email = clean_text(get('bussiness email') or get('bussiness   email') or get('email'))
     if work_email:
         work_email = work_email.lower()
     personal_email = clean_text(get('personal email'))
@@ -272,6 +272,14 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     # Phones
     business_contact = clean_phone(get('bussiness contact'))
     personal_mobile = clean_phone(get('personal mobile'))
+    # 'mobile no' + 'prefix' (international dialling code) — combine into one
+    # E.164-ish number, e.g. prefix "+971" + "502800896" → "+971502800896".
+    # If the prefix isn't a real code (blank or junk like "s"), keep the bare number.
+    _mobile_no = clean_phone(get('mobile no') or get('mobileno'))
+    _prefix = clean_text(get('prefix'))
+    mobile_with_prefix = None
+    if _mobile_no:
+        mobile_with_prefix = (_prefix + _mobile_no) if (_prefix and _prefix.startswith('+')) else _mobile_no
 
     # Status column — an "active list" file can still carry rows flagged
     # Resigned/Inactive/Terminated. Honour that per-row so such employees are
@@ -286,6 +294,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
 
     # Dates
     doj = parse_date(get('doj'))
+    dob = parse_date(get('date of birth') or get('dob') or get('dateofbirth') or get('birth date'))
     passport_expiry = parse_date(get('passportexpirydate'))
     eid_expiry = parse_date(get('idexpirydate'))
     labour_card_expiry = parse_date(get('labour card expiry date') or get('laboucontractexpiry'))
@@ -301,6 +310,8 @@ def parse_excel_row(headers, row_values, is_resigned=False):
         "designation": designation,
         "grade": clean_text_upper(get('grade')),
         "date_of_joining": doj,
+        "date_of_birth": dob,
+        "marital_status": clean_text_upper(get('marital status') or get('maritalstatus')),
         "division": clean_text_upper(get('division')),
         "department": department,
         "section": clean_text_upper(get('section')),
@@ -325,7 +336,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
         "work_email": work_email,
         "email": work_email,
         "personal_email": personal_email,
-        "mobile_number": business_contact or personal_mobile,
+        "mobile_number": business_contact or personal_mobile or mobile_with_prefix,
         "alternate_phone": personal_mobile if business_contact and personal_mobile and business_contact != personal_mobile else None,
         "blood_group": clean_text_upper(get('bloodgroup')),
         "labour_id": clean_text(get('labour id')),
@@ -333,6 +344,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
         "labour_card_expiry": labour_card_expiry,
         "mol_number": clean_text(get('mol no')),
         "religion": clean_text_upper(get('religion')),
+        "emergency_contact_phone": clean_phone(get('emergency contact') or get('emergencycontact')),
         "role": role,
         "status": "inactive" if is_inactive else "active",
         "is_active": not is_inactive,

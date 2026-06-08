@@ -1503,7 +1503,7 @@ function showImportEmployeeModal() {
         <button onclick="document.getElementById('import-modal').remove()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#999">&times;</button>
       </div>
       <div style="background:#FEF3C7;border:1px solid #F59E0B;border-radius:8px;padding:12px;margin-bottom:20px;font-size:13px;color:#92400E">
-        <strong>Note:</strong> Excel file should have columns: Employee ID, Employee Name, Designation, Department, etc. Existing employees will be updated, new ones created.
+        <strong>Note:</strong> Recognised columns: Employee ID, Employee Name, Designation, Department, Section, Branch, DOJ, <strong>Date of Birth</strong>, Email, PREFIX + mobile no, Gender, Nationality, Passport/Emirates ID, BloodGroup, <strong>marital status</strong>, Religion. Existing employees are updated, new ones created. Dates must be DD/MM/YYYY.
       </div>
       <div style="margin-bottom:16px">
         <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Select Excel File (.xlsx)</label>
