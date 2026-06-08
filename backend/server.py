@@ -198,6 +198,10 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/sales-dashboard/scheduled-report",
     "/api/safety-mode",
     "/api/customers",
+    # v213.134 — pre-flight Excel validation is READ-ONLY (parses, never
+    # writes), so it must work in preview even though it lives under the
+    # /excel-upload/ POST-block namespace.
+    "/api/excel-upload/validate",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
@@ -366,7 +370,7 @@ async def startup_db_client():
                                         if 'T' in value and ('+' in value or value.endswith('Z') or '.' in value):
                                             from dateutil.parser import parse
                                             doc[key] = parse(value)
-                                    except:
+                                    except Exception:
                                         pass
                         await db[collection_name].insert_many(documents)
                         total_synced += len(documents)

@@ -1,3 +1,4 @@
+/* global API, currentUser, fmtDate, fmtDateTime, navigate, Chart */
 /* ===================================================================
    Sales Analysis - Excel Upload & Analytics (Admin Portal)
    Upload JewelStep Excel exports monthly, data accumulates in DB.
@@ -153,7 +154,91 @@ async function renderSalesAnalysis(c) {
 }
 
 
+// v213.134 — Pre-flight validation. On file select, parse the Excel via the
+// READ-ONLY /excel-upload/validate endpoint (no DB write, works in preview)
+// and show a data-quality report BEFORE the user commits the save.
+function _saEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+  });
+}
+
 async function handleSalesUpload(type) {
+  const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
+  const statusDiv = document.getElementById(type + '-upload-status');
+  const file = fileInput.files[0];
+  if (!file) return;
+
+  statusDiv.innerHTML = '<span style="color:#4361ee">Checking file... <i class="fa fa-spinner fa-spin"></i></span>';
+  const formData = new FormData();
+  formData.append('file', file);
+  try {
+    const res = await fetch(API + '/excel-upload/validate', { method: 'POST', body: formData });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Validation failed' }));
+      throw new Error(err.detail || 'Validation failed');
+    }
+    const report = await res.json();
+    renderValidationReport(type, report, statusDiv);
+  } catch (e) {
+    statusDiv.innerHTML = `<span style="color:#e76f51"><i class="fa fa-exclamation-circle"></i> ${_saEsc(e.message)}</span>`;
+  }
+}
+
+function renderValidationReport(type, report, statusDiv) {
+  if (report.has_blocking) {
+    statusDiv.innerHTML = '<span style="color:#e76f51"><i class="fa fa-exclamation-circle"></i> No valid rows found in this file &mdash; nothing to upload. Check that the Branch column has values.</span>';
+    return;
+  }
+  const s = report.summary || {};
+  const dr = s.date_range || {};
+  let html = '<div style="text-align:left;border:1px solid #e0e0e0;border-radius:8px;padding:12px;margin-top:8px;background:#fff" data-testid="' + type + '-validation-report">';
+  html += '<div style="font-weight:700;color:#1a1a2e;font-size:13px"><i class="fa fa-clipboard-list" style="color:#2d6a4f;margin-right:6px"></i>Pre-flight check &mdash; ' + (s.valid_rows || 0) + ' rows ready to save';
+  if (dr.from_ddmm && dr.to_ddmm) html += ' <span style="font-weight:400;color:#666">(' + dr.from_ddmm + ' &ndash; ' + dr.to_ddmm + ')</span>';
+  html += '</div>';
+  html += '<div style="font-size:11px;color:#666;margin-top:2px">' + ((s.branches || []).length) + ' branch(es) &bull; ' + (s.returns || 0) + ' return(s)</div>';
+
+  const issues = report.issues || [];
+  if (issues.length) {
+    html += '<ul style="margin:8px 0 0;padding-left:18px;font-size:12px;line-height:1.5">';
+    issues.forEach(function (it) {
+      const isWarn = it.severity === 'warning';
+      const color = isWarn ? '#b45309' : '#6b7280';
+      const icon = isWarn ? '&#9888;' : '&#8505;';
+      let li = '<li style="color:' + color + ';margin-bottom:3px">' + icon + ' <b>' + it.count + '</b> ' + _saEsc(it.label);
+      if (it.samples && it.samples.length) {
+        const ex = it.samples.map(function (sm) {
+          let t = 'row ' + sm.row;
+          if (sm.value !== undefined) t += ' ("' + _saEsc(sm.value) + '")';
+          else if (sm.profit !== undefined) t += ' (profit ' + sm.profit + ')';
+          return t;
+        }).join(', ');
+        li += ' <span style="color:#9ca3af">(e.g. ' + ex + (it.count > it.samples.length ? '&hellip;' : '') + ')</span>';
+      }
+      li += '</li>';
+      html += li;
+    });
+    html += '</ul>';
+  } else {
+    html += '<div style="color:#2d6a4f;font-size:12px;margin-top:6px"><i class="fa fa-check-circle"></i> No data-quality issues detected.</div>';
+  }
+
+  html += '<div style="margin-top:10px;display:flex;gap:8px">';
+  html += '<button onclick="doSalesUpload(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save ' + (s.valid_rows || 0) + ' rows &rarr;</button>';
+  html += '<button onclick="cancelSalesUpload(\'' + type + '\')" data-testid="' + type + '-cancel-upload-btn" style="padding:7px 14px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;font-size:12px">Cancel</button>';
+  html += '</div></div>';
+  statusDiv.innerHTML = html;
+}
+
+function cancelSalesUpload(type) {
+  const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
+  if (fileInput) fileInput.value = '';
+  const statusDiv = document.getElementById(type + '-upload-status');
+  if (statusDiv) statusDiv.innerHTML = '';
+}
+
+
+async function doSalesUpload(type) {
   const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
   const statusDiv = document.getElementById(type + '-upload-status');
   const file = fileInput.files[0];

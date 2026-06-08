@@ -959,6 +959,153 @@ async def upload_and_save(
         raise HTTPException(status_code=500, detail=f"Failed to process Excel file: {str(e)}")
 
 
+@router.post("/validate")
+async def validate_excel(file: UploadFile = File(...)):
+    """v213.134 — Pre-flight data-quality report for a JewelStep Excel.
+
+    Parses the file through the SAME `extract_sales_row` pipeline as /upload
+    but DOES NOT save anything. Surfaces rows that would be silently skipped
+    (missing branch), saved with caveats (missing/unreadable date, blank
+    salesperson, synthetic invoice) or auto-sanitised (implausible profit) so
+    the user can fix the source file before committing. Read-only — exempt
+    from preview Safety Mode.
+    """
+    if not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
+
+    try:
+        from openpyxl import load_workbook
+        content = await file.read()
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+
+        ws, header_row_idx, headers = find_header_anywhere(wb)
+        if not headers:
+            tried = ", ".join(wb.sheetnames) or "(no sheets)"
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}."
+            )
+
+        col_map = build_col_map(headers)
+        file_type = detect_file_type(headers)
+
+        MAX_SAMPLES = 5
+        issues: dict = {}
+
+        def _add(key, severity, label, sample):
+            it = issues.get(key)
+            if it is None:
+                it = {"key": key, "severity": severity, "label": label, "count": 0, "samples": []}
+                issues[key] = it
+            it["count"] += 1
+            if len(it["samples"]) < MAX_SAMPLES:
+                it["samples"].append(sample)
+
+        total_data_rows = 0
+        valid_rows = 0
+        returns = 0
+        branch_set = set()
+        date_min = None
+        date_max = None
+
+        for excel_row_no, row in enumerate(
+            ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
+            start=header_row_idx + 1,
+        ):
+            if not any(c not in (None, "") for c in row):
+                continue  # fully blank spacer row
+
+            branch_raw = get_cell(row, col_map, "Branch")
+            branch_str = str(branch_raw).strip() if branch_raw is not None else ""
+            if not branch_str or branch_str.upper() == "TOTAL":
+                if branch_str.upper() == "TOTAL":
+                    continue  # subtotal / TOTAL row — expected, ignore
+                _add("missing_branch", "warning",
+                     "Rows with data but no Branch — these will be SKIPPED (not saved)",
+                     {"row": excel_row_no})
+                continue
+
+            f = extract_sales_row(row, col_map, file_type)
+            if f is None:
+                continue
+            total_data_rows += 1
+            valid_rows += 1
+            branch_set.add(f["branch_name"])
+            if f["is_return"]:
+                returns += 1
+
+            if f["date_raw"] is None or str(f["date_raw"]).strip() == "":
+                _add("missing_date", "warning",
+                     "Rows with no Date — saved but excluded from date-range reports",
+                     {"row": excel_row_no, "branch": f["branch_name"], "invoice": f["invoice_no"]})
+            elif f["date_str"] is None:
+                _add("unparseable_date", "warning",
+                     "Rows with an unreadable Date — saved but excluded from date-range reports",
+                     {"row": excel_row_no, "branch": f["branch_name"], "value": str(f["date_raw"])})
+            else:
+                if date_min is None or f["date_str"] < date_min:
+                    date_min = f["date_str"]
+                if date_max is None or f["date_str"] > date_max:
+                    date_max = f["date_str"]
+
+            if not f["sp_name"]:
+                _add("missing_sales_person", "warning",
+                     "Rows with no Sales Person — saved as UNASSIGNED",
+                     {"row": excel_row_no, "branch": f["branch_name"], "invoice": f["invoice_no"]})
+
+            if not f["invoice_no"]:
+                _add("missing_invoice", "info",
+                     "Rows with no Invoice No — a synthetic invoice number is generated",
+                     {"row": excel_row_no, "branch": f["branch_name"]})
+
+            _abs_p = abs(f["profit"])
+            _abs_n = abs(f["net_amount"]) if f["net_amount"] else 0
+            if _abs_p > 50000 and (_abs_n == 0 or _abs_p > 5 * _abs_n):
+                _add("implausible_profit", "info",
+                     "Rows with an implausible Profit — auto-recomputed from making+stone (or 0)",
+                     {"row": excel_row_no, "branch": f["branch_name"], "profit": round(f["profit"], 2), "net_amount": round(f["net_amount"], 2)})
+
+            if f["sales_amount"] == 0 and f["net_amount"] == 0:
+                _add("zero_amount", "warning",
+                     "Rows with zero Sales and Net amount — likely blank/junk rows",
+                     {"row": excel_row_no, "branch": f["branch_name"], "invoice": f["invoice_no"]})
+
+        wb.close()
+
+        # Warnings first (more actionable), then info; ties broken by count desc.
+        issue_list = sorted(
+            issues.values(),
+            key=lambda x: (0 if x["severity"] == "warning" else 1, -x["count"]),
+        )
+        has_blocking = valid_rows == 0
+
+        return {
+            "ok": not has_blocking,
+            "has_blocking": has_blocking,
+            "file_name": file.filename,
+            "file_type": file_type,
+            "summary": {
+                "total_data_rows": total_data_rows,
+                "valid_rows": valid_rows,
+                "returns": returns,
+                "branches": sorted(branch_set),
+                "date_range": {
+                    "from": date_min,
+                    "to": date_max,
+                    "from_ddmm": _to_ddmm(date_min),
+                    "to_ddmm": _to_ddmm(date_max),
+                },
+            },
+            "issues": issue_list,
+            "total_issue_rows": sum(i["count"] for i in issue_list),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Excel validate error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to validate Excel file: {str(e)}")
+
 
 @router.post("/admin/dedup-sales")
 async def dedup_sales_data():

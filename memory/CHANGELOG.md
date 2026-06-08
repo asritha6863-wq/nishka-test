@@ -1,5 +1,16 @@
 # Nishka One - Changelog
 
+## 2026-06-08 (fork) — Upload pre-flight data-quality report (v213.134)
+
+User-approved enhancement. Before committing a monthly sales upload, HR now sees a data-quality report so source-file issues are caught up front instead of in the dashboards.
+- New READ-ONLY endpoint `POST /api/excel-upload/validate`: parses the Excel through the shared `extract_sales_row` pipeline WITHOUT saving and returns a report — `summary` (valid_rows, branches, date range DD/MM/YYYY, returns) + `issues[]` each with `count`, `severity` (warning/info) and up to 5 sample row numbers. Detects: missing_branch (row will be SKIPPED), unparseable_date, missing_date, missing_sales_person (→ UNASSIGNED), missing_invoice (synthetic generated), implausible_profit (auto-sanitised), zero_amount. `has_blocking=true` when no valid rows.
+- Exempted `/api/excel-upload/validate` from preview Safety Mode (it never writes), so it works in preview AND production.
+- Portal (`static/js/sales-analysis.js`): selecting a Gold/Diamond file now runs validation first and renders the report inline with **Save N rows →** (commits via `doSalesUpload`) and **Cancel** buttons. Added `/* global */` directive + `_saEsc` HTML-escaping. Old one-click upload renamed to `doSalesUpload`.
+- Also fixed a pre-existing blocking `ruff` E722 bare-except in `server.py` (now `except Exception`).
+
+Verified: lint 0 blockers (py + js); 4 new pytest cases + full suite **265 passed, 0 failed**; live `/validate` curl (200, correct report) and full browser smoke test (login → Sales Analysis → file select → report with Save/Cancel renders).
+
+
 ## 2026-06-08 (fork) — Excel parser consolidation: single `extract_sales_row()` source of truth (v213.133)
 
 User-approved optional refactor: `routes/excel_upload.py` had two row parsers — `/upload` (persistence) and `/parse` (preview) — that each re-implemented column mapping, type coercion and article-type detection, with subtle drift (`/parse` recognised only 3 invoice-column variants vs `/upload`'s 6, and `/parse` lacked the purity product-name fallback).
