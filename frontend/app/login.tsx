@@ -13,9 +13,10 @@ import {
   Image,
   Modal,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { getPendingLogoutReason, clearPendingLogoutReason } from '../services/logoutReason';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -88,8 +89,16 @@ export default function Login() {
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
   // One-time note when the app auto/forced-logged the user out (v213.139).
-  // Read from in-memory store (survives logout()'s storage clear + navigation).
-  const logoutReason = useAuthStore((state) => state.logoutReason);
+  // Primary = module-level pending reason captured at mount via useState
+  // initializer (survives logout()'s storage clear, navigation + remounts).
+  // Fallbacks = URL ?reason= param and the in-memory store flag.
+  const [pendingReason] = useState<string>(() => getPendingLogoutReason() || '');
+  const params = useLocalSearchParams();
+  const storeReason = useAuthStore((state) => state.logoutReason);
+  const reasonParam = typeof params.reason === 'string'
+    ? params.reason
+    : (Array.isArray(params.reason) ? params.reason[0] : '');
+  const logoutReason = pendingReason || reasonParam || storeReason || '';
   const logoutNote = logoutReason === 'inactivity'
     ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
     : logoutReason === 'forced'
@@ -215,6 +224,7 @@ export default function Login() {
       await setSessionStamp(response.data?.session_policy?.force_logout_at || null);
       await setUser(response.data.user);
       useAuthStore.getState().setLogoutReason(null);
+      clearPendingLogoutReason();
       
       // Fetch user's RBAC permissions
       try {

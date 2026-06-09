@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
+import { setPendingLogoutReason } from '../services/logoutReason';
 
 // Token-less session enforcement (v213.139):
 //  1. Global forced re-login — server "session epoch" (force_logout_at). Any
@@ -24,12 +25,13 @@ export function SessionGuard() {
   const checkingRef = useRef(false);
 
   const forceOut = useCallback(async (reason: string) => {
-    // Set the reason FIRST (in-memory, survives logout) so it's already present
-    // when the login screen mounts after user becomes null. logout() does NOT
-    // clear logoutReason; it's cleared on the next successful login instead.
+    // Capture the reason in a module-level holder FIRST — it survives logout()'s
+    // localStorage.clear(), navigation, and login remounts, so the login screen
+    // shows the one-time banner. Store + URL param are belt-and-suspenders.
+    setPendingLogoutReason(reason as 'forced' | 'inactivity');
     try { useAuthStore.getState().setLogoutReason(reason); } catch {}
     await logout();
-    try { router.replace('/login'); } catch {}
+    try { router.replace({ pathname: '/login', params: { reason } }); } catch {}
   }, [logout, router]);
 
   const checkNow = useCallback(async () => {
