@@ -8,6 +8,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { SessionGuard } from '../components/SessionGuard';
 
 // Globally hide scroll indicators & disable bouncy overscroll across the entire app
 // so every page feels like a clean enterprise tool. Individual screens may still
@@ -249,6 +250,9 @@ function RootLayoutInner() {
         <Stack.Screen name="change-password" />
         <Stack.Screen name="faq" />
       </Stack>
+
+      {/* Enforces global forced re-login (session epoch) + 60-min idle logout */}
+      <SessionGuard />
       
       {/* Safety Mode banner — only shown in preview environment */}
       {safetyMode && (

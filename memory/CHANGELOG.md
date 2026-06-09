@@ -1,5 +1,25 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — Token-less session enforcement: global forced re-login + 60-min idle logout (v213.139)
+
+User: after the global DOB password change, "all users still on password 1 must exit and log in again" + "auto log off if the page is unused > 1 hour". The app is token-less (login returns the user object stored in AsyncStorage; no JWT/session), so enforcement is a server "session epoch" the client checks + client-side idle tracking.
+
+BACKEND (`routes/auth.py`):
+- `db.settings` singleton `setting_type='session_policy'` → `{force_logout_at (ISO epoch), idle_timeout_minutes=60}`; initialises to now on first read.
+- `GET /api/auth/session-policy` (public) — the app polls this.
+- `POST /api/auth/force-logout-all` (admin-only: is_admin or role in superadmin/coo/hr/chairman/md/director) — bumps `force_logout_at=now`, idempotent upsert, audited. Optionally sets `idle_timeout_minutes`.
+- Login response now embeds `session_policy` so the client captures its stamp at login.
+
+FRONTEND:
+- New `components/SessionGuard.tsx` mounted in `app/_layout.tsx`. On launch + window focus + 60s poll + native AppState 'active': (a) IDLE — if now − lastActivity ≥ idle_timeout, logout; (b) FORCED — fetch session-policy, and if the stored `session_policy_stamp` ≠ current `force_logout_at` (or is missing → covers all pre-feature/legacy sessions), logout. Web activity listeners (click/keydown/pointer/touch/scroll/mousemove) reset the idle timer; lastActivity persisted to localStorage so a tab close/reopen is enforced.
+- `store/authStore.ts`: added `sessionPolicyStamp`, `lastActivityAt`, `setSessionStamp()`, `recordActivity()` (throttled persist); logout clears `session_policy_stamp` + `last_activity_at`; loadUser hydrates them.
+- `app/login.tsx`: stores the stamp at login (set BEFORE setUser to avoid a force-out race) for both the normal and password-change flows; shows a one-time banner ("signed out after 60 min inactivity" / "session has ended") read from `logout_reason`.
+
+EFFECT: Existing logged-in users have no stamp → forced to re-login on first launch of the new build. The epoch was bumped (12:12 UTC) so `force-logout-all` is also reusable later. ⚠️ Requires a FRONTEND REDEPLOY to reach production users; preview already runs it (logs show the app polling `/api/auth/session-policy`).
+
+VERIFIED: live curl — session-policy returns epoch+timeout, login embeds it, force-logout-all = 200 for superadmin & 403 for employee 014; preview app actively polling the endpoint; bundle compiles (1135 modules); pytest `tests/test_v213_139_session_policy.py` (+138/137) green = 16 passed. Full UI e2e via testing agent.
+
+
 ## 2026-06-09 (fork) — DOB default-password policy applied consistently in the backend (v213.138)
 
 User: "apply the same password policy in backend also, whoever is applicable" + "007 superadmin in both backend and frontend, DOB 25101986".

@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 import uuid
 import logging
@@ -130,12 +130,90 @@ async def login(credentials: UserLogin, request: Request = None):
     
     # Include must_change_password flag in response
     must_change = user.get("must_change_password", False)
-    
+
+    # Token-less session epoch: client stores this stamp and is forced to
+    # re-login whenever the global force_logout_at changes (v213.139).
+    policy = await _load_or_init_session_policy()
+
     return {
         "user": user, 
         "message": "Login successful",
-        "must_change_password": must_change
+        "must_change_password": must_change,
+        "session_policy": policy,
     }
+
+
+# ---------------------------------------------------------------------------
+# Session policy — token-less forced re-login + idle timeout (v213.139)
+# ---------------------------------------------------------------------------
+DEFAULT_IDLE_TIMEOUT_MINUTES = 60
+
+
+async def _load_or_init_session_policy() -> dict:
+    """Singleton session policy in db.settings (setting_type='session_policy').
+
+    `force_logout_at` is an ISO-8601 UTC string acting as the global "session
+    epoch": any client whose stored stamp differs must re-login.
+    `idle_timeout_minutes` drives the client-side inactivity auto-logout.
+    Initialises to NOW on first read so the epoch is always set.
+    """
+    doc = await db.settings.find_one({"setting_type": "session_policy"}, {"_id": 0})
+    cfg = (doc or {}).get("config") or {}
+    if not cfg.get("force_logout_at"):
+        cfg = {
+            "force_logout_at": datetime.now(timezone.utc).isoformat(),
+            "idle_timeout_minutes": int(cfg.get("idle_timeout_minutes", DEFAULT_IDLE_TIMEOUT_MINUTES)),
+        }
+        await db.settings.update_one(
+            {"setting_type": "session_policy"},
+            {"$set": {"config": cfg}},
+            upsert=True,
+        )
+    return {
+        "force_logout_at": cfg.get("force_logout_at"),
+        "idle_timeout_minutes": int(cfg.get("idle_timeout_minutes", DEFAULT_IDLE_TIMEOUT_MINUTES)),
+    }
+
+
+@router.get("/auth/session-policy")
+async def get_session_policy():
+    """Public: the app polls this on launch/focus/interval to enforce the
+    session epoch + idle timeout. No PII is returned."""
+    return await _load_or_init_session_policy()
+
+
+class ForceLogoutAllRequest(BaseModel):
+    requested_by: str
+    idle_timeout_minutes: Optional[int] = None
+
+
+@router.post("/auth/force-logout-all")
+async def force_logout_all(req: ForceLogoutAllRequest, request: Request):
+    """Admin: bump the global session epoch so EVERY user is forced to
+    re-login on their next launch/focus/poll. Idempotent (upsert of a single
+    field). Optionally updates the idle-timeout minutes too."""
+    requester = await db.users.find_one({"employee_id": req.requested_by})
+    _role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or _role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+        raise HTTPException(status_code=403, detail="Only admins can force a global logout")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    set_cfg = {"config.force_logout_at": now_iso}
+    if req.idle_timeout_minutes is not None:
+        set_cfg["config.idle_timeout_minutes"] = int(req.idle_timeout_minutes)
+    await db.settings.update_one(
+        {"setting_type": "session_policy"},
+        {"$set": set_cfg},
+        upsert=True,
+    )
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    await log_audit(
+        employee_id=req.requested_by,
+        action="force_logout_all",
+        details=f"Global forced re-login triggered (epoch={now_iso})",
+        ip_address=real_ip,
+    )
+    return await _load_or_init_session_policy()
 
 
 @router.post("/unlock-account/{employee_id}")

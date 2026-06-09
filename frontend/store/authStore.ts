@@ -3,6 +3,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { api } from '../services/api';
 
+// Throttle persistence of activity writes; in-memory updates stay instant.
+let _lastActivityPersist = 0;
+
 // Owner allowlist — hard-locked SuperAdmin-EQUIVALENT access regardless of role
 // or backend permission state. Mirrors backend helpers/permissions.py
 // SUPERADMIN_EQUIVALENT_IDS so the owner (007 / JAVEED) can never lose access.
@@ -35,6 +38,11 @@ interface AuthState {
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   resetLogoutFlag: () => void;
+  // Session policy (v213.139): token-less forced re-login + idle auto-logout
+  sessionPolicyStamp: string | null;
+  lastActivityAt: number | null;
+  setSessionStamp: (stamp: string | null) => Promise<void>;
+  recordActivity: () => void;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -42,6 +50,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   permissions: {},
   isLoading: true,
   isLoggedOut: false,
+  sessionPolicyStamp: null,
+  lastActivityAt: null,
   
   setPermissions: (perms) => {
     set({ permissions: perms });
@@ -76,7 +86,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     console.log('Logout: Starting logout process...');
     try {
       // Clear AsyncStorage
-      await AsyncStorage.removeItem('user');
+      await AsyncStorage.multiRemove(['user', 'session_policy_stamp', 'last_activity_at']);
       console.log('Logout: AsyncStorage cleared');
       
       // Clear all AsyncStorage keys (belt and suspenders approach)
@@ -92,13 +102,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       
       // Update state - set user to null and flag as logged out
-      set({ user: null, isLoggedOut: true, isLoading: false });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
       console.log('Logout: State cleared, isLoggedOut set to true');
       
     } catch (error) {
       console.error('Logout: Error during logout:', error);
       // Even if there's an error, force the state to be cleared
-      set({ user: null, isLoggedOut: true, isLoading: false });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
     }
   },
   
@@ -116,6 +126,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const cachedUser = JSON.parse(userStr);
         // Show cached data immediately for fast startup
         set({ user: cachedUser, isLoading: false });
+        // Hydrate session-policy stamp + last activity (v213.139)
+        try {
+          const stamp = await AsyncStorage.getItem('session_policy_stamp');
+          const la = await AsyncStorage.getItem('last_activity_at');
+          set({ sessionPolicyStamp: stamp, lastActivityAt: la ? parseInt(la, 10) : null });
+        } catch {}
         
         // Then refresh from backend to pick up role/permission changes by admin
         try {
@@ -159,5 +175,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   
   resetLogoutFlag: () => {
     set({ isLoggedOut: false });
+  },
+
+  setSessionStamp: async (stamp) => {
+    const now = Date.now();
+    set({ sessionPolicyStamp: stamp, lastActivityAt: now });
+    try {
+      if (stamp) await AsyncStorage.setItem('session_policy_stamp', stamp);
+      else await AsyncStorage.removeItem('session_policy_stamp');
+      await AsyncStorage.setItem('last_activity_at', String(now));
+    } catch {}
+  },
+
+  recordActivity: () => {
+    const now = Date.now();
+    set({ lastActivityAt: now });
+    if (now - _lastActivityPersist > 15000) {
+      _lastActivityPersist = now;
+      AsyncStorage.setItem('last_activity_at', String(now)).catch(() => {});
+    }
   },
 }));

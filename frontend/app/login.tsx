@@ -14,6 +14,7 @@ import {
   Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -80,12 +81,14 @@ export default function Login() {
   const setUser = useAuthStore((state) => state.setUser);
   const setPermissions = useAuthStore((state) => state.setPermissions);
   const resetLogoutFlag = useAuthStore((state) => state.resetLogoutFlag);
+  const setSessionStamp = useAuthStore((state) => state.setSessionStamp);
   const [employeeId, setEmployeeId] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
+  const [logoutNote, setLogoutNote] = useState('');
   
   // Password change modal state
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
@@ -158,9 +161,23 @@ export default function Login() {
     document.head.appendChild(style);
   }, []);
 
+  // One-time note when the app auto/forced-logged the user out (v213.139).
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await AsyncStorage.getItem('logout_reason');
+        if (r) {
+          setLogoutNote(r === 'inactivity'
+            ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
+            : 'Your session has ended. Please log in again with your password.');
+          await AsyncStorage.removeItem('logout_reason');
+        }
+      } catch {}
+    })();
+  }, []);
+
   // Manual retry function
-  const handleRetryConnection = async () => {
-    setServerStatus('checking');
+  const handleRetryConnection = async () => {  setServerStatus('checking');
     const isHealthy = await checkServerHealth();
     setServerStatus(isHealthy ? 'online' : 'offline');
   };
@@ -204,6 +221,7 @@ export default function Login() {
         return;
       }
       
+      await setSessionStamp(response.data?.session_policy?.force_logout_at || null);
       await setUser(response.data.user);
       
       // Fetch user's RBAC permissions
@@ -275,6 +293,7 @@ export default function Login() {
       });
       
       // Password changed successfully, complete login
+      try { const p = await api.get('/auth/session-policy'); await setSessionStamp(p.data?.force_logout_at || null); } catch {}
       await setUser(pendingUser);
       setShowPasswordChangeModal(false);
       router.replace('/(tabs)');
@@ -348,6 +367,13 @@ export default function Login() {
               )}
             </View>
           )}
+
+          {/* Auto/forced-logout note */}
+          {logoutNote ? (
+            <View style={styles.noteBanner}>
+              <Text style={styles.noteText} data-testid="logout-note">{logoutNote}</Text>
+            </View>
+          ) : null}
 
           {/* Error Message */}
           {errorMessage ? (
@@ -596,6 +622,19 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 12,
     fontWeight: '600',
+  },
+  noteBanner: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  noteText: {
+    color: '#92400E',
+    fontSize: 13,
+    textAlign: 'center',
   },
   // Error banner
   errorBanner: {

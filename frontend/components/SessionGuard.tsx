@@ -1,0 +1,102 @@
+import { useEffect, useRef, useCallback } from 'react';
+import { AppState, Platform } from 'react-native';
+import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuthStore } from '../store/authStore';
+import { api } from '../services/api';
+
+// Token-less session enforcement (v213.139):
+//  1. Global forced re-login — server "session epoch" (force_logout_at). Any
+//     session whose stored stamp != the current epoch (or has no stamp, i.e.
+//     a pre-feature session) is logged out. This is how a global password
+//     change forces everyone back to the login screen.
+//  2. Idle auto-logout — logs out after `idle_timeout_minutes` (default 60)
+//     of no user activity, surviving tab close/reopen via persisted activity.
+const DEFAULT_IDLE_MIN = 60;
+const POLL_MS = 60_000;
+
+export function SessionGuard() {
+  const router = useRouter();
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const recordActivity = useAuthStore((s) => s.recordActivity);
+  const idleMinRef = useRef<number>(DEFAULT_IDLE_MIN);
+  const checkingRef = useRef(false);
+
+  const forceOut = useCallback(async (reason: string) => {
+    try { await AsyncStorage.setItem('logout_reason', reason); } catch {}
+    await logout();
+    try { router.replace('/login'); } catch {}
+  }, [logout, router]);
+
+  const checkNow = useCallback(async () => {
+    if (!useAuthStore.getState().user) return;
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    try {
+      // 1) Idle timeout (uses persisted last-activity; falls back to storage).
+      let la = useAuthStore.getState().lastActivityAt;
+      if (la == null) {
+        try { const s = await AsyncStorage.getItem('last_activity_at'); la = s ? parseInt(s, 10) : null; } catch {}
+      }
+      const idleMs = (idleMinRef.current || DEFAULT_IDLE_MIN) * 60_000;
+      if (la != null && Date.now() - la >= idleMs) {
+        await forceOut('inactivity');
+        return;
+      }
+      // 2) Global forced re-login via session epoch.
+      try {
+        const res = await api.get('/auth/session-policy');
+        const policy = res.data || {};
+        if (policy.idle_timeout_minutes) idleMinRef.current = Number(policy.idle_timeout_minutes);
+        const epoch = policy.force_logout_at || null;
+        let stamp = useAuthStore.getState().sessionPolicyStamp;
+        if (stamp == null) {
+          try { stamp = await AsyncStorage.getItem('session_policy_stamp'); } catch {}
+        }
+        if (epoch && (!stamp || stamp !== epoch)) {
+          await forceOut('forced');
+          return;
+        }
+      } catch {
+        // offline / transient error — keep the session and re-check next cycle.
+      }
+    } finally {
+      checkingRef.current = false;
+    }
+  }, [forceOut]);
+
+  // Activity tracking (resets the idle timer).
+  useEffect(() => {
+    if (!user) return;
+    const onActivity = () => recordActivity();
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const events = ['click', 'keydown', 'pointerdown', 'touchstart', 'scroll', 'mousemove'];
+      events.forEach((e) => window.addEventListener(e, onActivity, true));
+      const onFocus = () => { onActivity(); checkNow(); };
+      window.addEventListener('focus', onFocus);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocus);
+      return () => {
+        events.forEach((e) => window.removeEventListener(e, onActivity, true));
+        window.removeEventListener('focus', onFocus);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFocus);
+      };
+    }
+
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') { onActivity(); checkNow(); }
+    });
+    return () => sub.remove();
+  }, [user, recordActivity, checkNow]);
+
+  // Initial check (catches reopen-after-idle + pre-feature sessions) + poll.
+  useEffect(() => {
+    if (!user) return;
+    checkNow();
+    const id = setInterval(checkNow, POLL_MS);
+    return () => clearInterval(id);
+  }, [user, checkNow]);
+
+  return null;
+}
