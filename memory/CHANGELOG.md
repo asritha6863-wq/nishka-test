@@ -1,5 +1,20 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — DOB default-password policy applied consistently in the backend (v213.138)
+
+User: "apply the same password policy in backend also, whoever is applicable" + "007 superadmin in both backend and frontend, DOB 25101986".
+
+FINDINGS / FIX:
+- The DOB default-password rule (DDMMYYYY, e.g. 1986-10-25 → `25101986`, fallback `1`) was the single source of truth (`helpers.auth.default_password_from_dob`) and was used by Excel import + admin "reset to default" — but NOT by manual employee creation, and a helper endpoint used the wrong order.
+- Added `helpers.auth.derive_initial_password(dob, supplied)`: DOB present → DDMMYYYY; else supplied password; else `1`.
+- `routes/users.py` `POST /api/employees/full` now stores the password via `derive_initial_password(...)` (was: blindly hashed the form-supplied password that defaulted to `test123`). DOB always wins when on record.
+- `routes/users.py` `GET /api/employees/generate-password-from-dob` fixed from **MMDDYYYY → DDMMYYYY** (now just wraps the canonical helper).
+- Portal `static/js/employees.js` Add-Employee form: removed the `test123` default; password field is now optional with the hint "Leave blank = Date of Birth (DDMMYYYY)"; on submit it computes the DOB default (`_dobToDefaultPwd`) when left blank so the UI matches the backend.
+- 007 (JAVEED): ALREADY a full superadmin in BOTH backend (`helpers/permissions.py SUPERADMIN_EQUIVALENT_IDS={"007"}`, `is_admin=True`, role stays `coo` to preserve ~88 COO code paths) and frontend (`store/authStore.ts OWNER_FULL_ACCESS_IDS=['007']`), and its password is ALREADY `25101986` (its DOB). No change needed — verified in the live DB.
+
+VERIFIED: pure-helper unit tests (DOB-wins / supplied / fallback); `generate-password-from-dob` live returns DDMMYYYY for ISO + DD/MM/YYYY and `1` for garbage; live e2e create of throwaway employee 9990 stored the DOB password `01021990` (NOT the supplied password) then deleted; node --check + py_compile clean; pytest `tests/test_v213_138_password_policy.py` green. ⚠️ Production portal needs a REDEPLOY for the form-hint change; the backend policy is already live in preview (shared prod DB).
+
+
 ## 2026-06-09 (fork) — Branch CODE is now editable in Branch Management (v213.137)
 
 User question: "Silver Mussafah shows as BR005 — how do I change it?" Investigation found the store's Display Name was already correct (`SILVER-MUSSAFAH`); `BR005` is its internal **Branch Code** (`masters.metadata.branch_id`), which the portal made **read-only** so it couldn't be renamed. `BR005` was not referenced relationally — user/sales/walk-in data all key off the display name — so renaming the code is low-risk.

@@ -10,7 +10,7 @@ import re
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.auth import hash_password, verify_password
+from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
 from helpers.permissions import verify_permission
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
@@ -597,8 +597,12 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
                 _normed.append(n)
         employee_dict["assigned_branches"] = _normed
     
-    # Hash password
-    employee_dict["password"] = hash_password(employee_data.password)
+    # Hash password — apply the standard default policy: Date of Birth as
+    # DDMMYYYY when on record, otherwise the supplied password (fallback '1').
+    # By line 557 date_of_birth is already normalised to ISO YYYY-MM-DD.
+    employee_dict["password"] = hash_password(
+        derive_initial_password(employee_dict.get("date_of_birth"), employee_data.password)
+    )
     employee_dict["created_at"] = datetime.utcnow().isoformat()
     employee_dict["updated_at"] = datetime.utcnow().isoformat()
     employee_dict["status"] = "active"
@@ -702,25 +706,10 @@ async def get_next_employee_id(prefix: str = "EMP"):
 
 @router.get("/employees/generate-password-from-dob")
 async def generate_password_from_dob(dob: str):
-    """Generate password from date of birth in MMDDYYYY format"""
-    try:
-        # Parse date - supports formats: YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY
-        date_obj = None
-        for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y"]:
-            try:
-                date_obj = datetime.strptime(dob, fmt)
-                break
-            except Exception:
-                continue
-        
-        if not date_obj:
-            raise ValueError("Could not parse date")
-        
-        # Format as MMDDYYYY
-        password = date_obj.strftime("%m%d%Y")
-        return {"password": password, "format": "MMDDYYYY"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid date format: {str(e)}")
+    """Generate the default password from date of birth as DDMMYYYY — the
+    SINGLE source of truth used everywhere (account creation, import, admin
+    reset-to-default). Falls back to '1' when the DOB is missing/unparseable."""
+    return {"password": default_password_from_dob(dob), "format": "DDMMYYYY"}
 
 @router.get("/celebrations/today")
 async def get_today_celebrations():

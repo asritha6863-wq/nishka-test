@@ -167,6 +167,16 @@ function _validateDateFields(prefix){
   });
   return bad;
 }
+// DD/MM/YYYY (or DD-MM-YYYY / ISO YYYY-MM-DD) -> default password DDMMYYYY, or '' if unparseable.
+// Mirrors the backend default_password_from_dob policy.
+function _dobToDefaultPwd(str){
+  const s = String(str||'').trim();
+  let m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if(m) return m[1].padStart(2,'0')+m[2].padStart(2,'0')+m[3];
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if(m) return m[3]+m[2]+m[1];
+  return '';
+}
 // DD/MM/YYYY -> comparable YYYYMMDD number, or null if empty/invalid.
 function _dateToNum(str){
   const m = String(str||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -551,7 +561,7 @@ function showCreateEmployeeForm() {
   
   // Personal Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Personal Information</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Employee ID *</label><div style="display:flex;gap:4px"><input id="emp-employee_id" required oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1"><button type="button" class="btn" style="background:#C04365;color:#fff;padding:6px 12px;font-size:12px;white-space:nowrap" onclick="autoGenerateEmpId()">Auto</button></div></div><div class="form-group"><label>Password *</label><input id="emp-password" type="password" value="test123"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Employee ID *</label><div style="display:flex;gap:4px"><input id="emp-employee_id" required oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1"><button type="button" class="btn" style="background:#C04365;color:#fff;padding:6px 12px;font-size:12px;white-space:nowrap" onclick="autoGenerateEmpId()">Auto</button></div></div><div class="form-group"><label>Password</label><input id="emp-password" type="password" placeholder="Leave blank = Date of Birth (DDMMYYYY)"><div style="font-size:11px;color:#999;margin-top:4px">Leave blank to use the standard default — Date of Birth as DDMMYYYY (e.g. 25101986), or "1" if no DOB on record.</div></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Work Email *</label><input id="emp-work_email" type="email"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email"></div></div>';
   const _ccListAdd = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
@@ -753,7 +763,9 @@ async function submitCreateEmployee() {
       }
     }
   }
-  if(!body.password) body.password = 'test123';
+  // Apply the standard default password policy when admin leaves it blank:
+  // Date of Birth as DDMMYYYY, else '1'. (Backend enforces the same rule.)
+  if(!body.password) body.password = _dobToDefaultPwd((document.getElementById('emp-date_of_birth')||{}).value) || '1';
   
   const _badDatesC = _validateDateFields('emp-');
   if(_badDatesC.length){ alert('Please fix these date field(s): '+_badDatesC.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }

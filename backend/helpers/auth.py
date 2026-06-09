@@ -45,6 +45,24 @@ def default_password_from_dob(date_of_birth) -> str:
     return DEFAULT_PASSWORD_FALLBACK
 
 
+def derive_initial_password(date_of_birth, supplied_password=None) -> str:
+    """Single default-password policy for every NEW account, regardless of the
+    creation path (manual API, full-employee create, Excel import):
+
+    - Date of Birth present  -> DDMMYYYY (via ``default_password_from_dob``)
+    - else, a password was supplied -> use it
+    - else -> the fallback '1'
+
+    This mirrors the Excel-import behaviour so all creation paths agree on the
+    same rule (DOB always wins when on record).
+    """
+    if date_of_birth:
+        return default_password_from_dob(date_of_birth)
+    if supplied_password:
+        return supplied_password
+    return DEFAULT_PASSWORD_FALLBACK
+
+
 def validate_password_strength(password: str) -> dict:
     """
     Validate password strength - Strong requirements:
