@@ -1,5 +1,21 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — Walk-In Tracker: branch/manager sync with Branch Management + HO exclusion (v213.136)
+
+User reported: (1) manager changes in Branch Management not reflecting in the Walk-In Tracker, (4) not all stores showing, (5) Head Office must never appear (HO is not a retail store), (3) WhatsApp note confusing, and a manager (133) seeing no reports.
+ROOT CAUSE: the Walk-In Tracker read a separate `db.branches` collection while Branch Management writes to `db.masters` (master_type=branch) — the two were never synced. `branches` had only 7 stores (missing SILVER-MUSSAFAH), included Head Office, and held stale top-level `manager_id`s. Walk-in analytics also scoped strictly by `users.branch_id`, so a manager assigned to a store in Branch Management but posted elsewhere saw nothing.
+FIXES (`routes/walk_in_summary.py`, `routes/walk_ins.py`, `components/walk-ins/DailySummarySettings.tsx`):
+- `_branch_master()` now sources the store list + manager/director from `db.masters` (the same place Branch Management edits), so changes reflect immediately and all retail stores appear. Excludes Head Office (new `_NON_RETAIL_CANONICALS`) and inactive stores. Display names still prefer the Title-Case `branches` names.
+- `get_user_branches()` now ADDITIVELY grants a user visibility to any retail store they are the assigned manager/director of in Branch Management (db.masters) — so e.g. 133 (named KARAMA's manager) now sees KARAMA's walk-ins even though his HR posting is HAMDAN. HO dropped from allowed lists.
+- `/walk-ins/branches`: Head Office removed from the entry store picker (no new walk-ins can be logged to HO).
+- Replaced the stale "Meta Cloud API keys" WhatsApp note with accurate ConnectPanels/Engati wording.
+STANDING RULE: Head Office (HO) is NEVER a retail store and must be excluded everywhere in the Walk-In Tracker.
+Verified live: settings returns 8→7 retail stores (HO out, SILVER-MUSSAFAH in, KARAMA mgr=133 as set in Branch Mgmt); `/branches` excludes HO; `get_user_branches('133')`→['HAMDAN','KARAMA']; KARAMA & COO previews 200; lint 0 blockers (py+js); RN app login + walk-ins load OK.
+DATA NOTES (need user decision, require production action since preview is read-only):
+- Some walk-ins (e.g. JAVEED's) are logged under branch "HO" — these don't roll up to a retail store, which is why KARAMA's branch-wise count is lower than the by-person total. Existing HO entries can be re-tagged to the correct store on request.
+- Branch Management has KARAMA↔HAMDAN managers cross-assigned (KARAMA→133 posted in HAMDAN; HAMDAN→017 posted in KARAMA); the daily-summary recipient safety-check still notifies the correctly-posted manager.
+
+
 ## 2026-06-08 (fork) — Downloadable "rejected rows" CSV for upload pre-flight (v213.135)
 
 User-approved follow-up to v213.134. When the pre-flight report finds issues, HR can now download an exact list of the problem rows to fix in the source sheet and re-upload — instead of hunting through it manually.

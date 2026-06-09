@@ -364,12 +364,29 @@ async def get_user_branches(employee_id: str):
     # Operational roles see all
     if role in ["superadmin", "hr", "coo", "md", "chairman"] or branch_id in HO:
         return role, None  # None = all branches
-    # Directors see assigned branches
+    # v213.136 — A user also sees any RETAIL store they are assigned to manage or
+    # direct in Branch Management (db.masters), even if their HR posting
+    # (users.branch_id) lags behind. Keeps Walk-In visibility in sync with the
+    # Branch Management screen, e.g. a manager named for KARAMA there sees
+    # KARAMA's walk-ins. Head Office is never a retail store, so it is dropped.
+    allowed_set = {b.upper() for b in assigned if b}
+    if branch_id and branch_id not in HO:
+        allowed_set.add(branch_id)
+    async for m in db.masters.find(
+        {"master_type": "branch",
+         "$or": [{"metadata.manager_id": employee_id}, {"metadata.director_id": employee_id}]},
+        {"_id": 0, "value": 1, "metadata": 1},
+    ):
+        bid = (m.get("value") or (m.get("metadata") or {}).get("branch_id") or "").upper()
+        if bid and bid not in HO:
+            allowed_set.add(bid)
+    allowed_set = {b for b in allowed_set if b and b not in HO}
+    if allowed_set:
+        return role, sorted(allowed_set)
+    # Directors with no resolvable store fall back to all; everyone else to none.
     if role in ["director", "cluster_director", "zonal_director"]:
-        branches = [b.upper() for b in assigned] if assigned else ([branch_id] if branch_id else None)
-        return role, branches
-    # Others see own branch
-    return role, [branch_id] if branch_id else []
+        return role, None
+    return role, []
 
 def build_branch_filter(allowed_branches, requested_branch=None):
     """Build a MongoDB branch filter."""
@@ -2034,9 +2051,13 @@ async def get_walk_in_branches(employee_id: str = Query(...)):
         match["branch"] = {"$in": allowed}
 
     branches = await db.walk_ins.distinct("branch", match)
-    # Also get all branches from the branches collection for entry form
+    # Also get all branches from the branches collection for entry form.
+    # Head Office is NEVER a retail store — exclude it from the store picker.
     all_branches = await db.branches.find({}, {"_id": 0, "name": 1}).to_list(200)
-    all_branch_names = sorted(set([b["name"].upper() for b in all_branches]))
+    all_branch_names = sorted({
+        b["name"].upper() for b in all_branches
+        if b.get("name") and b["name"].strip().upper() not in ("HO", "HEAD OFFICE", "HEADOFFICE")
+    })
 
     return {"data_branches": sorted(branches), "all_branches": all_branch_names}
 

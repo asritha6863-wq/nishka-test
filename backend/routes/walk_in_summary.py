@@ -79,16 +79,40 @@ async def _save_summary_settings(patch: dict):
 
 
 # ── Branch master + recipient resolution ─────────────────────────
+# Head Office is NEVER a retail store — it must never appear anywhere in the
+# Walk-In Tracker (store list, daily summaries, COO report, entry pickers).
+_NON_RETAIL_CANONICALS = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+
+
 async def _branch_master() -> List[dict]:
-    out = []
-    async for b in db.branches.find({}, {"_id": 0}):
-        name = b.get("name") or b.get("branch_name") or b.get("branch_id") or ""
+    """Canonical retail-store list for the Walk-In Tracker.
+
+    Source of truth = the SAME branch master that Branch Management edits
+    (``db.masters`` where ``master_type == "branch"``), so a manager/director
+    changed there reflects here immediately and every retail store appears.
+    Head Office and inactive stores are excluded. Display names fall back to the
+    Title-Case ``branches`` collection when available (e.g. "Al Karama")."""
+    display = {}
+    async for b in db.branches.find({}, {"_id": 0, "name": 1, "branch_name": 1}):
+        nm = b.get("name") or b.get("branch_name") or ""
+        if nm:
+            display[normalize_branch(nm)] = nm
+
+    out, seen = [], set()
+    async for b in db.masters.find({"master_type": "branch"}, {"_id": 0}):
         meta = b.get("metadata") or {}
+        if meta.get("is_active") is False:
+            continue
+        value = b.get("value") or meta.get("branch_id") or ""
+        canonical = normalize_branch(value)
+        if not canonical or canonical in _NON_RETAIL_CANONICALS or canonical in seen:
+            continue
+        seen.add(canonical)
         out.append({
-            "name": name,
-            "canonical": normalize_branch(name),
-            "director_id": b.get("director_id") or meta.get("director_id") or "",
-            "manager_id": b.get("manager_id") or meta.get("manager_id") or "",
+            "name": display.get(canonical) or meta.get("branch_name") or value,
+            "canonical": canonical,
+            "director_id": meta.get("director_id") or "",
+            "manager_id": meta.get("manager_id") or "",
         })
     return out
 

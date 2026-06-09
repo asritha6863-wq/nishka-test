@@ -76,8 +76,8 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           <Text style={s.sectionTitle}>Daily Walk-In Summary</Text>
           <Switch value={st.enabled !== false} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ enabled: v })} testID="ds-enabled" />
         </View>
-        <Text style={s.desc}>Each store's daily walk-in totals are sent to its manager &amp; director. The COO gets a combined all-stores report. Send times are per store and can be set by the store director.</Text>
-        {!canGlobal && <Text style={s.note}>You can edit only your store's send time below. Global options are managed by SuperAdmin / COO.</Text>}
+        <Text style={s.desc}>Each store&apos;s daily walk-in totals are sent to its manager &amp; director. The COO gets a combined all-stores report. Send times are per store and can be set by the store director.</Text>
+        {!canGlobal && <Text style={s.note}>You can edit only your store&apos;s send time below. Global options are managed by SuperAdmin / COO.</Text>}
       </View>
 
       <View style={s.section}>
@@ -90,11 +90,11 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           <Text style={s.fieldLabel}>WhatsApp</Text>
           <Switch value={!!channels.whatsapp} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ channels: { ...channels, whatsapp: v } })} testID="ds-channel-whatsapp" />
         </View>
-        {!!channels.whatsapp && <Text style={s.note}>WhatsApp delivers only once Meta Cloud API keys are configured.</Text>}
+        {!!channels.whatsapp && <Text style={s.note}>WhatsApp is delivered via the approved ConnectPanels/Engati template to each recipient with a saved number. Tap Send now on a store to deliver immediately; otherwise it goes automatically at the scheduled time.</Text>}
       </View>
 
       <View style={s.section}>
-        <Text style={s.sectionTitle}>Who gets each store's summary</Text>
+        <Text style={s.sectionTitle}>Who gets each store&apos;s summary</Text>
         <View style={s.chipWrap}>
           {['manager', 'director'].map(role => (
             <TouchableOpacity key={role} onPress={() => toggleRole(role)} style={[s.roleChip, roles.includes(role) && s.roleChipActive, !canGlobal && { opacity: 0.6 }]} testID={`ds-role-${role}`} data-testid={`ds-role-${role}`}>
