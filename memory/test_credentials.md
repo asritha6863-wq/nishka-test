@@ -1,11 +1,11 @@
 # Test Credentials
 
 ## User Accounts
-> **UPDATED 2026-06-08:** All 122 active employees were imported from the HR "Staff details updated" Excel and had their passwords reset to **DOB as DDMMYYYY**. `superadmin` keeps `1` (no DOB). Passwords below are the current DOB-derived values.
+> **UPDATED 2026-06-08:** All 122 active employees were imported from the HR "Staff details updated" Excel and had their passwords reset to **DOB as DDMMYYYY**. `superadmin` now uses **`25101986`** (manually set 2026-06-09; previously `1`, no DOB). Passwords below are the current values.
 
 | Role | Employee ID | Password (DOB DDMMYYYY) | Branch | Notes |
 |------|------------|----------|--------|-------|
-| SuperAdmin | superadmin | 1 | ALL | NO DOB → stays `1`. Email: javeed@nishkajewellery.com |
+| SuperAdmin | superadmin | 25101986 | ALL | Manually set 2026-06-09 (was `1`, no DOB). Same account for frontend + portal. Email: javeed@nishkajewellery.com |
 | Chairman | 001 | 21051983 | HO | NISHIN THASLIM — DOB 21/05/1983 |
 | COO | 006 | 01061985 | HO | VIBIN — DOB 01/06/1985 |
 | COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
@@ -33,7 +33,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-04):** `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7...`) is STALE — its `/api` returns 404. The LIVE working preview URL (frontend UI + `/api`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://talent-mgmt-suite.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `talent-mgmt-suite` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
+- **IMPORTANT (fork env, 2026-06-09):** `REACT_APP_BACKEND_URL` is STALE. The LIVE working preview URL (frontend UI + `/api` + portal at `/api/portal`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://nishka-dash-one.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `nishka-dash-one` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
 
 ## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)
 - **Daily Sales Brief (morning_brief)**: 12:00 PM UAE, daily. Email → javeed@nishkajewellery.com + chairman@morickapgroup.com (Chairman 001). WhatsApp → +971564562916 (Chairman, auto-resolved). channels {email:true, whatsapp:true}.
