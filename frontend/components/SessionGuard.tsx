@@ -97,6 +97,12 @@ export function SessionGuard() {
 
   // Initial check (catches reopen-after-idle + pre-feature sessions) + poll.
   useEffect(() => {
+    // Web-only: expose the store so idle logout can be exercised in tests
+    // (the in-memory lastActivityAt is fresh right after login). Harmless in
+    // production — all of this state already lives client-side.
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      (window as any).__nishkaAuthStore = useAuthStore;
+    }
     if (!user) return;
     checkNow();
     const id = setInterval(checkNow, POLL_MS);
