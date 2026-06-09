@@ -24,9 +24,10 @@ export function SessionGuard() {
   const checkingRef = useRef(false);
 
   const forceOut = useCallback(async (reason: string) => {
-    // logout() clears web storage, so set the reason AFTER it, before routing.
+    // logout() clears web storage AND sets logoutReason=null, so set the
+    // reason AFTER it via in-memory store state (survives navigation).
     await logout();
-    try { await AsyncStorage.setItem('logout_reason', reason); } catch {}
+    try { useAuthStore.getState().setLogoutReason(reason); } catch {}
     try { router.replace('/login'); } catch {}
   }, [logout, router]);
 

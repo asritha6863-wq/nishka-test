@@ -14,7 +14,6 @@ import {
   Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -88,7 +87,14 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
-  const [logoutNote, setLogoutNote] = useState('');
+  // One-time note when the app auto/forced-logged the user out (v213.139).
+  // Read from in-memory store (survives logout()'s storage clear + navigation).
+  const logoutReason = useAuthStore((state) => state.logoutReason);
+  const logoutNote = logoutReason === 'inactivity'
+    ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
+    : logoutReason === 'forced'
+    ? 'Your session has ended. Please log in again with your password.'
+    : '';
   
   // Password change modal state
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
@@ -161,21 +167,6 @@ export default function Login() {
     document.head.appendChild(style);
   }, []);
 
-  // One-time note when the app auto/forced-logged the user out (v213.139).
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await AsyncStorage.getItem('logout_reason');
-        if (r) {
-          setLogoutNote(r === 'inactivity'
-            ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
-            : 'Your session has ended. Please log in again with your password.');
-          await AsyncStorage.removeItem('logout_reason');
-        }
-      } catch {}
-    })();
-  }, []);
-
   // Manual retry function
   const handleRetryConnection = async () => {  setServerStatus('checking');
     const isHealthy = await checkServerHealth();
@@ -223,6 +214,7 @@ export default function Login() {
       
       await setSessionStamp(response.data?.session_policy?.force_logout_at || null);
       await setUser(response.data.user);
+      useAuthStore.getState().setLogoutReason(null);
       
       // Fetch user's RBAC permissions
       try {

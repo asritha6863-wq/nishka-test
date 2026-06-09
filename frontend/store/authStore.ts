@@ -41,8 +41,10 @@ interface AuthState {
   // Session policy (v213.139): token-less forced re-login + idle auto-logout
   sessionPolicyStamp: string | null;
   lastActivityAt: number | null;
+  logoutReason: string | null;
   setSessionStamp: (stamp: string | null) => Promise<void>;
   recordActivity: () => void;
+  setLogoutReason: (r: string | null) => void;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -52,6 +54,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoggedOut: false,
   sessionPolicyStamp: null,
   lastActivityAt: null,
+  logoutReason: null,
   
   setPermissions: (perms) => {
     set({ permissions: perms });
@@ -102,13 +105,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       
       // Update state - set user to null and flag as logged out
-      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null, logoutReason: null });
       console.log('Logout: State cleared, isLoggedOut set to true');
       
     } catch (error) {
       console.error('Logout: Error during logout:', error);
       // Even if there's an error, force the state to be cleared
-      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null, logoutReason: null });
     }
   },
   
@@ -194,5 +197,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       _lastActivityPersist = now;
       AsyncStorage.setItem('last_activity_at', String(now)).catch(() => {});
     }
+  },
+
+  // In-memory logout reason (survives navigation + logout()'s storage clear).
+  setLogoutReason: (r) => {
+    set({ logoutReason: r });
   },
 }));
