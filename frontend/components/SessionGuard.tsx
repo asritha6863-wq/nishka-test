@@ -117,11 +117,14 @@ export function SessionGuard() {
   // login.tsx's own mount lifecycle made its banner unreliable.
   const onLogin = (pathname || '').toLowerCase().includes('login');
   if (!user && logoutReason && onLogin) {
+    const mins = idleMinRef.current || DEFAULT_IDLE_MIN;
     return (
       <View style={sgStyles.banner} pointerEvents="none">
-        <Text style={sgStyles.text} data-testid="logout-note">
+        {/* RN-Web only forwards `testID` → DOM `data-testid`; keep both so the
+            note is queryable in E2E tests regardless of RN-Web prop filtering. */}
+        <Text style={sgStyles.text} testID="logout-note" data-testid="logout-note">
           {logoutReason === 'inactivity'
-            ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
+            ? `You were signed out after ${mins} minutes of inactivity. Please log in again.`
             : 'Your session has ended. Please log in again with your password.'}
         </Text>
       </View>

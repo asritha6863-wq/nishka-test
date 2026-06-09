@@ -216,6 +216,43 @@ async def force_logout_all(req: ForceLogoutAllRequest, request: Request):
     return await _load_or_init_session_policy()
 
 
+class UpdateSessionPolicyRequest(BaseModel):
+    requested_by: str
+    idle_timeout_minutes: int
+
+
+@router.put("/auth/session-policy")
+async def update_session_policy(req: UpdateSessionPolicyRequest, request: Request):
+    """Admin: change the idle auto-logout timeout WITHOUT forcing a global
+    re-login. Every client picks up the new value on its next poll. Kept
+    separate from force-logout-all so admins can tune the timeout safely."""
+    requester = await db.users.find_one({"employee_id": req.requested_by})
+    _role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or _role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+        raise HTTPException(status_code=403, detail="Only admins can change session settings")
+
+    mins = int(req.idle_timeout_minutes)
+    if mins < 1 or mins > 1440:
+        raise HTTPException(status_code=400, detail="Idle timeout must be between 1 and 1440 minutes")
+
+    # Make sure the singleton (and its epoch) exists, then update ONLY the
+    # timeout — leaving force_logout_at untouched so nobody gets kicked out.
+    await _load_or_init_session_policy()
+    await db.settings.update_one(
+        {"setting_type": "session_policy"},
+        {"$set": {"config.idle_timeout_minutes": mins}},
+        upsert=True,
+    )
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    await log_audit(
+        employee_id=req.requested_by,
+        action="update_session_policy",
+        details=f"Idle auto-logout timeout set to {mins} minutes",
+        ip_address=real_ip,
+    )
+    return await _load_or_init_session_policy()
+
+
 @router.post("/unlock-account/{employee_id}")
 async def unlock_account(employee_id: str, request: Request = None):
     """Admin unlock: logs an account_unlocked event which resets the lockout counter"""

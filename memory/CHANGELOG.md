@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — Logout banner FIX (RN-Web testID) + admin-configurable idle timeout (v213.140)
+
+RESOLVED the P0 that failed 6 testing-agent rounds: the forced/idle logout banner never appeared in E2E tests. Root cause = the banner `<Text>` used `data-testid="logout-note"` directly, but **react-native-web only forwards the `testID` prop to the DOM `data-testid` attribute** — a raw `data-testid` on an RN component is dropped. The banner WAS rendering visually but had no queryable test id (and the same reason the older `employee-id-input` was never found). Fix: `components/SessionGuard.tsx` banner now uses `testID="logout-note"` (kept `data-testid` too); the idle message is now dynamic (`${mins} minutes of inactivity`, driven by `idleMinRef`).
+- VERIFIED live (Playwright, https://nishka-hr-suite-1.preview...): T1 forced logout → URL `/login?reason=forced` + banner "Your session has ended…" (logout-note count=1). T2 idle → set `lastActivityAt` 2h ago + focus → `/login?reason=inactivity` + "You were signed out after 60 minutes of inactivity…". The onFocus ordering bug from iteration_211 was already fixed (onFocus calls `checkNow()` only).
+
+NEW — idle timeout is now admin-configurable from the backend/Portal (user asked "can I bring this setting in backend"):
+- `PUT /api/auth/session-policy` (admin-only) — updates ONLY `idle_timeout_minutes` (1..1440), WITHOUT bumping `force_logout_at`, so changing the timeout does NOT log anyone out. Validated + audited (`update_session_policy`).
+- Portal → System Settings → new **"Session & Security"** card (`static/js/forms-settings.js`): edit Idle Auto-Logout (minutes) + Save (PUT), and a "Force Logout All Users" button (POST force-logout-all). Uses `currentUser.employee_id` as `requested_by`.
+- Clients pick up the new timeout on their next `/auth/session-policy` poll (SessionGuard already reads `idle_timeout_minutes` into `idleMinRef`).
+
+Tests: `tests/test_v213_140_session_settings.py` (3 pass) + repaired 2 stale asserts in `tests/test_v213_139_session_policy.py` (banner moved to SessionGuard; reason uses camelCase `logoutReason`, login clears it). Curl e2e: PUT idle=30 keeps epoch, idle=2000 → 400, non-admin → 403. ⚠️ Production FRONTEND needs REDEPLOY for the banner/testID + portal card; the session-policy data already lives in the shared Atlas DB.
+
+
 ## 2026-06-09 (fork) — Token-less session enforcement: global forced re-login + 60-min idle logout (v213.139)
 
 User: after the global DOB password change, "all users still on password 1 must exit and log in again" + "auto log off if the page is unused > 1 hour". The app is token-less (login returns the user object stored in AsyncStorage; no JWT/session), so enforcement is a server "session epoch" the client checks + client-side idle tracking.

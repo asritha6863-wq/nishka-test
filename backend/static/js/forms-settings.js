@@ -843,6 +843,10 @@ async function renderSettings(c) {
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #DC3545" id="lockout-settings-card"><h3 style="color:#DC3545;margin:0 0 8px">Account Lockout Settings</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure automatic account lockout to protect against brute-force login attacks. Accounts are temporarily locked after exceeding the maximum failed attempts within the time window.</p>';
     html += '<div id="lockout-fields"><p style="color:#999">Loading...</p></div></div>';
+    // Session & Security (idle auto-logout + force logout all) card
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #7C3AED" id="session-settings-card"><h3 style="color:#7C3AED;margin:0 0 8px">Session &amp; Security</h3>';
+    html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Control how long an idle browser stays signed in, and force every user to re-login (e.g. after a company-wide password change). Changing the idle timeout does NOT log anyone out — it applies on each device\'s next check.</p>';
+    html += '<div id="session-fields"><p style="color:#999">Loading...</p></div></div>';
     // Document Expiry Notification Settings card
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #C04365" id="doc-expiry-settings-card"><h3 style="color:#C04365;margin:0 0 8px">Document Expiry Notification Settings</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure how many days before expiry the system should trigger alerts for each document type. These thresholds apply to Dashboard alerts and Employee Profile warnings.</p>';
@@ -857,6 +861,7 @@ async function renderSettings(c) {
     // Load all settings after render
     loadDocExpirySettings();
     loadLockoutSettings();
+    loadSessionSettings();
     loadGeneralSettings();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
@@ -1012,6 +1017,45 @@ async function saveLockoutSettings() {
     const res = await fetch(API+'/settings/lockout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
     if(res.ok) { alert('Lockout settings saved!'); loadLockoutSettings(); }
     else alert('Error saving settings');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+
+async function loadSessionSettings() {
+  try {
+    const res = await fetch(API+'/auth/session-policy');
+    const cfg = await res.json();
+    const mins = parseInt(cfg.idle_timeout_minutes) || 60;
+    let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:end">';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Idle Auto-Logout (minutes)</label>';
+    html += '<input type="number" id="session-idle-minutes" value="'+mins+'" min="1" max="1440" style="width:100%;padding:8px;border:1px solid #C4B5FD;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">Users are signed out after this many minutes of no activity (1–1440)</span></div>';
+    html += '<div style="text-align:right"><button class="btn btn-primary" onclick="saveSessionSettings()">Save Idle Timeout</button></div>';
+    html += '</div>';
+    html += '<div style="margin-top:18px;padding-top:14px;border-top:1px dashed #DDD6FE">';
+    html += '<label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px;color:#B91C1C">Force all users to re-login</label>';
+    html += '<p style="font-size:12px;color:#666;margin:0 0 10px">Immediately signs out EVERY user on their next check (within ~1 minute). Use this after a company-wide password reset.</p>';
+    html += '<button class="btn" style="background:#DC2626;color:#fff" onclick="forceLogoutAll()">Force Logout All Users</button></div>';
+    document.getElementById('session-fields').innerHTML = html;
+  } catch(e) { document.getElementById('session-fields').innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+async function saveSessionSettings() {
+  const mins = parseInt(document.getElementById('session-idle-minutes').value) || 60;
+  if(mins < 1 || mins > 1440) { alert('Idle timeout must be between 1 and 1440 minutes.'); return; }
+  try {
+    const res = await fetch(API+'/auth/session-policy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({requested_by: currentUser.employee_id, idle_timeout_minutes: mins})});
+    if(res.ok) { alert('Idle auto-logout set to '+mins+' minutes. This applies on each device\'s next check — nobody is logged out now.'); loadSessionSettings(); }
+    else { const d = await res.json(); alert('Error: '+(d.detail||'Save failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function forceLogoutAll() {
+  if(!confirm('Force EVERY user (including yourself) to log in again? This applies within ~1 minute on all devices.')) return;
+  try {
+    const res = await fetch(API+'/auth/force-logout-all',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requested_by: currentUser.employee_id})});
+    if(res.ok) { alert('All users will be required to log in again on their next check.'); }
+    else { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); }
   } catch(e) { alert('Error: '+e.message); }
 }
 
