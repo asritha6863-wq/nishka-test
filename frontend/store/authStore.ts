@@ -105,13 +105,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       
       // Update state - set user to null and flag as logged out
-      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null, logoutReason: null });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
       console.log('Logout: State cleared, isLoggedOut set to true');
       
     } catch (error) {
       console.error('Logout: Error during logout:', error);
       // Even if there's an error, force the state to be cleared
-      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null, logoutReason: null });
+      set({ user: null, isLoggedOut: true, isLoading: false, sessionPolicyStamp: null, lastActivityAt: null });
     }
   },
   
