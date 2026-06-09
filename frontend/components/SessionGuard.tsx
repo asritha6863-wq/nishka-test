@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { AppState, Platform } from 'react-native';
-import { useRouter } from 'expo-router';
+import { AppState, Platform, View, Text, StyleSheet } from 'react-native';
+import { useRouter, usePathname } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
@@ -23,6 +23,8 @@ export function SessionGuard() {
   const recordActivity = useAuthStore((s) => s.recordActivity);
   const idleMinRef = useRef<number>(DEFAULT_IDLE_MIN);
   const checkingRef = useRef(false);
+  const logoutReason = useAuthStore((s) => s.logoutReason);
+  const pathname = usePathname();
 
   const forceOut = useCallback(async (reason: string) => {
     // Capture the reason in a module-level holder FIRST — it survives logout()'s
@@ -79,7 +81,7 @@ export function SessionGuard() {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const events = ['click', 'keydown', 'pointerdown', 'touchstart', 'scroll', 'mousemove'];
       events.forEach((e) => window.addEventListener(e, onActivity, true));
-      const onFocus = () => { onActivity(); checkNow(); };
+      const onFocus = () => { checkNow(); };
       window.addEventListener('focus', onFocus);
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocus);
       return () => {
@@ -109,5 +111,43 @@ export function SessionGuard() {
     return () => clearInterval(id);
   }, [user, checkNow]);
 
+  // Always-mounted banner: shown on the login screen after a forced/idle
+  // logout. Rendered HERE (not in login.tsx) because this component never
+  // unmounts, so the store subscription reliably reflects forceOut's update —
+  // login.tsx's own mount lifecycle made its banner unreliable.
+  const onLogin = (pathname || '').toLowerCase().includes('login');
+  if (!user && logoutReason && onLogin) {
+    return (
+      <View style={sgStyles.banner} pointerEvents="none">
+        <Text style={sgStyles.text} data-testid="logout-note">
+          {logoutReason === 'inactivity'
+            ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
+            : 'Your session has ended. Please log in again with your password.'}
+        </Text>
+      </View>
+    );
+  }
   return null;
 }
+
+const sgStyles = StyleSheet.create({
+  banner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#FEF3C7',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FCD34D',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    zIndex: 9999,
+    alignItems: 'center',
+  },
+  text: {
+    color: '#92400E',
+    fontSize: 13,
+    textAlign: 'center',
+    fontWeight: '600',
+  },
+});

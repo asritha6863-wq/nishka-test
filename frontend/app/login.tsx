@@ -370,12 +370,8 @@ export default function Login() {
             </View>
           )}
 
-          {/* Auto/forced-logout note */}
-          {logoutNote ? (
-            <View style={styles.noteBanner}>
-              <Text style={styles.noteText} data-testid="logout-note">{logoutNote}</Text>
-            </View>
-          ) : null}
+          {/* Auto/forced-logout banner is rendered by SessionGuard (always
+              mounted) so it reliably shows regardless of this screen's lifecycle. */}
 
           {/* Error Message */}
           {errorMessage ? (
