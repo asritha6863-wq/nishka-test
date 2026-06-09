@@ -1,5 +1,21 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — Branch-privacy: unified canonical scope + 3 leaks fixed (v213.143)
+
+Fixed the 3 pre-existing branch-privacy leaks surfaced in iteration_213 + the director-scoping bug the user reported (Shinoj 012 directs KARAMA but the app showed him BARSHA). User decision: director scope = branches they DIRECT (director_id) ∪ their assigned_branches ("both combined").
+
+ROOT CAUSE: every endpoint reimplemented director scoping as `assigned_branches OR branch_id`, ignoring the branches a director actually DIRECTS (db.branches.director_id, now masters-backed). For 012 (assigned=[], stationed branch_id=BARSHA, directs KARAMA) that fell back to the stale BARSHA. Three endpoints had NO scope check at all.
+
+FIX — one canonical scope used everywhere (helpers/branch_scope.py):
+  - NEW `get_director_branch_codes(db, eid)` → branches a user directs (director_id).
+  - `get_user_allowed_branches()` now = directed ∪ assigned_branches (stationed branch only as last-resort fallback for managers/employees). Returns None=global, []=blocked, [..]=scoped.
+  - Applied to: sales_dashboard/dashboard.py `/v2/dashboard` + `/my-dashboard` + a 2nd dashboard endpoint (director blocks now union directed branches); sales.py `/sales/total-retail` (removed stale branch_id append); `/sales/store/{id}` & `/sales/branch-drilldown/{id}` (now take employee_id → 403 on out-of-scope); analytics_dashboard.py `/branch/{id}` (now takes employee_id → 403); Portal analytics-dashboard.js passes employee_id. gp-alerts auto-fixed (already used the helper).
+
+VERIFIED (testing agent iteration_214 — 22/22 backend, frontend smoke 100%, NO P0): 012 sees ONLY KARAMA everywhere (dashboard branch_breakdown, gp-alerts, analytics, sales — 403 on BARSHA/HAMDAN); 098 sees MEENA BAZAR ∪ HAMDAN; superadmin/COO global (no 403); employee 014 restricted. New tests: tests/test_v213_143_branch_privacy.py (3) + testing agent's tests/test_v213_143_live_endpoints.py (19 live). ⚠️ Production REDEPLOY needed.
+NOTE: a director's `assigned_branches` (HR-entered) vs `director_id` (masters) divergence is DATA, not code — if 098 should not see HAMDAN, that's an assigned_branches correction in the admin UI.
+Pre-existing cosmetic only: Expo emits "No route named admin/index, leadership/gp-alerts, …" console warnings (missing route stubs) — functional, deferred.
+
+
 ## 2026-06-09 (fork) — All-roles RBAC cleanup + legacy table deprecation (v213.142)
 
 Per user request ("why can't you check every user" + "deprecate db.module_permissions + db.branches entirely"):
