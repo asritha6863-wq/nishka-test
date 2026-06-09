@@ -363,8 +363,12 @@ async def get_my_dashboard(
     if role in MANAGEMENT_ROLES:
         branch_filter = None  # all branches
     elif role in DIRECTOR_ROLES:
-        if assigned_branches:
-            branch_filter = [b.upper() for b in assigned_branches]
+        # v213.143 — director scope = directed branches (director_id) ∪ assigned_branches.
+        from helpers.branch_scope import get_director_branch_codes
+        _directed = await get_director_branch_codes(db, employee_id)
+        _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
+        if _combined:
+            branch_filter = _combined
         elif branch_id:
             branch_filter = [branch_id]
         else:
@@ -653,7 +657,13 @@ async def get_dashboard_v2(
     if role in MANAGEMENT_ROLES:
         allowed_branches = None  # all
     elif role in DIRECTOR_ROLES:
-        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+        # v213.143 — director scope = branches they DIRECT (director_id,
+        # masters-backed) ∪ explicit assigned_branches. Never the stale
+        # stationed branch_id (that made 012 see BARSHA instead of KARAMA).
+        from helpers.branch_scope import get_director_branch_codes
+        _directed = await get_director_branch_codes(db, employee_id)
+        _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
+        allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
     elif role == "manager":
         allowed_branches = [branch_id] if branch_id else None
     else:
@@ -1671,7 +1681,13 @@ async def get_sales_trend(
     if role in MANAGEMENT_ROLES:
         allowed_branches = None
     elif role in DIRECTOR_ROLES:
-        allowed_branches = [b.upper() for b in assigned_branches] if assigned_branches else ([branch_id] if branch_id else None)
+        # v213.143 — director scope = branches they DIRECT (director_id,
+        # masters-backed) ∪ explicit assigned_branches. Never the stale
+        # stationed branch_id (that made 012 see BARSHA instead of KARAMA).
+        from helpers.branch_scope import get_director_branch_codes
+        _directed = await get_director_branch_codes(db, employee_id)
+        _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
+        allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
     elif role == "manager":
         allowed_branches = [branch_id] if branch_id else None
     else:

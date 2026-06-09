@@ -1,5 +1,5 @@
 """Analytics Dashboard API - Aggregated metrics for Reports & Analytics Dashboard."""
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from typing import Optional
 from datetime import datetime, timezone, timedelta
 from database import db
@@ -163,8 +163,13 @@ async def analytics_dashboard(branch_id: Optional[str] = Query(None)):
 
 
 @router.get("/branch/{branch_id}")
-async def branch_drilldown(branch_id: str):
-    """Detailed analytics for a specific branch."""
+async def branch_drilldown(branch_id: str, employee_id: Optional[str] = Query(None)):
+    """Detailed analytics for a specific branch. Branch-scoped (v213.143):
+    directors/managers can only drill into branches they are allowed to see."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    _allowed = await get_user_allowed_branches(db, employee_id)
+    if _allowed is not None and normalize_branch(branch_id) not in set(_allowed):
+        raise HTTPException(status_code=403, detail="You do not have access to this branch")
     branch = await db.branches.find_one({"branch_id": branch_id}, {"_id": 0})
     branch_name = branch.get("name", branch_id) if branch else branch_id
 

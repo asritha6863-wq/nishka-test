@@ -295,7 +295,8 @@ function adDrilldownShell(title, innerHtml) {
 async function adBranchDrilldown(branchId) {
   adDrilldownShell('Loading...', '<div style="text-align:center;padding:40px"><div class="spinner"></div></div>');
   try {
-    const res = await fetch(API+'/analytics/branch/'+branchId);
+    const _eid = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.employee_id : '';
+    const res = await fetch(API+'/analytics/branch/'+branchId+'?employee_id='+encodeURIComponent(_eid));
     const d = await res.json();
     let h = '';
 

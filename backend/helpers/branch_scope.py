@@ -90,12 +90,36 @@ def branch_match_regex(name: Optional[str]) -> dict:
     return {"$regex": f"^({alts})$", "$options": "i"}
 
 
+async def get_director_branch_codes(db, employee_id: Optional[str]) -> List[str]:
+    """Normalized branch codes this user is the DIRECTOR of.
+
+    Source of truth: db.branches.director_id (which mirrors db.masters since
+    v213.142). This is how a director/cluster/zonal director's scope is derived
+    — NOT their stale stationed `branch_id`. e.g. employee 012 (stationed
+    branch_id=BARSHA) directs KARAMA, so this returns ["KARAMA"].
+    """
+    if not employee_id:
+        return []
+    out: List[str] = []
+    async for b in db.branches.find({"director_id": employee_id}, {"_id": 0, "branch_id": 1}):
+        bid = b.get("branch_id")
+        if bid:
+            out.append(normalize_branch(bid))
+    return list(dict.fromkeys(out))
+
+
 async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[List[str]]:
     """Return list of normalized branches the user can access.
 
+    Rule (v213.143): a director/cluster/zonal director sees the branches they
+    DIRECT (db.branches.director_id) COMBINED with any explicit
+    `assigned_branches`. Their stationed `branch` is only a last-resort fallback
+    (managers/employees with no other scope) — never used to widen a director's
+    scope (that caused "Shinoj directs KARAMA but saw BARSHA").
+
     Returns:
-        None — no scoping (global view, e.g. superadmin)
-        [] — user has no assigned branches (block all)
+        None — no scoping (global view, e.g. superadmin / coo / hr)
+        [] — role-restricted with no branch access (block all)
         ["KARAMA", ...] — only these branches allowed
     """
     if not employee_id:
@@ -112,11 +136,15 @@ async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[
     if role in GLOBAL_VIEW_ROLES or user.get("can_view_all_branches") is True:
         return None
 
-    raw = (
-        user.get("assigned_branches")
-        or user.get("branches")
-        or ([user.get("branch")] if user.get("branch") else [])
-    )
+    raw: List[str] = []
+    raw += list(user.get("assigned_branches") or [])
+    raw += list(user.get("branches") or [])
+    raw += await get_director_branch_codes(db, employee_id)
+
+    # Stationed-branch fallback ONLY when nothing else applies (managers/employees).
+    if not raw and user.get("branch"):
+        raw = [user.get("branch")]
+
     if not raw:
         return []  # Role-restricted but nothing assigned — block
 

@@ -222,8 +222,12 @@ async def get_team_ranking(employee_id: str):
     }
 
 @router.get("/sales/store/{branch_id}")
-async def get_store_sales(branch_id: str, period: str = "month", month: int = None, year: int = None):
-    """Get total store sales - for Store Directors"""
+async def get_store_sales(branch_id: str, period: str = "month", month: int = None, year: int = None, employee_id: str = None):
+    """Get total store sales - for Store Directors. Branch-scoped (v213.143)."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    _allowed = await get_user_allowed_branches(db, employee_id)
+    if _allowed is not None and normalize_branch(branch_id) not in set(_allowed):
+        raise HTTPException(status_code=403, detail="You do not have access to this branch")
     now = datetime.utcnow()
     
     if period == "day":
@@ -329,11 +333,13 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
             if role in ("superadmin", "coo", "chairman", "md"):
                 pass  # No filter — see all stores
             elif role == "director":
-                # Director sees only their branches
+                # v213.143 — director scope = branches they DIRECT (director_id)
+                # ∪ assigned_branches. NOT the stale stationed branch_id.
                 branches = await db.branches.find({"director_id": employee_id}).to_list(100)
-                branch_ids = [b.get("branch_id") for b in branches]
-                if user.get("branch_id"):
-                    branch_ids.append(user["branch_id"])
+                branch_ids = [b.get("branch_id") for b in branches if b.get("branch_id")]
+                for ab in (user.get("assigned_branches") or []):
+                    if ab and ab not in branch_ids:
+                        branch_ids.append(ab)
                 if branch_ids:
                     query["branch_id"] = {"$in": branch_ids}
                     scope_label = "director"
@@ -418,8 +424,12 @@ async def get_total_retail_sales(period: str = "month", month: int = None, year:
     }
 
 @router.get("/sales/branch-drilldown/{branch_id}")
-async def get_branch_employee_sales(branch_id: str, period: str = "month", month: int = None, year: int = None):
-    """CEO/COO drill-down: Get employee-level sales breakdown for a specific branch"""
+async def get_branch_employee_sales(branch_id: str, period: str = "month", month: int = None, year: int = None, employee_id: str = None):
+    """CEO/COO drill-down: Get employee-level sales breakdown for a specific branch. Branch-scoped (v213.143)."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    _allowed = await get_user_allowed_branches(db, employee_id)
+    if _allowed is not None and normalize_branch(branch_id) not in set(_allowed):
+        raise HTTPException(status_code=403, detail="You do not have access to this branch")
     now = datetime.utcnow()
     if period == "day":
         start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
