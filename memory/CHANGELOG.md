@@ -1,5 +1,23 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — RBAC module visibility FIX: single source of truth + child→parent rollup (v213.141)
+
+P0 reported by user (with screenshots): "JIJI (HR, emp 110) is not seeing any other modules" / "role vs override in backend not reflecting in frontend / modules not syncing."
+
+ROOT CAUSE (confirmed live): two permission stores disagreed and the app combined them wrongly.
+- `/user-rbac/{eid}` (Permission Center) reads ONLY `db.rbac_permissions` → showed HR's `top_salespeople/sales_targets/performance_review/incentive_audit` as GRANTED.
+- `/my-modules/{eid}` (mobile home + tabs) read `db.rbac_permissions` AND-gated against the legacy `db.module_permissions` doc (old v213.107 subtractive gate) → that legacy doc had those tiles set False, so `/my-modules` returned them FALSE. That is the exact "backend not reflecting in frontend / not syncing".
+- Additionally HR's saved RBAC had PARENT keys empty (`sales_dashboard:[]`, `employees:[]`, `sop:[]`, `branches:[]`) while CHILD tiles were granted. The app gates top-level module cards/tabs on the PARENT key, so every parent except `walk_ins` was hidden → HR saw only "Walk-In Tracker". Granted children were orphaned (allowed but unreachable).
+
+FIX (`routes/permissions.py` `get_my_modules`):
+- RBAC is now the SINGLE source of truth for RBAC-mapped keys — removed the subtractive `db.module_permissions` AND-gate that zeroed RBAC grants. `/my-modules` now agrees with `/user-rbac`.
+- Added `_PARENT_ROLLUP`: a parent module is visible if its OWN rbac key OR ANY child rbac key is granted (sales←sales sub-tiles, hr_team←hr_* tiles, sop←sop_*, tasks, tickets, appraisals, branches, forms). Granted tiles are always reachable.
+- DATA cleanup (HR): set HR's saved `rbac_permissions` parents to a minimal consistent grant (`sales_dashboard/employees/sop=[view,export]`, `branches=[view]`) so the Permission Center matrix + server-side `verify_permission` are consistent; aligned the legacy `module_permissions[hr]` flags too.
+
+VERIFIED: `/my-modules/110` now returns sales, hr_team, sop, branches, walk_ins, top-salespeople, sales-targets, performance-review, incentive-audit = True (matches `/user-rbac/110`). Playwright: JIJI's home now shows SOP / HR & Team / Walk-In Tracker / Top Salespeople / Set Sales Targets / Performance Review / Incentive Audit + Sales tab. Testing agent iteration_212: backend 25/25 cross-role (superadmin/110/001/006/098/014), frontend 3/3 roles, NO P0. Tests: `tests/test_v213_141_rbac_module_rollup.py` (3) + testing agent's `test_v213_141_rbac_consistency_cross_role.py` (25 live). ⚠️ Production FRONTEND/BACKEND need REDEPLOY for the fix (the cleaned-up permission data already lives in shared Atlas).
+- KNOWN NON-ISSUE: SuperAdmin `/my-modules` uses an early-return full set (DEFAULT_MODULE_PERMISSIONS['superadmin']) and doesn't surface user_management/roles_permissions/crm keys — those admin features are gated via `/api/settings/admin-tab-access` by design, so this is intentional and not a bug.
+
+
 ## 2026-06-09 (fork) — Logout banner FIX (RN-Web testID) + admin-configurable idle timeout (v213.140)
 
 RESOLVED the P0 that failed 6 testing-agent rounds: the forced/idle logout banner never appeared in E2E tests. Root cause = the banner `<Text>` used `data-testid="logout-note"` directly, but **react-native-web only forwards the `testID` prop to the DOM `data-testid` attribute** — a raw `data-testid` on an RN component is dropped. The banner WAS rendering visually but had no queryable test id (and the same reason the older `employee-id-input` was never found). Fix: `components/SessionGuard.tsx` banner now uses `testID="logout-note"` (kept `data-testid` too); the idle message is now dynamic (`${mins} minutes of inactivity`, driven by `idleMinRef`).
