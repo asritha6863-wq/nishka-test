@@ -3,8 +3,8 @@ Branches API - Now backed by the masters collection (master_type='branch').
 Keeps the same API contract for backward compatibility.
 """
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel
+from typing import Optional, Dict
 from datetime import datetime, timezone
 import uuid
 
@@ -112,6 +112,8 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
     if not existing:
         raise HTTPException(status_code=404, detail="Branch not found")
 
+    old_code = (existing.get("metadata") or {}).get("branch_id", "") or ""
+
     set_fields = {}
     if "name" in update_data and update_data["name"]:
         set_fields["value"] = update_data["name"].strip().upper()
@@ -124,8 +126,64 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
     if "is_active" in update_data:
         set_fields["metadata.is_active"] = update_data["is_active"]
 
+    # v213.137 — Allow renaming the internal Branch CODE (metadata.branch_id).
+    # The code (e.g. the legacy "BR005") is a separate concept from the
+    # display Name (value). Renaming it is unique-checked and cascaded to any
+    # collection that stores the OLD code in a branch field.
+    new_code = None
+    if "branch_id" in update_data and update_data["branch_id"] is not None:
+        candidate = str(update_data["branch_id"]).strip().upper()
+        if candidate and candidate != old_code:
+            clash = await db.masters.find_one({
+                "master_type": "branch",
+                "item_id": {"$ne": existing["item_id"]},
+                "metadata.branch_id": candidate,
+            })
+            if clash:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Branch code '{candidate}' is already used by another branch",
+                )
+            set_fields["metadata.branch_id"] = candidate
+            new_code = candidate
+
     if set_fields:
         await db.masters.update_one({"item_id": existing["item_id"]}, {"$set": set_fields})
+
+    # Cascade a CODE rename to every collection that references the old code.
+    code_cascade = {}
+    if new_code and old_code:
+        scalar_targets = [
+            ("users", "branch_id"),
+            ("users", "branch"),
+            ("sales_invoices", "branch"),
+            ("employee_sales_targets", "branch"),
+            ("attendance_logs", "branch"),
+            ("walk_ins", "branch"),
+            ("walk_in_live_entries", "branch"),
+            ("rush_alerts", "branch"),
+            ("scheme_incentives", "store_branch"),
+        ]
+        for col_name, field in scalar_targets:
+            try:
+                r = await db[col_name].update_many(
+                    {field: old_code}, {"$set": {field: new_code}}
+                )
+                if r.modified_count:
+                    code_cascade[f"{col_name}.{field}"] = r.modified_count
+            except Exception:
+                pass
+        # users.assigned_branches is an array of branch names/codes.
+        try:
+            r = await db.users.update_many(
+                {"assigned_branches": old_code},
+                {"$set": {"assigned_branches.$[el]": new_code}},
+                array_filters=[{"el": old_code}],
+            )
+            if r.modified_count:
+                code_cascade["users.assigned_branches"] = r.modified_count
+        except Exception:
+            pass
 
     # v213.70 — Invalidate the inactive-branch cache so the new is_active
     # flip takes effect on the very next dashboard read (instead of waiting
@@ -203,6 +261,9 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
     out = _master_to_branch(updated)
     if cascade:
         out["cascade"] = cascade_summary
+    if new_code:
+        out["code_renamed_from"] = old_code
+        out["code_cascade"] = code_cascade
     return out
 
 

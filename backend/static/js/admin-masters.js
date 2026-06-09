@@ -1138,6 +1138,7 @@ function editBranchMaster(itemId) {
   html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:90vh;overflow-y:auto">';
   html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Branch: '+(meta.branch_id||'')+'</h3>';
   html += '<div class="form-group"><label>Branch Name</label><input id="mbr-edit-name" value="'+item.value+'"></div>';
+  html += '<div class="form-group"><label>Branch Code</label><input id="mbr-edit-code" value="'+(meta.branch_id||'')+'" style="font-family:monospace"><div style="font-size:11px;color:#999;margin-top:4px">Internal code (e.g. SILVER). Renaming it updates the code everywhere it is referenced.</div></div>';
   html += '<div class="form-group"><label>Location</label><input id="mbr-edit-location" value="'+(meta.location||'')+'"></div>';
   html += '<div class="form-group"><label>Manager</label><select id="mbr-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+mgrOpts+'</select></div>';
   html += '<div class="form-group"><label>Director</label><select id="mbr-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+dirOpts+'</select></div>';
@@ -1147,14 +1148,17 @@ function editBranchMaster(itemId) {
 }
 
 async function submitEditBranchMaster(branchId) {
+  const newCode = (document.getElementById('mbr-edit-code')?.value||'').trim();
   const body = {
     name: (document.getElementById('mbr-edit-name').value||'').trim(),
     location: (document.getElementById('mbr-edit-location').value||'').trim(),
     manager_id: document.getElementById('mbr-edit-manager').value || null,
     director_id: document.getElementById('mbr-edit-director').value || null
   };
+  if (newCode) body.branch_id = newCode;
   try {
-    const res = await fetch(API+'/branches/'+branchId, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+    // Locate the record by its ORIGINAL code; the new code (if any) is in the body.
+    const res = await fetch(API+'/branches/'+encodeURIComponent(branchId), { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
     if(res.ok) {
       alert('Branch updated!');
       const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();

@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — Branch CODE is now editable in Branch Management (v213.137)
+
+User question: "Silver Mussafah shows as BR005 — how do I change it?" Investigation found the store's Display Name was already correct (`SILVER-MUSSAFAH`); `BR005` is its internal **Branch Code** (`masters.metadata.branch_id`), which the portal made **read-only** so it couldn't be renamed. `BR005` was not referenced relationally — user/sales/walk-in data all key off the display name — so renaming the code is low-risk.
+
+FIX:
+- `routes/branches.py` `PUT /api/branches/{branch_id}` now accepts a `branch_id` field in the body to **rename the Branch Code**. Uniqueness-guarded (rejects a code already used by another branch → 400) and **cascades** the old→new code across `users.branch_id`/`users.branch`/`users.assigned_branches` (array), `sales_invoices.branch`, `employee_sales_targets.branch`, `attendance_logs.branch`, `walk_ins`/`walk_in_live_entries`/`rush_alerts.branch`, `scheme_incentives.store_branch`. Response surfaces `code_renamed_from` + `code_cascade`. The URL still locates the record by its ORIGINAL code.
+- Portal `static/js/branches-admin.js` (the main "Branches" page): the read-only Branch ID field is now an **editable "Branch Code"** input; Save locates by the original code (`br-f-branch-id-orig`) and sends the new code.
+- Portal `static/js/admin-masters.js` (Master Settings → Branches edit modal): added a **Branch Code** input wired to the same endpoint.
+- Cleaned 4 pre-existing F401 unused-import lints in `branches.py`.
+
+VERIFIED: in-process cascade/uniqueness/name-only-no-op against an ISOLATED temp DB (prod untouched); live HTTP e2e against preview (create→rename code→dup-code 400) then test branch deleted; `node --check` both JS; ruff clean; 3 pytests (`tests/test_v213_137_branch_code_rename.py`) + branch suite green. The real `SILVER-MUSSAFAH` was left at `BR005` (final code is the user's choice). ⚠️ Production portal needs a REDEPLOY for the editable field to appear there; preview already has it (and writes to the live prod DB).
+
+
 ## 2026-06-09 (fork) — Walk-In Tracker: branch/manager sync with Branch Management + HO exclusion (v213.136)
 
 User reported: (1) manager changes in Branch Management not reflecting in the Walk-In Tracker, (4) not all stores showing, (5) Head Office must never appear (HO is not a retail store), (3) WhatsApp note confusing, and a manager (133) seeing no reports.

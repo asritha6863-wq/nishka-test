@@ -115,9 +115,11 @@ function _brOpenEdit(branch) {
 
         <div style="display:flex;flex-direction:column;gap:12px">
           <div>
-            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Branch ID *</label>
-            <input id="br-f-branch-id" data-testid="br-f-branch-id" value="${b.branch_id}" ${isNew ? '' : 'readonly'}
-              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:monospace;${isNew ? '' : 'background:#F3F4F6;color:#6B7280'}" />
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Branch Code *</label>
+            <input id="br-f-branch-id" data-testid="br-f-branch-id" value="${b.branch_id}"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:monospace" />
+            <input type="hidden" id="br-f-branch-id-orig" value="${b.branch_id}" />
+            <div style="font-size:10px;color:#9CA3AF;margin-top:4px">${isNew ? 'A short internal code, e.g. SILVER or MUSAFFAH-SILVER.' : 'Editing the code renames it everywhere it is referenced.'}</div>
           </div>
           <div>
             <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Display Name *</label>
@@ -176,6 +178,8 @@ async function _brSave(isNew) {
   const status = document.getElementById('br-modal-status');
   status.innerHTML = '<span style="color:#6B7280">Saving…</span>';
   const branch_id = document.getElementById('br-f-branch-id').value.trim();
+  const origEl = document.getElementById('br-f-branch-id-orig');
+  const origCode = origEl ? origEl.value.trim() : branch_id;
   const payload = {
     name: document.getElementById('br-f-name').value.trim(),
     location: document.getElementById('br-f-location').value.trim(),
@@ -184,7 +188,7 @@ async function _brSave(isNew) {
     is_active: document.getElementById('br-f-active').checked,
   };
   if (!branch_id || !payload.name) {
-    status.innerHTML = '<span style="color:#DC2626">Branch ID and Display Name are required.</span>';
+    status.innerHTML = '<span style="color:#DC2626">Branch Code and Display Name are required.</span>';
     return;
   }
   try {
@@ -196,17 +200,19 @@ async function _brSave(isNew) {
         body: JSON.stringify({ branch_id, ...payload }),
       });
     } else {
-      r = await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '?cascade=true', {
+      // Locate the record by its ORIGINAL code; send the (possibly new) code in the body.
+      r = await fetch(API + '/branches/' + encodeURIComponent(origCode || branch_id) + '?cascade=true', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, branch_id }),
       });
     }
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
     const cas = data.cascade ? ` (cascaded: ${data.cascade.manager_modified} managers + ${data.cascade.director_modified} directors)` : '';
-    status.innerHTML = '<span style="color:#10B981;font-weight:600">Saved.' + cas + '</span>';
-    setTimeout(() => { _brCloseModal(); _brRefresh(); }, 800);
+    const codeMsg = data.code_renamed_from ? ` Code ${data.code_renamed_from} → ${branch_id}.` : '';
+    status.innerHTML = '<span style="color:#10B981;font-weight:600">Saved.' + codeMsg + cas + '</span>';
+    setTimeout(() => { _brCloseModal(); _brRefresh(); }, 1000);
   } catch (e) {
     status.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>';
   }
