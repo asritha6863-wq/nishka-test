@@ -1,5 +1,24 @@
 # Nishka One - Changelog
 
+## 2026-06-09 (fork) — All-roles RBAC cleanup + legacy table deprecation (v213.142)
+
+Per user request ("why can't you check every user" + "deprecate db.module_permissions + db.branches entirely"):
+
+1) ALL-ROLES RBAC PARENT CLEANUP — added idempotent `scripts/cleanup_rbac_parents.py` and ran it: fixed 28 empty-parent grants across coo(6), director(5), manager(5), chairman(5), hod(1), md(6); superadmin/hr/employee/cluster_director/zonal_director already consistent. Now every role's Permission Center matrix shows parents and module visibility is reachable — no per-user manual checking needed.
+
+2) db.module_permissions DEPRECATED (for any RBAC-modeled module): `get_my_modules` now lets RBAC authoritatively overwrite every RBAC-mapped key (+rollup); the legacy doc only supplies the 4 NON-RBAC legacy modules (reports/quarterly/workflows/incidents). NOTE: removing it entirely would silently flip those 4 to code defaults (e.g. expose Reports to roles that had it off), so the read is retained ONLY for those — fully retiring it requires modeling those 4 in RBAC first (follow-up).
+
+3) db.masters is now the SINGLE SOURCE OF TRUTH for branches. Added `helpers/branch_sync.py::sync_branches_from_masters()` which rebuilds `db.branches` as an exact mirror of masters (correct uppercase ids + director_id/manager_id), wired into masters branch create/update/delete + server startup. FIXED a real divergence: db.branches held stale ids ("AL Karama") while operational data + masters use "KARAMA". After sync: 8 branches [BARSHA, BR005, HAMDAN, HO, KARAMA, MEENA BAZAR, MUSAFFAH, SAFARI MALL-SHARJAH]; director map HO→007, KARAMA→012, BARSHA→002, MEENA BAZAR→098, HAMDAN→152, SAFARI→043, MUSAFFAH→057, BR005→057. (Physical deletion of db.branches + migrating 32 call-sites to a masters accessor = future follow-up.)
+
+Tests: `tests/test_v213_141_rbac_module_rollup.py`, `tests/test_v213_142_branch_single_source.py` (pass; run data tests with RUN_LIVE_DATA=1). Testing agent iteration_213: my changes regression-free (RBAC consistent 6/6 roles, branch mirror correct, deprecation honored).
+
+⚠️ PRE-EXISTING PRIVACY LEAKS surfaced by iteration_213 (NOT caused by this change, confirmed via code trace):
+  - `/api/analytics/branch/{branch_id}` (analytics_dashboard.py:166 `branch_drilldown`) — no caller/scope param → any director can read any branch's employee list. [CRITICAL]
+  - `/api/sales/store/{branch_id}` & `/api/sales/branch-drilldown/{branch_id}` — no scope param. [HIGH]
+  - GP/Leadership Alerts: `get_user_allowed_branches` (helpers/branch_scope.py) scopes by the director's OWN `assigned_branches`/`branch` user field (098→HAMDAN), NOT by the branches they DIRECT (director_id→MEENA BAZAR), so a director sees their stationed-branch alerts, not their directed-branch alerts. Design/data reconciliation needed. [CRITICAL]
+  ⚠️ Production REDEPLOY needed for v213.142 code; the cleaned permission + mirrored branch data already live in shared Atlas.
+
+
 ## 2026-06-09 (fork) — RBAC module visibility FIX: single source of truth + child→parent rollup (v213.141)
 
 P0 reported by user (with screenshots): "JIJI (HR, emp 110) is not seeing any other modules" / "role vs override in backend not reflecting in frontend / modules not syncing."
