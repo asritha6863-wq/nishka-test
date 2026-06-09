@@ -115,6 +115,14 @@ async def create_master_item(item: MasterItemCreate):
                               "updated_at": datetime.now(timezone.utc).isoformat()}},
             upsert=True,
         )
+
+    # Keep legacy db.branches mirrored from the single source of truth.
+    if item.master_type == "branch":
+        try:
+            from helpers.branch_sync import sync_branches_from_masters
+            await sync_branches_from_masters()
+        except Exception:
+            pass
     return doc
 
 
@@ -137,6 +145,12 @@ async def update_master_item(item_id: str, update: MasterItemUpdate):
         raise HTTPException(status_code=400, detail="No changes provided")
     await db.masters.update_one({"item_id": item_id}, {"$set": set_fields})
     updated = await db.masters.find_one({"item_id": item_id}, {"_id": 0})
+    if existing.get("master_type") == "branch":
+        try:
+            from helpers.branch_sync import sync_branches_from_masters
+            await sync_branches_from_masters()
+        except Exception:
+            pass
     return updated
 
 
@@ -153,6 +167,12 @@ async def delete_master_item(item_id: str):
         if val and val not in SYSTEM_ROLES:
             await db.custom_roles.delete_one({"role_id": val})
             await db.rbac_permissions.delete_one({"role": val})
+    if doc and doc.get("master_type") == "branch":
+        try:
+            from helpers.branch_sync import sync_branches_from_masters
+            await sync_branches_from_masters()
+        except Exception:
+            pass
     return {"success": True, "message": "Master item deleted"}
 
 

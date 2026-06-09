@@ -336,6 +336,15 @@ async def startup_db_client():
         except Exception as se:
             logger.warning(f"Auto-seed skipped: {se}")
         
+        # v213.142 — keep legacy db.branches mirrored from the single source of
+        # truth (db.masters) so branch data can never drift out of sync again.
+        try:
+            from helpers.branch_sync import sync_branches_from_masters
+            res = await sync_branches_from_masters()
+            logger.info(f"Branch mirror sync: {res['synced']} branches from masters")
+        except Exception as be:
+            logger.warning(f"Branch mirror sync skipped: {be}")
+        
         # Auto-seed shift/roster default data
         from routes.shifts import seed_shift_data
         try:

@@ -474,16 +474,18 @@ async def get_my_modules(employee_id: str):
             "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
         }
     
-    # Start with defaults, then overlay DB-saved permissions
-    # This ensures newly added permission keys are always present
+    # v213.142 — db.module_permissions is DEPRECATED as a source of truth for
+    # any RBAC-modeled module. RBAC authoritatively overwrites every
+    # RBAC-mapped key below (+ _PARENT_ROLLUP), so the legacy doc can no longer
+    # grant/deny anything RBAC covers. It now ONLY supplies the handful of
+    # legacy modules that RBAC does not model yet (quarterly / workflows /
+    # reports / incidents); removing it outright would silently flip those to
+    # code defaults and, e.g., expose Reports to roles that had it disabled.
+    # To fully retire module_permissions, model those 4 modules in RBAC first.
     defaults = dict(DEFAULT_MODULE_PERMISSIONS.get(role_key, DEFAULT_MODULE_PERMISSIONS.get("employee", {})))
-    # Try both case variants for the DB lookup so legacy mixed-case records
-    # are still honoured.
     permission = await db.module_permissions.find_one({"role": {"$in": [role, role_key]}})
-    saved_module_perms = {}
     if permission:
-        saved_module_perms = permission.get("modules", {})
-        defaults.update(saved_module_perms)  # DB overrides defaults, but new keys survive
+        defaults.update(permission.get("modules", {}))
     modules = defaults
     
     # ── RBAC as source of truth for module visibility ──
