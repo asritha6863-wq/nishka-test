@@ -551,29 +551,48 @@ async def get_my_modules(employee_id: str):
             if _st not in _explicit_subtile_keys:
                 effective_rbac[_st] = list(_parent_sd)
 
-    # Apply RBAC as the authoritative source for module visibility
-    # If RBAC says no actions for a module, force it to False regardless of stale module_permissions
+    # Apply RBAC as the authoritative source for module visibility.
+    # RBAC (role defaults → saved role RBAC → per-user override) is now the
+    # SINGLE source of truth so /my-modules always agrees with /user-rbac
+    # (which the Permission Center reads). We intentionally NO LONGER AND-gate
+    # against the legacy db.module_permissions doc for RBAC-mapped keys — that
+    # subtractive gate (old v213.107) was zeroing RBAC-granted sub-tiles and
+    # caused the "Permission Center says granted but the app hides it" bug.
+    def _granted(k):
+        v = effective_rbac.get(k, [])
+        return isinstance(v, list) and len(v) > 0
+
     for rbac_key, mod_key in rbac_to_mod.items():
-        rbac_actions = effective_rbac.get(rbac_key, [])
-        if isinstance(rbac_actions, list):
-            modules[mod_key] = len(rbac_actions) > 0
-        else:
-            modules[mod_key] = False
-    
+        modules[mod_key] = _granted(rbac_key)
+
+    # v213.141 — Child→parent rollup. A granted sub-tile is useless if its
+    # parent module card/tab is hidden, because the user can never reach it.
+    # So a parent module is visible when its OWN rbac key OR ANY of its child
+    # rbac keys is granted. This keeps every granted permission reachable and
+    # fixes "HR has tiles granted but sees no module" (parents were saved empty
+    # while children were granted).
+    _PARENT_ROLLUP = {
+        "sales": ["sales_dashboard", "sales_turnover", "branch_performance",
+                  "branch_compare", "top_salespeople", "sales_targets",
+                  "performance_review", "incentive_audit"],
+        "hr_team": ["employees", "hr_employee_directory", "hr_departments",
+                    "hr_create_employee", "hr_forms"],
+        "tickets": ["helpdesk", "helpdesk_my_tickets", "helpdesk_pending",
+                    "helpdesk_it_queue", "helpdesk_all"],
+        "sop": ["sop", "sop_library", "sop_daily", "sop_generate"],
+        "tasks": ["task_management", "task_my_tasks", "task_assign", "task_all"],
+        "appraisals": ["appraisals", "appraisals_self", "appraisals_manager",
+                       "appraisals_director"],
+        "branches": ["branches", "branch_view", "branch_assign"],
+        "forms": ["forms", "form_assignments", "responses"],
+    }
+    for _parent, _children in _PARENT_ROLLUP.items():
+        if any(_granted(c) for c in _children):
+            modules[_parent] = True
+
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:
         modules["form-scores"] = False
-
-    # v213.107 — Per-tile Sales sub-view gate from "Module Access Settings".
-    # The screen only exposes a single coarse "Sales Dashboard" switch by
-    # default, but admins can now toggle each analytics sub-tile per role.
-    # An explicit False here hides that tile even when RBAC would grant it
-    # (subtractive only — it never reveals a tile RBAC denied). Absent keys
-    # leave RBAC/cascade behaviour untouched.
-    for _stk in ["sales-turnover", "branch-performance", "branch-compare",
-                 "top-salespeople", "sales-targets", "performance-review", "incentive-audit"]:
-        if _stk in saved_module_perms:
-            modules[_stk] = bool(modules.get(_stk)) and bool(saved_module_perms[_stk])
     
     emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
     

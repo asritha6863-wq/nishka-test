@@ -33,7 +33,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-09):** `REACT_APP_BACKEND_URL` is STALE. The LIVE working preview URL (frontend UI + `/api` + portal at `/api/portal`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://nishka-dash-one.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `nishka-dash-one` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
+- **IMPORTANT (fork env, 2026-06-09):** `REACT_APP_BACKEND_URL` is STALE. The LIVE working preview URL (frontend UI + `/api` + portal at `/api/portal`) for THIS fork is **`EXPO_PUBLIC_BACKEND_URL` = `https://nishka-hr-suite-1.preview.emergentagent.com`** (verified: `/api/health` = 200). The frontend (Expo) reads `EXPO_PUBLIC_BACKEND_URL`, so always use `nishka-dash-one` for any browser/curl e2e testing in this fork. (Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.)
 
 ## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)
 - **Daily Sales Brief (morning_brief)**: 12:00 PM UAE, daily. Email → javeed@nishkajewellery.com + chairman@morickapgroup.com (Chairman 001). WhatsApp → +971564562916 (Chairman, auto-resolved). channels {email:true, whatsapp:true}.
