@@ -708,7 +708,8 @@ async def get_unassigned_salespeople(
     async for u in db.users.find(
         user_query,
         {"_id": 0, "name": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1,
-         "employee_id": 1, "designation": 1, "department": 1, "section": 1, "role": 1},
+         "employee_id": 1, "designation": 1, "department": 1, "section": 1, "role": 1,
+         "is_active": 1, "always_include_in_targets": 1},
     ):
         unassigned.append(u)
 

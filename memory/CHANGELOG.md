@@ -1,5 +1,26 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — P2: "Always include in targets" toggle (v213.148)
+
+HR self-serve override so a salesperson the job-title heuristic mis-classifies
+(e.g. a seller with a non-SALES designation) can be forced onto the Set-Targets
+/ Performance / Unassigned grids without code changes — the inverse of the
+Jocelyn/Yakoob exclusion problem.
+
+- `_is_sales_target_eligible` (core.py) now returns True when
+  `always_include_in_targets` is set, BEFORE the director/HO/SALES checks.
+  Resigned/deactivated staff are still excluded (is_active check runs first).
+- Field added to the 3 user projections that feed the helper: `/performance`
+  (blocked_names), `/v2/targets` (exclude_names), `/targets/unassigned-salespeople`.
+- Write path: `PUT /employees/{id}/full` coerces the value to a real boolean
+  ("true"/"on"/1 → True). GET returns it unchanged.
+- Portal UI: new "Sales Target" section in the employee Edit modal
+  (static/js/employees.js) with a checkbox (`data-testid=edit-always-include-targets`)
+  + helper copy; collected into the PUT body on save.
+- Tests: `tests/test_v213_148_always_include_targets.py` (logic + write-path
+  coercion). Suite 313 passed. Verified portal asset route serves the toggle.
+- ⚠️ CODE change → needs production redeploy to reach the user's live portal.
+
 ## 2026-06-10 (fork) — P0 FIX: salesperson GP target inflated by stale duplicate rows (v213.147)
 
 User report (screenshots): "WHEN I TRY TO SAVE 36200 IN DEHIN BUT IT CHANGED TO

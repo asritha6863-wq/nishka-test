@@ -972,6 +972,13 @@ async def update_employee_full(employee_id: str, update_data: dict):
     # Don't allow password update through this endpoint
     update_data.pop("password", None)
     update_data.pop("_id", None)
+
+    # v213.148 — "Always include in targets" HR override → store a real boolean.
+    if "always_include_in_targets" in update_data:
+        _v = update_data["always_include_in_targets"]
+        update_data["always_include_in_targets"] = (
+            _v is True or str(_v).strip().lower() in ("true", "1", "yes", "on")
+        )
     
     # Validate phone numbers
     phone_errors = validate_all_phones(update_data)

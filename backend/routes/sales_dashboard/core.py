@@ -64,6 +64,13 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     # performance-review grid and the unassigned-salespeople list).
     if u.get("is_active") is False:
         return False
+    # v213.148 — HR self-serve override. "Always include in targets" forces an
+    # employee onto the Set-Targets / performance / unassigned grids regardless
+    # of the job-title heuristic below, so HR can hand-pick sellers the rules
+    # mis-classify (the inverse of the Jocelyn/Yakoob exclusion) without code
+    # changes. Resigned/deactivated staff are still excluded (checked above).
+    if u.get("always_include_in_targets") is True:
+        return True
     if role == "director" or "DIRECTOR" in desig:
         return False
     branch = (u.get("branch") or u.get("branch_id") or "").upper()

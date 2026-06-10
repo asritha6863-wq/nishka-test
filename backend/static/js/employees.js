@@ -892,6 +892,10 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label>'+_dateField('edit-date_of_joining', u.date_of_joining_iso)+'</div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'').toLowerCase()===(t||'').toLowerCase()?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'').toLowerCase()===(g||'').toLowerCase()?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'').toLowerCase()===(s||'').toLowerCase()?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   
+  // Sales Target Eligibility (v213.148 — HR self-serve override)
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Sales Target</h4>';
+  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-always_include_in_targets" data-testid="edit-always-include-targets"'+(u.always_include_in_targets?' checked':'')+' style="width:18px;height:18px;cursor:pointer"> Always include in Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Forces this employee onto the Set-Targets &amp; Performance grids even if their Department / Section / Designation does not contain &quot;SALES&quot;. Use for sellers the automatic rules miss. (Resigned / deactivated staff are still excluded.)</div></div></div>';
+
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="edit-passport_number" value="'+(u.passport_number||'')+'"></div><div class="form-group"><label>Passport Issue Date</label>'+_dateField('edit-passport_issue_date', u.passport_issue_date_iso)+'</div></div>';
@@ -1035,6 +1039,9 @@ async function submitEditEmployee(eid) {
   const assignedBranches = [];
   assignedBranchCbs.forEach(cb => { if(cb.checked) assignedBranches.push(cb.value); });
   body.assigned_branches = assignedBranches;
+  // v213.148 — "Always include in targets" override checkbox
+  const _aiEl = document.getElementById('edit-always_include_in_targets');
+  if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
   // Compose full name from parts
   const fn = (body.first_name||'').trim();
   const mn = (body.middle_name||'').trim();
