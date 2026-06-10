@@ -197,6 +197,7 @@ async def set_employee_targets_bulk(
     enforce_lock = actor_role == "director" and actor_primary_key and actor_role not in bypass_branch_lock
 
     updated = 0
+    consolidated = 0  # count of stale other-branch rows removed (v213.147)
     skipped_locked: List[str] = []
     audit_inserts = []
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -245,6 +246,22 @@ async def set_employee_targets_bulk(
         )
         updated += 1
 
+        # v213.147 — Single-target-per-month invariant.
+        # A salesperson has exactly ONE target per (year, month); `branch` is
+        # just an attribute of that row. When a salesperson changes branch
+        # (e.g. now selling in HAMDAN but seeded under KARAMA), the old branch
+        # row lingers and the dashboard SUMS both rows — inflating the GP
+        # target (user saved 36,200, screen showed 41,200 = 36,200 + a stale
+        # 5,000 KARAMA row). The save just declared the authoritative branch,
+        # so drop any other-branch rows for the same person+period.
+        stale = await db[EMP_TARGETS_COL].delete_many({
+            "employee_name": emp_name,
+            "month": month,
+            "year": year,
+            "branch": {"$ne": branch},
+        })
+        consolidated += stale.deleted_count
+
         # Audit entries: one per changed field
         if abs(old_sales - new_sales) > 0.01:
             audit_inserts.append({
@@ -267,6 +284,7 @@ async def set_employee_targets_bulk(
     return {
         "success": True,
         "updated": updated,
+        "consolidated_stale": consolidated,
         "audit_entries": len(audit_inserts),
         "skipped_locked": skipped_locked,
         "skipped_count": len(skipped_locked),
@@ -611,6 +629,12 @@ async def upload_employee_targets_excel(
             }, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
             upsert=True,
         )
+        # v213.147 — single-target-per-month invariant (see set_employee_targets_bulk).
+        # Drop stale other-branch rows so a branch change can't leave a duplicate
+        # that the dashboard would sum into an inflated GP target.
+        await db.employee_sales_targets.delete_many({
+            "employee_name": name, "year": yy, "month": mo, "branch": {"$ne": br},
+        })
         if prev:
             updated += 1
         else:

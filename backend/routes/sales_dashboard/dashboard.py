@@ -142,16 +142,26 @@ async def get_performance_dashboard(
 
     emp_targets = {}      # sales target
     emp_gp_targets = {}   # gp target
+    # v213.147 — Collapse duplicate (name, branch) rows for the SAME month so
+    # a stale branch row left over from a branch change isn't summed on top of
+    # the current target (which inflated the GP target on the dashboard +
+    # branch cards). Keep the most-recently-updated row per salesperson.
+    _perf_best: Dict[str, dict] = {}
     async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
         key = (t.get("employee_name") or "").strip().upper()
         if not key:
             continue
+        ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
+        prev = _perf_best.get(key)
+        if prev is None or ua_cmp >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
+            _perf_best[key] = t
+    for key, t in _perf_best.items():
         st = float(t.get("target_amount") or 0)
         gt = float(t.get("gp_target_amount") or 0)
         if st:
-            emp_targets[key] = emp_targets.get(key, 0) + st
+            emp_targets[key] = st
         if gt:
-            emp_gp_targets[key] = emp_gp_targets.get(key, 0) + gt
+            emp_gp_targets[key] = gt
 
     branch_targets = {}
     btq = {"month": month, "year": year}
@@ -2031,8 +2041,26 @@ async def get_targets_vs_actuals(
     # per salesperson so the UI can show "uploaded 12/05/2026 by superadmin".
     emp_latest_assigned_by: Dict[str, str] = {}
     emp_latest_updated_at: Dict[str, str] = {}
+    # v213.147 — Collapse duplicate target rows per (salesperson, month).
+    # A salesperson has exactly ONE target per month; `branch` is only an
+    # attribute of that row (the store they were in). When a salesperson
+    # changes branch, a stale row under the OLD branch lingers (the unique
+    # key is name+branch+month+year). Previously this loop SUMMED both rows,
+    # inflating the displayed GP target (e.g. HR saved 36,200 but the screen
+    # showed 41,200 = 36,200 + a stale 5,000 KARAMA row). Keep only the
+    # most-recently-updated row for each (name, month), then sum across months
+    # (year mode) — never across duplicate branch rows of the same month.
+    _best_row: Dict[tuple, dict] = {}
     async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
         sp = t["employee_name"]
+        m = t.get("month")
+        k = (sp, int(m) if m else 0)
+        ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
+        prev = _best_row.get(k)
+        if prev is None or ua_cmp >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
+            _best_row[k] = t
+
+    for (sp, m_int), t in _best_row.items():
         if t.get("branch"):
             emp_branch.setdefault(sp, str(t["branch"]).upper())
         st_amt = (t.get("target_amount") or 0)
@@ -2041,9 +2069,7 @@ async def get_targets_vs_actuals(
             emp_targets[sp] = emp_targets.get(sp, 0) + st_amt
         if gp_amt:
             emp_gp_targets[sp] = emp_gp_targets.get(sp, 0) + gp_amt
-        m = t.get("month")
-        if m:
-            m_int = int(m)
+        if m_int:
             if st_amt:
                 emp_sales_target_months.setdefault(sp, set()).add(m_int)
             if gp_amt:

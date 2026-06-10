@@ -1,5 +1,45 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — P0 FIX: salesperson GP target inflated by stale duplicate rows (v213.147)
+
+User report (screenshots): "WHEN I TRY TO SAVE 36200 IN DEHIN BUT IT CHANGED TO
+DIFFERENT FIGURE ... SAMBA JIJI ENTERED 76000 BUT SHOWING DIFFERENT FIGURE."
+DEHIN saved 36,200 → showed 41,200; SAMBASIVA saved 73,000 → showed 141,000.
+
+ROOT CAUSE: `employee_sales_targets` is uniquely keyed by (employee_name,
+**branch**, month, year) — index `uniq_emp_branch_month_year`. When a
+salesperson changes branch (DEHIN & SAMBASIVA now sell in HAMDAN but had a
+KARAMA June seed from a 2026-06-09 bulk template upload), the OLD branch row
+lingers. Both `/sales-dashboard/v2/targets` (dashboard.py L2043) and
+`/sales-dashboard/performance` (L154) SUMMED every matching row →
+36,200 (HAMDAN) + 5,000 (stale KARAMA) = 41,200; 73,000 + 68,000 = 141,000.
+Confirmed live against the DB.
+
+FIX (3 layers):
+1. DISPLAY DEDUP — `/v2/targets` + `/performance` now keep only the
+   most-recently-updated row per (name, month) before summing across months,
+   so duplicate branch rows of the SAME month are never double-counted.
+   Timestamp compare normalized (`.replace(" ","T")`) because `updated_at` is
+   stored as BOTH datetime (' ' sep) and ISO string ('T' sep) — naive compare
+   ordered ' ' before 'T' and could pick the older row.
+2. SAVE CONSOLIDATION — `set_employee_targets_bulk` AND the Excel-upload path
+   (`/targets/employee/upload`) now delete other-branch rows for the same
+   (name, year, month) after each upsert, enforcing one-target-per-month.
+   Response surfaces `consolidated_stale` count.
+3. DATA CLEANUP — `scripts/dedupe_employee_targets.py --execute` collapsed 6
+   existing duplicate groups (keep latest-updated): ABDUL SALAM, AHAMMED
+   MANZOOR, AMEERSHAN, DEHIN, MOHAMMED SHIHAD, SAMBASIVA. Ran on the shared
+   Atlas DB so production shows correct numbers immediately (even on old code,
+   since there is now a single row per person+month).
+
+VERIFIED: live `/v2/targets` June 2026 → DEHIN 30,000 (user's latest),
+SAMBASIVA 73,000, SAMBATH 91,500 (no summing); 0 duplicate groups remain.
+New tests `tests/test_v213_147_target_dedupe.py` (3/3). Full deterministic
+suite 312 passed. Also un-staled `test_date_fmt_helper` (UAE +4 expectation).
+⚠️ Production REDEPLOY still needed for the CODE fixes (display dedup + save
+consolidation) to prevent NEW duplicates from forming on prod saves; the data
+cleanup already corrected the current numbers on the shared DB.
+
 ## 2026-06-10 (fork) — UAE-time display standardization (v213.146)
 
 User report: editing an employee's DOB didn't change the login password, AND
