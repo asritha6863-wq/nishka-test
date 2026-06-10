@@ -299,14 +299,18 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
             except Exception as e:
                 errors.append(f"Employee {emp_id}: {str(e)}")
         
-        # Auto-create branches for any new locations
+        # v213.145 — Auto-register any NEW branch location into db.masters (the
+        # single source of truth) instead of writing db.branches directly; the
+        # legacy mirror is then refreshed from masters (a no-op once db.branches
+        # is a view, since the view derives from masters automatically).
+        from helpers.branch_sync import ensure_branch_master, sync_branches_from_masters
         branch_ids = await db.users.distinct("branch_id")
+        _created_branch = False
         for bid in branch_ids:
-            if bid and not await db.branches.find_one({"branch_id": bid}):
-                await db.branches.insert_one({
-                    "branch_id": bid, "name": bid.replace('_',' ').title(),
-                    "city": "UAE", "country": "UAE", "is_active": True
-                })
+            if bid and await ensure_branch_master(bid, bid.replace('_', ' ').title()):
+                _created_branch = True
+        if _created_branch:
+            await sync_branches_from_masters()
         
         return {
             "message": f"Import complete. Created: {created}, Updated: {updated}",

@@ -598,6 +598,35 @@ DEFAULT_MODULE_PERMISSIONS = {
     },
 }
 
+# v213.145 — db.module_permissions RETIREMENT.
+# Historically the per-role visibility of these 4 legacy modules
+# (reports / quarterly / workflows / incidents) lived ONLY in the
+# db.module_permissions collection (edited via the legacy portal Permission
+# Center). To make that collection safely DROPPABLE with ZERO behavior change,
+# we bake the CURRENT EFFECTIVE per-role visibility (snapshotted & verified
+# 2026-06-10 against the live DB) straight into the code defaults here. This is
+# applied as a post-definition override so it also fixes the duplicate-`coo`
+# literal keys above. get_my_modules() no longer reads db.module_permissions
+# (it overrode nothing else), so the collection can be dropped post-redeploy.
+_LEGACY_MODULE_VISIBILITY = {
+    # role:              (reports, quarterly, workflows, incidents)
+    "employee":          (False, False, False, False),
+    "manager":           (False, False, False, False),
+    "director":          (False, False, False, False),
+    "cluster_director":  (True,  True,  False, True),
+    "zonal_director":    (True,  True,  False, True),
+    "hod":               (False, False, False, False),
+    "hr":                (False, False, False, False),
+    "coo":               (False, False, False, False),
+    "md":                (False, True,  True,  True),
+    "chairman":          (False, False, False, False),
+    "superadmin":        (True,  True,  True,  True),
+}
+for _role, (_rp, _qt, _wf, _ic) in _LEGACY_MODULE_VISIBILITY.items():
+    _m = DEFAULT_MODULE_PERMISSIONS.setdefault(_role, {})
+    _m["reports"], _m["quarterly"], _m["workflows"], _m["incidents"] = _rp, _qt, _wf, _ic
+
+
 # v213.47 — Mirror the sales-dashboard module gate onto every sub-tile gate
 # so a role that has access to the parent gets all sub-tiles by default.
 _SALES_SUBTILE_MODULE_KEYS = [

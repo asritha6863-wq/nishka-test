@@ -50,49 +50,65 @@ if BACKEND not in sys.path:
 
 from database import db  # noqa: E402
 
-# Modules that db.module_permissions still uniquely supplies (NOT yet modeled
-# in RBAC). Drop is blocked until these are present in rbac_permissions.
+# Modules that db.module_permissions historically supplied. As of v213.145
+# their effective per-role visibility is baked into DEFAULT_MODULE_PERMISSIONS
+# and get_my_modules() no longer reads db.module_permissions, so the collection
+# is droppable once the codebase below confirms it.
 LEGACY_ONLY_MODULES = {"reports", "quarterly", "workflows", "incidents"}
 
 
-async def _branch_sync_still_active() -> bool:
-    """True if the running codebase still wires branch_sync to db.branches.
-    A view conversion is unsafe while this is true."""
-    masters_src = ""
+async def _branch_sync_view_aware() -> bool:
+    """True if helpers/branch_sync.py is VIEW-AWARE — i.e. its writers no-op
+    when db.branches is a view (and the branch WRITERS route through masters).
+    Converting db.branches to a read-only view is only safe once the RUNNING
+    code (preview AND production — they share this DB) has the view-aware sync
+    + view-safe writers, i.e. v213.145 must be deployed everywhere first.
+    Otherwise an old sync/writer would crash trying to write to the view."""
     sync_path = os.path.join(BACKEND, "helpers", "branch_sync.py")
-    masters_path = os.path.join(BACKEND, "routes", "masters.py")
     try:
-        with open(masters_path, encoding="utf-8") as f:
-            masters_src = f.read()
+        with open(sync_path, encoding="utf-8") as f:
+            src = f.read()
     except FileNotFoundError:
-        pass
-    sync_exists = os.path.exists(sync_path)
-    sync_wired = "sync_branches_from_masters" in masters_src
-    return sync_exists and sync_wired
-
-
-async def _rbac_covers_legacy_modules() -> bool:
-    """True if every legacy-only module appears in at least one role's RBAC."""
-    seen: set = set()
-    async for r in db.rbac_permissions.find({}, {"_id": 0, "permissions": 1}):
-        perms = r.get("permissions") or {}
-        seen |= {k for k in perms.keys()}
-    missing = LEGACY_ONLY_MODULES - seen
-    if missing:
-        print(f"  ✗ RBAC does not yet model legacy modules: {sorted(missing)}")
         return False
-    print("  ✓ RBAC models all legacy modules — module_permissions is droppable.")
+    return ("branches_is_view" in src) and ('"mode": "view"' in src)
+
+
+async def _my_modules_independent_of_legacy_doc() -> bool:
+    """True if get_my_modules() no longer READS db.module_permissions (the
+    legacy doc). As of v213.145 the 4 legacy modules' effective per-role
+    visibility is baked into DEFAULT_MODULE_PERMISSIONS, so the collection can
+    be dropped with zero behavior change — but only once the running code no
+    longer reads it."""
+    perms_path = os.path.join(BACKEND, "routes", "permissions.py")
+    try:
+        with open(perms_path, encoding="utf-8") as f:
+            src = f.read()
+    except FileNotFoundError:
+        return False
+    import re
+    m = re.search(r"async def get_my_modules\(.*?\n(?=@router|\Z)", src, re.S)
+    body = m.group(0) if m else src
+    # Strip comment-only lines so the docstring/comment mentioning the legacy
+    # collection isn't mistaken for an actual DB access.
+    code = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+    if "module_permissions." in code:
+        print("  ✗ get_my_modules() still ACCESSES db.module_permissions — "
+              "ship the v213.145 retirement first.")
+        return False
+    print("  ✓ get_my_modules() no longer reads db.module_permissions — "
+          "the legacy collection is droppable.")
     return True
 
 
 async def convert_branches_to_view(execute: bool):
     print("\n[1/2] db.branches → read-only view over db.masters")
-    if await _branch_sync_still_active():
-        print("  ✗ BLOCKED: branch_sync is still active (helpers/branch_sync.py is "
-              "wired into routes/masters.py). Remove branch_sync + refactor the "
-              "branch writers to db.masters, REDEPLOY, then re-run. (A view is "
-              "read-only; an active sync would crash.)")
+    if not await _branch_sync_view_aware():
+        print("  ✗ BLOCKED: helpers/branch_sync.py is NOT view-aware. Deploy the "
+              "v213.145 view-aware branch_sync + view-safe branch writers to "
+              "PRODUCTION first (shared DB), then re-run.")
         return
+    print("  ⚠ PREREQUISITE: PRODUCTION must already be redeployed with v213.145 "
+          "(shared DB — old prod code would crash writing to a view).")
     pipeline = [
         {"$match": {"master_type": "branch"}},
         {"$project": {
@@ -119,9 +135,10 @@ async def convert_branches_to_view(execute: bool):
 
 async def drop_module_permissions(execute: bool):
     print("\n[2/2] drop db.module_permissions")
-    if not await _rbac_covers_legacy_modules():
-        print("  ✗ BLOCKED: model reports/quarterly/workflows/incidents in RBAC "
-              "first (so /my-modules keeps serving them), then re-run.")
+    if not await _my_modules_independent_of_legacy_doc():
+        print("  ✗ BLOCKED: ship the v213.145 retirement (effective visibility "
+              "baked into DEFAULT_MODULE_PERMISSIONS + get_my_modules stops "
+              "reading the legacy doc) and REDEPLOY, then re-run.")
         return
     if not execute:
         print("  • DRY-RUN: would drop the db.module_permissions collection.")

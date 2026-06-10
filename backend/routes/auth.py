@@ -620,10 +620,19 @@ async def migrate_data(req: EmergencyResetRequest, request: Request):
         await db.departments.insert_many(data["departments"])
         results["departments"] = len(data["departments"])
     
-    # Migrate branches
+    # Migrate branches → register into db.masters (the single source of truth);
+    # db.branches is a derived mirror/view, so we seed masters then re-sync.
+    # v213.145
     if data.get("branches"):
-        await db.branches.delete_many({})
-        await db.branches.insert_many(data["branches"])
+        from helpers.branch_sync import ensure_branch_master, branches_is_view, sync_branches_from_masters
+        for b in data["branches"]:
+            bid = b.get("branch_id") or b.get("name")
+            if bid:
+                await ensure_branch_master(bid, b.get("name") or bid)
+        if not await branches_is_view():
+            await db.branches.delete_many({})
+            await db.branches.insert_many(data["branches"])
+        await sync_branches_from_masters()
         results["branches"] = len(data["branches"])
     
     # Migrate forms

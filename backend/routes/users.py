@@ -2034,15 +2034,19 @@ async def standardize_branches():
     """One-time migration: standardize all branch names across the system."""
     results = {}
 
-    # 1. branches collection
-    branches = await db.branches.find({}).to_list(100)
+    # 1. branches collection — only when it's still a real collection. Once
+    # db.branches is a view, db.masters (below) is the source and the mirror
+    # refreshes from it automatically. v213.145
+    from helpers.branch_sync import branches_is_view, sync_branches_from_masters
     br_updated = 0
-    for b in branches:
-        old_id = b.get('branch_id', '')
-        new_id = BRANCH_STANDARDIZE_MAP.get(old_id, old_id)
-        if old_id != new_id:
-            await db.branches.update_one({'_id': b['_id']}, {'$set': {'branch_id': new_id, 'name': new_id}})
-            br_updated += 1
+    if not await branches_is_view():
+        branches = await db.branches.find({}).to_list(100)
+        for b in branches:
+            old_id = b.get('branch_id', '')
+            new_id = BRANCH_STANDARDIZE_MAP.get(old_id, old_id)
+            if old_id != new_id:
+                await db.branches.update_one({'_id': b['_id']}, {'$set': {'branch_id': new_id, 'name': new_id}})
+                br_updated += 1
     results['branches_updated'] = br_updated
 
     # 1b. masters collection (branch records)
@@ -2055,6 +2059,8 @@ async def standardize_branches():
             await db.masters.update_one({'_id': m['_id']}, {'$set': {'metadata.branch_id': new_id, 'value': new_id}})
             m_updated += 1
     results['masters_updated'] = m_updated
+    # Re-derive the legacy mirror from the now-standardized masters source.
+    await sync_branches_from_masters()
 
     # 2. users.branch_id and assigned_branches
     users = await db.users.find({}).to_list(10000)
