@@ -59,7 +59,9 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
                 <Text style={liveStyles.leaderRankText}>{i + 1}</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={liveStyles.leaderName}>{emp.employee_name}</Text>
+                <Text style={liveStyles.leaderName}>
+                  {emp.employee_name}{emp.branch ? <Text style={{ fontWeight: '400', color: WColors.textMuted }}> ({emp.branch})</Text> : null}
+                </Text>
                 <Text style={liveStyles.leaderDetail}>
                   {emp.groups} groups, {emp.customers} people
                   {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} sales</Text>}

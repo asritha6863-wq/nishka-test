@@ -833,6 +833,7 @@ async def get_shift_summary(
         {"$match": query},
         {"$group": {
             "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "branch": {"$first": "$branch"},
             "groups": {"$sum": 1},
             "customers": {"$sum": "$group_size"},
             "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
@@ -849,6 +850,7 @@ async def get_shift_summary(
         employees.append({
             "employee_id": e["_id"]["emp_id"],
             "employee_name": e["_id"]["emp_name"],
+            "branch": e.get("branch"),
             "groups": e["groups"],
             "customers": e["customers"],
             "purchase_groups": e["purchase_groups"],
@@ -1686,6 +1688,7 @@ async def daily_analytics(
         {"$match": live_match},
         {"$group": {
             "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "branch": {"$first": "$branch"},
             "groups": {"$sum": 1},
             "customers": {"$sum": "$group_size"},
             "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
@@ -1699,6 +1702,7 @@ async def daily_analytics(
     employees = [{
         "employee_id": e["_id"]["emp_id"],
         "employee_name": e["_id"]["emp_name"],
+        "branch": e.get("branch"),
         "groups": e["groups"],
         "customers": e["customers"],
         "purchase_groups": e["purchase_groups"],

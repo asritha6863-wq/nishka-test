@@ -1,5 +1,52 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — Walk-In: WhatsApp/daily-summary never fired + branch-in-name + heatmap proration (v213.149/150)
+
+User reported (Walk-In Tracker, production): (1) "what is the Conversions / Conv. Rate logic?", (2) show the branch in brackets next to each employee name in Employee Stats, (3) "WhatsApp notification NO ONE is getting — can you check?".
+
+P0 — WHATSAPP/DAILY-SUMMARY NEVER FIRED (root cause = send-time FORMAT).
+`walk_in_summary._time_matches` split the stored send-time on ':' only, but the
+GLOBAL settings write path stored 'HH.MM' (dot) / bare 'HH' — DB had
+default_send_time='23.00', coo.send_time='23'. '23.00'.split(':') fails to
+unpack → returns False EVERY minute → the scheduled daily summary (in-app AND
+WhatsApp) never fired. Empty walk_in_summary_fire_log (0 docs) confirmed it.
+The integration itself was healthy: Engati config correct (nishka_one_alert /
+en_US / UTILITY / approved), live send returns responseObject:true, dispatch
+path verified whatsapp_sent:1.
+FIX: (a) new `_parse_hhmm` accepts 'HH:MM' / 'HH.MM' / bare 'HH'; `_time_matches`
+uses it. (b) `update_settings_endpoint` + `update_branch_time` normalise any
+submitted time to 'HH:MM'. (c) `_dispatch` WhatsApp path now uses the UAE-aware
+`normalize_phone_intl` (was `_clean_phone` which stripped '+' but never added a
+country code → local '0505…'/'5…' numbers became invalid). (d) DATA FIX on the
+shared Atlas DB: default_send_time '23.00'→'23:00', coo.send_time '23'→'23:00'
+— this makes the SCHEDULED 23:00 UAE summary fire on PRODUCTION TONIGHT without
+a redeploy (prod's existing colon parser reads '23:00' fine). Tests
+test_v213_150_walkin_summary_time.py (4). ⚠️ The CODE fixes (parser/phone/
+normalise-on-write) still need a prod redeploy to prevent re-breakage; the data
+fix is already live. Caveat: relies on the prod backend scheduler being awake at
+23:00 UAE.
+
+CONVERSION LOGIC (clarified, no change): Total Walk-Ins = total customers
+(sum of group_size) logged for the day; Conversions = customers whose entry was
+tagged category="purchase" (vs "scheme"/browse); Conv. Rate = Conversions ÷
+Total Walk-Ins × 100 (e.g. 125 walk-ins, 115 purchases = 92%).
+
+BRANCH-IN-NAME (DONE): daily_analytics + shift-summary employee breakdowns now
+carry `branch` ($first per employee); frontend `AnalyticsViews.DailyView`
+renders "NAME (BRANCH)" e.g. "SABNAM BANJADE (KARAMA)". Verified live + screenshot.
+
+P0 — BRANCH TARGET HEATMAP proration (v213.149): the prior fork left the
+`/branch-targets/achievement` endpoint CRASHING (NameError total_actuals_by_branch
+→ 500 on every granularity incl. monthly — heatmap fully down) and never applied
+the per-period basis. Fixed the assembly: actual is divided onto the same basis
+as the target (daily=total÷elapsed; weekly=total×7÷elapsed; weekday/weekend=
+that day-type total×7÷elapsed; monthly=MTD). Verified target fields are
+weekly-basis (weekday_avg+weekend_avg==weekly_avg; daily_avg=month/30). No more
+300-600%. Tests test_v213_149_heatmap_proration.py (5). NOTE: production already
+serves correct prorated values (matches the fix). ⚠️ Preview code fix; redeploy
+to keep prod aligned.
+
+
 ## 2026-06-10 (fork) — P2: "Always include in targets" toggle (v213.148)
 
 HR self-serve override so a salesperson the job-title heuristic mis-classifies

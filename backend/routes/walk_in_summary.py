@@ -232,8 +232,12 @@ async def _dispatch(recipient_docs: List[dict], title: str, message: str,
     if channels.get("whatsapp", False):
         try:
             from routes.whatsapp_service import send_whatsapp_text
+            from helpers.email_settings import normalize_phone_intl
             for d in recipient_docs:
-                phone = _clean_phone(d.get("mobile_number") or d.get("work_phone"))
+                # UAE-aware normalisation: stored mobiles are messy
+                # ('0505...', '5xxxxxxxx', '+971...') — the engati sender only
+                # prepends '+', so we must produce a full E.164 number here.
+                phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
                 if not phone:
                     continue
                 res = await send_whatsapp_text(phone, f"*{title}*\n{message}")
@@ -338,11 +342,35 @@ async def fire_coo_summary(force: bool = False) -> dict:
 
 
 # ── Scheduler loop ───────────────────────────────────────────────
-def _time_matches(now: datetime, hhmm: str) -> bool:
+def _parse_hhmm(value) -> Optional[tuple]:
+    """Parse a stored send-time into (hour, minute).
+
+    Accepts every format that has leaked into the DB / UI: 'HH:MM',
+    'HH.MM' (the time input uses a dot separator), and bare 'HH'
+    (minute defaults to 0). Returns None when unparseable. This is the
+    fix for the scheduler never firing — stored times were '23.00'/'23'
+    while the old parser only split on ':' and crashed → never matched.
+    """
+    s = str(value or "").strip().replace(".", ":")
+    if not s:
+        return None
+    if ":" not in s:
+        s = s + ":00"
     try:
-        hh, mm = (int(x) for x in hhmm.split(":"))
-    except Exception:
+        parts = s.split(":")
+        hh, mm = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
+        return None
+    if 0 <= hh < 24 and 0 <= mm < 60:
+        return hh, mm
+    return None
+
+
+def _time_matches(now: datetime, hhmm: str) -> bool:
+    parsed = _parse_hhmm(hhmm)
+    if not parsed:
         return False
+    hh, mm = parsed
     return now.hour == hh and mm <= now.minute < mm + 2
 
 
@@ -442,6 +470,16 @@ async def update_settings_endpoint(update: GlobalSettingsUpdate, employee_id: st
     if role not in GLOBAL_EDIT_ROLES:
         raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can edit daily-summary settings.")
     patch = {k: v for k, v in update.dict().items() if v is not None}
+    # Normalise any send-time the UI submits ('HH.MM' / bare 'HH') to HH:MM so
+    # the scheduler's _time_matches can read it.
+    if "default_send_time" in patch:
+        p = _parse_hhmm(patch["default_send_time"])
+        if p:
+            patch["default_send_time"] = f"{p[0]:02d}:{p[1]:02d}"
+    if "coo" in patch and isinstance(patch["coo"], dict) and patch["coo"].get("send_time"):
+        p = _parse_hhmm(patch["coo"]["send_time"])
+        if p:
+            patch["coo"]["send_time"] = f"{p[0]:02d}:{p[1]:02d}"
     if patch:
         await _save_summary_settings(patch)
     return await get_summary_settings()
@@ -457,13 +495,11 @@ async def update_branch_time(update: BranchTimeUpdate, employee_id: str = Query(
         raise HTTPException(404, f"Unknown branch '{update.branch}'")
     if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
         raise HTTPException(403, "You can only set the time for stores you direct.")
-    # Validate HH:MM
-    try:
-        hh, mm = (int(x) for x in update.send_time.split(":"))
-        assert 0 <= hh < 24 and 0 <= mm < 60
-        norm_time = f"{hh:02d}:{mm:02d}"
-    except Exception:
+    # Validate / normalise (accepts HH:MM, HH.MM and bare HH)
+    parsed = _parse_hhmm(update.send_time)
+    if not parsed:
         raise HTTPException(400, "send_time must be HH:MM (24h).")
+    norm_time = f"{parsed[0]:02d}:{parsed[1]:02d}"
     settings = await get_summary_settings()
     branch_times = settings.get("branch_send_times") or {}
     branch_times[canonical] = norm_time
