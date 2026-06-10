@@ -1948,31 +1948,27 @@ async def get_targets_vs_actuals(
     # director/manager/management OR whose branch_id is HO is NOT a
     # salesperson and should be hidden from the salesperson rows. We match by
     # canonical UPPER name (the same key sales_invoices.sales_person uses).
-    non_sales_roles = MANAGEMENT_ROLES | DIRECTOR_ROLES | {"manager", "it", "accountant", "accounts"}
+    # v213.144 — Use the CANONICAL `_is_sales_target_eligible` filter (the SAME
+    # one `/performance` and `/targets/unassigned-salespeople` already use) so
+    # the Target-vs-Actual list and the Set-Targets grid AGREE on who is a
+    # salesperson. The previous ad-hoc exclusion was simultaneously:
+    #   • too broad — it dropped EVERY user whose role == "manager", hiding
+    #     selling deputy managers like YAKOOB KOPPAN (DEPUTY MANAGER-SALES),
+    #   • and buggy — `"COO" in designation` substring-matched "MARKETING
+    #     COORDINATOR" (→ "COORDINATOR"), wrongly hiding JOCELYN DISO GULENG.
+    # Both showed in /performance (which uses the canonical filter) but their
+    # saved GP target never loaded here, so the grid looked blank and a manual
+    # save appeared to "not save" (the value reloaded empty). Eligibility is
+    # driven by department/section/designation containing "SALES", minus
+    # Store Directors, HO staff and resigned/deactivated employees.
     exclude_names: set = set()
     async for u in db["users"].find(
         {},
-        {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "designation": 1, "is_active": 1},
+        {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "branch": 1,
+         "designation": 1, "department": 1, "section": 1, "is_active": 1},
     ):
         nm = (u.get("name") or "").strip().upper()
-        if not nm:
-            continue
-        r = (u.get("role") or "").lower()
-        b = (u.get("branch_id") or "").strip().upper()
-        dsg = (u.get("designation") or "").upper()
-        # Directors / managers / management / HO / explicit non-sales designations
-        # OR resigned/deactivated staff (is_active=False) — a resigned salesperson
-        # keeps their old target row, so without this they linger in Target vs Actual.
-        if (
-            u.get("is_active") is False
-            or r in non_sales_roles
-            or b in ("HO", "HEAD OFFICE", "HEADOFFICE")
-            or "DIRECTOR" in dsg
-            or "ACCOUNT" in dsg
-            or "HR" in dsg
-            or "CHAIRMAN" in dsg
-            or "COO" in dsg
-        ):
+        if nm and not _is_sales_target_eligible(u):
             exclude_names.add(nm)
 
     branch_rows = []

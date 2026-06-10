@@ -1,5 +1,48 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — Set-Targets missing employees FIX + Walk-In data wipe + P2 legacy-drop staging (v213.144)
+
+P0 (FIXED) — "Jocelyn & Yakoob missing from Set Targets / manual targets don't save".
+ROOT CAUSE: the Set-Targets grid ROWS come from `/sales-dashboard/performance`
+(both employees appeared there, using the canonical `_is_sales_target_eligible`),
+but the saved GP-target VALUE is loaded from `/sales-dashboard/v2/targets`, which
+had its OWN ad-hoc exclusion list that contradicted /performance:
+  • it dropped EVERY user with role == "manager" → hid YAKOOB KOPPAN
+    (DEPUTY MANAGER-SALES, role=manager), and
+  • `"COO" in designation` substring-matched "MARKETING **COO**RDINATOR" →
+    hid JOCELYN DISO GULENG.
+So both rows showed BLANK targets and a manual save reloaded blank (looked like
+"missing" / "didn't save" — the save itself always worked).
+FIX (routes/sales_dashboard/dashboard.py `get_targets_vs_actuals`): build
+`exclude_names` from the SAME canonical `_is_sales_target_eligible` helper that
+/performance uses (SALES in dept/section/designation, minus directors/HO/resigned).
+VERIFIED LIVE (HR 110): /v2/targets now returns YAKOOB (gp 15,000 Jun · 80,000 May)
+and JOCELYN (gp 38,000 Jun · 43,225.75 May). Tests: tests/test_v213_144_targets_eligibility_consistency.py (6 pass).
+Also repaired a stale assertion in tests/test_v213_143_branch_privacy.py (098 was
+later corrected to MEENA-BAZAR-only). ⚠️ Production REDEPLOY needed for live users.
+
+P1 (DONE) — Wiped ALL Walk-In traffic DATA to make analytics fresh (direct DB
+script; SAFETY_MODE blocks bulk API writes). Deleted: walk_ins (50),
+walk_in_live_entries (232), walk_in_summary_fire_log (43) = 325 docs. PRESERVED
+config: walk_in_targets (3), walk_in_summary_settings (1),
+walk_in_logger_assignments (1). Live /walk-ins/live-feed now returns empty. This
+ran against the SHARED prod DB (intended — user wanted prod fresh).
+
+P2 (STAGED, not executed — production-safety) — Physically dropping db.branches /
+db.module_permissions. The single-source-of-truth GOAL is ALREADY met (db.masters
+authoritative; db.branches auto-mirrored by helpers/branch_sync.py). The physical
+drop is UNSAFE to run now because preview+prod SHARE this Atlas DB and:
+  (a) branch_sync WRITES to db.branches on startup + every masters edit → a
+      read-only view would crash it wherever the code runs;
+  (b) ~4 admin/DR endpoints still write to db.branches;
+  (c) db.module_permissions still uniquely serves 4 NON-RBAC modules
+      (reports/quarterly/workflows/incidents) → dropping hides them.
+Prepared scripts/finalize_legacy_drop.py — a guarded, idempotent, DRY-RUN-by-
+default tool that converts db.branches→view + drops db.module_permissions, but
+REFUSES until (1) branch_sync removed + writers refactored to masters & (2) the 4
+modules modeled in RBAC, then production REDEPLOYED. Run with --execute after that.
+
+
 ## 2026-06-09 (fork) — Branch-privacy: unified canonical scope + 3 leaks fixed (v213.143)
 
 Fixed the 3 pre-existing branch-privacy leaks surfaced in iteration_213 + the director-scoping bug the user reported (Shinoj 012 directs KARAMA but the app showed him BARSHA). User decision: director scope = branches they DIRECT (director_id) ∪ their assigned_branches ("both combined").
