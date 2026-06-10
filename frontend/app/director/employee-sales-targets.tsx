@@ -826,7 +826,7 @@ export default function EmployeeSalesTargets() {
                 placeholderTextColor={Colors.textDisabled}
                 value={search}
                 onChangeText={setSearch}
-                data-testid="est-search"
+                testID="est-search"
               />
               {!!search && (
                 <TouchableOpacity onPress={() => setSearch('')}>

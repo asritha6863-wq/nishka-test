@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — P2 legacy-table deprecation PREP: module_permissions retired + branch_sync view-aware (v213.145)
+
+User asked to proceed with P2 (drop legacy db.branches & db.module_permissions) AND redeploy production. Production redeploy is a Render action the user performs ("Save to GitHub" → Render auto/Manual Deploy); guidance provided via support_agent. Because preview+prod SHARE the Atlas DB and prod runs pre-redeploy code, the PHYSICAL drop stays gated behind `scripts/finalize_legacy_drop.py --execute` (run AFTER redeploy). This session shipped the SAFE prep that makes both collections droppable with ZERO behavior change:
+
+A) **module_permissions RETIRED as a code dependency.** It only ever overrode 4 modules (reports/quarterly/workflows/incidents) — verified live it touched nothing else. Their CURRENT EFFECTIVE per-role visibility (snapshotted 2026-06-10) is baked into `DEFAULT_MODULE_PERMISSIONS` via a centralized `_LEGACY_MODULE_VISIBILITY` block (also fixes the duplicate-`coo` literal keys). `get_my_modules` no longer reads `db.module_permissions`. Verified IDENTICAL /my-modules output for all 11 roles (live for 9 active roles + code-default check for md/cluster/zonal). Only md/cluster_director/zonal_director see any of the 4; everyone else = all hidden (unchanged).
+
+B) **branch_sync is VIEW-AWARE + writers route through masters.** `sync_branches_from_masters()` no-ops when `db.branches` is a view (was a real motor bug: `db.list_collections` is a coroutine — fixed `branches_is_view()` to use a `listCollections` command). New `ensure_branch_master()` helper; the 3 ad-hoc db.branches writers (reports.py `/excel/upload-employees` auto-create, users.py `/admin/standardize-branches`, auth.py `/migrate-data`) now write to `db.masters` and are view-safe. So once prod redeploys with v213.145, `finalize_legacy_drop.py --execute` can convert `db.branches`→a view over masters in ONE step (no branch_sync removal needed).
+
+`scripts/finalize_legacy_drop.py` updated: branch guard now checks view-awareness (not sync-absence); module_permissions guard verifies get_my_modules no longer accesses the collection. DRY-RUN now reports BOTH as ready (with the "redeploy prod first" prerequisite for the view).
+
+VERIFIED: full backend suite 300 passed / 0 failed; new tests test_v213_145_legacy_deprecation_prep.py (4) + testing-agent iteration_215 (13/13 live, READ-ONLY) — P0 still good, RBAC unchanged, branch privacy intact (012→KARAMA, 098→MEENA BAZAR, superadmin global), branch list mirrors 8 masters branches. Fixed est-search `testID` (was `data-testid`, didn't propagate in RN Web). ⚠️ Production REDEPLOY needed; THEN run `python -m scripts.finalize_legacy_drop --execute` to physically drop the legacy tables.
+
+
 ## 2026-06-10 (fork) — Set-Targets missing employees FIX + Walk-In data wipe + P2 legacy-drop staging (v213.144)
 
 P0 (FIXED) — "Jocelyn & Yakoob missing from Set Targets / manual targets don't save".
