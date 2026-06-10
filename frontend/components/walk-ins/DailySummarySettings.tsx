@@ -17,12 +17,19 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [candidates, setCandidates] = useState<any[]>([]);
 
   const load = async () => {
     setLoading(true);
     try {
       const r = await api.get(`/walk-ins/daily-summary/settings?employee_id=${eid}`);
       setData(r.data);
+      if (r.data?.can_edit_global) {
+        try {
+          const cr = await api.get(`/walk-ins/daily-summary/recipient-candidates?employee_id=${eid}`);
+          setCandidates(cr.data?.candidates || []);
+        } catch { /* non-fatal */ }
+      }
     } catch { notify('Error', 'Failed to load daily-summary settings'); }
     setLoading(false);
   };
@@ -39,6 +46,13 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     setSaving(true);
     try { await api.put(`/walk-ins/daily-summary/branch-time?employee_id=${eid}`, { branch: canonical, send_time: time }); await load(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to save time'); }
+    setSaving(false);
+  };
+
+  const saveBranchChannels = async (canonical: string, patch: { in_app?: boolean; whatsapp?: boolean }) => {
+    setSaving(true);
+    try { await api.put(`/walk-ins/daily-summary/branch-channels?employee_id=${eid}`, { branch: canonical, ...patch }); await load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to save channels'); }
     setSaving(false);
   };
 
@@ -119,23 +133,39 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
 
         <Text style={[s.fieldLabel, { marginTop: 12, marginBottom: 4 }]}>Per-store override</Text>
         {(data.branches || []).map((b: any) => (
-          <View key={b.canonical} style={s.branchRow} testID={`ds-branch-${b.canonical}`}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.branchName}>{b.name}</Text>
-              <Text style={s.branchMeta}>{b.is_custom ? 'custom' : 'default'} · mgr {b.manager_id || '—'} · dir {b.director_id || '—'}</Text>
+          <View key={b.canonical} style={s.branchBlock} testID={`ds-branch-${b.canonical}`}>
+            <View style={s.branchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.branchName}>{b.name}</Text>
+                <Text style={s.branchMeta}>{b.is_custom ? 'custom time' : 'default time'} · mgr {b.manager_id || '—'} · dir {b.director_id || '—'}</Text>
+              </View>
+              <TextInput
+                style={[s.input, { width: 70, opacity: b.can_edit ? 1 : 0.5 }]} editable={!!b.can_edit}
+                value={edits[b.canonical] ?? b.send_time}
+                onChangeText={(v) => setEdits(p => ({ ...p, [b.canonical]: v }))}
+                onBlur={() => { if (b.can_edit) { const v = edits[b.canonical] ?? b.send_time; if (v && v !== b.send_time) saveBranchTime(b.canonical, v); } }}
+                testID={`ds-time-${b.canonical}`}
+              />
+              {!!b.can_edit && (
+                <TouchableOpacity style={s.sendBtn} onPress={() => sendNow(b.canonical, b.name)} testID={`ds-sendnow-${b.canonical}`} data-testid={`ds-sendnow-${b.canonical}`}>
+                  <Ionicons name="paper-plane" size={13} color="#FFF" />
+                  <Text style={s.sendBtnText}>Now</Text>
+                </TouchableOpacity>
+              )}
             </View>
-            <TextInput
-              style={[s.input, { width: 70, opacity: b.can_edit ? 1 : 0.5 }]} editable={!!b.can_edit}
-              value={edits[b.canonical] ?? b.send_time}
-              onChangeText={(v) => setEdits(p => ({ ...p, [b.canonical]: v }))}
-              onBlur={() => { if (b.can_edit) { const v = edits[b.canonical] ?? b.send_time; if (v && v !== b.send_time) saveBranchTime(b.canonical, v); } }}
-              testID={`ds-time-${b.canonical}`}
-            />
             {!!b.can_edit && (
-              <TouchableOpacity style={s.sendBtn} onPress={() => sendNow(b.canonical, b.name)} testID={`ds-sendnow-${b.canonical}`} data-testid={`ds-sendnow-${b.canonical}`}>
-                <Ionicons name="paper-plane" size={13} color="#FFF" />
-                <Text style={s.sendBtnText}>Now</Text>
-              </TouchableOpacity>
+              <View style={s.channelToggleRow}>
+                <View style={s.miniToggle}>
+                  <Ionicons name="logo-whatsapp" size={14} color={b.channels?.whatsapp ? '#16A34A' : WColors.textLight} />
+                  <Text style={s.miniToggleLabel}>WhatsApp</Text>
+                  <Switch value={!!b.channels?.whatsapp} onValueChange={(v) => saveBranchChannels(b.canonical, { whatsapp: v })} testID={`ds-bch-wa-${b.canonical}`} />
+                </View>
+                <View style={s.miniToggle}>
+                  <Ionicons name="notifications-outline" size={14} color={b.channels?.in_app !== false ? WColors.primary : WColors.textLight} />
+                  <Text style={s.miniToggleLabel}>In-app</Text>
+                  <Switch value={b.channels?.in_app !== false} onValueChange={(v) => saveBranchChannels(b.canonical, { in_app: v })} testID={`ds-bch-ia-${b.canonical}`} />
+                </View>
+              </View>
             )}
           </View>
         ))}
@@ -165,6 +195,33 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
               </TouchableOpacity>
             ))}
           </View>
+
+          <Text style={[s.fieldLabel, { marginTop: 14, marginBottom: 2 }]}>Recipients — today&apos;s totals go to these people</Text>
+          <Text style={s.desc}>{(coo.recipient_ids || []).length ? `${(coo.recipient_ids || []).length} selected.` : 'None selected — defaults to all COO users.'} Tap to add or remove anyone.</Text>
+          <View style={{ marginTop: 6 }} testID="ds-coo-recipients">
+            {candidates.map((c: any) => {
+              const sel = (coo.recipient_ids || []).includes(c.employee_id);
+              return (
+                <TouchableOpacity
+                  key={c.employee_id}
+                  onPress={() => {
+                    const cur: string[] = coo.recipient_ids || [];
+                    const next = sel ? cur.filter(x => x !== c.employee_id) : [...cur, c.employee_id];
+                    saveGlobal({ coo: { ...coo, recipient_ids: next } });
+                  }}
+                  style={s.recipientRow}
+                  testID={`ds-coo-rec-${c.employee_id}`} data-testid={`ds-coo-rec-${c.employee_id}`}
+                >
+                  <Ionicons name={sel ? 'checkbox' : 'square-outline'} size={18} color={sel ? WColors.primary : WColors.textLight} />
+                  <View style={{ flex: 1, marginLeft: 8 }}>
+                    <Text style={s.recipientName}>{c.name}</Text>
+                    <Text style={s.recipientMeta}>{c.role} · {c.employee_id}{c.has_phone ? '' : ' · no WhatsApp #'}</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           <TouchableOpacity style={s.sendBtnWide} onPress={() => sendNow(undefined, 'COO report')} testID="ds-coo-sendnow" data-testid="ds-coo-sendnow">
             <Ionicons name="paper-plane" size={15} color="#FFF" />
             <Text style={s.sendBtnText}>Send COO report now</Text>
@@ -190,7 +247,14 @@ const s = {
   roleChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E5E7EB' } as any,
   roleChipActive: { backgroundColor: WColors.primary, borderColor: WColors.primary },
   roleChipText: { fontSize: 11, fontWeight: '600' as const, color: WColors.textLight },
-  branchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F3F4F6' },
+  branchBlock: { borderTopWidth: 1, borderTopColor: '#F3F4F6', paddingVertical: 8 } as any,
+  branchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  channelToggleRow: { flexDirection: 'row' as const, gap: 18, marginTop: 6, paddingLeft: 2 },
+  miniToggle: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4 },
+  miniToggleLabel: { fontSize: 11, color: WColors.textLight, fontWeight: '600' as const },
+  recipientRow: { flexDirection: 'row' as const, alignItems: 'center' as const, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#F3F4F6' },
+  recipientName: { fontSize: 12, fontWeight: '600' as const, color: WColors.text },
+  recipientMeta: { fontSize: 10, color: WColors.textLight, marginTop: 1 },
   branchName: { fontSize: 13, fontWeight: '600' as const, color: WColors.text },
   branchMeta: { fontSize: 10, color: WColors.textLight, marginTop: 1 },
   sendBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, backgroundColor: WColors.primary, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 8 },

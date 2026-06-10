@@ -44,7 +44,10 @@ DEFAULT_DAILY_SUMMARY = {
     "recipient_roles": ["manager", "director"],
     "default_send_time": "21:30",   # UAE HH:MM fallback when a store has no override
     "branch_send_times": {},        # { CANONICAL_BRANCH: "HH:MM" }
-    "coo": {"enabled": True, "send_time": "22:00", "mode": "combined"},  # combined | per_store | both
+    "branch_channels": {},          # { CANONICAL_BRANCH: {"in_app": bool, "whatsapp": bool} } per-store override
+    # recipient_ids: explicit employee_ids that receive the combined report.
+    # When empty, falls back to ALL coo-role users (legacy behaviour).
+    "coo": {"enabled": True, "send_time": "22:00", "mode": "combined", "recipient_ids": []},
 }
 
 _task = None
@@ -71,11 +74,24 @@ async def get_summary_settings() -> dict:
     merged["channels"] = {**DEFAULT_DAILY_SUMMARY["channels"], **(doc.get("channels") or {})}
     merged["coo"] = {**DEFAULT_DAILY_SUMMARY["coo"], **(doc.get("coo") or {})}
     merged["branch_send_times"] = doc.get("branch_send_times") or {}
+    merged["branch_channels"] = doc.get("branch_channels") or {}
     return merged
 
 
 async def _save_summary_settings(patch: dict):
     await db[SETTINGS_COLLECTION].update_one({}, {"$set": patch}, upsert=True)
+
+
+def _effective_channels(settings: dict, canonical: str) -> dict:
+    """Global channels merged with this store's per-branch override (if any).
+    A store can independently turn WhatsApp / in-app on or off without
+    affecting other stores or the global default."""
+    base = {**DEFAULT_DAILY_SUMMARY["channels"], **(settings.get("channels") or {})}
+    override = (settings.get("branch_channels") or {}).get(canonical) or {}
+    for k in ("in_app", "whatsapp"):
+        if override.get(k) is not None:
+            base[k] = override[k]
+    return base
 
 
 # ── Branch master + recipient resolution ─────────────────────────
@@ -180,6 +196,19 @@ async def _load_recipient_docs(employee_ids: List[str]) -> List[dict]:
         {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
     ).to_list(200)
     return docs
+
+
+async def _resolve_coo_recipient_docs(coo_cfg: dict) -> List[dict]:
+    """Recipients of the combined all-stores report. When `recipient_ids` is
+    set, send ONLY to those explicit employees (e.g. Chairman + a specific COO);
+    otherwise fall back to ALL coo-role users (legacy behaviour)."""
+    recipient_ids = [str(x) for x in (coo_cfg.get("recipient_ids") or []) if x]
+    if recipient_ids:
+        return await _load_recipient_docs(recipient_ids)
+    return await db.users.find(
+        {"role": {"$in": COO_ROLES}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
+    ).to_list(50)
 
 
 # ── Summary computation ──────────────────────────────────────────
@@ -289,7 +318,7 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
     msg = _branch_message(label, summ, now.strftime("%d/%m/%Y"))
     title = f"Daily Walk-Ins — {label}"
 
-    disp = await _dispatch(docs, title, msg, settings.get("channels") or {}, f"{canonical}_{fire_date}")
+    disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical), f"{canonical}_{fire_date}")
     result = {"branch": canonical, "label": label, "summary": summ, **disp}
     await _record_fire("branch", canonical, fire_date, result)
     return result
@@ -330,10 +359,7 @@ async def fire_coo_summary(force: bool = False) -> dict:
         lines.append("No walk-ins logged today across stores.")
     msg = "\n".join(lines)
 
-    coo_docs = await db.users.find(
-        {"role": {"$in": COO_ROLES}, "is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
-    ).to_list(50)
+    coo_docs = await _resolve_coo_recipient_docs(coo_cfg)
     disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
                            settings.get("channels") or {}, f"COO_{fire_date}")
     result = {"scope": "coo", "company": company, "branches": len(per_branch), **disp}
@@ -439,12 +465,19 @@ class BranchTimeUpdate(BaseModel):
     send_time: str
 
 
+class BranchChannelsUpdate(BaseModel):
+    branch: str
+    in_app: Optional[bool] = None
+    whatsapp: Optional[bool] = None
+
+
 @router.get("/settings")
 async def get_settings_endpoint(employee_id: str = Query(...)):
     settings = await get_summary_settings()
     role = await _get_role(employee_id)
     master = await _branch_master()
     branch_times = settings.get("branch_send_times") or {}
+    branch_channels = settings.get("branch_channels") or {}
     branches = []
     for b in master:
         branches.append({
@@ -452,6 +485,8 @@ async def get_settings_endpoint(employee_id: str = Query(...)):
             "name": b["name"],
             "send_time": branch_times.get(b["canonical"]) or settings.get("default_send_time", "21:30"),
             "is_custom": b["canonical"] in branch_times,
+            "channels": _effective_channels(settings, b["canonical"]),
+            "channels_custom": b["canonical"] in branch_channels,
             "director_id": b["director_id"],
             "manager_id": b["manager_id"],
             "can_edit": await _can_edit_branch(employee_id, role, b["canonical"], b),
@@ -507,6 +542,52 @@ async def update_branch_time(update: BranchTimeUpdate, employee_id: str = Query(
     return {"branch": canonical, "send_time": norm_time, "message": "Send time updated."}
 
 
+@router.put("/branch-channels")
+async def update_branch_channels(update: BranchChannelsUpdate, employee_id: str = Query(...)):
+    """Enable/disable WhatsApp or in-app for ONE store's daily summary."""
+    role = await _get_role(employee_id)
+    canonical = normalize_branch(update.branch)
+    master = await _branch_master()
+    branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+    if not branch_doc:
+        raise HTTPException(404, f"Unknown branch '{update.branch}'")
+    if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+        raise HTTPException(403, "You can only change channels for stores you direct.")
+    settings = await get_summary_settings()
+    bc = settings.get("branch_channels") or {}
+    cur = dict(bc.get(canonical) or {})
+    if update.in_app is not None:
+        cur["in_app"] = update.in_app
+    if update.whatsapp is not None:
+        cur["whatsapp"] = update.whatsapp
+    bc[canonical] = cur
+    await _save_summary_settings({"branch_channels": bc})
+    return {"branch": canonical, "channels": _effective_channels({**settings, "branch_channels": bc}, canonical)}
+
+
+@router.get("/recipient-candidates")
+async def recipient_candidates(employee_id: str = Query(...)):
+    """Management users who can be picked as recipients of the combined
+    all-stores report (Chairman / COO / MD / directors)."""
+    role = await _get_role(employee_id)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can manage recipients.")
+    from helpers.email_settings import normalize_phone_intl
+    allowed_roles = ["chairman", "coo", "md", "ceo", "director",
+                     "cluster_director", "zonal_director", "superadmin"]
+    docs = await db.users.find(
+        {"role": {"$in": allowed_roles}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "mobile_number": 1, "work_phone": 1},
+    ).to_list(400)
+    role_rank = {r: i for i, r in enumerate(["chairman", "coo", "md", "ceo", "superadmin",
+                                             "director", "cluster_director", "zonal_director"])}
+    docs.sort(key=lambda d: (role_rank.get(d.get("role"), 99), d.get("name") or ""))
+    return {"candidates": [{
+        "employee_id": d["employee_id"], "name": d.get("name"), "role": d.get("role"),
+        "has_phone": bool(normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))),
+    } for d in docs]}
+
+
 @router.get("/preview")
 async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] = None):
     """Compute (without sending) the summary + resolved recipients for a branch,
@@ -543,7 +624,13 @@ async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] 
         company["walk_ins"] += s["walk_ins"]
         company["conversions"] += s["conversions"]
     company["conversion_rate"] = round(company["conversions"] / company["walk_ins"] * 100) if company["walk_ins"] else 0
-    return {"scope": "coo", "company": company, "per_branch": per_branch}
+    coo_cfg = settings.get("coo") or {}
+    rdocs = await _resolve_coo_recipient_docs(coo_cfg)
+    recipients = [{"employee_id": d["employee_id"], "name": d.get("name"),
+                   "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in rdocs]
+    return {"scope": "coo", "company": company, "per_branch": per_branch,
+            "recipients": recipients,
+            "uses_explicit_recipients": bool([x for x in (coo_cfg.get("recipient_ids") or []) if x])}
 
 
 @router.post("/send-now")

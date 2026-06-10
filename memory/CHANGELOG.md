@@ -1,5 +1,49 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — 107 targets visibility + per-store channel toggles + targeted COO/Chairman recipients (v213.151)
+
+THARIQUE (107) TARGETS NOT SHOWING (FIXED, live now): 107 is role `director`
+(Head-Finance, stationed at HO) with empty assigned/directed branches. The
+targets/heatmap endpoint (`get_user_allowed_branches`) scopes non-global roles
+to their own stores → 107 saw an empty heatmap + "No targets uploaded". 007
+(coo) is a GLOBAL_VIEW role so saw all. FIX: set `can_view_all_branches=true`
+on user 107 (data fix on shared DB → effective on PRODUCTION immediately, no
+redeploy). Verified `/branch-targets/achievement?...&employee_id=107` now
+returns all 4 branches. (User: just 107 for now.)
+
+PER-STORE WHATSAPP + IN-APP TOGGLE (new): added `branch_channels`
+({CANONICAL: {in_app, whatsapp}}) to walk_in_summary_settings + helper
+`_effective_channels` (global channels merged with per-store override).
+`fire_branch_summary` now dispatches with the per-store effective channels, so
+a store can turn its daily WhatsApp and/or in-app summary on/off independently.
+New endpoint `PUT /walk-ins/daily-summary/branch-channels`; `/settings` now
+returns each branch's effective `channels` + `channels_custom`. Frontend
+DailySummarySettings: each store row shows WhatsApp + In-app switches.
+
+TARGETED COO/CHAIRMAN RECIPIENTS (new): the combined all-stores report used to
+blast ALL coo-role users (10 people). Added `coo.recipient_ids`; new helper
+`_resolve_coo_recipient_docs` sends ONLY to those ids when set, else falls back
+to all COO. New endpoint `GET /walk-ins/daily-summary/recipient-candidates`
+(management users for the picker). COO preview now returns `recipients` +
+`uses_explicit_recipients`. Frontend: a tappable recipient checklist in the COO
+block (extensible — user can add more anytime). DATA: recipient_ids=["001","007"]
+(Chairman Nishin + COO Javeed). Tests: test_v213_151_*.py (8).
+
+CONVERSION LOGIC (answered, no change): Total Walk-Ins = total customers
+logged; Conversions = customers tagged category="purchase" (vs scheme/browse);
+Conv. Rate = Conversions ÷ Total Walk-Ins × 100.
+
+DATE FORMAT: confirmed walk-in summary WhatsApp/in-app messages already render
+`%d/%m/%Y` (DD/MM/YYYY); internal idempotency keys use ISO (not user-facing).
+Awaiting user's screenshot for the specific screen where they still see a
+discrepancy.
+
+⚠️ REDEPLOY NEEDED for the per-store toggle logic, recipient-picker, new
+endpoints AND for production's COO report to honour recipient_ids (old prod code
+still blasts all COOs until redeployed). The 107 view-all fix + time normalize
+are data-driven and already live on production.
+
+
 ## 2026-06-10 (fork) — Walk-In: WhatsApp/daily-summary never fired + branch-in-name + heatmap proration (v213.149/150)
 
 User reported (Walk-In Tracker, production): (1) "what is the Conversions / Conv. Rate logic?", (2) show the branch in brackets next to each employee name in Employee Stats, (3) "WhatsApp notification NO ONE is getting — can you check?".
