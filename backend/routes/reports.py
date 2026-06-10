@@ -1881,26 +1881,69 @@ async def branch_target_achievement(
         return {"year": year, "month": month, "metric": metric, "branches": [], "has_targets": False,
                 "message": "No monthly targets loaded. Upload targets via /api/excel/upload-nishka-targets first."}
 
-    # 2) Aggregate actual sales for the month grouped by branch + article_type
-    # Sales metric → net_amount; GP metric → safe expression that recomputes
-    # Gold profit from collected_making/making_cost (raw `profit` column is corrupt
-    # for ~19 Gold rows; trusting it would cause -5932% achievements like the
-    # KARAMA March bug).
+    # ── Per-period ACTUAL basis (v213.149 bug fix) ─────────────────────────
+    # Previously the ACTUAL was the FULL month-to-date total for EVERY
+    # granularity while only the TARGET shrank to the per-period field
+    # (daily_avg / weekly_avg / …) — so a 9-day actual was compared against a
+    # 1-day target and showed 300% / 566% / 611%. We now average the actual
+    # onto the SAME period basis as the target so they are apples-to-apples and
+    # the displayed actual VARIES per tab:
+    #   monthly : cumulative MTD total              vs monthly amount
+    #   daily   : total ÷ elapsed_days              vs daily_avg
+    #   weekly  : total × 7 ÷ elapsed_days          vs weekly_avg
+    #   weekday : weekday_total × 7 ÷ elapsed_days  vs weekday_avg
+    #   weekend : weekend_total × 7 ÷ elapsed_days  vs weekend_avg
+    # Weekend = Sat+Sun, Weekday = Mon–Fri (UAE, confirmed by user 10/06/2026).
+    # elapsed_days = calendar days of the month elapsed so far (current month →
+    # through the latest sale date; fully-elapsed past month → full month).
+    from datetime import datetime as _dtm, timezone as _tzm, timedelta as _tdm
+    elapsed_days = last_day
+    if not use_custom_range and granularity != "monthly":
+        _uae_now = _dtm.now(_tzm.utc) + _tdm(hours=4)
+        if (year, month) < (_uae_now.year, _uae_now.month):
+            elapsed_days = last_day  # fully-elapsed past month → average over all days
+        else:
+            latest_doc = await db["sales_invoices"].find_one(
+                {"date": {"$gte": full_month_from, "$lte": full_month_to}},
+                sort=[("date", -1)], projection={"_id": 0, "date": 1},
+            )
+            try:
+                elapsed_days = min(max(int(str(latest_doc["date"])[8:10]), 1), last_day)
+            except Exception:
+                elapsed_days = last_day
+
+    if use_custom_range or granularity == "monthly":
+        actual_bucket, period_factor = "total", 1.0
+    elif granularity == "daily":
+        actual_bucket, period_factor = "total", 1.0 / elapsed_days
+    elif granularity == "weekly":
+        actual_bucket, period_factor = "total", 7.0 / elapsed_days
+    elif granularity == "weekday":
+        actual_bucket, period_factor = "weekday", 7.0 / elapsed_days
+    else:  # weekend
+        actual_bucket, period_factor = "weekend", 7.0 / elapsed_days
+
+    # 2) Aggregate actual sales grouped by branch + article_type, split by
+    # day-type. Sales metric → net_amount; GP metric → safe GP expression
+    # (raw `profit` is corrupt for ~19 Gold rows → -5932% KARAMA March bug).
+    # $dayOfWeek: 1=Sun … 7=Sat → UAE weekend = Sat(7)+Sun(1), weekday = Mon–Fri
+    # (2–6). `date` is a 'YYYY-MM-DD' string, so parse it before $dayOfWeek.
     if metric == "sales":
         amount_expr = "$net_amount"
     else:
         amount_expr = _SAFE_GP_EXPR
     pipeline = [
-        {"$match": {
-            "date": {"$gte": actual_from, "$lte": actual_to},
-        }},
+        {"$match": {"date": {"$gte": actual_from, "$lte": actual_to}}},
+        {"$addFields": {"_dow": {"$dayOfWeek": {"$dateFromString": {
+            "dateString": "$date", "format": "%Y-%m-%d", "onError": None}}}}},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type"},
-            "amount": {"$sum": amount_expr},
+            "total": {"$sum": amount_expr},
+            "weekday": {"$sum": {"$cond": [{"$in": ["$_dow", [2, 3, 4, 5, 6]]}, amount_expr, 0]}},
+            "weekend": {"$sum": {"$cond": [{"$in": ["$_dow", [1, 7]]}, amount_expr, 0]}},
         }},
     ]
-    actuals_by_branch: dict[str, dict[str, float]] = {}
-    total_actuals_by_branch: dict[str, float] = {}
+    actuals_by_branch: dict[str, dict[str, dict[str, float]]] = {}
     async for row in db["sales_invoices"].aggregate(pipeline):
         b_raw = row["_id"].get("branch") or ""
         b = _normalize_branch_name(b_raw)
@@ -1908,23 +1951,32 @@ async def branch_target_achievement(
         product = _ARTICLE_TO_PRODUCT.get(at)
         if not product:
             continue
-        amt = float(row.get("amount") or 0)
-        actuals_by_branch.setdefault(b, {"gold": 0.0, "diamond": 0.0})
-        actuals_by_branch[b][product] += amt
-        total_actuals_by_branch[b] = total_actuals_by_branch.get(b, 0.0) + amt
+        prod = actuals_by_branch.setdefault(b, {}).setdefault(
+            product, {"total": 0.0, "weekday": 0.0, "weekend": 0.0})
+        prod["total"] += float(row.get("total") or 0)
+        prod["weekday"] += float(row.get("weekday") or 0)
+        prod["weekend"] += float(row.get("weekend") or 0)
 
-    # 3) Assemble output
+    # 3) Assemble output — apply the per-period basis to the ACTUAL so it is
+    # apples-to-apples with the (already per-period) TARGET field. The target
+    # fields are: daily_avg = month/days_in_month (per calendar day),
+    # weekly_avg = month×7/days_in_month (per week), and
+    # weekday_avg/weekend_avg = the per-WEEK weekday/weekend portions
+    # (verified: weekday_avg + weekend_avg == weekly_avg). So the actual is
+    # divided onto the same basis via `actual_bucket` + `period_factor`.
     branches_out = []
     for branch, target_map in sorted(targets_by_branch.items()):
-        actual_map = actuals_by_branch.get(branch, {"gold": 0.0, "diamond": 0.0})
+        actual_map = actuals_by_branch.get(branch, {})
         target_total = total_targets_by_branch.get(branch, 0.0)
-        actual_total = total_actuals_by_branch.get(branch, 0.0)
-        pct = round((actual_total / target_total) * 100, 1) if target_total else 0.0
 
         products_out = []
+        actual_total = 0.0
         for product in ("gold", "diamond"):
             pt = target_map.get(product, 0.0)
-            pa = actual_map.get(product, 0.0)
+            pbuckets = actual_map.get(
+                product, {"total": 0.0, "weekday": 0.0, "weekend": 0.0})
+            pa = float(pbuckets.get(actual_bucket, 0.0)) * period_factor
+            actual_total += pa
             ppct = round((pa / pt) * 100, 1) if pt else 0.0
             products_out.append({
                 "product": product,
@@ -1934,6 +1986,7 @@ async def branch_target_achievement(
                 "tier": _classify_tier(ppct),
             })
 
+        pct = round((actual_total / target_total) * 100, 1) if target_total else 0.0
         branches_out.append({
             "branch": branch,
             "target": target_total,
