@@ -653,7 +653,7 @@ async function loadNotifLogTab() {
         const recipient = Array.isArray(log.to) ? log.to.join(', ') : (log.to || '-');
 
         html += `<tr>
-          <td style="font-size:12px;white-space:nowrap">${log.sent_at ? new Date(log.sent_at).toLocaleString() : '-'}</td>
+          <td style="font-size:12px;white-space:nowrap">${log.sent_at ? fmtDateTimeGST(log.sent_at) : '-'}</td>
           <td><span style="color:${chColor};font-weight:600;font-size:12px">${chIcon} ${(log.channel || '').toUpperCase()}</span></td>
           <td style="font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${recipient}</td>
           <td style="font-size:12px">${log.subject || '-'}</td>

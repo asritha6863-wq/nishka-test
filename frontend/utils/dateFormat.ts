@@ -26,24 +26,56 @@ export const formatDateDDMMYYYY = (dateInput?: string | Date | null): string => 
 };
 
 /**
- * Format a date string or Date object to DD/MM/YYYY HH:mm format
+ * Format a date string or Date object to DD/MM/YYYY HH:mm format,
+ * ALWAYS rendered in UAE time (Asia/Dubai, UTC+4).
+ *
+ * Backend timestamps are stored in UTC (BSON dates, naive ISO strings, or
+ * "+00:00" strings). We normalise to UTC when no offset is present, then
+ * render the wall-clock in Asia/Dubai. This is idempotent: a value already
+ * carrying "+04:00" is respected (no double shift).
  * @param dateInput - Date string, Date object, or undefined
- * @returns Formatted date-time string, or empty string if invalid
+ * @returns Formatted date-time string in UAE time, or empty string if invalid
  */
 export const formatDateTimeDDMMYYYY = (dateInput?: string | Date | null): string => {
-  if (!dateInput) return '';
-  
+  const d = toDateAssumeUTC(dateInput);
+  if (!d) return '';
+  return formatPartsUAE(d, true);
+};
+
+const UAE_TIME_ZONE = 'Asia/Dubai';
+
+/**
+ * Parse a datetime input into a Date. If the input is an ISO string WITH a
+ * time component but WITHOUT a timezone offset, it is treated as UTC (that's
+ * how the backend stores naive timestamps). Date-only strings ("YYYY-MM-DD")
+ * are NOT shifted — they are calendar dates, handled by isoToDisplayDate.
+ */
+const toDateAssumeUTC = (dateInput?: string | Date | null): Date | null => {
+  if (!dateInput) return null;
+  if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
+  let s = String(dateInput).trim();
+  if (!s) return null;
+  const hasTime = /\d{1,2}:\d{2}/.test(s);
+  const hasTz = /(Z|[+-]\d{2}:?\d{2})$/.test(s);
+  if (hasTime && !hasTz) s = s.replace(' ', 'T') + 'Z'; // naive → UTC
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+/** Render a Date as DD/MM/YYYY (+ HH:MM when withTime) in Asia/Dubai time. */
+const formatPartsUAE = (d: Date, withTime: boolean): string => {
   try {
-    const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-    if (isNaN(date.getTime())) return '';
-    
-    const day = date.getDate().toString().padStart(2, '0');
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const year = date.getFullYear();
-    const hours = date.getHours().toString().padStart(2, '0');
-    const minutes = date.getMinutes().toString().padStart(2, '0');
-    
-    return `${day}/${month}/${year} ${hours}:${minutes}`;
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: UAE_TIME_ZONE,
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      ...(withTime ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}),
+    });
+    const p: Record<string, string> = {};
+    for (const part of fmt.formatToParts(d)) p[part.type] = part.value;
+    const date = `${p.day}/${p.month}/${p.year}`;
+    if (!withTime) return date;
+    const hh = p.hour === '24' ? '00' : p.hour; // normalise midnight
+    return `${date} ${hh}:${p.minute}`;
   } catch {
     return '';
   }
@@ -112,8 +144,9 @@ export const isoToDisplayDate = (isoDate?: string | null): string => {
 export const isoToDisplayDateTime = (isoDate?: string | null): string => {
   if (!isoDate) return '';
   const s = String(isoDate).trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-  if (m) return `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}`;
+  // Datetime (has a time component) → render the wall-clock in UAE time.
+  if (/\d{1,2}:\d{2}/.test(s)) return formatDateTimeDDMMYYYY(s);
+  // Date-only ("YYYY-MM-DD") → pure string, no timezone shift (calendar date).
   return isoToDisplayDate(s);
 };
 

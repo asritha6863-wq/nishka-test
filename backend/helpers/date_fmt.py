@@ -8,11 +8,25 @@ Use these helpers in every place we render a date to the user (PDF tables,
 Excel cells, email bodies). Keep ISO (YYYY-MM-DD) ONLY for internal storage
 and DB queries.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Union
 
 
 DateLike = Union[str, date, datetime, None]
+
+# Nishka operates only in the UAE (Asia/Dubai = UTC+4, no DST). All stored
+# timestamps are UTC (BSON dates, naive ISO strings, or "+00:00" strings), so
+# user-facing time MUST be converted to UAE before display.
+_UAE_TZ = timezone(timedelta(hours=4))
+
+
+def _to_uae(dt: datetime) -> datetime:
+    """Render any datetime in UAE wall-clock. Naive datetimes are assumed UTC
+    (that's how the backend stores them); offset-aware ones are converted —
+    idempotent for values already in +04:00."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_UAE_TZ)
 
 
 def fmt_ddmmyyyy(value: DateLike) -> str:
@@ -44,18 +58,22 @@ def fmt_ddmmyyyy(value: DateLike) -> str:
 
 
 def fmt_ddmmyyyy_hhmm(value: DateLike) -> str:
-    """ISO datetime → DD/MM/YYYY HH:MM. Used for audit logs / "Generated"
-    timestamps in PDF footers."""
+    """ISO datetime → DD/MM/YYYY HH:MM in UAE time (Asia/Dubai). Used for audit
+    logs / "Generated" timestamps in PDF footers. Stored timestamps are UTC, so
+    they are converted to UAE wall-clock before display."""
     if value is None or value == "":
         return ""
     if isinstance(value, datetime):
-        return value.strftime("%d/%m/%Y %H:%M")
+        return _to_uae(value).strftime("%d/%m/%Y %H:%M")
     s = str(value).strip()
     if not s:
         return ""
+    # Date-only string (no time component) → no time, no tz shift.
+    if ":" not in s:
+        return fmt_ddmmyyyy(s)
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return dt.strftime("%d/%m/%Y %H:%M")
+        return _to_uae(dt).strftime("%d/%m/%Y %H:%M")
     except ValueError:
         return fmt_ddmmyyyy(s)
 

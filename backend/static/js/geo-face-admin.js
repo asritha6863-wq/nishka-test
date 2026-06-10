@@ -117,7 +117,7 @@ async function renderFaceApprovals(container) {
           html += `<div style="text-align:center;margin-bottom:12px;"><img src="${reg.reference_image}" style="max-width:200px;border-radius:8px;border:1px solid #e5e7eb;"/></div>`;
         }
         
-        html += `<div style="font-size:12px;color:#666;margin-bottom:12px;">Submitted: ${reg.submitted_at ? new Date(reg.submitted_at).toLocaleString() : 'N/A'}</div>`;
+        html += `<div style="font-size:12px;color:#666;margin-bottom:12px;">Submitted: ${reg.submitted_at ? fmtDateTimeGST(reg.submitted_at) : 'N/A'}</div>`;
         
         if (reg.status === 'pending') {
           html += '<div style="display:flex;gap:8px;">';

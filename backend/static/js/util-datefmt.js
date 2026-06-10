@@ -33,58 +33,54 @@
     return s;
   }
 
-  // YYYY-MM-DD HH:MM:SS / ISO with time → DD/MM/YYYY, HH:MM. Used for
-  // audit log / "Uploaded" columns.
+  // ── All datetime helpers render in UAE time (Asia/Dubai, UTC+4) ──
+  // Backend timestamps are stored in UTC (BSON dates, naive ISO strings, or
+  // "+00:00"). We parse as UTC when no offset is present, then read the UAE
+  // wall-clock. Idempotent: a value already carrying "+04:00" is respected
+  // (no double shift). Root-cause fix for the "09:21 vs 13:21" 4-hour gap.
+  function _parseAsUTC(value) {
+    if (value instanceof Date) return isNaN(value) ? null : value;
+    let s = String(value || '').trim();
+    if (!s) return null;
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s) && !/([zZ]|[+\-]\d{2}:?\d{2})$/.test(s)) {
+      s = s.replace(' ', 'T') + 'Z';
+    }
+    const d = new Date(s);
+    return isNaN(d) ? null : d;
+  }
+  function _uaeParts(d) {
+    const u = new Date(d.getTime() + 4 * 3600 * 1000); // → UAE wall-clock
+    return {
+      dd: pad2(u.getUTCDate()), mm: pad2(u.getUTCMonth() + 1), yyyy: u.getUTCFullYear(),
+      hh: pad2(u.getUTCHours()), mi: pad2(u.getUTCMinutes())
+    };
+  }
+
+  // ISO/Date → "DD/MM/YYYY, HH:MM" in UAE time (audit log / "Uploaded" cols).
   function ddmmyyyyHHmm(value) {
     if (!value) return '';
-    let d;
-    if (value instanceof Date) d = value;
-    else d = new Date(value);
-    if (isNaN(d)) return ddmmyyyy(value);
-    return (
-      pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() +
-      ', ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
-    );
+    const d = _parseAsUTC(value);
+    if (!d) return ddmmyyyy(value);
+    const p = _uaeParts(d);
+    return p.dd + '/' + p.mm + '/' + p.yyyy + ', ' + p.hh + ':' + p.mi;
   }
 
-  // Pure-string ISO → DD/MM/YYYY HH:MM (NO timezone re-parse). Use for
-  // values that are already in the desired timezone (audit logs, "Created"
-  // columns, CSV exports) so the displayed clock time is never shifted.
+  // ISO/Date → "DD/MM/YYYY HH:MM" in UAE time (Created/Updated cols, CSV).
   function ddmmyyyyHHmmStr(value) {
     if (!value) return '';
-    const s = String(value).trim();
-    if (!s) return '';
-    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-    if (m) return m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5];
-    return ddmmyyyy(s);
+    const d = _parseAsUTC(value);
+    if (!d) return ddmmyyyy(value);
+    const p = _uaeParts(d);
+    return p.dd + '/' + p.mm + '/' + p.yyyy + ' ' + p.hh + ':' + p.mi;
   }
 
-  // UTC ISO/Date → DD/MM/YYYY HH:MM GST. Backend stores timestamps in UTC
-  // (datetime.now(timezone.utc)); the Nishka business runs on UAE time (GST,
-  // UTC+4). Use this for any backend-stored "sent_at / created_at" so the
-  // displayed clock matches the schedule's UAE fire-time (root-cause fix for
-  // the "Last sent 08:00 vs scheduled 12:00" 4-hour discrepancy).
+  // ISO/Date → "DD/MM/YYYY HH:MM GST" — explicit UAE label.
   function ddmmyyyyHHmmGST(value) {
     if (!value) return '';
-    let d;
-    if (value instanceof Date) {
-      d = value;
-    } else {
-      let s = String(value).trim();
-      if (!s) return '';
-      // If the string carries no timezone designator, it is a UTC backend
-      // timestamp → tag it as UTC so Date parses it correctly.
-      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s) && !/([zZ]|[+\-]\d{2}:?\d{2})$/.test(s)) {
-        s = s.replace(' ', 'T') + 'Z';
-      }
-      d = new Date(s);
-    }
-    if (isNaN(d)) return ddmmyyyyHHmmStr(value);
-    const u = new Date(d.getTime() + 4 * 3600 * 1000); // shift to UAE (UTC+4)
-    return (
-      pad2(u.getUTCDate()) + '/' + pad2(u.getUTCMonth() + 1) + '/' + u.getUTCFullYear() +
-      ' ' + pad2(u.getUTCHours()) + ':' + pad2(u.getUTCMinutes()) + ' GST'
-    );
+    const d = _parseAsUTC(value);
+    if (!d) return ddmmyyyyHHmmStr(value);
+    const p = _uaeParts(d);
+    return p.dd + '/' + p.mm + '/' + p.yyyy + ' ' + p.hh + ':' + p.mi + ' GST';
   }
 
   // Branch-name normalizer — mirrors backend helpers/branch_scope.normalize_branch

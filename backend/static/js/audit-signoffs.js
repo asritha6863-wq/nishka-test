@@ -571,7 +571,7 @@ function _asRender() {
     const stateLabels = {signed:'SIGNED', pending:'PENDING', overdue:'OVERDUE'};
     const c = stateColors[r._state];
     const genDate = r.generated_at ? fmtDate(r.generated_at) : '—';
-    const signedDate = r.signed_at ? fmtDate(r.signed_at) + ' ' + new Date(r.signed_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) : '—';
+    const signedDate = r.signed_at ? fmtDateTimeGST(r.signed_at) : '—';
 
     html += `<tr style="background:${bg}">`;
     html += `<td style="padding:9px 12px;border-bottom:1px solid #F0F0F0;font-family:monospace;font-size:11px;font-weight:700;color:#C04365">${r.audit_ref || '—'}</td>`;

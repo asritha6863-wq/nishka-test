@@ -34,7 +34,7 @@ async function renderBiotimeDashboard(container) {
     </div>`;
 
     const lastSync = status.last_sync;
-    const syncTime = lastSync ? new Date(lastSync.last_sync_time).toLocaleString('en-AE', {timeZone:'Asia/Dubai', hour:'2-digit', minute:'2-digit', second:'2-digit'}) : 'Never';
+    const syncTime = lastSync ? fmtDateTimeGST(lastSync.last_sync_time) : 'Never';
     html += `<div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:16px">
       <div style="font-size:12px;color:#7c3aed;text-transform:uppercase;font-weight:600">Last Sync</div>
       <div style="font-size:18px;font-weight:700;color:#6b21a8;margin-top:4px">${syncTime}</div>

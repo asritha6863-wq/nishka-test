@@ -527,9 +527,9 @@ async function viewEmployee(eid) {
 
     // Account Info
     html += section('Account Information', [
-      ['Created At', u.created_at ? new Date(u.created_at).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : null],
-      ['Last Login', u.last_login ? new Date(u.last_login).toLocaleString('en-GB') : null],
-      ['Password Changed', u.password_changed_at ? new Date(u.password_changed_at).toLocaleString('en-GB') : 'Never'],
+      ['Created At', u.created_at ? fmtDate(u.created_at) : null],
+      ['Last Login', u.last_login ? fmtDateTimeGST(u.last_login) : null],
+      ['Password Changed', u.password_changed_at ? fmtDateTimeGST(u.password_changed_at) : 'Never'],
     ]);
 
     html += '</div></div></div>';

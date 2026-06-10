@@ -261,7 +261,7 @@ async function loadReportHistoryTab() {
           <td style="font-weight:600;color:${(overall.achievement_pct || 0) >= 100 ? '#2E7D32' : '#C62828'}">${overall.achievement_pct || 0}%</td>
           <td><span style="color:${emailColor};font-weight:600">${r.email_sent ? 'Sent' : 'Failed'}</span>${r.email_error ? '<br><span style="font-size:11px;color:#C62828">'+r.email_error+'</span>' : ''}</td>
           <td>${r.ai_summary ? '<span style="font-size:11px;color:#7c3aed">Included</span>' : '-'}</td>
-          <td style="font-size:12px">${r.generated_at ? new Date(r.generated_at).toLocaleString() : '-'}</td>
+          <td style="font-size:12px">${r.generated_at ? fmtDateTimeGST(r.generated_at) : '-'}</td>
         </tr>`;
       });
       html += '</tbody></table>';

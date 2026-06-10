@@ -1,5 +1,42 @@
 # Nishka One - Changelog
 
+## 2026-06-10 (fork) — UAE-time display standardization (v213.146)
+
+User report: editing an employee's DOB didn't change the login password, AND
+the audit "Reset to Default at 09:21" actually happened at 13:21 UAE — i.e.
+timestamps were shown in UTC, 4 hours behind real UAE time.
+
+ROOT CAUSE: all timestamps are stored in UTC (BSON dates are ALWAYS UTC; naive
+ISO strings & "+00:00" strings are UTC too — verified across audit_log, users,
+notifications, tickets, walk-ins, targets). The DISPLAY layer rendered the raw
+UTC wall-clock instead of converting to UAE (Asia/Dubai, UTC+4).
+
+FIX (display layer only — zero storage/scheduler risk; MongoDB BSON dates can't
+hold a non-UTC value anyway). Rule: parse as UTC when no offset is present,
+then always render in Asia/Dubai. Idempotent — a value already in "+04:00" is
+respected (no double shift). Date-only values (DOB/DOJ) are NOT shifted.
+  • Backend `helpers/date_fmt.py::fmt_ddmmyyyy_hhmm` → converts to UAE (+ guards
+    date-only inputs).
+  • Frontend `utils/dateFormat.ts::formatDateTimeDDMMYYYY` + `isoToDisplayDateTime`
+    → render in Asia/Dubai via Intl; date-only stays pure-string.
+  • Portal `static/js/util-datefmt.js` → ALL datetime helpers (`ddmmyyyyHHmm`,
+    `ddmmyyyyHHmmStr`, `ddmmyyyyHHmmGST`) now route through one UAE conversion;
+    the audit log (uses `fmtDateTime`) + employee profile (Last Login / Password
+    Changed → `fmtDateTimeGST`) now show UAE. Fixed 5 inline `new Date().toLocale`
+    timestamp calls (audit-signoffs, biotime-admin, geo-face-admin,
+    notification-center, performance-reports).
+Tests: tests/test_v213_146_uae_time_display.py (7 pass, incl. idempotency &
+date-only). Portal smoke-loads cleanly. ⚠️ Production REDEPLOY needed.
+
+DOB/password clarification (NOT a bug): passwords are stored hashed and are
+independent of the DOB field after account creation (by design — editing a DOB
+must not silently wipe a custom password). To sync the login password to a new
+DOB, use "Reset to Default" (the user already did this for emp 107 THARIQUE at
+09:21 UTC / 13:21 UAE → password is now `31051988`; old `31051998` is rejected).
+If a user still appears logged in with old creds, it's an existing token-less
+session — log out / Force re-login.
+
+
 ## 2026-06-10 (fork) — P2 legacy-table deprecation PREP: module_permissions retired + branch_sync view-aware (v213.145)
 
 User asked to proceed with P2 (drop legacy db.branches & db.module_permissions) AND redeploy production. Production redeploy is a Render action the user performs ("Save to GitHub" → Render auto/Manual Deploy); guidance provided via support_agent. Because preview+prod SHARE the Atlas DB and prod runs pre-redeploy code, the PHYSICAL drop stays gated behind `scripts/finalize_legacy_drop.py --execute` (run AFTER redeploy). This session shipped the SAFE prep that makes both collections droppable with ZERO behavior change:
