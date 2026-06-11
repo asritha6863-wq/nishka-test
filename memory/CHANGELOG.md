@@ -1,5 +1,67 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — TRUE WhatsApp delivery receipts via Engati inbound webhook (v213.154)
+
+User asked for PER-RECIPIENT TRUE delivery receipt (delivered/read/failed) vs
+the current send-acceptance status.
+
+KEY FINDING (empirical): Engati's broadcast SEND returns ONLY
+`{"responseObject": true}` — no message id — and EVERY candidate report/list
+endpoint returns 401/405 with the Basic API key. So there is NO pollable
+delivery-report API. The only source of TRUE WhatsApp receipts is an INBOUND
+status webhook that Engati/ConnectPanels POSTs to us. Built exactly that:
+
+Backend (`routes/whatsapp_engati.py`):
+  • `POST /api/whatsapp/engati/delivery-webhook` (+ `GET` verify handshake that
+    echoes hub.challenge). Token-gated (`?token=` vs `webhook_token` stored in
+    the engati `notification_channels` doc; auto-generated). ALWAYS returns 200
+    fast. Defensive parser `_extract_status_events` handles the canonical Meta
+    Cloud shape (`entry[].changes[].value.statuses[]`), a top-level
+    `{"statuses":[...]}`, AND generic flat payloads
+    (`to/phone/recipient/msisdn`, `status/deliveryStatus`, `messageId/wamid`,
+    `errors[]`). Unrecognized payloads are logged (for parser tuning) — never crash.
+  • Stored in NEW collection `whatsapp_delivery_receipts`
+    `{phone, wamid, status, rank, error, status_at, received_at}` (idempotent on
+    phone+wamid+status). Status normalized → sent/delivered/read/failed/undelivered;
+    ranked read(3)>delivered(2)>sent(1), failed(-1). `latest_status_for_phone`
+    returns the best status reached (failure never hidden by an earlier 'sent').
+  • `GET /api/whatsapp/engati/config-status` now returns
+    `delivery_webhook_url` (built from PUBLIC_BASE_URL + token) +
+    `delivery_webhook_configured` so the user can paste it into ConnectPanels.
+
+Backend (`routes/walk_in_summary.py`):
+  • `POST .../daily-summary/test-whatsapp` now also returns `sent_at` (UTC ISO).
+  • NEW `GET .../daily-summary/test-whatsapp/status?employee_id&branch&since`:
+    re-resolves the store's manager+director SERVER-SIDE (full phones never
+    leave the server — UI only sees masked), looks up each recipient's best
+    receipt since `since`, returns `delivery_status`
+    (pending|sent|delivered|read|failed|undelivered|no_phone) + error.
+
+Frontend (`components/walk-ins/DailySummarySettings.tsx`):
+  • After tapping "Test WhatsApp", the app polls the status endpoint (~every 4s,
+    up to ~6 times, stops once all recipients reach a terminal state) and
+    upgrades each recipient row live: ⌛ accepted·awaiting receipt → ✓ sent →
+    ✓✓ delivered → ✓✓ read, or ✗ undelivered/send failed. Caption explains live
+    receipts require the ConnectPanels webhook to be configured.
+
+VERIFIED: parser pytest `tests/test_v213_154_delivery_receipts.py` (7 pass);
+live webhook accepts Meta/flat/failed shapes + bad-token rejected + GET verify;
+END-TO-END correlation proven — simulated a `delivered` webhook for KARAMA's
+director (043) and the status endpoint reflected `delivered`, then cleaned up
+the synthetic receipt (0 left). Frontend bundle rebuilt clean (contains
+deliveryView/pollDeliveryStatus). All synthetic test receipts removed from the
+shared DB.
+
+⚠️ USER ACTION REQUIRED for TRUE receipts to flow in production:
+  1) REDEPLOY production (new endpoints + UI).
+  2) In ConnectPanels/Engati portal, set the message-status webhook to the
+     PRODUCTION `delivery_webhook_url` from `/api/whatsapp/engati/config-status`.
+  3) Share ONE real sample of what ConnectPanels POSTs so the parser can be
+     confirmed/tuned (the exact Engati payload shape is undocumented — parsed
+     defensively for the standard Meta + flat shapes). Until wired, the UI
+     gracefully shows "accepted · awaiting receipt".
+
+
 ## 2026-06-11 (fork) — P2 LEGACY DROP FINALIZED + one-tap "Send Test WhatsApp" per store (v213.153)
 
 User confirmed production was REDEPLOYED and chose to prioritize the per-store

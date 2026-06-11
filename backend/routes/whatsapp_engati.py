@@ -25,11 +25,13 @@ object produced by the portal's "Broadcast > Message Templates > Generate cURL".
 Config lives in `notification_channels` (channel="whatsapp", provider="engati").
 """
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from database import db
@@ -231,6 +233,9 @@ async def engati_config_status():
     cfg = await get_engati_config()
     if not cfg:
         return {"configured": False}
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    token = cfg.get("webhook_token") or ""
+    webhook_url = f"{base}/api/whatsapp/engati/delivery-webhook" + (f"?token={token}" if token else "") if base else ""
     return {
         "configured": True,
         "provider": "engati",
@@ -239,4 +244,205 @@ async def engati_config_status():
         "bot_key_tail": str(cfg.get("bot_key", ""))[-4:],
         "sender_number": cfg.get("sender_number"),
         "enabled": cfg.get("enabled", True),
+        "delivery_webhook_url": webhook_url,
+        "delivery_webhook_configured": bool(token),
     }
+
+
+# ── TRUE delivery receipts (inbound status webhook) ───────────────
+# Engati's broadcast SEND response returns only {"responseObject": true} — no
+# message id and no pollable per-recipient delivery-report endpoint (verified:
+# the report paths 401/405). The ONLY source of a TRUE WhatsApp receipt
+# (delivered / read / failed) is an INBOUND status webhook that Engati /
+# ConnectPanels POSTs to us. This stores those events so the UI can show real
+# delivery status instead of mere send-acceptance.
+DELIVERY_RECEIPTS_COLLECTION = "whatsapp_delivery_receipts"
+
+# Higher rank = further along the funnel. failed/undelivered are terminal-bad.
+_STATUS_RANK = {
+    "failed": -1, "undelivered": -1, "rejected": -1,
+    "queued": 0, "sent": 1, "submitted": 1, "accepted": 1,
+    "delivered": 2, "read": 3,
+}
+
+
+def _normalize_status(raw_status: str) -> str:
+    s = (raw_status or "").strip().lower()
+    if s in ("submitted", "accepted", "enqueued"):
+        return "sent"
+    if s in ("undeliverable", "undelivered"):
+        return "undelivered"
+    if s in ("rejected", "failure", "error"):
+        return "failed"
+    return s
+
+
+def _norm_wa_phone(p) -> str:
+    p = str(p or "").strip().replace(" ", "").replace("-", "")
+    if not p:
+        return ""
+    if p.startswith("00"):
+        p = "+" + p[2:]
+    if not p.startswith("+"):
+        p = "+" + p
+    return p
+
+
+def _parse_status_timestamp(ts) -> datetime:
+    if ts is None:
+        return datetime.now(timezone.utc)
+    # Meta sends epoch-seconds (often as a string).
+    try:
+        if isinstance(ts, (int, float)) or (isinstance(ts, str) and ts.isdigit()):
+            return datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    except Exception:
+        pass
+    try:
+        from dateutil.parser import parse as _p
+        dt = _p(str(ts))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return datetime.now(timezone.utc)
+
+
+def _extract_status_events(body: Any) -> list:
+    """Extract delivery-status events from whatever shape Engati/Meta posts.
+
+    Supports the canonical Meta Cloud webhook shape
+    (entry[].changes[].value.statuses[]), a top-level {"statuses":[...]}, and
+    generic flat payloads ({"to"/"phone"/"recipient", "status", "messageId"}).
+    Returns [{phone, status, wamid, status_at, error}]."""
+    events: list = []
+
+    def _add(phone, status, wamid, ts, error):
+        ph = _norm_wa_phone(phone)
+        st = _normalize_status(status)
+        if not ph or not st:
+            return
+        events.append({
+            "phone": ph, "status": st, "wamid": wamid,
+            "status_at": _parse_status_timestamp(ts), "error": error,
+        })
+
+    def _err_from(obj) -> Optional[str]:
+        errs = obj.get("errors") or obj.get("error")
+        if isinstance(errs, list) and errs:
+            e0 = errs[0]
+            if isinstance(e0, dict):
+                return e0.get("title") or e0.get("message") or str(e0.get("code") or "")
+            return str(e0)
+        if isinstance(errs, dict):
+            return errs.get("title") or errs.get("message") or str(errs.get("code") or "")
+        if isinstance(errs, str):
+            return errs
+        return None
+
+    if not isinstance(body, dict):
+        return events
+
+    # 1) Meta Cloud shape
+    entries = body.get("entry")
+    if isinstance(entries, list):
+        for ent in entries:
+            for ch in (ent.get("changes") or []):
+                val = ch.get("value") or {}
+                for st in (val.get("statuses") or []):
+                    _add(st.get("recipient_id") or st.get("recipient") or val.get("recipient_id"),
+                         st.get("status"), st.get("id"), st.get("timestamp"), _err_from(st))
+        if events:
+            return events
+
+    # 2) Top-level statuses[]
+    if isinstance(body.get("statuses"), list):
+        for st in body["statuses"]:
+            _add(st.get("recipient_id") or st.get("to") or st.get("phone") or st.get("phoneNumber"),
+                 st.get("status") or st.get("deliveryStatus"),
+                 st.get("id") or st.get("messageId") or st.get("wamid"),
+                 st.get("timestamp") or st.get("time"), _err_from(st))
+        if events:
+            return events
+
+    # 3) Generic flat payload (single event) — scan common key names
+    phone = (body.get("recipient_id") or body.get("to") or body.get("recipient")
+             or body.get("phone") or body.get("phoneNumber") or body.get("msisdn")
+             or body.get("wa_id") or body.get("number"))
+    status = (body.get("status") or body.get("deliveryStatus") or body.get("messageStatus")
+              or body.get("event") or body.get("eventType"))
+    wamid = (body.get("id") or body.get("messageId") or body.get("message_id")
+             or body.get("wamid") or body.get("waMessageId"))
+    ts = body.get("timestamp") or body.get("time") or body.get("statusTimestamp")
+    if phone and status:
+        _add(phone, status, wamid, ts, _err_from(body))
+    return events
+
+
+async def record_delivery_status(event: dict):
+    """Persist one delivery-status event (idempotent on (phone, wamid, status))."""
+    doc = {
+        "phone": event["phone"],
+        "wamid": event.get("wamid"),
+        "status": event["status"],
+        "rank": _STATUS_RANK.get(event["status"], 0),
+        "error": event.get("error"),
+        "status_at": event["status_at"].isoformat(),
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    }
+    key = {"phone": doc["phone"], "wamid": doc["wamid"], "status": doc["status"]}
+    await db[DELIVERY_RECEIPTS_COLLECTION].update_one(key, {"$set": doc}, upsert=True)
+
+
+async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -> Optional[dict]:
+    """Best delivery status reached for a phone since `since_iso` (ISO string).
+    'failed' wins (so a failure is never hidden by an earlier 'sent'); otherwise
+    the highest-rank status (read > delivered > sent)."""
+    ph = _norm_wa_phone(phone)
+    q: Dict[str, Any] = {"phone": ph}
+    if since_iso:
+        q["received_at"] = {"$gte": since_iso}
+    docs = await db[DELIVERY_RECEIPTS_COLLECTION].find(q, {"_id": 0}).to_list(200)
+    if not docs:
+        return None
+    failed = [d for d in docs if d.get("rank", 0) < 0]
+    if failed:
+        return sorted(failed, key=lambda d: d.get("status_at") or "")[-1]
+    return sorted(docs, key=lambda d: (d.get("rank", 0), d.get("status_at") or ""))[-1]
+
+
+@router.get("/engati/delivery-webhook")
+async def delivery_webhook_verify(request: Request):
+    """Webhook verification handshake (echoes hub.challenge if a platform sends
+    one; otherwise just confirms the endpoint is reachable)."""
+    qp = dict(request.query_params)
+    challenge = qp.get("hub.challenge") or qp.get("challenge")
+    if challenge:
+        return PlainTextResponse(challenge)
+    return {"ok": True, "endpoint": "engati-delivery-webhook"}
+
+
+@router.post("/engati/delivery-webhook")
+async def delivery_webhook(request: Request):
+    """Receive WhatsApp delivery-status callbacks from Engati / ConnectPanels.
+
+    Configure this URL in ConnectPanels/Engati (Developer/Webhook settings) as
+    the message-status callback. We parse multiple payload shapes, store each
+    status event, and ALWAYS return 200 fast (webhook best practice)."""
+    cfg = await get_engati_config()
+    token_required = (cfg or {}).get("webhook_token")
+    if token_required and request.query_params.get("token") != token_required:
+        logger.warning("[engati] delivery-webhook rejected: bad/missing token")
+        return {"ok": True}  # don't reveal; ignore
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": True, "stored": 0}
+    events = _extract_status_events(body)
+    if not events:
+        logger.info("[engati] delivery-webhook: unrecognized payload (logged for parser tuning): %s",
+                    str(body)[:600])
+        return {"ok": True, "stored": 0}
+    for ev in events:
+        try:
+            await record_delivery_status(ev)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[engati] record_delivery_status failed: %s", e)
+    return {"ok": True, "stored": len(events)}

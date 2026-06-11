@@ -725,12 +725,63 @@ async def test_whatsapp_endpoint(employee_id: str = Query(...), branch: str = Qu
 
     if not docs:
         return {"branch": canonical, "label": label, "results": [],
-                "sent": 0, "failed": 0, "no_phone": 0,
+                "sent": 0, "failed": 0, "no_phone": 0, "sent_at": None,
                 "message": "No manager/director is assigned to this store yet."}
 
+    sent_at = datetime.now(timezone.utc).isoformat()
     results = await _test_whatsapp_per_recipient(docs, message)
     sent = sum(1 for r in results if r["status"] == "sent")
     failed = sum(1 for r in results if r["status"] == "failed")
     no_phone = sum(1 for r in results if r["status"] == "no_phone")
     return {"branch": canonical, "label": label, "results": results,
-            "sent": sent, "failed": failed, "no_phone": no_phone}
+            "sent": sent, "failed": failed, "no_phone": no_phone, "sent_at": sent_at}
+
+
+@router.get("/test-whatsapp/status")
+async def test_whatsapp_status_endpoint(
+    employee_id: str = Query(...), branch: str = Query(...), since: Optional[str] = None
+):
+    """TRUE delivery status for the last test-WhatsApp of a store. Re-resolves
+    the store's recipients server-side (full phones never leave the server) and
+    returns each one's best WhatsApp receipt (pending → sent → delivered → read,
+    or failed) recorded by the Engati delivery webhook since `since` (the
+    `sent_at` from the test response). 'pending' = accepted by Engati but no
+    delivered/read/failed receipt has arrived yet (or the webhook isn't wired)."""
+    from helpers.email_settings import normalize_phone_intl
+    from routes.whatsapp_engati import latest_status_for_phone
+
+    role = await _get_role(employee_id)
+    canonical = normalize_branch(branch)
+    master = await _branch_master()
+    branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+    if not branch_doc:
+        raise HTTPException(404, f"Unknown branch '{branch}'")
+    if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+        raise HTTPException(403, "You can only view delivery status for stores you direct.")
+
+    settings = await get_summary_settings()
+    rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["manager", "director"], branch_doc)
+    docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
+
+    results = []
+    for d in docs:
+        phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
+        base = {"employee_id": d.get("employee_id"), "name": d.get("name")}
+        if not phone:
+            results.append({**base, "phone": "", "delivery_status": "no_phone",
+                            "status_at": None, "error": None})
+            continue
+        receipt = await latest_status_for_phone(phone, since)
+        if not receipt:
+            results.append({**base, "phone": _mask_phone(phone), "delivery_status": "pending",
+                            "status_at": None, "error": None})
+        else:
+            results.append({**base, "phone": _mask_phone(phone),
+                            "delivery_status": receipt.get("status"),
+                            "status_at": receipt.get("status_at"),
+                            "error": receipt.get("error")})
+    counts = {}
+    for r in results:
+        counts[r["delivery_status"]] = counts.get(r["delivery_status"], 0) + 1
+    return {"branch": canonical, "label": branch_doc.get("name") or canonical,
+            "results": results, "counts": counts}

@@ -20,6 +20,8 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const [candidates, setCandidates] = useState<any[]>([]);
   const [testResults, setTestResults] = useState<Record<string, any>>({});
   const [testingBranch, setTestingBranch] = useState<string | null>(null);
+  const [deliveryStatus, setDeliveryStatus] = useState<Record<string, Record<string, any>>>({});
+  const pollRef = React.useRef<Record<string, boolean>>({});
 
   const load = async () => {
     setLoading(true);
@@ -69,13 +71,31 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     setSaving(false);
   };
 
+  const pollDeliveryStatus = async (canonical: string, since: string | null, attempt: number) => {
+    if (attempt === 0) pollRef.current[canonical] = true;
+    if (!pollRef.current[canonical] || attempt > 6) return;
+    try {
+      const q = since ? `&since=${encodeURIComponent(since)}` : '';
+      const r = await api.get(`/walk-ins/daily-summary/test-whatsapp/status?employee_id=${eid}&branch=${encodeURIComponent(canonical)}${q}`);
+      const map: Record<string, any> = {};
+      (r.data?.results || []).forEach((rr: any) => { map[rr.employee_id] = rr; });
+      setDeliveryStatus(p => ({ ...p, [canonical]: map }));
+      // Stop early once every recipient reached a terminal state.
+      const terminal = (r.data?.results || []).every((rr: any) =>
+        ['read', 'failed', 'undelivered', 'no_phone'].includes(rr.delivery_status));
+      if (!terminal) setTimeout(() => pollDeliveryStatus(canonical, since, attempt + 1), 4000);
+    } catch { /* polling is best-effort */ }
+  };
+
   const testWhatsApp = async (canonical: string, label?: string) => {
     setTestingBranch(canonical);
+    setDeliveryStatus(p => ({ ...p, [canonical]: {} }));
     try {
       const r = await api.post(`/walk-ins/daily-summary/test-whatsapp?employee_id=${eid}&branch=${encodeURIComponent(canonical)}`);
       const d = r.data || {};
       setTestResults(p => ({ ...p, [canonical]: d }));
       if (!d.results?.length) notify('Test WhatsApp', d.message || `No recipients to test for ${label || canonical}.`);
+      else pollDeliveryStatus(canonical, d.sent_at || null, 0);  // poll TRUE receipts
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send test WhatsApp'); }
     setTestingBranch(null);
   };
@@ -92,6 +112,20 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const toggleRole = (role: string) => {
     if (!canGlobal) return;
     saveGlobal({ recipient_roles: roles.includes(role) ? roles.filter(r => r !== role) : [...roles, role] });
+  };
+
+  // Combine send-acceptance (rr.status) with the live WhatsApp receipt (dlv) into
+  // one badge: no #, send failed, read, delivered, undelivered, sent, or
+  // "accepted · awaiting receipt" (queued by Engati; no receipt yet / webhook off).
+  const deliveryView = (rr: any, dlv: any) => {
+    if (rr.status === 'no_phone') return { icon: 'remove-circle-outline', color: WColors.textLight, text: 'no WhatsApp #' };
+    if (rr.status === 'failed') return { icon: 'close-circle', color: '#DC2626', text: `send failed${rr.detail ? ` · ${rr.detail}` : ''}` };
+    const st = dlv?.delivery_status;
+    if (st === 'read') return { icon: 'checkmark-done-circle', color: '#16A34A', text: 'read ✓✓' };
+    if (st === 'delivered') return { icon: 'checkmark-done', color: '#16A34A', text: 'delivered ✓✓' };
+    if (st === 'failed' || st === 'undelivered') return { icon: 'close-circle', color: '#DC2626', text: `undelivered${dlv?.error ? ` · ${dlv.error}` : ''}` };
+    if (st === 'sent') return { icon: 'checkmark-circle', color: '#D97706', text: 'sent ✓' };
+    return { icon: 'time-outline', color: '#D97706', text: 'accepted · awaiting receipt' };
   };
 
   return (
@@ -197,20 +231,19 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
                   Last test: ✓ {testResults[b.canonical].sent || 0} sent · ✗ {testResults[b.canonical].failed || 0} failed{testResults[b.canonical].no_phone ? ` · ${testResults[b.canonical].no_phone} no #` : ''}
                 </Text>
                 {(testResults[b.canonical].results || []).map((rr: any) => {
-                  const ok = rr.status === 'sent';
-                  const noph = rr.status === 'no_phone';
-                  const color = ok ? '#16A34A' : noph ? WColors.textLight : '#DC2626';
-                  const icon = ok ? 'checkmark-circle' : noph ? 'remove-circle-outline' : 'close-circle';
+                  const dlv = deliveryStatus[b.canonical]?.[rr.employee_id];
+                  const v = deliveryView(rr, dlv);
                   return (
                     <View key={rr.employee_id} style={s.testResultRow}>
-                      <Ionicons name={icon as any} size={14} color={color} />
+                      <Ionicons name={v.icon as any} size={14} color={v.color} />
                       <Text style={s.testResultName}>{rr.name || rr.employee_id}</Text>
-                      <Text style={[s.testResultStatus, { color }]}>
-                        {ok ? `delivered ${rr.phone}` : noph ? 'no WhatsApp #' : `failed${rr.phone ? ` ${rr.phone}` : ''}`}
+                      <Text style={[s.testResultStatus, { color: v.color }]}>
+                        {v.text}{rr.phone ? `  ${rr.phone}` : ''}
                       </Text>
                     </View>
                   );
                 })}
+                <Text style={s.testResultNote}>Live WhatsApp receipts (delivered/read) update automatically when the ConnectPanels delivery webhook is configured.</Text>
               </View>
             )}
           </View>
@@ -311,6 +344,7 @@ const s = {
   testResultRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingVertical: 2 },
   testResultName: { fontSize: 11, fontWeight: '600' as const, color: WColors.text, flex: 1 },
   testResultStatus: { fontSize: 10, fontWeight: '600' as const },
+  testResultNote: { fontSize: 9, color: WColors.textLight, marginTop: 6, fontStyle: 'italic' as const },
   sendBtnWide: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 6, backgroundColor: WColors.primary, paddingVertical: 11, borderRadius: 8, marginTop: 12 },
   sendBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' as const },
   overlay: { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.1)', justifyContent: 'center' as const, alignItems: 'center' as const },
