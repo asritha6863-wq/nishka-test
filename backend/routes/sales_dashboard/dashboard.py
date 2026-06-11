@@ -32,14 +32,6 @@ async def get_performance_dashboard(
     last_day = calendar.monthrange(year, month)[1]
     to_date = f"{year}-{month:02d}-{last_day}"
 
-    # Resolve branch scope from employee_id (if provided)
-    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
-    allowed_branches: Optional[set] = None
-    if employee_id:
-        allowed = await get_user_allowed_branches(db, employee_id)
-        if allowed is not None:
-            allowed_branches = set(allowed)
-
     # Get actual sales from sales_invoices (includes returns — negative amounts net out)
     match_filter = {
         "date": {"$gte": from_date, "$lte": to_date}
@@ -49,98 +41,16 @@ async def get_performance_dashboard(
     if employee_name:
         match_filter["sales_person"] = employee_name.upper()
 
-    pipeline = [
-        {"$match": match_filter},
-        {"$group": {
-            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
-            "invoices": {"$addToSet": "$invoice_no"},
-            "gross_wt": {"$sum": "$gross_wt"},
-            "net_wt": {"$sum": "$net_wt"},
-            "sales_amount": {"$sum": "$sales_amount"},
-            "net_amount": {"$sum": "$net_amount"},
-            "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": SAFE_GP_EXPR}
-        }}
-    ]
-
-    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
-
-    # Resolve directee filter (Option A) once per request
-    from helpers.branch_scope import get_directee_names as _gd, normalize_branch as _nbr2
-    directees: set = set()
-    if employee_id:
-        directees = await _gd(db, employee_id)
-
-    # Build per-salesperson data
-    sp_map = {}
-    _branch_sales: dict = {}  # v213.159 — sp -> {branch: sales} for deterministic primary-branch pick
-    for r in rows:
-        sp = r["_id"]["sp"]
-        br = r["_id"]["branch"]
-        cat = r["_id"]["cat"]
-        bills = len(r["invoices"])
-
-        # Director scoping precedence:
-        # 1. If user has any directees mapped → strict (only those salespeople)
-        # 2. Else fall back to assigned_branches
-        if directees:
-            if (sp or "").upper().strip() not in directees:
-                continue
-        elif allowed_branches is not None and _nbr2(br) not in allowed_branches:
-            continue
-
-        if sp not in sp_map:
-            sp_map[sp] = {
-                "sales_person": sp,
-                "branch": br,
-                "total_sales": 0,
-                "total_net": 0,
-                "total_profit": 0,
-                "total_gross_wt": 0,
-                "total_bills": 0,
-                "gold_gjw_wt": 0,
-                "diamond_making": 0,
-                "precious_making": 0,
-                "uncut_making": 0,
-                "categories": {}
-            }
-            _branch_sales[sp] = {}
-
-        s = sp_map[sp]
-        s["total_sales"] += r["sales_amount"]
-        s["total_net"] += r["net_amount"]
-        s["total_profit"] += r["profit"]
-        s["total_gross_wt"] += r["gross_wt"]
-        s["total_bills"] += bills
-        _branch_sales[sp][br] = _branch_sales[sp].get(br, 0) + (r["sales_amount"] or 0)
-        s["categories"][cat] = {
-            "bills": bills,
-            "gross_wt": round(r["gross_wt"], 3),
-            "sales_amount": round(r["sales_amount"], 2),
-            "collected_making": round(r["collected_making"], 2),
-            "profit": round(r["profit"], 2)
-        }
-
-        # Accumulate incentive-eligible amounts. GCGB (Gold Coin / Bullion)
-        # rolls into the same gold weight bucket as GJW so the calculator
-        # credits coin sales the same as jewellery sales — the policy
-        # treats both as "yellow metal" for the gold incentive component.
-        if cat in ("GJW", "GCGB"):
-            s["gold_gjw_wt"] += r["gross_wt"]
-        elif cat == "DJW":
-            s["diamond_making"] += r["collected_making"]
-        elif cat == "PRJW":
-            s["precious_making"] += r["collected_making"]
-        elif cat == "UDJW":
-            s["uncut_making"] += r["collected_making"]
-
-    # v213.159 — Deterministic PRIMARY branch = branch with the most sales this
-    # month (ties alphabetical). Previously the displayed branch was the FIRST
-    # aggregation row (arbitrary Mongo order), so a multi-branch seller could
-    # show different branches on the Set-Targets vs Performance Review screens.
-    for _sp, _brs in _branch_sales.items():
-        if _brs:
-            sp_map[_sp]["branch"] = max(sorted(_brs), key=lambda b: _brs[b])
+    # v213.160 — Build the salesperson roster via the SHARED helper so the
+    # Set-Targets dashboard and the Performance Review screen are GUARANTEED
+    # identical. The helper aggregates sales (sales_amount/GP), unions in every
+    # active sales-eligible employee (even with ZERO sales so targets can be
+    # pre-set), resolves the branch from the HR posting (users.branch_id) so
+    # Employee-Management moves reflect immediately, and applies directee/branch
+    # scoping. `match_filter` above is still used for the latest-date lookup.
+    sp_map, blocked_names = await aggregate_salespeople_performance(
+        year, month, employee_id, branch=branch, employee_name=employee_name,
+    )
 
     # Get targets — read BOTH sales (target_amount) AND GP (gp_target_amount)
     # so the dashboard reflects whichever metric directors uploaded. The new
@@ -207,21 +117,8 @@ async def get_performance_dashboard(
     setting = await get_incentive_setting()
     slabs = setting.get("target_slabs") or DEFAULT_TARGET_SLABS
 
-    # v213.93/94 — Exclude KNOWN non-salespeople from the target-setting grid.
-    # Head-Office staff (IT, Barcoding, Marketing…) and Store Directors appear
-    # in sales_invoices but must NOT carry an individual sales target. A name is
-    # blocked only when it positively matches a user who is NOT target-eligible
-    # (Director, HO branch, or no "SALES" in department/section/designation);
-    # unmatched invoice names are kept. Mirrors /targets/unassigned-salespeople.
-    blocked_names: set = set()
-    async for _u in db["users"].find(
-        {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
-             "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1,
-             "always_include_in_targets": 1}
-    ):
-        _nm = (_u.get("name") or "").strip().upper()
-        if _nm and not _is_sales_target_eligible(_u):
-            blocked_names.add(_nm)
+    # blocked_names (HO / Director / non-sales / deactivated) is returned by the
+    # shared helper above and those names are already excluded from sp_map.
 
     # Calculate performance for each salesperson
     # Match-key is UPPERCASE (sales_invoices.sales_person is always upper).

@@ -1,5 +1,55 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Target module: consistency + roster + HR branch (v213.159 / v213.160)
+
+User report (caps, frustrated): (1) "lots of employees missing" in the Sales-Target
+module (AMEERSHAN, SIDHEEQUE, JASMINE…); (2) branch changes made in Employee
+Management don't reflect in Performance Review / Set-Targets; (3) GP target &
+achievement DIFFER between Performance Review and Set-Targets, Set-Targets is correct.
+
+Diagnosis (reproduced on live DB, May/June 2026):
+- (3) The two endpoints aggregated salespeople INDEPENDENTLY: performance-review
+  summed `net_amount` (Set-Targets uses `sales_amount`), scoped by invoice-branch
+  only (no directee precedence), didn't exclude blocked/non-sales staff, counted
+  bills differently, and showed an arbitrary aggregation-row branch.
+- (1) Both screens are SALES-DRIVEN — a salesperson only shows once they have a bill
+  in the selected month. AMEERSHAN/SIDHEEQUE appear in May but not June (no June
+  bills yet); JASMIN is deactivated (is_active=False).
+- (2) The displayed branch came from the sales invoice, not the HR posting.
+
+v213.159 — Extracted ONE shared `aggregate_salespeople_performance()` into
+`core.py`. performance-review consumes it; Set-Targets got a numbers-safe tweak to
+use the same DETERMINISTIC primary branch (highest sales, ties alphabetical).
+Result: both screens byte-identical (verified 0 mismatches for 007/012/065);
+/performance numbers proven unchanged vs a pre-change snapshot.
+
+v213.160 — Per user approval, the helper now:
+- UNIONS in every ACTIVE sales-eligible employee, including ZERO-sales rows, so
+  targets can be set before a person starts selling.
+- Resolves each active employee's branch from the HR posting (`users.branch_id`)
+  → Employee-Management moves reflect immediately. Sales-only names with no
+  eligible user keep their primary sales branch.
+- Keeps deactivated / non-sales / HO / director staff hidden.
+- Both /performance and /targets/performance-review route through it → still
+  identical. Set-Targets seller numbers unchanged; only zero-sales rows added
+  (incentive=0, eligible=false).
+
+Verification (live): May 007 — 0 seller numeric changes, +22 zero-sales rows;
+review==performance 0 mismatches (86/13/13). June — AMEERSHAN (HAMDAN) & SIDHEEQUE
+(MUSAFFAH) now listed with 0 sales + their GP targets; JASMIN hidden. UI: Performance
+Review June renders 84 rows grouped BARSHA·13/HAMDAN·22/KARAMA·28/MUSAFFAH·21.
+Tests: `test_v213_159_*` (4) + `test_v213_160_*` (3) + 157/158 regression — 14 live pass.
+
+Behaviour note: scoped (director/manager) views now show each person's FULL monthly
+total under their HR branch, instead of the previous in-branch-only partial sum.
+
+Files: `backend/routes/sales_dashboard/core.py`,
+`backend/routes/sales_dashboard/dashboard.py`,
+`backend/routes/sales_dashboard/targets.py`,
+`backend/tests/test_v213_159_*`, `backend/tests/test_v213_160_*`.
+⚠️ Production REDEPLOY needed.
+
+
 ## 2026-06-11 (fork) — Roles & Permissions matrix CSV export/import (v213.158, P1 backlog)
 
 User requested an Export/Import permissions matrix (CSV) for Roles & Permissions

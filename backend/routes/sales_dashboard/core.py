@@ -509,17 +509,20 @@ async def aggregate_salespeople_performance(
 ):
     """Return (sp_map, blocked_names) for the month.
 
-    sp_map[sales_person] = {sales_person, branch, total_sales (sales_amount),
+    sp_map[UPPER name] = {sales_person, branch, total_sales (sales_amount),
       total_net (net_amount), total_profit (SAFE_GP_EXPR), total_gross_wt,
       total_bills, gold_gjw_wt, diamond_making, precious_making, uncut_making,
       categories{article_type: {bills, gross_wt, sales_amount, collected_making,
       profit}}}.
     blocked_names = UPPERCASE names that are NOT target-eligible (HO / directors /
-      non-sales) and must be hidden from the target grids.
+      non-sales / deactivated) — already excluded from sp_map.
 
-    Scoping precedence (identical to Set-Targets): directees (name-based, via
-    users.director_id) take priority; otherwise the viewer's allowed branches
-    (by invoice branch). Global-view roles (superadmin/coo/md/chairman/hr) see all.
+    Roster (v213.160): the grid lists EVERY active sales-eligible employee — even
+    with ZERO sales this month — so targets can be set before they start selling.
+    Their `branch` is the HR posting branch (users.branch_id) so Employee-Management
+    moves reflect immediately. Sales-only names with no eligible user record keep
+    their primary (highest-sales) branch. Scoping precedence: directees (name) >
+    allowed branches (by the RESOLVED branch). Global roles see all.
     """
     import calendar
     from helpers.branch_scope import (
@@ -538,6 +541,11 @@ async def aggregate_salespeople_performance(
         if allowed is not None:
             allowed_branches = set(allowed)
 
+    directees: set = set()
+    if employee_id:
+        directees = await get_directee_names(db, employee_id)
+
+    # ---- Phase 1: aggregate ALL sales by salesperson (NO scoping yet) ----
     match_filter: dict = {"date": {"$gte": from_date, "$lte": to_date}}
     if branch:
         match_filter["branch"] = branch.upper()
@@ -559,50 +567,32 @@ async def aggregate_salespeople_performance(
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
-    directees: set = set()
-    if employee_id:
-        directees = await get_directee_names(db, employee_id)
-
-    sp_map: dict = {}
-    _branch_sales: dict = {}  # sp -> {branch: sales_amount} for deterministic primary-branch pick
+    raw: dict = {}            # UPPER name -> aggregated sales (full, unscoped)
+    _branch_sales: dict = {}  # UPPER name -> {branch: sales_amount}
     for r in rows:
-        sp = r["_id"]["sp"]
-        br = r["_id"]["branch"]
-        cat = r["_id"]["cat"]
+        sp = (r["_id"]["sp"] or "").strip()
         if not sp:
             continue
+        key = sp.upper()
+        br = r["_id"]["branch"]
+        cat = r["_id"]["cat"]
         bills = len(r["invoices"])
-
-        # Director scoping precedence: directees first (name-based), else branch.
-        if directees:
-            if (sp or "").upper().strip() not in directees:
-                continue
-        elif allowed_branches is not None and _nbr(br) not in allowed_branches:
-            continue
-
-        if sp not in sp_map:
-            sp_map[sp] = {
+        if key not in raw:
+            raw[key] = {
                 "sales_person": sp,
-                "branch": br,
-                "total_sales": 0,
-                "total_net": 0,
-                "total_profit": 0,
-                "total_gross_wt": 0,
-                "total_bills": 0,
-                "gold_gjw_wt": 0,
-                "diamond_making": 0,
-                "precious_making": 0,
-                "uncut_making": 0,
-                "categories": {},
+                "total_sales": 0, "total_net": 0, "total_profit": 0,
+                "total_gross_wt": 0, "total_bills": 0,
+                "gold_gjw_wt": 0, "diamond_making": 0,
+                "precious_making": 0, "uncut_making": 0, "categories": {},
             }
-            _branch_sales[sp] = {}
-        s = sp_map[sp]
+            _branch_sales[key] = {}
+        s = raw[key]
         s["total_sales"] += r["sales_amount"]
         s["total_net"] += r["net_amount"]
         s["total_profit"] += r["profit"]
         s["total_gross_wt"] += r["gross_wt"]
         s["total_bills"] += bills
-        _branch_sales[sp][br] = _branch_sales[sp].get(br, 0) + (r["sales_amount"] or 0)
+        _branch_sales[key][br] = _branch_sales[key].get(br, 0) + (r["sales_amount"] or 0)
         s["categories"][cat] = {
             "bills": bills,
             "gross_wt": round(r["gross_wt"], 3),
@@ -619,15 +609,13 @@ async def aggregate_salespeople_performance(
         elif cat == "UDJW":
             s["uncut_making"] += r["collected_making"]
 
-    # Deterministic PRIMARY branch = the branch where this salesperson rang up
-    # the most sales this month (ties broken alphabetically). Previously the
-    # displayed branch was just the FIRST aggregation row, which Mongo returns
-    # in arbitrary order — so a multi-branch seller could show a different
-    # branch on each screen / each refresh.
-    for sp, brs in _branch_sales.items():
-        if brs:
-            sp_map[sp]["branch"] = max(sorted(brs), key=lambda b: brs[b])
+    # Deterministic primary SALES branch (highest sales; ties alphabetical).
+    sales_branch: dict = {}
+    for key, brs in _branch_sales.items():
+        sales_branch[key] = max(sorted(brs), key=lambda b: brs[b]) if brs else ""
 
+    # ---- Phase 2: employee roster from users ----
+    eligible_branch: dict = {}   # UPPER name -> HR posting branch (users.branch_id)
     blocked_names: set = set()
     async for _u in db["users"].find(
         {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
@@ -635,7 +623,53 @@ async def aggregate_salespeople_performance(
              "always_include_in_targets": 1}
     ):
         _nm = (_u.get("name") or "").strip().upper()
-        if _nm and not _is_sales_target_eligible(_u):
+        if not _nm:
+            continue
+        if _is_sales_target_eligible(_u):
+            eligible_branch[_nm] = (_u.get("branch_id") or _u.get("branch") or "")
+        else:
             blocked_names.add(_nm)
+
+    # ---- Phase 3: build roster + apply scoping ----
+    # Roster = active-eligible employees ∪ anyone with sales who isn't blocked.
+    branch_norm = _nbr(branch) if branch else None
+    sp_map: dict = {}
+    names = set(eligible_branch) | set(raw)
+    if employee_name:
+        names = {n for n in names if n == employee_name.upper()}
+    for key in names:
+        if key in blocked_names:
+            continue  # directors / HO / non-sales / deactivated — never on the grid
+        is_elig = key in eligible_branch
+        has_sales = key in raw
+        if not is_elig and not has_sales:
+            continue
+        # HR posting branch for active staff (reflects Employee-Management moves);
+        # primary sales branch for sales-only names with no eligible user record.
+        disp_branch = (eligible_branch.get(key) or sales_branch.get(key) or "") if is_elig \
+            else sales_branch.get(key, "")
+
+        # Explicit branch filter (e.g. a branch dropdown).
+        if branch_norm is not None and _nbr(disp_branch) != branch_norm:
+            continue
+        # Viewer scope: directee precedence (name), else the resolved branch.
+        if directees:
+            if key not in directees:
+                continue
+        elif allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
+            continue
+
+        if has_sales:
+            s = raw[key]
+        else:
+            s = {
+                "sales_person": key,
+                "total_sales": 0, "total_net": 0, "total_profit": 0,
+                "total_gross_wt": 0, "total_bills": 0,
+                "gold_gjw_wt": 0, "diamond_making": 0,
+                "precious_making": 0, "uncut_making": 0, "categories": {},
+            }
+        s["branch"] = disp_branch
+        sp_map[key] = s
 
     return sp_map, blocked_names
