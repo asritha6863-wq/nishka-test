@@ -372,6 +372,20 @@ export default function EmployeeSalesTargets() {
       .sort((a, b) => ((b.total_profit || 0) - (a.total_profit || 0)) || ((b.total_sales || 0) - (a.total_sales || 0)));
   }, [salespeople, search]);
 
+  // v213.161 — "Targets set: X of Y staff" coverage for the selected month.
+  // A salesperson counts as "set" when their effective GP target (pending edit,
+  // else the saved value) is > 0. Computed over the FULL roster (not the search
+  // filter) so the chip always reflects the whole team.
+  const targetsCoverage = useMemo(() => {
+    let set = 0;
+    for (const sp of salespeople) {
+      const edit = gpEdits[sp.sales_person];
+      const eff = (edit !== undefined && edit !== '') ? parseFloat(edit) : (existingGpTargets[sp.sales_person] ?? 0);
+      if (Number.isFinite(eff) && eff > 0) set += 1;
+    }
+    return { set, total: salespeople.length };
+  }, [salespeople, gpEdits, existingGpTargets]);
+
   // Normalize a branch label so 'Al Barsha', 'AL BARSHA', 'al-barsha' all match.
   // Mirrors backend's `_canon_branch` so the UI editability matches the
   // server-side lock decision exactly. WARNING: keep this in sync with
@@ -486,6 +500,35 @@ export default function EmployeeSalesTargets() {
                 Head-Office staff (IT, Barcoding, Marketing) and Store Directors are excluded.
               </Text>
             </View>
+
+            {/* v213.161 — Targets-set coverage chip */}
+            {targetsCoverage.total > 0 && (
+              <View style={styles.coverageChip} data-testid="targets-coverage-chip">
+                <View style={styles.coverageTextRow}>
+                  <Ionicons
+                    name={targetsCoverage.set >= targetsCoverage.total ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={16}
+                    color={targetsCoverage.set >= targetsCoverage.total ? (Colors.success || '#16A34A') : Colors.primary}
+                  />
+                  <Text style={styles.coverageText} data-testid="targets-coverage-text">
+                    Targets set: <Text style={styles.coverageStrong}>{targetsCoverage.set}</Text> of{' '}
+                    <Text style={styles.coverageStrong}>{targetsCoverage.total}</Text> staff
+                  </Text>
+                  {targetsCoverage.set < targetsCoverage.total && (
+                    <Text style={styles.coverageRemaining}>{targetsCoverage.total - targetsCoverage.set} pending</Text>
+                  )}
+                </View>
+                <View style={styles.coverageBarTrack}>
+                  <View
+                    style={[
+                      styles.coverageBarFill,
+                      { width: `${Math.round((targetsCoverage.set / targetsCoverage.total) * 100)}%` },
+                      targetsCoverage.set >= targetsCoverage.total && styles.coverageBarFull,
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
 
             {/* Period picker */}
             <View style={styles.periodBlock}>
@@ -1721,6 +1764,23 @@ const styles = StyleSheet.create({
   },
   eligibilityNoteText: { flex: 1, fontSize: 11, color: '#92400E', lineHeight: 15 },
   eligibilityNoteStrong: { fontWeight: '800' },
+  coverageChip: {
+    backgroundColor: Colors.cardBackground || '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border || '#E5E7EB',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    gap: 8,
+  },
+  coverageTextRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  coverageText: { flex: 1, fontSize: 13, color: Colors.text || '#111827' },
+  coverageStrong: { fontWeight: '800', color: Colors.primary },
+  coverageRemaining: { fontSize: 11, fontWeight: '700', color: '#B45309' },
+  coverageBarTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1F5F9', overflow: 'hidden' },
+  coverageBarFill: { height: 6, borderRadius: 3, backgroundColor: Colors.primary },
+  coverageBarFull: { backgroundColor: Colors.success || '#16A34A' },
   rowReadOnly: { backgroundColor: '#F9FAFB', borderColor: '#E5E7EB' },
   viewOnlyPill: {
     flexDirection: 'row',
