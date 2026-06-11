@@ -489,3 +489,153 @@ async def get_inactive_branch_aliases() -> set:
 
 
 
+
+# ---------------------------------------------------------------------------
+# v213.159 — SHARED salesperson aggregation.
+# /performance (Set-Targets) and /targets/performance-review used to aggregate
+# salespeople with SUBTLY different rules (sales_amount vs net_amount, directee
+# vs branch scoping, blocked-name exclusion, bill counting). That made the GP
+# achievement & sales differ between the two screens. They now BOTH call this
+# helper, so their Sales / GP / branch / bills / salesperson-universe / scoping
+# are guaranteed identical. Set-Targets is the source of truth, so this is a
+# verbatim extraction of get_performance_dashboard's aggregation block.
+# ---------------------------------------------------------------------------
+async def aggregate_salespeople_performance(
+    year: int,
+    month: int,
+    employee_id: Optional[str] = None,
+    branch: Optional[str] = None,
+    employee_name: Optional[str] = None,
+):
+    """Return (sp_map, blocked_names) for the month.
+
+    sp_map[sales_person] = {sales_person, branch, total_sales (sales_amount),
+      total_net (net_amount), total_profit (SAFE_GP_EXPR), total_gross_wt,
+      total_bills, gold_gjw_wt, diamond_making, precious_making, uncut_making,
+      categories{article_type: {bills, gross_wt, sales_amount, collected_making,
+      profit}}}.
+    blocked_names = UPPERCASE names that are NOT target-eligible (HO / directors /
+      non-sales) and must be hidden from the target grids.
+
+    Scoping precedence (identical to Set-Targets): directees (name-based, via
+    users.director_id) take priority; otherwise the viewer's allowed branches
+    (by invoice branch). Global-view roles (superadmin/coo/md/chairman/hr) see all.
+    """
+    import calendar
+    from helpers.branch_scope import (
+        get_user_allowed_branches,
+        get_directee_names,
+        normalize_branch as _nbr,
+    )
+
+    from_date = f"{year}-{month:02d}-01"
+    last_day = calendar.monthrange(year, month)[1]
+    to_date = f"{year}-{month:02d}-{last_day}"
+
+    allowed_branches: Optional[set] = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            allowed_branches = set(allowed)
+
+    match_filter: dict = {"date": {"$gte": from_date, "$lte": to_date}}
+    if branch:
+        match_filter["branch"] = branch.upper()
+    if employee_name:
+        match_filter["sales_person"] = employee_name.upper()
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
+            "invoices": {"$addToSet": "$invoice_no"},
+            "gross_wt": {"$sum": "$gross_wt"},
+            "net_wt": {"$sum": "$net_wt"},
+            "sales_amount": {"$sum": "$sales_amount"},
+            "net_amount": {"$sum": "$net_amount"},
+            "collected_making": {"$sum": "$collected_making"},
+            "profit": {"$sum": SAFE_GP_EXPR},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    directees: set = set()
+    if employee_id:
+        directees = await get_directee_names(db, employee_id)
+
+    sp_map: dict = {}
+    _branch_sales: dict = {}  # sp -> {branch: sales_amount} for deterministic primary-branch pick
+    for r in rows:
+        sp = r["_id"]["sp"]
+        br = r["_id"]["branch"]
+        cat = r["_id"]["cat"]
+        if not sp:
+            continue
+        bills = len(r["invoices"])
+
+        # Director scoping precedence: directees first (name-based), else branch.
+        if directees:
+            if (sp or "").upper().strip() not in directees:
+                continue
+        elif allowed_branches is not None and _nbr(br) not in allowed_branches:
+            continue
+
+        if sp not in sp_map:
+            sp_map[sp] = {
+                "sales_person": sp,
+                "branch": br,
+                "total_sales": 0,
+                "total_net": 0,
+                "total_profit": 0,
+                "total_gross_wt": 0,
+                "total_bills": 0,
+                "gold_gjw_wt": 0,
+                "diamond_making": 0,
+                "precious_making": 0,
+                "uncut_making": 0,
+                "categories": {},
+            }
+            _branch_sales[sp] = {}
+        s = sp_map[sp]
+        s["total_sales"] += r["sales_amount"]
+        s["total_net"] += r["net_amount"]
+        s["total_profit"] += r["profit"]
+        s["total_gross_wt"] += r["gross_wt"]
+        s["total_bills"] += bills
+        _branch_sales[sp][br] = _branch_sales[sp].get(br, 0) + (r["sales_amount"] or 0)
+        s["categories"][cat] = {
+            "bills": bills,
+            "gross_wt": round(r["gross_wt"], 3),
+            "sales_amount": round(r["sales_amount"], 2),
+            "collected_making": round(r["collected_making"], 2),
+            "profit": round(r["profit"], 2),
+        }
+        if cat in ("GJW", "GCGB"):
+            s["gold_gjw_wt"] += r["gross_wt"]
+        elif cat == "DJW":
+            s["diamond_making"] += r["collected_making"]
+        elif cat == "PRJW":
+            s["precious_making"] += r["collected_making"]
+        elif cat == "UDJW":
+            s["uncut_making"] += r["collected_making"]
+
+    # Deterministic PRIMARY branch = the branch where this salesperson rang up
+    # the most sales this month (ties broken alphabetically). Previously the
+    # displayed branch was just the FIRST aggregation row, which Mongo returns
+    # in arbitrary order — so a multi-branch seller could show a different
+    # branch on each screen / each refresh.
+    for sp, brs in _branch_sales.items():
+        if brs:
+            sp_map[sp]["branch"] = max(sorted(brs), key=lambda b: brs[b])
+
+    blocked_names: set = set()
+    async for _u in db["users"].find(
+        {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
+             "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1,
+             "always_include_in_targets": 1}
+    ):
+        _nm = (_u.get("name") or "").strip().upper()
+        if _nm and not _is_sales_target_eligible(_u):
+            blocked_names.add(_nm)
+
+    return sp_map, blocked_names

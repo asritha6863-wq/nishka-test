@@ -73,6 +73,7 @@ async def get_performance_dashboard(
 
     # Build per-salesperson data
     sp_map = {}
+    _branch_sales: dict = {}  # v213.159 — sp -> {branch: sales} for deterministic primary-branch pick
     for r in rows:
         sp = r["_id"]["sp"]
         br = r["_id"]["branch"]
@@ -103,6 +104,7 @@ async def get_performance_dashboard(
                 "uncut_making": 0,
                 "categories": {}
             }
+            _branch_sales[sp] = {}
 
         s = sp_map[sp]
         s["total_sales"] += r["sales_amount"]
@@ -110,6 +112,7 @@ async def get_performance_dashboard(
         s["total_profit"] += r["profit"]
         s["total_gross_wt"] += r["gross_wt"]
         s["total_bills"] += bills
+        _branch_sales[sp][br] = _branch_sales[sp].get(br, 0) + (r["sales_amount"] or 0)
         s["categories"][cat] = {
             "bills": bills,
             "gross_wt": round(r["gross_wt"], 3),
@@ -130,6 +133,14 @@ async def get_performance_dashboard(
             s["precious_making"] += r["collected_making"]
         elif cat == "UDJW":
             s["uncut_making"] += r["collected_making"]
+
+    # v213.159 — Deterministic PRIMARY branch = branch with the most sales this
+    # month (ties alphabetical). Previously the displayed branch was the FIRST
+    # aggregation row (arbitrary Mongo order), so a multi-branch seller could
+    # show different branches on the Set-Targets vs Performance Review screens.
+    for _sp, _brs in _branch_sales.items():
+        if _brs:
+            sp_map[_sp]["branch"] = max(sorted(_brs), key=lambda b: _brs[b])
 
     # Get targets — read BOTH sales (target_amount) AND GP (gp_target_amount)
     # so the dashboard reflects whichever metric directors uploaded. The new

@@ -1764,39 +1764,14 @@ async def get_performance_review(
     assigned branches; superadmin/coo/md/chairman see all.
     """
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch
-    import calendar
-    last_day = calendar.monthrange(year, month)[1]
-    date_from = f"{year}-{month:02d}-01"
-    date_to = f"{year}-{month:02d}-{last_day}"
 
-    # Aggregate sales by salesperson for the month
-    pipeline = [
-        {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
-        {"$group": {
-            "_id": {"sp": "$sales_person", "branch": "$branch", "at": "$article_type"},
-            "sales": {"$sum": "$net_amount"},
-            "gp": {"$sum": SAFE_GP_EXPR},
-            "invoices": {"$addToSet": "$invoice_no"},
-        }},
-    ]
-    by_sp: dict = {}
-    async for r in db[SALES_COL].aggregate(pipeline):
-        sp = (r["_id"].get("sp") or "").strip()
-        if not sp:
-            continue
-        bucket = by_sp.setdefault(sp, {
-            "branch": r["_id"].get("branch") or "",
-            "by_cat": {},
-            "total_sales": 0.0, "total_gp": 0.0, "bills": set(),
-        })
-        at = (r["_id"].get("at") or "").upper()
-        cat_key = "gold" if at == "GJW" else "coins" if at == "GCGB" else "diamond" if at == "DJW" else "other"
-        cat = bucket["by_cat"].setdefault(cat_key, {"sales": 0.0, "gp": 0.0})
-        cat["sales"] += float(r.get("sales") or 0)
-        cat["gp"] += float(r.get("gp") or 0)
-        bucket["total_sales"] += float(r.get("sales") or 0)
-        bucket["total_gp"] += float(r.get("gp") or 0)
-        bucket["bills"].update(r.get("invoices") or [])
+    # v213.159 — Aggregate via the SHARED helper so Performance Review's Sales,
+    # GP, branch, bill counts, salesperson universe and scoping are byte-identical
+    # to the Set-Targets screen (/performance — the source of truth). Previously
+    # this endpoint aggregated independently (net_amount vs sales_amount,
+    # branch-only scoping, no blocked-name exclusion), which made the GP
+    # achievement & sales disagree between the two screens.
+    sp_map, blocked_names = await aggregate_salespeople_performance(year, month, employee_id)
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
@@ -1832,16 +1807,17 @@ async def get_performance_review(
         if allowed is not None:
             allowed_branches = set(allowed)
 
+    _CAT_MAP = {"GJW": "gold", "GCGB": "coins", "DJW": "diamond"}
     results = []
-    for sp, info in by_sp.items():
-        branch_norm = normalize_branch(info["branch"])
-        if allowed_branches is not None and branch_norm not in allowed_branches:
-            continue
+    for sp, s in sp_map.items():
+        if (sp or "").upper().strip() in blocked_names:
+            continue  # HO / director / non-sales — hidden from target grids (matches /performance)
+        gp = s["total_profit"]
+        sales = s["total_sales"]
         # v213.157 — exact uppercase-name match ONLY (mirrors /performance).
         target = target_by_name.get(sp.upper().strip(), 0.0)
-        # Achievement % is GP-actual vs GP-target (matches the director's chosen metric)
-        ach_pct = round((info["total_gp"] / target) * 100, 1) if target else None
-        gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0
+        ach_pct = round((gp / target) * 100, 1) if target else None
+        gp_pct = round((gp / sales) * 100, 2) if sales else 0.0
 
         if target == 0:
             status = "no_target"
@@ -1852,11 +1828,17 @@ async def get_performance_review(
         else:
             status = "missed"
 
-        # Category split
+        # Category split (gold/coins/diamond/other) from the shared categories map.
+        by_cat: dict = {}
+        for at, c in (s.get("categories") or {}).items():
+            ck = _CAT_MAP.get((at or "").upper(), "other")
+            agg = by_cat.setdefault(ck, {"sales": 0.0, "gp": 0.0})
+            agg["sales"] += float(c.get("sales_amount") or 0)
+            agg["gp"] += float(c.get("profit") or 0)
         cats = []
         for ck in ("gold", "coins", "diamond", "other"):
-            c = info["by_cat"].get(ck, {"sales": 0.0, "gp": 0.0})
-            if c["sales"] == 0 and c["gp"] == 0:
+            c = by_cat.get(ck)
+            if not c or (c["sales"] == 0 and c["gp"] == 0):
                 continue
             cats.append({
                 "category": ck,
@@ -1867,14 +1849,14 @@ async def get_performance_review(
 
         results.append({
             "salesperson": sp,
-            "branch": info["branch"],
-            "sales": round(info["total_sales"], 2),
+            "branch": s["branch"],
+            "sales": round(sales, 2),
             "gp_target": round(target, 2),
-            "gap": round(info["total_gp"] - target, 2) if target else 0.0,
+            "gap": round(gp - target, 2) if target else 0.0,
             "achievement_pct": ach_pct,
-            "gp": round(info["total_gp"], 2),
+            "gp": round(gp, 2),
             "gp_pct": gp_pct,
-            "bill_count": len(info["bills"]),
+            "bill_count": s["total_bills"],
             "status": status,
             "categories": cats,
         })
@@ -1886,7 +1868,7 @@ async def get_performance_review(
     # POS sales_person). These targets are otherwise invisible on this screen,
     # so the user can fix the spelling via the Salesperson Linking tool. Scoped
     # to the viewer's allowed branches so directors don't see other branches'.
-    sales_names = {(s or "").upper().strip() for s in by_sp.keys()}
+    sales_names = {(s or "").upper().strip() for s in sp_map.keys()}
     unmatched_targets = []
     for nm, t in _tgt_best.items():
         if nm in sales_names:
