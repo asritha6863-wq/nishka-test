@@ -1,5 +1,55 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — P2 LEGACY DROP FINALIZED + one-tap "Send Test WhatsApp" per store (v213.153)
+
+User confirmed production was REDEPLOYED and chose to prioritize the per-store
+"Send Test WhatsApp" feature.
+
+A) LEGACY-TABLE DROP FINALIZED (P1, was BLOCKED). Ran
+`python -m scripts.finalize_legacy_drop --execute` on the shared Atlas DB:
+  • `db.branches` → read-only VIEW over `db.masters` (8 branches, type=view).
+  • `db.module_permissions` → DROPPED.
+ROOT-CAUSE CATCH: the startup seeder in `server.py` reseeds any EMPTY collection
+from `production_sync_data.json`, so module_permissions came BACK on the next
+restart. Fix made the drop PERMANENT: removed BOTH `module_permissions` and
+`branches` keys from `production_sync_data.json` (backups saved to
+`backend/scripts/_backup_module_permissions.json` +
+`_backup_production_sync_data.json`). Re-dropped module_permissions and
+restarted → it stays gone; the view-aware `branch_sync` no-ops on the view (no
+crash). VERIFIED post-restart: `/api/branches` = 8, `/my-modules` UNCHANGED for
+all roles (superadmin 22, HR 110 = 9, chairman 001 = 13, COO 007 = 22, dir 098
+= 14, emp 014 = 1). Tests `tests/test_v213_153_legacy_drop_finalized.py` (2
+deterministic seed-file guards + 1 live shape check, all pass incl.
+RUN_LIVE_DATA=1). The legacy single-source-of-truth migration is now COMPLETE.
+
+B) NEW — one-tap "Send Test WhatsApp" per store + per-recipient delivery status
+(Walk-In → Settings). User-chosen P2.
+  • Backend `POST /api/walk-ins/daily-summary/test-whatsapp?employee_id&branch`
+    (routes/walk_in_summary.py): resolves the store's manager(s)+director(s) and
+    sends a clearly-labelled TEST WhatsApp to each, returning a PER-RECIPIENT
+    result list `{employee_id, name, phone(masked), status: sent|failed|no_phone,
+    detail}` plus aggregate `sent/failed/no_phone`. It DELIBERATELY bypasses the
+    store's WhatsApp on/off toggle (the point is to verify delivery) and does NOT
+    send in-app. Gated by `_can_edit_branch` (director of that store / COO /
+    superadmin). New helpers `_test_whatsapp_per_recipient` + `_mask_phone`
+    (keeps country code + last 3 digits, e.g. +9715*****896).
+  • Frontend `components/walk-ins/DailySummarySettings.tsx`: a green
+    "Test WhatsApp" button per store (`ds-testwa-{canonical}`) in the channel
+    row, plus an inline per-recipient result box (`ds-testresult-{canonical}`)
+    showing ✓ delivered / ✗ failed / no-# per person with the masked number.
+  • VERIFIED: live 404 (unknown branch) + 403 (unauthorized emp 014) gating;
+    send logic via mocked pytest `tests/test_v213_153_test_whatsapp_per_recipient.py`
+    (4 pass — sent/failed/no_phone shaping, exception capture, phone mask,
+    endpoint registered); UI screenshot shows the button on all 7 retail stores;
+    web bundle compiles clean.
+  • NOTE: tapping the real button sends an ACTUAL WhatsApp to the store's real
+    manager/director (intended — it's a live delivery test). Not auto-triggered
+    during dev to avoid spamming staff.
+
+⚠️ Production REDEPLOY needed for the new endpoint + button to reach the live
+app. The legacy drop + seed-file cleanup are already live on the shared DB.
+
+
 ## 2026-06-10 (fork) — 107 targets visibility + per-store channel toggles + targeted COO/Chairman recipients (v213.151)
 
 THARIQUE (107) TARGETS NOT SHOWING (FIXED, live now): 107 is role `director`

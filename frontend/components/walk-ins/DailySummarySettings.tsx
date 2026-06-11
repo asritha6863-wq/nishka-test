@@ -18,6 +18,8 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const [saving, setSaving] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [candidates, setCandidates] = useState<any[]>([]);
+  const [testResults, setTestResults] = useState<Record<string, any>>({});
+  const [testingBranch, setTestingBranch] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -65,6 +67,17 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
       notify('Summary sent', `${label || 'COO report'} sent to ${d.recipients ?? d.in_app_sent ?? 0} recipient(s).\nIn-app: ${d.in_app_sent ?? 0} · WhatsApp: ${d.whatsapp_sent ?? 0}${(d.whatsapp_failed ? ` (failed ${d.whatsapp_failed})` : '')}`);
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send'); }
     setSaving(false);
+  };
+
+  const testWhatsApp = async (canonical: string, label?: string) => {
+    setTestingBranch(canonical);
+    try {
+      const r = await api.post(`/walk-ins/daily-summary/test-whatsapp?employee_id=${eid}&branch=${encodeURIComponent(canonical)}`);
+      const d = r.data || {};
+      setTestResults(p => ({ ...p, [canonical]: d }));
+      if (!d.results?.length) notify('Test WhatsApp', d.message || `No recipients to test for ${label || canonical}.`);
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send test WhatsApp'); }
+    setTestingBranch(null);
   };
 
   if (loading) return <View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator size="large" color={WColors.primary} /></View>;
@@ -165,6 +178,39 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
                   <Text style={s.miniToggleLabel}>In-app</Text>
                   <Switch value={b.channels?.in_app !== false} onValueChange={(v) => saveBranchChannels(b.canonical, { in_app: v })} testID={`ds-bch-ia-${b.canonical}`} />
                 </View>
+                <TouchableOpacity
+                  style={[s.testBtn, testingBranch === b.canonical && { opacity: 0.6 }]}
+                  disabled={testingBranch === b.canonical}
+                  onPress={() => testWhatsApp(b.canonical, b.name)}
+                  testID={`ds-testwa-${b.canonical}`} data-testid={`ds-testwa-${b.canonical}`}
+                >
+                  {testingBranch === b.canonical
+                    ? <ActivityIndicator size="small" color="#16A34A" />
+                    : <Ionicons name="logo-whatsapp" size={13} color="#16A34A" />}
+                  <Text style={s.testBtnText}>Test WhatsApp</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+            {!!b.can_edit && testResults[b.canonical] && (
+              <View style={s.testResultBox} testID={`ds-testresult-${b.canonical}`} data-testid={`ds-testresult-${b.canonical}`}>
+                <Text style={s.testResultHead}>
+                  Last test: ✓ {testResults[b.canonical].sent || 0} sent · ✗ {testResults[b.canonical].failed || 0} failed{testResults[b.canonical].no_phone ? ` · ${testResults[b.canonical].no_phone} no #` : ''}
+                </Text>
+                {(testResults[b.canonical].results || []).map((rr: any) => {
+                  const ok = rr.status === 'sent';
+                  const noph = rr.status === 'no_phone';
+                  const color = ok ? '#16A34A' : noph ? WColors.textLight : '#DC2626';
+                  const icon = ok ? 'checkmark-circle' : noph ? 'remove-circle-outline' : 'close-circle';
+                  return (
+                    <View key={rr.employee_id} style={s.testResultRow}>
+                      <Ionicons name={icon as any} size={14} color={color} />
+                      <Text style={s.testResultName}>{rr.name || rr.employee_id}</Text>
+                      <Text style={[s.testResultStatus, { color }]}>
+                        {ok ? `delivered ${rr.phone}` : noph ? 'no WhatsApp #' : `failed${rr.phone ? ` ${rr.phone}` : ''}`}
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
             )}
           </View>
@@ -258,6 +304,13 @@ const s = {
   branchName: { fontSize: 13, fontWeight: '600' as const, color: WColors.text },
   branchMeta: { fontSize: 10, color: WColors.textLight, marginTop: 1 },
   sendBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, backgroundColor: WColors.primary, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 8 },
+  testBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#16A34A', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 } as any,
+  testBtnText: { color: '#16A34A', fontSize: 11, fontWeight: '700' as const },
+  testResultBox: { backgroundColor: '#F9FAFB', borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', padding: 8, marginTop: 8 } as any,
+  testResultHead: { fontSize: 11, fontWeight: '700' as const, color: WColors.text, marginBottom: 4 },
+  testResultRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingVertical: 2 },
+  testResultName: { fontSize: 11, fontWeight: '600' as const, color: WColors.text, flex: 1 },
+  testResultStatus: { fontSize: 10, fontWeight: '600' as const },
   sendBtnWide: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 6, backgroundColor: WColors.primary, paddingVertical: 11, borderRadius: 8, marginTop: 12 },
   sendBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' as const },
   overlay: { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.1)', justifyContent: 'center' as const, alignItems: 'center' as const },

@@ -280,6 +280,47 @@ async def _dispatch(recipient_docs: List[dict], title: str, message: str,
             "whatsapp_sent": wa_sent, "whatsapp_failed": wa_failed}
 
 
+def _mask_phone(phone: str) -> str:
+    """Keep the country code + last 3 digits visible, mask the middle so the
+    UI can confirm a number without fully exposing it (e.g. +9715****896)."""
+    if not phone:
+        return ""
+    if len(phone) <= 7:
+        return phone
+    return f"{phone[:5]}{'*' * (len(phone) - 8)}{phone[-3:]}"
+
+
+async def _test_whatsapp_per_recipient(recipient_docs: List[dict], message: str) -> List[dict]:
+    """Send a TEST WhatsApp to each recipient and return a PER-RECIPIENT
+    delivery result (sent ✓ / failed ✗ / no_phone) so the UI can show exactly
+    who is reachable. Regardless of the store's whatsapp toggle — the point is
+    to verify delivery for each person."""
+    from helpers.email_settings import normalize_phone_intl
+    from routes.whatsapp_service import send_whatsapp_text
+
+    results: List[dict] = []
+    for d in recipient_docs:
+        raw = d.get("mobile_number") or d.get("work_phone")
+        phone = normalize_phone_intl(raw)
+        base = {"employee_id": d.get("employee_id"), "name": d.get("name")}
+        if not phone:
+            results.append({**base, "phone": "", "status": "no_phone",
+                            "detail": "No valid WhatsApp number on file."})
+            continue
+        try:
+            res = await send_whatsapp_text(phone, message)
+            if res.get("success"):
+                results.append({**base, "phone": _mask_phone(phone), "status": "sent",
+                                "detail": "Accepted for delivery."})
+            else:
+                results.append({**base, "phone": _mask_phone(phone), "status": "failed",
+                                "detail": res.get("error") or "Provider rejected the message."})
+        except Exception as e:  # noqa: BLE001
+            results.append({**base, "phone": _mask_phone(phone), "status": "failed",
+                            "detail": str(e)})
+    return results
+
+
 # ── Fire functions ───────────────────────────────────────────────
 async def _already_fired(scope: str, key: str, fire_date: str) -> bool:
     return await db[FIRE_LOG_COLLECTION].find_one(
@@ -650,3 +691,46 @@ async def send_now_endpoint(employee_id: str = Query(...), branch: Optional[str]
     if role not in GLOBAL_EDIT_ROLES:
         raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can send the COO report.")
     return await fire_coo_summary(force=True)
+
+
+@router.post("/test-whatsapp")
+async def test_whatsapp_endpoint(employee_id: str = Query(...), branch: str = Query(...)):
+    """Send a one-tap TEST WhatsApp to a store's daily-summary recipients
+    (manager + director) and return a PER-RECIPIENT delivery status so the
+    director can verify, before relying on it, that each person is reachable.
+
+    This bypasses the store's WhatsApp on/off toggle on purpose — it's a
+    delivery test. In-app is NOT sent (this only verifies WhatsApp)."""
+    role = await _get_role(employee_id)
+    canonical = normalize_branch(branch)
+    master = await _branch_master()
+    branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+    if not branch_doc:
+        raise HTTPException(404, f"Unknown branch '{branch}'")
+    if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+        raise HTTPException(403, "You can only test stores you direct.")
+
+    label = branch_doc.get("name") or canonical
+    settings = await get_summary_settings()
+    rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["manager", "director"], branch_doc)
+    docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
+
+    now = _now_uae()
+    message = (
+        f"🔔 *Nishka One — TEST*\n"
+        f"This is a test of the *{label}* Walk-In Daily Summary WhatsApp.\n"
+        f"If you received this, your daily summary delivery is working.\n"
+        f"Sent {now.strftime('%d/%m/%Y %H:%M')} (UAE)"
+    )
+
+    if not docs:
+        return {"branch": canonical, "label": label, "results": [],
+                "sent": 0, "failed": 0, "no_phone": 0,
+                "message": "No manager/director is assigned to this store yet."}
+
+    results = await _test_whatsapp_per_recipient(docs, message)
+    sent = sum(1 for r in results if r["status"] == "sent")
+    failed = sum(1 for r in results if r["status"] == "failed")
+    no_phone = sum(1 for r in results if r["status"] == "no_phone")
+    return {"branch": canonical, "label": label, "results": results,
+            "sent": sent, "failed": failed, "no_phone": no_phone}
