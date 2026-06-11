@@ -1,5 +1,45 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Branch-scoped dashboards + manager view-only targets (v213.156)
+
+User (BARSHA manager SUNIL 065) reported: Top Salespeople showed ALL branches to
+every viewer; the Set-Targets list was EMPTY for managers; and asked whether a
+manager should set targets or only the director.
+
+ROOT CAUSE (empty list): `helpers/branch_scope.get_user_allowed_branches` read
+`users.branch` for the stationed-branch fallback, but employees store their
+station in `users.branch_id` (the `branch` field is empty). So managers — and
+any director without `assigned_branches`/director-mapping — got an EMPTY scope
+(`allowed=[]`) and saw NObody. Fixed: projection + fallback now read
+`branch or branch_id`. (e.g. 065 → ['BARSHA'], director 012 → ['BARSHA'].)
+
+PRIVACY (Top Salespeople leak): the leaderboard endpoint took no viewer and
+applied no branch scope — everyone saw every branch. Fixed:
+  • `incentive.py top_salespeople_leaderboard` + `exports.py top_salespeople_pdf`
+    now accept `employee_id` and scope via `get_user_allowed_branches`
+    (manager → own branch, director → directed branches, HQ → all). Out-of-scope
+    / explicit-branch-outside-scope → empty.
+  • `top-salespeople.tsx` now passes `employee_id` to both the list + PDF.
+
+PRIVACY (Incentive Audit leak): `/incentive-audit` + `/incentive-audit-pdf` had
+no viewer scope. Fixed the same way (employee_id + get_user_allowed_branches;
+out-of-scope forces a no-match so the normal empty response shape flows).
+`incentive-audit.tsx` now passes employee_id to list + PDF.
+
+PERMISSION MODEL (user chose: only Director+HQ set targets; managers view-only):
+  • Backend already blocked managers from SAVING targets. Frontend
+    `employee-sales-targets.tsx` now mirrors it: `canSaveTargets =` director/coo/
+    chairman/md/superadmin/hr; for anyone else `canEditBranch()` returns false
+    (all rows VIEW-ONLY) + a new "View only — targets are set by your branch
+    Director" banner replaces the misleading "you can edit" one.
+
+Verified: live pytest `tests/test_v213_156_top_salespeople_branch_scope.py`
+(5 pass — branch_id fallback, Top Salespeople scoped per role, manager can now
+VIEW their team, director scope preserved, Incentive Audit scoped). SUNIL: 0→10
+BARSHA salespeople; COO still sees all (61). Set-Targets screenshot for COO
+shows full edit access. ⚠️ Production REDEPLOY needed.
+
+
 ## 2026-06-11 (fork) — Walk-In Daily-tab per-store breakdown, all stores, HO removed (v213.155)
 
 ADDENDUM (v213.156): added a "vs yesterday" trend arrow per store on the Daily-tab

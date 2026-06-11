@@ -403,11 +403,16 @@ export default function EmployeeSalesTargets() {
   // an empty set, so the page was unusable.
   const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md', 'hr']);
   const bypassLock = ROLES_BYPASS_LOCK.has(userRole);
+  // Only Directors + HQ roles may EDIT/SAVE targets (mirrors the backend allow-list
+  // in set_employee_targets_bulk). Everyone else (e.g. branch managers) is
+  // strictly VIEW-ONLY — they can see their team's targets but not change them.
+  const canSaveTargets = FALLBACK_ALLOWED_ROLES.includes(userRole);
   const canEditBranch = useCallback((branch?: string) => {
+    if (!canSaveTargets) return false; // view-only role (manager, etc.)
     if (bypassLock) return true;
     if (!primaryBranchKey) return true; // no primary set → fallback to current behaviour
     return canonBranch(branch) === primaryBranchKey;
-  }, [bypassLock, primaryBranchKey]);
+  }, [canSaveTargets, bypassLock, primaryBranchKey]);
 
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
@@ -566,9 +571,20 @@ export default function EmployeeSalesTargets() {
               </View>
             </View>
 
+            {/* View-only roles (e.g. branch managers) — clear they cannot edit. */}
+            {!canSaveTargets && (
+              <View style={styles.primaryBranchBanner} data-testid="view-only-banner">
+                <Ionicons name="eye-outline" size={14} color="#1E40AF" />
+                <Text style={styles.primaryBranchText}>
+                  <Text style={styles.primaryBranchStrong}>View only.</Text> You can view your branch's
+                  salesperson targets. Targets are set by your branch <Text style={styles.primaryBranchStrong}>Director</Text>.
+                </Text>
+              </View>
+            )}
+
             {/* Primary branch lock banner — clarifies what's editable when a
                 director oversees multiple branches but owns only one. */}
-            {!bypassLock && primaryBranchKey && (
+            {canSaveTargets && !bypassLock && primaryBranchKey && (
               <View style={styles.primaryBranchBanner} data-testid="primary-branch-banner">
                 <Ionicons name="lock-closed-outline" size={14} color="#1E40AF" />
                 <Text style={styles.primaryBranchText}>

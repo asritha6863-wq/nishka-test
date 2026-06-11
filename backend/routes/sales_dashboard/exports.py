@@ -1701,6 +1701,7 @@ async def incentive_audit_pdf(
     month: int = Query(..., ge=1, le=12),
     branch: Optional[str] = Query(None),
     min_topup_aed: float = Query(0.5, ge=0),
+    employee_id: Optional[str] = Query(None),
 ):
     """Renders the Incentive Audit page as a downloadable PDF. Same data,
     same threshold, just paginated rows + a summary KPI strip up top."""
@@ -1709,6 +1710,7 @@ async def incentive_audit_pdf(
 
     data = await incentive_audit(
         year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
+        employee_id=employee_id,
     )
     summary = data.get("summary") or {}
     salespeople = data.get("salespeople") or []

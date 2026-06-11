@@ -397,6 +397,7 @@ async def incentive_audit(
     month: int = Query(..., ge=1, le=12),
     branch: str | None = Query(None),
     min_topup_aed: float = Query(0.0, ge=0),
+    employee_id: Optional[str] = Query(None, description="Viewer — scopes the audit to their branch(es); HQ roles see all"),
 ):
     """Per-salesperson incentive recompute with the corrected pieces math.
 
@@ -439,6 +440,18 @@ async def incentive_audit(
         variants.update(get_all_variants(branch.upper()))
         if variants:
             match["branch"] = {"$in": list(variants)}
+
+    # Viewer scoping (privacy): a manager/director only sees their own branch(es);
+    # HQ roles (None) see all. Out-of-scope → force an impossible match so the
+    # pipeline returns 0 rows and the normal (fully-shaped) empty response flows.
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches, branch_match_regex, normalize_branch
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            if not allowed or (branch and normalize_branch(branch) not in set(allowed)):
+                match["branch"] = "__NONE__"
+            elif not branch:
+                match["$or"] = [{"branch": branch_match_regex(b)} for b in allowed]
 
     pipe = [
         {"$match": match},

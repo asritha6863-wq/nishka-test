@@ -73,7 +73,7 @@ export default function IncentiveAuditPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params: any = { year, month, min_topup_aed: 0.5 };
+      const params: any = { year, month, min_topup_aed: 0.5, employee_id: user?.employee_id };
       if (branch) params.branch = branch;
       const r = await api.get('/sales-dashboard/incentive-audit', { params });
       setData(r.data);
@@ -215,7 +215,7 @@ export default function IncentiveAuditPage() {
         </TouchableOpacity>
         <PdfDownloadButton
           endpoint="/sales-dashboard/incentive-audit-pdf"
-          params={{ year, month, ...(branch ? { branch } : {}), min_topup_aed: 0.5 }}
+          params={{ year, month, ...(branch ? { branch } : {}), min_topup_aed: 0.5, employee_id: user?.employee_id }}
           label="PDF"
           disabled={!data?.salespeople?.length}
           testID="audit-pdf-btn"
