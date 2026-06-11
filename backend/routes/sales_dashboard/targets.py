@@ -202,6 +202,15 @@ async def set_employee_targets_bulk(
     audit_inserts = []
     now_iso = datetime.now(timezone.utc).isoformat()
 
+    # v213.152 — Bind every target to a stable employee_id (not a fuzzy name).
+    # Misspelled / variant names (e.g. "BELCHMAN JR ONGAYO" vs "...ONGAYAO")
+    # previously created duplicate targets across branches that the dashboard
+    # summed/scattered. Resolve all names ONCE, then store employee_id and
+    # de-dupe by it so a person has exactly one target per (year, month).
+    from helpers.salesperson_match import resolve_salesperson_codes
+    _id_map = await resolve_salesperson_codes(
+        db, [str(it.get("employee_name") or "") for it in data])
+
     for item in data:
         emp_name = item["employee_name"].upper()
         # Skip Excel/validation artefacts (e.g. "VALID") that surface as
@@ -213,6 +222,12 @@ async def set_employee_targets_bulk(
         year = item["year"]
         new_sales = float(item.get("target_amount") or 0)
         new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
+
+        # v213.152 — resolve to a stable employee_id (do NOT rename the row:
+        # dashboards still join target<->sales by name, and the sales-invoice
+        # spelling must be preserved). We only ADD employee_id and de-dupe by it.
+        _hit = _id_map.get(item.get("employee_name")) or _id_map.get(emp_name)
+        resolved_id = _hit["code"] if _hit else None
 
         # Primary-branch lock: directors can only mutate rows of their primary store.
         if enforce_lock and _canon_branch(branch) != actor_primary_key:
@@ -238,6 +253,8 @@ async def set_employee_targets_bulk(
         }
         if new_gp is not None:
             set_doc["gp_target_amount"] = new_gp
+        if resolved_id:
+            set_doc["employee_id"] = resolved_id
 
         await db[EMP_TARGETS_COL].update_one(
             {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
@@ -254,12 +271,19 @@ async def set_employee_targets_bulk(
         # target (user saved 36,200, screen showed 41,200 = 36,200 + a stale
         # 5,000 KARAMA row). The save just declared the authoritative branch,
         # so drop any other-branch rows for the same person+period.
-        stale = await db[EMP_TARGETS_COL].delete_many({
-            "employee_name": emp_name,
-            "month": month,
-            "year": year,
-            "branch": {"$ne": branch},
-        })
+        stale = await db[EMP_TARGETS_COL].delete_many(
+            {
+                "employee_id": resolved_id,
+                "month": month,
+                "year": year,
+                "$or": [{"branch": {"$ne": branch}}, {"employee_name": {"$ne": emp_name}}],
+            } if resolved_id else {
+                "employee_name": emp_name,
+                "month": month,
+                "year": year,
+                "branch": {"$ne": branch},
+            }
+        )
         consolidated += stale.deleted_count
 
         # Audit entries: one per changed field
@@ -595,7 +619,19 @@ async def upload_employee_targets_excel(
     audit_inserts: List[Dict] = []
     errors: List[str] = []
 
-    for row_idx, row in enumerate(ws.iter_rows(min_row=header_row_idx + 1, values_only=True), start=header_row_idx + 1):
+    # v213.152 — bind each row to a stable employee_id (like the manual grid) so
+    # an uploaded sheet can't create misspelled-name / wrong-branch duplicates.
+    from helpers.salesperson_match import resolve_salesperson_codes
+    all_rows = list(ws.iter_rows(min_row=header_row_idx + 1, values_only=True))
+    _names = []
+    for _r in all_rows:
+        try:
+            _names.append(str(_r[col_idx["employee_name"]] or "").strip().upper())
+        except Exception:
+            pass
+    _id_map = await resolve_salesperson_codes(db, _names)
+
+    for row_idx, row in enumerate(all_rows, start=header_row_idx + 1):
         try:
             name = str(row[col_idx["employee_name"]] or "").strip().upper()
             br = str(row[col_idx["branch"]] or "").strip().upper()
@@ -619,22 +655,31 @@ async def upload_employee_targets_excel(
         if not overwrite and prev:
             continue
 
+        resolved_id = (_id_map.get(name) or {}).get("code")
+        set_fields = {
+            **key,
+            "target_amount": sales_t,
+            "gp_target_amount": gp_t,
+            "updated_at": datetime.now(timezone.utc),
+        }
+        if resolved_id:
+            set_fields["employee_id"] = resolved_id
         await db.employee_sales_targets.update_one(
             key,
-            {"$set": {
-                **key,
-                "target_amount": sales_t,
-                "gp_target_amount": gp_t,
-                "updated_at": datetime.now(timezone.utc),
-            }, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+            {"$set": set_fields, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
             upsert=True,
         )
-        # v213.147 — single-target-per-month invariant (see set_employee_targets_bulk).
-        # Drop stale other-branch rows so a branch change can't leave a duplicate
-        # that the dashboard would sum into an inflated GP target.
-        await db.employee_sales_targets.delete_many({
-            "employee_name": name, "year": yy, "month": mo, "branch": {"$ne": br},
-        })
+        # v213.147/152 — single-target-per-month invariant. Drop stale rows for
+        # the same person (by employee_id when known, else name) at any other
+        # branch / name spelling so a branch change can't leave a duplicate.
+        await db.employee_sales_targets.delete_many(
+            {
+                "employee_id": resolved_id, "year": yy, "month": mo,
+                "$or": [{"branch": {"$ne": br}}, {"employee_name": {"$ne": name}}],
+            } if resolved_id else {
+                "employee_name": name, "year": yy, "month": mo, "branch": {"$ne": br},
+            }
+        )
         if prev:
             updated += 1
         else:
@@ -1755,12 +1800,24 @@ async def get_performance_review(
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
-    target_map: dict = {}
+    # v213.152 — key targets by BOTH employee_id and name so the join survives
+    # sales-invoice vs HR name-spelling differences (the BELCHMAN JR bug).
+    target_by_name: dict = {}
+    target_by_id: dict = {}
     async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
-        sp_name = (t.get("employee_name") or "").upper().strip()
         gp_t = t.get("gp_target_amount")
-        if gp_t is not None and gp_t > 0:
-            target_map[sp_name] = float(gp_t)
+        if gp_t is None or gp_t <= 0:
+            continue
+        nm = (t.get("employee_name") or "").upper().strip()
+        if nm:
+            target_by_name[nm] = float(gp_t)
+        if t.get("employee_id"):
+            target_by_id[str(t["employee_id"])] = float(gp_t)
+
+    # Resolve each sales-person name to its employee_id via the shared alias
+    # matcher, so a target bound to employee_id matches regardless of spelling.
+    from helpers.salesperson_match import resolve_salesperson_codes
+    sp_codes = await resolve_salesperson_codes(db, list(by_sp.keys()))
 
     # Branch scope
     allowed_branches: Optional[set] = None
@@ -1774,7 +1831,11 @@ async def get_performance_review(
         branch_norm = normalize_branch(info["branch"])
         if allowed_branches is not None and branch_norm not in allowed_branches:
             continue
-        target = target_map.get(sp.upper().strip(), 0.0)
+        sp_id = (sp_codes.get(sp) or {}).get("code")
+        if sp_id and str(sp_id) in target_by_id:
+            target = target_by_id[str(sp_id)]
+        else:
+            target = target_by_name.get(sp.upper().strip(), 0.0)
         # Achievement % is GP-actual vs GP-target (matches the director's chosen metric)
         ach_pct = round((info["total_gp"] / target) * 100, 1) if target else None
         gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0

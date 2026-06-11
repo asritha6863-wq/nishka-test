@@ -1,0 +1,53 @@
+{
+  "ts": "2026-06-10T15:46:14.737509+00:00",
+  "deleted": [
+    {
+      "_id": "6a0dcf014df29d75c15cbf43",
+      "employee_id": "Z999",
+      "employee_name": "REAL_NAIVE_TS_6652ec",
+      "branch": "BARSHA",
+      "month": 12,
+      "year": 2099,
+      "target_amount": 0,
+      "gp_target_amount": 0,
+      "updated_at": "2026-05-15T07:57:44+00:00",
+      "assigned_by": "TEST"
+    },
+    {
+      "_id": "6a0dcf90fc4e24dd38ab18a7",
+      "employee_id": "Z999",
+      "employee_name": "REAL_NAIVE_TS_4bce0c",
+      "branch": "BARSHA",
+      "month": 12,
+      "year": 2099,
+      "target_amount": 0,
+      "gp_target_amount": 0,
+      "updated_at": "2026-05-15T07:57:44+00:00",
+      "assigned_by": "TEST"
+    },
+    {
+      "_id": "6a0dd0036fb71692b50e130c",
+      "employee_id": "Z999",
+      "employee_name": "REAL_NAIVE_TS_a8fd17",
+      "branch": "BARSHA",
+      "month": 12,
+      "year": 2099,
+      "target_amount": 0,
+      "gp_target_amount": 0,
+      "updated_at": "2026-05-15T07:57:44+00:00",
+      "assigned_by": "TEST"
+    },
+    {
+      "_id": "6a01c1e0dd26d34bba2936e9",
+      "employee_name": "AFNAS",
+      "branch": "MUSAFFAH",
+      "year": 2026,
+      "month": 5,
+      "created_at": "2026-05-11 11:47:44.912000",
+      "gp_target_amount": 0.0,
+      "target_amount": 0.0,
+      "updated_at": "2026-06-04 11:41:02.612000",
+      "employee_id": "057"
+    }
+  ]
+}
