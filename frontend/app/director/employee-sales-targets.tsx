@@ -24,6 +24,8 @@ import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 interface Salesperson {
   sales_person: string;
   branch: string;
+  hr_branch?: string;
+  branch_mismatch?: boolean;
   total_sales: number;
   total_profit: number;
   invoice_count?: number;
@@ -969,7 +971,15 @@ export default function EmployeeSalesTargets() {
                         <Ionicons name="time-outline" size={13} color={Colors.textSecondary} />
                       </TouchableOpacity>
                     </View>
-                    <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
+                    <View style={styles.estBranchLine}>
+                      <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
+                      {sp.branch_mismatch && !!sp.hr_branch && (
+                        <View style={styles.estMismatchBadge} data-testid={`est-mismatch-${sp.sales_person}`}>
+                          <Ionicons name="swap-horizontal" size={9} color="#92400E" />
+                          <Text style={styles.estMismatchText} numberOfLines={1}>HR: {sp.hr_branch}</Text>
+                        </View>
+                      )}
+                    </View>
 
                     {/* Bottom: 3-column metric strip — full width, no name competing. */}
                     <View style={styles.rowMetrics}>
@@ -1959,6 +1969,9 @@ const styles = StyleSheet.create({
   rowMetrics: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
   rowName: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.textPrimary, minWidth: 120 },
   rowBranch: { fontSize: 10, color: Colors.textSecondary, marginTop: 0, textTransform: 'uppercase' },
+  estBranchLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
+  estMismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF3C7', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
+  estMismatchText: { fontSize: 9, fontWeight: '700', color: '#92400E', textTransform: 'uppercase' },
   numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'center' },
   numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase', textAlign: 'center' },
   inputCol: { flex: 1.2, alignItems: 'flex-end' },

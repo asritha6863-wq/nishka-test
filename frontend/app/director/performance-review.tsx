@@ -21,6 +21,8 @@ interface CatRow { category: string; sales: number; gp: number; gp_pct: number; 
 interface ReviewRow {
   salesperson: string;
   branch: string;
+  hr_branch?: string;
+  branch_mismatch?: boolean;
   sales: number;
   gp_target: number;
   gap: number;
@@ -385,7 +387,15 @@ export default function PerformanceReview() {
                       <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
                       <View style={{ flex: 1.6, minWidth: 0 }}>
                         <Text style={styles.rowName} numberOfLines={1}>{(r.salesperson || '').split(/\s+/).slice(0, 2).join(' ')}</Text>
-                        <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
+                        <View style={styles.branchLine}>
+                          <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
+                          {r.branch_mismatch && !!r.hr_branch && (
+                            <View style={styles.mismatchBadge} data-testid={`pr-mismatch-${r.salesperson}`}>
+                              <Ionicons name="swap-horizontal" size={9} color="#92400E" />
+                              <Text style={styles.mismatchText} numberOfLines={1}>HR: {r.hr_branch}</Text>
+                            </View>
+                          )}
+                        </View>
                       </View>
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
@@ -524,6 +534,9 @@ const styles = StyleSheet.create({
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   rowBranch: { fontSize: 10, color: Colors.textSecondary, textTransform: 'uppercase' },
+  branchLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
+  mismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF3C7', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
+  mismatchText: { fontSize: 9, fontWeight: '700', color: '#92400E', textTransform: 'uppercase' },
   numCol: { flex: 1, alignItems: 'flex-end' },
   numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
   numTarget: { fontSize: 9, color: Colors.textSecondary },

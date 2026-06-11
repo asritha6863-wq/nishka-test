@@ -1850,6 +1850,8 @@ async def get_performance_review(
         results.append({
             "salesperson": sp,
             "branch": s["branch"],
+            "hr_branch": s.get("hr_branch", ""),
+            "branch_mismatch": s.get("branch_mismatch", False),
             "sales": round(sales, 2),
             "gp_target": round(target, 2),
             "gap": round(gp - target, 2) if target else 0.0,

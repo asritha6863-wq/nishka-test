@@ -519,10 +519,19 @@ async def aggregate_salespeople_performance(
 
     Roster (v213.160): the grid lists EVERY active sales-eligible employee — even
     with ZERO sales this month — so targets can be set before they start selling.
-    Their `branch` is the HR posting branch (users.branch_id) so Employee-Management
-    moves reflect immediately. Sales-only names with no eligible user record keep
-    their primary (highest-sales) branch. Scoping precedence: directees (name) >
-    allowed branches (by the RESOLVED branch). Global roles see all.
+
+    Branch attribution (v213.162 — user-approved "count GP at the store where the
+    bill was rung"): an employee WITH sales is displayed (and grouped) under their
+    PRIMARY INVOICE BRANCH — the store where they actually rang most of their
+    bills — so the per-branch GP totals on Performance Review / Set-Targets reconcile
+    exactly with the Set-Targets store card (`/branch-targets/comprehensive`, which
+    sums GP by the invoice branch). ZERO-sales roster staff (no invoices yet) keep
+    their HR posting branch (users.branch_id) so an Employee-Management move still
+    surfaces them under their new store for target-setting. Each entry also carries
+    `hr_branch` (the HR posting branch) and `branch_mismatch` (True when a seller's
+    invoice branch differs from their HR branch) so the UI can flag people selling
+    away from their posted store. Scoping precedence: directees (name) > allowed
+    branches (by the RESOLVED display branch). Global roles see all.
     """
     import calendar
     from helpers.branch_scope import (
@@ -644,10 +653,22 @@ async def aggregate_salespeople_performance(
         has_sales = key in raw
         if not is_elig and not has_sales:
             continue
-        # HR posting branch for active staff (reflects Employee-Management moves);
-        # primary sales branch for sales-only names with no eligible user record.
-        disp_branch = (eligible_branch.get(key) or sales_branch.get(key) or "") if is_elig \
-            else sales_branch.get(key, "")
+        hr_branch = eligible_branch.get(key, "")            # HR posting (users.branch_id)
+        invoice_branch = sales_branch.get(key, "")          # primary (highest-sales) invoice branch
+        # v213.162 — count GP at the store where the bill was rung: a SELLER is
+        # displayed under their primary invoice branch (so the per-branch GP
+        # reconciles with the Set-Targets store card). Zero-sales roster staff
+        # keep their HR posting branch so an Employee-Management move surfaces
+        # them under their new store for target-setting.
+        if has_sales:
+            disp_branch = invoice_branch or hr_branch
+        else:
+            disp_branch = hr_branch or invoice_branch
+        # Flag when a seller's invoice branch differs from their HR posting.
+        branch_mismatch = bool(
+            has_sales and hr_branch and invoice_branch
+            and _nbr(invoice_branch) != _nbr(hr_branch)
+        )
 
         # Explicit branch filter (e.g. a branch dropdown).
         if branch_norm is not None and _nbr(disp_branch) != branch_norm:
@@ -670,6 +691,8 @@ async def aggregate_salespeople_performance(
                 "precious_making": 0, "uncut_making": 0, "categories": {},
             }
         s["branch"] = disp_branch
+        s["hr_branch"] = hr_branch
+        s["branch_mismatch"] = branch_mismatch
         sp_map[key] = s
 
     return sp_map, blocked_names

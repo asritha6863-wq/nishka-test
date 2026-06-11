@@ -153,6 +153,8 @@ async def get_performance_dashboard(
         results.append({
             "sales_person": sp_name,
             "branch": s["branch"],
+            "hr_branch": s.get("hr_branch", ""),
+            "branch_mismatch": s.get("branch_mismatch", False),
             "total_sales": round(s["total_sales"], 2),
             "total_net": round(s["total_net"], 2),
             "total_profit": round(s["total_profit"], 2),
