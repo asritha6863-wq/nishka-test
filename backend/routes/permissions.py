@@ -9,7 +9,7 @@ import logging
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS
+from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS, get_canonical_rbac_modules, rbac_module_label
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -981,6 +981,186 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
             {"modules_changed": changed_modules}, before=before_perms, after=permissions)
     
     return {"message": f"Permissions updated for role: {role}", "role": role, "permissions": permissions}
+
+@router.get("/permissions/matrix/export")
+async def export_permissions_matrix():
+    """Download the FULL Roles × Modules × Actions RBAC matrix as CSV (read-only).
+
+    One row per (role, module). Y/N column per action (view, add, update, delete,
+    export, approve, publish, assign). Covers system roles + custom roles. Effective
+    permissions = role defaults overlaid with any saved overrides (same as
+    /permissions), so re-importing an unedited file is a no-op.
+    """
+    import csv
+    import io as _io
+    from datetime import datetime as _dt
+
+    modules = get_canonical_rbac_modules()
+    saved_roles = await db.custom_roles.find({}, {"_id": 0}).to_list(200)
+    role_name = {}
+    for r in saved_roles:
+        if r.get("role_id"):
+            role_name[r["role_id"]] = r.get("name") or r["role_id"].replace("_", " ").title()
+    role_ids = list(SYSTEM_ROLES) + [
+        r["role_id"] for r in saved_roles if r.get("role_id") and r["role_id"] not in SYSTEM_ROLES
+    ]
+
+    saved_perms = await db.rbac_permissions.find({}, {"_id": 0}).to_list(200)
+    saved_by_role = {p.get("role"): (p.get("permissions") or {}) for p in saved_perms}
+
+    buf = _io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["role_id", "role_name", "module_key", "module_name"] + list(ALL_ACTIONS))
+    for rid in role_ids:
+        rname = role_name.get(rid) or rid.replace("_", " ").title()
+        eff = dict(DEFAULT_RBAC_PERMISSIONS.get(rid, {}))
+        eff.update(saved_by_role.get(rid, {}))
+        for mk in modules:
+            acts = eff.get(mk, []) or []
+            if not isinstance(acts, list):
+                acts = []
+            row = [rid, rname, mk, rbac_module_label(mk)] + ["Y" if a in acts else "N" for a in ALL_ACTIONS]
+            writer.writerow(row)
+    buf.seek(0)
+    fname = f"permissions_matrix_{_dt.now().strftime('%Y%m%d')}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+_MATRIX_TRUE_CELLS = {"Y", "YES", "TRUE", "1", "X", "✓", "✔"}
+
+
+@router.post("/permissions/matrix/import")
+async def import_permissions_matrix(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True, description="When true (default) compute changes WITHOUT writing"),
+    changed_by: str = Query("system"),
+):
+    """Import an edited permissions-matrix CSV (the format produced by
+    /permissions/matrix/export).
+
+    dry_run=true (default) → returns the exact per-role changes (added/removed
+    actions per module) WITHOUT writing anything — used to preview before confirm.
+    dry_run=false → applies the changes via the standard role-update path
+    (audit-logged, user overrides + module visibility synced). The SuperAdmin row
+    is always ignored (its permissions are immutable). Unknown roles/modules are
+    skipped with a warning. Partial CSVs are supported (only listed modules change).
+    """
+    import csv
+    import io as _io
+
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    reader = csv.DictReader(_io.StringIO(text))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="Empty or unreadable CSV file")
+    header_lc = {(h or "").strip().lower() for h in reader.fieldnames}
+    if not {"role_id", "module_key"}.issubset(header_lc):
+        raise HTTPException(
+            status_code=400,
+            detail="CSV must include 'role_id' and 'module_key' columns plus action columns "
+                   "(view, add, update, delete, export, approve, publish, assign).",
+        )
+
+    canonical = set(get_canonical_rbac_modules())
+    valid_roles = set(SYSTEM_ROLES)
+    async for r in db.custom_roles.find({}, {"_id": 0, "role_id": 1}):
+        if r.get("role_id"):
+            valid_roles.add(r["role_id"])
+
+    def cell(row: dict, name: str) -> str:
+        for k, v in row.items():
+            if (k or "").strip().lower() == name:
+                return (v or "").strip()
+        return ""
+
+    incoming: Dict[str, Dict[str, list]] = {}
+    warnings: List[str] = []
+    unknown_roles = set()
+    rownum = 1
+    for row in reader:
+        rownum += 1
+        rid = cell(row, "role_id")
+        mk = cell(row, "module_key")
+        if not rid or not mk:
+            continue
+        if rid not in valid_roles:
+            unknown_roles.add(rid)
+            continue
+        if mk not in canonical:
+            warnings.append(f"Row {rownum}: unknown module '{mk}' ignored")
+            continue
+        granted = [a for a in ALL_ACTIONS if cell(row, a).upper() in _MATRIX_TRUE_CELLS]
+        incoming.setdefault(rid, {})[mk] = granted
+    if unknown_roles:
+        warnings.append(f"Unknown roles ignored: {', '.join(sorted(unknown_roles))}")
+    if not incoming:
+        raise HTTPException(status_code=400, detail="No valid (role, module) rows found in CSV")
+
+    saved_perms = await db.rbac_permissions.find({}, {"_id": 0}).to_list(200)
+    saved_by_role = {p.get("role"): (p.get("permissions") or {}) for p in saved_perms}
+
+    role_changes = []
+    apply_plan: Dict[str, dict] = {}
+    col_actions = set(ALL_ACTIONS)
+    for rid, mods in incoming.items():
+        eff = dict(DEFAULT_RBAC_PERMISSIONS.get(rid, {}))
+        eff.update(saved_by_role.get(rid, {}))
+        new_perms = dict(eff)
+        changes = {}
+        for mk, acts in mods.items():
+            old = set(eff.get(mk, []) if isinstance(eff.get(mk), list) else [])
+            # Preserve any currently-granted actions that are NOT represented as
+            # CSV columns (e.g. a custom 'reject' action saved in production) so a
+            # round-trip of the 8-action matrix never silently strips them.
+            preserved = {a for a in old if a not in col_actions}
+            new = set(acts) | preserved
+            new_perms[mk] = sorted(new)
+            if old != new:
+                changes[mk] = {
+                    "module_name": rbac_module_label(mk),
+                    "added": sorted(new - old),
+                    "removed": sorted(old - new),
+                }
+        if not changes:
+            continue
+        is_super = rid == "superadmin"
+        role_changes.append({
+            "role_id": rid,
+            "change_count": len(changes),
+            "changes": changes,
+            "skipped": is_super,
+            "skip_reason": "SuperAdmin permissions cannot be modified" if is_super else None,
+        })
+        if not is_super:
+            apply_plan[rid] = new_perms
+
+    role_changes.sort(key=lambda x: x["role_id"])
+    applied = []
+    if not dry_run:
+        for rid in sorted(apply_plan):
+            await update_role_permissions(rid, apply_plan[rid], changed_by)
+            applied.append(rid)
+        if applied:
+            await log_permission_change(
+                "permissions_matrix_import", "matrix", ",".join(applied), changed_by,
+                {"applied_roles": applied, "warnings": warnings},
+            )
+
+    return {
+        "dry_run": dry_run,
+        "roles_with_changes": len(role_changes),
+        "role_changes": role_changes,
+        "applied_roles": applied,
+        "warnings": warnings,
+    }
+
 
 @router.post("/permissions/reset/{role}")
 async def reset_role_permissions(role: str, reset_by: str = "system"):

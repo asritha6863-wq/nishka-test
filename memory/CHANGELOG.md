@@ -1,5 +1,59 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Roles & Permissions matrix CSV export/import (v213.158, P1 backlog)
+
+User requested an Export/Import permissions matrix (CSV) for Roles & Permissions
+to edit RBAC in Excel. Confirmed scope via ask_human: Export + Import; dry-run
+preview then confirm; system + custom roles; layout = one row per (Role, Module)
+with a Y/N column per action.
+
+Backend (`routes/permissions.py`, `helpers/permissions.py`):
+- `GET /api/permissions/matrix/export` → StreamingResponse CSV. Columns:
+  role_id, role_name, module_key, module_name, then Y/N for view, add, update,
+  delete, export, approve, publish, assign. One row per (role, module) for every
+  system + custom role. Effective permissions = role defaults overlaid with saved
+  overrides (same merge as `GET /permissions`), so re-importing an unedited export
+  is a no-op.
+- `POST /api/permissions/matrix/import` (multipart `file`, `dry_run` default true,
+  `changed_by`). dry_run=true returns `role_changes` = per-role {module: {added,
+  removed}} WITHOUT writing. dry_run=false applies via the existing
+  `update_role_permissions` (audit log + user-override + module-visibility sync),
+  then logs a `permissions_matrix_import` audit entry. SuperAdmin rows are always
+  reported but skipped (immutable). Unknown roles/modules → warnings. Partial CSVs
+  supported (only listed modules change).
+- New helpers `get_canonical_rbac_modules()` (ordered union of all default module
+  keys, superadmin first) and `rbac_module_label()`.
+
+Key correctness fix during build: a saved production action outside the 8 columns
+(`reject` on helpdesk_pending for chairman/coo/director) was being stripped on
+re-import, producing phantom "removed: reject" diffs. Import now PRESERVES any
+currently-granted action not represented as a column, so unedited round-trips are
+truly 0-change.
+
+Frontend (`app/admin/roles-permissions.tsx`):
+- Permissions tab toolbar: "Export CSV" (downloads via blob on web) + "Import CSV"
+  (web hidden file input / mobile DocumentPicker).
+- Import → dry-run → "Review permission changes" modal listing each role's module
+  changes with +add (green) / −remove (red) badges, SKIPPED tag for superadmin,
+  warnings, and a Cancel / Apply(N) footer. Nothing writes until Apply.
+
+Verification:
+- Live curl/python: export = 528 rows / 48 modules / 11 system roles; unedited
+  round-trip dry-run = 0 changes; editing manager→walk_ins reports exactly that
+  diff; superadmin edit reported+skipped.
+- Apply path proven in-process on a throwaway custom role (idempotent re-import =
+  0), cleaned up via direct DB (DELETE blocked under preview Safety Mode).
+- E2E screenshot (superadmin login): Export/Import buttons render; uploading an
+  edited CSV opens the preview modal showing "Manager · Walk Ins +export" with
+  Cancel/Apply (cancelled — system roles left untouched on the shared DB).
+- Tests `test_v213_158_permissions_matrix.py` (4 live) pass.
+
+Files: `backend/routes/permissions.py`, `backend/helpers/permissions.py`,
+`frontend/app/admin/roles-permissions.tsx`,
+`backend/tests/test_v213_158_permissions_matrix.py`.
+⚠️ Production REDEPLOY needed for the new endpoints + UI.
+
+
 ## 2026-06-11 (fork) — Performance Review GP-target matching aligned to Set-Targets (v213.157)
 
 User reported (with screenshots) that the "GP Target achieved" in the Performance

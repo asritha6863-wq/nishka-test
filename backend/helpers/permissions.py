@@ -664,6 +664,32 @@ SUPERADMIN_EQUIVALENT_IDS = {"007"}
 ALL_ACTIONS = ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
 
 
+def get_canonical_rbac_modules() -> List[str]:
+    """Ordered union of every RBAC module key across all default roles.
+
+    SuperAdmin defines the most complete set + canonical order; any extra keys
+    found only on other roles are appended afterwards. Used by the
+    permissions-matrix CSV export/import so both sides agree on the module list.
+    """
+    ordered: List[str] = []
+    seen = set()
+    role_order = ["superadmin"] + [r for r in DEFAULT_RBAC_PERMISSIONS if r != "superadmin"]
+    for role in role_order:
+        for key in DEFAULT_RBAC_PERMISSIONS.get(role, {}):
+            if key not in seen:
+                seen.add(key)
+                ordered.append(key)
+    return ordered
+
+
+def rbac_module_label(key: str) -> str:
+    """Human-friendly label for an RBAC module key (sub-modules use the known
+    label map; parent modules are prettified from the key)."""
+    if key in SUB_MODULE_LABELS:
+        return SUB_MODULE_LABELS[key]
+    return key.replace("_", " ").title()
+
+
 def is_full_access(employee_id: str = "", role: str = "") -> bool:
     """True if the user must be treated as SuperAdmin for permission checks."""
     return (role or "").strip().lower() == "superadmin" or str(employee_id) in SUPERADMIN_EQUIVALENT_IDS

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,9 @@ import {
   TextInput,
   Switch,
   Modal,
+  Platform,
 } from 'react-native';
+import { Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +21,7 @@ import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
+import * as DocumentPicker from 'expo-document-picker';
 
 // Define all modules and their permissions
 const MODULES = [
@@ -178,6 +181,13 @@ export default function RolesPermissionsPage() {
   const [cloneSource, setCloneSource] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<string[]>(['Administration', 'HR Management']);
+  // --- Permissions matrix CSV export / import (v213.158) ---
+  const [exportingMatrix, setExportingMatrix] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFile, setImportFile] = useState<any | null>(null);
+  const [importPreview, setImportPreview] = useState<any | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const matrixInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     // Ensure RBAC permissions are loaded for permission guard
@@ -217,6 +227,100 @@ export default function RolesPermissionsPage() {
       console.error('Error loading roles/permissions:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Download the full roles × modules × actions matrix as CSV (web).
+  const handleExportMatrix = async () => {
+    try {
+      setExportingMatrix(true);
+      const res = await api.get('/permissions/matrix/export', { responseType: 'blob' });
+      if (Platform.OS === 'web') {
+        const url = window.URL.createObjectURL(res.data);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `permissions_matrix_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+      } else {
+        Alert.alert('Export', 'CSV export of the permissions matrix is available on the web app.');
+      }
+    } catch (e) {
+      Alert.alert('Export failed', 'Could not export the permissions matrix.');
+    } finally {
+      setExportingMatrix(false);
+    }
+  };
+
+  // Step 1 of import: upload as a dry-run and show the per-role change preview.
+  const runImportDryRun = async (file: any) => {
+    try {
+      setImportBusy(true);
+      setImportFile(file);
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api.post('/permissions/matrix/import?dry_run=true', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setImportPreview(res.data);
+      setShowImportModal(true);
+    } catch (e: any) {
+      Alert.alert('Import error', e?.response?.data?.detail || 'Could not read the CSV file.');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handlePickImport = async () => {
+    if (Platform.OS === 'web') {
+      matrixInputRef.current?.click();
+      return;
+    }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', '*/*'],
+        copyToCacheDirectory: true,
+      });
+      if (!result.canceled && result.assets?.length) {
+        const f = result.assets[0];
+        runImportDryRun({ uri: f.uri, name: f.name || 'matrix.csv', type: 'text/csv' });
+      }
+    } catch {
+      Alert.alert('Error', 'Failed to select file');
+    }
+  };
+
+  const onWebImportFile = (e: any) => {
+    const file = e?.target?.files?.[0];
+    if (file) runImportDryRun(file);
+    if (e?.target) e.target.value = '';
+  };
+
+  const appliableRoleCount = (importPreview?.role_changes || []).filter((r: any) => !r.skipped).length;
+
+  // Step 2: apply the changes (dry_run=false).
+  const confirmImport = async () => {
+    if (!importFile) return;
+    try {
+      setImportBusy(true);
+      const fd = new FormData();
+      fd.append('file', importFile);
+      const res = await api.post(
+        `/permissions/matrix/import?dry_run=false&changed_by=${user?.employee_id || 'system'}`,
+        fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      setShowImportModal(false);
+      setImportPreview(null);
+      setImportFile(null);
+      await loadRolesAndPermissions();
+      Alert.alert('Applied', `Updated ${res.data?.applied_roles?.length || 0} role(s) from the CSV.`);
+    } catch (e: any) {
+      Alert.alert('Import failed', e?.response?.data?.detail || 'Could not apply the changes.');
+    } finally {
+      setImportBusy(false);
     }
   };
 
@@ -431,6 +535,47 @@ export default function RolesPermissionsPage() {
             </ScrollView>
           </View>
 
+          {/* CSV Export / Import toolbar (v213.158) */}
+          <View style={styles.matrixToolbar}>
+            <TouchableOpacity
+              style={[styles.matrixBtn, styles.matrixBtnExport]}
+              onPress={handleExportMatrix}
+              disabled={exportingMatrix}
+              data-testid="export-matrix-btn"
+              testID="export-matrix-btn"
+            >
+              {exportingMatrix ? (
+                <ActivityIndicator size="small" color={Colors.primary} />
+              ) : (
+                <Ionicons name="download-outline" size={16} color={Colors.primary} />
+              )}
+              <Text style={styles.matrixBtnExportText}>Export CSV</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.matrixBtn, styles.matrixBtnImport]}
+              onPress={handlePickImport}
+              disabled={importBusy}
+              data-testid="import-matrix-btn"
+              testID="import-matrix-btn"
+            >
+              {importBusy && !showImportModal ? (
+                <ActivityIndicator size="small" color={Colors.white} />
+              ) : (
+                <Ionicons name="cloud-upload-outline" size={16} color={Colors.white} />
+              )}
+              <Text style={styles.matrixBtnImportText}>Import CSV</Text>
+            </TouchableOpacity>
+            {Platform.OS === 'web' && (
+              <input
+                ref={matrixInputRef as any}
+                type="file"
+                accept=".csv,text/csv"
+                style={{ display: 'none' }}
+                onChange={onWebImportFile}
+              />
+            )}
+          </View>
+
           {/* Permissions Matrix */}
           <ScrollView style={styles.permissionsScroll}>
             {MODULES.map((category, catIndex) => (
@@ -520,6 +665,86 @@ export default function RolesPermissionsPage() {
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalSaveBtn} onPress={addRole} data-testid="save-new-role-btn">
                 <Text style={styles.modalSaveText}>{cloneSource ? 'Clone Role' : 'Add Role'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Import preview / confirm modal (v213.158) */}
+      <Modal visible={showImportModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, styles.importModalContent]} data-testid="import-preview-modal">
+            <Text style={styles.modalTitle}>Review permission changes</Text>
+            <Text style={styles.importSubtitle}>
+              {importFile?.name ? `From "${importFile.name}". ` : ''}
+              Nothing is saved until you press Apply.
+            </Text>
+
+            {(importPreview?.roles_with_changes || 0) === 0 ? (
+              <View style={styles.importEmpty}>
+                <Ionicons name="checkmark-circle-outline" size={28} color={Colors.success || '#16A34A'} />
+                <Text style={styles.importEmptyText}>No changes detected — this file matches the current permissions.</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.importScroll}>
+                {(importPreview?.role_changes || []).map((rc: any) => (
+                  <View key={rc.role_id} style={styles.importRoleBlock} data-testid={`import-role-${rc.role_id}`}>
+                    <View style={styles.importRoleHeader}>
+                      <Text style={styles.importRoleName}>{rc.role_id}</Text>
+                      {rc.skipped ? (
+                        <Text style={styles.importSkipTag}>SKIPPED · {rc.skip_reason}</Text>
+                      ) : (
+                        <Text style={styles.importChangeCount}>{rc.change_count} module(s)</Text>
+                      )}
+                    </View>
+                    {Object.entries(rc.changes || {}).map(([mk, ch]: any) => (
+                      <View key={mk} style={styles.importChangeRow}>
+                        <Text style={styles.importModuleName}>{ch.module_name || mk}</Text>
+                        <View style={styles.importBadges}>
+                          {(ch.added || []).map((a: string) => (
+                            <Text key={`a-${a}`} style={[styles.importBadge, styles.importBadgeAdd]}>+{a}</Text>
+                          ))}
+                          {(ch.removed || []).map((a: string) => (
+                            <Text key={`r-${a}`} style={[styles.importBadge, styles.importBadgeRemove]}>−{a}</Text>
+                          ))}
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+
+            {(importPreview?.warnings || []).length > 0 && (
+              <View style={styles.importWarnings}>
+                {importPreview.warnings.map((w: string, i: number) => (
+                  <Text key={i} style={styles.importWarningText}>⚠ {w}</Text>
+                ))}
+              </View>
+            )}
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => { setShowImportModal(false); setImportPreview(null); setImportFile(null); }}
+                data-testid="import-cancel-btn"
+                testID="import-cancel-btn"
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.confirmButton, (appliableRoleCount === 0 || importBusy) && styles.modalButtonDisabled]}
+                onPress={confirmImport}
+                disabled={appliableRoleCount === 0 || importBusy}
+                data-testid="import-confirm-btn"
+                testID="import-confirm-btn"
+              >
+                {importBusy ? (
+                  <ActivityIndicator size="small" color={Colors.white} />
+                ) : (
+                  <Text style={styles.confirmButtonText}>Apply{appliableRoleCount ? ` (${appliableRoleCount})` : ''}</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -862,4 +1087,60 @@ const styles = StyleSheet.create({
     color: Colors.white,
     fontWeight: '600',
   },
+
+  // --- Permissions matrix CSV export/import (v213.158) ---
+  matrixToolbar: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    alignItems: 'center',
+  },
+  matrixBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  matrixBtnExport: {
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary + '12',
+  },
+  matrixBtnExportText: { color: Colors.primary, fontWeight: '700', fontSize: 13 },
+  matrixBtnImport: { backgroundColor: Colors.primary },
+  matrixBtnImportText: { color: Colors.white, fontWeight: '700', fontSize: 13 },
+
+  importModalContent: { maxWidth: 560, maxHeight: '85%' },
+  importSubtitle: { fontSize: 12, color: Colors.textSecondary, marginBottom: 12, marginTop: -8 },
+  importScroll: { maxHeight: 380, marginBottom: 8 },
+  importEmpty: { alignItems: 'center', paddingVertical: 24, gap: 8 },
+  importEmptyText: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center' },
+  importRoleBlock: {
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+  },
+  importRoleHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  importRoleName: { fontSize: 14, fontWeight: '700', color: Colors.text, textTransform: 'capitalize' },
+  importChangeCount: { fontSize: 11, color: Colors.primary, fontWeight: '600' },
+  importSkipTag: { fontSize: 10, color: '#92400E', fontWeight: '700', flexShrink: 1, textAlign: 'right' },
+  importChangeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 3, flexWrap: 'wrap' },
+  importModuleName: { fontSize: 12, fontWeight: '600', color: Colors.text, minWidth: 120 },
+  importBadges: { flexDirection: 'row', gap: 4, flexWrap: 'wrap', flex: 1 },
+  importBadge: { fontSize: 10, fontWeight: '700', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+  importBadgeAdd: { backgroundColor: '#DCFCE7', color: '#166534' },
+  importBadgeRemove: { backgroundColor: '#FEE2E2', color: '#991B1B' },
+  importWarnings: { backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8, marginBottom: 8 },
+  importWarningText: { fontSize: 11, color: '#92400E' },
+  modalButton: { flex: 1, paddingVertical: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  modalButtonDisabled: { opacity: 0.5 },
+  cancelButton: { backgroundColor: '#F3F4F6' },
+  cancelButtonText: { color: Colors.text, fontWeight: '600' },
+  confirmButton: { backgroundColor: Colors.primary },
+  confirmButtonText: { color: Colors.white, fontWeight: '700' },
 });
