@@ -28,15 +28,20 @@ def _tokens(s: str) -> set:
 async def list_salesperson_aliases():
     """Return existing aliases, the still-unmatched sales names (with a best
     suggestion), and the employee directory for the dropdown."""
-    # Employee directory
+    # Employee directory — ACTIVE staff only (v213.165). Resigned/deactivated
+    # employees (is_active:False) must NOT appear in the picker or be offered as
+    # suggestions, so new links can't be made to someone who has left.
     employees = []
     emp_tokens = []
+    active_ids = set()
     async for u in db["users"].find(
-        {"name": {"$ne": None}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1}
+        {"name": {"$ne": None}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1}
     ):
         eid, nm = u.get("employee_id"), u.get("name")
         if not eid or not nm:
             continue
+        active_ids.add(str(eid))
         employees.append({"employee_id": eid, "name": nm, "branch_id": u.get("branch_id")})
         emp_tokens.append((eid, nm, _tokens(nm)))
     employees.sort(key=lambda e: str(e["name"]))
@@ -47,9 +52,12 @@ async def list_salesperson_aliases():
 
     resolved = await resolve_salesperson_codes(db, sales_names)
 
-    # Existing manual aliases
+    # Existing manual aliases — flag any that now point to a resigned employee
+    # (v213.165) so the admin can spot/clean them, while the link itself stays
+    # intact for historical report attribution.
     aliases = []
     async for a in db[ALIAS_COL].find({}, {"_id": 0}):
+        a["employee_active"] = str(a.get("employee_id")) in active_ids
         aliases.append(a)
     aliases.sort(key=lambda a: str(a.get("sales_name", "")))
 

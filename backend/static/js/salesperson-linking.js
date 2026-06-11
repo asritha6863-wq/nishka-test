@@ -58,9 +58,12 @@ function spLinkingHTML(data) {
   // Existing manual links
   const aliases = data.aliases || [];
   let aliasRows = aliases.map(function (a, i) {
+    var resignedTag = (a.employee_active === false)
+      ? ' <span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px" data-testid="sp-resigned-' + i + '">resigned</span>'
+      : '';
     return '<tr>'
       + '<td style="font-weight:600">' + _spEsc(a.sales_name) + '</td>'
-      + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + '</td>'
+      + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + resignedTag + '</td>'
       + '<td>' + _spEsc(a.branch_id || '') + '</td>'
       + '<td><button class="btn" style="padding:6px 12px;color:#c0392b" onclick="deleteSpAlias(' + i + ')" data-testid="sp-unlink-' + i + '">Unlink</button></td>'
       + '</tr>';

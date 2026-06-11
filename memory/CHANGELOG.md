@@ -1,5 +1,32 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Salesperson Linking hides resigned employees (v213.165)
+
+Bug (user, on production): the Salesperson Linking admin screen's "pick employee"
+dropdown + name suggestions listed RESIGNED/deactivated employees, and the Existing
+links table showed resigned people (e.g. SHARANYA/118) with no cue.
+
+Root cause: the `/api/salesperson-aliases` GET built the employee directory from
+`users.find({"name": {"$ne": None}})` with NO active filter — so all 39 resigned
+staff (is_active:False) leaked into the picker, suggestions, and the unmatched-name
+matcher.
+
+Fix (`routes/salesperson_aliases.py`):
+- Directory query now filters `is_active: {"$ne": False}` → picker + suggestions show
+  ACTIVE employees only (160 → 121; the 39 resigned excluded). No suggestion can point
+  at a resigned employee anymore.
+- Each existing alias now carries `employee_active`; the portal JS
+  (`static/js/salesperson-linking.js`) renders a red "resigned" badge next to resigned
+  employees in Existing links (SHARANYA/118, DIVIYA KODA/116, FAATHIMAAA/102,
+  MAHMOUD ASHRAF/127). Links are KEPT (not auto-deleted) so historical report
+  attribution is preserved; the admin can still Unlink.
+
+Verified: live curl (picker=121, 0 resigned ids; 4 aliases flagged) + portal screenshot
+(4 red "resigned" badges) + `test_v213_165_*` (1 live pass). ⚠️ Production redeploy needed
+(user is on api.nishkaone.nishkajewellery.com).
+
+
+
 ## 2026-06-11 (fork) — Walk-In "Store of the Day" + Branches "vs yesterday" arrows (v213.164)
 
 P3 backlog. Walk-In Tracker:
