@@ -1,5 +1,41 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Walk-In Daily-tab per-store breakdown, all stores, HO removed (v213.155)
+
+User (Walk-In tab) asked for: (1) the per-store block on the **Daily** tab (not
+just Entry) so chairman/directors see "how many came" per store; (2) ALL retail
+stores listed (only KARAMA/BARSHA/HO were showing); (3) why HO appears (it's not
+a walk-in store); (4) where the Conversion Rate comes from.
+
+Answers/changes:
+  • **Conv. Rate** explained: Daily-tab KPIs read from the bulk hourly walk-in
+    data (`db.walk_ins`). `Conv. Rate = Conversions ÷ Total Walk-Ins × 100`
+    (e.g. 5÷6 = 83.3%). No code change — just clarification.
+  • **Why only 3 stores**: the "Daily Targets by Store" block only listed stores
+    with a daily target set (KARAMA/BARSHA/HO). Fixed.
+  • **Backend `routes/walk_ins.py`**:
+    - New `WALKIN_HO_NAMES` + `list_retail_stores(allowed)` helper (reads
+      db.masters, excludes HO, scoped to caller).
+    - `shift-summary` `targets_breakdown` now lists EVERY retail store (HO
+      excluded), each with `target_set` (so "no target set" stores still show).
+    - `analytics/daily` now returns `store_breakdown` (per retail store for the
+      selected date: walk_ins, conversions, conversion_rate, daily_target,
+      target_set, current, percentage) + `is_today`. Sorted by footfall desc.
+    - `POST /walk-ins/target` now REJECTS HO (400) — HO can't have a walk-in
+      target. Deleted the stray HO target doc from `walk_in_targets`.
+  • **Frontend**:
+    - `AnalyticsViews.tsx` `DailyView`: new "Walk-Ins by Store" block between the
+      KPI cards and Employee Stats — shows footfall (`{n} walk-ins · {s} sales ·
+      {rate}%`) for every store, plus a sales-target progress bar when a target
+      is set & the date is today; "— no target set" otherwise.
+    - `EntryView.tsx`: Entry-tab breakdown now renders "no target set" for stores
+      without a target (was a 0/0 bar).
+  • VERIFIED: live pytest `tests/test_v213_155_walkin_daily_store_breakdown.py`
+    (4 pass — all retail stores listed, HO absent, HO target rejected 400);
+    screenshot shows all 7 stores on the Daily tab with progress bars for
+    KARAMA/BARSHA. ⚠️ Production REDEPLOY needed for the UI + endpoint changes.
+
+
 ## 2026-06-11 (fork) — TRUE WhatsApp delivery receipts via Engati inbound webhook (v213.154)
 
 User asked for PER-RECIPIENT TRUE delivery receipt (delivered/read/failed) vs

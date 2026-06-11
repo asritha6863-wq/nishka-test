@@ -399,6 +399,26 @@ def build_branch_filter(allowed_branches, requested_branch=None):
         return {"branch": {"$in": allowed_branches}}
     return {}
 
+
+# Head Office is never a retail walk-in store — it is excluded from every
+# walk-in store list, target and per-store breakdown.
+WALKIN_HO_NAMES = {"HO", "HEAD OFFICE"}
+
+
+async def list_retail_stores(allowed_branches=None):
+    """Canonical retail-store names (from db.masters), HO excluded, optionally
+    scoped to the caller's allowed branches. Used to list EVERY store so none
+    are hidden just because a target hasn't been set."""
+    names = set()
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1}):
+        bn = (m.get("value") or "").upper()
+        if bn and bn not in WALKIN_HO_NAMES:
+            names.add(bn)
+    if allowed_branches is not None:
+        names &= {b.upper() for b in allowed_branches}
+    return sorted(names)
+
+
 # ── Logger Assignment ────────────────────────────────────
 
 class LoggerAssignment(BaseModel):
@@ -914,25 +934,27 @@ async def get_shift_summary(
                 "branch": tb,
             }
     else:
-        # All-branches executive view: per-store breakdown of retail stores that
-        # have a target set. (Always a list so the UI can distinguish this mode.)
+        # All-branches executive view: per-store breakdown. EVERY retail store is
+        # listed (HO excluded) so none is hidden just because no target is set yet.
         targets_breakdown = []
-        target_docs = await db.walk_in_targets.find({"daily_target": {"$gt": 0}}, {"_id": 0}).to_list(100)
-        if target_docs:
-            bp = await db.walk_in_live_entries.aggregate([
-                {"$match": {"date": today, "category": "purchase"}},
-                {"$group": {"_id": "$branch", "groups": {"$sum": 1}}},
-            ]).to_list(200)
-            bpmap = {r["_id"]: r["groups"] for r in bp}
-            for t in sorted(target_docs, key=lambda x: x.get("branch", "")):
-                cur = bpmap.get(t["branch"], 0)
-                dt = t["daily_target"]
-                targets_breakdown.append({
-                    "branch": t["branch"],
-                    "daily_target": dt,
-                    "current": cur,
-                    "percentage": round((cur / dt) * 100, 1) if dt > 0 else 0,
-                })
+        store_names = await list_retail_stores()
+        bp = await db.walk_in_live_entries.aggregate([
+            {"$match": {"date": today, "category": "purchase"}},
+            {"$group": {"_id": "$branch", "groups": {"$sum": 1}}},
+        ]).to_list(200)
+        bpmap = {r["_id"]: r["groups"] for r in bp}
+        target_docs = await db.walk_in_targets.find({}, {"_id": 0}).to_list(100)
+        tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in target_docs}
+        for bn in store_names:
+            cur = bpmap.get(bn, 0)
+            dt = tmap.get(bn, 0)
+            targets_breakdown.append({
+                "branch": bn,
+                "daily_target": dt,
+                "target_set": dt > 0,
+                "current": cur,
+                "percentage": round((cur / dt) * 100, 1) if dt > 0 else 0,
+            })
 
     return {
         "date": today,
@@ -976,6 +998,8 @@ async def set_walk_in_target(
 
     role = user.get("role", "")
     branch_upper = body.branch.upper()
+    if branch_upper in WALKIN_HO_NAMES:
+        raise HTTPException(400, "Head Office is not a walk-in store; it cannot have a walk-in target.")
 
     # Permission check: branch mgmt for own branch, operational for any
     operational_roles = ["coo", "md", "chairman", "superadmin", "hr"]
@@ -1731,6 +1755,54 @@ async def daily_analytics(
             label = f"{h-12}-{h-11}"
         hourly_groups.append({"hour": h, "label": label, "groups": g, "customers": c})
 
+    # ── Per-store breakdown (footfall + sales-target progress) ──
+    # For the Daily tab: EVERY retail store the viewer can see (HO excluded),
+    # showing that date's walk-ins/conversions and — for today — the sales-target
+    # progress. Lets chairman/directors see "how many came" per store at a glance.
+    uae_today = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
+    is_today = (date == uae_today)
+    scope = [branch.upper()] if branch else allowed
+    store_names = await list_retail_stores(scope)
+
+    sb_match = {"date": date}
+    if branch:
+        sb_match["branch"] = branch.upper()
+    elif allowed is not None:
+        sb_match["branch"] = {"$in": allowed}
+    wb = await db.walk_ins.aggregate([
+        {"$match": sb_match},
+        {"$group": {"_id": "$branch", "walk_ins": {"$sum": "$walk_in_count"},
+                    "conversions": {"$sum": "$conversion_count"}}},
+    ]).to_list(200)
+    wbmap = {r["_id"]: r for r in wb}
+    pb = await db.walk_in_live_entries.aggregate([
+        {"$match": {"date": date, "category": "purchase"}},
+        {"$group": {"_id": "$branch", "groups": {"$sum": 1}}},
+    ]).to_list(200)
+    pbmap = {r["_id"]: r["groups"] for r in pb}
+    tdocs = await db.walk_in_targets.find({}, {"_id": 0}).to_list(100)
+    tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in tdocs
+            if t["branch"].upper() not in WALKIN_HO_NAMES}
+
+    store_breakdown = []
+    for bn in store_names:
+        wrec = wbmap.get(bn, {})
+        wi = wrec.get("walk_ins", 0)
+        cv = wrec.get("conversions", 0)
+        dt = tmap.get(bn, 0)
+        cur = pbmap.get(bn, 0)
+        store_breakdown.append({
+            "branch": bn,
+            "walk_ins": wi,
+            "conversions": cv,
+            "conversion_rate": round(cv / wi * 100, 1) if wi > 0 else 0,
+            "daily_target": dt,
+            "target_set": dt > 0,
+            "current": cur,
+            "percentage": round(cur / dt * 100, 1) if dt > 0 else 0,
+        })
+    store_breakdown.sort(key=lambda x: (-x["walk_ins"], x["branch"]))
+
     return {
         "date": date,
         "hourly": hourly,
@@ -1741,6 +1813,8 @@ async def daily_analytics(
         "peak_count": peak_count,
         "employees": employees,
         "hourly_groups": hourly_groups,
+        "store_breakdown": store_breakdown,
+        "is_today": is_today,
     }
 
 

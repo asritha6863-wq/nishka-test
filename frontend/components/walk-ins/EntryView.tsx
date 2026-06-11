@@ -115,11 +115,15 @@ export const EntryView: React.FC<EntryViewProps> = ({
               <View key={t.branch} style={{ marginBottom: 8 }} testID={`target-row-${t.branch}`} data-testid={`target-row-${t.branch}`}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: WColors.text }}>{t.branch}</Text>
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: col }}>{t.current}/{t.daily_target} · {pct.toFixed(0)}%</Text>
+                  {t.target_set === false
+                    ? <Text style={{ fontSize: 11, color: WColors.textLight }}>no target set</Text>
+                    : <Text style={{ fontSize: 12, fontWeight: '700', color: col }}>{t.current}/{t.daily_target} · {pct.toFixed(0)}%</Text>}
                 </View>
-                <View style={liveStyles.progressTrack}>
-                  <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
-                </View>
+                {t.target_set !== false && (
+                  <View style={liveStyles.progressTrack}>
+                    <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
+                  </View>
+                )}
               </View>
             );
           })}

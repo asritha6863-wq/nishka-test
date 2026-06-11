@@ -50,6 +50,39 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
         {renderKPI('Peak Hour', data.peak_hour, 'time-outline', WColors.warning)}
       </View>
 
+      {Array.isArray(data.store_breakdown) && data.store_breakdown.length > 0 && (
+        <View style={liveStyles.leaderboard} data-testid="daily-store-breakdown">
+          <Text style={liveStyles.feedTitle}>Walk-Ins by Store</Text>
+          {data.store_breakdown.map((st: any) => {
+            const pct = Math.min(st.percentage, 100);
+            const col = st.percentage >= 100 ? '#10B981' : st.percentage >= 70 ? WColors.accent : WColors.primary;
+            return (
+              <View key={st.branch} style={{ marginBottom: 10 }} data-testid={`store-row-${st.branch}`}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>{st.branch}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>
+                    {st.walk_ins} walk-ins{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
+                  </Text>
+                </View>
+                {data.is_today && st.target_set ? (
+                  <>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 }}>
+                      <Text style={{ fontSize: 11, color: WColors.textLight }}>Sales target</Text>
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: col }}>{st.current}/{st.daily_target} · {pct.toFixed(0)}%</Text>
+                    </View>
+                    <View style={liveStyles.progressTrack}>
+                      <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
+                    </View>
+                  </>
+                ) : data.is_today ? (
+                  <Text style={{ fontSize: 11, color: WColors.textLight }}>— no target set</Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      )}
+
       {employees.length > 0 && (
         <View style={liveStyles.leaderboard} data-testid="daily-employee-leaderboard">
           <Text style={liveStyles.feedTitle}>Employee Stats</Text>
