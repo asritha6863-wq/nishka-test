@@ -1800,24 +1800,30 @@ async def get_performance_review(
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
-    # v213.152 — key targets by BOTH employee_id and name so the join survives
-    # sales-invoice vs HR name-spelling differences (the BELCHMAN JR bug).
-    target_by_name: dict = {}
-    target_by_id: dict = {}
+    #
+    # v213.157 — Match targets STRICTLY by exact UPPERCASE salesperson name,
+    # mirroring /performance (Set-Targets — the source of truth). The previous
+    # id+alias resolver (resolve_salesperson_codes) FALSELY matched distinct
+    # people (e.g. "BIBIN BABU" → another employee sharing a first name) and
+    # borrowed the wrong person's GP target, so Performance Review disagreed
+    # with Set-Targets. Dedup duplicate (name) rows for the same month — keep
+    # the most-recently-updated row — so a stale post-branch-change target row
+    # isn't picked arbitrarily (identical rule to get_performance_dashboard).
+    _tgt_best: dict = {}
     async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
+        nm = (t.get("employee_name") or "").upper().strip()
+        if not nm:
+            continue
         gp_t = t.get("gp_target_amount")
         if gp_t is None or gp_t <= 0:
             continue
-        nm = (t.get("employee_name") or "").upper().strip()
-        if nm:
-            target_by_name[nm] = float(gp_t)
-        if t.get("employee_id"):
-            target_by_id[str(t["employee_id"])] = float(gp_t)
-
-    # Resolve each sales-person name to its employee_id via the shared alias
-    # matcher, so a target bound to employee_id matches regardless of spelling.
-    from helpers.salesperson_match import resolve_salesperson_codes
-    sp_codes = await resolve_salesperson_codes(db, list(by_sp.keys()))
+        ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
+        prev = _tgt_best.get(nm)
+        if prev is None or ua_cmp >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
+            _tgt_best[nm] = t
+    target_by_name: dict = {
+        nm: float(t.get("gp_target_amount") or 0) for nm, t in _tgt_best.items()
+    }
 
     # Branch scope
     allowed_branches: Optional[set] = None
@@ -1831,11 +1837,8 @@ async def get_performance_review(
         branch_norm = normalize_branch(info["branch"])
         if allowed_branches is not None and branch_norm not in allowed_branches:
             continue
-        sp_id = (sp_codes.get(sp) or {}).get("code")
-        if sp_id and str(sp_id) in target_by_id:
-            target = target_by_id[str(sp_id)]
-        else:
-            target = target_by_name.get(sp.upper().strip(), 0.0)
+        # v213.157 — exact uppercase-name match ONLY (mirrors /performance).
+        target = target_by_name.get(sp.upper().strip(), 0.0)
         # Achievement % is GP-actual vs GP-target (matches the director's chosen metric)
         ach_pct = round((info["total_gp"] / target) * 100, 1) if target else None
         gp_pct = round((info["total_gp"] / info["total_sales"]) * 100, 2) if info["total_sales"] else 0.0
@@ -1878,6 +1881,26 @@ async def get_performance_review(
 
     results.sort(key=lambda x: (x["achievement_pct"] or 0), reverse=True)
 
+    # v213.157 — Surface GP targets that did NOT match any salesperson in the
+    # month's sales (e.g. a name-spelling mismatch between the HR target and the
+    # POS sales_person). These targets are otherwise invisible on this screen,
+    # so the user can fix the spelling via the Salesperson Linking tool. Scoped
+    # to the viewer's allowed branches so directors don't see other branches'.
+    sales_names = {(s or "").upper().strip() for s in by_sp.keys()}
+    unmatched_targets = []
+    for nm, t in _tgt_best.items():
+        if nm in sales_names:
+            continue
+        t_branch = normalize_branch(t.get("branch") or "")
+        if allowed_branches is not None and (not t_branch or t_branch not in allowed_branches):
+            continue
+        unmatched_targets.append({
+            "employee_name": t.get("employee_name") or nm,
+            "branch": t.get("branch") or "",
+            "gp_target": round(float(t.get("gp_target_amount") or 0), 2),
+        })
+    unmatched_targets.sort(key=lambda x: x["gp_target"], reverse=True)
+
     # Headline summary
     hits = sum(1 for r in results if r["status"] == "hit")
     nearly = sum(1 for r in results if r["status"] == "nearly")
@@ -1902,8 +1925,10 @@ async def get_performance_review(
             "total_gp": round(total_gp, 2),
             "total_achievement_pct": round((total_gp / total_target) * 100, 1) if total_target else None,
             "total_gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales else 0.0,
+            "unmatched_target_count": len(unmatched_targets),
         },
         "rows": results,
+        "unmatched_targets": unmatched_targets,
     }
 
 

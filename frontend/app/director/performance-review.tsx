@@ -43,6 +43,7 @@ interface Summary {
   total_gp: number;
   total_gp_pct: number;
 }
+interface UnmatchedTarget { employee_name: string; branch: string; gp_target: number; }
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -77,6 +78,8 @@ export default function PerformanceReview() {
   const [openSp, setOpenSp] = useState<string | null>(params.focus_sp || null);
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [unmatchedTargets, setUnmatchedTargets] = useState<UnmatchedTarget[]>([]);
+  const [showUnmatched, setShowUnmatched] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +88,7 @@ export default function PerformanceReview() {
       );
       setRows(res.data?.rows || []);
       setSummary(res.data?.summary || null);
+      setUnmatchedTargets(res.data?.unmatched_targets || []);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -265,6 +269,39 @@ export default function PerformanceReview() {
             </View>
           )}
 
+          {/* Unmatched GP targets — name-spelling mismatches (fix via Salesperson Linking) */}
+          {unmatchedTargets.length > 0 && (
+            <View style={styles.unmatchedBox} testID="pr-unmatched-box" data-testid="pr-unmatched-box">
+              <TouchableOpacity
+                style={styles.unmatchedHeader}
+                onPress={() => setShowUnmatched(v => !v)}
+                activeOpacity={0.7}
+                testID="pr-unmatched-toggle"
+                data-testid="pr-unmatched-toggle"
+              >
+                <Ionicons name="alert-circle-outline" size={16} color="#92400E" />
+                <Text style={styles.unmatchedTitle}>
+                  {unmatchedTargets.length} GP target{unmatchedTargets.length === 1 ? '' : 's'} not matched to a salesperson
+                </Text>
+                <Ionicons name={showUnmatched ? 'chevron-up' : 'chevron-down'} size={16} color="#92400E" />
+              </TouchableOpacity>
+              {showUnmatched && (
+                <View style={styles.unmatchedBody}>
+                  <Text style={styles.unmatchedHint}>
+                    These GP targets don&apos;t match any salesperson in this month&apos;s sales — usually a name-spelling difference. Fix the spelling in the Salesperson Linking tool (Portal) so they appear here.
+                  </Text>
+                  {unmatchedTargets.map((u, i) => (
+                    <View key={`${u.employee_name}-${i}`} style={styles.unmatchedRow} testID={`pr-unmatched-row-${i}`} data-testid={`pr-unmatched-row-${i}`}>
+                      <Text style={styles.unmatchedName} numberOfLines={1}>{u.employee_name}</Text>
+                      <Text style={styles.unmatchedBranch} numberOfLines={1}>{u.branch || '—'}</Text>
+                      <Text style={styles.unmatchedGp}>GP {fmt(u.gp_target)}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
           {/* Status filter pills */}
           <View style={styles.filterRow}>
             {(['all','hit','nearly','missed','no_target'] as StatusFilter[]).map(f => (
@@ -440,6 +477,17 @@ const styles = StyleSheet.create({
   gpChip: { backgroundColor: '#fff', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: '#F0D4DB' },
   gpChipLabel: { fontSize: 8, fontWeight: '700', color: Colors.textSecondary },
   gpChipVal: { fontSize: 11, fontWeight: '800', color: Colors.textPrimary },
+
+  unmatchedBox: { backgroundColor: '#FFFBEB', borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', marginBottom: 10, overflow: 'hidden' },
+  unmatchedHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
+  unmatchedTitle: { flex: 1, fontSize: 12, fontWeight: '700', color: '#92400E' },
+  unmatchedBody: { paddingHorizontal: 10, paddingBottom: 8, gap: 4 },
+  unmatchedHint: { fontSize: 11, color: '#92400E', marginBottom: 4, lineHeight: 15 },
+  unmatchedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#FDE68A' },
+  unmatchedName: { flex: 1.6, fontSize: 12, fontWeight: '600', color: Colors.textPrimary },
+  unmatchedBranch: { flex: 1, fontSize: 10, color: Colors.textSecondary },
+  unmatchedGp: { fontSize: 11, fontWeight: '700', color: '#92400E' },
+
 
   filterRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 8 },
   filterPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },

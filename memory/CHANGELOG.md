@@ -1,5 +1,47 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Performance Review GP-target matching aligned to Set-Targets (v213.157)
+
+User reported (with screenshots) that the "GP Target achieved" in the Performance
+Review screen was completely wrong vs the Set-Targets module — even for the same
+month.
+
+Root cause: `get_performance_review` (`routes/sales_dashboard/targets.py`) resolved
+each POS salesperson name to an `employee_id` via `resolve_salesperson_codes`
+(manual alias + exact + token auto-matcher) and PREFERRED an id-keyed GP target.
+That resolver false-matched distinct people (e.g. "BIBIN BABU" picked up another
+employee's id and therefore that person's GP target). The Set-Targets dashboard
+(`get_performance_dashboard`) instead matches strictly by exact UPPERCASE
+salesperson name (with a dedup-by-most-recently-updated rule), which the user
+treats as the source of truth.
+
+Fix:
+- performance-review now matches GP targets STRICTLY by exact uppercase name, with
+  the identical `_tgt_best` dedup rule as `/performance`. Removed the alias/id
+  resolver path entirely.
+- Added `unmatched_targets` (+ `summary.unmatched_target_count`) to the response:
+  GP targets that match NO salesperson in the month's sales (name-spelling
+  mismatches), scoped to the viewer's allowed branches so directors don't see
+  other branches'. Surfaced on the Performance Review screen as a collapsible
+  amber note ("N GP targets not matched to a salesperson") pointing users to the
+  Salesperson Linking tool to fix spellings.
+
+Verification (live, May 2026, employee 007 HQ):
+- ZERO GP-target mismatches between Set-Targets (`salespeople[].gp_target_amount`)
+  and Performance Review (`rows[].gp_target`) for salespeople present on both.
+- BIBIN BABU now 15,000 on both (was borrowing another target); BELCHMAN JR
+  5,000 on both.
+- 20 unmatched targets surfaced; frontend note renders + expands (testID
+  `pr-unmatched-toggle` / `pr-unmatched-box`).
+- Tests `test_v213_157_perf_review_exact_name_match.py` (3 live) pass;
+  `test_v213_156_*` regression (5 live) pass; targets.py imports clean.
+
+Files: `backend/routes/sales_dashboard/targets.py`,
+`frontend/app/director/performance-review.tsx`,
+`backend/tests/test_v213_157_perf_review_exact_name_match.py`.
+⚠️ Production REDEPLOY needed for the code fix + frontend note.
+
+
 ## 2026-06-11 (fork) — Branch-scoped dashboards + manager view-only targets (v213.156)
 
 User (BARSHA manager SUNIL 065) reported: Top Salespeople showed ALL branches to
