@@ -807,6 +807,7 @@ async def top_salespeople_leaderboard(
     sort_by: str = Query("gp", description="gp | sales | pieces | bills — default GP because the company optimises for profitability"),
     limit: int = Query(10, ge=1, le=200),
     branch: Optional[str] = Query(None, description="Optional single-branch filter"),
+    employee_id: Optional[str] = Query(None, description="Viewer — scopes the leaderboard to their branch(es); HQ roles see all"),
 ):
     """Top N salespeople across all branches over a date window.
 
@@ -848,6 +849,23 @@ async def top_salespeople_leaderboard(
     match: dict = {"date": {"$gte": sd, "$lte": ed}}
     if branch:
         match["branch"] = branch.upper()
+
+    # Branch scoping by VIEWER (privacy): a manager/director only sees their own
+    # branch(es); HQ roles (None) see everything. Without this every viewer saw
+    # every branch's salespeople in the leaderboard.
+    if employee_id:
+        from helpers.branch_scope import get_user_allowed_branches, branch_match_regex, normalize_branch
+        allowed = await get_user_allowed_branches(db, employee_id)
+        if allowed is not None:
+            if not allowed:
+                return {"date_from": sd, "date_to": ed, "sort_by": sort_by,
+                        "branch_filter": branch, "count": 0, "results": []}
+            if branch:
+                if normalize_branch(branch) not in set(allowed):
+                    return {"date_from": sd, "date_to": ed, "sort_by": sort_by,
+                            "branch_filter": branch, "count": 0, "results": []}
+            else:
+                match["$or"] = [{"branch": branch_match_regex(b)} for b in allowed]
 
     pipe = [
         {"$match": match},

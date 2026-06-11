@@ -127,7 +127,7 @@ async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[
 
     user = await db.users.find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "role": 1, "assigned_branches": 1, "branch": 1, "branches": 1, "can_view_all_branches": 1},
+        {"_id": 0, "role": 1, "assigned_branches": 1, "branch": 1, "branch_id": 1, "branches": 1, "can_view_all_branches": 1},
     )
     if not user:
         return None
@@ -142,8 +142,14 @@ async def get_user_allowed_branches(db, employee_id: Optional[str]) -> Optional[
     raw += await get_director_branch_codes(db, employee_id)
 
     # Stationed-branch fallback ONLY when nothing else applies (managers/employees).
-    if not raw and user.get("branch"):
-        raw = [user.get("branch")]
+    # Users store their station in `branch_id` (mixed-case); the legacy `branch`
+    # field is almost always empty — reading only `branch` silently gave every
+    # manager (and any director without assigned_branches) an EMPTY scope, so
+    # they saw zero salespeople. Fall back to branch_id too.
+    if not raw:
+        station = user.get("branch") or user.get("branch_id")
+        if station:
+            raw = [station]
 
     if not raw:
         return []  # Role-restricted but nothing assigned — block

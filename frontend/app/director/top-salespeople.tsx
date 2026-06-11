@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
+import { useAuthStore } from '../../store/authStore';
 
 const MONTHS = [
   { label: 'All Year', value: 0 }, { label: 'Jan', value: 1 }, { label: 'Feb', value: 2 },
@@ -53,6 +54,8 @@ export default function TopSalespeoplePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [window, setWindow] = useState<{ from: string; to: string } | null>(null);
+  const user = useAuthStore(s => s.user);
+  const eid = user?.employee_id;
 
   const buildDateParams = () => {
     if (month > 0) {
@@ -67,7 +70,7 @@ export default function TopSalespeoplePage() {
     setLoading(true);
     try {
       const r = await api.get('/sales-dashboard/top-salespeople', {
-        params: { ...buildDateParams(), sort_by: sortBy, limit },
+        params: { ...buildDateParams(), sort_by: sortBy, limit, employee_id: eid },
       });
       setRows(r.data?.results || []);
       setWindow({ from: r.data?.date_from || '', to: r.data?.date_to || '' });
@@ -78,7 +81,7 @@ export default function TopSalespeoplePage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [year, month, sortBy, limit]);
+  }, [year, month, sortBy, limit, eid]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -96,7 +99,7 @@ export default function TopSalespeoplePage() {
               ? { start_date: `${year}-${String(month).padStart(2,'0')}-01`,
                   end_date:   `${year}-${String(month).padStart(2,'0')}-31` }
               : { start_date: `${year}-01-01`, end_date: `${year}-12-31` }),
-            sort_by: sortBy, limit: limit,
+            sort_by: sortBy, limit: limit, employee_id: eid,
           }}
           label="PDF"
           testID="top-pdf-btn"

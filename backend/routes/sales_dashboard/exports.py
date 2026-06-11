@@ -1771,6 +1771,7 @@ async def top_salespeople_pdf(
     sort_by: str = Query("gp"),
     limit: int = Query(25, ge=1, le=200),
     branch: Optional[str] = Query(None),
+    employee_id: Optional[str] = Query(None),
 ):
     """Renders the cross-branch Top Salespeople leaderboard as a PDF."""
     from helpers.pdf_table import generate_table_pdf
@@ -1779,7 +1780,7 @@ async def top_salespeople_pdf(
 
     data = await top_salespeople_leaderboard(
         year=year, month=month, start_date=start_date, end_date=end_date,
-        sort_by=sort_by, limit=limit, branch=branch,
+        sort_by=sort_by, limit=limit, branch=branch, employee_id=employee_id,
     )
     rows_in = data.get("results") or []
     total_sales = sum(r.get("total_sales") or 0 for r in rows_in)
