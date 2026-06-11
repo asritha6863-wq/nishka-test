@@ -60,9 +60,22 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
               <View key={st.branch} style={{ marginBottom: 10 }} data-testid={`store-row-${st.branch}`}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>{st.branch}</Text>
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>
-                    {st.walk_ins} walk-ins{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>
+                      {st.walk_ins} walk-ins{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
+                    </Text>
+                    {(() => {
+                      const t = st.trend_pct;
+                      if (t === null || t === undefined) {
+                        return (st.walk_ins > 0 && (st.prev_walk_ins || 0) === 0)
+                          ? <Text style={{ fontSize: 11, fontWeight: '700', color: '#10B981' }}>▲ new</Text>
+                          : null;
+                      }
+                      const col = t > 0 ? '#10B981' : t < 0 ? '#DC2626' : WColors.textLight;
+                      const arrow = t > 0 ? '▲' : t < 0 ? '▼' : '–';
+                      return <Text style={{ fontSize: 11, fontWeight: '700', color: col }} data-testid={`store-trend-${st.branch}`}>{arrow} {Math.abs(t)}% vs yest.</Text>;
+                    })()}
+                  </View>
                 </View>
                 {data.is_today && st.target_set ? (
                   <>

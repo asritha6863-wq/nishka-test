@@ -1780,6 +1780,15 @@ async def daily_analytics(
         {"$group": {"_id": "$branch", "groups": {"$sum": 1}}},
     ]).to_list(200)
     pbmap = {r["_id"]: r["groups"] for r in pb}
+    # Previous day's footfall per store → "vs yesterday" trend arrow.
+    prev_date = (datetime.strptime(date, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+    prev_match = dict(sb_match)
+    prev_match["date"] = prev_date
+    pw = await db.walk_ins.aggregate([
+        {"$match": prev_match},
+        {"$group": {"_id": "$branch", "walk_ins": {"$sum": "$walk_in_count"}}},
+    ]).to_list(200)
+    pwmap = {r["_id"]: r["walk_ins"] for r in pw}
     tdocs = await db.walk_in_targets.find({}, {"_id": 0}).to_list(100)
     tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in tdocs
             if t["branch"].upper() not in WALKIN_HO_NAMES}
@@ -1791,6 +1800,8 @@ async def daily_analytics(
         cv = wrec.get("conversions", 0)
         dt = tmap.get(bn, 0)
         cur = pbmap.get(bn, 0)
+        prev = pwmap.get(bn, 0)
+        trend_pct = round((wi - prev) / prev * 100) if prev > 0 else None
         store_breakdown.append({
             "branch": bn,
             "walk_ins": wi,
@@ -1800,6 +1811,8 @@ async def daily_analytics(
             "target_set": dt > 0,
             "current": cur,
             "percentage": round(cur / dt * 100, 1) if dt > 0 else 0,
+            "prev_walk_ins": prev,
+            "trend_pct": trend_pct,
         })
     store_breakdown.sort(key=lambda x: (-x["walk_ins"], x["branch"]))
 

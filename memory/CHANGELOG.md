@@ -2,6 +2,17 @@
 
 ## 2026-06-11 (fork) — Walk-In Daily-tab per-store breakdown, all stores, HO removed (v213.155)
 
+ADDENDUM (v213.156): added a "vs yesterday" trend arrow per store on the Daily-tab
+"Walk-Ins by Store" block — `analytics/daily` now returns `prev_walk_ins` +
+`trend_pct` per store (previous day's footfall); UI shows ▲/▼ {n}% vs yest.
+(green up / red down) or "▲ new" when there was no footfall the day before.
+User had requested this enhancement. Verified on preview (MUSAFFAH ▼90%,
+HAMDAN ▼60%, KARAMA ▼88%). NOTE: the user was viewing PRODUCTION
+(nishkaone.nishkajewellery.com) which still ran the OLD build — all the v213.155
++ v213.156 UI/endpoint changes require a one-time production REDEPLOY (the HO
+target removal already shows because it was a shared-DB change).
+
+
 User (Walk-In tab) asked for: (1) the per-store block on the **Daily** tab (not
 just Entry) so chairman/directors see "how many came" per store; (2) ALL retail
 stores listed (only KARAMA/BARSHA/HO were showing); (3) why HO appears (it's not
