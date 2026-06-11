@@ -2058,11 +2058,33 @@ async def branch_comparison(
     ]
     results = await db.walk_ins.aggregate(pipeline).to_list(200)
 
+    # v213.164 — "vs yesterday" per branch: latest day in the range vs the day
+    # before, so the Branches tab shows a footfall trend arrow per store.
+    prev_day = (datetime.strptime(date_to, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+    day_match = {"date": {"$in": [date_to, prev_day]}}
+    if allowed is not None:
+        day_match["branch"] = {"$in": allowed}
+    day_rows = await db.walk_ins.aggregate([
+        {"$match": day_match},
+        {"$group": {"_id": {"branch": "$branch", "date": "$date"},
+                    "walk_ins": {"$sum": "$walk_in_count"}}},
+    ]).to_list(400)
+    today_map, prev_map = {}, {}
+    for r in day_rows:
+        b = r["_id"]["branch"]
+        if r["_id"]["date"] == date_to:
+            today_map[b] = r["walk_ins"]
+        else:
+            prev_map[b] = r["walk_ins"]
+
     grand_total = sum(r["walk_ins"] for r in results)
     branches = []
     for r in results:
         w = r["walk_ins"]
         c = r["conversions"]
+        tw = today_map.get(r["_id"], 0)
+        pw = prev_map.get(r["_id"], 0)
+        trend_pct = round((tw - pw) / pw * 100) if pw > 0 else None
         branches.append({
             "branch": r["_id"],
             "walk_ins": w,
@@ -2071,10 +2093,14 @@ async def branch_comparison(
             "share_pct": round(w / grand_total * 100, 1) if grand_total > 0 else 0,
             "active_days": r["active_days"],
             "avg_daily": round(w / r["active_days"], 1) if r["active_days"] > 0 else 0,
+            "today_walk_ins": tw,
+            "prev_walk_ins": pw,
+            "trend_pct": trend_pct,
         })
 
     return {
         "date_from": date_from, "date_to": date_to,
+        "latest_day": date_to, "prev_day": prev_day,
         "branches": branches,
         "grand_total": grand_total,
     }

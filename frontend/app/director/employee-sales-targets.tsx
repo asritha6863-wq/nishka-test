@@ -131,6 +131,12 @@ export default function EmployeeSalesTargets() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [gpEdits, setGpEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  // v213.163 — tappable "N pending" → show only staff missing a GP target.
+  // Snapshot the pending names when enabled so rows don't vanish mid-edit as
+  // the director fills each one in; they stay visible until the filter is
+  // toggled off (or the screen reloads).
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const [pendingSnapshot, setPendingSnapshot] = useState<Set<string>>(new Set());
   const [suggestions, setSuggestions] = useState<Record<string, Suggestion>>({});
   const [growthPct, setGrowthPct] = useState(10);
   const [scopeMode, setScopeMode] = useState<string>('global');
@@ -251,6 +257,9 @@ export default function EmployeeSalesTargets() {
   useEffect(() => {
     setEdits({});
     setGpEdits({});
+    // v213.163 — drop the "pending only" snapshot when the period changes.
+    setPendingOnly(false);
+    setPendingSnapshot(new Set());
   }, [year, month]);
 
   useEffect(() => { setLoading(true); load(); }, [load]);
@@ -364,15 +373,43 @@ export default function EmployeeSalesTargets() {
     }
   };
 
+  // Effective GP target for a salesperson (pending edit, else saved). Used by
+  // both the coverage chip and the "pending only" filter.
+  const effectiveGp = useCallback((spName: string) => {
+    const edit = gpEdits[spName];
+    const eff = (edit !== undefined && edit !== '') ? parseFloat(edit) : (existingGpTargets[spName] ?? 0);
+    return Number.isFinite(eff) ? eff : 0;
+  }, [gpEdits, existingGpTargets]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return salespeople
       .filter(s => !q || s.sales_person.toLowerCase().includes(q) || s.branch.toLowerCase().includes(q))
+      // v213.163 — when the "N pending" chip is tapped, narrow to the snapshot
+      // of staff who had no GP target at toggle-time.
+      .filter(s => !pendingOnly || pendingSnapshot.has(s.sales_person))
       // Order by GP (total_profit) desc — Director wants to see the most
       // profitable salespeople at the top when assigning targets. Falls back
       // to sales as tiebreaker.
       .sort((a, b) => ((b.total_profit || 0) - (a.total_profit || 0)) || ((b.total_sales || 0) - (a.total_sales || 0)));
-  }, [salespeople, search]);
+  }, [salespeople, search, pendingOnly, pendingSnapshot]);
+
+  // Toggle the "show only pending targets" filter. Snapshots the currently
+  // missing names on enable so the list stays stable while editing.
+  const togglePendingOnly = useCallback(() => {
+    setPendingOnly(prev => {
+      if (!prev) {
+        const snap = new Set<string>();
+        for (const sp of salespeople) {
+          if (effectiveGp(sp.sales_person) <= 0) snap.add(sp.sales_person);
+        }
+        setPendingSnapshot(snap);
+        return true;
+      }
+      setPendingSnapshot(new Set());
+      return false;
+    });
+  }, [salespeople, effectiveGp]);
 
   // v213.161 — "Targets set: X of Y staff" coverage for the selected month.
   // A salesperson counts as "set" when their effective GP target (pending edit,
@@ -517,7 +554,21 @@ export default function EmployeeSalesTargets() {
                     <Text style={styles.coverageStrong}>{targetsCoverage.total}</Text> staff
                   </Text>
                   {targetsCoverage.set < targetsCoverage.total && (
-                    <Text style={styles.coverageRemaining}>{targetsCoverage.total - targetsCoverage.set} pending</Text>
+                    <TouchableOpacity
+                      onPress={togglePendingOnly}
+                      style={[styles.pendingFilterBtn, pendingOnly && styles.pendingFilterBtnActive]}
+                      data-testid="targets-pending-filter"
+                      testID="targets-pending-filter"
+                    >
+                      <Text style={[styles.coverageRemaining, pendingOnly && styles.pendingFilterTextActive]}>
+                        {targetsCoverage.total - targetsCoverage.set} pending
+                      </Text>
+                      <Ionicons
+                        name={pendingOnly ? 'close-circle' : 'filter'}
+                        size={12}
+                        color={pendingOnly ? '#fff' : '#B45309'}
+                      />
+                    </TouchableOpacity>
                   )}
                 </View>
                 <View style={styles.coverageBarTrack}>
@@ -974,7 +1025,7 @@ export default function EmployeeSalesTargets() {
                     <View style={styles.estBranchLine}>
                       <Text style={styles.rowBranch} numberOfLines={1}>{sp.branch}</Text>
                       {sp.branch_mismatch && !!sp.hr_branch && (
-                        <View style={styles.estMismatchBadge} data-testid={`est-mismatch-${sp.sales_person}`}>
+                        <View style={styles.estMismatchBadge} testID={`est-mismatch-${sp.sales_person}`} data-testid={`est-mismatch-${sp.sales_person}`}>
                           <Ionicons name="swap-horizontal" size={9} color="#92400E" />
                           <Text style={styles.estMismatchText} numberOfLines={1}>HR: {sp.hr_branch}</Text>
                         </View>
@@ -1788,6 +1839,9 @@ const styles = StyleSheet.create({
   coverageText: { flex: 1, fontSize: 13, color: Colors.text || '#111827' },
   coverageStrong: { fontWeight: '800', color: Colors.primary },
   coverageRemaining: { fontSize: 11, fontWeight: '700', color: '#B45309' },
+  pendingFilterBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#FCD34D' },
+  pendingFilterBtnActive: { backgroundColor: '#B45309', borderColor: '#B45309' },
+  pendingFilterTextActive: { color: '#fff' },
   coverageBarTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1F5F9', overflow: 'hidden' },
   coverageBarFill: { height: 6, borderRadius: 3, backgroundColor: Colors.primary },
   coverageBarFull: { backgroundColor: Colors.success || '#16A34A' },

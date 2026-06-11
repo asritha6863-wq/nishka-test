@@ -390,7 +390,7 @@ export default function PerformanceReview() {
                         <View style={styles.branchLine}>
                           <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
                           {r.branch_mismatch && !!r.hr_branch && (
-                            <View style={styles.mismatchBadge} data-testid={`pr-mismatch-${r.salesperson}`}>
+                            <View style={styles.mismatchBadge} testID={`pr-mismatch-${r.salesperson}`} data-testid={`pr-mismatch-${r.salesperson}`}>
                               <Ionicons name="swap-horizontal" size={9} color="#92400E" />
                               <Text style={styles.mismatchText} numberOfLines={1}>HR: {r.hr_branch}</Text>
                             </View>

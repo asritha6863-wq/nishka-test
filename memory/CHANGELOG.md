@@ -1,5 +1,80 @@
 # Nishka One - Changelog
 
+## 2026-06-11 (fork) — Walk-In "Store of the Day" + Branches "vs yesterday" arrows (v213.164)
+
+P3 backlog. Walk-In Tracker:
+- DAILY tab: a one-line "🏆 Store of the Day" banner at the top highlights the store
+  with the most walk-ins on the selected date, with conversion% and a vs-yesterday
+  trend arrow (computed frontend-side from the existing `store_breakdown`).
+- BRANCHES tab: each branch card now shows a "▲/▼ N% vs yest." arrow next to its name.
+  Backend `GET /walk-ins/analytics/branch-comparison` now also returns per branch
+  `today_walk_ins`, `prev_walk_ins`, `trend_pct` (latest day vs prior day) plus
+  `latest_day`/`prev_day` labels. "▲ new" shown when prior day was 0.
+Verified: live curl (MUSAFFAH ▼61%, HAMDAN ▲30%, HO ▲new) + screenshots of both tabs;
+`test_v213_164_walkin_branch_trend.py` (1 live pass). Files: `routes/walk_ins.py`
+(branch_comparison ~2059), `components/walk-ins/AnalyticsViews.tsx` (DailyView banner +
+BranchView trend + `liveStyles2`). ⚠️ Prod redeploy needed.
+
+## 2026-06-11 (fork) — Tappable "N pending" target filter (v213.163)
+
+P2 backlog. On the Set Salesperson Targets screen the "N pending" text inside the
+"Targets set: X of Y staff" coverage chip is now a tappable pill: tapping it filters
+the salesperson list to ONLY staff missing a GP target; tapping again (it turns into a
+solid amber "N pending ✕") clears the filter. The missing-names set is SNAPSHOTTED on
+enable so rows don't vanish mid-edit as the director fills each one in; the filter
+auto-clears when the period (year/month) changes. Frontend-only. Verified via screenshot
+(RAMSAD→BIBIN BABU reorder when filter active). File: `app/director/employee-sales-targets.tsx`
+(state `pendingOnly`/`pendingSnapshot`, `togglePendingOnly`, `effectiveGp`, `filtered`).
+⚠️ Prod redeploy needed.
+
+
+
+## 2026-06-11 (fork) — GP counted at the INVOICE branch + HR-vs-invoice flag (v213.162)
+
+User (after v213.160) reported the GP per branch on the Performance Review screen
+still differed from the Set-Targets store card for June. The store card
+(`/branch-targets/comprehensive`) sums GP by the INVOICE branch (where the bill was
+rung); v213.160 had grouped each salesperson's full GP under their HR-posting branch.
+User chose Option A ("a and yes"): count GP at the invoice store + flag mismatches.
+
+Diagnosis (live June 2026): of 61 sellers, only 2 ring bills in >1 branch and 6 have
+HR-branch ≠ primary-invoice-branch — a small, flaggable set. The big swings came from
+those 6 (e.g. RAMSAD HR=HAMDAN but AED 22.5k GP rung in MUSAFFAH; SADIQUE HR=KARAMA
+but selling in MUSAFFAH) being counted under the wrong branch.
+
+FIX (shared helper `aggregate_salespeople_performance` in core.py, Phase 3):
+- A salesperson WITH sales is now attributed (and grouped) under their PRIMARY
+  INVOICE BRANCH (highest-sales store), so per-branch GP reconciles with the store
+  card. ZERO-sales roster staff keep their HR posting branch so an Employee-Mgmt move
+  still surfaces them under their new store for target-setting.
+- Each entry now carries `hr_branch` + `branch_mismatch` (True when a seller's invoice
+  branch ≠ HR branch). Both `/performance` (Set-Targets grid) and
+  `/targets/performance-review` propagate the 3 fields and stay byte-identical.
+- Frontend: an amber "↔ HR: <branch>" badge renders next to the branch on BOTH the
+  Performance Review rows (testID `pr-mismatch-<name>`) and the Set-Targets salesperson
+  grid (testID `est-mismatch-<name>`) for cross-branch sellers.
+
+RESIDUAL (documented, expected): the per-branch Performance-Review GP equals the store
+card EXCEPT for (a) GP rung by people NOT on the salesperson grid — directors selling
+their own bills (SAMEER, SHINOJ ≈ 863 AED total for June), and (b) cross-branch
+reattribution of the 2 multi-branch sellers. Test asserts grid-GP-total + off-grid-GP
+== store-card-total (to the cent), proving no salesperson GP is lost/double-counted.
+
+Behaviour note (user-accepted trade-off): a seller recently MOVED in HR but still
+ringing bills at the old store displays under the OLD (invoice) branch until they sell
+at the new one — the amber badge flags this (inverse of the v213.160 "HR move reflects"
+behaviour, which now applies only to zero-sales staff).
+
+Verified: `test_v213_162_perf_review_invoice_branch.py` (3 live) + testing agent
+iteration_216 (backend 100%, 5/5 HTTP e2e; frontend badges render + queryable via
+testID; reconciliation pr_total 423,696.76 + off-grid 863.53 = store card 424,560.29).
+Regression: v213_157/159/160 (10 live) still pass — both screens remain byte-identical.
+Files: `routes/sales_dashboard/core.py`, `routes/sales_dashboard/targets.py`,
+`routes/sales_dashboard/dashboard.py`, `app/director/performance-review.tsx`,
+`app/director/employee-sales-targets.tsx`. ⚠️ Production REDEPLOY needed.
+
+
+
 ## 2026-06-11 (fork) — Target module: consistency + roster + HR branch (v213.159 / v213.160)
 
 User report (caps, frustrated): (1) "lots of employees missing" in the Sales-Target

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
 import { WColors } from './constants';
@@ -41,8 +41,33 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this date</Text>;
   const employees = data.employees || [];
   const hourlyGroups = data.hourly_groups || [];
+  // v213.164 — "Store of the Day": the store with the most walk-ins on this date.
+  const storeOfDay = Array.isArray(data.store_breakdown)
+    ? data.store_breakdown.filter((s: any) => (s.walk_ins || 0) > 0)
+        .sort((a: any, b: any) => (b.walk_ins || 0) - (a.walk_ins || 0))[0]
+    : null;
   return (
     <View>
+      {storeOfDay && (
+        <View style={liveStyles2.sotdBanner} data-testid="daily-store-of-day" testID="daily-store-of-day">
+          <Ionicons name="trophy" size={16} color="#B45309" />
+          <Text style={liveStyles2.sotdText} numberOfLines={1}>
+            <Text style={liveStyles2.sotdLabel}>Store of the Day: </Text>
+            <Text style={liveStyles2.sotdBranch}>{storeOfDay.branch}</Text>
+            <Text> · {storeOfDay.walk_ins} walk-ins · {storeOfDay.conversion_rate}% conv.</Text>
+          </Text>
+          {(() => {
+            const t = storeOfDay.trend_pct;
+            if (t === null || t === undefined) {
+              return ((storeOfDay.walk_ins || 0) > 0 && (storeOfDay.prev_walk_ins || 0) === 0)
+                ? <Text style={[liveStyles2.sotdTrend, { color: '#10B981' }]}>▲ new</Text> : null;
+            }
+            const col = t > 0 ? '#10B981' : t < 0 ? '#DC2626' : '#64748B';
+            const arrow = t > 0 ? '▲' : t < 0 ? '▼' : '–';
+            return <Text style={[liveStyles2.sotdTrend, { color: col }]}>{arrow} {Math.abs(t)}% vs yest.</Text>;
+          })()}
+        </View>
+      )}
       <View style={styles.kpiRow}>
         {renderKPI('Total Walk-Ins', data.total_walk_ins, 'people-outline', WColors.info)}
         {renderKPI('Conversions', data.total_conversions, 'cart-outline', WColors.success)}
@@ -203,7 +228,20 @@ export const BranchView: React.FC<{ data: any }> = ({ data }) => {
       {data.branches?.map((b: any, i: number) => (
         <View style={[styles.branchCard, i === 0 && { borderLeftColor: WColors.success }]} key={b.branch}>
           <View style={styles.branchHeader}>
-            <Text style={styles.branchName}>{b.branch}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
+              <Text style={styles.branchName}>{b.branch}</Text>
+              {(() => {
+                const t = b.trend_pct;
+                if (t === null || t === undefined) {
+                  return ((b.today_walk_ins || 0) > 0 && (b.prev_walk_ins || 0) === 0)
+                    ? <Text style={[liveStyles2.branchTrend, { color: '#10B981' }]} testID={`branch-trend-${b.branch}`} data-testid={`branch-trend-${b.branch}`}>▲ new</Text>
+                    : null;
+                }
+                const col = t > 0 ? '#10B981' : t < 0 ? '#DC2626' : '#64748B';
+                const arrow = t > 0 ? '▲' : t < 0 ? '▼' : '–';
+                return <Text style={[liveStyles2.branchTrend, { color: col }]} testID={`branch-trend-${b.branch}`} data-testid={`branch-trend-${b.branch}`}>{arrow} {Math.abs(t)}% vs yest.</Text>;
+              })()}
+            </View>
             <Text style={styles.branchShare}>{b.share_pct}%</Text>
           </View>
           <View style={styles.branchStats}>
@@ -217,3 +255,18 @@ export const BranchView: React.FC<{ data: any }> = ({ data }) => {
     </View>
   );
 };
+
+
+// v213.164 — Store-of-the-Day banner (Daily tab) + per-branch trend (Branches tab).
+const liveStyles2 = StyleSheet.create({
+  sotdBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#FEF9C3', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9,
+    marginBottom: 12, borderWidth: 1, borderColor: '#FDE68A',
+  },
+  sotdText: { flex: 1, fontSize: 12.5, color: '#3F3F46' },
+  sotdLabel: { fontWeight: '800', color: '#92400E' },
+  sotdBranch: { fontWeight: '800', color: '#111827' },
+  sotdTrend: { fontSize: 11.5, fontWeight: '800' },
+  branchTrend: { fontSize: 11, fontWeight: '800' },
+});
