@@ -1008,9 +1008,16 @@ async def set_walk_in_target(
     if role in operational_roles:
         pass  # can set any branch
     elif role in branch_mgmt_roles:
-        emp_branch = (user.get("branch_id") or "").upper()
-        if emp_branch != branch_upper:
-            raise HTTPException(403, "You can only set target for your own branch")
+        # v213.171 — A manager/director may set the target for ANY branch they are
+        # responsible for: their HR posting (users.branch_id), an assigned_branches
+        # entry, OR a branch where they are named Manager/Director in Branch
+        # Management (db.masters approver fields). This mirrors get_user_branches so
+        # Branch Management is the single source of truth — e.g. the SILVER-MUSSAFAH
+        # (BR005) manager set there can set its walk-in target without also being
+        # re-posted in Employee Management.
+        _, allowed_branches = await get_user_branches(employee_id)
+        if allowed_branches is not None and branch_upper not in allowed_branches:
+            raise HTTPException(403, "You can only set targets for branches you manage")
     else:
         raise HTTPException(403, "Insufficient permissions")
 

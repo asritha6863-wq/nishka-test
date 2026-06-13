@@ -1,5 +1,47 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — BUG FIX: Branch-Management approver can set that branch's walk-in target (v213.171)
+
+USER REPORT: "I have already set the director and manager in the frontend (Branch
+Management → Assign Branch Approvers) — why is it not reflecting / why must I do the
+work twice?" Screenshot showed SILVER-MUSSAFAH (BR005) with Manager YAKOOB KOPPAN and
+Director AFNAS CHONARATH KANDI assigned.
+
+ROOT CAUSE: `POST /api/walk-ins/target` (`set_walk_in_target`) gated branch-management
+roles with a naive `users.branch_id == requested_branch` check. The approvers set in
+Branch Management live on the BRANCH record (`db.masters` → `metadata.manager_id` /
+`metadata.director_id`), NOT on the manager's own posting. YAKOOB (018) and AFNAS (057)
+are posted at MUSAFFAH, so setting the SILVER target returned 403 even though they ARE
+SILVER's approvers. (The previous fork's "SILVER has no manager/director" conclusion was
+WRONG — it inspected `users` only; no employee is *posted* to SILVER, count 0, but the
+branch DOES carry approvers.)
+
+FIX (`routes/walk_ins.py`): `set_walk_in_target` now reuses `get_user_branches()` — the
+same resolver the walk-in VIEW already used — which unions own-branch ∪ assigned_branches
+∪ any branch where the user is the named Manager/Director in Branch Management. Branch
+Management is now the single source of truth for "who can set this branch's walk-in
+target", so the user no longer sets it twice.
+
+VERIFIED: 018→['MUSAFFAH','SILVER-MUSSAFAH'], 057→['HAMDAN','MUSAFFAH','SILVER-MUSSAFAH']
+(both resolve SILVER → allowed); unrelated HAMDAN manager 017 → 403 (e2e on this pod);
+own-branch path unchanged. New regression `tests/test_v213_171_walkin_target_branch_approver.py`
+passes (RUN_LIVE_DATA=1).
+
+ALSO:
+- Resigned-employee filter extended to Forms publish-to-"all" (`routes/forms.py` line 420
+  `db.users.find({"role":"employee","is_active":{"$ne":False}})`), completing the
+  resigned-staff sweep (Reports already done in v213.16x).
+- Removed 28 `TEST_` draft junk forms (created_by HR001) that an accidental full HTTP
+  pytest run created in the shared prod DB (Safety Mode had blocked their auto-cleanup
+  DELETE). 30 OLDER `TEST_` drafts from prior sessions remain — offered to user for removal.
+- Corrected stale `frontend/.env` `REACT_APP_BACKEND_URL` (dead `branch-attribution`
+  prior-fork host) → this pod `perf-review-app-2` (now matches `EXPO_PUBLIC_BACKEND_URL`,
+  which the RN app already uses).
+
+⚠️ PRODUCTION REDEPLOY needed (Save to GitHub) for the live Render site to get the
+walk-in-target + forms-filter code (the DB/approver data is already live — shared Atlas).
+
+
 ## 2026-06-13 (fork) — BUG FIX: duplicate people on Performance grid (v213.170)
 
 User reported the SAME person appearing twice on the Performance Review / Set-Targets

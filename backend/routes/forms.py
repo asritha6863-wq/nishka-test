@@ -417,7 +417,7 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
     
     # Get employee list
     if assignment_data.assigned_to == "all":
-        users = await db.users.find({"role": "employee"}).to_list(1000)
+        users = await db.users.find({"role": "employee", "is_active": {"$ne": False}}).to_list(1000)
         employee_ids = [u["employee_id"] for u in users]
     else:
         employee_ids = assignment_data.assigned_to if isinstance(assignment_data.assigned_to, list) else [assignment_data.assigned_to]
