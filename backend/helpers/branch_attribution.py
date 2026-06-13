@@ -91,6 +91,30 @@ def branch_attr_stages(
     return stages
 
 
+async def home_branch_stages_from_match(
+    db, match_filter: dict, exclude_directors: bool = False, name_field: str = "sales_person"
+) -> List[dict]:
+    """Pop any `branch` filter out of `match_filter` (mutates it) and return the
+    pipeline stages that rewrite `$branch` -> the salesperson's HOME branch, then
+    re-apply that branch filter on the REWRITTEN value.
+
+    Usage:
+        _home = await home_branch_stages_from_match(db, match_filter)
+        pipeline = [{"$match": match_filter}, *_home, {"$group": ...}]
+
+    `exclude_directors=True` additionally drops director/HO personal bills (used by
+    store rollups that must reconcile with the salesperson grid). Stock-analysis
+    views keep it False so totals are preserved — only re-attribution happens.
+    """
+    branch_val = match_filter.pop("branch", None)
+    override = await build_branch_override_map(db)
+    excluded = await build_excluded_seller_names(db) if exclude_directors else None
+    stages = branch_attr_stages(override, name_field=name_field, exclude_upper=excluded)
+    if branch_val is not None:
+        stages.append({"$match": {"branch": branch_val}})
+    return stages
+
+
 async def build_excluded_seller_names(db) -> List[str]:
     """UPPERCASE names of users who are NOT sales-target-eligible (directors / HO /
     non-sales / inactive). Their personal bills are excluded from salesperson-level

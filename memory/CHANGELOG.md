@@ -1,5 +1,48 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — Unified branch attribution: Employee-Management is the single source of truth EVERYWHERE (v213.168)
+
+Completes & verifies the previous session's in-progress P0. **Rule:** a salesperson's
+Sales/GP is attributed to their HOME (Employee-Management) branch (`users.branch_id`),
+re-attributing a transferred/cross-branch seller's revenue to their CURRENT store instantly.
+Resigned staff with in-month sales keep their LAST branch. Director/HO personal bills are
+excluded from store rollups so the per-branch GP reconciles 1:1 with the salesperson grid.
+
+New helper `helpers/branch_attribution.py::home_branch_stages_from_match(db, match_filter)`
+pops any branch filter out of a pipeline's `$match`, returns the stages that rewrite
+`$branch` → the seller's home branch, then re-applies the branch filter on the REWRITTEN
+value (so branch filtering/grouping always means the seller's home branch).
+
+Applied to ALL sales-analysis views (user: "apply everywhere for full consistency"):
+- core.py `aggregate_salespeople_performance` (Performance Review + Set-Targets grid) —
+  already wired previous session; `branch == hr_branch`, `branch_mismatch` always False now.
+- reports.py `/branch-targets/comprehensive` store-card actuals (home override + director
+  exclusion + SAFE_GP_EXPR).
+- sales_dashboard/targets.py employee-target TEMPLATE download (HR branch in the xlsx).
+- sales_dashboard/purity_pivot.py: `/v2/studded-purity`, `/v2/purity-products`,
+  `/v2/dashboard-pivot` (incl. dimension=branch), `/v2/product-categories`,
+  `/v2/stock-detail` (grouped + flat + totals).
+- sales_dashboard/velocity.py: `/v2/stock-velocity-radar` + `/v2/stock-velocity-radar/detail`.
+
+VERIFIED (live 007, June 2026): per-branch GP now reconciles **to the cent** between
+Performance Review and the store card (BARSHA 80,666.91 = 80,666.91; HAMDAN/KARAMA/MUSAFFAH
+all 0.00 diff). dashboard-pivot dimension=branch sales now equal the store-card home-branch
+sales (MUSAFFAH 2,440,460). Template shows RAMSAD→HAMDAN, ROBIN→BARSHA, SADIQUE→KARAMA
+(their HR branches). All 7 stock-analysis endpoints return 200. New tests
+`tests/test_v213_168_branch_attribution.py` (3 live pass): home-branch attribution,
+unified (no mismatch), GP reconciliation. Obsolete `test_v213_162_*` (asserted the reversed
+invoice-branch behaviour) DELETED.
+
+NOTE: pre-existing `test_velocity_radar_drill.py` (old v213.35 schema: categories/top_products
+vs the current v213.36 groups/breakdown schema) and `test_v213_36_*` (PPM-CHAINS empty-sub_brand
+window has data-drifted to 0 rows on the rolling 6-month window) fail INDEPENDENTLY of this
+change — proved WITH==WITHOUT home-stages both return identical counts for the global case.
+
+ALSO fixed a stale `REACT_APP_BACKEND_URL` (pointed to dead prior-fork host
+`nishka-perf-mgmt-7`) → corrected to this pod's `branch-attribution.preview.emergentagent.com`
+so the preview frontend reaches the backend. ⚠️ Production REDEPLOY needed for the code.
+
+
 ## 2026-06-13 (fork) — Salesperson Linking: "Show resigned links" toggle (v213.167)
 
 Enhancement (user-requested): a "Show resigned links (N)" button next to the Existing-links

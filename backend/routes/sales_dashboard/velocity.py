@@ -139,8 +139,10 @@ async def stock_velocity_radar(
 
     # Aggregate monthly pieces & amount per combo. Use $substrBytes on the
     # ISO date string (cheap — index-friendly) to bucket by month.
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": {
                 "supplier": "$supplier_name",
@@ -556,8 +558,10 @@ async def stock_velocity_radar_detail(
     if secondary_field:
         group_id["secondary"] = {"$ifNull": [f"${secondary_field}", ""]}
 
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": group_id,
             "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},

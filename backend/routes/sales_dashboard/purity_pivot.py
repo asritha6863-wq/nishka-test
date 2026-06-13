@@ -46,8 +46,10 @@ async def get_studded_purity(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": "$purity",
             "net_amount": {"$sum": "$net_amount"},
@@ -158,8 +160,10 @@ async def get_purity_products(
         raise HTTPException(status_code=400, detail=f"group_by must be one of {sorted(GROUP_FIELDS)}")
     group_field = GROUP_FIELDS[gb_key]
 
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": group_field,
             "gross_wt": {"$sum": "$gross_wt"},
@@ -251,8 +255,10 @@ async def dashboard_pivot(
         raise HTTPException(status_code=400, detail=f"dimension must be one of {sorted(DIM_FIELDS)}")
     group_field = DIM_FIELDS[key]
 
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": group_field,
             "items":      {"$sum": 1},
@@ -824,8 +830,10 @@ async def get_product_categories(
     # single useless row that auto-skipped. `sub_category` is the granular
     # field users think of as "Category". Empty values bucket as
     # "UNCATEGORIZED" (round-trips to the stock-detail filter).
+    _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": {"$ifNull": ["$sub_category", ""]},
             "gross_wt": {"$sum": "$gross_wt"},
@@ -947,6 +955,11 @@ async def get_stock_detail(
         if expanded:
             match_filter["branch"] = {"$in": list(expanded)}
 
+    # v213.168 — re-attribute each bill's branch to the salesperson's HOME
+    # (Employee-Management) branch before any branch filter/group. Computed once
+    # and spliced into every pipeline below (match_filter no longer holds branch).
+    _home = await home_branch_stages_from_match(db, match_filter)
+
     # Grouped mode — one bucket per distinct value of the chosen attribute.
     GROUPABLE = {
         "supplier_name": "$supplier_name",
@@ -963,6 +976,7 @@ async def get_stock_detail(
             raise HTTPException(status_code=400, detail=f"group_by must be one of {sorted(GROUPABLE)}")
         pipeline = [
             {"$match": match_filter},
+            *_home,
             {"$group": {
                 "_id": GROUPABLE[group_by],
                 "gross_wt": {"$sum": "$gross_wt"},
@@ -997,6 +1011,7 @@ async def get_stock_detail(
     # Flat mode — return up to `limit` individual line items, sorted by amount desc.
     pipeline = [
         {"$match": match_filter},
+        *_home,
         {"$sort": {"net_amount": -1}},
         {"$limit": limit},
         {"$project": {
@@ -1034,6 +1049,7 @@ async def get_stock_detail(
     # summary doesn't lie when limit truncates.
     totals_agg = await db[SALES_COL].aggregate([
         {"$match": match_filter},
+        *_home,
         {"$group": {
             "_id": None,
             "items": {"$sum": 1},
