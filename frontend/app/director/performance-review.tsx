@@ -46,6 +46,16 @@ interface Summary {
   total_gp_pct: number;
 }
 interface UnmatchedTarget { employee_name: string; branch: string; gp_target: number; }
+interface TillFlow { branch: string; gp: number; bills: number; }
+interface TransferRow {
+  salesperson: string;
+  home_branch: string;
+  home_gp: number;
+  moved_gp: number;
+  total_gp: number;
+  moved_pct: number;
+  till_branches: TillFlow[];
+}
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -82,15 +92,20 @@ export default function PerformanceReview() {
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [unmatchedTargets, setUnmatchedTargets] = useState<UnmatchedTarget[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
+  const [transfers, setTransfers] = useState<TransferRow[]>([]);
+  const [showTransfers, setShowTransfers] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.get(
-        `/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`
-      );
+      const eid = user?.employee_id || '';
+      const [res, tRes] = await Promise.all([
+        api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`),
+        api.get(`/sales-dashboard/targets/branch-transfer-insight?year=${year}&month=${month}&employee_id=${eid}`),
+      ]);
       setRows(res.data?.rows || []);
       setSummary(res.data?.summary || null);
       setUnmatchedTargets(res.data?.unmatched_targets || []);
+      setTransfers(tRes.data?.rows || []);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -109,6 +124,18 @@ export default function PerformanceReview() {
     (filter === 'all' || r.status === filter) &&
     (branchFilter === 'all' || (r.branch || '').toUpperCase() === branchFilter)
   );
+
+  // Branch Transfer Insight (v213.169): quick lookup so each grid row can flag a
+  // seller who rang bills at another till, plus a scoped list for the card.
+  const transferBySp = React.useMemo(() => {
+    const m: Record<string, TransferRow> = {};
+    transfers.forEach(t => { m[t.salesperson] = t; });
+    return m;
+  }, [transfers]);
+  const visibleTransfers = transfers.filter(t =>
+    branchFilter === 'all' || (t.home_branch || '').toUpperCase() === branchFilter
+  );
+  const visibleMovedGp = visibleTransfers.reduce((s, t) => s + (t.moved_gp || 0), 0);
 
   // v213.45 (20/05/2026): when a branch chip or status chip is active, the
   // headline KPIs / "TOTAL GP vs GP TARGET" must reflect the FILTERED rows.
@@ -271,6 +298,51 @@ export default function PerformanceReview() {
             </View>
           )}
 
+          {/* Branch Transfer Insight — cross-till GP re-attribution (v213.169) */}
+          {visibleTransfers.length > 0 && (
+            <View style={styles.transferBox} testID="pr-transfer-box" data-testid="pr-transfer-box">
+              <TouchableOpacity
+                style={styles.transferHeader}
+                onPress={() => setShowTransfers(v => !v)}
+                activeOpacity={0.7}
+                testID="pr-transfer-toggle"
+                data-testid="pr-transfer-toggle"
+              >
+                <Ionicons name="swap-horizontal" size={16} color="#1D4ED8" />
+                <Text style={styles.transferTitle}>
+                  {visibleTransfers.length} cross-branch seller{visibleTransfers.length === 1 ? '' : 's'} · AED {fmt(visibleMovedGp)} GP re-attributed
+                </Text>
+                <Ionicons name={showTransfers ? 'chevron-up' : 'chevron-down'} size={16} color="#1D4ED8" />
+              </TouchableOpacity>
+              {showTransfers && (
+                <View style={styles.transferBody}>
+                  <Text style={styles.transferHint}>
+                    These staff rang bills at a store other than their Employee-Management branch. Their GP counts under their HOME branch (left) — this shows how much was earned at another till.
+                  </Text>
+                  {visibleTransfers.map((t, i) => (
+                    <View key={`${t.salesperson}-${i}`} style={styles.transferRow} testID={`pr-transfer-row-${i}`} data-testid={`pr-transfer-row-${i}`}>
+                      <View style={{ flex: 1.4, minWidth: 0 }}>
+                        <Text style={styles.transferName} numberOfLines={1}>{t.salesperson.split(/\s+/).slice(0, 2).join(' ')}</Text>
+                        <Text style={styles.transferHome} numberOfLines={1}>home · {t.home_branch}</Text>
+                      </View>
+                      <View style={{ flex: 1.5, minWidth: 0 }}>
+                        {t.till_branches.map(tb => (
+                          <Text key={tb.branch} style={styles.transferTill} numberOfLines={1}>
+                            ← {tb.branch} AED {fmt(tb.gp)}
+                          </Text>
+                        ))}
+                      </View>
+                      <View style={styles.transferMovedCol}>
+                        <Text style={styles.transferMovedVal}>AED {fmt(t.moved_gp)}</Text>
+                        <Text style={styles.transferPct}>{t.moved_pct}% of GP</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
           {/* Unmatched GP targets — name-spelling mismatches (fix via Salesperson Linking) */}
           {unmatchedTargets.length > 0 && (
             <View style={styles.unmatchedBox} testID="pr-unmatched-box" data-testid="pr-unmatched-box">
@@ -389,10 +461,10 @@ export default function PerformanceReview() {
                         <Text style={styles.rowName} numberOfLines={1}>{(r.salesperson || '').split(/\s+/).slice(0, 2).join(' ')}</Text>
                         <View style={styles.branchLine}>
                           <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
-                          {r.branch_mismatch && !!r.hr_branch && (
-                            <View style={styles.mismatchBadge} testID={`pr-mismatch-${r.salesperson}`} data-testid={`pr-mismatch-${r.salesperson}`}>
-                              <Ionicons name="swap-horizontal" size={9} color="#92400E" />
-                              <Text style={styles.mismatchText} numberOfLines={1}>HR: {r.hr_branch}</Text>
+                          {!!transferBySp[r.salesperson] && (
+                            <View style={styles.mismatchBadge} testID={`pr-transfer-badge-${r.salesperson}`} data-testid={`pr-transfer-badge-${r.salesperson}`}>
+                              <Ionicons name="swap-horizontal" size={9} color="#1D4ED8" />
+                              <Text style={styles.mismatchText} numberOfLines={1}>← {transferBySp[r.salesperson].till_branches[0]?.branch}</Text>
                             </View>
                           )}
                         </View>
@@ -535,8 +607,21 @@ const styles = StyleSheet.create({
   rowName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   rowBranch: { fontSize: 10, color: Colors.textSecondary, textTransform: 'uppercase' },
   branchLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-  mismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF3C7', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
-  mismatchText: { fontSize: 9, fontWeight: '700', color: '#92400E', textTransform: 'uppercase' },
+  mismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#DBEAFE', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
+  mismatchText: { fontSize: 9, fontWeight: '700', color: '#1D4ED8', textTransform: 'uppercase' },
+
+  transferBox: { backgroundColor: '#EFF6FF', borderRadius: 8, borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 10, overflow: 'hidden' },
+  transferHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
+  transferTitle: { flex: 1, fontSize: 12, fontWeight: '700', color: '#1D4ED8' },
+  transferBody: { paddingHorizontal: 10, paddingBottom: 8, gap: 4 },
+  transferHint: { fontSize: 11, color: '#1E40AF', marginBottom: 4, lineHeight: 15 },
+  transferRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5, borderTopWidth: 1, borderTopColor: '#BFDBFE' },
+  transferName: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
+  transferHome: { fontSize: 9, fontWeight: '600', color: Colors.textSecondary, textTransform: 'uppercase', marginTop: 1 },
+  transferTill: { fontSize: 10, fontWeight: '600', color: '#1D4ED8' },
+  transferMovedCol: { width: 92, alignItems: 'flex-end' },
+  transferMovedVal: { fontSize: 12, fontWeight: '800', color: '#1D4ED8' },
+  transferPct: { fontSize: 9, fontWeight: '600', color: Colors.textSecondary, marginTop: 1 },
   numCol: { flex: 1, alignItems: 'flex-end' },
   numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
   numTarget: { fontSize: 9, color: Colors.textSecondary },

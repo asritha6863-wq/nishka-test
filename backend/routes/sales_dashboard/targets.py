@@ -1928,6 +1928,98 @@ async def get_performance_review(
     }
 
 
+@router.get("/targets/branch-transfer-insight")
+async def get_branch_transfer_insight(
+    year: int = Query(...),
+    month: int = Query(...),
+    employee_id: Optional[str] = Query(None, description="Viewer's employee_id for branch scoping"),
+):
+    """Branch Transfer Insight (v213.169).
+
+    Since v213.168 a salesperson's GP is attributed to their HOME (Employee-
+    Management) branch, so cross-branch selling is now invisible on the grid.
+    This read-only endpoint makes it explainable: for each in-scope salesperson
+    it splits their GP by the actual TILL branch (where the bill was rung) and
+    reports how much GP was re-attributed INTO their home store from other tills.
+
+    Returns only sellers who rang at least one bill at a non-home till, sorted by
+    the magnitude of re-attributed GP. Same role-scoping as Performance Review
+    (directors see only their own staff; global roles see everyone).
+    """
+    import calendar
+    from helpers.branch_scope import normalize_branch as _nbr
+
+    # Reuse the SHARED grid aggregation → identical seller universe, home branch
+    # and scoping as Performance Review / Set-Targets.
+    sp_map, _blocked = await aggregate_salespeople_performance(year, month, employee_id)
+
+    from_date = f"{year}-{month:02d}-01"
+    last_day = calendar.monthrange(year, month)[1]
+    to_date = f"{year}-{month:02d}-{last_day}"
+
+    # GP by (salesperson, RAW till branch) — NO home rewrite here (we want the
+    # physical till), same SAFE_GP_EXPR the grid uses so totals reconcile.
+    till_gp: dict = {}
+    pipeline = [
+        {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "br": "$branch"},
+            "gp": {"$sum": SAFE_GP_EXPR},
+            "bills": {"$addToSet": "$invoice_no"},
+        }},
+    ]
+    async for r in db[SALES_COL].aggregate(pipeline):
+        sp = (r["_id"]["sp"] or "").strip().upper()
+        if not sp:
+            continue
+        brn = _nbr(r["_id"]["br"] or "") or "—"
+        d = till_gp.setdefault(sp, {})
+        prev = d.get(brn, {"gp": 0.0, "bills": 0})
+        prev["gp"] += float(r.get("gp") or 0.0)
+        prev["bills"] += len(r.get("bills") or [])
+        d[brn] = prev
+
+    rows = []
+    total_moved = 0.0
+    for key, s in sp_map.items():
+        home = _nbr(s.get("branch") or "")
+        tg = till_gp.get(key, {})
+        moved = [
+            {"branch": b, "gp": round(v["gp"], 2), "bills": v["bills"]}
+            for b, v in tg.items()
+            if b != home and abs(v["gp"]) >= 0.005
+        ]
+        if not moved:
+            continue
+        moved.sort(key=lambda x: abs(x["gp"]), reverse=True)
+        moved_gp = round(sum(m["gp"] for m in moved), 2)
+        home_gp = round((tg.get(home) or {}).get("gp", 0.0), 2)
+        total_gp = round(s.get("total_profit") or 0.0, 2)
+        rows.append({
+            "salesperson": s.get("sales_person") or key,
+            "home_branch": s.get("branch") or "",
+            "home_gp": home_gp,
+            "moved_gp": moved_gp,
+            "total_gp": total_gp,
+            "moved_pct": round((moved_gp / total_gp) * 100, 1) if total_gp else 0.0,
+            "till_branches": moved,
+        })
+        total_moved += moved_gp
+
+    rows.sort(key=lambda x: abs(x["moved_gp"]), reverse=True)
+
+    return {
+        "year": year,
+        "month": month,
+        "summary": {
+            "transfer_count": len(rows),
+            "total_moved_gp": round(total_moved, 2),
+        },
+        "rows": rows,
+    }
+
+
+
 # ============ INCENTIVE CALCULATION ============
 
 
