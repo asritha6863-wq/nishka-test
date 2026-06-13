@@ -1,5 +1,38 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — BUG FIX: duplicate people on Performance grid (v213.170)
+
+User reported the SAME person appearing twice on the Performance Review / Set-Targets
+grid (e.g. "SANNA HUSSAIN" with sales + "SANNA" with GP 0; "ABIN" + "ABIN KANAPATTIL
+PRABHAKARAN"; "BELCHMAN JR" twice; plus RAHUL, ABDELGALIL, NITHYALAKSHMI, KRISHNA,
+BIPIN, LAKSHMANAN).
+
+ROOT CAUSE: `aggregate_salespeople_performance` grouped purely by the raw POS
+`sales_person`, and NEVER applied `salesperson_aliases`. So a sales spelling that had
+been LINKED via the Salesperson-Linking tool (e.g. 'ABIN'->119) still showed as its own
+sales row AND the employee's roster row — the linking tool was effectively a no-op for
+the grid. (Display truncates names to 2 words, making the pair look identical.)
+
+FIX (backend):
+- New `helpers/branch_attribution.build_alias_name_map(db)` -> {sales_spelling_UPPER:
+  employee_canonical_name_UPPER} (resolved via employee_id -> users.name).
+- `core.aggregate_salespeople_performance` now re-buckets each linked sales spelling
+  under the employee's canonical name BEFORE grouping → ONE row. Category breakdown
+  changed from overwrite to accumulate (needed once rows merge across branches/spellings).
+- Same alias remap applied to `targets.get_branch_transfer_insight` till aggregation.
+- Created the 2 missing links the user flagged (unambiguous KARAMA prefix matches):
+  'RAHUL MADHUSOODANAN'->148, 'ABDELGALIL NEMR'->053.
+
+VERIFIED: all reported names now single rows; per-branch GP UNCHANGED (BARSHA 80,666.91)
+so the store-card reconciliation still matches to the cent; grid rows 84→76. Tests:
+test_v213_170_alias_dedup.py + 15-test regression suite all pass. NOTE: "LAKSHMAN" still
+shows 2 rows because there are 2 DIFFERENT employees (042 SHIBINLAL LAKSHMANAN PUTHIYA
+VEETIL and 133 LAKSHMANAN PUTHEN VEEDU) — the bare 'LAKSHMANAN' sales name is currently
+linked to 042; verify that's the right person. The ABDUL* names are also distinct people.
+⚠️ Production REDEPLOY needed for the grid merge to take effect (the 2 alias links are
+already saved in the shared DB but only merge once this code deploys).
+
+
 ## 2026-06-13 (fork) — Branch Transfer Insight on Performance Review (v213.169)
 
 User-approved enhancement on top of v213.168. Since GP is now attributed to the

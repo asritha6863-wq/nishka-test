@@ -25,7 +25,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from database import db
 from helpers.data_hygiene import JUNK_TARGET_NAMES
 from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR
-from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names, home_branch_stages_from_match
+from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names, home_branch_stages_from_match, build_alias_name_map
 
 router = APIRouter(prefix="/api/sales-dashboard", tags=["Sales Dashboard"])
 logger = logging.getLogger(__name__)
@@ -579,19 +579,25 @@ async def aggregate_salespeople_performance(
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
+    # v213.170 — apply Salesperson-Linking aliases: a linked POS sales spelling
+    # (e.g. 'ABIN', 'SANNA  HUSSAIN') is re-bucketed under the employee's canonical
+    # name so the grid shows ONE person, not a duplicate sales row + roster row.
+    alias_to_name = await build_alias_name_map(db)
+
     raw: dict = {}            # UPPER name -> aggregated sales (full, unscoped)
     _branch_sales: dict = {}  # UPPER name -> {branch: sales_amount}
     for r in rows:
         sp = (r["_id"]["sp"] or "").strip()
         if not sp:
             continue
-        key = sp.upper()
+        _canon = alias_to_name.get(" ".join(sp.upper().split()))
+        key = _canon or sp.upper()
         br = r["_id"]["branch"]
         cat = r["_id"]["cat"]
         bills = len(r["invoices"])
         if key not in raw:
             raw[key] = {
-                "sales_person": sp,
+                "sales_person": _canon or sp,
                 "total_sales": 0, "total_net": 0, "total_profit": 0,
                 "total_gross_wt": 0, "total_bills": 0,
                 "gold_gjw_wt": 0, "diamond_making": 0,
@@ -605,13 +611,23 @@ async def aggregate_salespeople_performance(
         s["total_gross_wt"] += r["gross_wt"]
         s["total_bills"] += bills
         _branch_sales[key][br] = _branch_sales[key].get(br, 0) + (r["sales_amount"] or 0)
-        s["categories"][cat] = {
-            "bills": bills,
-            "gross_wt": round(r["gross_wt"], 3),
-            "sales_amount": round(r["sales_amount"], 2),
-            "collected_making": round(r["collected_making"], 2),
-            "profit": round(r["profit"], 2),
-        }
+        _cat = s["categories"].get(cat)
+        if _cat:
+            # Merge: same category can arrive from multiple branches or multiple
+            # aliased spellings of the same person — accumulate, never overwrite.
+            _cat["bills"] += bills
+            _cat["gross_wt"] = round(_cat["gross_wt"] + r["gross_wt"], 3)
+            _cat["sales_amount"] = round(_cat["sales_amount"] + r["sales_amount"], 2)
+            _cat["collected_making"] = round(_cat["collected_making"] + r["collected_making"], 2)
+            _cat["profit"] = round(_cat["profit"] + r["profit"], 2)
+        else:
+            s["categories"][cat] = {
+                "bills": bills,
+                "gross_wt": round(r["gross_wt"], 3),
+                "sales_amount": round(r["sales_amount"], 2),
+                "collected_making": round(r["collected_making"], 2),
+                "profit": round(r["profit"], 2),
+            }
         if cat in ("GJW", "GCGB"):
             s["gold_gjw_wt"] += r["gross_wt"]
         elif cat == "DJW":

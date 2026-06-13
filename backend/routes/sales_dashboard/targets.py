@@ -1959,6 +1959,7 @@ async def get_branch_transfer_insight(
 
     # GP by (salesperson, RAW till branch) — NO home rewrite here (we want the
     # physical till), same SAFE_GP_EXPR the grid uses so totals reconcile.
+    alias_to_name = await build_alias_name_map(db)  # v213.170 — merge linked spellings
     till_gp: dict = {}
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
@@ -1972,6 +1973,7 @@ async def get_branch_transfer_insight(
         sp = (r["_id"]["sp"] or "").strip().upper()
         if not sp:
             continue
+        sp = alias_to_name.get(" ".join(sp.split()), sp)  # canonical employee name
         brn = _nbr(r["_id"]["br"] or "") or "—"
         d = till_gp.setdefault(sp, {})
         prev = d.get(brn, {"gp": 0.0, "bills": 0})

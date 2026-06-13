@@ -55,6 +55,41 @@ async def build_branch_override_map(db) -> Dict[str, str]:
     return name_map
 
 
+def _norm_ws(s: str) -> str:
+    """Uppercase + collapse internal whitespace (so 'SANNA  HUSSAIN' == 'SANNA HUSSAIN')."""
+    return " ".join((s or "").upper().split())
+
+
+async def build_alias_name_map(db) -> Dict[str, str]:
+    """POS `sales_person` spelling (whitespace-normalised UPPER) -> the linked
+    employee's CURRENT name (UPPER), from the Salesperson-Linking
+    `salesperson_aliases` collection.
+
+    Used to MERGE a linked sales spelling (e.g. 'ABIN' / 'SANNA  HUSSAIN') into the
+    employee's roster row ('ABIN KANAPATTIL PRABHAKARAN' / 'SANNA') so the
+    performance grid shows ONE person instead of a duplicate sales row + roster row.
+    Resolves the canonical name via `employee_id` -> `users.name` so it stays
+    correct even if the employee was renamed after the link was created.
+    """
+    emp_name: Dict[str, str] = {}
+    async for u in db["users"].find({}, {"_id": 0, "employee_id": 1, "name": 1}):
+        eid = str(u.get("employee_id") or "").strip()
+        nm = (u.get("name") or "").strip().upper()
+        if eid and nm:
+            emp_name[eid] = nm
+
+    out: Dict[str, str] = {}
+    async for a in db["salesperson_aliases"].find(
+        {}, {"_id": 0, "sales_name_norm": 1, "sales_name": 1, "employee_id": 1, "employee_name": 1}
+    ):
+        src = _norm_ws(a.get("sales_name_norm") or a.get("sales_name") or "")
+        canon = emp_name.get(str(a.get("employee_id") or "").strip()) or (a.get("employee_name") or "").strip().upper()
+        if src and canon:
+            out[src] = canon
+    return out
+
+
+
 def branch_attr_stages(
     name_to_branch: Dict[str, str],
     name_field: str = "sales_person",
