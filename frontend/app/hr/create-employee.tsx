@@ -17,6 +17,7 @@ import { Picker } from '@react-native-picker/picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import Colors from '../../constants/Colors';
+import { SYSTEM_ROLES, formatRole } from '../../constants/roles';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -43,7 +44,7 @@ const PAYMENT_MODES = ['bank_transfer', 'cash', 'wps'];
 const PAY_FREQUENCIES = ['monthly', 'weekly', 'bi-weekly'];
 const WORK_SCHEDULES = ['5-day', '6-day', 'rotational', 'flexible'];
 const RELATIONSHIPS = ['Spouse', 'Parent', 'Sibling', 'Child', 'Friend', 'Other'];
-const ROLES = ['employee', 'manager', 'director', 'hod', 'hr', 'coo', 'md', 'chairman'];
+const ROLES = SYSTEM_ROLES.filter((r) => r.id !== 'superadmin').map((r) => r.id);
 
 const RELIGIONS = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Sikhism', 'Judaism', 'Other'];
 
@@ -1149,7 +1150,7 @@ export default function CreateEmployeePage() {
     <View style={styles.sectionContent}>
       <Text style={styles.sectionDescription}>Employment and role information</Text>
       
-      {renderPicker('Role (System Access)', 'role', (rolesList.length > 0 ? rolesList.map((r: any) => ({ label: r.name, value: r.role_id })) : ROLES.map(r => ({ label: r.toUpperCase(), value: r }))), true)}
+      {renderPicker('Role (System Access)', 'role', (rolesList.length > 0 ? rolesList.map((r: any) => ({ label: r.name, value: r.role_id })) : ROLES.map(r => ({ label: formatRole(r), value: r }))), true)}
       {renderPicker('Branch', 'branch_id', branches.map(b => ({ label: b.name, value: b.branch_id })))}
       {renderPicker('Department', 'department', departments.map(d => ({ label: d.name, value: d.name })))}
       {renderPicker('Designation', 'designation', designations)}

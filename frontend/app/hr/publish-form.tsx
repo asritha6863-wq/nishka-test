@@ -16,19 +16,11 @@ import { useRouter, useLocalSearchParams, useNavigation } from 'expo-router';
 import { formAPI, userAPI, departmentsAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
+import { ROLE_FILTERS } from '../../constants/roles';
 import { BackButton } from '../../components/BackButton';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
-const AVAILABLE_ROLES = [
-  { key: 'employee', label: 'Employee' },
-  { key: 'manager', label: 'Manager' },
-  { key: 'hod', label: 'HOD' },
-  { key: 'director', label: 'Director' },
-  { key: 'hr', label: 'HR' },
-  { key: 'coo', label: 'COO' },
-  { key: 'md', label: 'MD' },
-  { key: 'chairman', label: 'Chairman' },
-];
+const AVAILABLE_ROLES = ROLE_FILTERS.map((r) => ({ key: r.id, label: r.label }));
 
 export default function PublishForm() {
   const router = useRouter();

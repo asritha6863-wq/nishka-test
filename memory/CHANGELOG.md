@@ -1,5 +1,42 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — FIX: role lists out of sync across screens + designation casing (v213.174)
+
+USER REPORT: role lists differ between screens ("don't sync both ways"), Shinoj's role
+shows lowercase "director", changed RIZWAN to MD but he didn't appear under the Md
+filter, and designations have lowercase/duplicate entries.
+
+DIAGNOSIS:
+  - Backend canonical role set = SYSTEM_ROLES (helpers/permissions.py): superadmin,
+    chairman, md, coo, director, cluster_director, zonal_director, hod, manager, hr,
+    employee (also exposed via GET /api/roles). The RN frontend HARDCODED role lists in
+    several screens, some incomplete — the HR & Team filter chips were missing hod,
+    cluster_director, zonal_director (that's the "different list").
+  - RIZWAN (002) was ALREADY correctly role='md' (designation 'MANAGING DIRECTOR') and
+    /api/users returns him — the "0 under Md" was stale screen state + the filter not
+    being exhaustive. Roles are stored lowercase by design; some screens rendered the raw
+    value (hence "director" small letters).
+
+FIX (frontend, code-only):
+  - New single source of truth `constants/roles.ts` (SYSTEM_ROLES, ROLE_FILTERS,
+    formatRole()) mirroring the backend set.
+  - Wired it into hr-hub.tsx (Employees filter — now shows all roles + clean labels;
+    MD filter now shows RIZWAN, verified), sop-by-role.tsx (role tabs — verified shows
+    Cluster/Zonal Director, HOD, MD), publish-form.tsx (AVAILABLE_ROLES), and
+    create-employee.tsx (fallback ROLES + formatRole labels). create-user.tsx already
+    had the full list.
+  - formatRole() renders stored values nicely ('cluster_director' -> 'Cluster Director',
+    'md' -> 'MD').
+
+DESIGNATION (live data, pre-approved): only 2 master entries were lowercase
+('Senior Executive', 'Executive') and NO duplicates existed; uppercased them to
+'SENIOR EXECUTIVE' / 'EXECUTIVE'. All employee designation records were already clean
+(0 changed). No deletes.
+
+⚠️ Prod redeploy (Save to GitHub) needed for the role-list code (designation data already
+live).
+
+
 ## 2026-06-13 (fork) — FEATURE: Admin "Data Hygiene" integrity check (v213.173)
 
 After leftover test data masqueraded as "duplicate branches", added a one-click Data

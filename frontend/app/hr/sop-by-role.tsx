@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+import { ROLE_FILTERS } from '../../constants/roles';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -27,15 +28,24 @@ interface SOP {
   requires_daily_checklist: boolean;
 }
 
-const ROLES = [
-  { key: 'employee', label: 'Employee', icon: 'person-outline' },
-  { key: 'manager', label: 'Manager', icon: 'briefcase-outline' },
-  { key: 'director', label: 'Director', icon: 'business-outline' },
-  { key: 'hr', label: 'HR', icon: 'people-outline' },
-  { key: 'hod', label: 'HOD', icon: 'git-branch-outline' },
-  { key: 'coo', label: 'COO', icon: 'analytics-outline' },
-  { key: 'chairman', label: 'Chairman', icon: 'ribbon-outline' },
-];
+const ROLE_ICONS: Record<string, string> = {
+  employee: 'person-outline',
+  manager: 'briefcase-outline',
+  hod: 'git-branch-outline',
+  director: 'business-outline',
+  cluster_director: 'business-outline',
+  zonal_director: 'globe-outline',
+  hr: 'people-outline',
+  coo: 'analytics-outline',
+  md: 'star-outline',
+  chairman: 'ribbon-outline',
+};
+
+const ROLES = ROLE_FILTERS.map((r) => ({
+  key: r.id,
+  label: r.label,
+  icon: ROLE_ICONS[r.id] || 'person-outline',
+}));
 
 export default function SOPByRolePage() {
   const router = useRouter();
