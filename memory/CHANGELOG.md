@@ -1,5 +1,20 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — Salesperson Linking: HIDE resigned existing-links (v213.166)
+
+Follow-up to v213.165 (user said "yes" to hiding rather than badging): existing links
+pointing to a resigned employee are now HIDDEN from the Existing-links list entirely,
+with a subtle "(N resigned links hidden)" note on the heading. The alias docs are KEPT
+in the DB so historical report attribution still resolves; if an employee is reactivated
+the link reappears automatically. `routes/salesperson_aliases.py` now skips resigned
+aliases from the returned list and adds `summary.hidden_resigned`; the portal JS
+(`static/js/salesperson-linking.js`) renders the note and the "resigned" badge was removed.
+Verified: live curl (visible 7, hidden 4, manual_aliases=7) + portal screenshot
+("(4 resigned links hidden)", 7 rows) + `test_v213_165_*` updated (1 live pass).
+⚠️ Production redeploy needed.
+
+
+
 ## 2026-06-11 (fork) — Salesperson Linking hides resigned employees (v213.165)
 
 Bug (user, on production): the Salesperson Linking admin screen's "pick employee"

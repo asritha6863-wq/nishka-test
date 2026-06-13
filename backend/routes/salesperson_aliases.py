@@ -52,12 +52,17 @@ async def list_salesperson_aliases():
 
     resolved = await resolve_salesperson_codes(db, sales_names)
 
-    # Existing manual aliases — flag any that now point to a resigned employee
-    # (v213.165) so the admin can spot/clean them, while the link itself stays
-    # intact for historical report attribution.
+    # Existing manual aliases — HIDE links to resigned employees from the list
+    # (v213.166, user-requested) while KEEPING the docs in the DB so historical
+    # report attribution still resolves. `hidden_resigned` tells the admin how
+    # many were suppressed.
     aliases = []
+    hidden_resigned = 0
     async for a in db[ALIAS_COL].find({}, {"_id": 0}):
-        a["employee_active"] = str(a.get("employee_id")) in active_ids
+        if str(a.get("employee_id")) not in active_ids:
+            hidden_resigned += 1
+            continue
+        a["employee_active"] = True
         aliases.append(a)
     aliases.sort(key=lambda a: str(a.get("sales_name", "")))
 
@@ -83,6 +88,7 @@ async def list_salesperson_aliases():
             "matched": sum(1 for sp in sales_names if sp in resolved and resolved[sp].get("code")),
             "unmatched": len(unmatched),
             "manual_aliases": len(aliases),
+            "hidden_resigned": hidden_resigned,
         },
     }
 

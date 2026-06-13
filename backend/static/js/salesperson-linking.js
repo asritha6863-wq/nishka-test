@@ -58,12 +58,9 @@ function spLinkingHTML(data) {
   // Existing manual links
   const aliases = data.aliases || [];
   let aliasRows = aliases.map(function (a, i) {
-    var resignedTag = (a.employee_active === false)
-      ? ' <span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px" data-testid="sp-resigned-' + i + '">resigned</span>'
-      : '';
     return '<tr>'
       + '<td style="font-weight:600">' + _spEsc(a.sales_name) + '</td>'
-      + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + resignedTag + '</td>'
+      + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + '</td>'
       + '<td>' + _spEsc(a.branch_id || '') + '</td>'
       + '<td><button class="btn" style="padding:6px 12px;color:#c0392b" onclick="deleteSpAlias(' + i + ')" data-testid="sp-unlink-' + i + '">Unlink</button></td>'
       + '</tr>';
@@ -92,7 +89,9 @@ function spLinkingHTML(data) {
     + '    <tbody>' + unmatchedRows + '</tbody></table></div>'
     + '</div>'
     + '<div class="card">'
-    + '  <h3 style="margin:0 0 10px">Existing links</h3>'
+    + '  <h3 style="margin:0 0 10px">Existing links'
+    + (s.hidden_resigned ? ' <span style="font-size:12px;font-weight:400;color:#999" data-testid="sp-hidden-resigned">(' + s.hidden_resigned + ' resigned link' + (s.hidden_resigned > 1 ? 's' : '') + ' hidden)</span>' : '')
+    + '</h3>'
     + '  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-alias-table">'
     + '    <thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
     + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
