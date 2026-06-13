@@ -1,5 +1,19 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — Salesperson Linking: "Show resigned links" toggle (v213.167)
+
+Enhancement (user-requested): a "Show resigned links (N)" button next to the Existing-links
+heading reveals the hidden resigned-employee links on demand (pink rows + red "resigned"
+badge, each with its own Unlink), and flips to "Hide resigned links (N)". Default view stays
+clean (active links only). Backend `/api/salesperson-aliases` now also returns
+`resigned_aliases` (the hidden list); portal JS `static/js/salesperson-linking.js` adds
+`toggleSpResigned()` (re-renders from cache, no re-fetch) and `deleteSpAlias(i, src)` now
+unlinks from either the active or resigned list.
+Verified: live curl (resigned_aliases=4) + portal screenshot (toggle 7→11 rows, label flips)
++ `test_v213_165_*` updated (1 live pass). ⚠️ Production redeploy needed.
+
+
+
 ## 2026-06-13 (fork) — Salesperson Linking: HIDE resigned existing-links (v213.166)
 
 Follow-up to v213.165 (user said "yes" to hiding rather than badging): existing links

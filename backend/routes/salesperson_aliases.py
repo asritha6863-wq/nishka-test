@@ -57,14 +57,16 @@ async def list_salesperson_aliases():
     # report attribution still resolves. `hidden_resigned` tells the admin how
     # many were suppressed.
     aliases = []
-    hidden_resigned = 0
+    hidden_resigned = []
     async for a in db[ALIAS_COL].find({}, {"_id": 0}):
         if str(a.get("employee_id")) not in active_ids:
-            hidden_resigned += 1
+            a["employee_active"] = False
+            hidden_resigned.append(a)
             continue
         a["employee_active"] = True
         aliases.append(a)
     aliases.sort(key=lambda a: str(a.get("sales_name", "")))
+    hidden_resigned.sort(key=lambda a: str(a.get("sales_name", "")))
 
     # Unmatched = sales names with no confident resolution. Add a suggestion.
     unmatched = []
@@ -81,6 +83,7 @@ async def list_salesperson_aliases():
 
     return {
         "aliases": aliases,
+        "resigned_aliases": hidden_resigned,
         "unmatched": unmatched,
         "employees": employees,
         "summary": {
@@ -88,7 +91,7 @@ async def list_salesperson_aliases():
             "matched": sum(1 for sp in sales_names if sp in resolved and resolved[sp].get("code")),
             "unmatched": len(unmatched),
             "manual_aliases": len(aliases),
-            "hidden_resigned": hidden_resigned,
+            "hidden_resigned": len(hidden_resigned),
         },
     }
 

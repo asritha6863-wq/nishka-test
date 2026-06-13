@@ -57,6 +57,8 @@ function spLinkingHTML(data) {
 
   // Existing manual links
   const aliases = data.aliases || [];
+  const resigned = data.resigned_aliases || [];
+  const showResigned = !!window._spShowResigned;
   let aliasRows = aliases.map(function (a, i) {
     return '<tr>'
       + '<td style="font-weight:600">' + _spEsc(a.sales_name) + '</td>'
@@ -65,8 +67,21 @@ function spLinkingHTML(data) {
       + '<td><button class="btn" style="padding:6px 12px;color:#c0392b" onclick="deleteSpAlias(' + i + ')" data-testid="sp-unlink-' + i + '">Unlink</button></td>'
       + '</tr>';
   }).join('');
-  if (!aliasRows) {
-    aliasRows = '<tr><td colspan="4" style="color:#999;padding:14px">No manual links yet.</td></tr>';
+  let resignedRows = '';
+  if (showResigned) {
+    resignedRows = resigned.map(function (a, j) {
+      var tag = ' <span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px">resigned</span>';
+      return '<tr style="background:#fff7f7" data-testid="sp-resigned-row-' + j + '">'
+        + '<td style="font-weight:600">' + _spEsc(a.sales_name) + '</td>'
+        + '<td>' + _spEsc((a.employee_id || '') + ' — ' + (a.employee_name || '')) + tag + '</td>'
+        + '<td>' + _spEsc(a.branch_id || '') + '</td>'
+        + '<td><button class="btn" style="padding:6px 12px;color:#c0392b" onclick="deleteSpAlias(' + j + ',\'resigned\')" data-testid="sp-unlink-resigned-' + j + '">Unlink</button></td>'
+        + '</tr>';
+    }).join('');
+  }
+  let combinedRows = aliasRows + resignedRows;
+  if (!combinedRows) {
+    combinedRows = '<tr><td colspan="4" style="color:#999;padding:14px">No manual links yet.</td></tr>';
   }
 
   return ''
@@ -89,14 +104,14 @@ function spLinkingHTML(data) {
     + '    <tbody>' + unmatchedRows + '</tbody></table></div>'
     + '</div>'
     + '<div class="card">'
-    + '  <h3 style="margin:0 0 10px">Existing links'
-    + (s.hidden_resigned ? ' <span style="font-size:12px;font-weight:400;color:#999" data-testid="sp-hidden-resigned">(' + s.hidden_resigned + ' resigned link' + (s.hidden_resigned > 1 ? 's' : '') + ' hidden)</span>' : '')
+    + '  <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">Existing links'
+    + (resigned.length ? '<button class="btn" style="padding:4px 10px;font-size:12px;font-weight:400;color:' + (showResigned ? '#c0392b' : '#666') + '" onclick="toggleSpResigned()" data-testid="sp-toggle-resigned">' + (showResigned ? 'Hide' : 'Show') + ' resigned links (' + resigned.length + ')</button>' : '')
     + '</h3>'
     + '  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-alias-table">'
     + '    <thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
     + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
     + '      <th style="padding:8px">Branch</th><th style="padding:8px"></th></tr></thead>'
-    + '    <tbody>' + aliasRows + '</tbody></table></div>'
+    + '    <tbody>' + combinedRows + '</tbody></table></div>'
     + '</div>';
 }
 
@@ -120,9 +135,17 @@ async function saveSpAlias(i, forcedEid) {
   }
 }
 
-async function deleteSpAlias(i) {
+function toggleSpResigned() {
+  window._spShowResigned = !window._spShowResigned;
+  const data = window._spLinkData;
+  const c = document.getElementById('content');
+  if (data && c) c.innerHTML = spLinkingHTML(data);
+}
+
+async function deleteSpAlias(i, src) {
   const data = window._spLinkData || {};
-  const a = (data.aliases || [])[i];
+  const list = src === 'resigned' ? (data.resigned_aliases || []) : (data.aliases || []);
+  const a = list[i];
   if (!a) return;
   if (!confirm('Unlink "' + a.sales_name + '"?')) return;
   try {
