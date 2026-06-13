@@ -1,5 +1,32 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — DATA CLEANUP: duplicate branches & orphaned "employees" were leftover TEST data
+
+USER REPORT: "discrepancy in both frontend and backend — why is it interlinked both
+ways, is it a bug?" Screenshots showed the Admin Portal (Master Settings → Branches)
+and the RN Branch Management both listing branches including duplicates HO/HEADOFFICE
+and BARSHA/ALBARSHA.
+
+ANSWER: The Portal↔App two-way sync is NOT a bug — both read/write the same
+`db.masters` branch source (single source of truth, by design).
+
+REAL ISSUE (found in live data): the duplicates ALBARSHA (dup of BARSHA) and HEADOFFICE
+(dup of HO), plus all "orphaned/no-branch employees", were 100% leftover TEST artifacts
+from prior automated test runs — 9 accounts: TEST_IMP_001/002/003/BR1/BR2/BR3/DIR/MGR/EMP
+("Test Import Employee", "Test Branch 1-3", "Test Director", etc.). The import tests had
+created the junk branches + users in the shared prod DB.
+
+FIX (user approved 1a/2a/3a): merged ALBARSHA→BARSHA & HEADOFFICE→HO, deleted both junk
+branch masters, then removed all 9 TEST_IMP_* user accounts. RESULT: 8 clean branches
+(BARSHA, HAMDAN, HO, KARAMA, MEENA BAZAR, MUSAFFAH, SAFARI MALL-SHARJAH, SILVER-MUSSAFAH),
+all with code==name; real per-branch counts intact (HO 51, MUSAFFAH 32, KARAMA 32,
+HAMDAN 24, BARSHA 16, SILVER-MUSSAFAH 2, MEENA BAZAR 2, SAFARI MALL-SHARJAH 1); zero
+blank-branch users. NOTE for user: MEENA BAZAR still has no Manager assigned (only
+Director 098) — real gap, not junk.
+
+⚠️ Pure DATA cleanup on the shared Atlas DB — no code change, nothing to redeploy.
+
+
 ## 2026-06-13 (fork) — BUG FIX: SILVER showed raw code "BR005" instead of store name (v213.172)
 
 USER REPORT: After transferring staff to SILVER-MUSSAFAH, the Performance Review (and
