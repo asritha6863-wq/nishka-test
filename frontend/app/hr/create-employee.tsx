@@ -1094,7 +1094,7 @@ export default function CreateEmployeePage() {
           <View style={styles.col}>{renderInput('State/Province', 'home_state')}</View>
         </View>
         
-        {renderPicker('Country', 'home_country', COUNTRIES)}
+        {renderPicker('Country', 'home_country', mastersData.country || COUNTRIES)}
         {renderInput('Landmark (Optional)', 'home_landmark', { placeholder: 'Near...' })}
         {renderInput('Postal/ZIP Code', 'home_postal_code')}
       </View>
@@ -1111,7 +1111,7 @@ export default function CreateEmployeePage() {
           autoCapitalize: 'characters',
           placeholder: 'Alphanumeric (auto-capitalized)'
         })}
-        {renderPicker('Issue Country', 'passport_issue_country', COUNTRIES)}
+        {renderPicker('Issue Country', 'passport_issue_country', mastersData.country || COUNTRIES)}
         {renderDateInput('Issue Date', 'passport_issue_date')}
         {renderDateInput('Expiry Date', 'passport_expiry')}
         <Text style={styles.expiryNote}>Alert 120 days before expiry</Text>
@@ -1264,7 +1264,7 @@ export default function CreateEmployeePage() {
       <Text style={styles.sectionDescription}>Emergency contact information</Text>
       
       {renderInput('Contact Name', 'emergency_contact_name')}
-      {renderPicker('Relationship', 'emergency_contact_relationship', RELATIONSHIPS)}
+      {renderPicker('Relationship', 'emergency_contact_relationship', mastersData.relationship || RELATIONSHIPS)}
       {renderPhoneInput('Phone Number', 'emergency_country_code', 'emergency_contact_phone')}
       {renderInput('Email', 'emergency_contact_email', { keyboardType: 'email-address' })}
       {renderInput('Address', 'emergency_contact_address', { multiline: true })}

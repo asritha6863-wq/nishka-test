@@ -1,5 +1,29 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — Master-data dropdowns now fully backend-driven (v213.175)
+
+Extending the role/designation sync to EVERY master so adding a master once reflects
+everywhere (no code edits). Backend already serves all 20 master types via
+GET /api/masters and GET /api/masters/{type}: bank, blood_group, branch, country,
+department, designation, employment_category, employment_type, grade, hobbies,
+mother_tongue, nationality, payment_mode, payroll_group, relationship, religion, role,
+section, state_province, visa_type.
+
+- Admin Portal employee form (static/js/employees.js): VERIFIED already master-driven for
+  designation, nationality, employment_type, grade, section, religion, mother_tongue,
+  blood_group, payment_mode, role, country, state_province, bank, relationship (each with
+  a hardcoded fallback).
+- RN create-employee.tsx: already fetched /api/masters; closed the last gaps so every
+  master-backed field is data-driven — Country (home_country + passport_issue_country ->
+  mastersData.country) and Relationship (-> mastersData.relationship). Nationality, blood
+  group, religion, visa type, employment type, payment mode were already master-driven.
+- Only truly-fixed enumerations remain hardcoded in BOTH UIs (no master type exists for
+  them): gender, marital_status, emirate, uniform_size, work_schedule, pay_frequency.
+
+VERIFIED: Add-Employee form renders cleanly; designation master casing fix + role
+unification from v213.174 carried through. ⚠️ Prod redeploy needed for the RN code.
+
+
 ## 2026-06-13 (fork) — FIX: role lists out of sync across screens + designation casing (v213.174)
 
 USER REPORT: role lists differ between screens ("don't sync both ways"), Shinoj's role
