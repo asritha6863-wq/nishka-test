@@ -191,14 +191,14 @@ async def run_sla_check_job():
             
             target_roles = department_head_mapping.get(category, ["hod", "manager"])
             
-            # Find the department head for this category
+            # Find the department head for this category (skip resigned staff)
             dept_heads = await db.users.find({
-                "role": {"$in": target_roles}
+                "role": {"$in": target_roles}, "is_active": {"$ne": False}
             }).to_list(10)
             
             # If no specific department head found, fall back to directors
             if not dept_heads:
-                dept_heads = await db.users.find({"role": "director"}).to_list(10)
+                dept_heads = await db.users.find({"role": "director", "is_active": {"$ne": False}}).to_list(10)
             
             for dept_head in dept_heads:
                 await db.notifications.insert_one({
@@ -218,7 +218,7 @@ async def run_sla_check_job():
         # Check for escalation to COO
         if days_open >= coo_days and notify_on_escalation:
             # Notify COO and Chairman
-            coo_users = await db.users.find({"role": {"$in": ["coo", "chairman"]}}).to_list(10)
+            coo_users = await db.users.find({"role": {"$in": ["coo", "chairman"]}, "is_active": {"$ne": False}}).to_list(10)
             for coo in coo_users:
                 await db.notifications.insert_one({
                     "notification_id": str(uuid.uuid4()),

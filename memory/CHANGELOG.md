@@ -1,5 +1,42 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — BUG FIX: SILVER showed raw code "BR005" instead of store name (v213.172)
+
+USER REPORT: After transferring staff to SILVER-MUSSAFAH, the Performance Review (and
+Set-Targets) grouped them under "BR005" not "SILVER-MUSSAFAH" — "why is it not linking
+frontend↔backend in Branch Management and director/manager assignment?"
+
+ROOT CAUSE: SILVER-MUSSAFAH was the ONLY branch whose internal CODE
+(`masters.metadata.branch_id = "BR005"`) differed from its display NAME
+(`value = "SILVER-MUSSAFAH"`). Every other branch has code == name (KARAMA/KARAMA …).
+The Employee branch picker (`app/hr/create-employee.tsx:1153`) saves `branch.branch_id`
+(the CODE) into `users.branch_id`; for all other branches code==name so it was harmless,
+but for SILVER it wrote "BR005" → dashboards grouped by the raw code. Employees 100
+(ABDUL JABIR) & 167 (JHASMINE MARIE) carried `branch_id="BR005"`.
+
+FIX (data migration on shared Atlas, non-destructive `$set` only): renamed SILVER's code
+`BR005` → `SILVER-MUSSAFAH` so code == name like every other branch. Scanned all 101
+collections: only `masters` + 2 users referenced BR005 (no sales/targets/attendance/walk
+data). Migrated `masters.metadata.branch_id` + `users.branch_id` (2). `db.branches` is a
+DB VIEW (auto-derived) so it reflects the change automatically. After: `/api/branches`
+returns SILVER with branch_id=name="SILVER-MUSSAFAH", manager 018 / director 057 intact;
+Performance Review groups "SILVER-MUSSAFAH · 2", ZERO "BR005" anywhere. Because code now
+== name, future picker transfers save the correct value (recurrence fixed, no FE change).
+New guard test `test_v213_172_*` asserts EVERY branch's code==display-name + no user on
+BR005.
+
+ALSO this session:
+- Hardened notification escalation routing (`routes/notifications.py`) to skip resigned
+  staff (`is_active:{$ne:False}` on dept-head/director and COO/chairman lookups).
+- Confirmed the resigned-employee sweep is comprehensive: CRM/Tasks/Notification pickers
+  read the central `/api/users` (already filtered); only Forms publish-to-"all" + these
+  routing queries were direct and are now filtered.
+- Removed the remaining 30 legacy `TEST_` draft junk forms (HR001) — Forms module clean.
+
+⚠️ PRODUCTION REDEPLOY (Save to GitHub) for the notifications.py + forms.py code. The
+BR005 DATA fix is already live (shared DB).
+
+
 ## 2026-06-13 (fork) — BUG FIX: Branch-Management approver can set that branch's walk-in target (v213.171)
 
 USER REPORT: "I have already set the director and manager in the frontend (Branch
