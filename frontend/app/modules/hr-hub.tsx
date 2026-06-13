@@ -14,6 +14,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
+import { ROLE_FILTERS, formatRole } from '../../constants/roles';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
@@ -439,7 +440,7 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   
-  const roles = ['all', 'employee', 'manager', 'director', 'hr', 'coo', 'md', 'chairman'];
+  const roles = ['all', ...ROLE_FILTERS.map((r) => r.id)];
   
   // Only show active employees
   const activeEmployees = employees.filter(emp => emp.is_active !== false);
@@ -482,7 +483,7 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
             onPress={() => setRoleFilter(role)}
           >
             <Text style={[styles.filterChipText, roleFilter === role && styles.filterChipTextActive]}>
-              {role === 'all' ? 'All' : role.charAt(0).toUpperCase() + role.slice(1)}
+              {role === 'all' ? 'All' : formatRole(role)}
             </Text>
           </TouchableOpacity>
         ))}
@@ -511,7 +512,7 @@ const EmployeesContent: React.FC<{ employees: any[]; router: any }> = ({ employe
               <Text style={[styles.employeeName, { fontSize: 14 }]}>{emp.name}</Text>
               <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '600' }}>#{emp.employee_id}</Text>
             </View>
-            <Text style={styles.employeeRole}>{emp.designation || emp.role}</Text>
+            <Text style={styles.employeeRole}>{emp.designation || formatRole(emp.role)}</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
         </TouchableOpacity>
