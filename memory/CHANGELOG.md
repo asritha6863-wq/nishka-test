@@ -1,5 +1,35 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — Branch Transfer Insight on Performance Review (v213.169)
+
+User-approved enhancement on top of v213.168. Since GP is now attributed to the
+HOME branch, cross-branch selling became invisible — this makes it explainable.
+
+NEW read-only endpoint `GET /api/sales-dashboard/targets/branch-transfer-insight?year=&month=&employee_id=`
+(routes/sales_dashboard/targets.py): reuses `aggregate_salespeople_performance`
+(identical seller universe + home branch + role scoping as Performance Review),
+then splits each seller's GP by the actual TILL branch and reports the GP
+re-attributed INTO their home store from other tills. Returns rows
+{salesperson, home_branch, home_gp, moved_gp, total_gp, moved_pct, till_branches[]}
+sorted by |moved_gp|, plus summary {transfer_count, total_moved_gp}. Invariant
+(tested): home_gp + moved_gp == total_gp.
+
+FRONTEND `app/director/performance-review.tsx`: a collapsible blue card
+(testid pr-transfer-box / pr-transfer-toggle / pr-transfer-row-N) below the
+TOTAL GP bar — "N cross-branch sellers · AED X GP re-attributed". The now-unused
+amber branch-mismatch row badge was REPURPOSED into a blue per-row chip
+(testid pr-transfer-badge-<name>) showing "← <till>". The card + grid badges
+re-scope with the branch filter (visibleTransfers on home_branch).
+
+VERIFIED: pytest test_v213_169_branch_transfer_insight.py (single-loop, robust) —
+007 returns 4 sellers / AED 50,494 moved (RAMSAD←MUSAFFAH 32,186, ROBIN←HAMDAN
+10,231, SADIQUE←MUSAFFAH 7,994, SHERINSHA←HAMDAN 84), all reconcile; 012 (BARSHA)
+returns only ROBIN. Frontend iteration_218 — card + badges render for COO 007 and
+Director 012 (privacy OK), old pr-mismatch badges gone. ⚠️ Metro stale-cache had
+to be cleared mid-test (preview bundle now fresh; prod/Render builds clean).
+⚠️ Production REDEPLOY needed for the feature to go live.
+
+
 ## 2026-06-13 (fork) — Unified branch attribution: Employee-Management is the single source of truth EVERYWHERE (v213.168)
 
 Completes & verifies the previous session's in-progress P0. **Rule:** a salesperson's
