@@ -507,6 +507,7 @@ async def aggregate_salespeople_performance(
     employee_id: Optional[str] = None,
     branch: Optional[str] = None,
     employee_name: Optional[str] = None,
+    split_by_branch: bool = False,
 ):
     """Return (sp_map, blocked_names) for the month.
 
@@ -584,63 +585,105 @@ async def aggregate_salespeople_performance(
     # name so the grid shows ONE person, not a duplicate sales row + roster row.
     alias_to_name = await build_alias_name_map(db)
 
-    raw: dict = {}            # UPPER name -> aggregated sales (full, unscoped)
-    _branch_sales: dict = {}  # UPPER name -> {branch: sales_amount}
+    # v213.176 — build per-(salesperson, SALE-LOCATION branch) breakdown FIRST,
+    # then derive per-person merged totals + a per-branch GP/sales split. The bill
+    # is attributed to the till where it was rung (sale location), so every branch
+    # total reconciles with the Sales Turnover module.
+    def _empty(name):
+        return {
+            "sales_person": name,
+            "total_sales": 0, "total_net": 0, "total_profit": 0,
+            "total_gross_wt": 0, "total_bills": 0,
+            "gold_gjw_wt": 0, "diamond_making": 0,
+            "precious_making": 0, "uncut_making": 0, "categories": {},
+        }
+
+    def _add_metrics(dst, cat, r_bills, r):
+        dst["total_sales"] += r["sales_amount"]
+        dst["total_net"] += r["net_amount"]
+        dst["total_profit"] += r["profit"]
+        dst["total_gross_wt"] += r["gross_wt"]
+        dst["total_bills"] += r_bills
+        if cat in ("GJW", "GCGB"):
+            dst["gold_gjw_wt"] += r["gross_wt"]
+        elif cat == "DJW":
+            dst["diamond_making"] += r["collected_making"]
+        elif cat == "PRJW":
+            dst["precious_making"] += r["collected_making"]
+        elif cat == "UDJW":
+            dst["uncut_making"] += r["collected_making"]
+
+    def _add_cat(dst, cat, r_bills, r):
+        _cat = dst["categories"].get(cat)
+        if _cat:
+            # Merge: same category can arrive from multiple aliased spellings of the
+            # same person at the same branch — accumulate, never overwrite.
+            _cat["bills"] += r_bills
+            _cat["gross_wt"] = round(_cat["gross_wt"] + r["gross_wt"], 3)
+            _cat["sales_amount"] = round(_cat["sales_amount"] + r["sales_amount"], 2)
+            _cat["collected_making"] = round(_cat["collected_making"] + r["collected_making"], 2)
+            _cat["profit"] = round(_cat["profit"] + r["profit"], 2)
+        else:
+            dst["categories"][cat] = {
+                "bills": r_bills,
+                "gross_wt": round(r["gross_wt"], 3),
+                "sales_amount": round(r["sales_amount"], 2),
+                "collected_making": round(r["collected_making"], 2),
+                "profit": round(r["profit"], 2),
+            }
+
+    raw_pb: dict = {}   # UPPER name -> {SALE branch -> breakdown}
     for r in rows:
         sp = (r["_id"]["sp"] or "").strip()
         if not sp:
             continue
         _canon = alias_to_name.get(" ".join(sp.upper().split()))
         key = _canon or sp.upper()
-        br = r["_id"]["branch"]
+        br = (r["_id"]["branch"] or "").strip()
         cat = r["_id"]["cat"]
         bills = len(r["invoices"])
-        if key not in raw:
-            raw[key] = {
-                "sales_person": _canon or sp,
-                "total_sales": 0, "total_net": 0, "total_profit": 0,
-                "total_gross_wt": 0, "total_bills": 0,
-                "gold_gjw_wt": 0, "diamond_making": 0,
-                "precious_making": 0, "uncut_making": 0, "categories": {},
-            }
-            _branch_sales[key] = {}
-        s = raw[key]
-        s["total_sales"] += r["sales_amount"]
-        s["total_net"] += r["net_amount"]
-        s["total_profit"] += r["profit"]
-        s["total_gross_wt"] += r["gross_wt"]
-        s["total_bills"] += bills
-        _branch_sales[key][br] = _branch_sales[key].get(br, 0) + (r["sales_amount"] or 0)
-        _cat = s["categories"].get(cat)
-        if _cat:
-            # Merge: same category can arrive from multiple branches or multiple
-            # aliased spellings of the same person — accumulate, never overwrite.
-            _cat["bills"] += bills
-            _cat["gross_wt"] = round(_cat["gross_wt"] + r["gross_wt"], 3)
-            _cat["sales_amount"] = round(_cat["sales_amount"] + r["sales_amount"], 2)
-            _cat["collected_making"] = round(_cat["collected_making"] + r["collected_making"], 2)
-            _cat["profit"] = round(_cat["profit"] + r["profit"], 2)
-        else:
-            s["categories"][cat] = {
-                "bills": bills,
-                "gross_wt": round(r["gross_wt"], 3),
-                "sales_amount": round(r["sales_amount"], 2),
-                "collected_making": round(r["collected_making"], 2),
-                "profit": round(r["profit"], 2),
-            }
-        if cat in ("GJW", "GCGB"):
-            s["gold_gjw_wt"] += r["gross_wt"]
-        elif cat == "DJW":
-            s["diamond_making"] += r["collected_making"]
-        elif cat == "PRJW":
-            s["precious_making"] += r["collected_making"]
-        elif cat == "UDJW":
-            s["uncut_making"] += r["collected_making"]
+        per_b = raw_pb.setdefault(key, {})
+        s = per_b.get(br)
+        if s is None:
+            s = _empty(_canon or sp)
+            per_b[br] = s
+        _add_metrics(s, cat, bills, r)
+        _add_cat(s, cat, bills, r)
 
-    # Deterministic primary SALES branch (highest sales; ties alphabetical).
-    sales_branch: dict = {}
-    for key, brs in _branch_sales.items():
-        sales_branch[key] = max(sorted(brs), key=lambda b: brs[b]) if brs else ""
+    # Per-person merged totals + per-branch GP/sales split (primary = highest GP;
+    # ties broken by sales then branch name for determinism).
+    raw: dict = {}
+    per_branch_split: dict = {}   # key -> [{branch, gp, sales, bills}] desc by gp
+    primary_sale_branch: dict = {}
+    for key, per_b in raw_pb.items():
+        name = next(iter(per_b.values()))["sales_person"]
+        merged = _empty(name)
+        split = []
+        for br, s in per_b.items():
+            for fld in ("total_sales", "total_net", "total_profit", "total_gross_wt",
+                        "total_bills", "gold_gjw_wt", "diamond_making",
+                        "precious_making", "uncut_making"):
+                merged[fld] += s[fld]
+            for cat, c in s["categories"].items():
+                mc = merged["categories"].get(cat)
+                if mc:
+                    mc["bills"] += c["bills"]
+                    mc["gross_wt"] = round(mc["gross_wt"] + c["gross_wt"], 3)
+                    mc["sales_amount"] = round(mc["sales_amount"] + c["sales_amount"], 2)
+                    mc["collected_making"] = round(mc["collected_making"] + c["collected_making"], 2)
+                    mc["profit"] = round(mc["profit"] + c["profit"], 2)
+                else:
+                    merged["categories"][cat] = dict(c)
+            split.append({
+                "branch": br,
+                "gp": round(s["total_profit"], 2),
+                "sales": round(s["total_sales"], 2),
+                "bills": s["total_bills"],
+            })
+        split.sort(key=lambda x: (x["gp"], x["sales"], x["branch"]), reverse=True)
+        per_branch_split[key] = split
+        primary_sale_branch[key] = split[0]["branch"] if split else ""
+        raw[key] = merged
 
     # ---- Phase 2: employee roster from users ----
     eligible_branch: dict = {}   # UPPER name -> HR posting branch (users.branch_id)
@@ -658,20 +701,44 @@ async def aggregate_salespeople_performance(
         else:
             blocked_names.add(_nm)
 
-    # ---- Phase 2b: home-branch override map (v213.168) ----
-    # Employee-Management branch is the SINGLE SOURCE OF TRUTH: every salesperson
-    # (active OR resigned -> last branch) and every Salesperson-Linking alias maps
-    # to their home branch. A transfer (e.g. HAMDAN -> BARSHA) re-attributes all of
-    # that person's sales/GP to the new branch instantly, everywhere.
-    override_branch = await build_branch_override_map(db)
+    # ---- Phase 2b: (v213.176) home-branch override REMOVED ----
+    # Attribution is now by SALE-LOCATION branch (built in `per_branch_split` /
+    # `primary_sale_branch` above), matching the Sales Turnover module.
 
     # ---- Phase 3: build roster + apply scoping ----
     # Roster = active-eligible employees ∪ anyone with sales who isn't blocked.
+    # v213.176 — attribution is by SALE-LOCATION branch. In split_by_branch mode a
+    # seller appears once PER branch they rang bills at (each row carries that
+    # branch's GP); otherwise they appear once under their PRIMARY (highest-GP)
+    # sale branch with a `per_branch` split. Zero-sales roster staff keep their HR
+    # posting branch so Employee-Management moves still surface them for targets.
     branch_norm = _nbr(branch) if branch else None
     sp_map: dict = {}
     names = set(eligible_branch) | set(raw)
     if employee_name:
         names = {n for n in names if n == employee_name.upper()}
+
+    def _default_scope(disp_branch: str) -> bool:
+        # Per-person (Set-Targets) scope — unchanged: directee precedence by name,
+        # else restrict by the resolved display branch.
+        if branch_norm is not None and _nbr(disp_branch) != branch_norm:
+            return False
+        if directees:
+            return True  # directee scope is by name (checked per-key separately)
+        if allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
+            return False
+        return True
+
+    def _branch_allowed(b: str) -> bool:
+        # Split (Performance-Review) segment scope — ALWAYS honours branch privacy
+        # so a cross-branch seller's other-store rows never leak to a single-store
+        # director, even when that director is directee-scoped (v213.176).
+        if branch_norm is not None and _nbr(b) != branch_norm:
+            return False
+        if allowed_branches is not None and _nbr(b) not in allowed_branches:
+            return False
+        return True
+
     for key in names:
         if key in blocked_names:
             continue  # directors / HO / non-sales / deactivated — never on the grid
@@ -679,33 +746,38 @@ async def aggregate_salespeople_performance(
         has_sales = key in raw
         if not is_elig and not has_sales:
             continue
-        # Home (Employee-Management) branch is master; fall back to the invoice
-        # branch only for sales-only names not linked to any employee/alias.
-        disp_branch = override_branch.get(key) or eligible_branch.get(key) or sales_branch.get(key, "")
-
-        # Explicit branch filter (e.g. a branch dropdown).
-        if branch_norm is not None and _nbr(disp_branch) != branch_norm:
-            continue
-        # Viewer scope: directee precedence (name), else the resolved home branch.
-        if directees:
-            if key not in directees:
-                continue
-        elif allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
+        # Directee scope is by NAME and applies in every mode.
+        if directees and key not in directees:
             continue
 
+        if split_by_branch and has_sales:
+            primary = primary_sale_branch.get(key)
+            for seg in per_branch_split[key]:
+                br = seg["branch"]
+                if not _branch_allowed(br):
+                    continue
+                s = dict(raw_pb[key][br])
+                s["branch"] = br
+                s["hr_branch"] = eligible_branch.get(key, "") or br
+                s["branch_mismatch"] = False
+                s["is_primary"] = (br == primary)
+                s["per_branch"] = per_branch_split[key]
+                sp_map[f"{key}|||{br}"] = s
+            continue
+
+        # ---- per-person (default) ----
         if has_sales:
-            s = raw[key]
+            disp_branch = primary_sale_branch.get(key) or eligible_branch.get(key) or ""
+            s = dict(raw[key])
         else:
-            s = {
-                "sales_person": key,
-                "total_sales": 0, "total_net": 0, "total_profit": 0,
-                "total_gross_wt": 0, "total_bills": 0,
-                "gold_gjw_wt": 0, "diamond_making": 0,
-                "precious_making": 0, "uncut_making": 0, "categories": {},
-            }
+            disp_branch = eligible_branch.get(key) or ""
+            s = _empty(key)
+        if not _default_scope(disp_branch):
+            continue
         s["branch"] = disp_branch
-        s["hr_branch"] = disp_branch
+        s["hr_branch"] = eligible_branch.get(key, "") or disp_branch
         s["branch_mismatch"] = False
+        s["per_branch"] = per_branch_split.get(key, [])
         sp_map[key] = s
 
     return sp_map, blocked_names

@@ -33,7 +33,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-13):** This fork's LIVE preview URL is **`https://branch-attribution.preview.emergentagent.com`** (verified `/api/health`=200, `/api/sales-dashboard/...`=200). `REACT_APP_BACKEND_URL` was STALE (pointed to a dead prior-fork host `nishka-perf-mgmt-7`) and has been CORRECTED to `branch-attribution` so the preview frontend reaches the backend. Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / env `preview_endpoint` if unsure.
+- **IMPORTANT (fork env, 2026-06-13):** This fork's LIVE preview URL is **`https://sale-location-split.preview.emergentagent.com`** (verified `/api/branches`=200). `REACT_APP_BACKEND_URL` was STALE (pointed to dead `perf-review-app-2`) and has been CORRECTED to `sale-location-split` so the preview frontend reaches the backend. `EXPO_PUBLIC_BACKEND_URL` already pointed to this pod. Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / env `preview_endpoint` if unsure.
 
 ## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)
 - **Daily Sales Brief (morning_brief)**: 12:00 PM UAE, daily. Email → javeed@nishkajewellery.com + chairman@morickapgroup.com (Chairman 001). WhatsApp → +971564562916 (Chairman, auto-resolved). channels {email:true, whatsapp:true}.

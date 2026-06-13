@@ -1783,7 +1783,9 @@ async def get_performance_review(
     # this endpoint aggregated independently (net_amount vs sales_amount,
     # branch-only scoping, no blocked-name exclusion), which made the GP
     # achievement & sales disagree between the two screens.
-    sp_map, blocked_names = await aggregate_salespeople_performance(year, month, employee_id)
+    sp_map, blocked_names = await aggregate_salespeople_performance(
+        year, month, employee_id, split_by_branch=True,
+    )
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
@@ -1821,13 +1823,18 @@ async def get_performance_review(
 
     _CAT_MAP = {"GJW": "gold", "GCGB": "coins", "DJW": "diamond"}
     results = []
-    for sp, s in sp_map.items():
-        if (sp or "").upper().strip() in blocked_names:
+    for sp_key, s in sp_map.items():
+        name = (s.get("sales_person") or sp_key.split("|||")[0]).strip()
+        name_up = name.upper()
+        if name_up in blocked_names:
             continue  # HO / director / non-sales — hidden from target grids (matches /performance)
         gp = s["total_profit"]
         sales = s["total_sales"]
-        # v213.157 — exact uppercase-name match ONLY (mirrors /performance).
-        target = target_by_name.get(sp.upper().strip(), 0.0)
+        # v213.176 — a seller can appear under multiple SALE-LOCATION branches.
+        # Their single per-person GP target is attributed ONLY to their PRIMARY
+        # (highest-GP) branch row so the summary total isn't double-counted; the
+        # other-branch rows show that branch's GP with no target (no_target).
+        target = target_by_name.get(name_up, 0.0) if s.get("is_primary", True) else 0.0
         ach_pct = round((gp / target) * 100, 1) if target else None
         gp_pct = round((gp / sales) * 100, 2) if sales else 0.0
 
@@ -1860,10 +1867,12 @@ async def get_performance_review(
             })
 
         results.append({
-            "salesperson": sp,
+            "salesperson": name,
             "branch": s["branch"],
             "hr_branch": s.get("hr_branch", ""),
             "branch_mismatch": s.get("branch_mismatch", False),
+            "is_primary": s.get("is_primary", True),
+            "per_branch": s.get("per_branch", []),
             "sales": round(sales, 2),
             "gp_target": round(target, 2),
             "gap": round(gp - target, 2) if target else 0.0,
@@ -1882,7 +1891,7 @@ async def get_performance_review(
     # POS sales_person). These targets are otherwise invisible on this screen,
     # so the user can fix the spelling via the Salesperson Linking tool. Scoped
     # to the viewer's allowed branches so directors don't see other branches'.
-    sales_names = {(s or "").upper().strip() for s in sp_map.keys()}
+    sales_names = {(s.get("sales_person") or k.split("|||")[0]).upper().strip() for k, s in sp_map.items()}
     unmatched_targets = []
     for nm, t in _tgt_best.items():
         if nm in sales_names:

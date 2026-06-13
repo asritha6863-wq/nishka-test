@@ -1,5 +1,42 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — REVERSAL: sale-location GP attribution + per-branch split (v213.176)
+
+User-approved reversal of v213.168's home-branch model. Sales/GP now attribute to the
+SALE-LOCATION branch (the till where the bill was rung) EVERYWHERE so every dashboard
+reconciles with the Sales Turnover module; cross-branch sellers are SPLIT into one row
+per branch on the Performance Review.
+
+- `helpers/branch_attribution.py`: `branch_attr_stages` no longer emits the home-branch
+  `$set` rewrite (only the optional director/HO `$match` exclude remains). This single
+  change reverts the store card (`/branch-targets/comprehensive`), `/v2/targets`,
+  studded-purity / purity-products / dashboard-pivot / product-categories / stock-detail,
+  and stock-velocity-radar back to the raw till branch.
+- `routes/sales_dashboard/core.py` `aggregate_salespeople_performance`: builds a
+  per-(seller, sale-branch) breakdown, then per-person merged totals + a `per_branch`
+  GP/sales split + `primary_sale_branch` (highest GP). New `split_by_branch` param: the
+  Performance Review passes True (one row per branch; `is_primary` marks the primary row);
+  Set-Targets/incentive keep the default per-person row (total GP under primary branch).
+  Branch scoping for split segments always honours `allowed_branches` (no directee
+  short-circuit) so a single-store director never sees another store's segment.
+- `routes/sales_dashboard/targets.py` performance-review: iterates split rows; the
+  per-person GP target is attributed to the PRIMARY row only (others "no target") so the
+  summary total isn't double-counted; rows carry `is_primary` + `per_branch`.
+- `app/director/performance-review.tsx`: row key is now `name|branch` (unique for split
+  rows), removed the redundant Branch-Transfer-Insight box + fetch, added a "⑂ also
+  <OTHER BRANCH>" chip on cross-branch rows.
+
+VERIFIED live (007 / Jun-2026): **BARSHA store GP 80,667 → 70,436** (== store-card
+`comprehensive` to the cent; matches Sales Turnover). ROBIN DAVIS now appears under BARSHA
+(GP 2,719, "also HAMDAN") AND HAMDAN; the per-branch rows sum back to his personal total.
+Branch privacy intact (012→KARAMA only, 065→BARSHA only). Tests: 13 pass —
+`test_v213_176_sale_location_split.py` (new); `test_v213_159` rewritten (review aggregates
+to set-targets for the GLOBAL view); `test_v213_157` sums target across split rows;
+`test_v213_170` BARSHA hard-coded GP relaxed. Deleted obsolete `test_v213_168_*` and
+`test_v213_169_*` (home-branch model). Synced stale `REACT_APP_BACKEND_URL` → the live
+`sale-location-split` pod. ⚠️ Prod redeploy needed for the RN + backend code.
+
+
 ## 2026-06-13 (fork) — Master-data dropdowns now fully backend-driven (v213.175)
 
 Extending the role/designation sync to EVERY master so adding a master once reflects

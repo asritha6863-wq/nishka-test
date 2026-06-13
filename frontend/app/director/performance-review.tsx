@@ -23,6 +23,8 @@ interface ReviewRow {
   branch: string;
   hr_branch?: string;
   branch_mismatch?: boolean;
+  is_primary?: boolean;
+  per_branch?: PerBranch[];
   sales: number;
   gp_target: number;
   gap: number;
@@ -46,16 +48,7 @@ interface Summary {
   total_gp_pct: number;
 }
 interface UnmatchedTarget { employee_name: string; branch: string; gp_target: number; }
-interface TillFlow { branch: string; gp: number; bills: number; }
-interface TransferRow {
-  salesperson: string;
-  home_branch: string;
-  home_gp: number;
-  moved_gp: number;
-  total_gp: number;
-  moved_pct: number;
-  till_branches: TillFlow[];
-}
+interface PerBranch { branch: string; gp: number; sales: number; bills: number; }
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -92,20 +85,14 @@ export default function PerformanceReview() {
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [unmatchedTargets, setUnmatchedTargets] = useState<UnmatchedTarget[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
-  const [transfers, setTransfers] = useState<TransferRow[]>([]);
-  const [showTransfers, setShowTransfers] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const eid = user?.employee_id || '';
-      const [res, tRes] = await Promise.all([
-        api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`),
-        api.get(`/sales-dashboard/targets/branch-transfer-insight?year=${year}&month=${month}&employee_id=${eid}`),
-      ]);
+      const res = await api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`);
       setRows(res.data?.rows || []);
       setSummary(res.data?.summary || null);
       setUnmatchedTargets(res.data?.unmatched_targets || []);
-      setTransfers(tRes.data?.rows || []);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -125,17 +112,8 @@ export default function PerformanceReview() {
     (branchFilter === 'all' || (r.branch || '').toUpperCase() === branchFilter)
   );
 
-  // Branch Transfer Insight (v213.169): quick lookup so each grid row can flag a
-  // seller who rang bills at another till, plus a scoped list for the card.
-  const transferBySp = React.useMemo(() => {
-    const m: Record<string, TransferRow> = {};
-    transfers.forEach(t => { m[t.salesperson] = t; });
-    return m;
-  }, [transfers]);
-  const visibleTransfers = transfers.filter(t =>
-    branchFilter === 'all' || (t.home_branch || '').toUpperCase() === branchFilter
-  );
-  const visibleMovedGp = visibleTransfers.reduce((s, t) => s + (t.moved_gp || 0), 0);
+  // (v213.176) Branch Transfer Insight removed — sale-location attribution now
+  // lists each cross-branch seller under every branch they sold at (per_branch).
 
   // v213.45 (20/05/2026): when a branch chip or status chip is active, the
   // headline KPIs / "TOTAL GP vs GP TARGET" must reflect the FILTERED rows.
@@ -298,50 +276,8 @@ export default function PerformanceReview() {
             </View>
           )}
 
-          {/* Branch Transfer Insight — cross-till GP re-attribution (v213.169) */}
-          {visibleTransfers.length > 0 && (
-            <View style={styles.transferBox} testID="pr-transfer-box" data-testid="pr-transfer-box">
-              <TouchableOpacity
-                style={styles.transferHeader}
-                onPress={() => setShowTransfers(v => !v)}
-                activeOpacity={0.7}
-                testID="pr-transfer-toggle"
-                data-testid="pr-transfer-toggle"
-              >
-                <Ionicons name="swap-horizontal" size={16} color="#1D4ED8" />
-                <Text style={styles.transferTitle}>
-                  {visibleTransfers.length} cross-branch seller{visibleTransfers.length === 1 ? '' : 's'} · AED {fmt(visibleMovedGp)} GP re-attributed
-                </Text>
-                <Ionicons name={showTransfers ? 'chevron-up' : 'chevron-down'} size={16} color="#1D4ED8" />
-              </TouchableOpacity>
-              {showTransfers && (
-                <View style={styles.transferBody}>
-                  <Text style={styles.transferHint}>
-                    These staff rang bills at a store other than their Employee-Management branch. Their GP counts under their HOME branch (left) — this shows how much was earned at another till.
-                  </Text>
-                  {visibleTransfers.map((t, i) => (
-                    <View key={`${t.salesperson}-${i}`} style={styles.transferRow} testID={`pr-transfer-row-${i}`} data-testid={`pr-transfer-row-${i}`}>
-                      <View style={{ flex: 1.4, minWidth: 0 }}>
-                        <Text style={styles.transferName} numberOfLines={1}>{t.salesperson.split(/\s+/).slice(0, 2).join(' ')}</Text>
-                        <Text style={styles.transferHome} numberOfLines={1}>home · {t.home_branch}</Text>
-                      </View>
-                      <View style={{ flex: 1.5, minWidth: 0 }}>
-                        {t.till_branches.map(tb => (
-                          <Text key={tb.branch} style={styles.transferTill} numberOfLines={1}>
-                            ← {tb.branch} AED {fmt(tb.gp)}
-                          </Text>
-                        ))}
-                      </View>
-                      <View style={styles.transferMovedCol}>
-                        <Text style={styles.transferMovedVal}>AED {fmt(t.moved_gp)}</Text>
-                        <Text style={styles.transferPct}>{t.moved_pct}% of GP</Text>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-          )}
+          {/* (v213.176) Branch Transfer Insight removed — sale-location split now
+              lists each seller under every branch they sold at (see per-row chip). */}
 
           {/* Unmatched GP targets — name-spelling mismatches (fix via Salesperson Linking) */}
           {unmatchedTargets.length > 0 && (
@@ -448,23 +384,26 @@ export default function PerformanceReview() {
             </View>
           ) : (
             filtered.map(r => {
-              const isOpen = openSp === r.salesperson;
+              const rowKey = `${r.salesperson}|${r.branch}`;
+              const isOpen = openSp === rowKey || openSp === r.salesperson;
               const ach = r.achievement_pct;
               const tone = ach === null ? '#6B7280' : ach >= 95 ? '#16A34A' : ach >= 70 ? '#F59E0B' : '#DC2626';
               const gpBad = r.gp_pct < 3;
               return (
-                <View key={r.salesperson} style={styles.row} data-testid={`pr-row-${r.salesperson}`}>
-                  <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : r.salesperson)} activeOpacity={0.7}>
+                <View key={rowKey} style={styles.row} data-testid={`pr-row-${r.salesperson}-${r.branch}`}>
+                  <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : rowKey)} activeOpacity={0.7}>
                     <View style={styles.rowMain}>
                       <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
                       <View style={{ flex: 1.6, minWidth: 0 }}>
                         <Text style={styles.rowName} numberOfLines={1}>{(r.salesperson || '').split(/\s+/).slice(0, 2).join(' ')}</Text>
                         <View style={styles.branchLine}>
                           <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
-                          {!!transferBySp[r.salesperson] && (
-                            <View style={styles.mismatchBadge} testID={`pr-transfer-badge-${r.salesperson}`} data-testid={`pr-transfer-badge-${r.salesperson}`}>
-                              <Ionicons name="swap-horizontal" size={9} color="#1D4ED8" />
-                              <Text style={styles.mismatchText} numberOfLines={1}>← {transferBySp[r.salesperson].till_branches[0]?.branch}</Text>
+                          {(r.per_branch?.length || 0) > 1 && (
+                            <View style={styles.mismatchBadge} testID={`pr-split-badge-${r.salesperson}-${r.branch}`} data-testid={`pr-split-badge-${r.salesperson}-${r.branch}`}>
+                              <Ionicons name="git-branch-outline" size={9} color="#1D4ED8" />
+                              <Text style={styles.mismatchText} numberOfLines={1}>
+                                also {(r.per_branch || []).filter(pb => (pb.branch || '').toUpperCase() !== (r.branch || '').toUpperCase()).map(pb => pb.branch).join(', ')}
+                              </Text>
                             </View>
                           )}
                         </View>

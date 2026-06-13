@@ -104,20 +104,15 @@ def branch_attr_stages(
 
     `exclude_upper` (optional): UPPERCASE salesperson names whose bills are dropped
     (directors / HO / non-sales staff) so store rollups match the Performance grid.
+
+    v213.176 (13/06/2026 — user-approved REVERSAL of v213.168): the home-branch
+    REWRITE is DISABLED. Sales/GP now attribute to the SALE-LOCATION branch (the
+    till where the bill was physically rung) so EVERY dashboard reconciles with the
+    Sales Turnover module (which groups by the raw invoice `branch`). The
+    `name_to_branch` argument is kept for signature stability but is no longer used
+    to rewrite `branch_field`. Only the optional `exclude_upper` drop-filter remains.
     """
-    arr = [{"k": k, "v": v} for k, v in name_to_branch.items() if v]
     stages: List[dict] = []
-    if arr:
-        stages += [
-            {"$set": {"_home_branch": {"$let": {
-                "vars": {"u": {"$toUpper": {"$trim": {"input": {"$ifNull": ["$" + name_field, ""]}}}}},
-                "in": {"$first": {"$map": {
-                    "input": {"$filter": {
-                        "input": arr, "as": "m", "cond": {"$eq": ["$$m.k", "$$u"]}}},
-                    "as": "m", "in": "$$m.v"}}},
-            }}}},
-            {"$set": {branch_field: {"$ifNull": ["$_home_branch", "$" + branch_field]}}},
-        ]
     if exclude_upper:
         stages.append({"$match": {"$expr": {"$not": {"$in": [
             {"$toUpper": {"$trim": {"input": {"$ifNull": ["$" + name_field, ""]}}}},
