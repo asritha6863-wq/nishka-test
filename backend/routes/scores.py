@@ -102,7 +102,7 @@ async def calculate_employee_scores(form_id: str, employee_id: str, month: int, 
 async def get_store_score_summary(branch_id: str, form_id: str, month: int, year: int):
     """Get score summary for all employees in a store"""
     # Get all employees in the branch
-    employees = await db.users.find({"branch_id": branch_id, "role": "employee"}).to_list(500)
+    employees = await db.users.find({"branch_id": branch_id, "role": "employee", "is_active": {"$ne": False}}).to_list(500)
     
     results = []
     for emp in employees:

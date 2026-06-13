@@ -1162,7 +1162,7 @@ async def get_store_ranking(
     ranking = []
     for branch in branches:
         bid = branch.get("branch_id")
-        employees = await db.users.find({"branch_id": bid, "role": {"$nin": ["superadmin"]}}, {"_id": 0, "employee_id": 1}).to_list(500)
+        employees = await db.users.find({"branch_id": bid, "role": {"$nin": ["superadmin"]}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(500)
         emp_ids = [e["employee_id"] for e in employees]
         responses = []
         if emp_ids:
@@ -1194,7 +1194,7 @@ async def get_store_ranking(
 @router.get("/reports/employee-positions/{branch_id}")
 async def get_employee_positions(branch_id: str):
     """Get employee positions/ranking within a store"""
-    employees = await db.users.find({"branch_id": branch_id, "role": {"$in": ["employee", "manager"]}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1}).to_list(500)
+    employees = await db.users.find({"branch_id": branch_id, "role": {"$in": ["employee", "manager"]}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1}).to_list(500)
     positions = []
     for emp in employees:
         eid = emp["employee_id"]
