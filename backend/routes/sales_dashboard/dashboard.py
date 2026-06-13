@@ -1852,8 +1852,14 @@ async def get_targets_vs_actuals(
     # render the appropriate comparison (sales-vs-sales or gp-vs-gp) based on
     # which target is set. GP uses the same SAFE_GP_EXPR formula as every other
     # endpoint so numbers reconcile across dashboards.
+    # v213.168 — attribute actuals by the salesperson's HOME (Employee-Management)
+    # branch, the single source of truth, so transfers re-attribute instantly.
+    _home_override = await build_branch_override_map(db)
+    _home_excluded = await build_excluded_seller_names(db)
+    _home_stages = branch_attr_stages(_home_override, exclude_upper=_home_excluded)
     branch_actuals_pipeline = [
         {"$match": match_filter},
+        *_home_stages,
         {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
         {"$group": {
             "_id": "$branch",
@@ -2153,7 +2159,7 @@ async def get_targets_vs_actuals(
             "type": "salesperson",
             "name": sp,
             "employee_code": name_to_code.get(sp, ""),
-            "branch": (_nb(sp_invoice_branch.get(sp) or emp_branch.get(sp) or name_to_branch.get(sp) or "") or "Unassigned"),
+            "branch": (_nb(_home_override.get(sp.strip().upper()) or name_to_branch.get(sp) or emp_branch.get(sp) or sp_invoice_branch.get(sp) or "") or "Unassigned"),
             "target": target,
             "gp_target": gp_target,
             # v212.8 (18/05/2026): full-month un-prorated targets so mobile

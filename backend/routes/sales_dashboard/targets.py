@@ -496,6 +496,18 @@ async def download_employee_target_template(
         if nm not in existing:
             existing[nm] = {"employee_name": nm, "branch": ub, "target_amount": 0, "gp_target_amount": 0}
 
+    # 2c) v213.168 — relabel every row's branch to the CURRENT Employee-Management
+    #     branch (single source of truth) so transfers (e.g. HAMDAN→BARSHA) show up
+    #     in the template and stale target-row / invoice branches don't leak in.
+    from helpers.branch_attribution import build_branch_override_map
+    _home_override = await build_branch_override_map(db)
+    for _ek in list(existing.keys()):
+        _home = _home_override.get(_ek)
+        if _home:
+            existing[_ek]["branch"] = _home
+        if target_branch_canon and _nb(existing[_ek].get("branch") or "") != target_branch_canon:
+            existing.pop(_ek, None)
+
     # 3) Build workbook
     wb = Workbook()
     ws = wb.active

@@ -25,6 +25,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from database import db
 from helpers.data_hygiene import JUNK_TARGET_NAMES
 from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR
+from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names
 
 router = APIRouter(prefix="/api/sales-dashboard", tags=["Sales Dashboard"])
 logger = logging.getLogger(__name__)
@@ -555,9 +556,11 @@ async def aggregate_salespeople_performance(
         directees = await get_directee_names(db, employee_id)
 
     # ---- Phase 1: aggregate ALL sales by salesperson (NO scoping yet) ----
+    # v213.168 — do NOT pre-filter by the invoice `branch`: a salesperson's sales
+    # are attributed to their Employee-Management (home) branch, so all of their
+    # bills (incl. ones rung at another till) must aggregate. Branch scoping is
+    # applied in Phase 3 on the resolved HOME branch.
     match_filter: dict = {"date": {"$gte": from_date, "$lte": to_date}}
-    if branch:
-        match_filter["branch"] = branch.upper()
     if employee_name:
         match_filter["sales_person"] = employee_name.upper()
 
@@ -639,6 +642,13 @@ async def aggregate_salespeople_performance(
         else:
             blocked_names.add(_nm)
 
+    # ---- Phase 2b: home-branch override map (v213.168) ----
+    # Employee-Management branch is the SINGLE SOURCE OF TRUTH: every salesperson
+    # (active OR resigned -> last branch) and every Salesperson-Linking alias maps
+    # to their home branch. A transfer (e.g. HAMDAN -> BARSHA) re-attributes all of
+    # that person's sales/GP to the new branch instantly, everywhere.
+    override_branch = await build_branch_override_map(db)
+
     # ---- Phase 3: build roster + apply scoping ----
     # Roster = active-eligible employees ∪ anyone with sales who isn't blocked.
     branch_norm = _nbr(branch) if branch else None
@@ -653,27 +663,14 @@ async def aggregate_salespeople_performance(
         has_sales = key in raw
         if not is_elig and not has_sales:
             continue
-        hr_branch = eligible_branch.get(key, "")            # HR posting (users.branch_id)
-        invoice_branch = sales_branch.get(key, "")          # primary (highest-sales) invoice branch
-        # v213.162 — count GP at the store where the bill was rung: a SELLER is
-        # displayed under their primary invoice branch (so the per-branch GP
-        # reconciles with the Set-Targets store card). Zero-sales roster staff
-        # keep their HR posting branch so an Employee-Management move surfaces
-        # them under their new store for target-setting.
-        if has_sales:
-            disp_branch = invoice_branch or hr_branch
-        else:
-            disp_branch = hr_branch or invoice_branch
-        # Flag when a seller's invoice branch differs from their HR posting.
-        branch_mismatch = bool(
-            has_sales and hr_branch and invoice_branch
-            and _nbr(invoice_branch) != _nbr(hr_branch)
-        )
+        # Home (Employee-Management) branch is master; fall back to the invoice
+        # branch only for sales-only names not linked to any employee/alias.
+        disp_branch = override_branch.get(key) or eligible_branch.get(key) or sales_branch.get(key, "")
 
         # Explicit branch filter (e.g. a branch dropdown).
         if branch_norm is not None and _nbr(disp_branch) != branch_norm:
             continue
-        # Viewer scope: directee precedence (name), else the resolved branch.
+        # Viewer scope: directee precedence (name), else the resolved home branch.
         if directees:
             if key not in directees:
                 continue
@@ -691,8 +688,8 @@ async def aggregate_salespeople_performance(
                 "precious_making": 0, "uncut_making": 0, "categories": {},
             }
         s["branch"] = disp_branch
-        s["hr_branch"] = hr_branch
-        s["branch_mismatch"] = branch_mismatch
+        s["hr_branch"] = disp_branch
+        s["branch_mismatch"] = False
         sp_map[key] = s
 
     return sp_map, blocked_names

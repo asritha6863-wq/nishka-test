@@ -1778,6 +1778,7 @@ _ARTICLE_TO_PRODUCT = {
 # Diamond/Studded keep the raw profit column (more reliable for those types).
 # GP expression — single source of truth, see helpers/gp_expr.py
 from helpers.gp_expr import SAFE_GP_EXPR as _SAFE_GP_EXPR
+from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names
 
 
 def _classify_tier(pct: float) -> str:
@@ -2169,10 +2170,15 @@ async def branch_targets_comprehensive(
         return by_branch, by_branch_category
 
     async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
-        """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr)."""
+        """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr).
+
+        v213.168 — branch is the salesperson's HOME (Employee-Management) branch, so a
+        transferred/cross-branch seller's revenue counts under their current store.
+        """
         amount_expr = "$net_amount" if metric == "sales" else _SAFE_GP_EXPR
         match_stage: Dict = {"date": {"$gte": date_from, "$lte": date_to}}
         pipeline: List[Dict] = [{"$match": match_stage}]
+        pipeline += _branch_attr_stages  # rewrite $branch -> home branch
         # Day-of-week filter (UAE retail: Fri-Sat-Sun = weekend)
         if day_filter != "all":
             pipeline.append({"$addFields": {"_dow": {"$dayOfWeek": {"$dateFromString": {"dateString": "$date"}}}}})
@@ -2208,6 +2214,12 @@ async def branch_targets_comprehensive(
             if bucket:
                 by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
         return by_branch, by_branch_category
+
+    # v213.168 — home-branch override stages (Employee-Management is master) so
+    # store actuals attribute a salesperson's sales to their current branch.
+    _branch_override = await build_branch_override_map(db)
+    _branch_excluded = await build_excluded_seller_names(db)
+    _branch_attr_stages = branch_attr_stages(_branch_override, exclude_upper=_branch_excluded)
 
     # MTD targets + actuals for both metrics
     sales_t_mtd, sales_tcat = await _aggregate_targets("sales", month)

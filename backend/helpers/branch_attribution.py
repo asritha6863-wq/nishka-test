@@ -1,0 +1,108 @@
+"""Employee-Management branch attribution (v213.168).
+
+Single source of truth: a salesperson's branch is their CURRENT Employee-Management
+branch (`users.branch_id`). When staff transfer (e.g. HAMDAN -> BARSHA) their sales/GP
+must re-attribute to the new branch everywhere, instantly, without touching the raw
+`sales_invoices` (whose `branch` is the till where the bill was physically rung).
+
+This module computes the override DYNAMICALLY at query time (the preview runs read-only,
+and we want branch changes to reflect immediately), via:
+  * `build_branch_override_map(db)` -> {SALES_NAME_UPPER: BRANCH}
+  * `branch_attr_stages(name_to_branch)` -> MongoDB pipeline stages that rewrite each
+    document's `branch` to the salesperson's home branch (insert right after the date
+    `$match`, BEFORE any branch grouping/filter).
+
+Resigned employees are KEPT in the map under their LAST branch (user decision 'a'):
+they were staff when they sold, so their in-month sales still count under that store.
+Aliases (Salesperson Linking) follow the linked employee's branch; any sales name not
+linked to an employee falls back to the bill's own branch.
+"""
+from typing import Dict, List
+
+
+async def build_branch_override_map(db) -> Dict[str, str]:
+    """SALES_NAME_UPPER -> home (Employee-Management) branch.
+
+    Includes every employee (active AND resigned -> last branch) plus every
+    Salesperson-Linking alias resolved to its employee's CURRENT branch.
+    """
+    by_id: Dict[str, str] = {}      # employee_id -> branch
+    name_map: Dict[str, str] = {}   # NAME_UPPER -> branch
+    async for u in db["users"].find(
+        {}, {"_id": 0, "name": 1, "branch_id": 1, "branch": 1, "employee_id": 1}
+    ):
+        br = (u.get("branch_id") or u.get("branch") or "").strip().upper()
+        if not br:
+            continue
+        eid = str(u.get("employee_id") or "").strip()
+        if eid:
+            by_id[eid] = br
+        nm = (u.get("name") or "").strip().upper()
+        if nm:
+            name_map[nm] = br
+
+    # Aliases -> the linked employee's CURRENT branch (fallback to the alias' own
+    # stored branch_id if the employee record is missing).
+    async for a in db["salesperson_aliases"].find(
+        {}, {"_id": 0, "sales_name": 1, "employee_id": 1, "branch_id": 1}
+    ):
+        sn = (a.get("sales_name") or "").strip().upper()
+        if not sn:
+            continue
+        br = by_id.get(str(a.get("employee_id") or "").strip()) or (a.get("branch_id") or "").strip().upper()
+        if br:
+            name_map[sn] = br
+    return name_map
+
+
+def branch_attr_stages(
+    name_to_branch: Dict[str, str],
+    name_field: str = "sales_person",
+    branch_field: str = "branch",
+    exclude_upper: List[str] = None,
+) -> List[dict]:
+    """Pipeline stages that rewrite `branch_field` to the salesperson's home branch.
+
+    Insert immediately AFTER the initial date `$match` and BEFORE any branch grouping
+    or branch filter, so all downstream `$branch` references use the home branch.
+    A salesperson not present in the map keeps the bill's original branch.
+
+    `exclude_upper` (optional): UPPERCASE salesperson names whose bills are dropped
+    (directors / HO / non-sales staff) so store rollups match the Performance grid.
+    """
+    arr = [{"k": k, "v": v} for k, v in name_to_branch.items() if v]
+    stages: List[dict] = []
+    if arr:
+        stages += [
+            {"$set": {"_home_branch": {"$let": {
+                "vars": {"u": {"$toUpper": {"$trim": {"input": {"$ifNull": ["$" + name_field, ""]}}}}},
+                "in": {"$first": {"$map": {
+                    "input": {"$filter": {
+                        "input": arr, "as": "m", "cond": {"$eq": ["$$m.k", "$$u"]}}},
+                    "as": "m", "in": "$$m.v"}}},
+            }}}},
+            {"$set": {branch_field: {"$ifNull": ["$_home_branch", "$" + branch_field]}}},
+        ]
+    if exclude_upper:
+        stages.append({"$match": {"$expr": {"$not": {"$in": [
+            {"$toUpper": {"$trim": {"input": {"$ifNull": ["$" + name_field, ""]}}}},
+            list(exclude_upper),
+        ]}}}})
+    return stages
+
+
+async def build_excluded_seller_names(db) -> List[str]:
+    """UPPERCASE names of users who are NOT sales-target-eligible (directors / HO /
+    non-sales / inactive). Their personal bills are excluded from salesperson-level
+    store rollups so the store cards reconcile with the Performance grid."""
+    from routes.sales_dashboard.core import _is_sales_target_eligible  # lazy: avoid cycle
+    out: List[str] = []
+    async for u in db["users"].find(
+        {}, {"_id": 0, "name": 1, "branch_id": 1, "branch": 1, "designation": 1,
+             "role": 1, "is_active": 1, "is_sales_eligible": 1}
+    ):
+        if not _is_sales_target_eligible(u):
+            nm = (u.get("name") or "").strip().upper()
+            if nm:
+                out.append(nm)
+    return out
