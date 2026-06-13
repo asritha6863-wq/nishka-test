@@ -1,5 +1,30 @@
 # Nishka One - Changelog
 
+## 2026-06-13 (fork) — FEATURE: Admin "Data Hygiene" integrity check (v213.173)
+
+After leftover test data masqueraded as "duplicate branches", added a one-click Data
+Hygiene scan so Super Admins surface data problems automatically instead of by eye.
+
+Backend `routes/data_hygiene.py` (registered in server.py):
+  - GET /api/admin/data-hygiene → report of: branches missing Manager/Director,
+    branch code≠display-name (BR005-style), duplicate branches (name look-alikes incl.
+    AL-prefix + HEAD OFFICE aliases; NOT shared-approvers — two real stores sharing a
+    manager is normal), empty branches (0 staff), blank-branch employees,
+    orphaned employees (branch_id not a real branch), leftover TEST data
+    (TEST_* users / TEST_ draft forms). Sorted by severity, each with a fix hint.
+  - POST /api/admin/data-hygiene/cleanup-test-data {confirm:true} → narrowly removes
+    only TEST_IMP_* users + TEST_ draft forms (guarded; confirm=false is a no-op).
+
+Frontend `app/admin/data-hygiene.tsx` (Super-Admin only) — banner summary, severity
+cards (collapsible item lists + hints), Rescan, and "Clean leftover test data" button.
+Linked from the Admin dashboard menu (`app/admin/index.tsx`) + registered in
+`app/admin/_layout.tsx`. VERIFIED e2e on this pod: login→/admin/data-hygiene returns
+the live report (currently 1 real issue: MEENA BAZAR has no Manager). False-positive
+"MUSAFFAH↔SILVER shared approver" was removed before shipping.
+
+⚠️ Prod redeploy (Save to GitHub) needed for this new screen+endpoint.
+
+
 ## 2026-06-13 (fork) — DATA CLEANUP: duplicate branches & orphaned "employees" were leftover TEST data
 
 USER REPORT: "discrepancy in both frontend and backend — why is it interlinked both

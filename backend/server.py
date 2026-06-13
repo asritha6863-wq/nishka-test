@@ -24,7 +24,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm, salesperson_aliases, gp_distribution
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene
 
 # API documentation metadata
 tags_metadata = [
@@ -118,6 +118,7 @@ app.include_router(customers.router)
 app.include_router(incentive_nudge_scheduler.router)
 app.include_router(special_duty.router)
 app.include_router(system_status.router)
+app.include_router(data_hygiene.router)  # v213.173 — Admin Data Hygiene scan
 app.include_router(release_notes.router)  # v213.54 — Leadership release notes PDF
 app.include_router(unassigned_director_reminder.router)  # v213.63 — Stale-unassigned reminder
 app.include_router(email_settings.router)  # v213.77 — Centralized email settings hub

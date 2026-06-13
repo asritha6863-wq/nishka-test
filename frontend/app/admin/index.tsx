@@ -212,6 +212,15 @@ export default function AdminDashboard() {
       statLabel: 'Access Control',
     },
     {
+      title: 'Data Hygiene',
+      description: 'Find duplicate branches, blank-branch staff & leftover test data',
+      icon: 'pulse',
+      route: '/admin/data-hygiene',
+      color: '#10B981',
+      stat: null,
+      statLabel: 'Integrity Check',
+    },
+    {
       title: 'GP Alerts Center',
       description: 'Gold gross-profit anomalies & MoM trends',
       icon: 'alert-circle',
