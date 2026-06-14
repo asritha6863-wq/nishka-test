@@ -11,6 +11,7 @@ from database import db
 from bson import ObjectId
 from helpers.date_format import fmt_range
 from helpers.branch_scope import normalize_branch
+from helpers.permissions import is_full_access
 import math
 import os
 import logging
@@ -1134,6 +1135,9 @@ async def _check_escalation_access(employee_id: str):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not user:
         raise HTTPException(404, "User not found")
+    # Full-access owners (superadmin + allowlisted owner ids e.g. 007) can ALWAYS edit.
+    if is_full_access(employee_id, user.get("role", "")):
+        return user
     esc = await get_escalation_settings()
     allowed_roles = esc.get("editable_by_roles", ["superadmin", "coo"])
     if user["role"] not in allowed_roles:
@@ -1148,7 +1152,9 @@ async def get_escalation_config(employee_id: str = Query(...)):
     if not user:
         raise HTTPException(404, "User not found")
     settings = await get_escalation_settings()
-    settings["can_edit"] = user["role"] in settings.get("editable_by_roles", ["superadmin", "coo"])
+    settings["can_edit"] = is_full_access(employee_id, user.get("role", "")) or (
+        user["role"] in settings.get("editable_by_roles", ["superadmin", "coo"])
+    )
     return settings
 
 

@@ -1,5 +1,28 @@
 # Nishka One - Changelog
 
+## 2026-06-14 (fork) — FIX: owner 007 locked out of Walk-In Escalation Settings (v213.180)
+
+USER REPORT (screenshot, Walk-In Tracker → Settings → Escalation): escalation settings
+not editable for superadmin / 007.
+
+ROOT CAUSE: `routes/walk_ins.py` gated escalation-settings edits with a raw
+`user["role"] in editable_by_roles` check. The saved `escalation_settings.editable_by_roles`
+is `["superadmin"]`, so superadmin could edit but **007 (role=coo, the full-access OWNER)
+was denied** — this gate did NOT honour the v213.97 `is_full_access` override that makes
+007 a SuperAdmin-equivalent everywhere else.
+
+FIX: `_check_escalation_access` and `GET /walk-ins/escalation/settings` now short-circuit
+to allow when `is_full_access(employee_id, role)` is True (superadmin + owner ids like 007),
+regardless of `editable_by_roles`. Frontend needs no change — it already enables the controls
+off the API `can_edit` flag.
+
+VERIFIED (curl, preview): can_edit → superadmin True, 007 True (was False), HR 110 False,
+employee 014 False; 007 PUT 200, 014 PUT 403. No escalation data changed (editable_by_roles
+still ['superadmin']). ⚠️ CODE fix → needs prod REDEPLOY (Save to GitHub) to take effect on
+nishkaone.nishkajewellery.com; until then 007 stays view-only there. (To let OTHER roles edit
+immediately on prod, superadmin can tap them in the "Who Can Edit Escalation Settings" row.)
+
+
 ## 2026-06-14 (fork) — Workflow Builder UI polish: Duplicate + non-admin discovery (v213.179)
 
 Completed the user's final "UI polish" request on top of the Custom Workflow Builder
