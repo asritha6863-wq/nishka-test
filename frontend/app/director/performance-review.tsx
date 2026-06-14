@@ -221,14 +221,14 @@ export default function PerformanceReview() {
           {/* Year + month pills */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
             {[year-1, year, year+1].map(y => (
-              <TouchableOpacity key={y} style={[styles.pill, year === y && styles.pillActive]} onPress={() => setYear(y)} data-testid={`pr-year-${y}`}>
+              <TouchableOpacity key={y} style={[styles.pill, year === y && styles.pillActive]} onPress={() => setYear(y)} testID={`pr-year-${y}`} data-testid={`pr-year-${y}`}>
                 <Text style={[styles.pillText, year === y && styles.pillTextActive]}>{y}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
             {MONTHS.map((m, i) => (
-              <TouchableOpacity key={m} style={[styles.pill, month === i+1 && styles.pillActive]} onPress={() => setMonth(i+1)} data-testid={`pr-month-${i+1}`}>
+              <TouchableOpacity key={m} style={[styles.pill, month === i+1 && styles.pillActive]} onPress={() => setMonth(i+1)} testID={`pr-month-${i+1}`} data-testid={`pr-month-${i+1}`}>
                 <Text style={[styles.pillText, month === i+1 && styles.pillTextActive]}>{m}</Text>
               </TouchableOpacity>
             ))}
@@ -329,6 +329,7 @@ export default function PerformanceReview() {
                 key={f}
                 style={[styles.filterPill, filter === f && styles.filterPillActive]}
                 onPress={() => setFilter(f)}
+                testID={`pr-filter-${f}`}
                 data-testid={`pr-filter-${f}`}
               >
                 <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>
@@ -345,6 +346,7 @@ export default function PerformanceReview() {
                 <TouchableOpacity
                   onPress={() => setBranchFilter('all')}
                   style={[styles.branchChip, branchFilter === 'all' && styles.branchChipActive]}
+                  testID="pr-branch-all"
                   data-testid="pr-branch-all"
                 >
                   <Text style={[styles.branchChipText, branchFilter === 'all' && styles.branchChipTextActive]}>
@@ -359,6 +361,7 @@ export default function PerformanceReview() {
                       key={b}
                       onPress={() => setBranchFilter(b)}
                       style={[styles.branchChip, active && styles.branchChipActive]}
+                      testID={`pr-branch-${b}`}
                       data-testid={`pr-branch-${b}`}
                     >
                       <Text style={[styles.branchChipText, active && styles.branchChipTextActive]}>
@@ -379,7 +382,7 @@ export default function PerformanceReview() {
               {branchFilter !== 'all' && ` · ${branchFilter} (showroom GP = sale location)`}
             </Text>
             {Platform.OS === 'web' && filtered.length > 0 && (
-              <TouchableOpacity onPress={exportCsv} style={styles.exportBtn} data-testid="pr-export-csv">
+              <TouchableOpacity onPress={exportCsv} style={styles.exportBtn} testID="pr-export-csv" data-testid="pr-export-csv">
                 <Ionicons name="download-outline" size={14} color="#fff" />
                 <Text style={styles.exportBtnText}>Export CSV</Text>
               </TouchableOpacity>
@@ -400,12 +403,12 @@ export default function PerformanceReview() {
               const tone = ach === null ? '#6B7280' : ach >= 95 ? '#16A34A' : ach >= 70 ? '#F59E0B' : '#DC2626';
               const gpBad = r.gp_pct < 3;
               return (
-                <View key={rowKey} style={styles.row} data-testid={`pr-row-${r.salesperson}-${r.branch}`}>
+                <View key={rowKey} style={styles.row} testID={`pr-row-${r.salesperson}-${r.branch}`} data-testid={`pr-row-${r.salesperson}-${r.branch}`}>
                   <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : rowKey)} activeOpacity={0.7}>
                     <View style={styles.rowMain}>
                       <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[r.status] }]} />
                       <View style={{ flex: 1.6, minWidth: 0 }}>
-                        <Text style={styles.rowName} numberOfLines={1}>{(r.salesperson || '').split(/\s+/).slice(0, 2).join(' ')}</Text>
+                        <Text style={styles.rowName} numberOfLines={1}>{r.salesperson}</Text>
                         <View style={styles.branchLine}>
                           <Text style={styles.rowBranch} numberOfLines={1}>{r.branch}</Text>
                           {(r.per_branch?.length || 0) > 1 && (

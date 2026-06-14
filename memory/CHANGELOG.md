@@ -1,5 +1,50 @@
 # Nishka One - Changelog
 
+## 2026-06-14 (fork) — FINALIZED: Single-target row + sale-location SHOWROOM totals (v213.177)
+
+Supersedes v213.176's per-branch ROW split. User clarified they do NOT want a
+cross-branch / transferred employee to have multiple rows or multiple targets. The
+final hybrid model (code was written end of previous session; THIS session verified
++ finalized it):
+
+- GRID (Performance Review + Set-Targets): every seller has exactly ONE row, grouped
+  under their CURRENT Employee-Management (home) branch, carrying their TOTAL GP vs
+  their SINGLE target. The row also exposes a `per_branch` sale-location split so the
+  UI can render a "⑂ also <BRANCH>" chip + per-branch breakdown rows.
+- SHOWROOM (`store_cards` in the performance-review response + `/branch-targets/
+  comprehensive`): per-branch headline GP is by SALE LOCATION (the till where the bill
+  was rung), so a store's total reconciles with the Sales Turnover module regardless
+  of who is posted where.
+- `routes/sales_dashboard/core.py aggregate_salespeople_performance()` returns one
+  entry per person (total GP + `per_branch` split + `with_store_cards` → sale-location
+  `store_cards`). `split_by_branch` removed.
+- `app/director/performance-review.tsx`: when ONLY a store chip is selected (status
+  filter 'all'), the headline TOTAL GP / Sales switch to that store's SHOWROOM total
+  (`storeCards[branch]`), not the sum of the team's personal totals.
+
+VERIFIED (live 007 / Jun-2026):
+- Grid: 76 sellers, ONE row each. Cross-branch sellers carry a split chip — RAMSAD
+  KALARIKKAL SIDDIK under MUSAFFAH (home) GP 31,729 = MUSAFFAH 32,186 + HAMDAN −457;
+  ROBIN DAVIS; SHERINSHA MATHILAKATH.
+- Showroom store_cards = `/branch-targets/comprehensive` to the cent: BARSHA 70,436.19,
+  KARAMA 183,328.06, HAMDAN 90,816.80, MUSAFFAH 160,857.12. Money conserved: Σ per-person
+  row GP (505,438) == Σ store_card GP (505,438).
+- Branch privacy intact: Director 012 (SHINOJ, KARAMA) sees KARAMA rows only.
+- Tests: rewrote `test_v213_176_sale_location_split.py` to the single-target model
+  (7 pass incl. store-card reconciliation + money-conservation unit test); updated
+  `test_v213_159` stale assertion (single row + per_branch). Regression 11 pass
+  (test_v213_160/156/170/172). All RUN_LIVE_DATA=1.
+- Frontend (iteration_219): single-row rendering + split chips + showroom headline all
+  confirmed; added missing `testID` (alongside `data-testid`) on the year/month/status/
+  branch chips, export button and row container so RN-Web exposes them to the DOM; fixed
+  a row-name truncation collision (two distinct "ABDUL SALAM" rows displayed identically)
+  by showing the full name with ellipsis instead of the first-2-token slice.
+
+Also synced the stale `REACT_APP_BACKEND_URL` (was the dead `sale-location-split` pod) →
+this pod `gp-sale-location` so the preview frontend + curl reach the live backend.
+⚠️ Prod redeploy (Save to GitHub) needed for the RN + backend code.
+
+
 ## 2026-06-13 (fork) — REVERSAL: sale-location GP attribution + per-branch split (v213.176)
 
 User-approved reversal of v213.168's home-branch model. Sales/GP now attribute to the

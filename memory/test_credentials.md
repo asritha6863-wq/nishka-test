@@ -12,7 +12,7 @@
 | Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
 | Director | 098 | 01061994 | MEENA BAZAR | DOB 01/06/1994 (branch now MEENA BAZAR per HR sheet) |
 | HR | 110 | 27101994 | HO | DOB 27/10/1994 |
-| Director | 012 | 08121981 | BARSHA | DOB 08/12/1981 |
+| Director | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, posted/directs **KARAMA** (branch_id=KARAMA). NOTE: earlier docs wrongly said BARSHA. Performance-Review privacy scopes him to KARAMA only. DOB 08/12/1981 |
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
 | Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
 | Employee (sales) | 050 | 06071998 | MUSAFFAH | Asmita — DOB 06/07/1998 |
