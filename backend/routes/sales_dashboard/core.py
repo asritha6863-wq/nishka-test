@@ -507,7 +507,7 @@ async def aggregate_salespeople_performance(
     employee_id: Optional[str] = None,
     branch: Optional[str] = None,
     employee_name: Optional[str] = None,
-    split_by_branch: bool = False,
+    with_store_cards: bool = False,
 ):
     """Return (sp_map, blocked_names) for the month.
 
@@ -701,41 +701,61 @@ async def aggregate_salespeople_performance(
         else:
             blocked_names.add(_nm)
 
-    # ---- Phase 2b: (v213.176) home-branch override REMOVED ----
-    # Attribution is now by SALE-LOCATION branch (built in `per_branch_split` /
-    # `primary_sale_branch` above), matching the Sales Turnover module.
+    # ---- Phase 2b: home-branch override map (current Employee-Management branch) ----
+    # A salesperson ROW belongs to their CURRENT store: every salesperson (active OR
+    # resigned -> last branch) and every Salesperson-Linking alias maps to their home
+    # branch. After a transfer (e.g. HAMDAN -> BARSHA) the person's row moves to the
+    # new store instantly; their pre-transfer sales still count toward the OLD store's
+    # SHOWROOM GP (store_cards, by sale location).
+    override_branch = await build_branch_override_map(db)
 
     # ---- Phase 3: build roster + apply scoping ----
     # Roster = active-eligible employees ∪ anyone with sales who isn't blocked.
-    # v213.176 — attribution is by SALE-LOCATION branch. In split_by_branch mode a
-    # seller appears once PER branch they rang bills at (each row carries that
-    # branch's GP); otherwise they appear once under their PRIMARY (highest-GP)
-    # sale branch with a `per_branch` split. Zero-sales roster staff keep their HR
-    # posting branch so Employee-Management moves still surface them for targets.
+    # v213.177 — the salesperson ROW sits under their current Employee-Management
+    # (home) branch and carries their TOTAL GP + a `per_branch` sale-location split.
+    # The branch SHOWROOM GP (store_cards) is computed by SALE LOCATION so it matches
+    # the Sales Turnover module, independent of who is currently posted where.
     branch_norm = _nbr(branch) if branch else None
     sp_map: dict = {}
+    store_cards: dict = {}
     names = set(eligible_branch) | set(raw)
     if employee_name:
         names = {n for n in names if n == employee_name.upper()}
 
-    def _default_scope(disp_branch: str) -> bool:
-        # Per-person (Set-Targets) scope — unchanged: directee precedence by name,
-        # else restrict by the resolved display branch.
-        if branch_norm is not None and _nbr(disp_branch) != branch_norm:
-            return False
-        if directees:
-            return True  # directee scope is by name (checked per-key separately)
-        if allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
-            return False
-        return True
-
-    def _branch_allowed(b: str) -> bool:
-        # Split (Performance-Review) segment scope — ALWAYS honours branch privacy
-        # so a cross-branch seller's other-store rows never leak to a single-store
-        # director, even when that director is directee-scoped (v213.176).
+    def _branch_in_view(b: str) -> bool:
+        # Branch-level scope (store cards). NOT directee-filtered: a store owns the
+        # GP of every bill rung at its till, including by visiting / transferred staff.
         if branch_norm is not None and _nbr(b) != branch_norm:
             return False
         if allowed_branches is not None and _nbr(b) not in allowed_branches:
+            return False
+        return True
+
+    # Showroom GP per branch = SALE-LOCATION (every non-blocked seller's per-branch
+    # GP, scoped to the viewer's branches). Includes transferred-away staff's old
+    # sales so a store's total still reconciles with Sales Turnover.
+    if with_store_cards:
+        for key, per_b in raw_pb.items():
+            if key in blocked_names:
+                continue
+            for br, seg in per_b.items():
+                if not _branch_in_view(br):
+                    continue
+                sc = store_cards.setdefault(br, {"gp": 0.0, "sales": 0.0, "bills": 0})
+                sc["gp"] += seg["total_profit"]
+                sc["sales"] += seg["total_sales"]
+                sc["bills"] += seg["total_bills"]
+        for br, sc in store_cards.items():
+            sc["gp"] = round(sc["gp"], 2)
+            sc["sales"] = round(sc["sales"], 2)
+
+    def _default_scope(disp_branch: str) -> bool:
+        # Per-person (grid) scope: directee precedence by name, else by home branch.
+        if branch_norm is not None and _nbr(disp_branch) != branch_norm:
+            return False
+        if directees:
+            return True
+        if allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
             return False
         return True
 
@@ -746,38 +766,20 @@ async def aggregate_salespeople_performance(
         has_sales = key in raw
         if not is_elig and not has_sales:
             continue
-        # Directee scope is by NAME and applies in every mode.
         if directees and key not in directees:
             continue
-
-        if split_by_branch and has_sales:
-            primary = primary_sale_branch.get(key)
-            for seg in per_branch_split[key]:
-                br = seg["branch"]
-                if not _branch_allowed(br):
-                    continue
-                s = dict(raw_pb[key][br])
-                s["branch"] = br
-                s["hr_branch"] = eligible_branch.get(key, "") or br
-                s["branch_mismatch"] = False
-                s["is_primary"] = (br == primary)
-                s["per_branch"] = per_branch_split[key]
-                sp_map[f"{key}|||{br}"] = s
-            continue
-
-        # ---- per-person (default) ----
-        if has_sales:
-            disp_branch = primary_sale_branch.get(key) or eligible_branch.get(key) or ""
-            s = dict(raw[key])
-        else:
-            disp_branch = eligible_branch.get(key) or ""
-            s = _empty(key)
+        # Row sits under the person's CURRENT Employee-Management (home) branch;
+        # sales-only names with no employee record fall back to their primary till.
+        disp_branch = override_branch.get(key) or eligible_branch.get(key) or primary_sale_branch.get(key) or ""
         if not _default_scope(disp_branch):
             continue
+        s = dict(raw[key]) if has_sales else _empty(key)
         s["branch"] = disp_branch
         s["hr_branch"] = eligible_branch.get(key, "") or disp_branch
         s["branch_mismatch"] = False
         s["per_branch"] = per_branch_split.get(key, [])
         sp_map[key] = s
 
+    if with_store_cards:
+        return sp_map, blocked_names, store_cards
     return sp_map, blocked_names

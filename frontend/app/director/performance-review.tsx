@@ -85,6 +85,7 @@ export default function PerformanceReview() {
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [unmatchedTargets, setUnmatchedTargets] = useState<UnmatchedTarget[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
+  const [storeCards, setStoreCards] = useState<Record<string, { gp: number; sales: number; bills: number }>>({});
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +93,7 @@ export default function PerformanceReview() {
       const res = await api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`);
       setRows(res.data?.rows || []);
       setSummary(res.data?.summary || null);
+      setStoreCards(res.data?.store_cards || {});
       setUnmatchedTargets(res.data?.unmatched_targets || []);
     } catch (e) {
       console.log('performance-review error', e);
@@ -133,6 +135,13 @@ export default function PerformanceReview() {
     const total_sales = filtered.reduce((s, r) => s + (r.sales || 0), 0);
     const total_gp = filtered.reduce((s, r) => s + (r.gp || 0), 0);
     const total_gp_target = filtered.reduce((s, r) => s + (r.gp_target || 0), 0);
+    // v213.177 — when ONLY a store is selected (no status filter), the headline GP /
+    // Sales show that store's SHOWROOM total (sale location, matches Sales Turnover),
+    // NOT the sum of the team's personal totals (which include GP a recently-
+    // transferred seller earned at their previous store before moving in).
+    const sc = (filter === 'all' && branchFilter !== 'all') ? storeCards[branchFilter] : null;
+    const show_gp = sc ? sc.gp : Math.round(total_gp * 100) / 100;
+    const show_sales = sc ? sc.sales : Math.round(total_sales * 100) / 100;
     return {
       ...summary,
       salesperson_count: filtered.length,
@@ -140,13 +149,14 @@ export default function PerformanceReview() {
       nearly_count: filtered.filter(r => r.status === 'nearly').length,
       missed_count: filtered.filter(r => r.status === 'missed').length,
       no_target_count: filtered.filter(r => r.status === 'no_target').length,
-      total_sales: Math.round(total_sales * 100) / 100,
-      total_gp: Math.round(total_gp * 100) / 100,
+      total_sales: show_sales,
+      total_gp: show_gp,
       total_gp_target: Math.round(total_gp_target * 100) / 100,
-      total_achievement_pct: total_gp_target > 0 ? Math.round((total_gp / total_gp_target) * 1000) / 10 : null,
-      total_gp_pct: total_sales > 0 ? Math.round((total_gp / total_sales) * 10000) / 100 : 0,
+      total_achievement_pct: total_gp_target > 0 ? Math.round((show_gp / total_gp_target) * 1000) / 10 : null,
+      total_gp_pct: show_sales > 0 ? Math.round((show_gp / show_sales) * 10000) / 100 : 0,
+      showroom: !!sc,
     };
-  }, [isFiltered, summary, filtered]);
+  }, [isFiltered, summary, filtered, storeCards, filter, branchFilter]);
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
@@ -366,7 +376,7 @@ export default function PerformanceReview() {
             <Text style={styles.resultMetaText}>
               {filtered.length} salesperson{filtered.length === 1 ? '' : 's'}
               {filter !== 'all' && ` · ${STATUS_LABELS[filter]}`}
-              {branchFilter !== 'all' && ` · ${branchFilter}`}
+              {branchFilter !== 'all' && ` · ${branchFilter} (showroom GP = sale location)`}
             </Text>
             {Platform.OS === 'web' && filtered.length > 0 && (
               <TouchableOpacity onPress={exportCsv} style={styles.exportBtn} data-testid="pr-export-csv">
@@ -402,7 +412,7 @@ export default function PerformanceReview() {
                             <View style={styles.mismatchBadge} testID={`pr-split-badge-${r.salesperson}-${r.branch}`} data-testid={`pr-split-badge-${r.salesperson}-${r.branch}`}>
                               <Ionicons name="git-branch-outline" size={9} color="#1D4ED8" />
                               <Text style={styles.mismatchText} numberOfLines={1}>
-                                also {(r.per_branch || []).filter(pb => (pb.branch || '').toUpperCase() !== (r.branch || '').toUpperCase()).map(pb => pb.branch).join(', ')}
+                                {(r.per_branch || []).map(pb => `${pb.branch} ${fmt(pb.gp)}`).join(' · ')}
                               </Text>
                             </View>
                           )}
@@ -442,6 +452,18 @@ export default function PerformanceReview() {
                         <Text style={styles.detailMetaItem}>💵 Sales: AED {fmt(r.sales)}</Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
+                      {(r.per_branch?.length || 0) > 1 && (
+                        <>
+                          <Text style={styles.detailHead}>GP by store (sale location)</Text>
+                          {(r.per_branch || []).map(pb => (
+                            <View key={pb.branch} style={styles.catRow} data-testid={`pr-perbranch-${r.salesperson}-${pb.branch}`}>
+                              <Text style={styles.catName}>{(pb.branch || '').toUpperCase()}</Text>
+                              <Text style={styles.catSales}>AED {fmt(pb.sales)}</Text>
+                              <Text style={[styles.catGp, { color: '#16A34A' }]}>GP {fmt(pb.gp)}</Text>
+                            </View>
+                          ))}
+                        </>
+                      )}
                       <Text style={styles.detailHead}>By Category</Text>
                       {r.categories.map(c => (
                         <View key={c.category} style={styles.catRow}>
