@@ -212,6 +212,15 @@ export default function AdminDashboard() {
       statLabel: 'Access Control',
     },
     {
+      title: 'Workflow Builder',
+      description: 'Design request forms, approval chains & automations',
+      icon: 'git-branch',
+      route: '/workflows/builder',
+      color: '#7E57C2',
+      stat: null,
+      statLabel: 'No-code',
+    },
+    {
       title: 'Data Hygiene',
       description: 'Find duplicate branches, blank-branch staff & leftover test data',
       icon: 'pulse',

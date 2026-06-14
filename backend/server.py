@@ -127,7 +127,9 @@ app.include_router(weekly_radar_scheduler.router)  # v213.116 — Weekly Stock R
 app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (ConnectPanels)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
+from routes import workflow_builder  # v213.178 — Custom Workflow Builder
 app.include_router(walk_in_summary.router)
+app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])

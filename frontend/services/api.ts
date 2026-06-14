@@ -588,6 +588,36 @@ export const analyticsAPI = {
     api.get(`/analytics/employee/${employee_id}`),
 };
 
+// Workflow Builder API (v213.178)
+export const workflowAPI = {
+  getMeta: () => api.get('/workflows/meta'),
+  // definitions (builder)
+  listDefinitions: (employee_id: string, include_archived = false) =>
+    api.get(`/workflows/definitions?employee_id=${employee_id}&include_archived=${include_archived}`),
+  getDefinition: (id: string, employee_id: string) =>
+    api.get(`/workflows/definitions/${id}?employee_id=${employee_id}`),
+  createDefinition: (body: any) => api.post('/workflows/definitions', body),
+  updateDefinition: (id: string, body: any) => api.put(`/workflows/definitions/${id}`, body),
+  setStatus: (id: string, employee_id: string, status: string) =>
+    api.post(`/workflows/definitions/${id}/status`, { employee_id, status }),
+  // requests (employees / approvers)
+  catalog: (employee_id: string) => api.get(`/workflows/catalog?employee_id=${employee_id}`),
+  submitRequest: (body: any) => api.post('/workflows/requests', body),
+  listRequests: (employee_id: string, scope: 'mine' | 'approvals' | 'all', status?: string) => {
+    const params = new URLSearchParams({ employee_id, scope });
+    if (status) params.append('status', status);
+    return api.get(`/workflows/requests?${params.toString()}`);
+  },
+  getRequest: (id: string, employee_id: string) =>
+    api.get(`/workflows/requests/${id}?employee_id=${employee_id}`),
+  actOnRequest: (id: string, employee_id: string, action: 'approve' | 'reject', comment?: string) =>
+    api.post(`/workflows/requests/${id}/action`, { employee_id, action, comment: comment || '' }),
+  cancelRequest: (id: string, employee_id: string) =>
+    api.post(`/workflows/requests/${id}/cancel`, { employee_id, action: 'cancel' }),
+  pendingCount: (employee_id: string) =>
+    api.get(`/workflows/requests/pending-count?employee_id=${employee_id}`),
+};
+
 // Alert Scheduler API
 export const alertsAPI = {
   getSummary: () => api.get('/alerts/summary'),
