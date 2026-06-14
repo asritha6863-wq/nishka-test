@@ -43,6 +43,7 @@ const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'intern', 'proba
 const PAYMENT_MODES = ['bank_transfer', 'cash', 'wps'];
 const PAY_FREQUENCIES = ['monthly', 'weekly', 'bi-weekly'];
 const WORK_SCHEDULES = ['5-day', '6-day', 'rotational', 'flexible'];
+const UNIFORM_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
 const RELATIONSHIPS = ['Spouse', 'Parent', 'Sibling', 'Child', 'Friend', 'Other'];
 const ROLES = SYSTEM_ROLES.filter((r) => r.id !== 'superadmin').map((r) => r.id);
 
@@ -1049,10 +1050,10 @@ export default function CreateEmployeePage() {
       {renderPhoneInput('Alternate Phone', 'alternate_country_code', 'alternate_phone')}
       
       {renderDateInput('Date of Birth', 'date_of_birth')}
-      {renderPicker('Gender', 'gender', GENDER_OPTIONS)}
+      {renderPicker('Gender', 'gender', mastersData.gender || GENDER_OPTIONS)}
       {renderPicker('Nationality', 'nationality', mastersData.nationality || NATIONALITIES)}
       {renderPicker('Blood Group', 'blood_group', mastersData.blood_group || BLOOD_GROUPS)}
-      {renderPicker('Marital Status', 'marital_status', MARITAL_STATUS)}
+      {renderPicker('Marital Status', 'marital_status', mastersData.marital_status || MARITAL_STATUS)}
       {renderPicker('Religion', 'religion', mastersData.religion || RELIGIONS)}
     </View>
   );
@@ -1072,7 +1073,7 @@ export default function CreateEmployeePage() {
         
         {renderInput('Street', 'uae_street')}
         {renderInput('Area/District', 'uae_area')}
-        {renderPicker('Emirate', 'uae_emirate', UAE_EMIRATES)}
+        {renderPicker('Emirate', 'uae_emirate', mastersData.emirate || UAE_EMIRATES)}
         {renderInput('Landmark (Optional)', 'uae_landmark', { placeholder: 'Near...' })}
         {renderInput('P.O. Box / Postal Code', 'uae_postal_code')}
       </View>
@@ -1162,7 +1163,7 @@ export default function CreateEmployeePage() {
         { label: 'Intern', value: 'INTERN' },
       ])}
       {renderInput('Probation Period (months)', 'probation_months', { keyboardType: 'numeric' })}
-      {renderPicker('Work Schedule', 'work_schedule', WORK_SCHEDULES)}
+      {renderPicker('Work Schedule', 'work_schedule', mastersData.work_schedule || WORK_SCHEDULES)}
       
       <Text style={styles.subSectionTitle}>Reporting Hierarchy</Text>
       {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: `${m.name} (${m.employee_id})`, value: m.employee_id })))}
@@ -1238,11 +1239,7 @@ export default function CreateEmployeePage() {
         { label: 'Cash', value: 'CASH' },
         { label: 'WPS (UAE)', value: 'WPS' },
       ])}
-      {renderPicker('Pay Frequency', 'pay_frequency', [
-        { label: 'Monthly', value: 'monthly' },
-        { label: 'Weekly', value: 'weekly' },
-        { label: 'Bi-Weekly', value: 'bi-weekly' },
-      ])}
+      {renderPicker('Pay Frequency', 'pay_frequency', mastersData.pay_frequency || PAY_FREQUENCIES)}
     </View>
   );
 
@@ -1284,7 +1281,7 @@ export default function CreateEmployeePage() {
       {renderInput('Laptop Serial No.', 'company_laptop')}
       {renderInput('Phone IMEI', 'company_phone')}
       {renderInput('Locker Number', 'locker_number')}
-      {renderInput('Uniform Size', 'uniform_size')}
+      {renderPicker('Uniform Size', 'uniform_size', mastersData.uniform_size || UNIFORM_SIZES)}
       {renderInput('Access Card No.', 'access_card_number')}
     </View>
   );

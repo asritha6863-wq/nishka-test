@@ -291,6 +291,12 @@ async def seed_masters():
         ],
         "relationship": ["FATHER", "MOTHER", "SPOUSE", "BROTHER", "SISTER", "SON", "DAUGHTER", "UNCLE", "AUNT", "COUSIN", "FRIEND", "GUARDIAN", "OTHER"],
         "bank": ["EMIRATES NBD", "ABU DHABI COMMERCIAL BANK", "FIRST ABU DHABI BANK", "DUBAI ISLAMIC BANK", "MASHREQ BANK", "COMMERCIAL BANK OF DUBAI", "RAK BANK", "SHARJAH ISLAMIC BANK", "AJMAN BANK", "AL HILAL BANK", "NATIONAL BANK OF FUJAIRAH", "UNITED ARAB BANK", "AL MASRAF", "INVEST BANK", "NOOR BANK"],
+        "gender": ["MALE", "FEMALE", "OTHER"],
+        "marital_status": ["SINGLE", "MARRIED", "DIVORCED", "WIDOWED"],
+        "emirate": ["ABU DHABI", "DUBAI", "SHARJAH", "AJMAN", "UMM AL QUWAIN", "RAS AL KHAIMAH", "FUJAIRAH"],
+        "uniform_size": ["XS", "S", "M", "L", "XL", "XXL", "XXXL"],
+        "work_schedule": ["5-day", "6-day", "rotational", "flexible"],
+        "pay_frequency": ["monthly", "weekly", "bi-weekly"],
     }
     count = 0
     for master_type, values in defaults.items():
