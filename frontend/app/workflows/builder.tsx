@@ -43,6 +43,36 @@ export default function WorkflowBuilderList() {
     }
   };
 
+  const duplicate = async (w: any) => {
+    if (!user) return;
+    setBusy(w.id);
+    try {
+      const r = await workflowAPI.getDefinition(w.id, user.employee_id);
+      const d = r.data || {};
+      const body = {
+        employee_id: user.employee_id,
+        name: `${d.name || w.name} (Copy)`,
+        description: d.description || '',
+        request_type: d.request_type || 'General Request',
+        icon: d.icon || 'git-branch',
+        status: 'draft',
+        form_fields: d.form_fields || [],
+        steps: d.steps || [],
+        automation_rules: d.automation_rules || [],
+        canvas: d.canvas || {},
+        submit_roles: d.submit_roles || [],
+      };
+      const res = await workflowAPI.createDefinition(body);
+      const newId = res.data?.id;
+      load();
+      if (newId) router.push(`/workflows/edit?id=${newId}` as any);
+    } catch (e: any) {
+      if (Platform.OS === 'web') window.alert(e?.response?.data?.detail || 'Could not duplicate workflow');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!canBuild) {
     return (
       <SafeAreaView style={styles.container}>
@@ -108,6 +138,16 @@ export default function WorkflowBuilderList() {
                 >
                   <Ionicons name="create-outline" size={18} color={Colors.primary} />
                   <Text style={styles.actionText}>Edit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.actionBtn, { backgroundColor: '#EDE7F6' }]}
+                  disabled={busy === w.id}
+                  onPress={() => duplicate(w)}
+                  testID={`wf-duplicate-${w.id}`}
+                  data-testid={`wf-duplicate-${w.id}`}
+                >
+                  <Ionicons name="copy-outline" size={16} color={Colors.dustyLavender} />
+                  <Text style={[styles.actionText, { color: Colors.dustyLavender }]}>Duplicate</Text>
                 </TouchableOpacity>
                 {w.status !== 'active' ? (
                   <TouchableOpacity

@@ -36,6 +36,7 @@ const actions: { route: string; emoji: string; color: string; title: string; sub
   { route: '/hr/annual-summary', emoji: '📈', color: '#FF5722', title: 'Annual Summary', sub: 'Yearly performance reports', perm: ['appraisals', 'view'] },
   { route: '/admin/roles-permissions', emoji: '🔐', color: '#607D8B', title: 'Roles & Permissions', sub: 'Manage module access per role (incl. Walk-Ins)', perm: ['roles_permissions', 'view'] },
   { route: '/hr/admin-tab-access', emoji: '🛡️', color: '#455A64', title: 'Admin Tab Access', sub: 'Control who sees the Admin (⚙️) tab', fullAccess: true },
+  { route: '/workflows', emoji: '🔀', color: '#00BCD4', title: 'Workflows', sub: 'Build approval workflows · My Requests · Approvals' },
 ];
 
 export default function HRPanel() {

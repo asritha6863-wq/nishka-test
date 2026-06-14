@@ -107,9 +107,9 @@ const PLATFORM_MODULES = [
     roles: ['director', 'coo', 'chairman', 'md', 'hr', 'superadmin'], priority: 6.8
   },
   { 
-    key: 'workflows', icon: 'git-network-outline', title: 'Workflow Builder', 
-    description: 'Custom approval workflows',
-    color: '#00BCD4', route: null, roles: ['hr', 'superadmin'], comingSoon: true, priority: 7
+    key: 'workflow-hub', icon: 'git-network-outline', title: 'Workflows', 
+    description: 'Requests, approvals & automations',
+    color: '#00BCD4', route: '/workflows', roles: ['all'], priority: 7
   },
   { 
     key: 'reports', icon: 'pie-chart-outline', title: 'Reports & Analytics', 
