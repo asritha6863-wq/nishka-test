@@ -1,5 +1,50 @@
 # Nishka One - Changelog
 
+## 2026-06-14 (fork) — Workflow Builder UI polish: Duplicate + non-admin discovery (v213.179)
+
+Completed the user's final "UI polish" request on top of the Custom Workflow Builder
+(v213.178). The drag-to-reorder Flow canvas + SLA/escalation scheduler from the previous
+session were VERIFIED here (the scheduler starts cleanly — log `[workflow] SLA escalation
+loop started (5-minute polling)`; the DraggableNode/PanResponder canvas compiles & renders
+without React error). NEW this session:
+
+- DUPLICATE WORKFLOW shortcut (`app/workflows/builder.tsx`): each workflow card now has a
+  "Duplicate" button (testID `wf-duplicate-<id>`). It fetches the full definition
+  (`getDefinition`) and re-creates it via `createDefinition` as a DRAFT named "… (Copy)",
+  copying form_fields / steps (incl. sla_hours + escalation) / automation_rules / canvas,
+  then opens the new draft in the editor. Pure client-side (reuses existing endpoints; no
+  backend change).
+- NON-ADMIN DISCOVERY: the Home dashboard `workflows` module card (`app/(tabs)/index.tsx`)
+  was a disabled "COMING SOON" admin-only tile — repurposed into a live "Workflows" card
+  (key `workflow-hub`, route `/workflows`, roles `['all']`). The fresh key sidesteps the
+  legacy `workflows` module-permission (which resolves False for everyone by design) so the
+  card shows for ALL users incl. non-admin employees. The `/workflows` hub itself gates the
+  "Build Workflows" card to canBuild (superadmin/hr/007), so non-admins see only New Request
+  / My Approvals / My Requests. Also added a "Workflows" tile to the HR Control Panel
+  (`app/(tabs)/hr.tsx`, testID `hr-action-workflows`).
+- Fixed `PlatformModuleCard` to emit `testID` alongside `data-testid` (RN-Web only forwards
+  testID to the DOM, so `module-*` cards are now queryable by automation).
+
+VERIFIED:
+- Backend (curl): create base → getDefinition → duplicate creates a DRAFT "(Copy)" with all
+  steps/fields/rules + sla_hours copied (200). SLA scheduler running. Test data purged.
+- Frontend (testing agent iteration_221): Duplicate button works (Copy draft created + editor
+  opened + both cards listed); Flow canvas renders Submit→step→Completed with SVG connectors
+  and draggable nodes, no React error; non-admin 014 sees the Home Workflows card → hub shows
+  exactly New/Approvals/Mine (no Build — correct gating); HR hub tile routes to /workflows.
+
+ENV/CREDS housekeeping:
+- Corrected STALE `REACT_APP_BACKEND_URL` (pointed to dead `gp-sale-location` pod) → this
+  pod `nishka-workflows`.
+- DIAGNOSED HR `110` (JIJI) login 401: the documented DOB password `27101994` is WRONG — the
+  DOB bulk-reset never applied to her; bcrypt confirms her password is the no-DOB fallback
+  `1`. `test_credentials.md` corrected. (Pre-existing; not fixed — workaround is `110`/`1`
+  or SuperAdmin. Note: `/api/auth/login` does NOT exist — the real endpoint is `/api/login`.)
+
+⚠️ OPS: edited `app/` files need a one-time `sudo supervisorctl restart expo` (Metro CI mode).
+⚠️ Prod REDEPLOY (Save to GitHub) needed for the RN code.
+
+
 ## 2026-06-14 (fork) — NEW FEATURE: Custom Workflow Builder (v213.178)
 
 A no-code engine letting SuperAdmin / HR design generic "Request" workflows end-to-end

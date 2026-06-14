@@ -138,6 +138,7 @@ const PlatformModuleCard: React.FC<{
     onPress={onPress}
     activeOpacity={0.85}
     disabled={comingSoon}
+    testID={`module-${title.toLowerCase().replace(/\s+/g, '-')}`}
     data-testid={`module-${title.toLowerCase().replace(/\s+/g, '-')}`}
   >
     <View style={[styles.moduleIconWrap, { backgroundColor: color }]}>
