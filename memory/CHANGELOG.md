@@ -1,5 +1,49 @@
 # Nishka One - Changelog
 
+## 2026-06-14 (fork) — NEW FEATURE: Custom Workflow Builder (v213.178)
+
+A no-code engine letting SuperAdmin / HR design generic "Request" workflows end-to-end
+(per the user's choices: generic Request type · approval chains + automation rules ·
+form-based builder + visual drag-and-drop flow canvas · role-based routing via the
+canonical RBAC roles, or a named person).
+
+Backend — `routes/workflow_builder.py` (registered in server.py), two new collections:
+  - `workflow_definitions` (templates: form_fields, ordered steps, automation_rules,
+    canvas positions, status draft|active|archived) and `workflow_requests` (live
+    instances with per-step state + history). All ids uuid4, every read projects `_id`.
+  - Endpoints (prefix /api/workflows): GET /meta · GET/POST/PUT /definitions[/{id}] ·
+    POST /definitions/{id}/status · GET /catalog · POST /requests · GET /requests
+    (scope mine|approvals|all) · GET /requests/pending-count · GET /requests/{id} ·
+    POST /requests/{id}/action (approve|reject) · POST /requests/{id}/cancel.
+  - Routing: step approver_type role → active holders (branch-level roles
+    manager/director/hod prefer the submitter's branch, else all holders); approver_type
+    user → that person. Automation = in-app notifications on submit/approve/reject/complete
+    via helpers.notifications.create_notification. Builder gate = superadmin/hr/full-access.
+
+Frontend — new `app/workflows/` stack (index hub · builder list · edit · submit ·
+requests My/Approvals · request-detail) + `workflowAPI` in services/api.ts +
+`constants/workflowHelpers.ts`. The editor has a Form view (Details / Request Form /
+Approval Chain / Automation sections) and a Flow view: a draggable visual canvas
+(PanResponder nodes + react-native-svg connectors) showing Submit → steps → Completed
+plus automation-rule nodes; node positions persist in `canvas.positions` on Save.
+Entry points: Admin Portal → 'Workflow Builder' card and /workflows hub (My Approvals
+badge shows pending count).
+
+VERIFIED:
+  - Backend pytest `tests/test_v213_178_workflow_builder.py` (RUN_LIVE_DATA=1): meta,
+    builder gate (employee 403), validation (no-steps 400), full 2-step approval chain
+    (submit → step1 → step2 → approved), non-approver 403, reject path, cancel path,
+    automation notifications. Self-cleans its data.
+  - Frontend E2E (iteration_220, 100%): SuperAdmin built 'ZZ E2E Workflow' (field +
+    By-Person step + on_submit rule), Flow canvas rendered 4 nodes + SVG connectors and
+    nodes drag, Save & Activate, submitted from catalog, approved from Awaiting-Me inbox
+    (status → APPROVED), archived. Zero console errors. Test data purged afterwards.
+
+⚠️ OPS: adding new files under `app/` requires a one-time `sudo supervisorctl restart
+expo` (Metro runs in CI mode / reloads disabled) for expo-router to re-scan routes.
+⚠️ Prod REDEPLOY (Save to GitHub) needed for the new backend + RN code.
+
+
 ## 2026-06-14 (fork) — FINALIZED: Single-target row + sale-location SHOWROOM totals (v213.177)
 
 Supersedes v213.176's per-branch ROW split. User clarified they do NOT want a
