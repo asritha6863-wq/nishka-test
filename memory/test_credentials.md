@@ -11,7 +11,7 @@
 | COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
 | Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
 | Director | 098 | 01061994 | MEENA BAZAR | DOB 01/06/1994 (branch now MEENA BAZAR per HR sheet) |
-| HR | 110 | 1 | HO | JIJI SAJITHA — role=hr, active. **Password is `1`** (the no-DOB fallback) — the DOB bulk-reset did NOT apply to her; documented DOB `27101994` is REJECTED (verified 2026-06-14 via bcrypt: only `1` matches). Use `110` / `1`, or SuperAdmin. |
+| HR | 110 | 27101994 | HO | JIJI SAJITHA — role=hr, active. Reset to DOB default `27101994` on 2026-06-14 via `POST /api/admin-reset-to-default` (was the no-DOB fallback `1`; lockout cleared). Verified login 200. |
 | Director | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, posted/directs **KARAMA** (branch_id=KARAMA). NOTE: earlier docs wrongly said BARSHA. Performance-Review privacy scopes him to KARAMA only. DOB 08/12/1981 |
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
 | Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
