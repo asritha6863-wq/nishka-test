@@ -484,6 +484,10 @@ async def startup_db_client():
         from routes.walk_in_summary import start_walk_in_summary_scheduler
         start_walk_in_summary_scheduler()
 
+        # v213.178 — Workflow Builder SLA escalation poller
+        from routes.workflow_builder import start_workflow_sla_scheduler
+        start_workflow_sla_scheduler()
+
         # Initialize Emergent Object Storage for audit archives
         try:
             from helpers.object_storage import init_storage

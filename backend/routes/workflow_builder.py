@@ -123,15 +123,28 @@ class Step(BaseModel):
     approver_user_id: Optional[str] = None
     approver_user_name: Optional[str] = None
     sla_hours: Optional[int] = None
+    escalate_to_type: Optional[str] = None     # none | role | user
+    escalate_to_role: Optional[str] = None
+    escalate_to_user_id: Optional[str] = None
     allow_reject: bool = True
 
 
 class AutomationAction(BaseModel):
-    type: str = "notify"                  # notify (MVP)
-    target_type: str = "role"             # role | user | submitter
+    type: str = "notify"                  # notify | assign | set_status | set_user_field | create_ticket
+    target_type: str = "role"             # role | user | submitter   (notify / assign)
     target_role: Optional[str] = None
     target_user_id: Optional[str] = None
     message: str = ""
+    # set_status
+    status_label: Optional[str] = None
+    # set_user_field
+    field: Optional[str] = None
+    value: Optional[str] = None
+    value_from: Optional[str] = None      # a form_data key to copy from
+    # create_ticket
+    ticket_category: Optional[str] = None     # IT | Operations | Maintenance | ...
+    ticket_priority: Optional[str] = None     # critical | high | medium | low
+    ticket_title: Optional[str] = None
 
 
 class AutomationRule(BaseModel):
@@ -187,6 +200,17 @@ async def workflow_meta():
             "on_reject": "When request is rejected",
             "on_complete": "When request is fully approved",
         },
+        "action_types": ["notify", "assign", "set_status", "set_user_field", "create_ticket"],
+        "action_labels": {
+            "notify": "Notify someone",
+            "assign": "Assign the request",
+            "set_status": "Set a status label",
+            "set_user_field": "Update an employee field",
+            "create_ticket": "Open a Helpdesk ticket",
+        },
+        "ticket_categories": ["IT", "Operations", "Maintenance", "Inventory-Gold", "HR", "Finance"],
+        "ticket_priorities": ["critical", "high", "medium", "low"],
+        "escalate_types": ["none", "role", "user"],
     }
 
 
@@ -328,37 +352,120 @@ async def request_catalog(employee_id: str = Query(...)):
     return {"catalog": allowed, "count": len(allowed)}
 
 
+_PROTECTED_USER_FIELDS = {"_id", "id", "employee_id", "password", "password_hash",
+                          "role", "is_active", "username", "branch_id"}
+
+
+async def _create_ticket_from_request(act: dict, request: dict) -> str:
+    """Open a Helpdesk ticket from a workflow request (best-effort)."""
+    from routes.tickets import generate_ticket_number, TICKET_PRIORITIES
+    now = datetime.now(timezone.utc)
+    priority = (act.get("ticket_priority") or "medium").lower()
+    if priority not in TICKET_PRIORITIES:
+        priority = "medium"
+    res_hours = TICKET_PRIORITIES[priority]["resolution_hours"]
+    resp_hours = TICKET_PRIORITIES[priority]["response_hours"]
+    tn = await generate_ticket_number()
+    desc_lines = [f"{k}: {v}" for k, v in (request.get("form_data") or {}).items()]
+    desc = (f"Auto-created from workflow '{request.get('workflow_name')}' "
+            f"(request {request.get('id')}).\n" + "\n".join(desc_lines))
+    doc = {
+        "ticket_id": tn, "ticket_number": tn,
+        "title": (act.get("ticket_title") or request.get("title") or request.get("workflow_name") or "Request")[:200],
+        "description": desc,
+        "category": act.get("ticket_category") or "IT",
+        "type_code": "WF999", "type_name": "Workflow auto-ticket",
+        "priority": priority, "status": "open",
+        "routed_to_department": None,
+        "store_id": request.get("branch"), "store_name": request.get("branch"),
+        "device_id": None, "device_name": None,
+        "created_by": request.get("submitted_by"),
+        "created_by_name": request.get("submitted_by_name"),
+        "pending_approval_by": None, "pending_approval_by_name": None,
+        "approved_by": None, "approved_by_name": None, "approved_at": None,
+        "assigned_to": None, "assigned_to_name": None, "assigned_by": None, "assigned_at": None,
+        "escalation_level": 0, "escalation_history": [],
+        "sla_response_due": now + timedelta(hours=resp_hours),
+        "sla_resolution_due": now + timedelta(hours=res_hours),
+        "sla_breached": False,
+        "created_at": now, "updated_at": now,
+        "first_response_at": None, "resolved_at": None, "closed_at": None,
+        "resolution_notes": None, "root_cause": None,
+        "store_confirmed": False, "store_confirmed_at": None,
+        "store_feedback": None, "store_rating": None,
+        "attachments": [], "tags": ["workflow"],
+        "source_workflow_request": request.get("id"),
+    }
+    await db.tickets.insert_one(doc)
+    return tn
+
+
 async def _run_automation(definition: dict, request: dict, trigger: str):
+    """Fire every automation rule whose trigger matches. Supports notify / assign /
+    set_status / set_user_field / create_ticket. Request-level changes (assignee,
+    custom_status, linked ticket) are persisted and merged into the live request dict.
+    Automations must never break the request flow."""
     submitter_id = request.get("submitted_by")
+    title = f"Workflow · {request.get('workflow_name')}"
+    ref = {"reference_type": "workflow_request", "reference_id": request["id"]}
+    patch: dict = {}
     for rule in definition.get("automation_rules") or []:
         if rule.get("trigger") != trigger:
             continue
         for act in rule.get("actions") or []:
-            if (act.get("type") or "notify") != "notify":
-                continue
-            msg = act.get("message") or f"{request.get('workflow_name')}: {request.get('title')}"
-            tgt = (act.get("target_type") or "role").lower()
+            atype = (act.get("type") or "notify").lower()
             try:
-                if tgt == "submitter" and submitter_id:
-                    await create_notification(
-                        title=f"Workflow · {request.get('workflow_name')}",
-                        message=msg, notification_type="workflow",
-                        recipient_employee_id=submitter_id,
-                        reference_type="workflow_request", reference_id=request["id"])
-                elif tgt == "user" and act.get("target_user_id"):
-                    await create_notification(
-                        title=f"Workflow · {request.get('workflow_name')}",
-                        message=msg, notification_type="workflow",
-                        recipient_employee_id=str(act["target_user_id"]),
-                        reference_type="workflow_request", reference_id=request["id"])
-                elif tgt == "role" and act.get("target_role"):
-                    await create_notification(
-                        title=f"Workflow · {request.get('workflow_name')}",
-                        message=msg, notification_type="workflow",
-                        recipient_role=(act["target_role"] or "").lower(),
-                        reference_type="workflow_request", reference_id=request["id"])
-            except Exception as e:  # automation must never break the request flow
-                logger.warning(f"[workflow] automation notify failed: {e}")
+                if atype == "notify":
+                    msg = act.get("message") or f"{request.get('workflow_name')}: {request.get('title')}"
+                    tgt = (act.get("target_type") or "role").lower()
+                    if tgt == "submitter" and submitter_id:
+                        await create_notification(title=title, message=msg, notification_type="workflow",
+                                                  recipient_employee_id=submitter_id, **ref)
+                    elif tgt == "user" and act.get("target_user_id"):
+                        await create_notification(title=title, message=msg, notification_type="workflow",
+                                                  recipient_employee_id=str(act["target_user_id"]), **ref)
+                    elif tgt == "role" and act.get("target_role"):
+                        await create_notification(title=title, message=msg, notification_type="workflow",
+                                                  recipient_role=(act["target_role"] or "").lower(), **ref)
+                elif atype == "assign":
+                    ttype = act.get("target_type") if act.get("target_type") in ("role", "user") else "role"
+                    resolved = await _resolve_step_approvers(
+                        {"approver_type": ttype, "approver_role": act.get("target_role"),
+                         "approver_user_id": act.get("target_user_id")}, request.get("branch") or "")
+                    if resolved["ids"]:
+                        patch["assignee"] = resolved["ids"][0]
+                        patch["assignee_name"] = resolved["names"][0]
+                        await create_notification(
+                            title=f"Assigned · {request.get('workflow_name')}",
+                            message=f"You have been assigned '{request.get('title')}'.",
+                            notification_type="workflow", recipient_employee_id=resolved["ids"][0], **ref)
+                elif atype == "set_status":
+                    if act.get("status_label"):
+                        patch["custom_status"] = act["status_label"]
+                elif atype == "set_user_field":
+                    field = (act.get("field") or "").strip()
+                    target = str(act.get("target_user_id") or submitter_id or "")
+                    if field and field not in _PROTECTED_USER_FIELDS and target:
+                        val = act.get("value")
+                        if act.get("value_from"):
+                            val = (request.get("form_data") or {}).get(act["value_from"], val)
+                        await db.users.update_one({"employee_id": target}, {"$set": {field: val}})
+                elif atype == "create_ticket":
+                    tn = await _create_ticket_from_request(act, request)
+                    patch["linked_ticket_id"] = tn
+                    if submitter_id:
+                        await create_notification(
+                            title=f"Ticket opened · {tn}",
+                            message=f"A Helpdesk ticket {tn} was opened for '{request.get('title')}'.",
+                            notification_type="workflow", recipient_employee_id=submitter_id, **ref)
+            except Exception as e:
+                logger.warning(f"[workflow] automation '{atype}' failed: {e}")
+    if patch:
+        try:
+            await db.workflow_requests.update_one({"id": request["id"]}, {"$set": patch})
+            request.update(patch)
+        except Exception as e:
+            logger.warning(f"[workflow] automation patch persist failed: {e}")
 
 
 async def _notify_step_approvers(request: dict, step_state: dict):
@@ -396,6 +503,7 @@ async def submit_request(body: RequestIn):
             raise HTTPException(400, f"'{f['label']}' is required")
 
     branch = user.get("branch_id") or user.get("branch") or ""
+    now_pre = _now_iso()
     steps_state = []
     for idx, s in enumerate(wf.get("steps") or []):
         resolved = await _resolve_step_approvers(s, branch)
@@ -406,7 +514,13 @@ async def submit_request(body: RequestIn):
             "approver_role": s.get("approver_role"),
             "resolved_approver_ids": resolved["ids"],
             "resolved_approver_names": resolved["names"],
+            "sla_hours": s.get("sla_hours"),
+            "escalate_to_type": s.get("escalate_to_type"),
+            "escalate_to_role": s.get("escalate_to_role"),
+            "escalate_to_user_id": s.get("escalate_to_user_id"),
             "status": "pending" if idx == 0 else "waiting",
+            "started_at": now_pre if idx == 0 else None,
+            "escalated": False,
             "acted_by": None, "acted_by_name": None, "comment": None, "acted_at": None,
         })
 
@@ -423,6 +537,8 @@ async def submit_request(body: RequestIn):
         "submitted_by": user["employee_id"],
         "submitted_by_name": user.get("name") or user["employee_id"],
         "branch": branch,
+        "assignee": None, "assignee_name": None,
+        "custom_status": None, "linked_ticket_id": None,
         "status": "pending" if steps_state else "approved",
         "current_step": 0,
         "steps_state": steps_state,
@@ -556,6 +672,8 @@ async def act_on_request(request_id: str, body: ActionIn):
     nxt = idx + 1
     if nxt < len(steps):
         steps[nxt]["status"] = "pending"
+        steps[nxt]["started_at"] = now
+        steps[nxt]["escalated"] = False
         req["current_step"] = nxt
         req["status"] = "pending"
         await db.workflow_requests.update_one({"id": request_id}, {"$set": {
@@ -601,3 +719,92 @@ async def cancel_request(request_id: str, body: ActionIn):
     await db.workflow_requests.update_one({"id": request_id}, {"$set": {
         "status": "cancelled", "history": hist, "updated_at": now}})
     return {"ok": True, "status": "cancelled"}
+
+
+
+# ───────────────────────── SLA escalation scheduler ─────────────────────────
+import asyncio  # noqa: E402
+
+_SLA_CHECK_INTERVAL_SEC = 300  # scan every 5 minutes
+_sla_task = None
+
+
+async def _sla_escalate_once():
+    """Scan pending requests; for the active step, if it has an SLA and has been
+    pending longer than sla_hours without being escalated, notify the escalation
+    target (or re-ping the approvers) once and mark it escalated."""
+    now = datetime.now(timezone.utc)
+    cursor = db.workflow_requests.find(
+        {"status": "pending"},
+        {"_id": 0, "id": 1, "workflow_name": 1, "title": 1, "current_step": 1,
+         "steps_state": 1, "branch": 1, "submitted_by_name": 1})
+    breached = 0
+    async for req in cursor:
+        steps = req.get("steps_state") or []
+        idx = req.get("current_step", 0)
+        if idx >= len(steps):
+            continue
+        cur = steps[idx]
+        sla = cur.get("sla_hours")
+        if not sla or cur.get("escalated") or cur.get("status") != "pending":
+            continue
+        started = cur.get("started_at")
+        if not started:
+            continue
+        try:
+            sdt = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+            if sdt.tzinfo is None:
+                sdt = sdt.replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+        if (now - sdt) < timedelta(hours=float(sla)):
+            continue
+
+        # SLA breached — resolve escalation recipients
+        etype = (cur.get("escalate_to_type") or "none").lower()
+        recipients: List[str] = []
+        role_recipient = None
+        if etype == "user" and cur.get("escalate_to_user_id"):
+            recipients = [str(cur["escalate_to_user_id"])]
+        elif etype == "role" and cur.get("escalate_to_role"):
+            role_recipient = (cur["escalate_to_role"] or "").lower()
+        else:
+            recipients = list(cur.get("resolved_approver_ids") or [])  # re-ping approvers
+
+        msg = (f"SLA breached ({sla}h) on '{req.get('title')}' at step "
+               f"'{cur.get('name')}'. Please action it.")
+        try:
+            if role_recipient:
+                await create_notification(
+                    title=f"⏰ SLA breach · {req.get('workflow_name')}", message=msg,
+                    notification_type="workflow_escalation", recipient_role=role_recipient,
+                    reference_type="workflow_request", reference_id=req["id"])
+            for rid in recipients:
+                await create_notification(
+                    title=f"⏰ SLA breach · {req.get('workflow_name')}", message=msg,
+                    notification_type="workflow_escalation", recipient_employee_id=rid,
+                    reference_type="workflow_request", reference_id=req["id"])
+            cur["escalated"] = True
+            await db.workflow_requests.update_one({"id": req["id"]}, {"$set": {"steps_state": steps}})
+            breached += 1
+        except Exception as e:
+            logger.warning(f"[workflow] escalation failed for {req.get('id')}: {e}")
+    if breached:
+        logger.info(f"[workflow] SLA escalations sent: {breached}")
+    return breached
+
+
+async def _sla_loop():
+    logger.info("[workflow] SLA escalation loop started (5-minute polling)")
+    while True:
+        try:
+            await _sla_escalate_once()
+        except Exception as e:
+            logger.error(f"[workflow] SLA loop error: {e}")
+        await asyncio.sleep(_SLA_CHECK_INTERVAL_SEC)
+
+
+def start_workflow_sla_scheduler():
+    global _sla_task
+    _sla_task = asyncio.ensure_future(_sla_loop())
+    logger.info("[workflow] SLA escalation task created")

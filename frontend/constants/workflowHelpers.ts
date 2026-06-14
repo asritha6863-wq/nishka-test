@@ -50,15 +50,25 @@ export interface Step {
   approver_user_id?: string;
   approver_user_name?: string;
   sla_hours?: number | null;
+  escalate_to_type?: 'none' | 'role' | 'user';
+  escalate_to_role?: string;
+  escalate_to_user_id?: string;
   allow_reject?: boolean;
 }
 
 export interface AutomationAction {
-  type: 'notify';
+  type: 'notify' | 'assign' | 'set_status' | 'set_user_field' | 'create_ticket';
   target_type: 'role' | 'user' | 'submitter';
   target_role?: string;
   target_user_id?: string;
   message?: string;
+  status_label?: string;
+  field?: string;
+  value?: string;
+  value_from?: string;
+  ticket_category?: string;
+  ticket_priority?: string;
+  ticket_title?: string;
 }
 
 export interface AutomationRule {
