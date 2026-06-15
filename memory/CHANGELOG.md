@@ -1,5 +1,41 @@
 # Nishka One - Changelog
 
+## 2026-06-14 (fork) — Walk-In per-store target editor + label fix; Sales "blank" explained (v213.181)
+
+USER REPORT (3 parts, production screenshots):
+1. Yakoob (018, manager) & Afnas (057, director) had no option to set the WALK-IN target for
+   their MUSAFFAH & SILVER-MUSSAFAH stores.
+2. The "Sales target" label in the Walk-In "by Store" view is misleading (it's the daily
+   walk-in groups target, not the financial sales target).
+3. Sales module shows blank / "no target".
+
+FINDINGS:
+- (1) BACKEND PERMISSION WAS ALREADY CORRECT — get_user_branches(018)=['MUSAFFAH',
+  'SILVER-MUSSAFAH'], (057)=['HAMDAN','MUSAFFAH','SILVER-MUSSAFAH'] (db.masters
+  manager_id/director_id). The gap was purely FRONTEND: the only "Edit Target" lived on the
+  Entry view (single branch); there was NO per-store way to set targets, so Silver-Mussafah
+  stayed "— no target set".
+- (3) NOT A BUG. All target collections (branch_monthly_targets, sales_targets,
+  branch_annual_targets, employee_sales_targets) hold 2026 data only. The Sales Dashboard
+  defaults to new Date().getFullYear() = 2026 (which has targets). The screenshots show
+  2025 — a year with ZERO data (company onboarded in 2026), so the "No Nishka targets
+  loaded" / "No targets uploaded" banners (NishkaHeatmap.tsx, BranchYearTargets.tsx) are
+  period-driven and correct. Viewing 2026 renders everything.
+
+FIX (1)+(2):
+- backend routes/walk_ins.py `daily_analytics`: each store in `store_breakdown` now carries
+  `can_set_target` (true for operational roles OR the store's manager/director — mirrors the
+  POST /target gate).
+- frontend AnalyticsViews.tsx `DailyView`: renamed "Sales target" → "Walk-in target"; added a
+  per-store "Edit" / "+ Set target" control (testID store-set-target-<BRANCH>) shown only when
+  can_set_target. walk-ins.tsx wires onSetStoreTarget → opens SetTargetModal pre-filled & posts
+  to /walk-ins/target for THAT store, then refreshes. SetTargetModal now shows the branch name.
+
+VERIFIED (curl): can_set_target → 018 & 057 True for both Mussafah & Silver-Mussafah; employee
+014 False. Web bundle compiles (HTTP 200) with new label/button/modal. ⚠️ CODE change → needs
+prod REDEPLOY (Save to GitHub) to reach nishkaone.nishkajewellery.com.
+
+
 ## 2026-06-14 (fork) — FIX: owner 007 locked out of Walk-In Escalation Settings (v213.180)
 
 USER REPORT (screenshot, Walk-In Tracker → Settings → Escalation): escalation settings

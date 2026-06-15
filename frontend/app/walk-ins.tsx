@@ -51,6 +51,7 @@ export default function WalkInsScreen() {
   const [todayLoggers, setTodayLoggers] = useState<any[]>([]);
   const [showSetTarget, setShowSetTarget] = useState(false);
   const [targetInput, setTargetInput] = useState('');
+  const [targetBranch, setTargetBranch] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState(getUAEDate());
   const [selectedYear, setSelectedYear] = useState(getUAEYear());
   const [selectedMonth, setSelectedMonth] = useState(getUAEMonth());
@@ -204,12 +205,22 @@ export default function WalkInsScreen() {
     } catch (e: any) { Alert.alert('Error', e?.response?.data?.detail || 'Failed to assign'); }
   };
 
+  const openStoreTarget = (branch: string, current: number) => {
+    setTargetBranch(branch);
+    setTargetInput(current > 0 ? String(current) : '');
+    setShowSetTarget(true);
+  };
+
   const saveTarget = async () => {
     const val = parseInt(targetInput); if (!val || val < 1) { Alert.alert('Error', 'Enter a valid target (min 1)'); return; }
     try {
-      const br = await api.get(`/walk-ins/branch-employees?employee_id=${user?.employee_id}`);
-      await api.post(`/walk-ins/target?employee_id=${user?.employee_id}`, { branch: br.data.branch || user?.branch_id || 'HO', daily_target: val });
-      Alert.alert('Target Set', `Daily target: ${val} groups`); setShowSetTarget(false); setTargetInput(''); loadShiftSummary();
+      let branch = targetBranch;
+      if (!branch) {
+        const br = await api.get(`/walk-ins/branch-employees?employee_id=${user?.employee_id}`);
+        branch = br.data.branch || user?.branch_id || 'HO';
+      }
+      await api.post(`/walk-ins/target?employee_id=${user?.employee_id}`, { branch, daily_target: val });
+      Alert.alert('Target Set', `Daily target for ${branch}: ${val} groups`); setShowSetTarget(false); setTargetInput(''); setTargetBranch(null); loadShiftSummary(); loadAnalytics();
     } catch (e: any) { Alert.alert('Error', e?.response?.data?.detail || 'Failed to set target'); }
   };
 
@@ -310,7 +321,7 @@ export default function WalkInsScreen() {
         ) : (
           <>
             {view === 'entry' && <EntryView user={user} counterValue={counterValue} setCounterValue={setCounterValue} liveFeed={liveFeed} shiftSummary={shiftSummary} counterSaving={counterSaving} lastEntryFlash={lastEntryFlash} hasUndone={hasUndone} rushStatus={rushStatus} todayLoggers={todayLoggers} isManager={isManager} isBranchMgmt={isBranchMgmt} isOperational={isOperational} isDirector={isDirector} isManagerLevel={isManagerLevel} recordEntry={recordEntry} undoLastEntry={undoLastEntry} initHourEntries={initHourEntries} setShowBulkEntry={setShowBulkEntry} setShowAssignLogger={setShowAssignLogger} setShowSetTarget={setShowSetTarget} setTargetInput={setTargetInput} loadTodayLoggers={loadTodayLoggers} />}
-            {view === 'daily' && <DailyView data={analyticsData} />}
+            {view === 'daily' && <DailyView data={analyticsData} onSetStoreTarget={openStoreTarget} />}
             {view === 'weekly' && <WeeklyView data={analyticsData} />}
             {view === 'monthly' && <MonthlyView data={analyticsData} />}
             {view === 'yearly' && <YearlyView data={analyticsData} />}
@@ -328,7 +339,7 @@ export default function WalkInsScreen() {
       <BranchPickerModal visible={showBranchPicker} onClose={() => setShowBranchPicker(false)} branches={branches} onSelect={(b) => { setEntryBranch(b); setShowBranchPicker(false); }} />
       <BranchPickerModal visible={showFilterBranch} onClose={() => setShowFilterBranch(false)} branches={branches} onSelect={(b) => { setFilterBranch(b); setShowFilterBranch(false); }} showAllOption />
       <AssignLoggerModal visible={showAssignLogger} onClose={() => setShowAssignLogger(false)} todayLoggers={todayLoggers} branchEmployees={branchEmployees} selectedLoggers={selectedLoggers} setSelectedLoggers={setSelectedLoggers} onAssign={assignLoggers} />
-      <SetTargetModal visible={showSetTarget} onClose={() => setShowSetTarget(false)} targetInput={targetInput} setTargetInput={setTargetInput} onSave={saveTarget} />
+      <SetTargetModal visible={showSetTarget} onClose={() => { setShowSetTarget(false); setTargetBranch(null); }} targetInput={targetInput} setTargetInput={setTargetInput} onSave={saveTarget} branchLabel={targetBranch} />
     </View>
   );
 }

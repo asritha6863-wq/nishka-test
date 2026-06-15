@@ -1807,6 +1807,8 @@ async def daily_analytics(
             if t["branch"].upper() not in WALKIN_HO_NAMES}
 
     store_breakdown = []
+    _op_roles_t = {"coo", "md", "chairman", "superadmin", "hr"}
+    _mgmt_roles_t = {"manager", "hod", "director", "cluster_director", "zonal_director"}
     for bn in store_names:
         wrec = wbmap.get(bn, {})
         wi = wrec.get("walk_ins", 0)
@@ -1815,6 +1817,12 @@ async def daily_analytics(
         cur = pbmap.get(bn, 0)
         prev = pwmap.get(bn, 0)
         trend_pct = round((wi - prev) / prev * 100) if prev > 0 else None
+        # A user may set this store's walk-in target if they are operational (any
+        # store) or a branch-manager/director responsible for it (mirrors the
+        # POST /target permission check so the UI only offers editable stores).
+        can_set = (role in _op_roles_t) or (
+            role in _mgmt_roles_t and (allowed is None or bn in allowed)
+        )
         store_breakdown.append({
             "branch": bn,
             "walk_ins": wi,
@@ -1826,6 +1834,7 @@ async def daily_analytics(
             "percentage": round(cur / dt * 100, 1) if dt > 0 else 0,
             "prev_walk_ins": prev,
             "trend_pct": trend_pct,
+            "can_set_target": can_set,
         })
     store_breakdown.sort(key=lambda x: (-x["walk_ins"], x["branch"]))
 

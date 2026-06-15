@@ -170,17 +170,18 @@ interface SetTargetModalProps {
   targetInput: string;
   setTargetInput: (v: string) => void;
   onSave: () => void;
+  branchLabel?: string | null;
 }
 
-export const SetTargetModal: React.FC<SetTargetModalProps> = ({ visible, onClose, targetInput, setTargetInput, onSave }) => (
+export const SetTargetModal: React.FC<SetTargetModalProps> = ({ visible, onClose, targetInput, setTargetInput, onSave, branchLabel }) => (
   <Modal visible={visible} transparent animationType="fade">
     <View style={styles.modalOverlay}>
       <View style={[styles.modalContent, { maxHeight: 280 }]}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <Text style={styles.modalTitle}>Set Daily Target</Text>
+          <Text style={styles.modalTitle}>{branchLabel ? `Walk-in Target · ${branchLabel}` : 'Set Daily Target'}</Text>
           <TouchableOpacity onPress={onClose} data-testid="close-target"><Ionicons name="close" size={24} color={WColors.textLight} /></TouchableOpacity>
         </View>
-        <Text style={{ fontSize: 12, color: WColors.textLight, marginBottom: 12 }}>Set the daily walk-in groups target for your branch. Progress resets each day.</Text>
+        <Text style={{ fontSize: 12, color: WColors.textLight, marginBottom: 12 }}>Set the daily walk-in groups target for {branchLabel || 'your branch'}. Progress resets each day.</Text>
         <TextInput
           style={{ borderWidth: 1.5, borderColor: '#E5E7EB', borderRadius: 10, fontSize: 28, fontWeight: '700', textAlign: 'center', paddingVertical: 14, marginBottom: 16, color: WColors.primary }}
           value={targetInput} onChangeText={(v) => setTargetInput(v.replace(/[^0-9]/g, ''))}

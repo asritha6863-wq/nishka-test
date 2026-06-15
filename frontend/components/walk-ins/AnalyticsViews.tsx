@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
 import { WColors } from './constants';
@@ -37,7 +37,7 @@ const renderChart = (data: any[], valueKey: string, labelKey: string, color: str
   );
 };
 
-export const DailyView: React.FC<{ data: any }> = ({ data }) => {
+export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string, current: number) => void }> = ({ data, onSetStoreTarget }) => {
   if (!data) return <Text style={styles.noData}>No data for this date</Text>;
   const employees = data.employees || [];
   const hourlyGroups = data.hourly_groups || [];
@@ -102,18 +102,29 @@ export const DailyView: React.FC<{ data: any }> = ({ data }) => {
                     })()}
                   </View>
                 </View>
-                {data.is_today && st.target_set ? (
+                {data.is_today ? (
                   <>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 }}>
-                      <Text style={{ fontSize: 11, color: WColors.textLight }}>Sales target</Text>
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: col }}>{st.current}/{st.daily_target} · {pct.toFixed(0)}%</Text>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ fontSize: 11, color: WColors.textLight }}>Walk-in target</Text>
+                        {st.can_set_target && onSetStoreTarget ? (
+                          <TouchableOpacity onPress={() => onSetStoreTarget(st.branch, st.daily_target || 0)} data-testid={`store-set-target-${st.branch}`}>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: WColors.primary }}>{st.target_set ? 'Edit' : '+ Set target'}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                      {st.target_set ? (
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: col }}>{st.current}/{st.daily_target} · {pct.toFixed(0)}%</Text>
+                      ) : (
+                        <Text style={{ fontSize: 11, color: WColors.textLight }}>— no target set</Text>
+                      )}
                     </View>
-                    <View style={liveStyles.progressTrack}>
-                      <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
-                    </View>
+                    {st.target_set ? (
+                      <View style={liveStyles.progressTrack}>
+                        <View style={[liveStyles.progressFill, { width: `${pct}%`, backgroundColor: col }]} />
+                      </View>
+                    ) : null}
                   </>
-                ) : data.is_today ? (
-                  <Text style={{ fontSize: 11, color: WColors.textLight }}>— no target set</Text>
                 ) : null}
               </View>
             );
