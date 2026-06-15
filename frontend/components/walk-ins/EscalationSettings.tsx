@@ -78,7 +78,7 @@ export const EscalationSettings: React.FC<EscalationSettingsProps> = ({ user }) 
   if (!settings) return <Text style={{ padding: 20, color: WColors.textLight }}>Failed to load settings</Text>;
 
   return (
-    <View style={{ flex: 1 }} data-testid="escalation-settings">
+    <View style={{ flex: 1 }} data-testid="escalation-settings" testID="escalation-settings">
       {!canEdit && (
         <View style={{ backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
           <Ionicons name="lock-closed" size={14} color="#B45309" />
@@ -245,10 +245,10 @@ export const EscalationSettings: React.FC<EscalationSettingsProps> = ({ user }) 
 
       {/* RBAC: Who can edit */}
       {canEdit && (
-        <View style={s.section} data-testid="rbac-section">
+        <View style={s.section} data-testid="rbac-section" testID="rbac-section">
           <Text style={s.sectionTitle}>Who Can Edit Escalation Settings</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-            <View style={[s.roleChip, s.roleChipActive, { flexDirection: 'row', alignItems: 'center', opacity: 0.85 }]} data-testid="chip-owner-always">
+            <View style={[s.roleChip, s.roleChipActive, { flexDirection: 'row', alignItems: 'center', opacity: 0.85 }]} data-testid="chip-owner-always" testID="chip-owner-always">
               <Ionicons name="shield-checkmark" size={11} color="#FFF" style={{ marginRight: 3 }} />
               <Text style={[s.roleChipText, { color: '#FFF' }]}>Owner (always)</Text>
             </View>

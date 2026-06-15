@@ -76,13 +76,13 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
       </View>
 
       {Array.isArray(data.store_breakdown) && data.store_breakdown.length > 0 && (
-        <View style={liveStyles.leaderboard} data-testid="daily-store-breakdown">
+        <View style={liveStyles.leaderboard} data-testid="daily-store-breakdown" testID="daily-store-breakdown">
           <Text style={liveStyles.feedTitle}>Walk-Ins by Store</Text>
           {data.store_breakdown.map((st: any) => {
             const pct = Math.min(st.percentage, 100);
             const col = st.percentage >= 100 ? '#10B981' : st.percentage >= 70 ? WColors.accent : WColors.primary;
             return (
-              <View key={st.branch} style={{ marginBottom: 10 }} data-testid={`store-row-${st.branch}`}>
+              <View key={st.branch} style={{ marginBottom: 10 }} data-testid={`store-row-${st.branch}`} testID={`store-row-${st.branch}`}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>{st.branch}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -108,7 +108,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <Text style={{ fontSize: 11, color: WColors.textLight }}>Walk-in target</Text>
                         {st.can_set_target && onSetStoreTarget ? (
-                          <TouchableOpacity onPress={() => onSetStoreTarget(st.branch, st.daily_target || 0)} data-testid={`store-set-target-${st.branch}`}>
+                          <TouchableOpacity onPress={() => onSetStoreTarget(st.branch, st.daily_target || 0)} data-testid={`store-set-target-${st.branch}`} testID={`store-set-target-${st.branch}`}>
                             <Text style={{ fontSize: 11, fontWeight: '700', color: WColors.primary }}>{st.target_set ? 'Edit' : '+ Set target'}</Text>
                           </TouchableOpacity>
                         ) : null}

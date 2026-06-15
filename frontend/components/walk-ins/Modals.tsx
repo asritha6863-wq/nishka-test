@@ -179,17 +179,17 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({ visible, onClose
       <View style={[styles.modalContent, { maxHeight: 280 }]}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <Text style={styles.modalTitle}>{branchLabel ? `Walk-in Target · ${branchLabel}` : 'Set Daily Target'}</Text>
-          <TouchableOpacity onPress={onClose} data-testid="close-target"><Ionicons name="close" size={24} color={WColors.textLight} /></TouchableOpacity>
+          <TouchableOpacity onPress={onClose} data-testid="close-target" testID="close-target"><Ionicons name="close" size={24} color={WColors.textLight} /></TouchableOpacity>
         </View>
         <Text style={{ fontSize: 12, color: WColors.textLight, marginBottom: 12 }}>Set the daily walk-in groups target for {branchLabel || 'your branch'}. Progress resets each day.</Text>
         <TextInput
           style={{ borderWidth: 1.5, borderColor: '#E5E7EB', borderRadius: 10, fontSize: 28, fontWeight: '700', textAlign: 'center', paddingVertical: 14, marginBottom: 16, color: WColors.primary }}
           value={targetInput} onChangeText={(v) => setTargetInput(v.replace(/[^0-9]/g, ''))}
-          keyboardType="numeric" placeholder="50" placeholderTextColor="#D1D5DB" data-testid="target-input"
+          keyboardType="numeric" placeholder="50" placeholderTextColor="#D1D5DB" data-testid="target-input" testID="target-input"
         />
         <TouchableOpacity
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: targetInput ? WColors.primary : '#D1D5DB', padding: 14, borderRadius: 10 }}
-          onPress={onSave} disabled={!targetInput} data-testid="btn-save-target">
+          onPress={onSave} disabled={!targetInput} data-testid="btn-save-target" testID="btn-save-target">
           <Ionicons name="flag" size={18} color="#FFF" />
           <Text style={{ color: '#FFF', fontSize: 14, fontWeight: '700', marginLeft: 6 }}>Save Target</Text>
         </TouchableOpacity>

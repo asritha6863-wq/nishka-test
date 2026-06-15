@@ -1,5 +1,17 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — Frontend verification of Net Bills + per-store walk-in target, NEW Owner "always" chip, testID fixes (v213.185)
+
+- VERIFIED (testing_agent iteration_222, frontend-only, live preview nishka-pm-system): all PASS.
+  1. Sales Net Bills UI (owner 007, June 2026): TOTAL BILLS KPI = 1707 (net) with sub-label "48 returns excluded · Tap for breakdown".
+  2. Per-store walk-in target — manager 018 sees MUSAFFAH + SILVER-MUSSAFAH (each "Edit/+ Set target" → SetTargetModal "Walk-in Target · <BRANCH>"); director 057 sees MUSAFFAH + SILVER-MUSSAFAH + HAMDAN. Save works (write persisted to shared DB).
+  3. Login OK for 007 / 018 / 057.
+- NEW: "Owner (always)" chip in Walk-In Escalation Settings → "Who Can Edit" (rbac-section) — non-toggleable filled chip w/ shield icon, makes it visually clear owner 007 (full-access) always has edit rights, alongside "superadmin (always)". (`components/walk-ins/EscalationSettings.tsx`)
+- FIX (testability): testing agent found new selectors used `data-testid` only — RN-Web does NOT forward that to the DOM. Added `testID` alongside `data-testid` (the verified working convention) on: escalation-settings, rbac-section, chip-owner-always (EscalationSettings.tsx); target-input, btn-save-target, close-target (Modals.tsx); daily-store-breakdown, store-row-${branch}, store-set-target-${branch} (AnalyticsViews.tsx). Confirmed present in served bundle.
+- ENV: corrected stale `REACT_APP_BACKEND_URL` fallback in `frontend/.env` → this fork's pod `nishka-pm-system` (was the previous fork's dead `nishka-workflows`; EXPO_PUBLIC_BACKEND_URL was already correct). Added 018/057 test credentials to test_credentials.md.
+- OPS NOTE: Expo supervisor runs with CI=true (Metro reloads disabled) → after ANY frontend edit run `sudo supervisorctl restart expo` (~30s) before testing. ⚠️ Production REDEPLOY needed (Save to GitHub → Redeploy) to push all preview-only changes live.
+
+
 ## 2026-06-15 (fork) — NET BILLS everywhere (exclude returns) + confirm per-store walk-in target (v213.184)
 
 USER ASK: show the bill count NET of returns in the Sales module, the PDF/Excel export, and
