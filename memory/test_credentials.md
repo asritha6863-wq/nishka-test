@@ -16,6 +16,8 @@
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
 | Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
 | Employee (sales) | 050 | 06071998 | MUSAFFAH | Asmita — DOB 06/07/1998 |
+| Manager | 018 | 13111983 | MUSAFFAH | YAKOOB KOPPAN — role=manager. Manages MUSAFFAH + SILVER-MUSSAFAH (per-store walk-in target). DOB 13/11/1983 |
+| Director | 057 | 05081988 | MUSAFFAH | AFNAS CHONARATH KANDI — role=director. assigned_branches HAMDAN/MUSAFFAH/SILVER-MUSSAFAH. DOB 05/08/1988 |
 
 > **Default-password scheme (P3):** Default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`). Employees with **no DOB default to `1`**. As of 2026-06-08 all 122 active employees (DOB on record) were bulk-reset to their DOB password; the 38 resigned/not-in-file accounts are unchanged. `must_change_password=False` (DOB IS the working password, no forced change).
 

@@ -248,6 +248,10 @@ export const EscalationSettings: React.FC<EscalationSettingsProps> = ({ user }) 
         <View style={s.section} data-testid="rbac-section">
           <Text style={s.sectionTitle}>Who Can Edit Escalation Settings</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            <View style={[s.roleChip, s.roleChipActive, { flexDirection: 'row', alignItems: 'center', opacity: 0.85 }]} data-testid="chip-owner-always">
+              <Ionicons name="shield-checkmark" size={11} color="#FFF" style={{ marginRight: 3 }} />
+              <Text style={[s.roleChipText, { color: '#FFF' }]}>Owner (always)</Text>
+            </View>
             {ROLE_OPTIONS.map(role => (
               <TouchableOpacity key={role} onPress={() => {
                 if (role === 'superadmin') return; // Always required
