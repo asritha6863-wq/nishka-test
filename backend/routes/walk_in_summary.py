@@ -41,7 +41,7 @@ COO_ROLES = ["coo"]
 DEFAULT_DAILY_SUMMARY = {
     "enabled": True,
     "channels": {"in_app": True, "whatsapp": True},
-    "recipient_roles": ["manager", "director"],
+    "recipient_roles": ["director"],
     "default_send_time": "21:30",   # UAE HH:MM fallback when a store has no override
     "branch_send_times": {},        # { CANONICAL_BRANCH: "HH:MM" }
     "branch_channels": {},          # { CANONICAL_BRANCH: {"in_app": bool, "whatsapp": bool} } per-store override
@@ -234,12 +234,99 @@ def _summarize(rows: List[dict]) -> dict:
     }
 
 
-def _branch_message(label: str, s: dict, date_str_disp: str) -> str:
-    return (
-        f"Walk-In Daily Summary — {label} ({date_str_disp})\n"
-        f"Walk-ins: {s['walk_ins']} groups ({s['customers']} customers)\n"
-        f"Conversions: {s['conversions']} ({s['conversion_rate']}%)"
-    )
+async def _bills_by_branch(date_str: str) -> Dict[str, dict]:
+    """Net bill count (unique invoices, returns excluded) + amount per canonical
+    branch for a date — the 'Bill Link' figures, sourced from sales_invoices."""
+    pipeline = [
+        {"$match": {"date": date_str, "is_return": {"$ne": True}}},
+        {"$group": {"_id": "$branch",
+                    "invoices": {"$addToSet": "$invoice_no"},
+                    "amount": {"$sum": "$sales_amount"}}},
+    ]
+    out: Dict[str, dict] = {}
+    for r in await db.sales_invoices.aggregate(pipeline).to_list(1000):
+        canon = normalize_branch(r.get("_id"))
+        e = out.setdefault(canon, {"bills": 0, "amount": 0.0})
+        e["bills"] += len(r.get("invoices") or [])
+        e["amount"] += r.get("amount") or 0
+    return out
+
+
+def _branch_day_stats(rows: List[dict], bills_entry: Optional[dict]) -> dict:
+    """Walk-in summary for a day + the store's net bill count & bill-conversion
+    (bills / walk-in groups)."""
+    s = _summarize(rows)
+    bills = int((bills_entry or {}).get("bills", 0) or 0)
+    s["bills"] = bills
+    s["bill_amount"] = round((bills_entry or {}).get("amount", 0) or 0)
+    s["bill_conv_rate"] = round(bills / s["walk_ins"] * 100) if s["walk_ins"] else 0
+    return s
+
+
+def _day_block(header: str, s: dict) -> str:
+    return (f"*{header}*\n"
+            f"Walk-ins: {s['walk_ins']} ({s['customers']} cust)  -  "
+            f"Bills: {s['bills']}  -  Conversion: {s['bill_conv_rate']}%")
+
+
+def _branch_report_message(label, today_disp, today_s, yest_disp, yest_s) -> str:
+    return (f"*Walk-In & Bill Report - {label}*\n\n"
+            f"{_day_block('Today (' + today_disp + ')', today_s)}\n\n"
+            f"{_day_block('Yesterday (' + yest_disp + ')', yest_s)}")
+
+
+async def _build_branch_report(canonical: str, label: str, now: datetime) -> tuple:
+    """(message, today_stats, yesterday_stats) for one store — walk-ins, net
+    bill count and bill-conversion for TODAY and YESTERDAY."""
+    yest = now - timedelta(days=1)
+    t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
+    t_rows = [e for e in await _all_entries_today(t_date) if normalize_branch(e.get("branch")) == canonical]
+    y_rows = [e for e in await _all_entries_today(y_date) if normalize_branch(e.get("branch")) == canonical]
+    t_bills = (await _bills_by_branch(t_date)).get(canonical)
+    y_bills = (await _bills_by_branch(y_date)).get(canonical)
+    today_s = _branch_day_stats(t_rows, t_bills)
+    yest_s = _branch_day_stats(y_rows, y_bills)
+    msg = _branch_report_message(label, now.strftime("%d/%m/%Y"), today_s, yest.strftime("%d/%m/%Y"), yest_s)
+    return msg, today_s, yest_s
+
+
+async def _build_coo_report(now: datetime) -> tuple:
+    """(message, today_company_totals, today_branch_count) for the combined
+    leadership report — per-branch walk-ins, net bills and conversion for TODAY
+    and YESTERDAY across every store."""
+    master = await _branch_master()
+    yest = now - timedelta(days=1)
+    t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
+    t_entries, y_entries = await _all_entries_today(t_date), await _all_entries_today(y_date)
+    t_bills, y_bills = await _bills_by_branch(t_date), await _bills_by_branch(y_date)
+
+    def build_day(entries, bills_map):
+        pb, co = [], {"walk_ins": 0, "bills": 0}
+        for b in master:
+            rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
+            s = _branch_day_stats(rows, bills_map.get(b["canonical"]))
+            if s["walk_ins"] == 0 and s["bills"] == 0:
+                continue
+            pb.append((b["name"] or b["canonical"], s))
+            co["walk_ins"] += s["walk_ins"]
+            co["bills"] += s["bills"]
+        co["conv"] = round(co["bills"] / co["walk_ins"] * 100) if co["walk_ins"] else 0
+        return pb, co
+
+    def section(header, pb, co):
+        out = [f"*{header}*", f"TOTAL: {co['walk_ins']} walk-ins - {co['bills']} bills - {co['conv']}% conv"]
+        for name, s in sorted(pb, key=lambda x: -x[1]["walk_ins"]):
+            out.append(f"- {name}: {s['walk_ins']} wi - {s['bills']} bills - {s['bill_conv_rate']}%")
+        if not pb:
+            out.append("No activity logged.")
+        return "\n".join(out)
+
+    t_pb, t_co = build_day(t_entries, t_bills)
+    y_pb, y_co = build_day(y_entries, y_bills)
+    msg = ("*Walk-In & Bill Report - All Stores*\n\n"
+           + section(f"TODAY ({now.strftime('%d/%m/%Y')})", t_pb, t_co) + "\n\n"
+           + section(f"YESTERDAY ({yest.strftime('%d/%m/%Y')})", y_pb, y_co))
+    return msg, t_co, len(t_pb)
 
 
 # ── Dispatch (in-app + WhatsApp) ─────────────────────────────────
@@ -349,19 +436,17 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
     branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
     label = branch_doc.get("name") or canonical
 
-    roles = settings.get("recipient_roles") or ["manager", "director"]
+    roles = settings.get("recipient_roles") or ["director"]
     rec = await _resolve_recipient_ids(canonical, roles, branch_doc)
     all_ids = list(rec["manager"] | rec["director"])
     docs = await _load_recipient_docs(all_ids)
 
-    rows = [e for e in await _all_entries_today(fire_date) if normalize_branch(e.get("branch")) == canonical]
-    summ = _summarize(rows)
+    msg, summ, _yest_s = await _build_branch_report(canonical, label, now)
     # Only auto-send a store summary when that store actually recorded walk-ins
-    # today — avoids spamming the store's director/manager with empty
-    # "0 walk-ins" digests. Manual/test sends (force=True) still go through.
+    # today — avoids spamming the store's director with an empty digest.
+    # Manual/test sends (force=True) still go through.
     if not force and summ["walk_ins"] == 0:
         return {"branch": canonical, "label": label, "skipped": True, "reason": "no walk-ins recorded today"}
-    msg = _branch_message(label, summ, now.strftime("%d/%m/%Y"))
     title = f"Daily Walk-Ins — {label}"
 
     disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical), f"{canonical}_{fire_date}")
@@ -382,33 +467,12 @@ async def fire_coo_summary(force: bool = False) -> dict:
     if not force and await _already_fired("coo", "COO", fire_date):
         return {"skipped": True, "reason": "already fired today"}
 
-    master = await _branch_master()
-    entries = await _all_entries_today(fire_date)
-    per_branch = []
-    company = {"walk_ins": 0, "customers": 0, "conversions": 0}
-    for b in master:
-        rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
-        if not rows:
-            continue
-        s = _summarize(rows)
-        per_branch.append((b["name"] or b["canonical"], s))
-        company["walk_ins"] += s["walk_ins"]
-        company["customers"] += s["customers"]
-        company["conversions"] += s["conversions"]
-    company["conversion_rate"] = round(company["conversions"] / company["walk_ins"] * 100) if company["walk_ins"] else 0
-
-    lines = [f"Walk-In Daily Report — All Stores ({now.strftime('%d/%m/%Y')})"]
-    lines.append(f"TOTAL: {company['walk_ins']} walk-ins, {company['conversions']} conv ({company['conversion_rate']}%)")
-    for name, s in sorted(per_branch, key=lambda x: -x[1]["walk_ins"]):
-        lines.append(f"• {name}: {s['walk_ins']} walk-ins, {s['conversions']} conv ({s['conversion_rate']}%)")
-    if not per_branch:
-        lines.append("No walk-ins logged today across stores.")
-    msg = "\n".join(lines)
+    msg, company, n_branches = await _build_coo_report(now)
 
     coo_docs = await _resolve_coo_recipient_docs(coo_cfg)
     disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
                            settings.get("channels") or {}, f"COO_{fire_date}")
-    result = {"scope": "coo", "company": company, "branches": len(per_branch), **disp}
+    result = {"scope": "coo", "company": company, "branches": n_branches, **disp}
     await _record_fire("coo", "COO", fire_date, result)
     return result
 
@@ -640,41 +704,28 @@ async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] 
     or the COO combined report when branch is omitted/COO."""
     settings = await get_summary_settings()
     now = _now_uae()
-    fire_date = now.strftime("%Y-%m-%d")
-    entries = await _all_entries_today(fire_date)
     if branch and branch.upper() != "COO":
         canonical = normalize_branch(branch)
         master = await _branch_master()
         branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
-        rows = [e for e in entries if normalize_branch(e.get("branch")) == canonical]
-        summ = _summarize(rows)
-        rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or [], branch_doc)
+        label = branch_doc.get("name") or canonical
+        msg, summ, _y = await _build_branch_report(canonical, label, now)
+        rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["director"], branch_doc)
         docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
         return {
-            "scope": "branch", "branch": canonical, "label": branch_doc.get("name") or canonical,
+            "scope": "branch", "branch": canonical, "label": label,
             "summary": summ,
-            "message": _branch_message(branch_doc.get("name") or canonical, summ, now.strftime("%d/%m/%Y")),
+            "message": msg,
             "recipients": [{"employee_id": d["employee_id"], "name": d.get("name"),
                             "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in docs],
         }
     # COO preview
-    master = await _branch_master()
-    per_branch = []
-    company = {"walk_ins": 0, "conversions": 0}
-    for b in master:
-        rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
-        if not rows:
-            continue
-        s = _summarize(rows)
-        per_branch.append({"branch": b["name"] or b["canonical"], **s})
-        company["walk_ins"] += s["walk_ins"]
-        company["conversions"] += s["conversions"]
-    company["conversion_rate"] = round(company["conversions"] / company["walk_ins"] * 100) if company["walk_ins"] else 0
+    coo_msg, company, _n = await _build_coo_report(now)
     coo_cfg = settings.get("coo") or {}
     rdocs = await _resolve_coo_recipient_docs(coo_cfg)
     recipients = [{"employee_id": d["employee_id"], "name": d.get("name"),
                    "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in rdocs]
-    return {"scope": "coo", "company": company, "per_branch": per_branch,
+    return {"scope": "coo", "company": company, "message": coo_msg,
             "recipients": recipients,
             "uses_explicit_recipients": bool([x for x in (coo_cfg.get("recipient_ids") or []) if x])}
 

@@ -137,7 +137,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           <Text style={s.sectionTitle}>Daily Walk-In Summary</Text>
           <Switch value={st.enabled !== false} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ enabled: v })} testID="ds-enabled" />
         </View>
-        <Text style={s.desc}>Each store&apos;s daily walk-in totals are sent to its manager &amp; director. The COO gets a combined all-stores report. Send times are per store and can be set by the store director.</Text>
+        <Text style={s.desc}>Each store&apos;s walk-in &amp; bill report (today + yesterday, with bill count and conversion) is sent to its director. Leadership (Chairman, MD &amp; COO) get a combined all-stores report. Send times are per store and can be set by the store director.</Text>
         {!canGlobal && <Text style={s.note}>You can edit only your store&apos;s send time below. Global options are managed by SuperAdmin / COO.</Text>}
       </View>
 

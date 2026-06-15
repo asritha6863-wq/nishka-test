@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — Walk-In WhatsApp: directors-only per-store, leadership combined, richer report (v213.187)
+
+USER FOLLOW-UP: "Don't WhatsApp managers. Send only to Directors + COO (003/005/006/007) + MD + Chairman.
+Report should include yesterday too, plus the Bill Link details — bill count with conversion rate."
+
+CHANGES (`routes/walk_in_summary.py`):
+- Per-store report now goes to the store's DIRECTOR ONLY (managers removed). `recipient_roles`
+  default → ["director"] and shared-DB settings updated. Combined leadership report → 001 (Chairman),
+  002 (MD), 003/005/006/007 (COO) — unchanged from v213.186.
+- Report CONTENT redesigned: both per-store and combined now show TODAY *and* YESTERDAY with
+  Walk-ins (+customers), net Bill count (from sales_invoices, returns excluded) and Conversion
+  (bills ÷ walk-ins). New helpers: `_bills_by_branch`, `_branch_day_stats`, `_branch_report_message`,
+  `_build_branch_report`, `_build_coo_report` (also used by the /preview endpoint). Removed the now
+  unused `_branch_message`.
+- Per-store auto-send still gated on "store recorded walk-ins today" (v213.186); force/test bypasses.
+- VERIFIED via live /preview + direct calls (no real WhatsApp sent): MUSAFFAH per-store → recipient
+  [057] only, message shows Today 36 wi / Yesterday 132 wi · 89 bills · 67%. Combined → recipients
+  [001,002,003,005,006,007], YESTERDAY totals 356 wi · 221 bills · 62% with per-branch breakdown.
+  NOTE: TODAY's bills read 0 because that day's sales invoices aren't uploaded yet — exactly why
+  yesterday's bill/conversion is included and is the meaningful figure at 23:00.
+- Frontend copy (`DailySummarySettings.tsx`) updated to describe director + leadership recipients
+  and the new today+yesterday/bill/conversion content.
+
+⚠️ Still requires Save-to-GitHub → Redeploy + keep-warm for the 23:00 job to run reliably on prod.
+
+
 ## 2026-06-15 (fork) — Walk-In WhatsApp recipients + "only when walk-ins recorded" gate (v213.186)
 
 USER REPORT: "till this evening nobody got the WhatsApp message; send walk-in details to
