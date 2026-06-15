@@ -722,7 +722,7 @@ export default function SalesTab() {
         {/* KPI Row 5: Bills */}
         <View style={s.kpiGrid} data-testid="kpi-row-bills">
           <TouchableOpacity onPress={() => setActiveBreakdown('bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-total-bills">
-            <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub="Tap for breakdown" fullWidth/>
+            <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub={kpi.total_returns ? `${kpi.total_returns} returns excluded · Tap for breakdown` : 'Net of returns · Tap for breakdown'} fullWidth/>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setActiveBreakdown('avg_bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-bills">
             <KpiCard label="Avg Bills" value={`${formatNum(kpi.avg_bills||0)}/day`} color="#374151" sub="Tap for breakdown" fullWidth/>

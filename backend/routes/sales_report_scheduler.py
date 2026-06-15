@@ -99,7 +99,7 @@ async def _day_kpis(day: str, branches: list) -> dict:
             "_id": None,
             "turnover": {"$sum": {"$ifNull": ["$net_amount", 0]}},
             "gp": {"$sum": SAFE_GP_EXPR},
-            "invoices": {"$addToSet": "$invoice_no"},
+            "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
         }},
         {"$project": {"turnover": 1, "gp": 1, "bills": {"$size": "$invoices"}}},
     ]

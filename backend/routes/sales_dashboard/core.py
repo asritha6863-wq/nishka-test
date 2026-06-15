@@ -569,7 +569,7 @@ async def aggregate_salespeople_performance(
         {"$match": match_filter},
         {"$group": {
             "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
-            "invoices": {"$addToSet": "$invoice_no"},
+            "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
             "gross_wt": {"$sum": "$gross_wt"},
             "net_wt": {"$sum": "$net_wt"},
             "sales_amount": {"$sum": "$sales_amount"},

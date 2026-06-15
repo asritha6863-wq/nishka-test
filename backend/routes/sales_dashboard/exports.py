@@ -652,7 +652,8 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         ("Avg Studded/Day", f"AED {_fmt(kpi.get('avg_studded', 0))}"),
         ("Gross Profit", f"AED {_fmt(kpi.get('gross_profit', 0))}"),
         ("Profit Margin", f"{((kpi.get('gross_profit',0) / max(kpi.get('turnover_net',1),1)) * 100):.1f}%"),
-        ("Total Bills", f"{kpi.get('total_bills', 0):,}"),
+        ("Total Bills (net of returns)", f"{kpi.get('total_bills', 0):,}"),
+        ("Returns (excluded)", f"{kpi.get('total_returns', 0):,}"),
         ("Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"),
         ("Data Days", f"{kpi.get('num_data_days', 0)}"),
     ]

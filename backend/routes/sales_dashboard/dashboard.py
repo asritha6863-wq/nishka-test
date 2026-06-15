@@ -338,7 +338,7 @@ async def get_my_dashboard(
         {"$match": match_filter},
         {"$group": {
             "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
-            "invoices": {"$addToSet": "$invoice_no"},
+            "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
             "gross_wt": {"$sum": "$gross_wt"},
             "net_wt": {"$sum": "$net_wt"},
             "sales_amount": {"$sum": "$sales_amount"},
@@ -684,7 +684,7 @@ async def get_dashboard_v2(
             "by_sp": [
                 {"$group": {
                     "_id": {"sp": "$sales_person", "branch": "$branch"},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "net_wt": {"$sum": "$net_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
@@ -701,7 +701,7 @@ async def get_dashboard_v2(
             "by_article": [
                 {"$group": {
                     "_id": "$article_type",
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
@@ -716,7 +716,7 @@ async def get_dashboard_v2(
             "by_branch": [
                 {"$group": {
                     "_id": "$branch",
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "salespeople": {"$addToSet": "$sales_person"},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
@@ -770,7 +770,7 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"making_amount": -1}}
             ],
@@ -785,7 +785,7 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "making_cost":      {"$sum": {"$ifNull": ["$making_cost", 0]}},
                     "net_amount":       {"$sum": {"$ifNull": ["$net_amount", 0]}},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
             ],
             "diamond_profit": [
@@ -808,7 +808,7 @@ async def get_dashboard_v2(
                     "net_amount": {"$sum": "$net_amount"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"profit": -1}}
             ],
@@ -818,7 +818,7 @@ async def get_dashboard_v2(
                     "_id": {"branch": "$branch", "purity": "$purity"},
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"net_amount": -1}}
             ],
@@ -828,7 +828,7 @@ async def get_dashboard_v2(
                     "_id": {"branch": "$branch", "article_type": "$article_type"},
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                 }},
                 {"$sort": {"net_amount": -1}}
@@ -836,9 +836,10 @@ async def get_dashboard_v2(
             "overall": [
                 {"$group": {
                     "_id": None,
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "branches": {"$addToSet": "$branch"},
                     "dates": {"$addToSet": "$date"},
+                    "return_invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$invoice_no", "$$REMOVE"]}},
                     "gross_wt": {"$sum": "$gross_wt"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
@@ -848,11 +849,11 @@ async def get_dashboard_v2(
             ],
             "gold_invoices": [
                 {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
-                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}}}},
             ],
             "studded_invoices": [
                 {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
-                {"$group": {"_id": None, "invoices": {"$addToSet": "$invoice_no"}}},
+                {"$group": {"_id": None, "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}}}},
             ],
             "gold_by_purity": [
                 {"$match": {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}}},
@@ -866,7 +867,7 @@ async def get_dashboard_v2(
                     "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"net_amount": -1}}
             ],
@@ -878,7 +879,7 @@ async def get_dashboard_v2(
                     "gross_wt": {"$sum": "$gross_wt"},
                     "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"profit": -1}}
             ]
@@ -893,6 +894,7 @@ async def get_dashboard_v2(
     diamond_profit_data = facets.get("diamond_profit", [{}])[0] if facets.get("diamond_profit") else {}
 
     total_invoices = len(overall.get("invoices", []))
+    total_returns = len(overall.get("return_invoices", []))
     total_sales = round(overall.get("sales_amount", 0), 2)
     # Gross Profit = Gold Making Profit + Gold Stone Profit + Diamond/Studded Profit
     gold_collected = round(gold_wt_data.get("gold_collected_making", 0), 2)
@@ -1100,6 +1102,7 @@ async def get_dashboard_v2(
         "avg_studded_breakdown": avg_studded_breakdown,
         "total_collected_making": round(overall.get("collected_making", 0), 2),
         "total_bills": total_invoices,
+        "total_returns": total_returns,
         "total_weight": total_gross_wt,
         "branches_count": len(overall.get("branches", [])),
         "total_salespeople": len(set(

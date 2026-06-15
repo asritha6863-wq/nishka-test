@@ -84,7 +84,7 @@ async def generate_report_data(month: int, year: int) -> dict:
             "by_branch": [
                 {"$group": {
                     "_id": "$branch",
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "salespeople": {"$addToSet": "$sales_person"},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
@@ -97,7 +97,7 @@ async def generate_report_data(month: int, year: int) -> dict:
             "by_person": [
                 {"$group": {
                     "_id": {"sp": "$sales_person", "branch": "$branch"},
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": "$profit"},
@@ -108,7 +108,7 @@ async def generate_report_data(month: int, year: int) -> dict:
             "overall": [
                 {"$group": {
                     "_id": None,
-                    "invoices": {"$addToSet": "$invoice_no"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                     "sales_amount": {"$sum": "$sales_amount"},
                     "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": "$profit"},

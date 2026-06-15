@@ -1,5 +1,40 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — NET BILLS everywhere (exclude returns) + confirm per-store walk-in target (v213.184)
+
+USER ASK: show the bill count NET of returns in the Sales module, the PDF/Excel export, and
+walk-ins; and (re-confirm) Yakoob & Afnas must set walk-in targets separately for Mussafah &
+Silver-Mussafah. (User verified against source 13-gold/13-diamond Excel: 13/06 = 183 invoices
+incl 4 returns → 179 net; system data reconciles exactly.)
+
+ROOT CAUSE of the 183-vs-179 confusion: every bill-count aggregation did
+`{"$addToSet": "$invoice_no"}` with NO return filter, so distinct-invoice counts INCLUDED the
+4 return bills (net sales/GP were already correct because they $sum the negative return rows).
+
+FIX — bills are now NET (exclude returns) everywhere:
+- Replaced all 19 `{"$addToSet": "$invoice_no"}` with a conditional set
+  `{"$addToSet": {"$cond": [{"$eq": ["$is_return", true]}, "$$REMOVE", "$invoice_no"]}}` across
+  core.py, dashboard.py, performance_reports.py, sales_report_scheduler.py → every bill count
+  (summary, branch, salesperson, gold/studded, PDF/Excel report) is now net of returns.
+  Net sales/GP untouched. Incentive impact = ZERO (active policy bills_incentive_per_bill = 0).
+- dashboard.py /v2/dashboard now also returns `total_returns` (distinct return invoices).
+- Frontend: Sales "Total Bills" card value is net + sub-label "{N} returns excluded"; Breakdown
+  modal → "Bills Breakdown (net of returns)" + a "Returns (excluded)" line. Excel export → row
+  "Total Bills (net of returns)" + "Returns (excluded)"; PDF/Excel bill numbers use the net kpi.
+- Walk-ins Bill Link was ALREADY net (endpoint filters is_return != True) — confirmed, no change.
+VERIFIED (curl + DB): /v2/dashboard 13/06 → total_bills 179, total_returns 4; June → 1707 / 48
+(matches the uploaded gold+diamond Excel exactly, after ignoring the "Total" footer rows).
+
+PER-STORE WALK-IN TARGET (Yakoob 018 / Afnas 057): the per-store "Edit / + Set target" control
+in the Walk-In by-store view was built in v213.181 and is verified (can_set_target=True for both
+Mussafah & Silver-Mussafah for 018 & 057; False for regular staff). It sets each store's target
+separately. Confirmed complete — it just needs the redeploy to appear on production.
+
+NOTE: monthly performance-report PDF (/report/generate) has a PRE-EXISTING, unrelated crash
+(KeyError 'target_amount' at performance_reports.py:131 in target loading) — not touched here.
+⚠️ All code changes need Save to GitHub → Redeploy to reach nishkaone.nishkajewellery.com.
+
+
 ## 2026-06-15 (fork) — PERF a+b+c: bundle split + caching + keep-warm (v213.183)
 
 User asked to do all three speed-ups. Production confirmed on RENDER

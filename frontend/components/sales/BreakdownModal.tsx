@@ -154,11 +154,12 @@ function getBreakdownConfig(type: string, kpi: any) {
     }
     case 'bills':
       return {
-        title: 'Bills Breakdown', totalLabel: 'Total Bills',
+        title: 'Bills Breakdown (net of returns)', totalLabel: 'Total Bills (net)',
         totalDisplay: `${kpi.total_bills||0}`,
         items: [
           {name:'Gold Bills', display:`${kpi.gold_bills||0}`, pct: pct(kpi.gold_bills||0, kpi.total_bills||0)},
           {name:'Studded Bills', display:`${kpi.studded_bills||0}`, pct: pct(kpi.studded_bills||0, kpi.total_bills||0)},
+          {name:'Returns (excluded)', display:`${kpi.total_returns||0}`, pct: pct(kpi.total_returns||0, (kpi.total_bills||0)+(kpi.total_returns||0))},
         ]
       };
     case 'avg_bills':
