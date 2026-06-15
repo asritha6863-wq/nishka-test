@@ -1,5 +1,38 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — PERF a+b+c: bundle split + caching + keep-warm (v213.183)
+
+User asked to do all three speed-ups. Production confirmed on RENDER
+(extra.EXPO_PUBLIC_BACKEND_URL = https://nishka-backend.onrender.com); the SAME Render service
+serves both the API and the web bundle, so cold-start hits everything.
+
+(a) BACKEND — extra caching on top of v213.182:
+  - helpers/salesperson_match.py: resolve_salesperson_codes() rescanned users+aliases every
+    call to rebuild its match index → extracted to _load_match_index() with a 60s TTL cache
+    (clear_salesperson_match_cache() to invalidate). Codes/fuzzy-matches verified identical
+    (84/84 salespeople resolved, e.g. "NITHYALAKSHMI M"→137).
+  - Net: GET /sales-dashboard/v2/targets 3.6s → 1.97s (month, ~45% faster), 5.27s → 4.65s (year).
+    Benefits other dashboards/reports using the same helpers.
+
+(b) FRONTEND BUNDLE SPLIT — app.json: enabled expo-router `asyncRoutes: { web: true }`.
+  - Verified via a real `expo export --platform web`: builds clean, emits 108 per-route chunks
+    under _expo/static/js/web/ (served by the existing StaticFiles /_expo mount in server.py).
+  - Initial-load JS: single 3.3MB entry → ~2.0MB (976KB entry + 1.1MB shared __common); heavy
+    screens now lazy-load on navigation (sales 188KB, walk-ins 96KB, scheme-incentives 44KB).
+    ≈40% smaller first download → faster first paint once the server is warm.
+  - Dev server still bundles + the app mounts cleanly (console: app running, no errors).
+  - ⚠️ asyncRoutes is an Expo "experimental" flag — SMOKE-TEST navigation on the preview/staging
+    deploy after redeploy before full production reliance. Reversible (one app.json edit).
+
+(c) KEEP-WARM — no code needed; /api/health (DB-warming) and /api/health/ping (instant, no-DB)
+  already exist (v212.7). FIX = external uptime monitor (UptimeRobot/cron-job.org, free) hitting
+  https://nishka-backend.onrender.com/api/health every 5 min so Render never spins down. A
+  self-ping can't work (a sleeping server can't ping itself). This is the single biggest win for
+  the user's ">30s at startup". Best long-term: a Render plan that never idles + a higher Atlas tier.
+
+⚠️ (a)+(b) are CODE changes → need Save to GitHub → Redeploy to reach production.
+
+
 ## 2026-06-15 (fork) — PERF: cache slow attribution helpers; diagnose ">30s" slowness (v213.182)
 
 USER REPORT: app slow overall (>30s) at startup, on some pages, and on some actions; "can we
