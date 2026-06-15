@@ -124,11 +124,14 @@ async def generate_report_data(month: int, year: int) -> dict:
     # Get targets
     branch_targets = {}
     async for t in db[BRANCH_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
-        branch_targets[t["branch"]] = t["target_amount"]
+        if t.get("branch"):
+            branch_targets[t["branch"]] = t.get("target_amount") or t.get("amount") or 0
 
     emp_targets = {}
     async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
-        emp_targets[t["employee_name"]] = t["target_amount"]
+        nm = t.get("employee_name") or t.get("employee_full_name")
+        if nm:
+            emp_targets[nm] = t.get("target_amount") or 0
 
     # Build branch data
     branches = []
