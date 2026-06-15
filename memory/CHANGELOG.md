@@ -1,5 +1,35 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — ROOT-CAUSE FIX: Walk-In WhatsApp never delivered (line breaks) + single-line format + anti-double-send (v213.189)
+
+ROOT CAUSE FOUND (live A/B tested to +971502800896): **WhatsApp silently DROPS template-body
+messages that contain ANY line break** — Engati returns `responseObject:true` (= "broadcast
+accepted") so our app logged "sent ✓", but the recipient never got it. Test A (single line) =
+delivered; Test B/C (with \n) = NOT delivered; Test D (no \n) = delivered. Every nightly report was
+full of \n → none ever reached phones. Also the delivery webhook has produced 0 receipts, so we had
+no signal it was failing.
+
+FIXES (`routes/walk_in_summary.py`):
+- Report is now built as ONE LINE (no \n) using ` | ` between sections and `•` inside a store's
+  `wi•bills•conv%` triple. Per-store director report + combined leadership report both reformatted.
+- `_dispatch` no longer prepends `*title*\n` (that lone newline alone blocked delivery); it sends the
+  message body as-is (the body already carries its own *bold* header).
+- Today's line shows ONLY walk-in count + growth/low trend (▲/▼ vs yesterday) — no conversion (per user).
+- Bill-Link section unchanged in spirit: latest day with bills (handles upload lag), walk-ins • bills •
+  conv%, ⚠️ on any store under 50%.
+- NEW `_claim_fire()` with a unique index on (scope,key,date) in `walk_in_summary_fire_claims` →
+  atomic claim BEFORE sending, replacing the racy read-then-write `_already_fired`. Fixes the observed
+  DOUBLE-SEND (two pods sharing the DB — incl. the still-alive old preview pod — both fired at 23:01).
+- Timing note: the report DID fire at 23:01 UAE (19:01 UTC), not midnight — schedule is correct; the
+  late arrival was the WhatsApp drop/relay, not our cron.
+- VERIFIED: live preview message contains 0 newlines; the exact 260-char combined report was sent via
+  the real `send_whatsapp_text` path to 007 for delivery confirmation.
+
+⚠️ Production REDEPLOY still required so the prod (Render) instance sends the fixed format at 23:00,
+and keep the server awake (uptime monitor on /api/health). The old preview pod must also be retired so
+it stops racing with the fixed code.
+
+
 ## 2026-06-15 (fork) — Walk-In WhatsApp: short format + growth trend + ⚠️ under-50% flag (v213.188)
 
 USER: keep the WhatsApp short — show today's total walk-ins vs yesterday (growth/low), then

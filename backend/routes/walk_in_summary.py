@@ -21,6 +21,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
 
 from database import db
 from helpers.branch_scope import normalize_branch
@@ -33,6 +34,7 @@ UAE_OFFSET = timedelta(hours=4)
 CHECK_INTERVAL_SEC = 60
 SETTINGS_COLLECTION = "walk_in_summary_settings"
 FIRE_LOG_COLLECTION = "walk_in_summary_fire_log"
+FIRE_CLAIM_COLLECTION = "walk_in_summary_fire_claims"
 
 DIRECTOR_ROLES = ["director", "cluster_director", "zonal_director"]
 GLOBAL_EDIT_ROLES = ["superadmin", "coo"]
@@ -294,12 +296,13 @@ def _disp(date_str: str) -> str:
 
 
 def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs) -> str:
+    # WhatsApp template body parameters CANNOT contain line breaks/tabs — they
+    # are silently dropped (verified live). So the whole report MUST be ONE line.
     return (
-        f"*Walk-In & Bill Report — {label}*\n\n"
-        f"Today's walk-ins: *{today_wi}*  ({_trend(today_wi, yest_wi)})\n\n"
-        f"*Bill Link — {bill_disp}*\n"
-        f"Walk-ins: {bs['walk_ins']} · Bills: {bs['bills']} · "
-        f"Conversion: {bs['bill_conv_rate']}%{_warn(bs['bill_conv_rate'], bs['walk_ins'])}"
+        f"*Walk-In & Bill Report - {label}* | "
+        f"Today's walk-ins: {today_wi} ({_trend(today_wi, yest_wi)}) | "
+        f"*Bill Link {bill_disp}:* {bs['walk_ins']} walk-ins • {bs['bills']} bills • "
+        f"{bs['bill_conv_rate']}% conv{_warn(bs['bill_conv_rate'], bs['walk_ins'])}"
     )
 
 
@@ -349,20 +352,20 @@ async def _build_coo_report(now: datetime) -> tuple:
         b_tot_bills += s["bills"]
     b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
 
-    lines = [
-        "*Walk-In & Bill Report — All Stores*", "",
-        f"Today's walk-ins: *{t_total}*  ({_trend(t_total, y_total)})", "",
-        f"*Bill Link — {_disp(bill_date)}*",
-        f"Total: {b_tot_wi} walk-ins · {b_tot_bills} bills · {b_conv}%{_warn(b_conv, b_tot_wi)}",
+    # WhatsApp template params can't contain line breaks — build ONE line.
+    bits = [
+        "*Walk-In & Bill Report - All Stores*",
+        f"Today's walk-ins: {t_total} ({_trend(t_total, y_total)})",
+        f"*Bill Link {_disp(bill_date)}:* Total {b_tot_wi} walk-ins • {b_tot_bills} bills • {b_conv}% conv{_warn(b_conv, b_tot_wi)}",
     ]
     for name, s in sorted(pb, key=lambda x: -x[1]["walk_ins"]):
-        lines.append(f"• {name}: {s['walk_ins']} · {s['bills']} · {s['bill_conv_rate']}%{_warn(s['bill_conv_rate'], s['walk_ins'])}")
+        bits.append(f"{name} {s['walk_ins']}•{s['bills']}•{s['bill_conv_rate']}%{_warn(s['bill_conv_rate'], s['walk_ins'])}")
     if not pb:
-        lines.append("No bill activity yet.")
+        bits.append("No bill activity yet")
     company = {"walk_ins_today": t_total, "walk_ins_yest": y_total,
                "bill_date": bill_date, "bill_walk_ins": b_tot_wi,
                "bills": b_tot_bills, "conv": b_conv}
-    return "\n".join(lines), company, len(pb)
+    return " | ".join(bits), company, len(pb)
 
 
 # ── Dispatch (in-app + WhatsApp) ─────────────────────────────────
@@ -392,7 +395,9 @@ async def _dispatch(recipient_docs: List[dict], title: str, message: str,
                 phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
                 if not phone:
                     continue
-                res = await send_whatsapp_text(phone, f"*{title}*\n{message}")
+                # NO line breaks: the message already carries its own header and
+                # WhatsApp silently drops template bodies that contain '\n'.
+                res = await send_whatsapp_text(phone, message)
                 if res.get("success"):
                     wa_sent += 1
                 else:
@@ -445,16 +450,39 @@ async def _test_whatsapp_per_recipient(recipient_docs: List[dict], message: str)
 
 
 # ── Fire functions ───────────────────────────────────────────────
-async def _already_fired(scope: str, key: str, fire_date: str) -> bool:
-    return await db[FIRE_LOG_COLLECTION].find_one(
-        {"scope": scope, "key": key, "fire_date": fire_date}) is not None
-
-
 async def _record_fire(scope: str, key: str, fire_date: str, result: dict):
     await db[FIRE_LOG_COLLECTION].insert_one({
         "scope": scope, "key": key, "fire_date": fire_date,
         "result": result, "ran_at": datetime.now(timezone.utc).isoformat(),
     })
+
+
+_claim_index_ready = False
+
+
+async def _claim_fire(scope: str, key: str, fire_date: str) -> bool:
+    """Atomically claim a (scope, key, date) send so concurrent scheduler ticks
+    OR multiple live pods sharing this DB can't double-send the same report.
+    Returns True only for the ONE caller that wins the claim."""
+    global _claim_index_ready
+    if not _claim_index_ready:
+        try:
+            await db[FIRE_CLAIM_COLLECTION].create_index(
+                [("scope", 1), ("key", 1), ("fire_date", 1)], unique=True, name="uniq_claim")
+        except Exception:  # noqa: BLE001
+            pass
+        _claim_index_ready = True
+    try:
+        await db[FIRE_CLAIM_COLLECTION].insert_one({
+            "scope": scope, "key": key, "fire_date": fire_date,
+            "claimed_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return True
+    except DuplicateKeyError:
+        return False
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[walk-in-summary] claim error ({scope}/{key}): {e}")
+        return False
 
 
 async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
@@ -465,8 +493,8 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
 
     now = _now_uae()
     fire_date = now.strftime("%Y-%m-%d")
-    if not force and await _already_fired("branch", canonical, fire_date):
-        return {"skipped": True, "reason": "already fired today"}
+    if not force and not await _claim_fire("branch", canonical, fire_date):
+        return {"skipped": True, "reason": "already fired/claimed today"}
 
     master = await _branch_master()
     branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
@@ -500,8 +528,8 @@ async def fire_coo_summary(force: bool = False) -> dict:
 
     now = _now_uae()
     fire_date = now.strftime("%Y-%m-%d")
-    if not force and await _already_fired("coo", "COO", fire_date):
-        return {"skipped": True, "reason": "already fired today"}
+    if not force and not await _claim_fire("coo", "COO", fire_date):
+        return {"skipped": True, "reason": "already fired/claimed today"}
 
     msg, company, n_branches = await _build_coo_report(now)
 
