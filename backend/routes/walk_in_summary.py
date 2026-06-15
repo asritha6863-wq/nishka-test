@@ -252,6 +252,18 @@ async def _bills_by_branch(date_str: str) -> Dict[str, dict]:
     return out
 
 
+async def _latest_bill_date(on_or_before: datetime, lookback: int = 8) -> str:
+    """Most recent date (<= the given day) that actually has net bills. Invoices
+    are uploaded with a ~1-day lag, so 'yesterday' may have no bills yet at fire
+    time; this falls back to the latest day that does so the Bill-Link figures
+    are always real. Returns yesterday if nothing found in the window."""
+    for i in range(lookback + 1):
+        d = (on_or_before - timedelta(days=i)).strftime("%Y-%m-%d")
+        if await db.sales_invoices.count_documents({"date": d, "is_return": {"$ne": True}}) > 0:
+            return d
+    return on_or_before.strftime("%Y-%m-%d")
+
+
 def _branch_day_stats(rows: List[dict], bills_entry: Optional[dict]) -> dict:
     """Walk-in summary for a day + the store's net bill count & bill-conversion
     (bills / walk-in groups)."""
@@ -263,70 +275,94 @@ def _branch_day_stats(rows: List[dict], bills_entry: Optional[dict]) -> dict:
     return s
 
 
-def _day_block(header: str, s: dict) -> str:
-    return (f"*{header}*\n"
-            f"Walk-ins: {s['walk_ins']} ({s['customers']} cust)  -  "
-            f"Bills: {s['bills']}  -  Conversion: {s['bill_conv_rate']}%")
+def _trend(today_n: int, yest_n: int) -> str:
+    """Today's total walk-ins vs yesterday — is it growth or low?"""
+    if today_n > yest_n:
+        return f"▲ up vs {yest_n} yesterday"
+    if today_n < yest_n:
+        return f"▼ down vs {yest_n} yesterday"
+    return f"▬ same as {yest_n} yesterday"
 
 
-def _branch_report_message(label, today_disp, today_s, yest_disp, yest_s) -> str:
-    return (f"*Walk-In & Bill Report - {label}*\n\n"
-            f"{_day_block('Today (' + today_disp + ')', today_s)}\n\n"
-            f"{_day_block('Yesterday (' + yest_disp + ')', yest_s)}")
+def _warn(conv_rate: int, walk_ins: int) -> str:
+    """Notification triangle when a store had walk-ins but converted under 50%."""
+    return " ⚠️" if walk_ins > 0 and conv_rate < 50 else ""
+
+
+def _disp(date_str: str) -> str:
+    return datetime.strptime(date_str, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+
+def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs) -> str:
+    return (
+        f"*Walk-In & Bill Report — {label}*\n\n"
+        f"Today's walk-ins: *{today_wi}*  ({_trend(today_wi, yest_wi)})\n\n"
+        f"*Bill Link — {bill_disp}*\n"
+        f"Walk-ins: {bs['walk_ins']} · Bills: {bs['bills']} · "
+        f"Conversion: {bs['bill_conv_rate']}%{_warn(bs['bill_conv_rate'], bs['walk_ins'])}"
+    )
 
 
 async def _build_branch_report(canonical: str, label: str, now: datetime) -> tuple:
-    """(message, today_stats, yesterday_stats) for one store — walk-ins, net
-    bill count and bill-conversion for TODAY and YESTERDAY."""
+    """(message, today_stats, bill_stats) for one store — today's walk-in count
+    vs yesterday (growth/low), plus the latest available day's Bill-Link
+    (walk-ins, net bills, conversion %; ⚠️ when under 50%)."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
+    bill_date = await _latest_bill_date(yest)
     t_rows = [e for e in await _all_entries_today(t_date) if normalize_branch(e.get("branch")) == canonical]
     y_rows = [e for e in await _all_entries_today(y_date) if normalize_branch(e.get("branch")) == canonical]
-    t_bills = (await _bills_by_branch(t_date)).get(canonical)
-    y_bills = (await _bills_by_branch(y_date)).get(canonical)
-    today_s = _branch_day_stats(t_rows, t_bills)
-    yest_s = _branch_day_stats(y_rows, y_bills)
-    msg = _branch_report_message(label, now.strftime("%d/%m/%Y"), today_s, yest.strftime("%d/%m/%Y"), yest_s)
-    return msg, today_s, yest_s
+    b_rows = [e for e in await _all_entries_today(bill_date) if normalize_branch(e.get("branch")) == canonical]
+    b_bills = (await _bills_by_branch(bill_date)).get(canonical)
+    today_s = {"walk_ins": len(t_rows)}
+    bill_s = _branch_day_stats(b_rows, b_bills)
+    msg = _branch_report_message(label, len(t_rows), len(y_rows), _disp(bill_date), bill_s)
+    return msg, today_s, bill_s
 
 
 async def _build_coo_report(now: datetime) -> tuple:
-    """(message, today_company_totals, today_branch_count) for the combined
-    leadership report — per-branch walk-ins, net bills and conversion for TODAY
-    and YESTERDAY across every store."""
+    """(message, totals, bill_branch_count) for the combined leadership report —
+    today's total walk-ins vs yesterday (growth/low), then the latest available
+    day's Bill-Link totals + a compact per-store line (⚠️ on any store under 50%)."""
     master = await _branch_master()
+    canon_set = {b["canonical"] for b in master}
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
-    t_entries, y_entries = await _all_entries_today(t_date), await _all_entries_today(y_date)
-    t_bills, y_bills = await _bills_by_branch(t_date), await _bills_by_branch(y_date)
+    bill_date = await _latest_bill_date(yest)
+    t_entries = await _all_entries_today(t_date)
+    y_entries = await _all_entries_today(y_date)
+    b_entries = await _all_entries_today(bill_date)
+    b_bills = await _bills_by_branch(bill_date)
 
-    def build_day(entries, bills_map):
-        pb, co = [], {"walk_ins": 0, "bills": 0}
-        for b in master:
-            rows = [e for e in entries if normalize_branch(e.get("branch")) == b["canonical"]]
-            s = _branch_day_stats(rows, bills_map.get(b["canonical"]))
-            if s["walk_ins"] == 0 and s["bills"] == 0:
-                continue
-            pb.append((b["name"] or b["canonical"], s))
-            co["walk_ins"] += s["walk_ins"]
-            co["bills"] += s["bills"]
-        co["conv"] = round(co["bills"] / co["walk_ins"] * 100) if co["walk_ins"] else 0
-        return pb, co
+    t_total = sum(1 for e in t_entries if normalize_branch(e.get("branch")) in canon_set)
+    y_total = sum(1 for e in y_entries if normalize_branch(e.get("branch")) in canon_set)
 
-    def section(header, pb, co):
-        out = [f"*{header}*", f"TOTAL: {co['walk_ins']} walk-ins - {co['bills']} bills - {co['conv']}% conv"]
-        for name, s in sorted(pb, key=lambda x: -x[1]["walk_ins"]):
-            out.append(f"- {name}: {s['walk_ins']} wi - {s['bills']} bills - {s['bill_conv_rate']}%")
-        if not pb:
-            out.append("No activity logged.")
-        return "\n".join(out)
+    pb = []
+    b_tot_wi = b_tot_bills = 0
+    for b in master:
+        rows = [e for e in b_entries if normalize_branch(e.get("branch")) == b["canonical"]]
+        s = _branch_day_stats(rows, b_bills.get(b["canonical"]))
+        if s["walk_ins"] == 0 and s["bills"] == 0:
+            continue
+        pb.append((b["name"] or b["canonical"], s))
+        b_tot_wi += s["walk_ins"]
+        b_tot_bills += s["bills"]
+    b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
 
-    t_pb, t_co = build_day(t_entries, t_bills)
-    y_pb, y_co = build_day(y_entries, y_bills)
-    msg = ("*Walk-In & Bill Report - All Stores*\n\n"
-           + section(f"TODAY ({now.strftime('%d/%m/%Y')})", t_pb, t_co) + "\n\n"
-           + section(f"YESTERDAY ({yest.strftime('%d/%m/%Y')})", y_pb, y_co))
-    return msg, t_co, len(t_pb)
+    lines = [
+        "*Walk-In & Bill Report — All Stores*", "",
+        f"Today's walk-ins: *{t_total}*  ({_trend(t_total, y_total)})", "",
+        f"*Bill Link — {_disp(bill_date)}*",
+        f"Total: {b_tot_wi} walk-ins · {b_tot_bills} bills · {b_conv}%{_warn(b_conv, b_tot_wi)}",
+    ]
+    for name, s in sorted(pb, key=lambda x: -x[1]["walk_ins"]):
+        lines.append(f"• {name}: {s['walk_ins']} · {s['bills']} · {s['bill_conv_rate']}%{_warn(s['bill_conv_rate'], s['walk_ins'])}")
+    if not pb:
+        lines.append("No bill activity yet.")
+    company = {"walk_ins_today": t_total, "walk_ins_yest": y_total,
+               "bill_date": bill_date, "bill_walk_ins": b_tot_wi,
+               "bills": b_tot_bills, "conv": b_conv}
+    return "\n".join(lines), company, len(pb)
 
 
 # ── Dispatch (in-app + WhatsApp) ─────────────────────────────────

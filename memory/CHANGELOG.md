@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — Walk-In WhatsApp: short format + growth trend + ⚠️ under-50% flag (v213.188)
+
+USER: keep the WhatsApp short — show today's total walk-ins vs yesterday (growth/low), then
+yesterday's Bill-Link (walk-ins, bills, conversion), and a ⚠️ on any conversion under 50%. Applies
+to both the leadership/COO report and each store's director report.
+
+CHANGES (`routes/walk_in_summary.py`):
+- Message redesigned to a compact format:
+  • Line 1: `Today's walk-ins: *N* (▲ up / ▼ down / ▬ same vs M yesterday)` — walk-in momentum
+    (walk-ins are real-time, so this always compares today vs actual yesterday).
+  • `*Bill Link — DD/MM/YYYY*` section: walk-ins · bills · conversion%. Per-store report = that
+    store; leadership report = company Total + one compact line per store. `⚠️` appended whenever a
+    store had walk-ins but converted under 50%.
+- NEW `_latest_bill_date()`: invoices upload with a ~1-day lag, so "yesterday" can have 0 bills at
+  fire time. The Bill-Link section now uses the most recent day that actually has bills (labeled
+  with its real date) so figures are never a false 0%/⚠️. At the normal 23:00 fire this resolves to
+  yesterday.
+- Replaced the older verbose Today+Yesterday block; removed `_day_block`.
+- VERIFIED live (/preview, no sends): Leadership → "Today 0 ▼ vs 194 yesterday" + "Bill Link —
+  14/06: Total 356 · 221 bills · 62%" with per-store lines and ⚠️ on SILVER-MUSSAFAH (0%).
+  Per-store MUSAFFAH → director 057 only, "Bill Link — 14/06: 132 · 89 · 67%". (Today=0 only
+  because preview ran at 00:13; real fire is 23:00.)
+
+⚠️ Still requires Save-to-GitHub → Redeploy + keep-warm for the 23:00 job to run reliably on prod.
+
+
 ## 2026-06-15 (fork) — Walk-In WhatsApp: directors-only per-store, leadership combined, richer report (v213.187)
 
 USER FOLLOW-UP: "Don't WhatsApp managers. Send only to Directors + COO (003/005/006/007) + MD + Chairman.
