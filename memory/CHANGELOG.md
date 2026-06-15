@@ -1,5 +1,37 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — PERF: cache slow attribution helpers; diagnose ">30s" slowness (v213.182)
+
+USER REPORT: app slow overall (>30s) at startup, on some pages, and on some actions; "can we
+make it faster / reduce the timeout".
+
+INVESTIGATION (measured against the live/shared Atlas DB):
+- Backend endpoints are mostly fast warm: latest-date 0.15s, trend 0.30s, walk-in daily 1.3s.
+- The ONE slow endpoint is GET /sales-dashboard/v2/targets at ~3.6s. Profiling showed the DB
+  aggregations are cheap (~0.2s each); the cost is shared metadata helpers recomputed EVERY
+  request: build_branch_override_map 0.58s, build_excluded_seller_names 0.50s,
+  resolve_salesperson_codes 0.57s, + an all-users scan.
+- Right after a backend reload/COLD START, the same endpoint spiked to 20–65s (schedulers +
+  cold remote-Atlas connection warming up), then settled to steady state. → the user's ">30s"
+  is almost certainly COLD-START latency (server waking from idle + remote DB connection
+  warm-up), NOT a steady-state code problem. Reducing the axios timeout would only make it
+  ERROR sooner, not load faster — so we did NOT touch timeouts.
+
+FIX (safe, app-wide):
+- helpers/branch_attribution.py: added a 60s in-process TTL cache to build_branch_override_map
+  & build_excluded_seller_names (used by 8+ / 6+ dashboard/report/target endpoints). These
+  return slowly-changing CONFIG (home-branch map, sales eligibility) — never GP/sales figures
+  (always computed fresh) — so caching is safe. Exposed clear_attribution_cache() for HR-edit
+  invalidation. Result: /v2/targets 3.6s → 2.5s warm; benefits multiple dashboards at once.
+
+NOT A CODE BUG / RECOMMENDED (needs user's hosting access, can't do from here):
+- If the backend host (Render) spins down on idle, the first request after inactivity is very
+  slow — keep it always-on OR add an external uptime ping to /api/health every ~5 min.
+- If MongoDB Atlas is on a shared/low tier, dashboard aggregations are latency-bound — a higher
+  cluster tier gives the biggest, broadest speed-up.
+⚠️ CODE change → needs prod REDEPLOY to reach nishkaone.nishkajewellery.com.
+
+
 ## 2026-06-14 (fork) — Walk-In per-store target editor + label fix; Sales "blank" explained (v213.181)
 
 USER REPORT (3 parts, production screenshots):

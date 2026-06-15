@@ -18,6 +18,34 @@ Aliases (Salesperson Linking) follow the linked employee's branch; any sales nam
 linked to an employee falls back to the bill's own branch.
 """
 from typing import Dict, List
+import time
+
+# ── Short-TTL cache for slowly-changing attribution config (v213.182) ──
+# build_branch_override_map / build_excluded_seller_names scan the whole users
+# collection and are called several times per request across many dashboard,
+# report and target endpoints. The data they return (home-branch mapping,
+# sales-eligibility) changes only when HR edits staff — NOT per sale — so a
+# 60s in-process cache cuts ~1s+ off every dashboard load without affecting any
+# GP/sales figure (those are always computed fresh from sales_invoices).
+_ATTR_CACHE_TTL = 60.0  # seconds
+_attr_cache: Dict[str, tuple] = {}  # key -> (expires_at_monotonic, value)
+
+
+def _attr_cache_get(key: str):
+    hit = _attr_cache.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    return None
+
+
+def _attr_cache_put(key: str, value):
+    _attr_cache[key] = (time.monotonic() + _ATTR_CACHE_TTL, value)
+
+
+def clear_attribution_cache():
+    """Drop cached branch/eligibility config so the next read recomputes
+    immediately. Call after HR edits a staff branch / eligibility."""
+    _attr_cache.clear()
 
 
 async def build_branch_override_map(db) -> Dict[str, str]:
@@ -26,6 +54,9 @@ async def build_branch_override_map(db) -> Dict[str, str]:
     Includes every employee (active AND resigned -> last branch) plus every
     Salesperson-Linking alias resolved to its employee's CURRENT branch.
     """
+    cached = _attr_cache_get("branch_override_map")
+    if cached is not None:
+        return cached
     by_id: Dict[str, str] = {}      # employee_id -> branch
     name_map: Dict[str, str] = {}   # NAME_UPPER -> branch
     async for u in db["users"].find(
@@ -52,6 +83,7 @@ async def build_branch_override_map(db) -> Dict[str, str]:
         br = by_id.get(str(a.get("employee_id") or "").strip()) or (a.get("branch_id") or "").strip().upper()
         if br:
             name_map[sn] = br
+    _attr_cache_put("branch_override_map", name_map)
     return name_map
 
 
@@ -150,6 +182,9 @@ async def build_excluded_seller_names(db) -> List[str]:
     non-sales / inactive). Their personal bills are excluded from salesperson-level
     store rollups so the store cards reconcile with the Performance grid."""
     from routes.sales_dashboard.core import _is_sales_target_eligible  # lazy: avoid cycle
+    cached = _attr_cache_get("excluded_seller_names")
+    if cached is not None:
+        return cached
     out: List[str] = []
     async for u in db["users"].find(
         {}, {"_id": 0, "name": 1, "branch_id": 1, "branch": 1, "designation": 1,
@@ -159,4 +194,5 @@ async def build_excluded_seller_names(db) -> List[str]:
             nm = (u.get("name") or "").strip().upper()
             if nm:
                 out.append(nm)
+    _attr_cache_put("excluded_seller_names", out)
     return out
