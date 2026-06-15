@@ -356,6 +356,11 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
 
     rows = [e for e in await _all_entries_today(fire_date) if normalize_branch(e.get("branch")) == canonical]
     summ = _summarize(rows)
+    # Only auto-send a store summary when that store actually recorded walk-ins
+    # today — avoids spamming the store's director/manager with empty
+    # "0 walk-ins" digests. Manual/test sends (force=True) still go through.
+    if not force and summ["walk_ins"] == 0:
+        return {"branch": canonical, "label": label, "skipped": True, "reason": "no walk-ins recorded today"}
     msg = _branch_message(label, summ, now.strftime("%d/%m/%Y"))
     title = f"Daily Walk-Ins — {label}"
 

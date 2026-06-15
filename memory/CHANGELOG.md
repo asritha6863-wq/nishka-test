@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-15 (fork) — Walk-In WhatsApp recipients + "only when walk-ins recorded" gate (v213.186)
+
+USER REPORT: "till this evening nobody got the WhatsApp message; send walk-in details to
+Directors AND COO AND Chairman AND MD." DIAGNOSIS: (a) it was 20:25 UAE but the summary fires
+at 23:00 — not reached yet; (b) the scheduler LAST FIRED June 11 — nothing June 12–15 because
+the 23:00 job only runs when a live server is awake then; preview pods are recycled between
+sessions and PRODUCTION needs a Save-to-GitHub → Redeploy + a keep-warm ping. WhatsApp itself
+works (June 10–11 fire logs: wa_sent with 0 failures).
+
+CHANGES (per user confirmation):
+- Combined "All-Stores" walk-in report recipients → 001 (Chairman NISHIN), 002 (MD RIZWAN),
+  003/005/006/007 (COO). Removed 171 (Jino Joy, employee). Live in shared DB
+  (`walk_in_summary_settings.coo.recipient_ids`); applies to prod immediately. Send time kept 23:00.
+- Per-store summary now ONLY auto-sends to a store's manager+director when that store actually
+  recorded walk-ins that day (`fire_branch_summary` skips when summ.walk_ins==0 and not force).
+  Manual "Run Now"/"Send Test WhatsApp" (force=True) still always send. (`routes/walk_in_summary.py`)
+- VERIFIED (no real messages sent): recipient resolution returns exactly [001,002,003,005,006,007];
+  gate preview for 2026-06-15 → KARAMA 85 / BARSHA 34 / HAMDAN 8 / MUSAFFAH 36 / SILVER-MUSSAFAH 6 = SEND,
+  MEENA BAZAR 0 / SAFARI MALL 0 = skip. All 6 leadership recipients have valid WhatsApp numbers.
+
+⚠️ ACTION REQUIRED for reliable delivery: Save to GitHub → Redeploy production, AND keep the
+prod server awake at 23:00 UAE (external uptime monitor pinging /api/health) — otherwise a
+sleeping/recycled server won't run the nightly job. The recipient config change is already live;
+the per-store gate code change needs the redeploy to reach prod.
+
+
 ## 2026-06-15 (fork) — Frontend verification of Net Bills + per-store walk-in target, NEW Owner "always" chip, testID fixes (v213.185)
 
 - VERIFIED (testing_agent iteration_222, frontend-only, live preview nishka-pm-system): all PASS.
