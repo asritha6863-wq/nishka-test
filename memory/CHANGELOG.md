@@ -2,6 +2,8 @@
 
 ## 2026-06-16 (fork, follow-up) — Tasks "Following" tab + finished DD/MM/YYYY rollout
 
+**0c. @mention scoping + highlighted chips (`app/(tabs)/tasks.tsx`)** — The comment `@` picker now suggests ONLY the task's own people (assignees + followers + assigner), not the whole employee directory ("mentions are between the task people"). Mentioned names render as highlighted indigo chips inside the displayed comment thread. Verified: chip-render path + scoped picker execute with zero JS errors on a real mentioned comment.
+
 **0b. @mention auto-follow in comments (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)** — `CommentCreate` now accepts `mentions: List[str]`. Posting a comment auto-adds mentioned employees (except the commenter) to the task's `followers` ($addToSet) and sends them a "You were mentioned in…" notification; the comment stores its mentions. Frontend: typing `@` in the comment box opens an inline employee picker (testID mention-dropdown / mention-opt-{id}); selecting inserts `@Name` and queues the follow. Curl-verified end-to-end (mention stored → 018 auto-followed → appears in their Following list); frontend bundles clean, no JS errors.
 
 **0a. "Watch this task" toggle (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)** — New `POST /api/tasks/{id}/follow` ($addToSet, idempotent) and `POST /api/tasks/{id}/unfollow` ($pull). The task detail header shows a Watch / Following pill for non-assignees so anyone viewing can add/remove themselves as a follower on the fly (set-at-creation no longer required). Curl-verified (follow idempotent, unfollow, following-list updates). Note: self-ADD is reachable from the Following tab / shared tasks; a future org-wide "browse all tasks" surface would make cold-discovery watch fully useful.

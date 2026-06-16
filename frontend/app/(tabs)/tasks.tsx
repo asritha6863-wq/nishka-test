@@ -237,6 +237,34 @@ export default function TasksPage() {
   const followerNames = (t:Task) => (t.followers||[]).map(nameOf).join(', ');
   const isAssignee = (t:Task) => (Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]).includes(user?.employee_id||'');
 
+  // Mentions are scoped to the task's own people (assignees + followers + assigner)
+  const taskPeople = (t:Task) => {
+    const ids = Array.from(new Set([
+      ...(Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]),
+      ...(t.followers||[]),
+      t.assigned_by,
+    ].filter(Boolean) as string[]));
+    return ids.map(id => ({ employee_id: id, name: nameOf(id) }));
+  };
+
+  // Render a comment, highlighting its @mentions as chips
+  const renderComment = (cm:any) => {
+    const text = cm.text || '';
+    const names = (cm.mentions||[]).map((id:string)=>nameOf(id)).filter(Boolean);
+    if (!names.length) return <Text style={s.commentBody}>{text}</Text>;
+    const esc = names.map((n:string)=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).sort((a:string,b:string)=>b.length-a.length);
+    const re = new RegExp(`@(${esc.join('|')})`,'g');
+    const parts:any[] = [];
+    let last = 0, key = 0, m:RegExpExecArray|null;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parts.push(<Text key={key++}>{text.slice(last, m.index)}</Text>);
+      parts.push(<Text key={key++} style={s.mentionChip}>@{m[1]}</Text>);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) parts.push(<Text key={key++}>{text.slice(last)}</Text>);
+    return <Text style={s.commentBody}>{parts}</Text>;
+  };
+
   const toggleWatch = async (task: Task) => {
     const following = (task.followers||[]).includes(user?.employee_id||'');
     setBusy(true);
@@ -506,21 +534,22 @@ export default function TasksPage() {
                   {(detail.comments||[]).map(cm => (
                     <View key={cm.id} style={s.commentBox}>
                       <View style={s.commentHead}><Text style={s.commentName}>{cm.employee_name||cm.employee_id}</Text><Text style={s.commentTime}>{isoToDisplayDateTime(cm.created_at)}</Text></View>
-                      <Text style={s.commentBody}>{cm.text}</Text>
+                      {renderComment(cm)}
                     </View>
                   ))}
                   {mentionQuery !== null && (
                     <View style={s.mentionBox} data-testid="mention-dropdown">
-                      {users.filter(u => u.employee_id !== user?.employee_id && (mentionQuery==='' || u.name.toLowerCase().includes(mentionQuery.toLowerCase()) || u.employee_id.includes(mentionQuery))).slice(0,6).map(u => (
+                      {taskPeople(detail).filter(u => u.employee_id !== user?.employee_id && (mentionQuery==='' || u.name.toLowerCase().includes(mentionQuery.toLowerCase()) || u.employee_id.includes(mentionQuery))).slice(0,8).map(u => (
                         <TouchableOpacity key={u.employee_id} style={s.mentionRow} onPress={()=>pickMention(u)} testID={`mention-opt-${u.employee_id}`} data-testid={`mention-opt-${u.employee_id}`}>
                           <Ionicons name="at" size={14} color="#6366F1" />
                           <Text style={{fontSize:13,color:Colors.text,flex:1}} numberOfLines={1}>{u.name} <Text style={{color:'#aaa',fontSize:11}}>#{u.employee_id}</Text></Text>
                         </TouchableOpacity>
                       ))}
+                      <Text style={s.mentionHint}>Mentions are limited to this task&apos;s members &amp; followers.</Text>
                     </View>
                   )}
                   <View style={s.commentInput}>
-                    <TextInput style={s.commentField} placeholder="Add comment... (type @ to mention & follow)" value={comment} onChangeText={onCommentChange} multiline testID="comment-input" data-testid="comment-input" />
+                    <TextInput style={s.commentField} placeholder="Add comment... (type @ to mention task members)" value={comment} onChangeText={onCommentChange} multiline testID="comment-input" data-testid="comment-input" />
                     <TouchableOpacity style={s.commentSend} onPress={()=>addComment(detail)} disabled={busy||!comment.trim()} testID="send-comment" data-testid="send-comment">
                       <Ionicons name="send" size={18} color={comment.trim()?Colors.primary:'#ccc'} />
                     </TouchableOpacity>
@@ -606,6 +635,8 @@ const s = StyleSheet.create({
   commentInput:{flexDirection:'row',alignItems:'center',backgroundColor:Colors.cardBackground,borderRadius:10,paddingHorizontal:12,marginTop:8},
   mentionBox:{backgroundColor:Colors.cardBackground,borderRadius:10,borderWidth:1,borderColor:'#C7D2FE',marginTop:8,overflow:'hidden'},
   mentionRow:{flexDirection:'row',alignItems:'center',gap:8,paddingVertical:9,paddingHorizontal:10,borderBottomWidth:1,borderBottomColor:'#EEF2FF'},
+  mentionHint:{fontSize:10,color:'#9CA3AF',paddingHorizontal:10,paddingVertical:6},
+  mentionChip:{color:'#4338CA',fontWeight:'700',backgroundColor:'#EEF2FF'},
   commentField:{flex:1,paddingVertical:10,fontSize:14,color:Colors.text,maxHeight:80},
   commentSend:{padding:8},
   createBtn:{flexDirection:'row',alignItems:'center',gap:6,backgroundColor:Colors.primary,paddingHorizontal:14,paddingVertical:8,borderRadius:10},
