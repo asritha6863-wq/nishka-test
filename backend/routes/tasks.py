@@ -77,6 +77,7 @@ class CommentCreate(BaseModel):
     employee_id: str
     employee_name: Optional[str] = None
     text: str
+    mentions: Optional[List[str]] = None
 
 
 class SubtaskToggle(BaseModel):
@@ -758,19 +759,27 @@ async def add_comment(task_id: str, data: CommentCreate):
         emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0, "name": 1})
         data.employee_name = emp["name"] if emp else data.employee_id
 
+    mentions = [m for m in _as_list(data.mentions) if m]
     comment = {
         "id": uuid.uuid4().hex[:8],
         "employee_id": data.employee_id,
         "employee_name": data.employee_name,
         "text": data.text,
+        "mentions": mentions,
         "created_at": _now(),
     }
 
     await db.tasks.update_one({"task_id": task_id}, {"$push": {"comments": comment}, "$set": {"updated_at": _now()}})
 
-    # Notify everyone involved except the commenter
+    # @mentions auto-follow: add mentioned people (except the commenter) as followers
+    new_followers = [m for m in mentions if m != data.employee_id]
+    if new_followers:
+        await db.tasks.update_one({"task_id": task_id}, {"$addToSet": {"followers": {"$each": new_followers}}})
+        await _notify_task(new_followers, f"You were mentioned in: {task['title']}", f"{data.employee_name}: {data.text[:80]}")
+
+    # Notify everyone else involved except the commenter & the just-mentioned (already notified)
     audience = [task["assigned_by"]] + _as_list(task.get("assigned_to")) + _as_list(task.get("followers"))
-    audience = [a for a in audience if a != data.employee_id]
+    audience = [a for a in audience if a != data.employee_id and a not in new_followers]
     await _notify_task(audience, f"New comment on: {task['title']}", data.text[:100])
 
     return comment

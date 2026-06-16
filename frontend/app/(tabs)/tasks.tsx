@@ -82,6 +82,8 @@ export default function TasksPage() {
   const [filter, setFilter] = useState<string>('active');
   const [detail, setDetail] = useState<Task|null>(null);
   const [comment, setComment] = useState('');
+  const [commentMentions, setCommentMentions] = useState<string[]>([]);
+  const [mentionQuery, setMentionQuery] = useState<string|null>(null);
   const [busy, setBusy] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -165,14 +167,29 @@ export default function TasksPage() {
     } catch (e) { console.error(e); }
   };
 
+  const onCommentChange = (text: string) => {
+    setComment(text);
+    const m = text.match(/@([^\s@]*)$/);
+    setMentionQuery(m ? m[1] : null);
+  };
+  const pickMention = (u: {employee_id:string; name:string}) => {
+    setComment(prev => prev.replace(/@([^\s@]*)$/, `@${u.name} `));
+    setCommentMentions(prev => prev.includes(u.employee_id) ? prev : [...prev, u.employee_id]);
+    setMentionQuery(null);
+  };
+
   const addComment = async (task: Task) => {
     if (!comment.trim()) return;
+    const activeMentions = commentMentions.filter(id => {
+      const u = users.find(x => x.employee_id === id);
+      return u && comment.includes(`@${u.name}`);
+    });
     setBusy(true);
     try {
       await api.post(`/tasks/${task.task_id}/comments`, {
-        employee_id: user?.employee_id, employee_name: user?.name, text: comment.trim()
+        employee_id: user?.employee_id, employee_name: user?.name, text: comment.trim(), mentions: activeMentions,
       });
-      setComment('');
+      setComment(''); setCommentMentions([]); setMentionQuery(null);
       const res = await api.get(`/tasks/${task.task_id}`);
       setDetail(res.data);
     } catch (e) { console.error(e); }
@@ -492,9 +509,19 @@ export default function TasksPage() {
                       <Text style={s.commentBody}>{cm.text}</Text>
                     </View>
                   ))}
+                  {mentionQuery !== null && (
+                    <View style={s.mentionBox} data-testid="mention-dropdown">
+                      {users.filter(u => u.employee_id !== user?.employee_id && (mentionQuery==='' || u.name.toLowerCase().includes(mentionQuery.toLowerCase()) || u.employee_id.includes(mentionQuery))).slice(0,6).map(u => (
+                        <TouchableOpacity key={u.employee_id} style={s.mentionRow} onPress={()=>pickMention(u)} testID={`mention-opt-${u.employee_id}`} data-testid={`mention-opt-${u.employee_id}`}>
+                          <Ionicons name="at" size={14} color="#6366F1" />
+                          <Text style={{fontSize:13,color:Colors.text,flex:1}} numberOfLines={1}>{u.name} <Text style={{color:'#aaa',fontSize:11}}>#{u.employee_id}</Text></Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
                   <View style={s.commentInput}>
-                    <TextInput style={s.commentField} placeholder="Add comment..." value={comment} onChangeText={setComment} multiline data-testid="comment-input" />
-                    <TouchableOpacity style={s.commentSend} onPress={()=>addComment(detail)} disabled={busy||!comment.trim()} data-testid="send-comment">
+                    <TextInput style={s.commentField} placeholder="Add comment... (type @ to mention & follow)" value={comment} onChangeText={onCommentChange} multiline testID="comment-input" data-testid="comment-input" />
+                    <TouchableOpacity style={s.commentSend} onPress={()=>addComment(detail)} disabled={busy||!comment.trim()} testID="send-comment" data-testid="send-comment">
                       <Ionicons name="send" size={18} color={comment.trim()?Colors.primary:'#ccc'} />
                     </TouchableOpacity>
                   </View>
@@ -577,6 +604,8 @@ const s = StyleSheet.create({
   commentTime:{fontSize:10,color:'#999'},
   commentBody:{fontSize:13,color:Colors.text,lineHeight:18},
   commentInput:{flexDirection:'row',alignItems:'center',backgroundColor:Colors.cardBackground,borderRadius:10,paddingHorizontal:12,marginTop:8},
+  mentionBox:{backgroundColor:Colors.cardBackground,borderRadius:10,borderWidth:1,borderColor:'#C7D2FE',marginTop:8,overflow:'hidden'},
+  mentionRow:{flexDirection:'row',alignItems:'center',gap:8,paddingVertical:9,paddingHorizontal:10,borderBottomWidth:1,borderBottomColor:'#EEF2FF'},
   commentField:{flex:1,paddingVertical:10,fontSize:14,color:Colors.text,maxHeight:80},
   commentSend:{padding:8},
   createBtn:{flexDirection:'row',alignItems:'center',gap:6,backgroundColor:Colors.primary,paddingHorizontal:14,paddingVertical:8,borderRadius:10},
