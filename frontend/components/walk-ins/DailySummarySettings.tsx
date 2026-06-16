@@ -76,13 +76,38 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
 
   const sendNow = async (branch?: string, label?: string) => {
     setSaving(true);
+    const key = branch || 'COO';
+    const sentAt = new Date().toISOString();
     try {
       const q = branch ? `&branch=${encodeURIComponent(branch)}` : '';
       const r = await api.post(`/walk-ins/daily-summary/send-now?employee_id=${eid}${q}`);
       const d = r.data || {};
       notify('Summary sent', `${label || 'COO report'} sent to ${d.recipients ?? d.in_app_sent ?? 0} recipient(s).\nIn-app: ${d.in_app_sent ?? 0} · WhatsApp: ${d.whatsapp_sent ?? 0}${(d.whatsapp_failed ? ` (failed ${d.whatsapp_failed})` : '')}`);
+      setDeliveryStatus(p => ({ ...p, [key]: {} }));
+      pollDeliveryStatus(key, sentAt, 0);  // auto-pull TRUE receipts for a few seconds
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send'); }
     setSaving(false);
+  };
+
+  // One-line summary badge of the most recent send's live receipts (COO or a
+  // store) for display under the "Send now" buttons.
+  const sendBadge = (key: string) => {
+    const map = deliveryStatus[key];
+    if (!map || !Object.keys(map).length) return null;
+    const rows = Object.values(map) as any[];
+    const best = (r: any) => deliveryView({ status: 'sent' }, r);
+    const tally: Record<string, number> = {};
+    rows.forEach((r: any) => { const t = best(r).text.split(' ·')[0]; tally[t] = (tally[t] || 0) + 1; });
+    const text = Object.entries(tally).map(([k, v]) => `${v} ${k}`).join('  •  ');
+    const anyFail = rows.some((r: any) => ['failed', 'undelivered'].includes(r.delivery_status));
+    const allRead = rows.every((r: any) => ['read', 'delivered'].includes(r.delivery_status));
+    const color = anyFail ? '#DC2626' : allRead ? '#16A34A' : '#D97706';
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }} testID={`ds-sendbadge-${key}`}>
+        <Ionicons name={anyFail ? 'alert-circle' : allRead ? 'checkmark-done-circle' : 'time-outline'} size={14} color={color} />
+        <Text style={{ fontSize: 12, color, fontWeight: '600' }}>{text}</Text>
+      </View>
+    );
   };
 
   const pollDeliveryStatus = async (canonical: string, since: string | null, attempt: number) => {
@@ -256,6 +281,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
                 </TouchableOpacity>
               </View>
             )}
+            {!!b.can_edit && !testResults[b.canonical] && sendBadge(b.canonical)}
             {!!b.can_edit && testResults[b.canonical] && (
               <View style={s.testResultBox} testID={`ds-testresult-${b.canonical}`} data-testid={`ds-testresult-${b.canonical}`}>
                 <Text style={s.testResultHead}>
@@ -336,6 +362,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             <Ionicons name="paper-plane" size={15} color="#FFF" />
             <Text style={s.sendBtnText}>Send COO report now</Text>
           </TouchableOpacity>
+          {sendBadge('COO')}
         </View>
       )}
 

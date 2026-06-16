@@ -1077,29 +1077,36 @@ async def test_whatsapp_endpoint(employee_id: str = Query(...), branch: str = Qu
 
 @router.get("/test-whatsapp/status")
 async def test_whatsapp_status_endpoint(
-    employee_id: str = Query(...), branch: str = Query(...), since: Optional[str] = None
+    employee_id: str = Query(...), branch: Optional[str] = None, since: Optional[str] = None
 ):
-    """TRUE delivery status for the last test-WhatsApp of a store. Re-resolves
-    the store's recipients server-side (full phones never leave the server) and
-    returns each one's best WhatsApp receipt (pending → sent → delivered → read,
-    or failed) recorded by the Engati delivery webhook since `since` (the
-    `sent_at` from the test response). 'pending' = accepted by Engati but no
-    delivered/read/failed receipt has arrived yet (or the webhook isn't wired)."""
+    """TRUE delivery status for the last manual send/test. Re-resolves recipients
+    server-side (full phones never leave the server) and returns each one's best
+    WhatsApp receipt (pending → sent → delivered → read, or failed) recorded by
+    the Engati delivery webhook since `since` (the send timestamp). branch
+    omitted/'COO' => the COO combined report's recipients. 'pending' = accepted
+    by Engati but no delivered/read/failed receipt yet (or the webhook isn't
+    wired)."""
     from helpers.email_settings import normalize_phone_intl
     from routes.whatsapp_engati import latest_status_for_phone
 
     role = await _get_role(employee_id)
-    canonical = normalize_branch(branch)
-    master = await _branch_master()
-    branch_doc = next((b for b in master if b["canonical"] == canonical), None)
-    if not branch_doc:
-        raise HTTPException(404, f"Unknown branch '{branch}'")
-    if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
-        raise HTTPException(403, "You can only view delivery status for stores you direct.")
-
     settings = await get_summary_settings()
-    rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["manager", "director"], branch_doc)
-    docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
+    if not branch or branch.upper() == "COO":
+        if role not in GLOBAL_EDIT_ROLES:
+            raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can view the COO delivery status.")
+        docs = await _resolve_coo_recipient_docs(settings.get("coo") or {})
+        scope, label = "COO", "All Stores"
+    else:
+        canonical = normalize_branch(branch)
+        master = await _branch_master()
+        branch_doc = next((b for b in master if b["canonical"] == canonical), None)
+        if not branch_doc:
+            raise HTTPException(404, f"Unknown branch '{branch}'")
+        if not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+            raise HTTPException(403, "You can only view delivery status for stores you direct.")
+        rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["manager", "director"], branch_doc)
+        docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
+        scope, label = canonical, branch_doc.get("name") or canonical
 
     results = []
     for d in docs:
@@ -1121,8 +1128,7 @@ async def test_whatsapp_status_endpoint(
     counts = {}
     for r in results:
         counts[r["delivery_status"]] = counts.get(r["delivery_status"], 0) + 1
-    return {"branch": canonical, "label": branch_doc.get("name") or canonical,
-            "results": results, "counts": counts}
+    return {"branch": scope, "label": label, "results": results, "counts": counts}
 
 
 
