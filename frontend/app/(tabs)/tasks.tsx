@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Alert, Modal,
+  ActivityIndicator, RefreshControl, TextInput, Alert, Modal, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,6 +9,12 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { isoToDisplayDateTime } from '../../utils/dateFormat';
+import { DateInput } from '../../components/DateInput';
+
+const notify = (title: string, msg: string) => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`${title}\n\n${msg}`);
+  else Alert.alert(title, msg);
+};
 
 const STATUS_COLORS: Record<string,string> = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444',cancelled:'#9CA3AF'};
 const STATUS_LABELS: Record<string,string> = {created:'New',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',cancelled:'Cancelled'};
@@ -19,13 +25,54 @@ const ACTION_LABELS: Record<string,string> = {accepted:'Accept Task',in_progress
 interface Task {
   task_id: string; title: string; description?: string; status: string;
   priority: string; category: string; due_date?: string; assigned_by: string;
-  assigned_to: string; is_recurring: boolean; recurrence_pattern?: string;
+  assigned_to: string | string[]; followers?: string[]; is_recurring: boolean; recurrence_pattern?: string;
   subtasks?: {idx:number;title:string;completed:boolean;completed_at?:string;completed_by?:string}[];
   comments?: {id:string;employee_id:string;employee_name:string;text:string;created_at:string}[];
   dependencies?: string[]; tags?: string[];
   created_at?: string; accepted_at?: string; completed_at?: string;
   activity_log?: {action:string;by:string;at:string;details:string}[];
 }
+
+const MultiUserSelect = ({ users, selected, onChange, exclude = [], placeholder, testIDPrefix }: {
+  users: {employee_id:string;name:string}[];
+  selected: string[];
+  onChange: (v: string[]) => void;
+  exclude?: string[];
+  placeholder?: string;
+  testIDPrefix: string;
+}) => {
+  const [q, setQ] = useState('');
+  const nameOf = (id:string) => users.find(u=>u.employee_id===id)?.name || id;
+  const avail = users.filter(u =>
+    !selected.includes(u.employee_id) && !exclude.includes(u.employee_id) &&
+    (!q || u.name.toLowerCase().includes(q.toLowerCase()) || u.employee_id.includes(q)));
+  return (
+    <View>
+      {selected.length > 0 && (
+        <View style={{flexDirection:'row',flexWrap:'wrap',gap:6,marginBottom:8}}>
+          {selected.map(id => (
+            <TouchableOpacity key={id} style={[s.chip,s.chipActive,{flexDirection:'row',alignItems:'center',gap:4}]} onPress={()=>onChange(selected.filter(x=>x!==id))} testID={`${testIDPrefix}-sel-${id}`} data-testid={`${testIDPrefix}-sel-${id}`}>
+              <Text style={[s.chipTxt,s.chipTxtActive]} numberOfLines={1}>{nameOf(id)}</Text>
+              <Ionicons name="close" size={12} color="#fff" />
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      <TextInput style={s.formInput} placeholder={placeholder||'Search people...'} value={q} onChangeText={setQ} testID={`${testIDPrefix}-search`} data-testid={`${testIDPrefix}-search`} />
+      {q.length > 0 && (
+        <ScrollView style={s.userList} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          {avail.length === 0 ? <Text style={{padding:10,color:'#999',fontSize:12}}>No matches</Text> :
+            avail.slice(0,30).map(u => (
+              <TouchableOpacity key={u.employee_id} style={s.userRow} onPress={()=>{onChange([...selected,u.employee_id]);setQ('');}} testID={`${testIDPrefix}-opt-${u.employee_id}`} data-testid={`${testIDPrefix}-opt-${u.employee_id}`}>
+                <Ionicons name="person-circle-outline" size={18} color={Colors.textSecondary} />
+                <Text style={{fontSize:13,color:Colors.text,flex:1}} numberOfLines={1}>{u.name} <Text style={{color:'#aaa',fontSize:11}}>#{u.employee_id}</Text></Text>
+              </TouchableOpacity>
+            ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+};
 
 export default function TasksPage() {
   const user = useAuthStore((s) => s.user);
@@ -42,7 +89,9 @@ export default function TasksPage() {
   const [newPriority, setNewPriority] = useState('medium');
   const [newDue, setNewDue] = useState('');
   const [users, setUsers] = useState<{employee_id:string;name:string}[]>([]);
-  const [newAssignee, setNewAssignee] = useState('');
+  const [newAssignees, setNewAssignees] = useState<string[]>([]);
+  const [newFollowers, setNewFollowers] = useState<string[]>([]);
+  const [separateCopies, setSeparateCopies] = useState(false);
   const [templates, setTemplates] = useState<any[]>([]);
   const [selTemplate, setSelTemplate] = useState('');
   const [canCreate, setCanCreate] = useState(false);
@@ -98,7 +147,7 @@ export default function TasksPage() {
       await load();
       setDetail(res.data);
     } catch (e: any) {
-      Alert.alert('Error', e?.response?.data?.detail || 'Failed to update status');
+      notify('Error', e?.response?.data?.detail || 'Failed to update status');
     } finally { setBusy(false); }
   };
 
@@ -133,24 +182,37 @@ export default function TasksPage() {
   };
 
   const createTask = async () => {
-    if (!newTitle.trim()) return Alert.alert('Error', 'Title is required');
-    const assignTo = newAssignee || user?.employee_id;
+    if (!newTitle.trim()) return notify('Error', 'Title is required');
+    const assignees = newAssignees.length ? newAssignees : (user?.employee_id ? [user.employee_id] : []);
+    if (!assignees.length) return notify('Error', 'Select at least one assignee');
+    const tpl = selTemplate ? templates.find((t:any)=>t.template_id===selTemplate) : null;
     setBusy(true);
     try {
-      if (selTemplate) {
-        await api.post(`/tasks/from-template/${selTemplate}?assigned_to=${assignTo}&assigned_by=${user?.employee_id}${newDue?'&due_date='+newDue:''}`);
-      } else {
-        await api.post('/tasks', {
-          title: newTitle.trim(), description: newDesc.trim()||null,
-          assigned_to: assignTo, assigned_by: user?.employee_id,
-          priority: newPriority, due_date: newDue||null, category: 'general',
-        });
-      }
-      setShowCreate(false); setNewTitle(''); setNewDesc(''); setNewPriority('medium'); setNewDue(''); setNewAssignee(''); setSelTemplate('');
+      await api.post('/tasks', {
+        title: newTitle.trim(),
+        description: newDesc.trim()||null,
+        assignees,
+        followers: newFollowers,
+        assigned_by: user?.employee_id,
+        priority: newPriority,
+        due_date: newDue || null,
+        category: tpl?.category || 'general',
+        subtasks: (tpl?.subtasks?.length ? tpl.subtasks.map((st:any)=>({title: st.title})) : null),
+        tags: tpl?.tags || null,
+        is_recurring: tpl?.is_recurring || false,
+        recurrence_pattern: tpl?.recurrence_pattern || null,
+        separate_copies: separateCopies,
+      });
+      setShowCreate(false); setNewTitle(''); setNewDesc(''); setNewPriority('medium'); setNewDue('');
+      setNewAssignees([]); setNewFollowers([]); setSeparateCopies(false); setSelTemplate('');
       load();
-    } catch (e:any) { Alert.alert('Error', e?.response?.data?.detail||'Failed'); }
+    } catch (e:any) { notify('Error', e?.response?.data?.detail||'Failed'); }
     finally { setBusy(false); }
   };
+
+  const nameOf = (id:string) => users.find(u=>u.employee_id===id)?.name || id;
+  const assignedNames = (t:Task) => (Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]).filter(Boolean).map(nameOf).join(', ');
+  const followerNames = (t:Task) => (t.followers||[]).map(nameOf).join(', ');
 
   const fmtDate = (d?: string) => {
     if (!d) return null;
@@ -275,20 +337,26 @@ export default function TasksPage() {
               )}
 
               <View style={s.formGroup}>
-                <Text style={s.formLabel}>Assign To (leave empty = self)</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{maxHeight:40}}>
-                  <View style={{flexDirection:'row',gap:6}}>
-                    <TouchableOpacity style={[s.chip,!newAssignee&&s.chipActive]} onPress={()=>setNewAssignee('')}>
-                      <Text style={[s.chipTxt,!newAssignee&&s.chipTxtActive]}>Self</Text>
-                    </TouchableOpacity>
-                    {users.slice(0,20).map(u => (
-                      <TouchableOpacity key={u.employee_id} style={[s.chip,newAssignee===u.employee_id&&s.chipActive]} onPress={()=>setNewAssignee(u.employee_id)}>
-                        <Text style={[s.chipTxt,newAssignee===u.employee_id&&s.chipTxtActive]} numberOfLines={1}>{u.name}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </ScrollView>
+                <Text style={s.formLabel}>Assign To {newAssignees.length ? `(${newAssignees.length})` : '(leave empty = self)'}</Text>
+                <MultiUserSelect users={users} selected={newAssignees} onChange={setNewAssignees} placeholder="Search employees to assign..." testIDPrefix="assignee" />
               </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.formLabel}>Followers (notified, can&apos;t action){newFollowers.length?` (${newFollowers.length})`:''}</Text>
+                <MultiUserSelect users={users} selected={newFollowers} onChange={setNewFollowers} exclude={newAssignees} placeholder="Search employees to follow..." testIDPrefix="follower" />
+              </View>
+
+              {newAssignees.length > 1 && (
+                <View style={s.formGroup}>
+                  <TouchableOpacity style={s.toggleRow} onPress={()=>setSeparateCopies(v=>!v)} testID="separate-copies-toggle" data-testid="separate-copies-toggle">
+                    <Ionicons name={separateCopies?'checkbox':'square-outline'} size={22} color={separateCopies?Colors.primary:'#ccc'} />
+                    <View style={{flex:1}}>
+                      <Text style={{fontSize:13,fontWeight:'600',color:Colors.text}}>Separate copy per person</Text>
+                      <Text style={{fontSize:11,color:Colors.textSecondary}}>{separateCopies?'Each person gets their own private task to track individually.':'One shared task — everyone sees the same task & status.'}</Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               <View style={s.formGroup}>
                 <Text style={s.formLabel}>Priority</Text>
@@ -303,7 +371,7 @@ export default function TasksPage() {
 
               <View style={s.formGroup}>
                 <Text style={s.formLabel}>Due Date (DD/MM/YYYY)</Text>
-                <TextInput style={s.formInput} placeholder="2026-04-15" value={newDue} onChangeText={setNewDue} />
+                <DateInput style={s.formInput} value={newDue} onChangeISO={setNewDue} testID="new-task-due" />
               </View>
 
               <TouchableOpacity style={s.submitBtn} onPress={createTask} disabled={busy} data-testid="submit-task-btn">
@@ -346,7 +414,9 @@ export default function TasksPage() {
                 {/* Info */}
                 <View style={s.infoGrid}>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Due Date</Text><Text style={s.infoVal}>{fmtDate(detail.due_date) || 'None'}</Text></View>
-                  <View style={s.infoItem}><Text style={s.infoLbl}>Assigned By</Text><Text style={s.infoVal}>{detail.assigned_by}</Text></View>
+                  <View style={s.infoItem}><Text style={s.infoLbl}>Assigned By</Text><Text style={s.infoVal}>{nameOf(detail.assigned_by)}</Text></View>
+                  <View style={s.infoItem} data-testid="detail-assignees"><Text style={s.infoLbl}>Assigned To</Text><Text style={s.infoVal}>{assignedNames(detail) || '—'}</Text></View>
+                  {followerNames(detail) ? <View style={s.infoItem} data-testid="detail-followers"><Text style={s.infoLbl}>Followers</Text><Text style={s.infoVal}>{followerNames(detail)}</Text></View> : null}
                   {detail.is_recurring && <View style={s.infoItem}><Text style={s.infoLbl}>Recurring</Text><Text style={s.infoVal}>{detail.recurrence_pattern}</Text></View>}
                 </View>
 
@@ -484,6 +554,9 @@ const s = StyleSheet.create({
   chipActive:{backgroundColor:Colors.primary,borderColor:Colors.primary},
   chipTxt:{fontSize:12,fontWeight:'600',color:Colors.textSecondary},
   chipTxtActive:{color:'#fff'},
+  userList:{maxHeight:160,marginTop:6,borderWidth:1,borderColor:'#e5e7eb',borderRadius:8,backgroundColor:Colors.cardBackground},
+  userRow:{flexDirection:'row',alignItems:'center',gap:8,paddingVertical:9,paddingHorizontal:10,borderBottomWidth:1,borderBottomColor:'#f0f0f0'},
+  toggleRow:{flexDirection:'row',alignItems:'center',gap:10,backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,borderWidth:1,borderColor:'#e5e7eb'},
   submitBtn:{backgroundColor:Colors.primary,paddingVertical:14,borderRadius:12,alignItems:'center',marginTop:8},
   submitBtnTxt:{color:'#fff',fontSize:15,fontWeight:'700'},
   logRow:{flexDirection:'row',gap:8,paddingVertical:4,borderBottomWidth:1,borderBottomColor:'#f5f5f5'},

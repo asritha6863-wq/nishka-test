@@ -30,11 +30,12 @@ from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from database import db
+from helpers.permissions import is_full_access
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/whatsapp", tags=["WhatsApp (Engati)"])
@@ -247,6 +248,81 @@ async def engati_config_status():
         "delivery_webhook_url": webhook_url,
         "delivery_webhook_configured": bool(token),
     }
+
+
+# ── Editable WhatsApp API connection (RBAC-gated to SuperAdmin / 007) ──
+def _mask_secret(s: str, keep: int = 4) -> str:
+    s = str(s or "")
+    if not s:
+        return ""
+    if len(s) <= keep:
+        return "•" * len(s)
+    return "•" * (len(s) - keep) + s[-keep:]
+
+
+async def _engati_can_edit(employee_id: str) -> bool:
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    role = (u.get("role") if u else "") or ""
+    return is_full_access(employee_id, role)
+
+
+class EngatiConfigUpdate(BaseModel):
+    api_base: Optional[str] = None
+    customer_id: Optional[str] = None
+    bot_key: Optional[str] = None
+    api_key: Optional[str] = None  # secret — only updated when a fresh value is sent
+    sender_number: Optional[str] = None
+    enabled: Optional[bool] = None
+    notification_template_name: Optional[str] = None
+
+
+@router.get("/engati/config")
+async def engati_get_config(employee_id: str):
+    """Full WhatsApp API config for the settings UI (secret masked). RBAC-gated."""
+    if not await _engati_can_edit(employee_id):
+        return {"can_edit": False}
+    cfg = await db["notification_channels"].find_one(
+        {"channel": "whatsapp", "provider": "engati"}, {"_id": 0}
+    ) or {}
+    return {
+        "can_edit": True,
+        "configured": bool(cfg.get("api_key") and cfg.get("customer_id") and cfg.get("bot_key")),
+        "api_base": cfg.get("api_base") or "https://app.connectpanels.com",
+        "customer_id": cfg.get("customer_id") or "",
+        "bot_key": cfg.get("bot_key") or "",
+        "api_key_masked": _mask_secret(cfg.get("api_key")),
+        "api_key_set": bool(cfg.get("api_key")),
+        "sender_number": cfg.get("sender_number") or "",
+        "enabled": cfg.get("enabled", True),
+        "notification_template_name": cfg.get("notification_template_name") or "",
+        "updated_at": cfg.get("updated_at"),
+    }
+
+
+@router.put("/engati/config")
+async def engati_put_config(update: EngatiConfigUpdate, employee_id: str):
+    if not await _engati_can_edit(employee_id):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin / Owner can edit WhatsApp API settings.")
+    patch = {k: v for k, v in update.dict().items() if v is not None}
+    # Never overwrite the stored API key with an empty value or the masked placeholder.
+    if "api_key" in patch:
+        ak = str(patch["api_key"]).strip()
+        if not ak or set(ak) <= {"•"}:
+            patch.pop("api_key")
+        else:
+            patch["api_key"] = ak
+    for k in ("api_base", "customer_id", "bot_key", "sender_number", "notification_template_name"):
+        if k in patch and isinstance(patch[k], str):
+            patch[k] = patch[k].strip()
+    if not patch:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    patch["channel"] = "whatsapp"
+    patch["provider"] = "engati"
+    patch["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db["notification_channels"].update_one(
+        {"channel": "whatsapp", "provider": "engati"}, {"$set": patch}, upsert=True
+    )
+    return await engati_get_config(employee_id)
 
 
 # ── TRUE delivery receipts (inbound status webhook) ───────────────

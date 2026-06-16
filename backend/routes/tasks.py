@@ -36,8 +36,11 @@ class SubtaskModel(BaseModel):
 class TaskCreate(BaseModel):
     title: str
     description: Optional[str] = None
-    assigned_to: str
+    assigned_to: Optional[str] = None          # legacy single-assignee (kept for back-compat)
+    assignees: Optional[List[str]] = None       # multi-assignee (preferred)
+    followers: Optional[List[str]] = None       # observers — notified, can't action
     assigned_by: str
+    separate_copies: bool = False               # create one private task copy per assignee
     due_date: Optional[str] = None
     priority: str = "medium"
     category: str = "general"
@@ -54,6 +57,8 @@ class TaskUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     assigned_to: Optional[str] = None
+    assignees: Optional[List[str]] = None
+    followers: Optional[List[str]] = None
     due_date: Optional[str] = None
     priority: Optional[str] = None
     category: Optional[str] = None
@@ -86,59 +91,104 @@ def _log_entry(action, by, details=None):
     return {"action": action, "by": by, "at": _now(), "details": details or ""}
 
 
+def _as_list(v):
+    """Coerce an assignee/follower value (str | list | None) into a clean id list."""
+    if v is None:
+        return []
+    if isinstance(v, list):
+        return [str(x) for x in v if x]
+    return [str(v)] if v else []
+
+
+async def _assigner_name(assigned_by: str) -> str:
+    a = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "name": 1})
+    return a["name"] if a else assigned_by
+
+
+async def _notify_task(recipients, title: str, message: str):
+    """Best-effort 'task' notification to each unique recipient."""
+    seen = set()
+    for rid in recipients or []:
+        rid = str(rid) if rid else ""
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        try:
+            await create_notification(
+                title=title, message=message,
+                notification_type="task", recipient_employee_id=rid,
+            )
+        except Exception:
+            pass
+
+
 # ============ CRUD ============
 
 @router.post("")
 async def create_task(task: TaskCreate):
-    task_id = f"TASK-{uuid.uuid4().hex[:8].upper()}"
+    assignees = _as_list(task.assignees) or _as_list(task.assigned_to)
+    if not assignees:
+        raise HTTPException(status_code=400, detail="At least one assignee is required")
+    followers = [f for f in _as_list(task.followers) if f not in assignees]
     now = _now()
+    assigner_name = await _assigner_name(task.assigned_by)
 
-    subtasks = []
+    base_subtasks = []
     if task.subtasks:
         for i, st in enumerate(task.subtasks):
-            subtasks.append({"idx": i, "title": st.title, "completed": False, "completed_at": None, "completed_by": None})
+            base_subtasks.append({"idx": i, "title": st.title, "completed": False, "completed_at": None, "completed_by": None})
 
-    doc = {
-        "task_id": task_id,
-        "title": task.title,
-        "description": task.description,
-        "assigned_to": task.assigned_to,
-        "assigned_by": task.assigned_by,
-        "due_date": task.due_date,
-        "priority": task.priority,
-        "category": task.category,
-        "branch_id": task.branch_id,
-        "department": task.department,
-        "status": "created",
-        "is_recurring": task.is_recurring,
-        "recurrence_pattern": task.recurrence_pattern,
-        "subtasks": subtasks,
-        "dependencies": task.dependencies or [],
-        "tags": task.tags or [],
-        "comments": [],
-        "activity_log": [_log_entry("created", task.assigned_by, f"Task assigned to {task.assigned_to}")],
-        "created_at": now,
-        "updated_at": now,
-        "accepted_at": None,
-        "submitted_at": None,
-        "completed_at": None,
-    }
+    def _build(assigned_value, group=None):
+        doc = {
+            "task_id": f"TASK-{uuid.uuid4().hex[:8].upper()}",
+            "title": task.title,
+            "description": task.description,
+            "assigned_to": assigned_value,
+            "followers": list(followers),
+            "assigned_by": task.assigned_by,
+            "due_date": task.due_date,
+            "priority": task.priority,
+            "category": task.category,
+            "branch_id": task.branch_id,
+            "department": task.department,
+            "status": "created",
+            "is_recurring": task.is_recurring,
+            "recurrence_pattern": task.recurrence_pattern,
+            "subtasks": [dict(st) for st in base_subtasks],
+            "dependencies": task.dependencies or [],
+            "tags": task.tags or [],
+            "comments": [],
+            "activity_log": [_log_entry("created", task.assigned_by, f"Task assigned to {', '.join(assigned_value)}")],
+            "created_at": now,
+            "updated_at": now,
+            "accepted_at": None,
+            "submitted_at": None,
+            "completed_at": None,
+        }
+        if group:
+            doc["bulk_assign_group"] = group
+        return doc
 
+    prio = (task.priority or "medium").upper()
+
+    # Mode (b): one private copy per assignee
+    if task.separate_copies and len(assignees) > 1:
+        created = []
+        for emp in assignees:
+            doc = _build([emp], group=now)
+            await db.tasks.insert_one(doc)
+            doc.pop("_id", None)
+            created.append(doc)
+            await _notify_task([emp], f"New task: {task.title}", f"Assigned by {assigner_name}. Priority: {prio}")
+        await _notify_task(followers, f"You're following: {task.title}", f"{assigner_name} assigned this to {len(assignees)} people.")
+        return {"message": f"Created {len(created)} task copies", "tasks": created, "count": len(created)}
+
+    # Mode (a): one shared task with multiple assignees
+    doc = _build(assignees)
     await db.tasks.insert_one(doc)
-
-    try:
-        assigner = await db.users.find_one({"employee_id": task.assigned_by}, {"_id": 0, "name": 1})
-        assigner_name = assigner["name"] if assigner else task.assigned_by
-        await create_notification(
-            db, task.assigned_to,
-            f"New task: {task.title}",
-            f"Assigned by {assigner_name}. Priority: {task.priority.upper()}",
-            "task"
-        )
-    except Exception:
-        pass
-
     doc.pop("_id", None)
+    await _notify_task(assignees, f"New task: {task.title}", f"Assigned by {assigner_name}. Priority: {prio}")
+    await _notify_task(followers, f"You're following: {task.title}", f"Assigned by {assigner_name}. Priority: {prio}")
     return doc
 
 
@@ -472,7 +522,8 @@ async def create_task_from_template(template_id: str, assigned_to: str = Query(.
         "task_id": task_id,
         "title": tpl["name"],
         "description": tpl.get("description"),
-        "assigned_to": assigned_to,
+        "assigned_to": [assigned_to],
+        "followers": [],
         "assigned_by": assigned_by,
         "due_date": due_date,
         "priority": tpl.get("priority", "medium"),
@@ -495,12 +546,8 @@ async def create_task_from_template(template_id: str, assigned_to: str = Query(.
 
     await db.tasks.insert_one(doc)
 
-    try:
-        assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0, "name": 1})
-        assigner_name = assigner["name"] if assigner else assigned_by
-        await create_notification(db, assigned_to, f"New task: {tpl['name']}", f"Assigned by {assigner_name}. Priority: {tpl.get('priority','medium').upper()}", "task")
-    except Exception:
-        pass
+    assigner_name = await _assigner_name(assigned_by)
+    await _notify_task([assigned_to], f"New task: {tpl['name']}", f"Assigned by {assigner_name}. Priority: {tpl.get('priority','medium').upper()}")
 
     doc.pop("_id", None)
     return doc
@@ -555,7 +602,8 @@ async def bulk_assign_tasks(payload: BulkAssign):
             "task_id": task_id,
             "title": title,
             "description": description,
-            "assigned_to": emp_id,
+            "assigned_to": [emp_id],
+            "followers": [],
             "assigned_by": payload.assigned_by,
             "due_date": payload.due_date,
             "priority": priority,
@@ -580,10 +628,7 @@ async def bulk_assign_tasks(payload: BulkAssign):
         doc.pop("_id", None)
         created.append(task_id)
 
-        try:
-            await create_notification(db, emp_id, f"New task: {title}", f"Assigned by {assigner_name}. Priority: {priority.upper()}", "task")
-        except Exception:
-            pass
+        await _notify_task([emp_id], f"New task: {title}", f"Assigned by {assigner_name}. Priority: {priority.upper()}")
 
     return {"message": f"Bulk assigned {len(created)} tasks", "task_ids": created, "employee_count": len(payload.employee_ids)}
 
@@ -599,6 +644,12 @@ async def get_task(task_id: str):
 @router.put("/{task_id}")
 async def update_task(task_id: str, data: TaskUpdate):
     update = {k: v for k, v in data.dict().items() if v is not None}
+    # Multi-assignee: store the list under `assigned_to` (Mongo equality match
+    # on an array still works for `{"assigned_to": eid}` lookups).
+    if "assignees" in update:
+        update["assigned_to"] = _as_list(update.pop("assignees"))
+    if "followers" in update:
+        update["followers"] = _as_list(update["followers"])
     if not update:
         raise HTTPException(status_code=400, detail="No fields to update")
     update["updated_at"] = _now()
@@ -651,13 +702,12 @@ async def update_status(task_id: str, data: StatusUpdate):
     await db.tasks.update_one({"task_id": task_id}, {"$set": updates, "$push": {"activity_log": log}})
 
     # Notify
-    try:
-        if new_status in ("under_review",):
-            await create_notification(db, task["assigned_by"], f"Task submitted for review: {task['title']}", f"By {data.employee_id}", "task")
-        elif new_status in ("approved", "rejected"):
-            await create_notification(db, task["assigned_to"], f"Task {new_status}: {task['title']}", data.notes or "", "task")
-    except Exception:
-        pass
+    assignees = _as_list(task.get("assigned_to"))
+    followers = _as_list(task.get("followers"))
+    if new_status == "under_review":
+        await _notify_task([task["assigned_by"]] + followers, f"Task submitted for review: {task['title']}", f"By {data.employee_id}")
+    elif new_status in ("approved", "rejected"):
+        await _notify_task(assignees + followers, f"Task {new_status}: {task['title']}", data.notes or "")
 
     return await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
 
@@ -684,12 +734,10 @@ async def add_comment(task_id: str, data: CommentCreate):
 
     await db.tasks.update_one({"task_id": task_id}, {"$push": {"comments": comment}, "$set": {"updated_at": _now()}})
 
-    # Notify the other party
-    try:
-        notify_to = task["assigned_by"] if data.employee_id == task["assigned_to"] else task["assigned_to"]
-        await create_notification(db, notify_to, f"New comment on: {task['title']}", data.text[:100], "task")
-    except Exception:
-        pass
+    # Notify everyone involved except the commenter
+    audience = [task["assigned_by"]] + _as_list(task.get("assigned_to")) + _as_list(task.get("followers"))
+    audience = [a for a in audience if a != data.employee_id]
+    await _notify_task(audience, f"New comment on: {task['title']}", data.text[:100])
 
     return comment
 

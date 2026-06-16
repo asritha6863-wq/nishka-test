@@ -18,6 +18,7 @@ import { leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { DateInput } from '../../components/DateInput';
 
 const LEAVE_TYPES = [
   { key: 'annual', label: 'Annual Leave', description: 'Paid vacation leave', color: '#3B82F6', icon: 'sunny-outline' },
@@ -149,13 +150,12 @@ export default function RequestLeave() {
           <View style={styles.dateRow}>
             <View style={styles.dateInput}>
               <Text style={styles.dateLabel}>Start Date</Text>
-              <TextInput
+              <DateInput
                 style={styles.dateField}
                 value={startDate}
-                onChangeText={setStartDate}
-                placeholder="DD/MM/YYYY"
+                onChangeISO={setStartDate}
                 placeholderTextColor={Colors.textSecondary}
-                data-testid="start-date-input"
+                testID="start-date-input"
               />
             </View>
             <View style={styles.dateArrow}>
@@ -163,13 +163,12 @@ export default function RequestLeave() {
             </View>
             <View style={styles.dateInput}>
               <Text style={styles.dateLabel}>End Date</Text>
-              <TextInput
+              <DateInput
                 style={styles.dateField}
                 value={endDate}
-                onChangeText={setEndDate}
-                placeholder="DD/MM/YYYY"
+                onChangeISO={setEndDate}
                 placeholderTextColor={Colors.textSecondary}
-                data-testid="end-date-input"
+                testID="end-date-input"
               />
             </View>
           </View>

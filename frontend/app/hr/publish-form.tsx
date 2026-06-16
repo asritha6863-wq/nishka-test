@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { ROLE_FILTERS } from '../../constants/roles';
 import { BackButton } from '../../components/BackButton';
+import { DateInput } from '../../components/DateInput';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const AVAILABLE_ROLES = ROLE_FILTERS.map((r) => ({ key: r.id, label: r.label }));
@@ -350,22 +351,20 @@ export default function PublishForm() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Assessment Period</Text>
           <Text style={styles.label}>Start Date</Text>
-          <TextInput
+          <DateInput
             style={styles.input}
             value={startDate}
-            onChangeText={setStartDate}
-            placeholder="YYYY-MM-DD"
+            onChangeISO={setStartDate}
             placeholderTextColor={Colors.textDisabled}
-            data-testid="publish-form-start-date"
+            testID="publish-form-start-date"
           />
           <Text style={styles.label}>End Date</Text>
-          <TextInput
+          <DateInput
             style={styles.input}
             value={endDate}
-            onChangeText={setEndDate}
-            placeholder="YYYY-MM-DD"
+            onChangeISO={setEndDate}
             placeholderTextColor={Colors.textDisabled}
-            data-testid="publish-form-end-date"
+            testID="publish-form-end-date"
           />
           <View style={styles.dateInfo}>
             <Text style={{ fontSize: 16, color: Colors.info }}>i</Text>

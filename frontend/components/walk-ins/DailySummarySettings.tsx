@@ -30,6 +30,33 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const pollRef = React.useRef<Record<string, boolean>>({});
   const [log, setLog] = useState<any>(null);
   const [logLoading, setLogLoading] = useState(false);
+  const [waApi, setWaApi] = useState<any>(null);
+  const [waEdits, setWaEdits] = useState<Record<string, string>>({});
+  const loadWaApi = async () => {
+    try { const r = await api.get(`/whatsapp/engati/config?employee_id=${eid}`); setWaApi(r.data); }
+    catch { setWaApi(null); }
+  };
+  const saveWaApiPatch = async (patch: any = {}) => {
+    setSaving(true);
+    try {
+      const cfg = waApi || {};
+      const body: any = {
+        api_base: waEdits.api_base ?? cfg.api_base,
+        customer_id: waEdits.customer_id ?? cfg.customer_id,
+        bot_key: waEdits.bot_key ?? cfg.bot_key,
+        sender_number: waEdits.sender_number ?? cfg.sender_number,
+        notification_template_name: waEdits.notification_template_name ?? cfg.notification_template_name,
+        enabled: cfg.enabled,
+        ...patch,
+      };
+      if (waEdits.api_key) body.api_key = waEdits.api_key;
+      await api.put(`/whatsapp/engati/config?employee_id=${eid}`, body);
+      setWaEdits({});
+      await loadWaApi();
+      notify('Saved', 'WhatsApp API settings updated.');
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to save WhatsApp API settings'); }
+    setSaving(false);
+  };
   const loadLog = async () => {
     setLogLoading(true);
     try { const r = await api.get(`/walk-ins/daily-summary/delivery-log?employee_id=${eid}`); setLog(r.data); }
@@ -42,6 +69,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     try {
       const r = await api.get(`/walk-ins/daily-summary/settings?employee_id=${eid}`);
       setData(r.data);
+      loadWaApi();
       if (r.data?.can_edit_global) {
         try {
           const cr = await api.get(`/walk-ins/daily-summary/recipient-candidates?employee_id=${eid}`);
@@ -412,6 +440,56 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             </TouchableOpacity>
           </View>
           <Text style={[s.note, { color: WColors.textLight }]}>Sends the real template (with today&apos;s live numbers) to YOUR WhatsApp only — verify the layout before the nightly auto-send relies on it.</Text>
+        </View>
+      )}
+
+      {waApi?.can_edit && (
+        <View style={s.section} testID="ds-wa-api-card" data-testid="ds-wa-api-card">
+          <View style={s.rowBetween}>
+            <Text style={s.sectionTitle}>WhatsApp API connection</Text>
+            <Switch value={waApi.enabled !== false} onValueChange={(v) => saveWaApiPatch({ enabled: v })} testID="ds-wa-api-enabled" />
+          </View>
+          <Text style={s.desc}>
+            ConnectPanels / Engati Broadcast API credentials used to deliver WhatsApp reports & alerts.
+            {waApi.configured ? ' Currently configured.' : ' Not configured yet.'} Edit here instead of the database.
+          </Text>
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>API base URL</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" placeholder="https://app.connectpanels.com"
+            value={waEdits.api_base ?? (waApi.api_base || '')} onChangeText={(v) => setWaEdits(p => ({ ...p, api_base: v }))}
+            testID="ds-wa-api-base" data-testid="ds-wa-api-base" />
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Customer ID</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" placeholder="customer_id"
+            value={waEdits.customer_id ?? (waApi.customer_id || '')} onChangeText={(v) => setWaEdits(p => ({ ...p, customer_id: v }))}
+            testID="ds-wa-api-customer" data-testid="ds-wa-api-customer" />
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Bot key</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" placeholder="bot_key"
+            value={waEdits.bot_key ?? (waApi.bot_key || '')} onChangeText={(v) => setWaEdits(p => ({ ...p, bot_key: v }))}
+            testID="ds-wa-api-botkey" data-testid="ds-wa-api-botkey" />
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>API key (secret){waApi.api_key_set ? `  •  saved: ${waApi.api_key_masked}` : ''}</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" secureTextEntry
+            placeholder={waApi.api_key_set ? 'Leave blank to keep current key' : 'Enter API key'}
+            value={waEdits.api_key ?? ''} onChangeText={(v) => setWaEdits(p => ({ ...p, api_key: v }))}
+            testID="ds-wa-api-key" data-testid="ds-wa-api-key" />
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Sender number</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" placeholder="+9715..."
+            value={waEdits.sender_number ?? (waApi.sender_number || '')} onChangeText={(v) => setWaEdits(p => ({ ...p, sender_number: v }))}
+            testID="ds-wa-api-sender" data-testid="ds-wa-api-sender" />
+
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Default notification template</Text>
+          <TextInput style={[s.input, { textAlign: 'left', marginTop: 4 }]} autoCapitalize="none" placeholder="e.g. nishka_one_alert"
+            value={waEdits.notification_template_name ?? (waApi.notification_template_name || '')} onChangeText={(v) => setWaEdits(p => ({ ...p, notification_template_name: v }))}
+            testID="ds-wa-api-template" data-testid="ds-wa-api-template" />
+
+          <TouchableOpacity style={s.sendBtnWide} onPress={() => saveWaApiPatch()} disabled={saving} testID="ds-wa-api-save" data-testid="ds-wa-api-save">
+            <Ionicons name="save" size={15} color="#FFF" />
+            <Text style={s.sendBtnText}>{saving ? 'Saving…' : 'Save WhatsApp API settings'}</Text>
+          </TouchableOpacity>
+          <Text style={[s.note, { color: WColors.textLight }]}>Only SuperAdmin / Owner can view & edit these credentials.</Text>
         </View>
       )}
 

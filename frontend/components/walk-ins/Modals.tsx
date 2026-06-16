@@ -3,6 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, TextInput, Modal, ActivityInd
 import { Ionicons } from '@expo/vector-icons';
 import { WColors, formatHour } from './constants';
 import { styles } from './styles';
+import { DateInput } from '../DateInput';
 
 interface BulkEntryModalProps {
   visible: boolean;
@@ -38,7 +39,8 @@ export const BulkEntryModal: React.FC<BulkEntryModalProps> = ({
           </View>
           <View style={{ flex: 1, marginLeft: 10 }}>
             <Text style={{ fontSize: 11, fontWeight: '600', color: WColors.text, marginBottom: 4 }}>Date</Text>
-            <TextInput style={styles.input} value={entryDate} onChangeText={setEntryDate} placeholder="YYYY-MM-DD" />
+            <DateInput style={styles.input} value={entryDate} onChangeISO={setEntryDate} testID="bulk-entry-date" />
+            <Text style={{ fontSize: 9, color: WColors.textLight, marginTop: 2 }}>DD/MM/YYYY</Text>
           </View>
         </View>
         <ScrollView style={{ flex: 1 }}>
