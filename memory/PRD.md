@@ -1,6 +1,8 @@
 # Nishka One — Product Requirements Document
 
-> **Latest (2026-06-16 fork):** Tasks module now supports multiple assignees (shared task) AND a "separate copy per person" mode, plus a Followers list (notified, can't action). All date inputs across Tasks, Leave Request, HR Publish-Form and Walk-In bulk entry use a strict masked DD/MM/YYYY input (`components/DateInput.tsx`). Added a SuperAdmin/Owner-only WhatsApp API connection settings card (Walk-Ins → Settings) backed by `GET/PUT /api/whatsapp/engati/config`. Also fixed a long-standing silent bug where task notifications never fired (wrong `create_notification` signature). See CHANGELOG.md for details.
+> **Latest (2026-06-16 fork):** Tasks module now supports multiple assignees (shared task) AND a "separate copy per person" mode, plus a Followers list (notified, can't action). All date inputs across Tasks, Leave Request, HR Publish-Form, HR Create-User and Walk-In bulk entry use a strict masked DD/MM/YYYY input (`components/DateInput.tsx`). Added a SuperAdmin/Owner-only WhatsApp API connection settings card (Walk-Ins → Settings) backed by `GET/PUT /api/whatsapp/engati/config`. Added a "Following" tab + "Watch this task" toggle + @mention auto-follow with task-scoped picker & highlighted chips. Also fixed a long-standing silent bug where task notifications never fired (wrong `create_notification` signature). See CHANGELOG.md for details.
+>
+> **RESOLVED (v213.159 stale note):** The two "pending user decision" items in the v213.159 entry below are ALREADY IMPLEMENTED & verified live (v213.160/162/176/177): (a) the Set-Targets/Performance grid lists every active sales-eligible employee incl. ZERO-sales rows; (b) sellers display under their PRIMARY SALES/invoice branch (zero-sales roster fall back to HR branch). User re-confirmed both on 2026-06-16. No further code change — production will reflect this after redeploy.
 
 
 ## Original Problem Statement
