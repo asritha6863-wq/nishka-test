@@ -50,6 +50,11 @@ DEFAULT_DAILY_SUMMARY = {
     # recipient_ids: explicit employee_ids that receive the combined report.
     # When empty, falls back to ALL coo-role users (legacy behaviour).
     "coo": {"enabled": True, "send_time": "22:00", "mode": "combined", "recipient_ids": []},
+    # WhatsApp multi-line APPROVED-template mode. When template_mode is on AND
+    # the matching template name is set, that report is sent via the approved
+    # ConnectPanels template (line-breaks live in the approved body; we pass
+    # single-line values), instead of the WhatsApp-safe single-line text.
+    "whatsapp": {"template_mode": False, "coo_template_name": "", "branch_template_name": ""},
 }
 
 _task = None
@@ -77,6 +82,7 @@ async def get_summary_settings() -> dict:
     merged["coo"] = {**DEFAULT_DAILY_SUMMARY["coo"], **(doc.get("coo") or {})}
     merged["branch_send_times"] = doc.get("branch_send_times") or {}
     merged["branch_channels"] = doc.get("branch_channels") or {}
+    merged["whatsapp"] = {**DEFAULT_DAILY_SUMMARY["whatsapp"], **(doc.get("whatsapp") or {})}
     return merged
 
 
@@ -306,20 +312,57 @@ def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs) -> str:
     )
 
 
-async def _build_branch_report(canonical: str, label: str, now: datetime) -> tuple:
-    """(message, today_stats, bill_stats) for one store — today's walk-in count
-    vs yesterday (growth/low), plus the latest available day's Bill-Link
-    (walk-ins, net bills, conversion %; ⚠️ when under 50%)."""
+async def _branch_report_data(canonical: str, now: datetime) -> dict:
+    """Shared numbers for ONE store's report (single-line, multi-line in-app,
+    and WhatsApp template params): today's walk-ins, yesterday's walk-ins (for
+    the trend) and the latest available day's Bill-Link stats."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
     bill_date = await _latest_bill_date(yest)
     t_rows = [e for e in await _all_entries_today(t_date) if normalize_branch(e.get("branch")) == canonical]
     y_rows = [e for e in await _all_entries_today(y_date) if normalize_branch(e.get("branch")) == canonical]
     b_rows = [e for e in await _all_entries_today(bill_date) if normalize_branch(e.get("branch")) == canonical]
-    b_bills = (await _bills_by_branch(bill_date)).get(canonical)
-    today_s = {"walk_ins": len(t_rows)}
-    bill_s = _branch_day_stats(b_rows, b_bills)
-    msg = _branch_report_message(label, len(t_rows), len(y_rows), _disp(bill_date), bill_s)
+    bill_s = _branch_day_stats(b_rows, (await _bills_by_branch(bill_date)).get(canonical))
+    return {
+        "today_date": _disp(t_date), "bill_date": _disp(bill_date),
+        "today_wi": len(t_rows), "yest_wi": len(y_rows), "bill_s": bill_s,
+    }
+
+
+def _branch_template_params(label: str, data: dict) -> List[str]:
+    """6 single-line values for the approved per-store template body.
+    {{1}} today date, {{2}} store, {{3}} today walk-ins+trend, {{4}} bill date,
+    {{5}} store, {{6}} yesterday 'wi - bills - conv%'."""
+    bs = data["bill_s"]
+    p = [
+        data["today_date"], label,
+        f"{data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
+        data["bill_date"], label,
+        f"{bs['walk_ins']} walk-ins - {bs['bills']} bills - {bs['bill_conv_rate']}% conv",
+    ]
+    return [_safe_param(x) for x in p]
+
+
+def _branch_multiline_message(label: str, data: dict) -> str:
+    """Readable multi-line per-store report for the in-app notification."""
+    bs = data["bill_s"]
+    return "\n".join([
+        "*Daily Walk-In Report*", "",
+        f"*TODAY ({data['today_date']})*",
+        f"{label}: {data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
+        "", "*Walk-In & Bill Report*",
+        f"*YESTERDAY ({data['bill_date']})*",
+        f"{label}: {bs['walk_ins']} walk-ins - {bs['bills']} bills - {bs['bill_conv_rate']}% conv",
+    ])
+
+
+async def _build_branch_report(canonical: str, label: str, now: datetime) -> tuple:
+    """(single-line message, today_stats, bill_stats) for one store — kept for
+    the single-line fallback path and the /preview endpoint."""
+    data = await _branch_report_data(canonical, now)
+    today_s = {"walk_ins": data["today_wi"]}
+    bill_s = data["bill_s"]
+    msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], bill_s)
     return msg, today_s, bill_s
 
 
@@ -368,9 +411,11 @@ async def _build_coo_report(now: datetime) -> tuple:
     return " | ".join(bits), company, len(pb)
 
 
-# Fixed store order for the approved multi-line WhatsApp template ({{2}}..{{6}}
-# = today walk-ins; {{9}}..{{13}} = yesterday wi·bills·conv%). Must match the
-# store lines in the ConnectPanels-approved template body.
+# Fixed store order for the approved multi-line WhatsApp templates. The combined
+# template body lists these 5 stores in THIS order under both the TODAY section
+# ({{3}}..{{7}} = today walk-ins) and the YESTERDAY section ({{10}}..{{14}} =
+# 'wi - bills - conv%'). Must match the store lines in the ConnectPanels-approved
+# template body EXACTLY (a fixed-variable template can't reorder at runtime).
 REPORT_STORES = ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SILVER-MUSSAFAH"]
 
 
@@ -382,11 +427,9 @@ def _safe_param(s) -> str:
     return s or "0"
 
 
-async def _build_coo_template_params(now: datetime) -> List[str]:
-    """13 single-line values for the approved multi-line report template.
-    Order = {{1}} today total+trend, {{2}}-{{6}} per-store today walk-ins,
-    {{7}} bill date, {{8}} yesterday total, {{9}}-{{13}} per-store yesterday
-    'wi · bills · conv%' (⚠️ under 50%)."""
+async def _coo_report_data(now: datetime) -> dict:
+    """Shared numbers for the combined all-stores report (multi-line in-app +
+    WhatsApp template params). Fixed store order = REPORT_STORES."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
     bill_date = await _latest_bill_date(yest)
@@ -398,26 +441,59 @@ async def _build_coo_template_params(now: datetime) -> List[str]:
     def wi(entries, store):
         return sum(1 for e in entries if normalize_branch(e.get("branch")) == store)
 
-    t_total = sum(wi(t_entries, s) for s in REPORT_STORES)
+    today_ps = {s: wi(t_entries, s) for s in REPORT_STORES}
+    t_total = sum(today_ps.values())
     y_total = sum(wi(y_entries, s) for s in REPORT_STORES)
-    store_bill, b_tot_wi, b_tot_bills = {}, 0, 0
+
+    bill_ps, b_tot_wi, b_tot_bills = {}, 0, 0
     for s in REPORT_STORES:
         rows = [e for e in b_entries if normalize_branch(e.get("branch")) == s]
         st = _branch_day_stats(rows, b_bills.get(s))
-        store_bill[s] = st
+        bill_ps[s] = st
         b_tot_wi += st["walk_ins"]
         b_tot_bills += st["bills"]
     b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
 
-    params = [f"{t_total} ({_trend(t_total, y_total)})"]
-    params += [str(wi(t_entries, s)) for s in REPORT_STORES]
-    params.append(_disp(bill_date))
-    params.append(f"{b_tot_wi} walk-ins · {b_tot_bills} bills · {b_conv}%")
+    return {
+        "today_date": _disp(t_date), "bill_date": _disp(bill_date),
+        "t_total": t_total, "y_total": y_total,
+        "today_ps": today_ps, "bill_ps": bill_ps,
+        "b_tot_wi": b_tot_wi, "b_tot_bills": b_tot_bills, "b_conv": b_conv,
+    }
+
+
+def _coo_template_params(data: dict) -> List[str]:
+    """14 single-line values for the approved combined-report template body.
+    {{1}} today date, {{2}} today total+trend, {{3}}-{{7}} per-store today
+    walk-ins, {{8}} bill date, {{9}} yesterday total, {{10}}-{{14}} per-store
+    yesterday 'wi - bills - conv%'. Store order = REPORT_STORES."""
+    p = [data["today_date"],
+         f"{data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})"]
+    p += [str(data["today_ps"][s]) for s in REPORT_STORES]
+    p.append(data["bill_date"])
+    p.append(f"{data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
     for s in REPORT_STORES:
-        st = store_bill[s]
-        warn = " ⚠️" if (st["walk_ins"] > 0 and st["bill_conv_rate"] < 50) else ""
-        params.append(f"{st['walk_ins']} · {st['bills']} bills · {st['bill_conv_rate']}%{warn}")
-    return [_safe_param(p) for p in params]
+        st = data["bill_ps"][s]
+        p.append(f"{st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+    return [_safe_param(x) for x in p]
+
+
+def _coo_multiline_message(data: dict) -> str:
+    """Readable multi-line report for the in-app notification (no WhatsApp
+    line-break constraints here). Mirrors the approved WhatsApp template."""
+    lines = [
+        "*Daily Walk-In Report — All Stores*", "",
+        f"*TODAY ({data['today_date']})*",
+        f"TOTAL: {data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})",
+    ]
+    lines += [f"- {s}: {data['today_ps'][s]}" for s in REPORT_STORES]
+    lines += ["", "*Walk-In & Bill Report - All Stores*",
+              f"*YESTERDAY ({data['bill_date']})*",
+              f"TOTAL: {data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv"]
+    for s in REPORT_STORES:
+        st = data["bill_ps"][s]
+        lines.append(f"- {s}: {st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+    return "\n".join(lines)
 
 
 # ── Dispatch (in-app + WhatsApp) ─────────────────────────────────
@@ -584,7 +660,8 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
     all_ids = list(rec["manager"] | rec["director"])
     docs = await _load_recipient_docs(all_ids)
 
-    msg, summ, _yest_s = await _build_branch_report(canonical, label, now)
+    data = await _branch_report_data(canonical, now)
+    summ = {"walk_ins": data["today_wi"]}
     # Only auto-send a store summary when that store actually recorded walk-ins
     # today — avoids spamming the store's director with an empty digest.
     # Manual/test sends (force=True) still go through.
@@ -592,7 +669,17 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
         return {"branch": canonical, "label": label, "skipped": True, "reason": "no walk-ins recorded today"}
     title = f"Daily Walk-Ins — {label}"
 
-    disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical), f"{canonical}_{fire_date}")
+    wa_cfg = settings.get("whatsapp") or {}
+    use_tpl = bool(wa_cfg.get("template_mode") and wa_cfg.get("branch_template_name"))
+    if use_tpl:
+        msg = _branch_multiline_message(label, data)
+        disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical),
+                               f"{canonical}_{fire_date}",
+                               template_name=wa_cfg["branch_template_name"],
+                               template_params=_branch_template_params(label, data))
+    else:
+        msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], data["bill_s"])
+        disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical), f"{canonical}_{fire_date}")
     result = {"branch": canonical, "label": label, "summary": summ, **disp}
     await _record_fire("branch", canonical, fire_date, result)
     return result
@@ -610,11 +697,25 @@ async def fire_coo_summary(force: bool = False) -> dict:
     if not force and not await _claim_fire("coo", "COO", fire_date):
         return {"skipped": True, "reason": "already fired/claimed today"}
 
-    msg, company, n_branches = await _build_coo_report(now)
-
+    wa_cfg = settings.get("whatsapp") or {}
+    use_tpl = bool(wa_cfg.get("template_mode") and wa_cfg.get("coo_template_name"))
     coo_docs = await _resolve_coo_recipient_docs(coo_cfg)
-    disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
-                           settings.get("channels") or {}, f"COO_{fire_date}")
+
+    if use_tpl:
+        data = await _coo_report_data(now)
+        in_app_msg = _coo_multiline_message(data)
+        disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", in_app_msg,
+                               settings.get("channels") or {}, f"COO_{fire_date}",
+                               template_name=wa_cfg["coo_template_name"],
+                               template_params=_coo_template_params(data))
+        company = {"walk_ins_today": data["t_total"], "walk_ins_yest": data["y_total"],
+                   "bill_date": data["bill_date"], "bill_walk_ins": data["b_tot_wi"],
+                   "bills": data["b_tot_bills"], "conv": data["b_conv"]}
+        n_branches = len(REPORT_STORES)
+    else:
+        msg, company, n_branches = await _build_coo_report(now)
+        disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
+                               settings.get("channels") or {}, f"COO_{fire_date}")
     result = {"scope": "coo", "company": company, "branches": n_branches, **disp}
     await _record_fire("coo", "COO", fire_date, result)
     return result
@@ -711,6 +812,7 @@ class GlobalSettingsUpdate(BaseModel):
     recipient_roles: Optional[List[str]] = None
     default_send_time: Optional[str] = None
     coo: Optional[dict] = None
+    whatsapp: Optional[dict] = None
 
 
 class BranchTimeUpdate(BaseModel):
@@ -853,22 +955,34 @@ async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] 
         branch_doc = next((b for b in master if b["canonical"] == canonical), {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
         label = branch_doc.get("name") or canonical
         msg, summ, _y = await _build_branch_report(canonical, label, now)
+        b_data = await _branch_report_data(canonical, now)
+        wa_cfg = settings.get("whatsapp") or {}
         rec = await _resolve_recipient_ids(canonical, settings.get("recipient_roles") or ["director"], branch_doc)
         docs = await _load_recipient_docs(list(rec["manager"] | rec["director"]))
         return {
             "scope": "branch", "branch": canonical, "label": label,
             "summary": summ,
             "message": msg,
+            "template_message": _branch_multiline_message(label, b_data),
+            "template_params": _branch_template_params(label, b_data),
+            "template_name": wa_cfg.get("branch_template_name") or "",
+            "template_mode": bool(wa_cfg.get("template_mode")),
             "recipients": [{"employee_id": d["employee_id"], "name": d.get("name"),
                             "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in docs],
         }
     # COO preview
     coo_msg, company, _n = await _build_coo_report(now)
     coo_cfg = settings.get("coo") or {}
+    wa_cfg = settings.get("whatsapp") or {}
+    coo_data = await _coo_report_data(now)
     rdocs = await _resolve_coo_recipient_docs(coo_cfg)
     recipients = [{"employee_id": d["employee_id"], "name": d.get("name"),
                    "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in rdocs]
     return {"scope": "coo", "company": company, "message": coo_msg,
+            "template_message": _coo_multiline_message(coo_data),
+            "template_params": _coo_template_params(coo_data),
+            "template_name": wa_cfg.get("coo_template_name") or "",
+            "template_mode": bool(wa_cfg.get("template_mode")),
             "recipients": recipients,
             "uses_explicit_recipients": bool([x for x in (coo_cfg.get("recipient_ids") or []) if x])}
 
@@ -984,3 +1098,88 @@ async def test_whatsapp_status_endpoint(
         counts[r["delivery_status"]] = counts.get(r["delivery_status"], 0) + 1
     return {"branch": canonical, "label": branch_doc.get("name") or canonical,
             "results": results, "counts": counts}
+
+
+
+class TemplateTestRequest(BaseModel):
+    scope: str = "coo"               # "coo" (combined) | "branch" (per-store)
+    branch: Optional[str] = None     # canonical store for scope="branch"
+    template_name: Optional[str] = None  # override the saved name (e.g. the current input)
+    dry_run: bool = False            # True → build & return params WITHOUT sending
+
+
+@router.post("/test-template")
+async def test_template_endpoint(req: TemplateTestRequest, employee_id: str = Query(...)):
+    """Send the ACTUAL multi-line APPROVED template to the REQUESTER's OWN WhatsApp
+    so they can eyeball the layout before the nightly auto-send relies on it.
+
+    scope="coo" → the 14-variable combined template (Leadership/COO, global-edit
+    roles only); scope="branch" → the 6-variable per-store template for `branch`
+    (must be a store the requester can edit). Only ever messages the requester.
+    With dry_run=true it returns the params/payload without sending (safe preview).
+    """
+    role = await _get_role(employee_id)
+    settings = await get_summary_settings()
+    wa_cfg = settings.get("whatsapp") or {}
+    now = _now_uae()
+
+    from helpers.email_settings import normalize_phone_intl
+    from routes.whatsapp_engati import get_engati_config, send_engati_template
+
+    me = await db.users.find_one(
+        {"employee_id": str(employee_id), "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
+    )
+    if not me:
+        raise HTTPException(404, "Your user record was not found.")
+    phone = normalize_phone_intl(me.get("mobile_number") or me.get("work_phone"))
+    if not phone and not req.dry_run:
+        raise HTTPException(400, "No WhatsApp number is saved on your profile.")
+
+    if req.scope == "branch":
+        canonical = normalize_branch(req.branch or REPORT_STORES[0])
+        master = await _branch_master()
+        branch_doc = next((b for b in master if b["canonical"] == canonical),
+                          {"canonical": canonical, "name": canonical, "director_id": "", "manager_id": ""})
+        if role not in GLOBAL_EDIT_ROLES and not await _can_edit_branch(employee_id, role, canonical, branch_doc):
+            raise HTTPException(403, "You can only test stores you direct.")
+        label = branch_doc.get("name") or canonical
+        name = (req.template_name or wa_cfg.get("branch_template_name") or "").strip()
+        if not name:
+            raise HTTPException(400, "Enter the per-store template name first.")
+        data = await _branch_report_data(canonical, now)
+        params = _branch_template_params(label, data)
+        title = f"TEST — {label} Daily Walk-In"
+    else:
+        if role not in GLOBAL_EDIT_ROLES:
+            raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can test the combined template.")
+        name = (req.template_name or wa_cfg.get("coo_template_name") or "").strip()
+        if not name:
+            raise HTTPException(400, "Enter the combined template name first.")
+        data = await _coo_report_data(now)
+        params = _coo_template_params(data)
+        title = "TEST — Daily Walk-In Report (All Stores)"
+
+    if req.dry_run:
+        return {"scope": req.scope, "template_name": name, "to": _mask_phone(phone),
+                "params": params, "dry_run": True}
+
+    cfg = await get_engati_config()
+    if not cfg:
+        raise HTTPException(400, "WhatsApp (Engati) is not configured.")
+    lang = (cfg or {}).get("template_lang") or "en"
+    namespace = (cfg or {}).get("namespace")
+    tpl: dict = {"name": name, "language": {"code": lang, "policy": "deterministic"},
+                 "components": [{"type": "body",
+                                 "parameters": [{"type": "text", "text": p} for p in params]}]}
+    if namespace:
+        tpl["namespace"] = namespace
+    res = await send_engati_template(phone, tpl, title=title, config=cfg)
+    accepted = bool(res.get("success"))
+    return {
+        "scope": req.scope, "template_name": name, "to": _mask_phone(phone),
+        "params": params, "accepted": accepted,
+        "detail": None if accepted else (res.get("error") or "Provider rejected the message."),
+        "note": ("Accepted by Engati for delivery — if the template is approved it will "
+                 "arrive on your WhatsApp. Use the delivery webhook for true receipts."),
+    }

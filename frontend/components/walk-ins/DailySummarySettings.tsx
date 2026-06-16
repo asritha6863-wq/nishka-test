@@ -100,6 +100,22 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     setTestingBranch(null);
   };
 
+  const sendTemplateTest = async (scope: 'coo' | 'branch') => {
+    setSaving(true);
+    try {
+      const template_name = scope === 'coo'
+        ? (edits.__cooTpl ?? (st.whatsapp?.coo_template_name || ''))
+        : (edits.__branchTpl ?? (st.whatsapp?.branch_template_name || ''));
+      const body: any = { scope, template_name };
+      if (scope === 'branch') body.branch = 'KARAMA';
+      const r = await api.post(`/walk-ins/daily-summary/test-template?employee_id=${eid}`, body);
+      const d = r.data || {};
+      notify(d.accepted ? 'Test sent ✓' : 'Not delivered',
+        `${scope === 'coo' ? 'Combined' : 'Per-store (KARAMA)'} template "${d.template_name}" → ${d.to}.\n\n${d.note || d.detail || ''}`);
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send test'); }
+    setSaving(false);
+  };
+
   if (loading) return <View style={{ padding: 40, alignItems: 'center' }}><ActivityIndicator size="large" color={WColors.primary} /></View>;
   if (!data) return <Text style={{ padding: 20, color: WColors.textLight }}>Failed to load daily-summary settings</Text>;
 
@@ -108,6 +124,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const roles: string[] = st.recipient_roles || [];
   const channels = st.channels || {};
   const coo = st.coo || {};
+  const wa = st.whatsapp || {};
 
   const toggleRole = (role: string) => {
     if (!canGlobal) return;
@@ -305,6 +322,55 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             <Ionicons name="paper-plane" size={15} color="#FFF" />
             <Text style={s.sendBtnText}>Send COO report now</Text>
           </TouchableOpacity>
+        </View>
+      )}
+
+      {canGlobal && (
+        <View style={s.section} testID="ds-wa-template-card" data-testid="ds-wa-template-card">
+          <View style={s.rowBetween}>
+            <Text style={s.sectionTitle}>WhatsApp multi-line format</Text>
+            <Switch
+              value={!!wa.template_mode}
+              onValueChange={(v) => saveGlobal({ whatsapp: { ...wa, template_mode: v } })}
+              testID="ds-wa-template-mode"
+            />
+          </View>
+          <Text style={s.desc}>
+            WhatsApp silently drops line-breaks inside message variables, so the readable
+            multi-line report can only be sent through an APPROVED ConnectPanels template.
+            Create the two templates, get them approved by Meta, enter their exact names
+            below and turn this ON. While OFF, the WhatsApp-safe single-line report is sent.
+          </Text>
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Combined report template (Leadership / COO)</Text>
+          <TextInput
+            style={[s.input, { textAlign: 'left', marginTop: 4 }]}
+            placeholder="e.g. nishka_walkin_combined" autoCapitalize="none"
+            value={edits.__cooTpl ?? (wa.coo_template_name || '')}
+            onChangeText={(v) => setEdits(p => ({ ...p, __cooTpl: v }))}
+            onBlur={() => { const v = (edits.__cooTpl ?? (wa.coo_template_name || '')).trim(); if (v !== (wa.coo_template_name || '')) saveGlobal({ whatsapp: { ...wa, coo_template_name: v } }); }}
+            testID="ds-wa-coo-template" data-testid="ds-wa-coo-template"
+          />
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Per-store report template (Directors)</Text>
+          <TextInput
+            style={[s.input, { textAlign: 'left', marginTop: 4 }]}
+            placeholder="e.g. nishka_walkin_store" autoCapitalize="none"
+            value={edits.__branchTpl ?? (wa.branch_template_name || '')}
+            onChangeText={(v) => setEdits(p => ({ ...p, __branchTpl: v }))}
+            onBlur={() => { const v = (edits.__branchTpl ?? (wa.branch_template_name || '')).trim(); if (v !== (wa.branch_template_name || '')) saveGlobal({ whatsapp: { ...wa, branch_template_name: v } }); }}
+            testID="ds-wa-branch-template" data-testid="ds-wa-branch-template"
+          />
+          <Text style={s.note}>Both templates must be registered in language en_US (matching your existing nishka_one_alert). Combined template uses 14 variables; per-store uses 6.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            <TouchableOpacity style={s.testBtn} onPress={() => sendTemplateTest('coo')} testID="ds-wa-test-coo" data-testid="ds-wa-test-coo">
+              <Ionicons name="logo-whatsapp" size={13} color="#16A34A" />
+              <Text style={s.testBtnText}>Send Combined test to me</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.testBtn} onPress={() => sendTemplateTest('branch')} testID="ds-wa-test-branch" data-testid="ds-wa-test-branch">
+              <Ionicons name="logo-whatsapp" size={13} color="#16A34A" />
+              <Text style={s.testBtnText}>Send Per-store (KARAMA) test to me</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={[s.note, { color: WColors.textLight }]}>Sends the real template (with today&apos;s live numbers) to YOUR WhatsApp only — verify the layout before the nightly auto-send relies on it.</Text>
         </View>
       )}
 
