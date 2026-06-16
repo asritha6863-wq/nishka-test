@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-16 (fork, follow-up) — Tasks "Following" tab + finished DD/MM/YYYY rollout
+
+**1. Tasks "Following" tab (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)**
+- New `GET /api/tasks/following/{employee_id}` returns tasks where the user is in `followers`.
+- Frontend: new "Following" filter tab (with count) on the Tasks screen; loads followed tasks in parallel with my-tasks.
+- Followers are read-only: when the current user is NOT an assignee, the task detail shows a "You're following this task (view only)" banner, hides the status action buttons, and disables subtask toggling. Comments remain allowed.
+
+**2. HR Create-User dates → strict DD/MM/YYYY (`app/hr/create-user.tsx`)**
+- Migrated all 10 date fields (DOB, joining, passport issue/expiry, Emirates ID issue/expiry, visa issue/expiry, labour-card expiry, insurance-card expiry) from raw `YYYY-MM-DD` text inputs to the masked `DateField`/`DateInput` (displays DD/MM/YYYY, stores ISO). DOB→password generator still works (ISO parse intact).
+
+**Testing:** Backend following endpoint curl-verified. Frontend testing_agent (iter 225): Following tab + read-only banner + hidden actions PASS; 10/10 create-user date fields masked (visa-expiry fixed after first pass). Bundle compiles clean.
+
+
 ## 2026-06-16 (fork) — Tasks multi-assignee + followers, strict DD/MM/YYYY inputs, WhatsApp API settings UI
 
 **1. Tasks module — multiple assignees + followers (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)**

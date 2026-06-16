@@ -652,7 +652,7 @@ export default function CreateUser() {
         </View>
         <View style={{ flex: 1, marginLeft: 8 }}>
           <FieldLabel label="Expiry Date" />
-          <FieldInput value={form.visa_expiry} onChangeText={(t: string) => updateForm('visa_expiry', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.visa_expiry} onChange={(v: string) => updateForm('visa_expiry', v)} testID="cu-visa-expiry" />
         </View>
       </View>
 
