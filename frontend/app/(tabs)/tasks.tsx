@@ -240,7 +240,7 @@ export default function TasksPage() {
             <Text style={s.headerSub}>{tasks.length} tasks assigned to you</Text>
           </View>
           {canCreate && (
-            <TouchableOpacity style={s.createBtn} onPress={()=>setShowCreate(true)} data-testid="create-task-btn">
+            <TouchableOpacity style={s.createBtn} onPress={()=>setShowCreate(true)} testID="create-task-btn" data-testid="create-task-btn">
               <Ionicons name="add-circle" size={20} color="#fff" />
               <Text style={s.createBtnTxt}>Create</Text>
             </TouchableOpacity>
@@ -327,7 +327,7 @@ export default function TasksPage() {
                 <>
                   <View style={s.formGroup}>
                     <Text style={s.formLabel}>Title *</Text>
-                    <TextInput style={s.formInput} placeholder="Task title..." value={newTitle} onChangeText={setNewTitle} data-testid="new-task-title" />
+                    <TextInput style={s.formInput} placeholder="Task title..." value={newTitle} onChangeText={setNewTitle} testID="new-task-title" data-testid="new-task-title" />
                   </View>
                   <View style={s.formGroup}>
                     <Text style={s.formLabel}>Description</Text>
@@ -374,7 +374,7 @@ export default function TasksPage() {
                 <DateInput style={s.formInput} value={newDue} onChangeISO={setNewDue} testID="new-task-due" />
               </View>
 
-              <TouchableOpacity style={s.submitBtn} onPress={createTask} disabled={busy} data-testid="submit-task-btn">
+              <TouchableOpacity style={s.submitBtn} onPress={createTask} disabled={busy} testID="submit-task-btn" data-testid="submit-task-btn">
                 {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.submitBtnTxt}>{selTemplate?'Create from Template':'Create Task'}</Text>}
               </TouchableOpacity>
               <View style={{height:30}} />
@@ -415,8 +415,8 @@ export default function TasksPage() {
                 <View style={s.infoGrid}>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Due Date</Text><Text style={s.infoVal}>{fmtDate(detail.due_date) || 'None'}</Text></View>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Assigned By</Text><Text style={s.infoVal}>{nameOf(detail.assigned_by)}</Text></View>
-                  <View style={s.infoItem} data-testid="detail-assignees"><Text style={s.infoLbl}>Assigned To</Text><Text style={s.infoVal}>{assignedNames(detail) || '—'}</Text></View>
-                  {followerNames(detail) ? <View style={s.infoItem} data-testid="detail-followers"><Text style={s.infoLbl}>Followers</Text><Text style={s.infoVal}>{followerNames(detail)}</Text></View> : null}
+                  <View style={s.infoItem} testID="detail-assignees" data-testid="detail-assignees"><Text style={s.infoLbl}>Assigned To</Text><Text style={s.infoVal}>{assignedNames(detail) || '—'}</Text></View>
+                  {followerNames(detail) ? <View style={s.infoItem} testID="detail-followers" data-testid="detail-followers"><Text style={s.infoLbl}>Followers</Text><Text style={s.infoVal}>{followerNames(detail)}</Text></View> : null}
                   {detail.is_recurring && <View style={s.infoItem}><Text style={s.infoLbl}>Recurring</Text><Text style={s.infoVal}>{detail.recurrence_pattern}</Text></View>}
                 </View>
 
