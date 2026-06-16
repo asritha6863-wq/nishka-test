@@ -1,5 +1,34 @@
 # Nishka One - Changelog
 
+## 2026-06-16 (fork) — P0 Walk-In metric label standardization (footfall vs groups)
+
+USER-CONFIRMED the "182 vs 194 / 6 vs 9" was NOT a bug — the word "Walk-Ins" was reused for
+3 different metrics. Chose option (a): rename people-counts → "Footfall (People)", group-counts
+→ "Total Groups", keep "Purchase Groups". FRONTEND-ONLY label changes (no math touched).
+
+Changes:
+- `components/walk-ins/AnalyticsViews.tsx`: Daily KPI "Total Walk-Ins" → **"Total Footfall (People)"**;
+  section "Walk-Ins by Store" → **"Footfall by Store"**; Store-of-the-Day + per-store rows
+  "N walk-ins" → "N footfall"; chart titles "Hourly/Day-wise/Monthly Walk-Ins" → "… Footfall";
+  Branches tab stat label "Walk-Ins" → "Footfall"; Grand Total "… walk-ins" → "… footfall (people)".
+- `components/walk-ins/EntryView.tsx`: shift-summary banner "Groups" → **"Total Groups"**,
+  "People" → **"Total People"** (Sales/Scheme unchanged).
+- `components/walk-ins/InsightsView.tsx`: heatmap "Average walk-ins …" / "avg N walk-ins" → "… footfall".
+- FIXED a pre-existing syntax error at the end of AnalyticsViews.tsx (3 stray lines `' },` / `});`)
+  that was breaking the web bundle compile.
+- ENV: corrected stale `REACT_APP_BACKEND_URL` → this fork's live pod `employee-reviews-hub`
+  (`EXPO_PUBLIC_BACKEND_URL` was already correct).
+
+VERIFIED live (007, Daily tab): "195 Total Footfall (People)", "Footfall by Store", store rows
+"88 footfall · 88 sales". Entry tab: "Total Groups / Total People / Sales / Scheme". Bundle 200.
+
+NOTE (cross-surface, NOT changed): the WhatsApp nightly report labels its GROUP count as "walk-ins"
+(`walk_in_summary.py` `walk_ins: total_groups`). Re-aligning that wording needs a Meta/ConnectPanels
+template re-approval (user action), since template bodies are fixed at the WABA. Flagged to user.
+
+⚠️ Production REDEPLOY (Save to GitHub → Render) needed for these label changes to reach prod.
+
+
 ## 2026-06-16 (fork, follow-up) — Tasks "Following" tab + finished DD/MM/YYYY rollout
 
 **0d. Tasks unread badge (`routes/tasks.py`, `store/taskBadgeStore.ts`, `app/(tabs)/index.tsx` + `_layout.tsx`)** — New `GET /api/tasks/unread-count/{employee_id}` (counts my tasks — assigned or followed — with comments by *others* newer than my last view) and `POST /api/tasks/{id}/seen` (upserts `task_reads`). A red count badge now shows on the home-screen "Task Management" tile (the Tasks bottom-tab is hidden by role config, so the badge lives on the home tile + is refreshed by the global poll in `_layout`). Opening a task marks it seen and clears its contribution. Curl-verified: badge increments on others' comments, clears on "seen", never counts the author's own comments. Note: a new `task_reads` collection is introduced.

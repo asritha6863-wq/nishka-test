@@ -21,7 +21,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ heatmapData, aiInsig
         <Ionicons name="grid-outline" size={16} color={WColors.primary} />
         <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0 }]}>Peak Hours Heatmap</Text>
       </View>
-      <Text style={{ fontSize: 10, color: WColors.textLight, marginBottom: 10 }}>Average walk-ins by day & hour (darker = busier)</Text>
+      <Text style={{ fontSize: 10, color: WColors.textLight, marginBottom: 10 }}>Average footfall (people) by day & hour (darker = busier)</Text>
       {heatmapData?.grid ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <View>
@@ -68,7 +68,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ heatmapData, aiInsig
                 <Text style={{ color: '#FFF', fontSize: 9, fontWeight: '700' }}>{i + 1}</Text>
               </View>
               <Text style={{ fontSize: 12, marginLeft: 8, color: WColors.text }}>
-                <Text style={{ fontWeight: '700' }}>{p.day} {p.hour}</Text> — avg {p.avg} walk-ins
+                <Text style={{ fontWeight: '700' }}>{p.day} {p.hour}</Text> — avg {p.avg} footfall
               </Text>
             </View>
           ))}

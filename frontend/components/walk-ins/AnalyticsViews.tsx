@@ -54,7 +54,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
           <Text style={liveStyles2.sotdText} numberOfLines={1}>
             <Text style={liveStyles2.sotdLabel}>Store of the Day: </Text>
             <Text style={liveStyles2.sotdBranch}>{storeOfDay.branch}</Text>
-            <Text> · {storeOfDay.walk_ins} walk-ins · {storeOfDay.conversion_rate}% conv.</Text>
+            <Text> · {storeOfDay.walk_ins} footfall · {storeOfDay.conversion_rate}% conv.</Text>
           </Text>
           {(() => {
             const t = storeOfDay.trend_pct;
@@ -69,7 +69,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
         </View>
       )}
       <View style={styles.kpiRow}>
-        {renderKPI('Total Walk-Ins', data.total_walk_ins, 'people-outline', WColors.info)}
+        {renderKPI('Total Footfall (People)', data.total_walk_ins, 'people-outline', WColors.info)}
         {renderKPI('Conversions', data.total_conversions, 'cart-outline', WColors.success)}
         {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.accent)}
         {renderKPI('Peak Hour', data.peak_hour, 'time-outline', WColors.warning)}
@@ -77,7 +77,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
 
       {Array.isArray(data.store_breakdown) && data.store_breakdown.length > 0 && (
         <View style={liveStyles.leaderboard} data-testid="daily-store-breakdown" testID="daily-store-breakdown">
-          <Text style={liveStyles.feedTitle}>Walk-Ins by Store</Text>
+          <Text style={liveStyles.feedTitle}>Footfall by Store</Text>
           {data.store_breakdown.map((st: any) => {
             const pct = Math.min(st.percentage, 100);
             const col = st.percentage >= 100 ? '#10B981' : st.percentage >= 70 ? WColors.accent : WColors.primary;
@@ -87,7 +87,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
                   <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>{st.branch}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>
-                      {st.walk_ins} walk-ins{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
+                      {st.walk_ins} footfall{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
                     </Text>
                     {(() => {
                       const t = st.trend_pct;
@@ -175,7 +175,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
         </View>
       )}
 
-      {renderChart(data.hourly?.filter((h: any) => h.walk_ins > 0), 'walk_ins', 'label', '#3B82F6', 'Hourly Walk-Ins')}
+      {renderChart(data.hourly?.filter((h: any) => h.walk_ins > 0), 'walk_ins', 'label', '#3B82F6', 'Hourly Footfall')}
     </View>
   );
 };
@@ -191,7 +191,7 @@ export const WeeklyView: React.FC<{ data: any }> = ({ data }) => {
         {renderKPI('Peak Day', data.peak_day, 'star-outline', WColors.warning)}
         {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
       </View>
-      {renderChart(data.daily, 'walk_ins', 'day', '#10B981', 'Day-wise Walk-Ins')}
+      {renderChart(data.daily, 'walk_ins', 'day', '#10B981', 'Day-wise Footfall')}
     </View>
   );
 };
@@ -226,7 +226,7 @@ export const YearlyView: React.FC<{ data: any }> = ({ data }) => {
         {renderKPI('Peak Month', data.peak_month, 'star-outline', WColors.warning)}
         {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
       </View>
-      {renderChart(data.monthly, 'walk_ins', 'label', '#EC4899', 'Monthly Walk-Ins')}
+      {renderChart(data.monthly, 'walk_ins', 'label', '#EC4899', 'Monthly Footfall')}
     </View>
   );
 };
@@ -256,7 +256,7 @@ export const BranchView: React.FC<{ data: any }> = ({ data }) => {
             <Text style={styles.branchShare}>{b.share_pct}%</Text>
           </View>
           <View style={styles.branchStats}>
-            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.walk_ins}</Text><Text style={styles.branchStatLabel}>Walk-Ins</Text></View>
+            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.walk_ins}</Text><Text style={styles.branchStatLabel}>Footfall</Text></View>
             <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversions}</Text><Text style={styles.branchStatLabel}>Conversions</Text></View>
             <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversion_rate}%</Text><Text style={styles.branchStatLabel}>Conv. Rate</Text></View>
             <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.avg_daily}</Text><Text style={styles.branchStatLabel}>Avg/Day</Text></View>

@@ -1755,18 +1755,22 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - [x] Unified BackButton component across ~40 non-tab screens (2026-04-22)
 - [x] Safety-Mode audit logging to `safety_mode_audit` collection (2026-04-22)
 
-## Backlog
-- 🔴 P1: WhatsApp/SMS Notifications (pending Meta Cloud API keys)
-- 🟡 P2: Dirham symbol rollout Phase 2 (Team, CRM, HR, Walk-Ins)
+## Backlog (refreshed 2026-06-16 — DONE items removed)
+> SHIPPED since this list was written: WhatsApp notifications (Engati), Custom Workflow Builder,
+> Production Password Policy (DOB), Weekly Radar Email, sales.tsx refactor, Target Audit Log UI,
+> /walk-ins render-loop fix. P0 Walk-In label standardization (footfall vs groups) — DONE 2026-06-16.
+
+Still open:
 - 🟡 P2: Gemstone Charge & Discount Type parsing for Excel upload
 - 🟡 P2: Scheme Management Module
 - 🟡 P2: Level 4 Sales drill-down (Category → Individual Invoices)
-- 🟢 P3: Custom Workflow Builder
-- 🟢 P3: Production Password Policy (DOB DDMMYYYY, force change on first login)
+- 🟡 P2: Dirham symbol rollout Phase 2 (Team, CRM, HR, Walk-Ins)
+- 🟢 P3: WhatsApp report wording — relabel its GROUP count from "walk-ins" → "groups" (needs Meta/ConnectPanels template re-approval; user action)
 - 🟢 P3: Historical BioTime backfill (30 days)
-- 🟢 P3: Refactor `scheduled_audits.py` (~1712 lines) — extract mass-revoke into `routes/mass_revoke.py`
-- 🟢 P3: Fix pre-existing infinite render loop on `/walk-ins` (useAuthStore shallow selector pattern)
+- 🟢 P3: Refactor `scheduled_audits.py` (~1712 lines) → extract mass-revoke into `routes/mass_revoke.py`
+- 🟢 P3: Split `components/sales/BreakdownModal.tsx` (~2,507 lines) into per-drill files
 - 🟢 P4: Walk-In Admin Portal page
+- 🟦 OPS (user action): Save to GitHub → Render Redeploy to push all preview-only changes live
 
 ## Key Files
 - `/app/frontend/components/BackButton.tsx` — Unified branded back button (circular chip)

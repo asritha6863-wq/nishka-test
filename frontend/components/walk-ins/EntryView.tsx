@@ -61,12 +61,12 @@ export const EntryView: React.FC<EntryViewProps> = ({
         <View style={liveStyles.summaryRow}>
           <View style={liveStyles.summaryItem}>
             <Text style={liveStyles.summaryVal}>{s?.total_groups || 0}</Text>
-            <Text style={liveStyles.summaryLabel}>Groups</Text>
+            <Text style={liveStyles.summaryLabel}>Total Groups</Text>
           </View>
           <View style={liveStyles.summaryDivider} />
           <View style={liveStyles.summaryItem}>
             <Text style={liveStyles.summaryVal}>{s?.total_customers || 0}</Text>
-            <Text style={liveStyles.summaryLabel}>People</Text>
+            <Text style={liveStyles.summaryLabel}>Total People</Text>
           </View>
           <View style={liveStyles.summaryDivider} />
           <View style={liveStyles.summaryItem}>
