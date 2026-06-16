@@ -368,9 +368,63 @@ async def _build_coo_report(now: datetime) -> tuple:
     return " | ".join(bits), company, len(pb)
 
 
+# Fixed store order for the approved multi-line WhatsApp template ({{2}}..{{6}}
+# = today walk-ins; {{9}}..{{13}} = yesterday wi·bills·conv%). Must match the
+# store lines in the ConnectPanels-approved template body.
+REPORT_STORES = ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SILVER-MUSSAFAH"]
+
+
+def _safe_param(s) -> str:
+    """WhatsApp template params: no newline/tab, no 4+ spaces, never empty."""
+    s = str(s if s is not None else "").replace("\n", " ").replace("\t", " ").strip()
+    while "    " in s:
+        s = s.replace("    ", " ")
+    return s or "0"
+
+
+async def _build_coo_template_params(now: datetime) -> List[str]:
+    """13 single-line values for the approved multi-line report template.
+    Order = {{1}} today total+trend, {{2}}-{{6}} per-store today walk-ins,
+    {{7}} bill date, {{8}} yesterday total, {{9}}-{{13}} per-store yesterday
+    'wi · bills · conv%' (⚠️ under 50%)."""
+    yest = now - timedelta(days=1)
+    t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
+    bill_date = await _latest_bill_date(yest)
+    t_entries = await _all_entries_today(t_date)
+    y_entries = await _all_entries_today(y_date)
+    b_entries = await _all_entries_today(bill_date)
+    b_bills = await _bills_by_branch(bill_date)
+
+    def wi(entries, store):
+        return sum(1 for e in entries if normalize_branch(e.get("branch")) == store)
+
+    t_total = sum(wi(t_entries, s) for s in REPORT_STORES)
+    y_total = sum(wi(y_entries, s) for s in REPORT_STORES)
+    store_bill, b_tot_wi, b_tot_bills = {}, 0, 0
+    for s in REPORT_STORES:
+        rows = [e for e in b_entries if normalize_branch(e.get("branch")) == s]
+        st = _branch_day_stats(rows, b_bills.get(s))
+        store_bill[s] = st
+        b_tot_wi += st["walk_ins"]
+        b_tot_bills += st["bills"]
+    b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
+
+    params = [f"{t_total} ({_trend(t_total, y_total)})"]
+    params += [str(wi(t_entries, s)) for s in REPORT_STORES]
+    params.append(_disp(bill_date))
+    params.append(f"{b_tot_wi} walk-ins · {b_tot_bills} bills · {b_conv}%")
+    for s in REPORT_STORES:
+        st = store_bill[s]
+        warn = " ⚠️" if (st["walk_ins"] > 0 and st["bill_conv_rate"] < 50) else ""
+        params.append(f"{st['walk_ins']} · {st['bills']} bills · {st['bill_conv_rate']}%{warn}")
+    return [_safe_param(p) for p in params]
+
+
 # ── Dispatch (in-app + WhatsApp) ─────────────────────────────────
 async def _dispatch(recipient_docs: List[dict], title: str, message: str,
-                    channels: dict, reference_id: str) -> dict:
+                    channels: dict, reference_id: str,
+                    template_name: Optional[str] = None,
+                    template_params: Optional[List[str]] = None) -> dict:
     emp_ids = [d["employee_id"] for d in recipient_docs]
     in_app_sent = 0
     wa_sent = 0
@@ -386,22 +440,47 @@ async def _dispatch(recipient_docs: List[dict], title: str, message: str,
         )
     if channels.get("whatsapp", False):
         try:
-            from routes.whatsapp_service import send_whatsapp_text
             from helpers.email_settings import normalize_phone_intl
-            for d in recipient_docs:
-                # UAE-aware normalisation: stored mobiles are messy
-                # ('0505...', '5xxxxxxxx', '+971...') — the engati sender only
-                # prepends '+', so we must produce a full E.164 number here.
-                phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
-                if not phone:
-                    continue
-                # NO line breaks: the message already carries its own header and
-                # WhatsApp silently drops template bodies that contain '\n'.
-                res = await send_whatsapp_text(phone, message)
-                if res.get("success"):
-                    wa_sent += 1
-                else:
-                    wa_failed += 1
+            if template_name and template_params:
+                # Multi-line approved template: line breaks live in the APPROVED
+                # template body, params are single-line values (WhatsApp-safe).
+                from routes.whatsapp_engati import get_engati_config, send_engati_template
+                cfg = await get_engati_config()
+                lang = (cfg or {}).get("template_lang") or "en"
+                namespace = (cfg or {}).get("namespace")
+                tpl: dict = {
+                    "name": template_name,
+                    "language": {"code": lang, "policy": "deterministic"},
+                    "components": [{"type": "body",
+                                    "parameters": [{"type": "text", "text": p} for p in template_params]}],
+                }
+                if namespace:
+                    tpl["namespace"] = namespace
+                for d in recipient_docs:
+                    phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
+                    if not phone:
+                        continue
+                    res = await send_engati_template(phone, tpl, title=title, config=cfg)
+                    if res.get("success"):
+                        wa_sent += 1
+                    else:
+                        wa_failed += 1
+            else:
+                from routes.whatsapp_service import send_whatsapp_text
+                for d in recipient_docs:
+                    # UAE-aware normalisation: stored mobiles are messy
+                    # ('0505...', '5xxxxxxxx', '+971...') — the engati sender only
+                    # prepends '+', so we must produce a full E.164 number here.
+                    phone = normalize_phone_intl(d.get("mobile_number") or d.get("work_phone"))
+                    if not phone:
+                        continue
+                    # NO line breaks: WhatsApp silently drops free-form/template
+                    # bodies that contain '\n'.
+                    res = await send_whatsapp_text(phone, message)
+                    if res.get("success"):
+                        wa_sent += 1
+                    else:
+                        wa_failed += 1
         except Exception as e:
             logger.warning(f"[walk-in-summary] WhatsApp dispatch failed: {e}")
     return {"recipients": len(emp_ids), "in_app_sent": in_app_sent,
