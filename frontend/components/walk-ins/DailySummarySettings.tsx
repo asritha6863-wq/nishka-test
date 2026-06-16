@@ -11,6 +11,12 @@ const notify = (title: string, msg: string) => {
 
 const COO_MODES = ['combined', 'per_store', 'both'];
 
+const statusColor = (s: string) => {
+  if (s === 'read' || s === 'delivered') return WColors.success;
+  if (s === 'failed' || s === 'undelivered' || s === 'rejected') return WColors.danger;
+  return WColors.textLight;
+};
+
 export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const eid = user?.employee_id;
   const [data, setData] = useState<any>(null);
@@ -22,6 +28,14 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const [testingBranch, setTestingBranch] = useState<string | null>(null);
   const [deliveryStatus, setDeliveryStatus] = useState<Record<string, Record<string, any>>>({});
   const pollRef = React.useRef<Record<string, boolean>>({});
+  const [log, setLog] = useState<any>(null);
+  const [logLoading, setLogLoading] = useState(false);
+  const loadLog = async () => {
+    setLogLoading(true);
+    try { const r = await api.get(`/walk-ins/daily-summary/delivery-log?employee_id=${eid}`); setLog(r.data); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to load delivery log'); }
+    setLogLoading(false);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -371,6 +385,40 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             </TouchableOpacity>
           </View>
           <Text style={[s.note, { color: WColors.textLight }]}>Sends the real template (with today&apos;s live numbers) to YOUR WhatsApp only — verify the layout before the nightly auto-send relies on it.</Text>
+        </View>
+      )}
+
+      {canGlobal && (
+        <View style={s.section} testID="ds-delivery-log-card" data-testid="ds-delivery-log-card">
+          <View style={s.rowBetween}>
+            <Text style={s.sectionTitle}>WhatsApp delivery log</Text>
+            <TouchableOpacity style={s.testBtn} onPress={loadLog} testID="ds-delivery-log-refresh" data-testid="ds-delivery-log-refresh">
+              <Ionicons name="refresh" size={13} color={WColors.primary} />
+              <Text style={s.testBtnText}>{logLoading ? 'Loading…' : 'Refresh'}</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={s.desc}>True delivered / read / failed receipts per recipient, from ConnectPanels&apos; status webhook. Stays empty until the webhook is configured.</Text>
+          {!log && <Text style={s.note}>Tap Refresh to load the last 7 days of receipts.</Text>}
+          {log && !log.has_receipts && (
+            <Text style={[s.note, { color: WColors.warning }]} testID="ds-log-empty">
+              No receipts yet. In ConnectPanels → Settings → Webhooks, set the message-status callback to your backend URL +{'\n'}
+              {`${log.webhook_path}?token=${log.webhook_token}`}
+            </Text>
+          )}
+          {log && log.has_receipts && (
+            <View style={{ marginTop: 4 }} testID="ds-log-list">
+              <Text style={[s.note, { marginBottom: 8 }]}>
+                {Object.entries(log.counts || {}).map(([k, v]) => `${k}: ${v}`).join('    ')}
+              </Text>
+              {(log.items || []).map((it: any, i: number) => (
+                <View key={i} testID={`ds-log-row-${i}`} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.06)' }}>
+                  <Text style={{ flex: 1, fontSize: 13, color: WColors.text }} numberOfLines={1}>{it.name}</Text>
+                  <Text style={{ fontSize: 11, color: WColors.textLight, marginHorizontal: 8 }}>{it.phone}</Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: statusColor(it.status) }}>{it.status}{it.error ? ' ⚠' : ''}</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       )}
 

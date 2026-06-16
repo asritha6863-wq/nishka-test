@@ -1208,3 +1208,54 @@ async def test_template_endpoint(req: TemplateTestRequest, employee_id: str = Qu
         "note": ("Accepted by Engati for delivery — if the template is approved it will "
                  "arrive on your WhatsApp. Use the delivery webhook for true receipts."),
     }
+
+
+@router.get("/delivery-log")
+async def delivery_log_endpoint(employee_id: str = Query(...), limit: int = 50, days: int = 7):
+    """Recent WhatsApp delivery receipts (from the ConnectPanels status webhook),
+    newest first, enriched with the recipient's name — so leadership can see
+    delivered/read/failed per person instead of guessing. Global-edit roles only.
+    Empty until the delivery webhook is configured in ConnectPanels."""
+    role = await _get_role(employee_id)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can view the delivery log.")
+
+    from routes.whatsapp_engati import DELIVERY_RECEIPTS_COLLECTION, _norm_wa_phone, get_engati_config
+
+    days = max(1, min(days, 60))
+    limit = max(1, min(limit, 200))
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    docs = await db[DELIVERY_RECEIPTS_COLLECTION].find(
+        {"received_at": {"$gte": since}}, {"_id": 0}
+    ).sort("received_at", -1).to_list(limit)
+
+    phone_name: Dict[str, str] = {}
+    async for u in db.users.find(
+        {"is_active": {"$ne": False}}, {"_id": 0, "name": 1, "mobile_number": 1, "work_phone": 1}
+    ):
+        for ph in (u.get("mobile_number"), u.get("work_phone")):
+            n = _norm_wa_phone(ph or "")
+            if n:
+                phone_name.setdefault(n, u.get("name"))
+
+    items, counts = [], {}
+    for d in docs:
+        st = d.get("status") or "unknown"
+        counts[st] = counts.get(st, 0) + 1
+        items.append({
+            "name": phone_name.get(_norm_wa_phone(d.get("phone") or ""), "—"),
+            "phone": _mask_phone(d.get("phone") or ""),
+            "status": st,
+            "status_at": d.get("status_at"),
+            "error": d.get("error"),
+        })
+
+    cfg = await get_engati_config()
+    return {
+        "items": items, "counts": counts, "days": days,
+        "webhook_token": (cfg or {}).get("webhook_token") or "",
+        "webhook_path": "/api/whatsapp/engati/delivery-webhook",
+        "webhook_configured": bool((cfg or {}).get("webhook_token")),
+        "has_receipts": bool(docs),
+    }
+
