@@ -2,6 +2,7 @@ import { Tabs } from 'expo-router';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
+import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import Colors from '../../constants/Colors';
 import { Text, View, Platform } from 'react-native';
 import { api } from '../../services/api';
@@ -134,6 +135,8 @@ export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
   const unreadCount = useNotificationStore((state) => state.unreadCount);
   const fetchUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
+  const tasksUnread = useTaskBadgeStore((state) => state.unread);
+  const fetchTasksUnread = useTaskBadgeStore((state) => state.fetchUnread);
   const role = user?.role || 'employee';
   const config = getTabsForRole(role);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -171,10 +174,12 @@ export default function TabsLayout() {
 
     // Initial fetch
     fetchUnreadCount(user.employee_id);
+    fetchTasksUnread(user.employee_id);
 
     // Poll every 30 seconds for notifications, every 60s for module permissions
     pollingRef.current = setInterval(() => {
       fetchUnreadCount(user.employee_id);
+      fetchTasksUnread(user.employee_id);
     }, 30000);
     const modInterval = setInterval(() => { loadModulePerms(); }, 60000);
 
@@ -183,6 +188,7 @@ export default function TabsLayout() {
       const handleVisibility = () => {
         if (document.visibilityState === 'visible' && user?.employee_id) {
           fetchUnreadCount(user.employee_id);
+          fetchTasksUnread(user.employee_id);
           loadModulePerms();
         }
       };
@@ -268,7 +274,7 @@ export default function TabsLayout() {
         options={{
           title: getTabLabel('tasks'),
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon emoji={tabIcons.tasks} focused={focused} color={color} />
+            <TabIconWithBadge emoji={tabIcons.tasks} focused={focused} color={color} badgeCount={tasksUnread} />
           ),
           href: isTabVisible('tasks') ? '/tasks' : null,
         }}

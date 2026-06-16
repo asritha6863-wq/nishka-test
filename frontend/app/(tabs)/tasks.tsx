@@ -10,6 +10,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { isoToDisplayDateTime } from '../../utils/dateFormat';
 import { DateInput } from '../../components/DateInput';
+import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 
 const notify = (title: string, msg: string) => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`${title}\n\n${msg}`);
@@ -201,6 +202,7 @@ export default function TasksPage() {
       const res = await api.get(`/tasks/${task.task_id}`);
       setDetail(res.data);
     } catch { setDetail(task); }
+    useTaskBadgeStore.getState().markSeen(task.task_id, user?.employee_id);
   };
 
   const createTask = async () => {

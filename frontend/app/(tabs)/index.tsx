@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
+import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -131,8 +132,8 @@ const PLATFORM_MODULES = [
 // Platform Module Card
 const PlatformModuleCard: React.FC<{
   icon: string; title: string; description: string; color: string;
-  onPress: () => void; comingSoon?: boolean;
-}> = ({ icon, title, description, color, onPress, comingSoon }) => (
+  onPress: () => void; comingSoon?: boolean; badgeCount?: number;
+}> = ({ icon, title, description, color, onPress, comingSoon, badgeCount }) => (
   <TouchableOpacity
     style={[styles.moduleCard, comingSoon && styles.moduleCardDisabled]}
     onPress={onPress}
@@ -148,6 +149,11 @@ const PlatformModuleCard: React.FC<{
       <Text style={styles.moduleTitle} numberOfLines={1}>{title}</Text>
       <Text style={styles.moduleDesc} numberOfLines={2}>{description}</Text>
     </View>
+    {!comingSoon && !!badgeCount && badgeCount > 0 && (
+      <View style={styles.moduleBadge} testID="task-unread-badge" data-testid="task-unread-badge">
+        <Text style={styles.moduleBadgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+      </View>
+    )}
     {comingSoon && (
       <View style={styles.comingSoonBadge}>
         <Text style={styles.comingSoonText}>COMING SOON</Text>
@@ -165,6 +171,8 @@ export default function Home() {
   const [celebrations, setCelebrations] = useState<any>(null);
   const globalUnreadCount = useNotificationStore((state) => state.unreadCount);
   const fetchGlobalUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
+  const tasksUnread = useTaskBadgeStore((state) => state.unread);
+  const fetchTasksUnread = useTaskBadgeStore((state) => state.fetchUnread);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
 
@@ -187,7 +195,8 @@ export default function Home() {
   const loadNotificationCount = useCallback(async () => {
     if (!user?.employee_id) return;
     try { await fetchGlobalUnreadCount(user.employee_id); } catch { /* silent */ }
-  }, [user?.employee_id, fetchGlobalUnreadCount]);
+    try { await fetchTasksUnread(user.employee_id); } catch { /* silent */ }
+  }, [user?.employee_id, fetchGlobalUnreadCount, fetchTasksUnread]);
 
   // Fetch RBAC permissions
   useEffect(() => {
@@ -409,6 +418,7 @@ export default function Home() {
                   description={mod.description}
                   color={mod.color}
                   comingSoon={mod.comingSoon}
+                  badgeCount={mod.key === 'task-management' ? tasksUnread : 0}
                   onPress={() => { if (mod.route) router.push(mod.route as any); }}
                 />
               ))}
@@ -482,4 +492,6 @@ const styles = StyleSheet.create({
   moduleDesc: { fontSize: 11, color: Colors.textSecondary, lineHeight: 15 },
   comingSoonBadge: { position: 'absolute' as any, top: 12, right: 12, backgroundColor: Colors.warning, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   comingSoonText: { color: Colors.white, fontSize: 8, fontWeight: '700', letterSpacing: 0.3 },
+  moduleBadge: { position: 'absolute' as any, top: 10, right: 10, minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: '#EF4444', alignItems: 'center', justifyContent: 'center' },
+  moduleBadgeText: { color: Colors.white, fontSize: 11, fontWeight: '800' },
 });

@@ -324,6 +324,41 @@ async def get_following_tasks(employee_id: str):
     return tasks
 
 
+class SeenRequest(BaseModel):
+    employee_id: str
+
+
+@router.post("/{task_id}/seen")
+async def mark_task_seen(task_id: str, data: SeenRequest):
+    """Record that the employee has opened/seen this task (clears its unread badge)."""
+    await db.task_reads.update_one(
+        {"employee_id": data.employee_id, "task_id": task_id},
+        {"$set": {"last_seen_at": _now()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@router.get("/unread-count/{employee_id}")
+async def unread_count(employee_id: str):
+    """How many of my tasks (assigned to me or followed) have new comments by others since I last opened them."""
+    tasks = await db.tasks.find(
+        {"$or": [{"assigned_to": employee_id}, {"followers": employee_id}]},
+        {"_id": 0, "task_id": 1, "comments": 1},
+    ).to_list(500)
+    reads = await db.task_reads.find({"employee_id": employee_id}, {"_id": 0, "task_id": 1, "last_seen_at": 1}).to_list(1000)
+    seen = {r["task_id"]: r.get("last_seen_at", "") for r in reads}
+    unread_ids = []
+    for t in tasks:
+        others = [c for c in (t.get("comments") or []) if c.get("employee_id") != employee_id and c.get("created_at")]
+        if not others:
+            continue
+        latest = max(c["created_at"] for c in others)
+        if latest > seen.get(t["task_id"], ""):
+            unread_ids.append(t["task_id"])
+    return {"unread": len(unread_ids), "task_ids": unread_ids}
+
+
 class FollowRequest(BaseModel):
     employee_id: str
 
