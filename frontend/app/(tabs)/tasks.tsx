@@ -11,6 +11,7 @@ import { api } from '../../services/api';
 import { isoToDisplayDateTime } from '../../utils/dateFormat';
 import { DateInput } from '../../components/DateInput';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
+import { useLocalSearchParams } from 'expo-router';
 
 const notify = (title: string, msg: string) => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`${title}\n\n${msg}`);
@@ -80,7 +81,9 @@ export default function TasksPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<string>('active');
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const unreadIds = useTaskBadgeStore((s) => s.unreadIds);
+  const [filter, setFilter] = useState<string>(params.filter === 'unread' ? 'unread' : 'active');
   const [detail, setDetail] = useState<Task|null>(null);
   const [comment, setComment] = useState('');
   const [commentMentions, setCommentMentions] = useState<string[]>([]);
@@ -109,6 +112,7 @@ export default function TasksPage() {
       ]);
       setTasks(res.data || []);
       setFollowingTasks(fRes.data || []);
+      useTaskBadgeStore.getState().fetchUnread(user?.employee_id);
     } catch (e) { console.error('Load tasks error', e); }
     finally { setLoading(false); setRefreshing(false); }
   }, [user?.employee_id]);
@@ -133,12 +137,16 @@ export default function TasksPage() {
     })();
   }, [user?.employee_id]);
 
-  const filtered = filter === 'following' ? followingTasks : tasks.filter(t => {
-    if (filter === 'active') return !['approved','cancelled'].includes(t.status);
-    if (filter === 'review') return t.status === 'under_review';
-    if (filter === 'done') return t.status === 'approved';
-    return true;
-  });
+  const filtered = filter === 'following'
+    ? followingTasks
+    : filter === 'unread'
+      ? [...tasks, ...followingTasks].filter((t, i, arr) => arr.findIndex(x => x.task_id === t.task_id) === i && unreadIds.includes(t.task_id))
+      : tasks.filter(t => {
+          if (filter === 'active') return !['approved','cancelled'].includes(t.status);
+          if (filter === 'review') return t.status === 'under_review';
+          if (filter === 'done') return t.status === 'approved';
+          return true;
+        });
 
   const counts = {
     active: tasks.filter(t => !['approved','cancelled'].includes(t.status)).length,
@@ -321,7 +329,12 @@ export default function TasksPage() {
 
       {/* Filter Tabs */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterRow} contentContainerStyle={{paddingHorizontal:16,gap:8}}>
-        {[{k:'active',l:'Active'},{k:'review',l:'In Review'},{k:'done',l:'Done'},{k:'following',l:`Following${followingTasks.length?` (${followingTasks.length})`:''}`},{k:'all',l:'All'}].map(f => (
+        {[
+          ...((unreadIds.length || filter==='unread') ? [{k:'unread',l:`New${unreadIds.length?` (${unreadIds.length})`:''}`}] : []),
+          {k:'active',l:'Active'},{k:'review',l:'In Review'},{k:'done',l:'Done'},
+          {k:'following',l:`Following${followingTasks.length?` (${followingTasks.length})`:''}`},
+          {k:'all',l:'All'},
+        ].map(f => (
           <TouchableOpacity key={f.k} style={[s.filterTab, filter===f.k && s.filterActive]} onPress={()=>setFilter(f.k)} testID={`filter-${f.k}`} data-testid={`filter-${f.k}`}>
             <Text style={[s.filterTxt, filter===f.k && s.filterTxtActive]}>{f.l}</Text>
           </TouchableOpacity>
