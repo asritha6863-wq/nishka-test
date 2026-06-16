@@ -323,6 +323,33 @@ async def get_following_tasks(employee_id: str):
     return tasks
 
 
+class FollowRequest(BaseModel):
+    employee_id: str
+
+
+@router.post("/{task_id}/follow")
+async def follow_task(task_id: str, data: FollowRequest):
+    task = await db.tasks.find_one({"task_id": task_id}, {"_id": 1, "title": 1, "assigned_by": 1})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await db.tasks.update_one(
+        {"task_id": task_id},
+        {"$addToSet": {"followers": data.employee_id}, "$set": {"updated_at": _now()}},
+    )
+    return await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
+
+
+@router.post("/{task_id}/unfollow")
+async def unfollow_task(task_id: str, data: FollowRequest):
+    res = await db.tasks.update_one(
+        {"task_id": task_id},
+        {"$pull": {"followers": data.employee_id}, "$set": {"updated_at": _now()}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return await db.tasks.find_one({"task_id": task_id}, {"_id": 0})
+
+
 
 # ============ TASK TEMPLATES ============
 

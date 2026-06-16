@@ -220,6 +220,17 @@ export default function TasksPage() {
   const followerNames = (t:Task) => (t.followers||[]).map(nameOf).join(', ');
   const isAssignee = (t:Task) => (Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]).includes(user?.employee_id||'');
 
+  const toggleWatch = async (task: Task) => {
+    const following = (task.followers||[]).includes(user?.employee_id||'');
+    setBusy(true);
+    try {
+      const res = await api.post(`/tasks/${task.task_id}/${following?'unfollow':'follow'}`, { employee_id: user?.employee_id });
+      setDetail(res.data);
+      load();
+    } catch (e:any) { notify('Error', e?.response?.data?.detail||'Failed to update watch'); }
+    finally { setBusy(false); }
+  };
+
   const fmtDate = (d?: string) => {
     if (!d) return null;
     const dt = new Date(d);
@@ -401,7 +412,18 @@ export default function TasksPage() {
                     <Text style={s.modalId}>{detail.task_id}</Text>
                     <Text style={s.modalTitle}>{detail.title}</Text>
                   </View>
-                  <TouchableOpacity onPress={()=>setDetail(null)} data-testid="close-detail"><Ionicons name="close" size={24} color="#999" /></TouchableOpacity>
+                  <View style={{flexDirection:'row',alignItems:'center',gap:10}}>
+                    {!isAssignee(detail) && (() => {
+                      const watching = (detail.followers||[]).includes(user?.employee_id||'');
+                      return (
+                        <TouchableOpacity onPress={()=>toggleWatch(detail)} disabled={busy} style={[s.watchBtn, watching && s.watchBtnOn]} testID="watch-toggle" data-testid="watch-toggle">
+                          <Ionicons name={watching?'eye':'eye-outline'} size={15} color={watching?'#fff':'#6366F1'} />
+                          <Text style={[s.watchTxt, watching && {color:'#fff'}]}>{watching?'Following':'Watch'}</Text>
+                        </TouchableOpacity>
+                      );
+                    })()}
+                    <TouchableOpacity onPress={()=>setDetail(null)} data-testid="close-detail"><Ionicons name="close" size={24} color="#999" /></TouchableOpacity>
+                  </View>
                 </View>
 
                 {/* Status + Priority */}
@@ -572,6 +594,9 @@ const s = StyleSheet.create({
   toggleRow:{flexDirection:'row',alignItems:'center',gap:10,backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,borderWidth:1,borderColor:'#e5e7eb'},
   followBanner:{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:'#EEF2FF',borderRadius:8,padding:10,marginTop:10},
   followBannerTxt:{fontSize:12,color:'#4338CA',fontWeight:'600',flex:1},
+  watchBtn:{flexDirection:'row',alignItems:'center',gap:5,borderWidth:1,borderColor:'#6366F1',borderRadius:20,paddingHorizontal:12,paddingVertical:6},
+  watchBtnOn:{backgroundColor:'#6366F1',borderColor:'#6366F1'},
+  watchTxt:{fontSize:12,fontWeight:'700',color:'#6366F1'},
   submitBtn:{backgroundColor:Colors.primary,paddingVertical:14,borderRadius:12,alignItems:'center',marginTop:8},
   submitBtnTxt:{color:'#fff',fontSize:15,fontWeight:'700'},
   logRow:{flexDirection:'row',gap:8,paddingVertical:4,borderBottomWidth:1,borderBottomColor:'#f5f5f5'},

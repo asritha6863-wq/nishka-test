@@ -2,6 +2,9 @@
 
 ## 2026-06-16 (fork, follow-up) — Tasks "Following" tab + finished DD/MM/YYYY rollout
 
+**0. "Watch this task" toggle (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)** — New `POST /api/tasks/{id}/follow` ($addToSet, idempotent) and `POST /api/tasks/{id}/unfollow` ($pull). The task detail header shows a Watch / Following pill for non-assignees so anyone viewing can add/remove themselves as a follower on the fly (set-at-creation no longer required). Curl-verified (follow idempotent, unfollow, following-list updates). Note: self-ADD is reachable from the Following tab / shared tasks; a future org-wide "browse all tasks" surface would make cold-discovery watch fully useful.
+
+
 **1. Tasks "Following" tab (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)**
 - New `GET /api/tasks/following/{employee_id}` returns tasks where the user is in `followers`.
 - Frontend: new "Following" filter tab (with count) on the Tasks screen; loads followed tasks in parallel with my-tasks.
