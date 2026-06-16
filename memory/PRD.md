@@ -1,5 +1,8 @@
 # Nishka One — Product Requirements Document
 
+> **Latest (2026-06-16 fork):** Tasks module now supports multiple assignees (shared task) AND a "separate copy per person" mode, plus a Followers list (notified, can't action). All date inputs across Tasks, Leave Request, HR Publish-Form and Walk-In bulk entry use a strict masked DD/MM/YYYY input (`components/DateInput.tsx`). Added a SuperAdmin/Owner-only WhatsApp API connection settings card (Walk-Ins → Settings) backed by `GET/PUT /api/whatsapp/engati/config`. Also fixed a long-standing silent bug where task notifications never fired (wrong `create_notification` signature). See CHANGELOG.md for details.
+
+
 ## Original Problem Statement
 Multi-level employee performance management system for Nishka Jewellery (UAE). Features: complex form creation, assessment workflows, role-based dashboards, granular module permissions, custom ticket routing, employee profile management, attendance/leave workflows, payroll processing, CRM, Notification Center, Walk-In Analytics tracker, and a Sales Dashboard with Excel upload and profit analytics.
 

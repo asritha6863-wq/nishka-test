@@ -415,8 +415,8 @@ export default function TasksPage() {
                 <View style={s.infoGrid}>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Due Date</Text><Text style={s.infoVal}>{fmtDate(detail.due_date) || 'None'}</Text></View>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Assigned By</Text><Text style={s.infoVal}>{nameOf(detail.assigned_by)}</Text></View>
-                  <View style={s.infoItem} testID="detail-assignees" data-testid="detail-assignees"><Text style={s.infoLbl}>Assigned To</Text><Text style={s.infoVal}>{assignedNames(detail) || '—'}</Text></View>
-                  {followerNames(detail) ? <View style={s.infoItem} testID="detail-followers" data-testid="detail-followers"><Text style={s.infoLbl}>Followers</Text><Text style={s.infoVal}>{followerNames(detail)}</Text></View> : null}
+                  <View style={s.infoItem}><Text style={s.infoLbl}>Assigned To</Text><Text style={s.infoVal} testID="detail-assignees" data-testid="detail-assignees">{assignedNames(detail) || '—'}</Text></View>
+                  {followerNames(detail) ? <View style={s.infoItem}><Text style={s.infoLbl}>Followers</Text><Text style={s.infoVal} testID="detail-followers" data-testid="detail-followers">{followerNames(detail)}</Text></View> : null}
                   {detail.is_recurring && <View style={s.infoItem}><Text style={s.infoLbl}>Recurring</Text><Text style={s.infoVal}>{detail.recurrence_pattern}</Text></View>}
                 </View>
 

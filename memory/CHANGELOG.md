@@ -1,5 +1,25 @@
 # Nishka One - Changelog
 
+## 2026-06-16 (fork) — Tasks multi-assignee + followers, strict DD/MM/YYYY inputs, WhatsApp API settings UI
+
+**1. Tasks module — multiple assignees + followers (`routes/tasks.py`, `app/(tabs)/tasks.tsx`)**
+- `TaskCreate` now accepts `assignees: List[str]` (preferred) + legacy `assigned_to: str`, plus `followers: List[str]` and `separate_copies: bool`.
+- Two modes per user request: (a) ONE shared task with multiple assignees (`assigned_to` stored as an array — Mongo equality `{"assigned_to": eid}` still matches each member, so it appears in every assignee's list); (b) `separate_copies=true` creates one private copy per assignee.
+- Backward-compatible: old string-`assigned_to` tasks still render; new tasks normalize to a list. `TaskUpdate` accepts `assignees`/`followers`.
+- Frontend: new `MultiUserSelect` (searchable, removable chips) for both Assign-To and Followers; followers exclude already-chosen assignees; "Separate copy per person" toggle appears with 2+ assignees. Task detail shows "Assigned To" + "Followers" name rows (testIDs detail-assignees / detail-followers on the Text nodes).
+- BUG FIXED (pre-existing, silent): every `create_notification(db, ...)` call in tasks.py used the wrong signature (db passed as title) so task notifications had been silently failing inside try/except. Rewrote all calls to the correct `create_notification(title=, message=, notification_type="task", recipient_employee_id=)` and added a `_notify_task()` fan-out to all assignees + followers on create/status-change/comment.
+
+**2. Strict DD/MM/YYYY date inputs (new `components/DateInput.tsx`)**
+- Reusable masked input: user always sees/types DD/MM/YYYY (auto-inserts `/`), parent stores ISO `YYYY-MM-DD` via `onChangeISO`. Built on `utils/dateFormat` (`isoToDisplayDate`/`ddmmyyyyToISO`).
+- Applied to: Tasks due-date, HR Publish-Form start/end (`hr/publish-form.tsx`), Walk-In bulk entry date (`components/walk-ins/Modals.tsx`), Leave request start/end (`attendance/request-leave.tsx`). The leave form previously SHOWED a DD/MM/YYYY placeholder but validated with an ISO regex (rejected valid input) — now consistent.
+
+**3. WhatsApp API connection settings UI (RBAC-gated, `routes/whatsapp_engati.py`, `components/walk-ins/DailySummarySettings.tsx`)**
+- New `GET/PUT /api/whatsapp/engati/config` gated by `is_full_access` (SuperAdmin + 007 only). GET returns editable Engati/ConnectPanels config with the api_key MASKED; PUT updates and never clobbers the stored api_key when the field is left blank.
+- Card lives under Walk-Ins → Settings tab (`/walk-ins`), visible only when `can_edit`. Fields: API base, Customer ID, Bot key, API key (secret), Sender number, Default template, enabled toggle.
+
+**Testing:** Backend curl-verified (shared/array, separate-copies count, legacy string, GET/PUT 200 + api_key preserved, non-admin PUT → 403). Frontend testing_agent (iter 223+224): multi-assignee chips, follower exclusion, separate-copies toggle, masked dates (Tasks/Leave/HR/Walk-In), WhatsApp card render + Save round-trip, detail rows — all PASS.
+
+
 ## 2026-06-15 (fork) — ROOT-CAUSE FIX: Walk-In WhatsApp never delivered (line breaks) + single-line format + anti-double-send (v213.189)
 
 ROOT CAUSE FOUND (live A/B tested to +971502800896): **WhatsApp silently DROPS template-body
