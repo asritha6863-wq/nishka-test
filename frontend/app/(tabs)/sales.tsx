@@ -519,6 +519,21 @@ export default function SalesTab() {
   }, [period, year, month, fromDate, toDate, selectedBranches, selectedArticles, selectedPurities, user, initialized, salesAllowed]);
 
   useEffect(() => { if (initialized) { setLoading(true); loadData(); } }, [loadData, initialized]);
+  // Web: refetch when the user returns to this browser tab (e.g. after uploading
+  // sales in the admin tool) so the dashboard reflects new data without a manual
+  // reload. Throttled so rapid tab-switching doesn't hammer the API.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    let last = 0;
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && initialized && salesAllowed !== false) {
+        const now = Date.now();
+        if (now - last > 4000) { last = now; loadData(); }
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [loadData, initialized, salesAllowed]);
   const onRefresh = () => { setRefreshing(true); loadData(); };
 
   if (loading) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
@@ -577,7 +592,18 @@ export default function SalesTab() {
               <Text style={s.headerTitle}>Sales Dashboard</Text>
               <Text style={s.headerSub}>{user?.display_name || user?.name}</Text>
             </View>
-            {lastDateFmt && <View style={s.lastDateBadge}><Text style={s.lastDateText}>Data till {lastDateFmt}</Text></View>}
+            {lastDateFmt && (
+              <TouchableOpacity
+                onPress={onRefresh}
+                disabled={refreshing}
+                style={[s.lastDateBadge, { flexDirection: 'row', alignItems: 'center' }]}
+                data-testid="sales-refresh-btn"
+                testID="sales-refresh-btn"
+              >
+                <Ionicons name={refreshing ? 'sync' : 'refresh'} size={12} color="#C04365" style={{ marginRight: 4 }} />
+                <Text style={s.lastDateText}>{refreshing ? 'Refreshing…' : `Data till ${lastDateFmt}`}</Text>
+              </TouchableOpacity>
+            )}
             {/* v213.17 (19/05/2026): Dashboard-level Pivot View trigger.
                 Opens a modal that re-aggregates ALL sales matching the
                 current period+branch+article-type filters by any of 12
