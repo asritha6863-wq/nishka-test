@@ -315,44 +315,52 @@ def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs) -> str:
 async def _branch_report_data(canonical: str, now: datetime) -> dict:
     """Shared numbers for ONE store's report (single-line, multi-line in-app,
     and WhatsApp template params): today's walk-ins, yesterday's walk-ins (for
-    the trend) and the latest available day's Bill-Link stats."""
+    the trend) and strict-calendar-yesterday's Bill-Link stats (with a
+    bills_uploaded flag for the upload-lag case)."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
-    bill_date = await _latest_bill_date(yest)
+    bill_date = y_date  # strict calendar yesterday (per user request)
     t_rows = [e for e in await _all_entries_today(t_date) if normalize_branch(e.get("branch")) == canonical]
     y_rows = [e for e in await _all_entries_today(y_date) if normalize_branch(e.get("branch")) == canonical]
-    b_rows = [e for e in await _all_entries_today(bill_date) if normalize_branch(e.get("branch")) == canonical]
-    bill_s = _branch_day_stats(b_rows, (await _bills_by_branch(bill_date)).get(canonical))
+    b_bills_all = await _bills_by_branch(bill_date)
+    bill_s = _branch_day_stats(y_rows, b_bills_all.get(canonical))
     return {
         "today_date": _disp(t_date), "bill_date": _disp(bill_date),
+        "bills_uploaded": bool(b_bills_all),
         "today_wi": len(t_rows), "yest_wi": len(y_rows), "bill_s": bill_s,
     }
+
+
+def _branch_yesterday_line(data: dict) -> str:
+    """Yesterday 'wi - bills - conv%' string, or a 'bills not uploaded yet'
+    note when that day's bills aren't in the system yet."""
+    bs = data["bill_s"]
+    if data.get("bills_uploaded", True):
+        return f"{bs['walk_ins']} walk-ins - {bs['bills']} bills - {bs['bill_conv_rate']}% conv"
+    return f"{bs['walk_ins']} walk-ins - bills not uploaded yet"
 
 
 def _branch_template_params(label: str, data: dict) -> List[str]:
     """6 single-line values for the approved per-store template body.
     {{1}} today date, {{2}} store, {{3}} today walk-ins+trend, {{4}} bill date,
     {{5}} store, {{6}} yesterday 'wi - bills - conv%'."""
-    bs = data["bill_s"]
     p = [
         data["today_date"], label,
         f"{data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
-        data["bill_date"], label,
-        f"{bs['walk_ins']} walk-ins - {bs['bills']} bills - {bs['bill_conv_rate']}% conv",
+        data["bill_date"], label, _branch_yesterday_line(data),
     ]
     return [_safe_param(x) for x in p]
 
 
 def _branch_multiline_message(label: str, data: dict) -> str:
     """Readable multi-line per-store report for the in-app notification."""
-    bs = data["bill_s"]
     return "\n".join([
         "*Daily Walk-In Report*", "",
         f"*TODAY ({data['today_date']})*",
         f"{label}: {data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
         "", "*Walk-In & Bill Report*",
         f"*YESTERDAY ({data['bill_date']})*",
-        f"{label}: {bs['walk_ins']} walk-ins - {bs['bills']} bills - {bs['bill_conv_rate']}% conv",
+        f"{label}: {_branch_yesterday_line(data)}",
     ])
 
 
@@ -432,11 +440,16 @@ async def _coo_report_data(now: datetime) -> dict:
     WhatsApp template params). Fixed store order = REPORT_STORES."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
-    bill_date = await _latest_bill_date(yest)
+    # YESTERDAY/Bill section = strict calendar yesterday (per user request).
+    # Bills upload with a lag, so the day may have walk-ins but no bills yet —
+    # we flag that (bills_uploaded) and render "bills not uploaded yet" rather
+    # than a misleading 0%.
+    bill_date = y_date
     t_entries = await _all_entries_today(t_date)
     y_entries = await _all_entries_today(y_date)
-    b_entries = await _all_entries_today(bill_date)
+    b_entries = y_entries
     b_bills = await _bills_by_branch(bill_date)
+    bills_uploaded = bool(b_bills)
 
     def wi(entries, store):
         return sum(1 for e in entries if normalize_branch(e.get("branch")) == store)
@@ -456,6 +469,7 @@ async def _coo_report_data(now: datetime) -> dict:
 
     return {
         "today_date": _disp(t_date), "bill_date": _disp(bill_date),
+        "bills_uploaded": bills_uploaded,
         "t_total": t_total, "y_total": y_total,
         "today_ps": today_ps, "bill_ps": bill_ps,
         "b_tot_wi": b_tot_wi, "b_tot_bills": b_tot_bills, "b_conv": b_conv,
@@ -471,16 +485,22 @@ def _coo_template_params(data: dict) -> List[str]:
          f"{data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})"]
     p += [str(data["today_ps"][s]) for s in REPORT_STORES]
     p.append(data["bill_date"])
-    p.append(f"{data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
-    for s in REPORT_STORES:
-        st = data["bill_ps"][s]
-        p.append(f"{st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+    if data.get("bills_uploaded", True):
+        p.append(f"{data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
+        for s in REPORT_STORES:
+            st = data["bill_ps"][s]
+            p.append(f"{st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+    else:
+        p.append(f"{data['b_tot_wi']} walk-ins - bills not uploaded yet")
+        for s in REPORT_STORES:
+            p.append(f"{data['bill_ps'][s]['walk_ins']} - pending")
     return [_safe_param(x) for x in p]
 
 
 def _coo_multiline_message(data: dict) -> str:
     """Readable multi-line report for the in-app notification (no WhatsApp
     line-break constraints here). Mirrors the approved WhatsApp template."""
+    uploaded = data.get("bills_uploaded", True)
     lines = [
         "*Daily Walk-In Report — All Stores*", "",
         f"*TODAY ({data['today_date']})*",
@@ -488,11 +508,16 @@ def _coo_multiline_message(data: dict) -> str:
     ]
     lines += [f"- {s}: {data['today_ps'][s]}" for s in REPORT_STORES]
     lines += ["", "*Walk-In & Bill Report - All Stores*",
-              f"*YESTERDAY ({data['bill_date']})*",
-              f"TOTAL: {data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv"]
-    for s in REPORT_STORES:
-        st = data["bill_ps"][s]
-        lines.append(f"- {s}: {st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+              f"*YESTERDAY ({data['bill_date']})*"]
+    if uploaded:
+        lines.append(f"TOTAL: {data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
+        for s in REPORT_STORES:
+            st = data["bill_ps"][s]
+            lines.append(f"- {s}: {st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
+    else:
+        lines.append(f"TOTAL: {data['b_tot_wi']} walk-ins - bills not uploaded yet")
+        for s in REPORT_STORES:
+            lines.append(f"- {s}: {data['bill_ps'][s]['walk_ins']} - pending")
     return "\n".join(lines)
 
 
