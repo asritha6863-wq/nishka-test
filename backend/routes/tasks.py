@@ -316,6 +316,13 @@ async def get_tasks_assigned_by(manager_id: str):
     return tasks
 
 
+@router.get("/following/{employee_id}")
+async def get_following_tasks(employee_id: str):
+    """Tasks this employee follows (observer) — may not be an assignee."""
+    tasks = await db.tasks.find({"followers": employee_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return tasks
+
+
 
 # ============ TASK TEMPLATES ============
 

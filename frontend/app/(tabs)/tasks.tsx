@@ -95,12 +95,17 @@ export default function TasksPage() {
   const [templates, setTemplates] = useState<any[]>([]);
   const [selTemplate, setSelTemplate] = useState('');
   const [canCreate, setCanCreate] = useState(false);
+  const [followingTasks, setFollowingTasks] = useState<Task[]>([]);
 
   const load = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const res = await api.get(`/tasks/my/${user.employee_id}?include_done=true`);
+      const [res, fRes] = await Promise.all([
+        api.get(`/tasks/my/${user.employee_id}?include_done=true`),
+        api.get(`/tasks/following/${user.employee_id}`),
+      ]);
       setTasks(res.data || []);
+      setFollowingTasks(fRes.data || []);
     } catch (e) { console.error('Load tasks error', e); }
     finally { setLoading(false); setRefreshing(false); }
   }, [user?.employee_id]);
@@ -125,7 +130,7 @@ export default function TasksPage() {
     })();
   }, [user?.employee_id]);
 
-  const filtered = tasks.filter(t => {
+  const filtered = filter === 'following' ? followingTasks : tasks.filter(t => {
     if (filter === 'active') return !['approved','cancelled'].includes(t.status);
     if (filter === 'review') return t.status === 'under_review';
     if (filter === 'done') return t.status === 'approved';
@@ -213,6 +218,7 @@ export default function TasksPage() {
   const nameOf = (id:string) => users.find(u=>u.employee_id===id)?.name || id;
   const assignedNames = (t:Task) => (Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]).filter(Boolean).map(nameOf).join(', ');
   const followerNames = (t:Task) => (t.followers||[]).map(nameOf).join(', ');
+  const isAssignee = (t:Task) => (Array.isArray(t.assigned_to)?t.assigned_to:[t.assigned_to]).includes(user?.employee_id||'');
 
   const fmtDate = (d?: string) => {
     if (!d) return null;
@@ -257,8 +263,8 @@ export default function TasksPage() {
 
       {/* Filter Tabs */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterRow} contentContainerStyle={{paddingHorizontal:16,gap:8}}>
-        {[{k:'active',l:'Active'},{k:'review',l:'In Review'},{k:'done',l:'Done'},{k:'all',l:'All'}].map(f => (
-          <TouchableOpacity key={f.k} style={[s.filterTab, filter===f.k && s.filterActive]} onPress={()=>setFilter(f.k)}>
+        {[{k:'active',l:'Active'},{k:'review',l:'In Review'},{k:'done',l:'Done'},{k:'following',l:`Following${followingTasks.length?` (${followingTasks.length})`:''}`},{k:'all',l:'All'}].map(f => (
+          <TouchableOpacity key={f.k} style={[s.filterTab, filter===f.k && s.filterActive]} onPress={()=>setFilter(f.k)} testID={`filter-${f.k}`} data-testid={`filter-${f.k}`}>
             <Text style={[s.filterTxt, filter===f.k && s.filterTxtActive]}>{f.l}</Text>
           </TouchableOpacity>
         ))}
@@ -411,6 +417,13 @@ export default function TasksPage() {
 
                 {detail.description ? <Text style={s.descTxt}>{detail.description}</Text> : null}
 
+                {!isAssignee(detail) && (detail.followers||[]).includes(user?.employee_id||'') && (
+                  <View style={s.followBanner} data-testid="following-banner" testID="following-banner">
+                    <Ionicons name="eye-outline" size={15} color="#6366F1" />
+                    <Text style={s.followBannerTxt}>You&apos;re following this task (view only).</Text>
+                  </View>
+                )}
+
                 {/* Info */}
                 <View style={s.infoGrid}>
                   <View style={s.infoItem}><Text style={s.infoLbl}>Due Date</Text><Text style={s.infoVal}>{fmtDate(detail.due_date) || 'None'}</Text></View>
@@ -421,7 +434,7 @@ export default function TasksPage() {
                 </View>
 
                 {/* Actions */}
-                {(TRANSITIONS[detail.status] || []).length > 0 && (
+                {isAssignee(detail) && (TRANSITIONS[detail.status] || []).length > 0 && (
                   <View style={s.actionRow}>
                     {(TRANSITIONS[detail.status]||[]).map(ns => (
                       <TouchableOpacity key={ns} style={[s.actionBtn,{backgroundColor:STATUS_COLORS[ns]}]} onPress={()=>changeStatus(detail,ns)} disabled={busy} data-testid={`action-${ns}`}>
@@ -440,7 +453,7 @@ export default function TasksPage() {
                     <Text style={s.sectionTitle}>Subtasks ({(detail.subtasks||[]).filter(s=>s.completed).length}/{(detail.subtasks||[]).length})</Text>
                     <View style={s.progressBar}><View style={[s.progressFill,{width:`${Math.round((detail.subtasks||[]).filter(s=>s.completed).length/(detail.subtasks||[]).length*100)}%`}]} /></View>
                     {(detail.subtasks||[]).map((st,i) => (
-                      <TouchableOpacity key={i} style={s.subtaskRow} onPress={()=>toggleSubtask(detail,st.idx)} data-testid={`subtask-${i}`}>
+                      <TouchableOpacity key={i} style={s.subtaskRow} onPress={()=> isAssignee(detail) && toggleSubtask(detail,st.idx)} data-testid={`subtask-${i}`}>
                         <Ionicons name={st.completed?'checkbox':'square-outline'} size={22} color={st.completed?'#10B981':'#ccc'} />
                         <Text style={[s.subtaskTxt,st.completed&&{textDecorationLine:'line-through',color:'#999'}]}>{st.title}</Text>
                       </TouchableOpacity>
@@ -557,6 +570,8 @@ const s = StyleSheet.create({
   userList:{maxHeight:160,marginTop:6,borderWidth:1,borderColor:'#e5e7eb',borderRadius:8,backgroundColor:Colors.cardBackground},
   userRow:{flexDirection:'row',alignItems:'center',gap:8,paddingVertical:9,paddingHorizontal:10,borderBottomWidth:1,borderBottomColor:'#f0f0f0'},
   toggleRow:{flexDirection:'row',alignItems:'center',gap:10,backgroundColor:Colors.cardBackground,borderRadius:10,padding:12,borderWidth:1,borderColor:'#e5e7eb'},
+  followBanner:{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:'#EEF2FF',borderRadius:8,padding:10,marginTop:10},
+  followBannerTxt:{fontSize:12,color:'#4338CA',fontWeight:'600',flex:1},
   submitBtn:{backgroundColor:Colors.primary,paddingVertical:14,borderRadius:12,alignItems:'center',marginTop:8},
   submitBtnTxt:{color:'#fff',fontSize:15,fontWeight:'700'},
   logRow:{flexDirection:'row',gap:8,paddingVertical:4,borderBottomWidth:1,borderBottomColor:'#f5f5f5'},

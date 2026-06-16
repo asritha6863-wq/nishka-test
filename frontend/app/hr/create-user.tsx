@@ -11,6 +11,7 @@ import * as ImagePicker from 'expo-image-picker';
 
 
 import { BackButton } from '../../components/BackButton';
+import { DateInput } from '../../components/DateInput';
 
 const TABS = ['Personal', 'Work', 'Address', 'Documents', 'Financial', 'Emergency'];
 
@@ -58,6 +59,17 @@ const FieldInput = ({ value, onChangeText, placeholder, keyboardType, autoCapita
     autoCapitalize={autoCapitalize || 'sentences'}
     multiline={multiline}
     editable={editable}
+  />
+);
+
+// Masked DD/MM/YYYY field — stores ISO YYYY-MM-DD (what the backend expects).
+const DateField = ({ value, onChange, testID }: any) => (
+  <DateInput
+    style={styles.input}
+    value={value}
+    onChangeISO={onChange}
+    placeholderTextColor={Colors.textDisabled}
+    testID={testID}
   />
 );
 
@@ -410,8 +422,7 @@ export default function CreateUser() {
         label="Alternate Phone" />
 
       <FieldLabel label="Date of Birth" />
-      <FieldInput value={form.date_of_birth} onChangeText={(t: string) => updateForm('date_of_birth', t)}
-        placeholder="YYYY-MM-DD" />
+      <DateField value={form.date_of_birth} onChange={(v: string) => updateForm('date_of_birth', v)} testID="cu-dob" />
 
       <FieldLabel label="Gender" />
       <ChipSelector options={GENDERS} selected={form.gender} onSelect={v => updateForm('gender', v)} />
@@ -504,8 +515,7 @@ export default function CreateUser() {
           onSelect={v => updateForm('branch_id', v)} />
 
         <FieldLabel label="Date of Joining" />
-        <FieldInput value={form.date_of_joining} onChangeText={(t: string) => updateForm('date_of_joining', t)}
-          placeholder="YYYY-MM-DD" />
+        <DateField value={form.date_of_joining} onChange={(v: string) => updateForm('date_of_joining', v)} testID="cu-doj" />
 
         <FieldLabel label="Employment Type" />
         <ChipSelector options={masterList('employment_type').length > 0 ? masterList('employment_type') : EMP_TYPES}
@@ -607,11 +617,11 @@ export default function CreateUser() {
       <View style={styles.rowFlex}>
         <View style={{ flex: 1 }}>
           <FieldLabel label="Issue Date" />
-          <FieldInput value={form.passport_issue_date} onChangeText={(t: string) => updateForm('passport_issue_date', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.passport_issue_date} onChange={(v: string) => updateForm('passport_issue_date', v)} testID="cu-passport-issue" />
         </View>
         <View style={{ flex: 1, marginLeft: 8 }}>
           <FieldLabel label="Expiry Date" />
-          <FieldInput value={form.passport_expiry} onChangeText={(t: string) => updateForm('passport_expiry', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.passport_expiry} onChange={(v: string) => updateForm('passport_expiry', v)} testID="cu-passport-expiry" />
         </View>
       </View>
 
@@ -621,11 +631,11 @@ export default function CreateUser() {
       <View style={styles.rowFlex}>
         <View style={{ flex: 1 }}>
           <FieldLabel label="Issue Date" />
-          <FieldInput value={form.emirates_id_issue_date} onChangeText={(t: string) => updateForm('emirates_id_issue_date', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.emirates_id_issue_date} onChange={(v: string) => updateForm('emirates_id_issue_date', v)} testID="cu-eid-issue" />
         </View>
         <View style={{ flex: 1, marginLeft: 8 }}>
           <FieldLabel label="Expiry Date" />
-          <FieldInput value={form.emirates_id_expiry} onChangeText={(t: string) => updateForm('emirates_id_expiry', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.emirates_id_expiry} onChange={(v: string) => updateForm('emirates_id_expiry', v)} testID="cu-eid-expiry" />
         </View>
       </View>
 
@@ -638,7 +648,7 @@ export default function CreateUser() {
       <View style={styles.rowFlex}>
         <View style={{ flex: 1 }}>
           <FieldLabel label="Issue Date" />
-          <FieldInput value={form.visa_issue_date} onChangeText={(t: string) => updateForm('visa_issue_date', t)} placeholder="YYYY-MM-DD" />
+          <DateField value={form.visa_issue_date} onChange={(v: string) => updateForm('visa_issue_date', v)} testID="cu-visa-issue" />
         </View>
         <View style={{ flex: 1, marginLeft: 8 }}>
           <FieldLabel label="Expiry Date" />
@@ -650,7 +660,7 @@ export default function CreateUser() {
       <FieldLabel label="Labour ID" />
       <FieldInput value={form.labour_id} onChangeText={(t: string) => updateForm('labour_id', t)} placeholder="Labour card number" />
       <FieldLabel label="Labour Card Expiry" />
-      <FieldInput value={form.labour_card_expiry} onChangeText={(t: string) => updateForm('labour_card_expiry', t)} placeholder="YYYY-MM-DD" />
+      <DateField value={form.labour_card_expiry} onChange={(v: string) => updateForm('labour_card_expiry', v)} testID="cu-labour-expiry" />
     </View>
   );
 
@@ -706,7 +716,7 @@ export default function CreateUser() {
         <FieldLabel label="Insurance Provider" />
         <FieldInput value={form.insurance_provider} onChangeText={(t: string) => updateForm('insurance_provider', t.toUpperCase())} placeholder="Provider name" />
         <FieldLabel label="Insurance Card Expiry" />
-        <FieldInput value={form.insurance_card_expiry} onChangeText={(t: string) => updateForm('insurance_card_expiry', t)} placeholder="YYYY-MM-DD" />
+        <DateField value={form.insurance_card_expiry} onChange={(v: string) => updateForm('insurance_card_expiry', v)} testID="cu-insurance-expiry" />
       </View>
     );
   };
