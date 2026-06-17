@@ -1,6 +1,8 @@
 # Nishka One — Product Requirements Document
 
-> **Latest (2026-06-17 fork, part 3):** **`BreakdownModal.tsx` split (P2)** — the 2,512-line file was split (zero behaviour change) into `breakdownConfig.ts` (pure config) + `BreakdownDrills.tsx` (4 drill components: Stock/Category/Product/Purity) + a slimmed `BreakdownModal.tsx` (1,580 lines). Verified via testing agent iteration_229 (KPI breakdowns + multi-level drill chain, zero console errors). The Sales screen is now fully modularized.
+> **Latest (2026-06-17 fork, part 4):** **Target Audit Log (P2)** delivered in TWO places (user choice "b"): a new Admin Portal "Target Audit Log" page + an in-app read-only Director screen (`/director/target-audit`), both backed by the new normalized `GET /api/sales-dashboard/targets/audit-log` (flattens both stored schemas, hides 0→0 noise, scopes Directors to their branches via viewer_id; admins/COO/HR see all). Verified iterations 230 (portal) + 231 (in-app, after testID fix). Also added the project's first frontend Jest harness with 22 tests locking `getBreakdownConfig`.
+>
+> **Latest (2026-06-17 fork, part 3):** **`BreakdownModal.tsx` split (P2)** — 2,512-line file split into `breakdownConfig.ts` + `BreakdownDrills.tsx` (4 drill components) + slimmed `BreakdownModal.tsx` (1,580 lines). Verified iteration_229.
 >
 > **Latest (2026-06-17 fork, part 2):** (a) **`sales.tsx` modal refactor (P2)** — extracted the 4 inline Sales-dashboard modals into `components/sales/SalesModals.tsx`; `sales.tsx` 1,735→1,219 lines (iteration 228). (b) **Safety-mode audit-log fix** — wrapped the audit insert in a coroutine. See CHANGELOG.
 >

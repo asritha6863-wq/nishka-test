@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — Target Audit Log UI (P2): Admin Portal + in-app Director view
+
+Surfaced the existing target-change history (collection `employee_target_audit`) in TWO places
+(user choice "b"):
+
+- **Backend** — new normalized endpoint `GET /api/sales-dashboard/targets/audit-log`
+  (`routes/sales_dashboard/targets.py`). Flattens BOTH stored doc shapes (field-level
+  `field/old_value/new_value/changed_by_name` AND legacy excel `field_sales_prev/new`,
+  `field_gp_prev/new`, `source`) into one row per actual change. `meaningful_only` (default true) hides
+  no-op 0→0 excel-reupload rows. `viewer_id` scopes Directors to the branches they lead
+  (via `org.get_branches_led_by` + assigned/own); admins, COO/MD/Chairman, superadmin, HR see all.
+  Backend test `tests/test_target_audit_log.py` PASSES (normalization + scoping + meaningful filter).
+- **Admin Portal** — new "Target Audit Log" page (`static/js/target-audit.js`, registered in
+  `portal.html`: sidebar, title, page switch, command palette, script include). Table of
+  Date/Time(UAE DD/MM/YYYY)·Salesperson·Branch·Field·Old·New·Δ·Changed-By with year/month/branch/search
+  filters + an "Include unchanged" toggle. iteration_230 → FULLY PASS.
+- **In-app (Expo)** — read-only Director screen `app/director/target-audit.tsx` + module card in
+  `app/(tabs)/index.tsx` (roles: director/cluster_director/zonal_director/coo/chairman/md/superadmin/hr).
+  Server-scoped via viewer_id (007 sees all, 012 → KARAMA only). iteration_231 → PASS.
+
+Notes:
+- **RN-web testID**: in-app screen must use `testID=` (NOT `data-testid=`) — react-native-web only emits
+  the DOM `data-testid` from the RN `testID` prop (matches the other director screens).
+- **Metro CI mode**: this preview runs Metro with reloads disabled, so any NEW file under
+  `frontend/app/**` requires `sudo supervisorctl restart expo` to be picked up.
+
 ## 2026-06-17 (fork) — Jest unit tests for getBreakdownConfig (enhancement)
 
 Added the project's first frontend unit-test harness (lightweight, no jest-expo): `jest@29` + a
