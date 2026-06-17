@@ -71,6 +71,7 @@ export default function TicketsHubPage() {
   const { user, isLoading: authLoading, hasPermission, setPermissions, permissions } = useAuthStore();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(true);
+  const [contentLoading, setContentLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -131,57 +132,61 @@ export default function TicketsHubPage() {
   }, [authLoading, user?.employee_id, activeTab, activePriorityFilter]);
 
   const loadData = async () => {
+    setContentLoading(true);
     try {
       // Load categories on first load
       if (Object.keys(categories).length === 0) {
         const catRes = await api.get('/ticket-categories');
         setCategories(catRes.data);
       }
-      
-      // Load tab counts for badges
-      try {
-        const countsRes = await api.get(`/tickets/tab-counts/${user?.employee_id}?role=${user?.role}`);
-        setTabCounts(countsRes.data);
-      } catch (e) {
-        console.log('Tab counts not available');
-      }
-      
+
       const viewerId = user?.employee_id || '';
-      let ticketData: Ticket[] = [];
-      
-      if (activeTab === 'my-tickets') {
-        const res = await api.get(`/tickets/my-tickets/${user?.employee_id}?role=${user?.role}`);
-        ticketData = res.data;
-      } else if (activeTab === 'team-tickets') {
-        const res = await api.get(`/tickets/team/${user?.employee_id}`);
-        ticketData = res.data.tickets || [];
-      } else if (activeTab === 'pending') {
-        const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}&viewer_id=${viewerId}`);
-        ticketData = res.data.tickets;
-      } else if (activeTab === 'it-queue') {
-        const res = await api.get(`/tickets?status=approved&viewer_id=${viewerId}`);
-        const assigned = await api.get(`/tickets?assigned_to=${user?.employee_id}&viewer_id=${viewerId}`);
-        ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => t.status !== 'approved')];
-      } else if (activeTab === 'all') {
-        const res = await api.get(`/tickets?viewer_id=${viewerId}`);
-        ticketData = res.data.tickets;
-      } else if (activeTab === 'dashboard') {
-        const isIT = ['it_engineer', 'it_manager'].includes(user?.role);
-        const ep = isIT ? '/tickets/dashboard/it' : `/tickets/dashboard/overview?viewer_id=${viewerId}`;
-        const res = await api.get(ep);
-        setDashboardData(res.data);
-      }
-      
-      // Apply priority filter if active
-      if (activePriorityFilter && ticketData.length > 0) {
-        ticketData = ticketData.filter(t => t.priority === activePriorityFilter);
-      }
-      
-      setTickets(ticketData);
+
+      // Tab counts (badges) run in parallel with the tab data below
+      const countsPromise = api
+        .get(`/tickets/tab-counts/${user?.employee_id}?role=${user?.role}`)
+        .then((r) => setTabCounts(r.data))
+        .catch(() => {});
+
+      const dataPromise = (async (): Promise<Ticket[]> => {
+        let ticketData: Ticket[] = [];
+        if (activeTab === 'my-tickets') {
+          const res = await api.get(`/tickets/my-tickets/${user?.employee_id}?role=${user?.role}`);
+          ticketData = res.data;
+        } else if (activeTab === 'team-tickets') {
+          const res = await api.get(`/tickets/team/${user?.employee_id}`);
+          ticketData = res.data.tickets || [];
+        } else if (activeTab === 'pending') {
+          const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}&viewer_id=${viewerId}`);
+          ticketData = res.data.tickets;
+        } else if (activeTab === 'it-queue') {
+          const [res, assigned] = await Promise.all([
+            api.get(`/tickets?status=approved&viewer_id=${viewerId}`),
+            api.get(`/tickets?assigned_to=${user?.employee_id}&viewer_id=${viewerId}`),
+          ]);
+          ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => t.status !== 'approved')];
+        } else if (activeTab === 'all') {
+          const res = await api.get(`/tickets?viewer_id=${viewerId}`);
+          ticketData = res.data.tickets;
+        } else if (activeTab === 'dashboard') {
+          const isIT = ['it_engineer', 'it_manager'].includes(user?.role);
+          const ep = isIT ? '/tickets/dashboard/it' : `/tickets/dashboard/overview?viewer_id=${viewerId}`;
+          const res = await api.get(ep);
+          setDashboardData(res.data);
+        }
+        if (activePriorityFilter && ticketData.length > 0) {
+          ticketData = ticketData.filter((t) => t.priority === activePriorityFilter);
+        }
+        return ticketData;
+      })();
+
+      const [, ticketData] = await Promise.all([countsPromise, dataPromise]);
+      setTickets(ticketData || []);
     } catch (error) {
       console.error('Error loading tickets:', error);
     } finally {
       setLoading(false);
+      setContentLoading(false);
       setRefreshing(false);
     }
   };
@@ -417,7 +422,11 @@ export default function TicketsHubPage() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         contentContainerStyle={{ paddingBottom: 100 }}
       >
-        {activeTab === 'dashboard' ? (
+        {contentLoading ? (
+          <View style={{ paddingVertical: 60, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={Colors.primary} />
+          </View>
+        ) : activeTab === 'dashboard' ? (
           renderDashboard()
         ) : (
           <View style={styles.ticketList}>

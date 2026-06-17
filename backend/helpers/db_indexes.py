@@ -101,6 +101,28 @@ async def ensure_employee_sales_targets_unique_index(db) -> dict:
     return summary
 
 
+async def ensure_ticket_indexes(db) -> None:
+    """Non-unique indexes that back the Helpdesk list/dashboard/tab-count queries.
+    Idempotent — create_index is a no-op if the index already exists."""
+    coll = db.tickets
+    specs = [
+        [("created_by", 1)],
+        [("assigned_to", 1)],
+        [("pending_approval_by", 1)],
+        [("store_id", 1)],
+        [("status", 1)],
+        [("priority", 1)],
+        [("created_at", -1)],
+        [("status", 1), ("priority", 1)],
+        [("store_id", 1), ("status", 1)],
+    ]
+    for keys in specs:
+        try:
+            await coll.create_index(keys)
+        except Exception as exc:
+            logger.warning("[ensure-index] tickets %s failed: %s", keys, exc)
+
+
 async def ensure_all_indexes(db) -> None:
     """Idempotent — call on every backend startup."""
     try:
@@ -118,3 +140,9 @@ async def ensure_all_indexes(db) -> None:
             )
     except Exception as exc:
         logger.warning("[ensure-index] employee_sales_targets failed: %s", exc)
+
+    try:
+        await ensure_ticket_indexes(db)
+        logger.info("[ensure-index] tickets: helpdesk indexes active.")
+    except Exception as exc:
+        logger.warning("[ensure-index] tickets failed: %s", exc)

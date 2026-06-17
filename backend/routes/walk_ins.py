@@ -125,7 +125,7 @@ async def _branch_role_recipients(branch: str, role: str) -> list:
     canon = normalize_branch(branch)
     out: list = []
     async for u in db.users.find(
-        {"role": role, "is_active": {"$ne": False}},
+        {"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}},
         {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},
     ):
         ubr = normalize_branch(u.get("branch_id"))
@@ -160,7 +160,7 @@ async def _resolve_channel_ids(canon: str, roles: list) -> set:
     ids = set()
     for role in roles or []:
         if role in GLOBAL:
-            async for u in db.users.find({"role": role}, {"_id": 0, "employee_id": 1}):
+            async for u in db.users.find({"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, {"_id": 0, "employee_id": 1}):
                 ids.add(u["employee_id"])
         else:
             for eid in await _branch_role_recipients(canon, role):
@@ -317,7 +317,7 @@ async def check_rush_and_alert(branch: str, employee_name: str):
         for role in tier["notify_roles"]:
             if role in ["coo", "md", "chairman", "superadmin", "hr"]:
                 # These see all branches
-                role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
+                role_users = await db.users.find({"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, {"_id": 0, "employee_id": 1}).to_list(50)
                 recipients.extend([u["employee_id"] for u in role_users])
             else:
                 # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
