@@ -206,11 +206,16 @@ def _email_html(scope_name: str, day_disp: str, kpi: dict) -> str:
 
 
 def _wa_text(scope_name: str, day_disp: str, kpi: dict, link: str | None) -> str:
-    t = (f"*Nishka Daily Sales* — {scope_name}\n{day_disp}\n\n"
-         f"Turnover: AED {kpi['turnover']:,.0f}\n"
-         f"Gross Profit: AED {kpi['gp']:,.0f} ({_margin(kpi):.1f}%)\n"
-         f"Bills: {kpi['bills']:,.0f}\n\n")
-    t += (f"Full PDF report: {link}" if link else "Full PDF report has been emailed to you.")
+    # IMPORTANT: WhatsApp/Meta REJECTS template body-variable values that contain
+    # newlines (\n), tabs, or >4 consecutive spaces — the message is "accepted" by
+    # Engati but silently never delivered (shows a pending clock in ConnectPanels).
+    # So this MUST stay a single line, using " | " / " · " separators (same fix as
+    # the walk-in report, v213.189). Do NOT reintroduce \n here.
+    t = (f"*Nishka Daily Sales* — {scope_name} · {day_disp} | "
+         f"Turnover: AED {kpi['turnover']:,.0f} | "
+         f"Gross Profit: AED {kpi['gp']:,.0f} ({_margin(kpi):.1f}%) | "
+         f"Bills: {kpi['bills']:,.0f}")
+    t += (f" | Full PDF report: {link}" if link else " | Full PDF report has been emailed to you.")
     return t
 
 

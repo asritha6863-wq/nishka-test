@@ -339,17 +339,17 @@ async def _build_weekly_radar_whatsapp_text() -> str:
     def dfmt(s):
         return datetime.strptime(s, "%Y-%m-%d").strftime("%d/%m")
 
-    lead = "\n".join(
-        f"  {i + 1}. {b['branch']}: AED {b['gp']:,.0f}"
+    lead = " · ".join(
+        f"{i + 1}. {b['branch']}: AED {b['gp']:,.0f}"
         for i, b in enumerate(leaderboard[:4])
-    ) or "  —"
+    ) or "—"
+    # Single line ONLY — WhatsApp drops template-var values containing newlines (see sales_report).
     return (
-        f"*Weekly Stock Radar* — {dfmt(tw_from)}–{dfmt(tw_to)}\n\n"
-        f"*This week vs prior week*\n"
-        f"  Turnover: AED {this_kpi['turnover']:,.0f}{pct(this_kpi['turnover'], prior_kpi['turnover'])}\n"
-        f"  Gross Profit: AED {this_kpi['gp']:,.0f}{pct(this_kpi['gp'], prior_kpi['gp'])}\n"
-        f"  Bills: {this_kpi['bills']:,.0f}\n\n"
-        f"*Branch GP leaderboard*\n{lead}\n\n"
+        f"*Weekly Stock Radar* — {dfmt(tw_from)}–{dfmt(tw_to)} | "
+        f"This week vs prior: Turnover AED {this_kpi['turnover']:,.0f}{pct(this_kpi['turnover'], prior_kpi['turnover'])} · "
+        f"GP AED {this_kpi['gp']:,.0f}{pct(this_kpi['gp'], prior_kpi['gp'])} · "
+        f"Bills {this_kpi['bills']:,.0f} | "
+        f"Branch GP leaderboard: {lead} | "
         f"Full radar (slow stock + fast movers) emailed — open the Nishka One app."
     )
 

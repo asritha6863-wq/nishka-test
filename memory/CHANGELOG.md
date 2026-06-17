@@ -1,5 +1,28 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — FIX: scheduled WhatsApp reports silently not delivered (multi-line body)
+
+User reported the nightly "Nishka Daily Sales — All Branches" WhatsApp showed a pending clock
+in ConnectPanels and never reached the phone (and showed AED 0).
+
+Root cause: these reports are sent as the `{{1}}` body variable of the approved `nishka_one_alert`
+template. Meta/WhatsApp REJECTS template variable values that contain newlines (\n), tabs, or
+>4 consecutive spaces — Engati "accepts" the broadcast (so it renders in the inbox with a pending
+clock) but it is never delivered. The walk-in report was fixed for this in v213.189, but THREE
+other live WhatsApp senders still built multi-line text:
+- `routes/sales_report_scheduler.py` `_wa_text` (Daily Sales Report PDF) — FIXED → single line.
+- `routes/morning_brief_scheduler.py` `_build_morning_brief_whatsapp_text` (Daily Sales Brief) — FIXED → single line.
+- `routes/weekly_radar_scheduler.py` `_build_weekly_radar_whatsapp_text` (Weekly Stock Radar) — FIXED → single line.
+All now use " | " / " · " separators. VERIFIED live: all three return no \n / no \t.
+Added regression test `backend/tests/test_sales_report_wa_singleline.py` (2 passed).
+
+Separately diagnosed the "AED 0" in that report: it covers YESTERDAY but fires at 10:00, while
+the prior day's sales Excel isn't uploaded yet (sales_invoices has data through 15/06; 16/06 = 0).
+NOT a code bug — data-timing/upload-lag. Options offered to user (move fire time / skip-empty / report latest day with data).
+
+⚠️ Needs production REDEPLOY (Save to GitHub → Render) to take effect for the client.
+
+
 ## 2026-06-16 (fork) — P0 Walk-In metric label standardization (footfall vs groups)
 
 USER-CONFIRMED the "182 vs 194 / 6 vs 9" was NOT a bug — the word "Walk-Ins" was reused for

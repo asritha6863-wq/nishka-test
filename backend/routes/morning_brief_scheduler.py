@@ -200,14 +200,11 @@ async def _build_morning_brief_whatsapp_text() -> str:
     dtd_gp    = sum((c.get("dtd") or {}).get("gp", 0) or 0    for c in (cats or []))
     mtd_sales = sum((c.get("mtd") or {}).get("sales", 0) or 0 for c in (cats or []))
     mtd_gp    = sum((c.get("mtd") or {}).get("gp", 0) or 0    for c in (cats or []))
+    # Single line ONLY — WhatsApp drops template-var values containing newlines (see sales_report).
     return (
-        f"*Daily Sales Brief* — {date_str}\n\n"
-        f"*Today (DTD)*\n"
-        f"  Sales: AED {dtd_sales:,.0f}\n"
-        f"  Gross Profit: AED {dtd_gp:,.0f}\n\n"
-        f"*Month-to-date*\n"
-        f"  Sales: AED {mtd_sales:,.0f}\n"
-        f"  Gross Profit: AED {mtd_gp:,.0f}\n\n"
+        f"*Daily Sales Brief* — {date_str} | "
+        f"Today (DTD): Sales AED {dtd_sales:,.0f} · GP AED {dtd_gp:,.0f} | "
+        f"Month-to-date: Sales AED {mtd_sales:,.0f} · GP AED {mtd_gp:,.0f} | "
         f"Full breakdown emailed to leadership — open the Nishka One app for details."
     )
 
