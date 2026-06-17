@@ -221,7 +221,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           <Text style={s.sectionTitle}>Daily Walk-In Summary</Text>
           <Switch value={st.enabled !== false} disabled={!canGlobal} onValueChange={(v) => saveGlobal({ enabled: v })} testID="ds-enabled" />
         </View>
-        <Text style={s.desc}>Each store&apos;s walk-in &amp; bill report (today + yesterday, with bill count and conversion) is sent to its director. Leadership (Chairman, MD &amp; COO) get a combined all-stores report. Send times are per store and can be set by the store director.</Text>
+        <Text style={s.desc}>Each store&apos;s walk-in &amp; bill report (today + yesterday, with bill count and conversion) is sent to the recipients you select below (store manager and/or director). Leadership (Chairman, MD &amp; COO) get a combined all-stores report. Send times are per store and can be set by the store director.</Text>
         {!canGlobal && <Text style={s.note}>You can edit only your store&apos;s send time below. Global options are managed by SuperAdmin / COO.</Text>}
       </View>
 
@@ -247,6 +247,14 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             </TouchableOpacity>
           ))}
         </View>
+        <Text style={s.note} data-testid="ds-role-hint">
+          Tap to select one or BOTH. “manager” = the store&apos;s own manager. “director” = the store&apos;s director plus any cluster/zonal director assigned to that store. Both filled = manager and directors all receive it.
+        </Text>
+        {roles.length === 0 && (
+          <Text style={[s.note, { color: '#DC2626' }]} data-testid="ds-role-warning">
+            ⚠ No role selected — no one will receive the per-store summary. Select at least one.
+          </Text>
+        )}
       </View>
 
       <View style={s.section}>
