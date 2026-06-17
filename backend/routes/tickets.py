@@ -12,6 +12,7 @@ from helpers.permissions import get_user_permissions
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 from helpers.audit import log_audit
+from helpers.org import get_department_head, get_branches_led_by, ACTIVE_FILTER
 import base64
 import os
 from pathlib import Path
@@ -1074,6 +1075,25 @@ async def _build_visibility_query(viewer_id: str) -> dict:
                 {"assigned_to": viewer_id},
                 {"pending_approval_by": viewer_id},
             ]}
+    
+    # Data-driven scope for branch leaders & department heads (derived from
+    # Branch Management + Department Heads; overrides role defaults).
+    led_branches = await get_branches_led_by(viewer_id)
+    dept = viewer.get("department")
+    is_dept_head = bool(dept) and (await get_department_head(dept)) == viewer_id
+    if led_branches or is_dept_head:
+        clauses = [
+            {"created_by": viewer_id},
+            {"assigned_to": viewer_id},
+            {"pending_approval_by": viewer_id},
+        ]
+        if led_branches:
+            clauses.append({"store_id": {"$in": led_branches}})
+        if is_dept_head:
+            members = await db.users.find({"department": dept}, {"_id": 0, "employee_id": 1}).to_list(2000)
+            clauses.append({"created_by": {"$in": [m["employee_id"] for m in members]}})
+            clauses.append({"routed_to_department": dept})
+        return {"$or": clauses}
     
     # Check role-based visibility defaults
     defaults = await db.ticket_visibility_settings.find_one(
