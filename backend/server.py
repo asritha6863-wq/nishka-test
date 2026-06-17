@@ -249,8 +249,16 @@ async def safety_mode_middleware(request: Request, call_next):
                     "actor_employee_id": request.headers.get("x-actor-employee-id") or request.headers.get("x-user-id") or None,
                     "blocked_at": _dt.utcnow().isoformat(),
                 }
-                # Non-blocking insert — don't add latency to the 403 response
-                asyncio.create_task(_db.safety_mode_audit.insert_one(doc))
+                # Non-blocking insert — don't add latency to the 403 response.
+                # Wrap in an explicit coroutine so asyncio.create_task always
+                # receives a coroutine (Motor can otherwise hand back a Future,
+                # which raised "a coroutine was expected" intermittently).
+                async def _safety_audit_insert(document):
+                    try:
+                        await _db.safety_mode_audit.insert_one(document)
+                    except Exception:
+                        pass
+                asyncio.create_task(_safety_audit_insert(doc))
             except Exception as _e:
                 logger.warning(f"Safety mode audit log failed: {_e}")
             return JSONResponse(
