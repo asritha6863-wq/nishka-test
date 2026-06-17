@@ -1,6 +1,40 @@
 # Nishka One - Changelog
 
-## 2026-06-17 (fork) — Helpdesk bug-fix batch (perf, timezone/SLA, department, my-tickets, visibility)
+## 2026-06-17 (fork) — Org-Structure Sync FINISHED: HOD ticket visibility + dynamic Team Assignment + global inactive removal (P0)
+
+Completed the in-progress dynamic org-structure sync. All changes BACKEND-only; the Expo app + Admin
+Portal consume the endpoints unchanged. Verified E2E (testing agent iteration_227, all pass).
+
+1) **Department-Head (HOD) helpdesk visibility — cross-branch.** A department's HOD now sees ALL tickets
+   routed to their department across every branch. Source of truth = the Departments master
+   (`db.masters` master_type='department', `metadata.hod_id`) — the same field the Admin Portal
+   "Departments → Edit → HOD" sets. User choice **(c) = both**: explicit (active) HOD wins; if unassigned,
+   auto-infer the senior-most ACTIVE member (`ROLE_RANK`). Rewrote `helpers/org.py` with
+   `canon_department()` + `ticket_departments_for()` to bridge the two naming conventions
+   (HR dept "FINANCE & ACCOUNTS" ↔ helpdesk routing dept "Finance Department"; IT↔"IT Department";
+   "SUPPLY CHAIN MANAGEMENT"↔"Inventory Department"; etc.). `routes/tickets.py _build_visibility_query`
+   HOD clause now matches `routed_to_department`/`department` ∈ the mapped routing names + tickets created
+   by ACTIVE dept members. `create_ticket` HO-approval now resolves the approver via `get_department_head`
+   (fixes a latent case-mismatch bug that queried `db.departments` by name). VERIFIED: Tharique (107,
+   Finance HOD) sees a KARAMA-raised Finance ticket; IT HOD (113) + unrelated KARAMA staff (022) do NOT;
+   creator (014) does.
+
+2) **Dynamic Team Assignment.** `GET /api/users/team-assignments` (Admin Portal → Team Assignment) now
+   resolves each employee's manager/director LIVE from Branch Management via new
+   `org.resolve_team_assignments()` (branch staff → branch.manager_id/director_id; HO/dept staff → their
+   department HOD + HO director; senior roles get no manager). No more stale per-user values. VERIFIED:
+   014 (KARAMA) → manager 133 / director 012; 107 (HO director) → manager null / director 007.
+
+3) **Global inactive/resigned removal.** `resolve_team_assignments` excludes is_active=False AND
+   status='inactive'; fixed the one remaining gap `GET /users/manager/{id}/team` (added the active filter).
+   `/users`, `/users/managers-list`, `/users/my-team/{id}`, `/users/branch/{id}` already filter. VERIFIED:
+   0 inactive across all user-listing endpoints.
+
+Tests: new `backend/tests/test_org_hod_team_assignment.py` (2 pass, RUN_LIVE_DATA=1) + 16/16
+`test_team_assignment.py` regression. Purged the testing agent's synthetic Finance test tickets from the
+shared DB (helpdesk back to its 2 real tickets). ⚠️ Production REDEPLOY (Save to GitHub) needed for the
+backend code. NOTE: `GET /api/safety-mode` has a PRE-EXISTING intermittent 500 ("Safety mode audit log
+failed: a coroutine was expected") — unrelated to this work.
 
 - **Helpdesk tab-switch speed**: added a content loading spinner (no more blank screen), parallelized the
   tab-counts + tab-data fetches (`Promise.all`), and added 12 DB indexes on `tickets`
