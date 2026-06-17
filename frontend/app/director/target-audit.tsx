@@ -67,7 +67,7 @@ export default function TargetAuditPage() {
       <View style={styles.header}>
         <BackButton />
         <View style={{ flex: 1, marginLeft: 8 }}>
-          <Text style={styles.title} data-testid="target-audit-title">Target Audit Log</Text>
+          <Text style={styles.title} testID="target-audit-title">Target Audit Log</Text>
           <Text style={styles.subtitle}>
             {scope === null ? 'All branches' : (scope.length ? scope.join(' · ') : 'No branches in your scope')}
           </Text>
@@ -77,14 +77,14 @@ export default function TargetAuditPage() {
       <View style={styles.filters}>
         <View style={styles.yearRow}>
           {[now.getFullYear(), now.getFullYear() - 1].map((y) => (
-            <TouchableOpacity key={y} onPress={() => setYear(y)} style={[styles.chip, year === y && styles.chipActive]} data-testid={`ta-year-${y}`}>
+            <TouchableOpacity key={y} onPress={() => setYear(y)} style={[styles.chip, year === y && styles.chipActive]} testID={`ta-year-${y}`}>
               <Text style={[styles.chipTxt, year === y && styles.chipTxtActive]}>{y}</Text>
             </TouchableOpacity>
           ))}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} style={{ marginTop: 8 }}>
           {MONTHS.map((m, i) => (
-            <TouchableOpacity key={m} onPress={() => setMonth(i)} style={[styles.chip, month === i && styles.chipActive]} data-testid={`ta-month-${i}`}>
+            <TouchableOpacity key={m} onPress={() => setMonth(i)} style={[styles.chip, month === i && styles.chipActive]} testID={`ta-month-${i}`}>
               <Text style={[styles.chipTxt, month === i && styles.chipTxtActive]}>{m}</Text>
             </TouchableOpacity>
           ))}
@@ -95,7 +95,7 @@ export default function TargetAuditPage() {
           placeholder="Search salesperson / changed-by…"
           placeholderTextColor="#9CA3AF"
           style={styles.searchInput}
-          data-testid="ta-search-input"
+          testID="ta-search-input"
           autoCapitalize="characters"
         />
       </View>
@@ -118,7 +118,7 @@ export default function TargetAuditPage() {
           </View>
 
           {list.length === 0 ? (
-            <View style={styles.center} data-testid="ta-empty">
+            <View style={styles.center} testID="ta-empty">
               <Ionicons name="receipt-outline" size={42} color="#CBD5E1" />
               <Text style={styles.emptyTxt}>No target changes for this period.</Text>
             </View>
@@ -128,7 +128,7 @@ export default function TargetAuditPage() {
               const deltaColor = (e.delta || 0) === 0 ? '#94A3B8' : (up ? '#15803D' : '#B91C1C');
               const fieldColor = e.field_label === 'GP Target' ? '#7C3AED' : '#1565C0';
               return (
-                <View key={i} style={styles.row} data-testid={`ta-row-${i}`}>
+                <View key={i} style={styles.row} testID={`ta-row-${i}`}>
                   <View style={styles.rowTop}>
                     <Text style={styles.empName} numberOfLines={1}>{e.employee_name}</Text>
                     <Text style={[styles.fieldTag, { color: fieldColor }]}>{e.field_label}</Text>
