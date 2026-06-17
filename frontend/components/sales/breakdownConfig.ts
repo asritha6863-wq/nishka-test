@@ -1,0 +1,212 @@
+import { formatNum } from './salesShared';
+
+export function getBreakdownConfig(type: string, kpi: any) {
+  if (!type || !kpi) return null;
+  const pct = (val: number, total: number) => total > 0 ? ((val/total)*100).toFixed(1) : '0.0';
+  switch(type) {
+    case 'turnover': {
+      const goldPurityItems = kpi.gold_purity_breakdown
+        ? Object.entries(kpi.gold_purity_breakdown)
+            .sort((a: any, b: any) => (b[1]?.net_amount||0) - (a[1]?.net_amount||0))
+            .filter(([k]: [string, any]) => k !== 'OTHER')
+            .map(([purityKey, val]: [string, any]) => ({
+              name: `  ${purityKey}`, display: `AED ${formatNum(val?.net_amount||0)}`, pct: pct(val?.net_amount||0, kpi.gold_turnover||0), indent: true
+            }))
+        : [];
+      return {
+        title: 'Turnover Breakdown', totalLabel: 'Total Turnover (Net)',
+        totalDisplay: `AED ${formatNum(kpi.turnover_net||0)}`,
+        items: [
+          {name:'Gold Turnover', display:`AED ${formatNum(kpi.gold_turnover||0)}`, pct: pct(kpi.gold_turnover||0, kpi.turnover_net||0)},
+          ...goldPurityItems,
+          {name:'Studded Turnover', display:`AED ${formatNum(kpi.studded_turnover||0)}`, pct: pct(kpi.studded_turnover||0, kpi.turnover_net||0)},
+        ]
+      };
+    }
+    case 'avg_turnover':
+      return {
+        title: 'Avg Turnover/Day', totalLabel: 'Avg Turnover/Day',
+        totalDisplay: `AED ${formatNum(kpi.avg_turnover||0)}`,
+        items: [
+          {name:'Avg Gold Turnover', display:`AED ${formatNum(kpi.avg_gold_turnover||0)}`, pct: pct(kpi.avg_gold_turnover||0, kpi.avg_turnover||0)},
+          {name:'Avg Studded Turnover', display:`AED ${formatNum(kpi.avg_studded_turnover||0)}`, pct: pct(kpi.avg_studded_turnover||0, kpi.avg_turnover||0)},
+        ]
+      };
+    case 'gold_wt': {
+      const purityItems = kpi.gold_purity_breakdown
+        ? Object.entries(kpi.gold_purity_breakdown)
+            .sort((a: any, b: any) => (b[1]?.gross_wt||0) - (a[1]?.gross_wt||0))
+            .filter(([k]: [string, any]) => k !== 'OTHER')
+            .map(([purityKey, val]: [string, any]) => ({
+              name: purityKey, display: `${(val?.gross_wt||0).toFixed(3)} gm`, pct: pct(val?.gross_wt||0, kpi.total_gold_weight||0), drillPurity: purityKey
+            }))
+        : [];
+      return {
+        title: 'Gold Weight Breakdown', totalLabel: 'Total Gold Gross Weight',
+        totalDisplay: `${(kpi.total_gold_weight||0).toFixed(3)} gm`,
+        items: purityItems
+      };
+    }
+    case 'avg_gold_wt':
+      return {
+        title: 'Avg Gold Weight/Day', totalLabel: 'Avg Gold Weight/Day',
+        totalDisplay: `${(kpi.avg_weight||0).toFixed(3)} gm`,
+        items: [
+          {name:'Avg Gold Jewellery', display:`${(kpi.avg_gjw_weight||0).toFixed(3)} gm`, pct: pct(kpi.avg_gjw_weight||0, kpi.avg_weight||0)},
+          {name:'Avg Gold Coins & Bars', display:`${(kpi.avg_gcgb_weight||0).toFixed(3)} gm`, pct: pct(kpi.avg_gcgb_weight||0, kpi.avg_weight||0)},
+        ]
+      };
+    case 'studded': {
+      const STUDDED_ARTICLE_MAP: Record<string,string> = {'Diamond Jewellery':'DJW','Precious Stone':'PRJW','Uncut Diamond':'UDJW','Platinum Jewellery':'PTJW'};
+      const items = kpi.studded_breakdown ? Object.entries(kpi.studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
+        name, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.diamond_silver_value||0), drillStuddedArticle: STUDDED_ARTICLE_MAP[name] || undefined
+      })) : [];
+      return {
+        title: 'Studded Breakdown', totalLabel: 'Total Studded',
+        totalDisplay: `AED ${formatNum(kpi.diamond_silver_value||0)}`, items
+      };
+    }
+    case 'avg_studded': {
+      const items = kpi.avg_studded_breakdown ? Object.entries(kpi.avg_studded_breakdown).sort((a:any,b:any) => b[1]-a[1]).map(([name, val]: [string, any]) => ({
+        name:`Avg ${name}`, display:`AED ${formatNum(val)}`, pct: pct(val, kpi.avg_studded||0)
+      })) : [];
+      return {
+        title: 'Avg Studded/Day', totalLabel: 'Avg Studded/Day',
+        totalDisplay: `AED ${formatNum(kpi.avg_studded||0)}`, items
+      };
+    }
+    case 'profit': {
+      // Build gold purity table data (22K, 18K, 24K rows with columns)
+      const goldPurityTable = kpi.gold_purity_breakdown
+        ? Object.entries(kpi.gold_purity_breakdown)
+            .filter(([_, v]: [string, any]) => v.net_amount > 0)
+            .sort((a: any, b: any) => (b[1].net_amount || 0) - (a[1].net_amount || 0))
+            .map(([purity, v]: [string, any]) => ({
+              purity,
+              making_profit: v.making_profit || 0,
+              making_pct: v.making_profit_pct || 0,
+              discount: v.discount || 0,
+              discount_pct: v.discount_pct || 0,
+            }))
+        : [];
+      // Build studded profit sub-items from breakdown (now objects with making/discount)
+      const studdedArticleTable = kpi.studded_profit_breakdown
+        ? Object.entries(kpi.studded_profit_breakdown)
+            .filter(([_, v]: [string, any]) => (typeof v === 'object' ? v.net_amount > 0 : v > 0))
+            .sort((a: any, b: any) => {
+              const aProfit = typeof a[1] === 'object' ? (a[1].profit || 0) : a[1];
+              const bProfit = typeof b[1] === 'object' ? (b[1].profit || 0) : b[1];
+              return bProfit - aProfit;
+            })
+            .map(([name, val]: [string, any]) => {
+              if (typeof val === 'object') {
+                return { purity: name, profit: val.profit || 0, discount: val.discount || 0, special_pct: val.special_discount_pct || 0, special_label: val.special_discount_label || '-', net_discount_pct: val.net_discount_pct || 0 };
+              }
+              return { purity: name, profit: val, discount: 0, special_pct: 0, special_label: '-', net_discount_pct: 0 };
+            })
+        : [];
+      // Build studded purity table data
+      const studdedPurityTable = kpi.studded_purity_breakdown
+        ? Object.entries(kpi.studded_purity_breakdown)
+            .filter(([_, v]: [string, any]) => v.net_amount > 0)
+            .sort((a: any, b: any) => (b[1].profit || 0) - (a[1].profit || 0))
+            .map(([purity, v]: [string, any]) => ({
+              purity,
+              profit: v.profit || 0,
+              discount: v.discount || 0,
+              discount_pct: v.discount_pct || 0,
+            }))
+        : [];
+      return {
+        title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
+        totalDisplay: `AED ${formatNum(kpi.gross_profit||0)}`,
+        items: [
+          {name:'Gold Gross Profit', display:`AED ${formatNum(kpi.gold_gross_profit||kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_gross_profit||kpi.gold_making_profit||0, kpi.gross_profit||0)},
+          {name:'  Making Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true},
+          ...(goldPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'gold', data: goldPurityTable, name: '_gold_table_'}] : []),
+          ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
+          {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
+          ...(studdedArticleTable.length > 0 ? [{type: 'purity_table', tableType: 'studded_article', data: studdedArticleTable, name: '_studded_article_table_'}] : []),
+          ...(studdedPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'studded', data: studdedPurityTable, name: '_studded_table_'}] : []),
+        ]
+      };
+    }
+    case 'profit_margin': {
+      const overallMargin = kpi.total_sales > 0 ? ((kpi.gross_profit||0)/(kpi.total_sales)*100) : 0;
+      const goldMargin = kpi.gold_turnover > 0 ? ((kpi.gold_gross_profit||kpi.gold_making_profit||0)/(kpi.gold_turnover)*100) : 0;
+      const studdedMargin = kpi.studded_turnover > 0 ? ((kpi.diamond_profit||0)/(kpi.studded_turnover)*100) : 0;
+      return {
+        title: 'Gross Margin Breakdown', totalLabel: 'Overall Gross Margin',
+        totalDisplay: `${overallMargin.toFixed(1)}%`,
+        items: [
+          {name:'Gold Gross Margin', display:`${goldMargin.toFixed(1)}%`, pct: pct(goldMargin, overallMargin)},
+          {name:'Studded Gross Margin', display:`${studdedMargin.toFixed(1)}%`, pct: pct(studdedMargin, overallMargin)},
+        ]
+      };
+    }
+    case 'bills':
+      return {
+        title: 'Bills Breakdown (net of returns)', totalLabel: 'Total Bills (net)',
+        totalDisplay: `${kpi.total_bills||0}`,
+        items: [
+          {name:'Gold Bills', display:`${kpi.gold_bills||0}`, pct: pct(kpi.gold_bills||0, kpi.total_bills||0)},
+          {name:'Studded Bills', display:`${kpi.studded_bills||0}`, pct: pct(kpi.studded_bills||0, kpi.total_bills||0)},
+          {name:'Returns (excluded)', display:`${kpi.total_returns||0}`, pct: pct(kpi.total_returns||0, (kpi.total_bills||0)+(kpi.total_returns||0))},
+        ]
+      };
+    case 'avg_bills':
+      return {
+        title: 'Avg Bills/Day', totalLabel: 'Avg Bills/Day',
+        totalDisplay: `${formatNum(kpi.avg_bills||0)}`,
+        items: [
+          {name:'Avg Gold Bills', display:`${formatNum(kpi.avg_gold_bills||0)}`, pct: pct(kpi.avg_gold_bills||0, kpi.avg_bills||0)},
+          {name:'Avg Studded Bills', display:`${formatNum(kpi.avg_studded_bills||0)}`, pct: pct(kpi.avg_studded_bills||0, kpi.avg_bills||0)},
+        ]
+      };
+    // v212.0 (16/05/2026): Gold Making Discount drill-down — surfaces the
+    // combined % + GJW vs GCGB split + per-branch breakdown the user asked
+    // for. Tier colour on the % cells matches the PDF (green ≤30% / amber
+    // 30-50% / red ≥50%) so the mobile and PDF views tell the same story.
+    case 'gold_discount': {
+      const gmd = kpi.gold_making_discount || {};
+      if (!gmd.available) {
+        return {
+          title: 'Gold Making Discount', totalLabel: 'Status',
+          totalDisplay: 'Not available for this period',
+          items: [
+            {name:'No "Making Amt." data found', display:'Re-upload the gold-sales Excel', pct: 0},
+          ]
+        };
+      }
+      const combined = gmd.combined || {};
+      const gjw = (gmd.by_article && gmd.by_article.GJW) || {};
+      const gcgb = (gmd.by_article && gmd.by_article.GCGB) || {};
+      const tierColor = (t: string) => t === 'red' ? '#B91C1C' : t === 'amber' ? '#B45309' : '#15803D';
+      const items: any[] = [
+        {name: 'GJW — Gold Jewellery',
+         display: `${(gjw.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(gjw.discount_aed||0)}`,
+         pct: pct(gjw.discount_aed||0, combined.discount_aed||0),
+         color: tierColor(gjw.tier || 'amber')},
+        {name: 'GCGB — Coins & Bars',
+         display: `${(gcgb.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(gcgb.discount_aed||0)}`,
+         pct: pct(gcgb.discount_aed||0, combined.discount_aed||0),
+         color: tierColor(gcgb.tier || 'amber')},
+      ];
+      (gmd.by_branch || []).forEach((b: any) => {
+        items.push({
+          name: `Branch · ${b.branch}`,
+          display: `${(b.discount_pct ?? 0).toFixed(1)}% · AED ${formatNum(b.discount_aed||0)}`,
+          pct: pct(b.discount_aed||0, combined.discount_aed||0),
+          color: tierColor(b.tier || 'amber'),
+        });
+      });
+      return {
+        title: 'Gold Making Discount',
+        totalLabel: `Discount % (${gmd.thresholds?.green ?? 30}% / ${gmd.thresholds?.amber ?? 50}% thresholds)`,
+        totalDisplay: `${(combined.discount_pct ?? 0).toFixed(1)}%`,
+        items,
+      };
+    }
+    default: return null;
+  }
+}
