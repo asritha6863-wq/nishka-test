@@ -48,7 +48,8 @@ async def _build_morning_brief_html() -> tuple[str, str]:
     Subject is FIXED per user preference 2b. Body = bullets + DTD KPI table.
     Uses 'today' as the DTD range and the natural-month + YTD as compares.
     """
-    today = _now_uae().date()
+    # 2b — report YESTERDAY (the sales data uploaded today), not today.
+    today = _now_uae().date() - timedelta(days=1)
     date_str = today.strftime("%d/%m/%Y")
     subject = f"[Nishka] Daily Brief · {date_str}"
 
@@ -88,9 +89,9 @@ async def _build_morning_brief_html() -> tuple[str, str]:
             if ratio < 1.2:
                 continue
             lines.append((ratio,
-                f"<b>{c.get('label') or c.get('category')}</b> is running at "
-                f"<b>{ratio:.1f}×</b> its YTD pace today "
-                f"(AED {dtd_gp:,.0f} GP today vs AED {(ytd_gp/ytd_days):,.0f}/day YTD)."))
+                f"<b>{c.get('label') or c.get('category')}</b> ran at "
+                f"<b>{ratio:.1f}×</b> its YTD pace yesterday "
+                f"(AED {dtd_gp:,.0f} GP vs AED {(ytd_gp/ytd_days):,.0f}/day YTD)."))
         # Top salesperson today
         best_sp = max(
             (((sp.get("dtd") or {}).get("gp", 0) or 0, sp) for sp in (sps or [])),
@@ -99,7 +100,7 @@ async def _build_morning_brief_html() -> tuple[str, str]:
         if best_sp and best_sp[0] > 0:
             sp = best_sp[1]
             lines.append((best_sp[0] / 1000,
-                f"Top single-seller today: <b>{(sp.get('sales_person') or '').title()}</b> "
+                f"Top single-seller yesterday: <b>{(sp.get('sales_person') or '').title()}</b> "
                 f"({(sp.get('branch') or '').title()}) — AED "
                 f"{(sp.get('dtd') or {}).get('gp', 0):,.0f} GP."))
         # Branch lead vs second
@@ -122,7 +123,7 @@ async def _build_morning_brief_html() -> tuple[str, str]:
 
     bullets = _spotlight()
     bullets_html = "".join(f"<li>{b}</li>" for b in bullets) if bullets else \
-        "<li>No standout movers today — operations on track across all branches.</li>"
+        "<li>No standout movers yesterday — operations on track across all branches.</li>"
 
     # ── Tiny DTD KPI table (companywide DTD vs MTD vs YTD totals) ──
     dtd_total_sales = sum((c.get("dtd") or {}).get("sales", 0) or 0 for c in cats)
@@ -143,7 +144,7 @@ async def _build_morning_brief_html() -> tuple[str, str]:
       </thead>
       <tbody>
         <tr style="background:#F9FAFB">
-          <td style="padding:7px 10px"><b>DTD</b> · {date_str}</td>
+          <td style="padding:7px 10px"><b>Yesterday</b> · {date_str}</td>
           <td style="padding:7px 10px;text-align:right;font-family:monospace">{dtd_total_sales:>15,.0f}</td>
           <td style="padding:7px 10px;text-align:right;font-family:monospace">{dtd_total_gp:>15,.0f}</td>
         </tr>
@@ -172,7 +173,7 @@ async def _build_morning_brief_html() -> tuple[str, str]:
       <ul style="margin:0;padding-left:20px;color:#0F172A">{bullets_html}</ul>
     </div>
 
-    <div style="font-weight:700;color:#1F2937;margin:14px 0 6px">Today vs Month vs Year</div>
+    <div style="font-weight:700;color:#1F2937;margin:14px 0 6px">Yesterday vs Month vs Year</div>
     {kpi_table}
 
     <div style="color:#9CA3AF;font-size:11px;margin-top:22px;border-top:1px solid #E5E7EB;padding-top:10px">
@@ -186,7 +187,7 @@ async def _build_morning_brief_html() -> tuple[str, str]:
 
 async def _build_morning_brief_whatsapp_text() -> str:
     """Compact plain-text headline of the daily brief for WhatsApp."""
-    today = _now_uae().date()
+    today = _now_uae().date() - timedelta(days=1)   # 2b — report YESTERDAY
     date_str = today.strftime("%d/%m/%Y")
     from routes.sales_dashboard import _category_periodicity_breakdown
     dd_iso = today.isoformat()
@@ -199,7 +200,7 @@ async def _build_morning_brief_whatsapp_text() -> str:
     # Single line ONLY — WhatsApp drops template-var values containing newlines (see sales_report).
     return (
         f"*Daily Sales Brief* — {date_str} | "
-        f"Today (DTD): Sales AED {dtd_sales:,.0f} · GP AED {dtd_gp:,.0f} | "
+        f"Yesterday ({date_str}): Sales AED {dtd_sales:,.0f} · GP AED {dtd_gp:,.0f} | "
         f"Month-to-date: Sales AED {mtd_sales:,.0f} · GP AED {mtd_gp:,.0f} | "
         f"Full breakdown emailed to leadership — open the Nishka One app for details."
     )
@@ -232,6 +233,13 @@ async def fire_morning_brief(force: bool = False) -> dict:
 
     if not (do_email and recipients) and not (do_whatsapp and phones):
         return {"skipped": True, "reason": "no channels/recipients configured"}
+
+    # 2b — the brief reports YESTERDAY's sales (the data uploaded today). Don't
+    # fire until yesterday's sales Excel is imported; skip WITHOUT claiming so the
+    # loop auto-sends once the data lands. (force=True bypasses.)
+    yref = (_now_uae().date() - timedelta(days=1)).isoformat()
+    if not force and await db["sales_invoices"].count_documents({"date": yref}) == 0:
+        return {"skipped": True, "reason": f"no sales data for {yref} yet — will auto-retry", "day": yref}
 
     # Atomic claim — prevents double-send across the 2-min poll window AND across
     # the preview + production pods (shared DB). Only one caller wins; loser skips.
@@ -342,10 +350,12 @@ async def _loop():
                     hh, mm = 13, 0
                 allowed_days = scheduler_cfg.get("days_of_week") or list(range(7))
                 # Day-of-week guard. Python weekday(): Mon=0..Sun=6
-                if (now.weekday() in allowed_days
-                        and now.hour == hh
-                        and now.minute >= mm
-                        and now.minute < mm + 2):
+                # 2b — fire at OR AFTER fire-time and keep polling until it
+                # actually sends (it skips, without claiming, while yesterday's
+                # data is missing, then auto-sends once the Excel lands).
+                at_or_after = now.hour > hh or (now.hour == hh and now.minute >= mm)
+                fired = await _already_fired_today(now.strftime("%Y-%m-%d"))
+                if now.weekday() in allowed_days and at_or_after and not fired:
                     await fire_morning_brief(force=False)
         except Exception as e:
             logger.error(f"[morning-brief] loop error: {e}")

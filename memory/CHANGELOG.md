@@ -1,5 +1,15 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — Daily Sales Brief now reports YESTERDAY + fires only when data is uploaded (user choice 2b)
+
+User: "we upload yesterday's sales data, so yesterday's info should go on today when we upload." Changed
+`morning_brief_scheduler.py` so the brief summarises YESTERDAY (not today): WhatsApp text "Yesterday
+(DD/MM/YYYY): Sales/GP", email subject + "Yesterday vs Month vs Year" table, spotlight wording. Added a
+data-gate: skip WITHOUT claiming while `sales_invoices` has no rows for yesterday, and widened the loop to
+fire at-or-after fire-time and keep polling, so it auto-sends once the Excel lands (mirrors the Sales
+Report A.a). Verified: single-line, subject `Daily Brief · 16/06/2026`, no newline; 6 pytest pass; health 200.
+
+
 ## 2026-06-17 (fork) — FIX: Daily Sales Brief sent TWICE + race-safe fire-claim for all report schedulers
 
 User saw the "Daily Sales Brief" delivered twice at 12:01 (and confirmed the single-line fix DID deliver).
