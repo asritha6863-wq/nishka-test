@@ -2679,7 +2679,7 @@ async def walk_out_staff(employee_id: str = Query(...), branch: Optional[str] = 
     if not user:
         raise HTTPException(404, "User not found")
     br = normalize_branch(branch or user.get("branch_id") or "")
-    if not br:
+    if not br or br in WALKIN_HO_NAMES:
         return {"branch": "", "staff": []}
     docs = await db.users.find(
         {"branch_id": {"$regex": f"^{br}$", "$options": "i"}, "is_active": {"$ne": False}},

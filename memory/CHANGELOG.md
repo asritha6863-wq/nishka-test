@@ -24,7 +24,11 @@ COUNT stays 6 (branch) / 14 (COO) — no Meta re-approval needed.
 Frontend: new `components/walk-ins/WalkOutsView.tsx` (form modal, list cards with status pills,
 status-filter chips with live counts, branch filter for multi-branch viewers, client-side CSV Export).
 Tab inserted in `app/walk-ins.tsx` between Entry and Daily; `walkouts` added to `ViewMode` and excluded
-from the date-nav + analytics polling.
+from the date-nav + analytics polling. NOTE (per user): a logger always logs for their OWN branch —
+the Add form shows a read-only "Branch: <store>" badge (resolved from `/walk-outs/staff`), NOT a picker.
+The branch picker only appears as a fallback for head-office/owner users who have no single retail branch.
+Viewing stays role-scoped: staff see own entries, manager → branch total, director → their branches,
+zonal/cluster → branch-wise via the branch filter.
 
 VERIFIED: backend curl (CRUD + RBAC for 007/050/018/014 + cross-branch isolation + 403 on non-creator +
 daily-summary preview shows Walk-Outs total with template_params length intact). Testing agent: 12/12

@@ -50,8 +50,12 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
   const [staff, setStaff] = useState<any[]>([]);
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
+  const [myBranch, setMyBranch] = useState('');
 
   const multiBranch = branches.length > 1;
+  // A logger always logs for their OWN branch (auto). The picker is only a
+  // fallback for head-office/owner users who have no single retail branch.
+  const canPickBranch = !myBranch;
 
   const load = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -73,15 +77,17 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
       const bp = branch ? `&branch=${encodeURIComponent(branch)}` : '';
       const r = await api.get(`/walk-ins/walk-outs/staff?employee_id=${user?.employee_id}${bp}`);
       setStaff(r.data.staff || []);
-    } catch { setStaff([]); }
+      if (!branch) setMyBranch(r.data.branch || '');
+      return r.data.branch || '';
+    } catch { setStaff([]); return ''; }
   };
 
-  const openAdd = () => {
+  const openAdd = async () => {
     setEditId(null);
-    const b = branches.length === 1 ? branches[0] : '';
-    setForm({ ...emptyForm, branch: b });
-    loadStaff(b || undefined);
+    setForm({ ...emptyForm });
     setShowForm(true);
+    const b = await loadStaff();  // no branch arg → returns the logger's OWN branch
+    setForm((f: any) => ({ ...f, branch: b }));
   };
 
   const openEdit = (w: any) => {
@@ -99,7 +105,7 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
   const save = async () => {
     if (!form.customer_name.trim()) { notify('Required', 'Enter the customer name'); return; }
     if (!form.item_type.trim()) { notify('Required', 'Enter the type of item the customer was looking for'); return; }
-    if (!editId && multiBranch && !form.branch) { notify('Required', 'Select a branch'); return; }
+    if (!editId && canPickBranch && !form.branch) { notify('Required', 'Select a branch'); return; }
     setSaving(true);
     try {
       if (editId) {
@@ -248,7 +254,7 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
               <Text style={s.label}>Description (size / design)</Text>
               <TextInput style={[styles.input, { minHeight: 60, textAlignVertical: 'top' }]} value={form.description} onChangeText={(v) => setForm({ ...form, description: v })} placeholder="Size, design, weight, budget..." multiline testID="walkout-description" />
 
-              {!editId && multiBranch && (
+              {!editId && canPickBranch && (
                 <>
                   <Text style={s.label}>Branch *</Text>
                   <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowBranchPicker(true)} testID="walkout-branch-picker">
@@ -256,6 +262,12 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
                     <Ionicons name="chevron-down" size={16} color={WColors.textLight} />
                   </TouchableOpacity>
                 </>
+              )}
+              {!!form.branch && (editId || !canPickBranch) && (
+                <View style={s.branchBadge} testID="walkout-branch-readonly">
+                  <Ionicons name="storefront-outline" size={14} color={WColors.primary} />
+                  <Text style={s.branchBadgeTxt}>Branch: {form.branch}</Text>
+                </View>
               )}
 
               <Text style={s.label}>Salesperson attended</Text>
@@ -355,6 +367,8 @@ const s = {
   chipTxtActive: { color: '#FFF' },
   branchFilter: { flexDirection: 'row' as const, alignItems: 'center' as const, alignSelf: 'flex-start' as const, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: '#F3F4F6', marginBottom: 8 },
   branchFilterTxt: { fontSize: 11, color: WColors.textLight, marginLeft: 4, fontWeight: '600' as const },
+  branchBadge: { flexDirection: 'row' as const, alignItems: 'center' as const, alignSelf: 'flex-start' as const, marginTop: 10, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#EEF2FF' },
+  branchBadgeTxt: { fontSize: 12, fontWeight: '700' as const, color: WColors.primary, marginLeft: 6 },
   card: { backgroundColor: WColors.white, borderRadius: 10, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
   custName: { fontSize: 14, fontWeight: '700' as const, color: WColors.text },
   metaTxt: { fontSize: 12, color: WColors.textLight, marginTop: 2 },
