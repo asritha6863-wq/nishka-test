@@ -804,27 +804,52 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     
     return {"success": True, "message": "Ticket created successfully", "ticket": ticket_doc}
 
+async def _resolve_team_member_ids(employee_id: str) -> list:
+    """Resolve the employee_ids that make up a manager/director's team.
+    Manager → their store/branch staff; director/zonal/cluster → staff in their
+    assigned branches; HOD → their department; top management → everyone; else
+    falls back to manager_id direct reports."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
+    if not user:
+        return []
+    role = user.get("role", "employee")
+    my_branch = user.get("branch_id")
+    SENIOR = ["director", "cluster_director", "zonal_director", "coo", "md", "chairman", "hr", "superadmin"]
+    if role in ("superadmin", "chairman", "md", "coo", "hr"):
+        members = await db.users.find({"employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000)
+    elif role in ("director", "cluster_director", "zonal_director"):
+        branches = set()
+        if my_branch:
+            branches.add(my_branch)
+        for b in await db.branches.find({"director_id": employee_id}, {"_id": 0, "branch_id": 1}).to_list(100):
+            branches.add(b["branch_id"])
+        for b in user.get("assigned_branches", []):
+            branches.add(b)
+        members = await db.users.find({"branch_id": {"$in": list(branches)}, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000) if branches else []
+    elif role == "manager":
+        members = await db.users.find({"$or": [{"manager_id": employee_id}, {"branch_id": my_branch, "role": {"$nin": SENIOR}}], "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000) if my_branch else []
+    elif role == "hod":
+        dept = user.get("department")
+        members = await db.users.find({"department": dept, "employee_id": {"$ne": employee_id}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000) if dept else []
+    else:
+        members = await db.users.find({"manager_id": employee_id}, {"_id": 0, "employee_id": 1}).to_list(500)
+    return [m["employee_id"] for m in members]
+
+
 @router.get("/tickets/team/{employee_id}")
 async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit: int = 50, skip: int = 0):
-    """Get tickets created by the manager's direct reports (employees whose manager_id = this employee)"""
-    # Find all team members
-    team_members = await db.users.find(
-        {"manager_id": employee_id},
-        {"_id": 0, "employee_id": 1}
-    ).to_list(500)
-    
-    team_ids = [m["employee_id"] for m in team_members]
-    
+    """Get tickets created by the manager/director's team (their store/branch staff)."""
+    team_ids = await _resolve_team_member_ids(employee_id)
     if not team_ids:
         return {"tickets": [], "total": 0, "team_count": 0}
-    
+
     query = {"created_by": {"$in": team_ids}}
     if status:
         query["status"] = status
-    
+
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
-    
+
     return {"tickets": tickets, "total": total, "team_count": len(team_ids)}
 
 @router.get("/tickets/team-dashboard/{employee_id}")
@@ -1074,6 +1099,14 @@ async def _build_visibility_query(viewer_id: str) -> dict:
             {"status": {"$in": ["approved", "pending_approval"]}},
             {"created_by": viewer_id},
         ]}
+    elif role == "manager":
+        # Managers see their whole store/branch (their team) + own/assigned
+        return {"$or": [
+            {"store_id": branch_id},
+            {"created_by": viewer_id},
+            {"assigned_to": viewer_id},
+            {"pending_approval_by": viewer_id},
+        ]}
     else:
         # Regular employees: own tickets only
         return {"$or": [
@@ -1118,11 +1151,7 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     
     # Team Tickets - tickets from direct reports (for managers/directors)
     if role in ["manager", "director", "cluster_director", "zonal_director", "hod"]:
-        team_members = await db.users.find(
-            {"manager_id": employee_id},
-            {"_id": 0, "employee_id": 1}
-        ).to_list(500)
-        team_ids = [m["employee_id"] for m in team_members]
+        team_ids = await _resolve_team_member_ids(employee_id)
         if team_ids:
             counts["team-tickets"] = await db.tickets.count_documents({
                 "created_by": {"$in": team_ids},
@@ -1737,6 +1766,43 @@ async def get_it_ticket_dashboard():
         "sla_breached": sla_breached,
         "critical_tickets": critical,
         "total_open": sum(status_counts.get(s, 0) for s in ["open", "pending_approval", "approved", "assigned", "in_progress", "waiting_user", "escalated"])
+    }
+
+
+@router.get("/tickets/dashboard/overview")
+async def get_ticket_dashboard_overview(viewer_id: str):
+    """Role-scoped helpdesk dashboard. Managers see their store/branch only,
+    directors their assigned branches, owner/COO/HR/superadmin everything.
+    Same response shape as /tickets/dashboard/it."""
+    vis = await _build_visibility_query(viewer_id)
+
+    def m(extra):
+        if not vis:
+            return extra or {}
+        return {"$and": [vis, extra]} if extra else vis
+
+    OPEN = {"status": {"$nin": ["closed", "resolved", "rejected"]}}
+    status_counts = {i["_id"]: i["count"] for i in await db.tickets.aggregate([
+        {"$match": m({})}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]).to_list(30)}
+    priority_counts = {i["_id"]: i["count"] for i in await db.tickets.aggregate([
+        {"$match": m(OPEN)}, {"$group": {"_id": "$priority", "count": {"$sum": 1}}}]).to_list(10)}
+    category_counts = {i["_id"]: i["count"] for i in await db.tickets.aggregate([
+        {"$match": m(OPEN)}, {"$group": {"_id": "$category", "count": {"$sum": 1}}}]).to_list(30)}
+    now = datetime.now(timezone.utc)
+    sla_breached = await db.tickets.count_documents(
+        m({"status": {"$nin": ["closed", "resolved", "rejected"]}, "sla_resolution_due": {"$lt": now}}))
+    critical = await db.tickets.find(
+        m({"priority": "critical", "status": {"$nin": ["closed", "resolved", "rejected"]}}),
+        {"_id": 0}).sort("created_at", -1).limit(10).to_list(10)
+    unassigned = await db.tickets.count_documents(m({"status": "approved", "assigned_to": None}))
+    return {
+        "status_counts": status_counts,
+        "priority_counts": priority_counts,
+        "category_counts": category_counts,
+        "unassigned": unassigned,
+        "sla_breached": sla_breached,
+        "critical_tickets": critical,
+        "total_open": sum(status_counts.get(s, 0) for s in ["open", "pending_approval", "approved", "assigned", "in_progress", "waiting_user", "escalated"]),
     }
 
 @router.get("/tickets/my-tickets/{employee_id}")

@@ -1,5 +1,23 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — Walk-Out mobile country format + Helpdesk wipe + manager store-scoping
+
+1) **Walk-Out mobile field**: added a country toggle 🇦🇪 +971 (exactly 9 digits) / 🇮🇳 +91 (exactly 10 digits)
+   in `components/walk-ins/WalkOutsView.tsx`. Numeric-only, auto-capped to the country's length, stored as
+   full E.164 (e.g. `+971501234567`). Validates on save. Default = UAE. Verified E2E (UI cap + stored format).
+
+2) **Helpdesk reset**: cleared ALL helpdesk data on user request — `tickets` (22), `ticket_comments` (5),
+   `ticket_activity` (33) → all 0. Clean slate for go-live.
+
+3) **Manager ticket visibility = branch/store**: `ticket_visibility_settings` role-default for `manager`
+   changed from `own` → `branch` (so e.g. Yakoob/018 sees all MUSAFFAH-store tickets = his team; Afnas/057
+   director already branch-scoped). Added a hardcoded `manager → branch` fallback in `_build_visibility_query`.
+   `get_team_tickets` + tab-counts now resolve the team by store/branch (new `_resolve_team_member_ids`).
+   NEW endpoint `GET /api/tickets/dashboard/overview?viewer_id=X` — a role-scoped helpdesk dashboard (same
+   shape as the IT dashboard). `tickets-hub.tsx` Dashboard tab now calls it for non-IT roles, fixing the bug
+   where every user saw company-wide Critical/High counts. Verified via curl: manager/director see only their
+   store (2 tickets/1 critical), owner sees all (4/2), basic staff see only their own.
+
 ## 2026-06-17 (fork) — NEW FEATURE: Walk-Outs (Lost-Sale capture) tab + daily-summary integration
 
 User requested a "Walk-Outs" tab in the Walk-Ins module — between **Entry** and **Daily** — to log

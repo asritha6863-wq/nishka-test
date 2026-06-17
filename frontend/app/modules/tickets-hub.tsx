@@ -166,7 +166,9 @@ export default function TicketsHubPage() {
         const res = await api.get(`/tickets?viewer_id=${viewerId}`);
         ticketData = res.data.tickets;
       } else if (activeTab === 'dashboard') {
-        const res = await api.get('/tickets/dashboard/it');
+        const isIT = ['it_engineer', 'it_manager'].includes(user?.role);
+        const ep = isIT ? '/tickets/dashboard/it' : `/tickets/dashboard/overview?viewer_id=${viewerId}`;
+        const res = await api.get(ep);
         setDashboardData(res.data);
       }
       

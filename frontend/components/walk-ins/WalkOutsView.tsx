@@ -10,6 +10,17 @@ const STATUS_COLORS: Record<string, string> = {
   Pending: '#F59E0B', Contacted: '#3B82F6', Converted: '#10B981', Lost: '#EF4444',
 };
 
+const COUNTRIES: Record<string, { code: string; len: number; label: string }> = {
+  AE: { code: '+971', len: 9, label: '🇦🇪 +971' },
+  IN: { code: '+91', len: 10, label: '🇮🇳 +91' },
+};
+const parseMobile = (m?: string) => {
+  const s = m || '';
+  if (s.startsWith('+971')) return { country: 'AE', digits: s.slice(4).replace(/\D/g, '') };
+  if (s.startsWith('+91')) return { country: 'IN', digits: s.slice(3).replace(/\D/g, '') };
+  return { country: 'AE', digits: s.replace(/\D/g, '') };
+};
+
 const notify = (title: string, msg: string) => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`${title}\n\n${msg}`);
   else { const { Alert } = require('react-native'); Alert.alert(title, msg); }
@@ -51,6 +62,7 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
   const [myBranch, setMyBranch] = useState('');
+  const [mobileCountry, setMobileCountry] = useState('AE');
 
   const multiBranch = branches.length > 1;
   // A logger always logs for their OWN branch (auto). The picker is only a
@@ -84,6 +96,7 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
 
   const openAdd = async () => {
     setEditId(null);
+    setMobileCountry('AE');
     setForm({ ...emptyForm });
     setShowForm(true);
     const b = await loadStaff();  // no branch arg → returns the logger's OWN branch
@@ -92,8 +105,10 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
 
   const openEdit = (w: any) => {
     setEditId(w.id);
+    const pm = parseMobile(w.mobile);
+    setMobileCountry(pm.country);
     setForm({
-      customer_name: w.customer_name, mobile: w.mobile, item_type: w.item_type,
+      customer_name: w.customer_name, mobile: pm.digits, item_type: w.item_type,
       description: w.description, salesperson_id: w.salesperson_id,
       senior_manager_informed: w.senior_manager_informed, director_informed: w.director_informed,
       follow_up_status: w.follow_up_status, branch: w.branch,
@@ -106,17 +121,24 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
     if (!form.customer_name.trim()) { notify('Required', 'Enter the customer name'); return; }
     if (!form.item_type.trim()) { notify('Required', 'Enter the type of item the customer was looking for'); return; }
     if (!editId && canPickBranch && !form.branch) { notify('Required', 'Select a branch'); return; }
+    const cc = COUNTRIES[mobileCountry];
+    const digits = (form.mobile || '').replace(/\D/g, '');
+    if (digits && digits.length !== cc.len) {
+      notify('Invalid mobile', `${cc.label} number must be exactly ${cc.len} digits.`);
+      return;
+    }
+    const mobileFull = digits ? `${cc.code}${digits}` : '';
     setSaving(true);
     try {
       if (editId) {
         await api.put(`/walk-ins/walk-outs/${editId}?employee_id=${user?.employee_id}`, {
-          customer_name: form.customer_name, mobile: form.mobile, item_type: form.item_type,
+          customer_name: form.customer_name, mobile: mobileFull, item_type: form.item_type,
           description: form.description, salesperson_id: form.salesperson_id,
           senior_manager_informed: form.senior_manager_informed, director_informed: form.director_informed,
           follow_up_status: form.follow_up_status,
         });
       } else {
-        await api.post(`/walk-ins/walk-outs?employee_id=${user?.employee_id}`, form);
+        await api.post(`/walk-ins/walk-outs?employee_id=${user?.employee_id}`, { ...form, mobile: mobileFull });
       }
       setShowForm(false); setForm(emptyForm); setEditId(null);
       load();
@@ -246,7 +268,20 @@ export const WalkOutsView: React.FC<Props> = ({ user, isManagerLevel, isDirector
               <TextInput style={styles.input} value={form.customer_name} onChangeText={(v) => setForm({ ...form, customer_name: v })} placeholder="Customer name" testID="walkout-customer-name" />
 
               <Text style={s.label}>Mobile</Text>
-              <TextInput style={styles.input} value={form.mobile} onChangeText={(v) => setForm({ ...form, mobile: v })} placeholder="+9715..." keyboardType="phone-pad" testID="walkout-mobile" />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {Object.keys(COUNTRIES).map((k) => (
+                    <TouchableOpacity key={k} onPress={() => { setMobileCountry(k); setForm((f: any) => ({ ...f, mobile: (f.mobile || '').replace(/\D/g, '').slice(0, COUNTRIES[k].len) })); }}
+                      style={[s.ccBtn, mobileCountry === k && s.ccBtnActive]} testID={`walkout-cc-${k}`}>
+                      <Text style={[s.ccTxt, mobileCountry === k && { color: '#FFF' }]}>{COUNTRIES[k].label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} value={form.mobile}
+                  onChangeText={(v) => setForm({ ...form, mobile: v.replace(/\D/g, '').slice(0, COUNTRIES[mobileCountry].len) })}
+                  placeholder={`${COUNTRIES[mobileCountry].len} digits`} keyboardType="number-pad"
+                  maxLength={COUNTRIES[mobileCountry].len} testID="walkout-mobile" />
+              </View>
 
               <Text style={s.label}>Type of item looking for *</Text>
               <TextInput style={styles.input} value={form.item_type} onChangeText={(v) => setForm({ ...form, item_type: v })} placeholder="e.g. Gold bangle, Diamond ring" testID="walkout-item-type" />
@@ -369,6 +404,9 @@ const s = {
   branchFilterTxt: { fontSize: 11, color: WColors.textLight, marginLeft: 4, fontWeight: '600' as const },
   branchBadge: { flexDirection: 'row' as const, alignItems: 'center' as const, alignSelf: 'flex-start' as const, marginTop: 10, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#EEF2FF' },
   branchBadgeTxt: { fontSize: 12, fontWeight: '700' as const, color: WColors.primary, marginLeft: 6 },
+  ccBtn: { paddingHorizontal: 10, paddingVertical: 10, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: WColors.white },
+  ccBtnActive: { backgroundColor: WColors.primary, borderColor: WColors.primary },
+  ccTxt: { fontSize: 12, fontWeight: '700' as const, color: WColors.text },
   card: { backgroundColor: WColors.white, borderRadius: 10, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: '#E5E7EB' },
   custName: { fontSize: 14, fontWeight: '700' as const, color: WColors.text },
   metaTxt: { fontSize: 12, color: WColors.textLight, marginTop: 2 },
