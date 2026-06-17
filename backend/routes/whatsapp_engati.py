@@ -26,6 +26,7 @@ Config lives in `notification_channels` (channel="whatsapp", provider="engati").
 """
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
@@ -73,6 +74,30 @@ def _interpret_response(http_status: int, data: Dict[str, Any]) -> bool:
     return status.get("code") == 1000 or str(status.get("desc", "")).upper() == "SUCCESS"
 
 
+def _sanitize_template_text(s: Any) -> Any:
+    """WhatsApp/Meta REJECTS template body-variable values that contain newlines
+    (\\n / \\r), tabs, or runs of 4+ spaces — the broadcast is "accepted" by
+    Engati (renders in the ConnectPanels inbox with a pending clock) but is never
+    delivered to the phone. This collapses any such whitespace to a single space
+    so a stray '\\n' in a caller's message text can never silently kill delivery.
+    NOTE: this only affects VARIABLE VALUES; the approved template body's own
+    static line breaks are unaffected (they live in the WABA, not in params)."""
+    if not isinstance(s, str):
+        return s
+    s = s.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    s = re.sub(r"\s{2,}", " ", s)
+    return s.strip()
+
+
+def _sanitize_template(tpl: Dict[str, Any]) -> Dict[str, Any]:
+    """Sanitize every text parameter value in a template's components in-place."""
+    for comp in (tpl.get("components") or []):
+        for p in (comp.get("parameters") or []):
+            if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str):
+                p["text"] = _sanitize_template_text(p["text"])
+    return tpl
+
+
 async def send_engati_template(
     phone: str,
     template: Dict[str, Any],
@@ -92,6 +117,11 @@ async def send_engati_template(
         return {"success": False, "error": "Engati WhatsApp not configured"}
     if not config.get("enabled", True):
         return {"success": False, "error": "Engati WhatsApp channel disabled"}
+
+    # Defense-in-depth: WhatsApp drops template messages whose variable values
+    # contain newlines/tabs/4+ spaces. Sanitize ALL text params at this single
+    # chokepoint so no send path (notifications, reports, tests) can be dropped.
+    template = _sanitize_template(template)
 
     base = config["api_base"].rstrip("/")
     url = f"{base}/bot-api/v2.0/customer/{config['customer_id']}/bot/{config['bot_key']}/broadcast"

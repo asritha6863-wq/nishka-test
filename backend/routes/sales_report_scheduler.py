@@ -256,6 +256,13 @@ async def fire_sales_report(force: bool = False) -> dict:
     yday = _yesterday_iso()
     yday_disp = _ddmmyyyy(yday)
 
+    # A.a — skip "empty" days: if yesterday's sales Excel hasn't been imported
+    # yet, don't send an AED-0 report. We deliberately do NOT record the fire, so
+    # the loop keeps re-polling and the report goes out automatically the moment
+    # the data lands. (force=True manual sends bypass this skip.)
+    if not force and await db[SALES_COL].count_documents({"date": yday}) == 0:
+        return {"skipped": True, "reason": f"no sales data for {yday} yet — will auto-retry", "day": yday}
+
     # Build each distinct scope's PDF once, then fan out.
     from routes.scheduled_reports import build_pdf_for_job, _send_email_with_pdf
     pdf_cache: dict = {}
@@ -360,7 +367,14 @@ async def _loop():
                     day_ok = now.day == int(cfg.get("day_of_month") or 1)
                 else:
                     day_ok = now.weekday() in (cfg.get("days_of_week") or [0, 1, 2, 3, 4, 5, 6])
-                if day_ok and now.hour == hh and mm <= now.minute < mm + 2:
+                # A.a — fire at OR AFTER the configured time and keep polling
+                # (every CHECK_INTERVAL_SEC) until the report actually goes out.
+                # fire_sales_report() skips (without recording) while yesterday's
+                # data is missing, so once the Excel is imported it auto-sends;
+                # _already_fired() then stops further attempts for the day.
+                at_or_after = now.hour > hh or (now.hour == hh and now.minute >= mm)
+                fired_today = await _already_fired(now.strftime("%Y-%m-%d"))
+                if day_ok and at_or_after and not fired_today:
                     await fire_sales_report(force=False)
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")

@@ -1,5 +1,32 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — FIX: "Shinoj not getting WhatsApp" + central sanitizer + sales-report auto-retry
+
+Diagnosis (ConnectPanels screenshots): the nightly **Daily Walk-In Report delivered** (it uses a
+dedicated APPROVED multi-line template where the line breaks live in the WABA template body and the
+params are single-line). The **one-tap "Test WhatsApp"** message and the daily-sales report did NOT
+deliver because they go through `send_whatsapp_text` → `nishka_one_alert` with the whole message as
+the **{{1}} body variable**, and that text was **multi-line**. Meta drops template messages whose
+VARIABLE values contain newlines/tabs/4+ spaces → Engati accepts it (pending clock in inbox) but the
+phone never receives it.
+
+Fixes:
+- **Central sanitizer** in `routes/whatsapp_engati.py` `send_engati_template` (`_sanitize_template` /
+  `_sanitize_template_text`): collapses \n/\r/\t and 2+ spaces in EVERY template text param at the
+  single send chokepoint. Now NO send path (test, notification center, reports, ad-hoc) can be
+  silently dropped for formatting again — defense in depth. Tests: `tests/test_whatsapp_template_sanitizer.py` (4 passed).
+- Kept the per-report single-line builders (sales report / morning brief / weekly radar) for clean output.
+- **A.a (user choice)** in `routes/sales_report_scheduler.py`: skip the Daily Sales Report when
+  yesterday's sales Excel isn't imported yet (`SALES_COL.count_documents({date: yday}) == 0`) WITHOUT
+  recording the fire; the loop now fires at-or-after the configured time and keeps polling each minute
+  until the data lands, then `_already_fired()` stops further attempts. No more "AED 0" reports.
+
+VERIFIED: all 4 builders/sanitizer emit single-line; module imports OK; 6 pytest pass; backend 200.
+LIVE delivery to Shinoj still pending a real test send (offered to user) + production REDEPLOY.
+
+⚠️ Needs production REDEPLOY (Save to GitHub → Render) before the client sees any of this.
+
+
 ## 2026-06-17 (fork) — FIX: scheduled WhatsApp reports silently not delivered (multi-line body)
 
 User reported the nightly "Nishka Daily Sales — All Branches" WhatsApp showed a pending clock
