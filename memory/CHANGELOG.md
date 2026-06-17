@@ -1,5 +1,24 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — BreakdownModal.tsx split into per-drill sub-components (P2)
+
+Split the genuinely oversized `components/sales/BreakdownModal.tsx` (2,512 lines) into 3 files — pure
+structural refactor, ZERO behaviour change:
+- **`breakdownConfig.ts`** (212 lines) — the pure `getBreakdownConfig()` KPI→breakdown mapping.
+- **`BreakdownDrills.tsx`** (807 lines) — the 4 full-screen drill views lifted VERBATIM as components:
+  `StockDrillModal`, `CategoryDrillModal`, `ProductDrillModal`, `PurityDrillModal`. Each receives the
+  BreakdownModal state/handlers as props using the SAME identifier names (so the JSX bodies are
+  byte-identical); the handler closures (`handlePurityTap`, `handleProductTap`, `fetchStockDetail`,
+  `handleProductsDownload`, `pushRecent`) are passed down and keep their parent-scope closures.
+- **`BreakdownModal.tsx`** → now 1,580 lines; renders each drill via early-return
+  `if (stockDrill) return <StockDrillModal .../>`. Main breakdown list + download/email/pre-warm logic stays.
+
+Verified: babel-preset-expo parse OK on all 3, `yarn check:undef` OK, and testing agent iteration_229
+(frontend) — logged in 007, opened TURNOVER / GOLD WT / STUDDED / TOTAL BILLS / GROSS PROFIT breakdowns and
+drilled Studded → Diamond Jewellery → Purity drill; every level renders, back/close works, ZERO console
+errors / no stuck spinner. (Combined with the earlier sales.tsx modal extraction, the Sales screen is now
+fully modularized.)
+
 ## 2026-06-17 (fork) — sales.tsx modal extraction (P2) + safety-mode audit-log fix
 
 **1) Sales dashboard modal extraction (P2 refactor).** `app/(tabs)/sales.tsx` was 1,735 lines with 4
