@@ -1,5 +1,17 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — Jest unit tests for getBreakdownConfig (enhancement)
+
+Added the project's first frontend unit-test harness (lightweight, no jest-expo): `jest@29` + a
+node-env `jest.config.js` that transpiles via `babel-jest`/`babel-preset-expo` and stubs the
+RN-dependent `salesShared` module through `moduleNameMapper` (mock at
+`components/sales/__mocks__/salesShared.ts` with the real `formatNum`). New suite
+`components/sales/__tests__/breakdownConfig.test.ts` — 22 tests (11 explicit value assertions covering
+turnover %/OTHER-exclusion, gold-weight drill keys, studded article→drill-code mapping, profit purity
+tables, profit-margin math, bills net-of-returns, gold-discount tier colours + null guards) plus 11
+snapshots locking every KPI→breakdown output. Run with `yarn test`. This guards the director-facing
+breakdown math against silent regressions during future edits.
+
 ## 2026-06-17 (fork) — BreakdownModal.tsx split into per-drill sub-components (P2)
 
 Split the genuinely oversized `components/sales/BreakdownModal.tsx` (2,512 lines) into 3 files — pure

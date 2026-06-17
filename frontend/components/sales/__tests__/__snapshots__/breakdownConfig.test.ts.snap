@@ -1,0 +1,318 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "avg_bills" 1`] = `
+{
+  "items": [
+    {
+      "display": "3.5",
+      "name": "Avg Gold Bills",
+      "pct": "70.0",
+    },
+    {
+      "display": "1.5",
+      "name": "Avg Studded Bills",
+      "pct": "30.0",
+    },
+  ],
+  "title": "Avg Bills/Day",
+  "totalDisplay": "5",
+  "totalLabel": "Avg Bills/Day",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "avg_gold_wt" 1`] = `
+{
+  "items": [
+    {
+      "display": "50.000 gm",
+      "name": "Avg Gold Jewellery",
+      "pct": "71.4",
+    },
+    {
+      "display": "20.000 gm",
+      "name": "Avg Gold Coins & Bars",
+      "pct": "28.6",
+    },
+  ],
+  "title": "Avg Gold Weight/Day",
+  "totalDisplay": "70.000 gm",
+  "totalLabel": "Avg Gold Weight/Day",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "avg_studded" 1`] = `
+{
+  "items": [
+    {
+      "display": "AED 10.0K",
+      "name": "Avg Diamond Jewellery",
+      "pct": "66.7",
+    },
+    {
+      "display": "AED 5.0K",
+      "name": "Avg Precious Stone",
+      "pct": "33.3",
+    },
+  ],
+  "title": "Avg Studded/Day",
+  "totalDisplay": "AED 15.0K",
+  "totalLabel": "Avg Studded/Day",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "avg_turnover" 1`] = `
+{
+  "items": [
+    {
+      "display": "AED 35.0K",
+      "name": "Avg Gold Turnover",
+      "pct": "70.0",
+    },
+    {
+      "display": "AED 15.0K",
+      "name": "Avg Studded Turnover",
+      "pct": "30.0",
+    },
+  ],
+  "title": "Avg Turnover/Day",
+  "totalDisplay": "AED 50.0K",
+  "totalLabel": "Avg Turnover/Day",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "bills" 1`] = `
+{
+  "items": [
+    {
+      "display": "70",
+      "name": "Gold Bills",
+      "pct": "70.0",
+    },
+    {
+      "display": "30",
+      "name": "Studded Bills",
+      "pct": "30.0",
+    },
+    {
+      "display": "5",
+      "name": "Returns (excluded)",
+      "pct": "4.8",
+    },
+  ],
+  "title": "Bills Breakdown (net of returns)",
+  "totalDisplay": "100",
+  "totalLabel": "Total Bills (net)",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "gold_discount" 1`] = `
+{
+  "items": [
+    {
+      "color": "#B45309",
+      "display": "30.0% · AED 30.0K",
+      "name": "GJW — Gold Jewellery",
+      "pct": "60.0",
+    },
+    {
+      "color": "#B91C1C",
+      "display": "55.0% · AED 20.0K",
+      "name": "GCGB — Coins & Bars",
+      "pct": "40.0",
+    },
+    {
+      "color": "#15803D",
+      "display": "28.0% · AED 25.0K",
+      "name": "Branch · KARAMA",
+      "pct": "50.0",
+    },
+  ],
+  "title": "Gold Making Discount",
+  "totalDisplay": "32.5%",
+  "totalLabel": "Discount % (30% / 50% thresholds)",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "gold_wt" 1`] = `
+{
+  "items": [
+    {
+      "display": "1000.000 gm",
+      "drillPurity": "22K",
+      "name": "22K",
+      "pct": "71.4",
+    },
+    {
+      "display": "400.000 gm",
+      "drillPurity": "18K",
+      "name": "18K",
+      "pct": "28.6",
+    },
+  ],
+  "title": "Gold Weight Breakdown",
+  "totalDisplay": "1400.000 gm",
+  "totalLabel": "Total Gold Gross Weight",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "profit" 1`] = `
+{
+  "items": [
+    {
+      "display": "AED 100.0K",
+      "name": "Gold Gross Profit",
+      "pct": "66.7",
+    },
+    {
+      "display": "AED 90.0K",
+      "indent": true,
+      "name": "  Making Profit",
+      "pct": "90.0",
+    },
+    {
+      "data": [
+        {
+          "discount": 0,
+          "discount_pct": 0,
+          "making_pct": 0,
+          "making_profit": 0,
+          "purity": "OTHER",
+        },
+        {
+          "discount": 2000,
+          "discount_pct": 0.4,
+          "making_pct": 10,
+          "making_profit": 50000,
+          "purity": "22K",
+        },
+        {
+          "discount": 1000,
+          "discount_pct": 0.5,
+          "making_pct": 9,
+          "making_profit": 20000,
+          "purity": "18K",
+        },
+      ],
+      "name": "_gold_table_",
+      "tableType": "gold",
+      "type": "purity_table",
+    },
+    {
+      "display": "AED 10.0K",
+      "indent": true,
+      "name": "  Stone Profit",
+      "pct": "10.0",
+    },
+    {
+      "display": "AED 50.0K",
+      "name": "Studded Profit",
+      "pct": "33.3",
+    },
+    {
+      "data": [
+        {
+          "discount": 1000,
+          "net_discount_pct": 2,
+          "profit": 30000,
+          "purity": "Diamond Jewellery",
+          "special_label": "PROMO",
+          "special_pct": 5,
+        },
+      ],
+      "name": "_studded_article_table_",
+      "tableType": "studded_article",
+      "type": "purity_table",
+    },
+    {
+      "data": [
+        {
+          "discount": 500,
+          "discount_pct": 0.5,
+          "profit": 20000,
+          "purity": "VS",
+        },
+      ],
+      "name": "_studded_table_",
+      "tableType": "studded",
+      "type": "purity_table",
+    },
+  ],
+  "title": "Gross Profit Breakdown",
+  "totalDisplay": "AED 150.0K",
+  "totalLabel": "Total Gross Profit",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "profit_margin" 1`] = `
+{
+  "items": [
+    {
+      "display": "14.3%",
+      "name": "Gold Gross Margin",
+      "pct": "95.2",
+    },
+    {
+      "display": "16.7%",
+      "name": "Studded Gross Margin",
+      "pct": "111.1",
+    },
+  ],
+  "title": "Gross Margin Breakdown",
+  "totalDisplay": "15.0%",
+  "totalLabel": "Overall Gross Margin",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "studded" 1`] = `
+{
+  "items": [
+    {
+      "display": "AED 200.0K",
+      "drillStuddedArticle": "DJW",
+      "name": "Diamond Jewellery",
+      "pct": "66.7",
+    },
+    {
+      "display": "AED 100.0K",
+      "drillStuddedArticle": "PRJW",
+      "name": "Precious Stone",
+      "pct": "33.3",
+    },
+  ],
+  "title": "Studded Breakdown",
+  "totalDisplay": "AED 300.0K",
+  "totalLabel": "Total Studded",
+}
+`;
+
+exports[`getBreakdownConfig — snapshots lock the KPI→breakdown math matches snapshot for "turnover" 1`] = `
+{
+  "items": [
+    {
+      "display": "AED 700.0K",
+      "name": "Gold Turnover",
+      "pct": "70.0",
+    },
+    {
+      "display": "AED 500.0K",
+      "indent": true,
+      "name": "  22K",
+      "pct": "71.4",
+    },
+    {
+      "display": "AED 200.0K",
+      "indent": true,
+      "name": "  18K",
+      "pct": "28.6",
+    },
+    {
+      "display": "AED 300.0K",
+      "name": "Studded Turnover",
+      "pct": "30.0",
+    },
+  ],
+  "title": "Turnover Breakdown",
+  "totalDisplay": "AED 1.00M",
+  "totalLabel": "Total Turnover (Net)",
+}
+`;

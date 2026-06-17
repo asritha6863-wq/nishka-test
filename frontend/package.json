@@ -5,6 +5,8 @@
   "scripts": {
     "start": "expo start",
     "check:undef": "bash scripts/check-undef.sh",
+    "test": "jest",
+    "test:unit": "jest --ci",
     "check:dates": "python3 ../scripts/check-dates.py",
     "prebuild": "yarn check:undef && yarn check:dates",
     "build": "expo export --platform web && node scripts/inject-head.js",
@@ -69,6 +71,7 @@
     "@types/react": "~19.1.0",
     "eslint": "^9.25.0",
     "eslint-config-expo": "~10.0.0",
+    "jest": "29.7.0",
     "typescript": "~5.9.3"
   },
   "private": true,
