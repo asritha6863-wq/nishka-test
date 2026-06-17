@@ -1,5 +1,27 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — sales.tsx modal extraction (P2) + safety-mode audit-log fix
+
+**1) Sales dashboard modal extraction (P2 refactor).** `app/(tabs)/sales.tsx` was 1,735 lines with 4
+large inline modals. Extracted them VERBATIM (zero behaviour change) into new
+`components/sales/SalesModals.tsx` as 4 prop-driven components — `VelocityRadarModal`, `SaveViewDialog`,
+`RadarDrillModal`, `PivotModal`. Shared helpers (`formatNum`, `DhValue`, `SummaryCard`, `MiniSparkline`)
+are imported directly; each component destructures the SalesTab state/handlers with the same identifier
+names so the JSX is byte-identical. **sales.tsx: 1,735 → 1,219 lines.** Verified: babel-preset-expo parse
+OK, `yarn check:undef` OK, and testing agent iteration_228 (frontend) — logged in as 007, exercised the
+Pivot modal (64 supplier rows, GROUP BY chips, search, sort) and Velocity Radar (3 tabs, save dialog) with
+ZERO console errors / no regressions. (Note: the 5,000-line figure in older notes was stale — sales.tsx
+had already been split once in v213.108; `components/sales/BreakdownModal.tsx` at ~2,511 lines remains a
+future per-drill split candidate.)
+
+**2) Safety-mode audit-log fix (latent bug).** Blocked-write attempts in preview SAFETY_MODE logged a
+recurring warning `Safety mode audit log failed: a coroutine was expected, got <Future pending>`. Root
+cause: `asyncio.create_task(_db.safety_mode_audit.insert_one(doc))` — the project's `database.db` motor
+methods return a **Future** (not a coroutine), which `create_task` rejects. Wrapped the insert in an inner
+`async def _safety_audit_insert()` (await accepts Futures) so create_task always gets a coroutine. Verified:
+3 blocked DELETEs → 3 audit rows inserted (151→154), ZERO warnings. (The intermittent `GET /api/safety-mode`
+500s were unrelated hot-reload artifacts — endpoint is 200/30 when the backend is stable.)
+
 ## 2026-06-17 (fork) — Org-Structure Sync FINISHED: HOD ticket visibility + dynamic Team Assignment + global inactive removal (P0)
 
 Completed the in-progress dynamic org-structure sync. All changes BACKEND-only; the Expo app + Admin
