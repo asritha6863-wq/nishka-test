@@ -34,6 +34,8 @@ router = APIRouter(prefix="/api/weekly-radar", tags=["Weekly Radar"])
 
 UAE_OFFSET = timedelta(hours=4)
 CHECK_INTERVAL_SEC = 60  # poll once per minute
+from helpers.fire_claim import claim_fire, already_fired, record_fire_result
+
 FIRE_LOG_COLLECTION = "weekly_radar_fire_log"
 SALES_COL = "sales_invoices"
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
@@ -51,17 +53,11 @@ def _iso_week(d: datetime) -> str:
 
 
 async def _already_fired_this_week(week_key: str) -> bool:
-    return await db[FIRE_LOG_COLLECTION].find_one({"week_key": week_key}) is not None
+    return await already_fired(FIRE_LOG_COLLECTION, "week_key", week_key)
 
 
 async def _record_fire(week_key: str, recipients: list, success: bool, error: str = ""):
-    await db[FIRE_LOG_COLLECTION].insert_one({
-        "week_key": week_key,
-        "recipients": recipients,
-        "success": success,
-        "error": (error or "")[:300],
-        "ran_at": datetime.now(timezone.utc),
-    })
+    await record_fire_result(FIRE_LOG_COLLECTION, "week_key", week_key, recipients, success, error)
 
 
 # ── Data helpers ─────────────────────────────────────────────────
@@ -380,6 +376,11 @@ async def fire_weekly_radar(force: bool = False) -> dict:
 
     if not (do_email and recipients) and not (do_whatsapp and phones):
         return {"skipped": True, "reason": "no channels/recipients configured"}
+
+    # Atomic claim — prevents double-send across the 2-min poll window AND across
+    # the preview + production pods (shared DB). Only one caller wins; loser skips.
+    if not force and not await claim_fire(FIRE_LOG_COLLECTION, "week_key", week_key):
+        return {"skipped": True, "reason": "already claimed (concurrent fire)", "week_key": week_key}
 
     try:
         subject, html = await _build_weekly_radar_html()

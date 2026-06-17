@@ -38,6 +38,8 @@ router = APIRouter(prefix="/api/sales-report", tags=["Daily Sales Report"])
 UAE_OFFSET = timedelta(hours=4)
 CHECK_INTERVAL_SEC = 60
 SALES_COL = "sales_invoices"
+from helpers.fire_claim import claim_fire, already_fired, record_fire_result
+
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
@@ -69,17 +71,11 @@ def _file_link(token: str) -> str | None:
 
 # ── Idempotency ──────────────────────────────────────────────────
 async def _already_fired(day_key: str) -> bool:
-    return await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}) is not None
+    return await already_fired(FIRE_LOG_COLLECTION, "day_key", day_key)
 
 
 async def _record_fire(day_key: str, recipients: list, success: bool, error: str = ""):
-    await db[FIRE_LOG_COLLECTION].insert_one({
-        "day_key": day_key,
-        "recipients": recipients,
-        "success": success,
-        "error": (error or "")[:300],
-        "ran_at": datetime.now(timezone.utc),
-    })
+    await record_fire_result(FIRE_LOG_COLLECTION, "day_key", day_key, recipients, success, error)
 
 
 # ── KPI for the summary (ties to the canonical GP formula) ───────
@@ -262,6 +258,11 @@ async def fire_sales_report(force: bool = False) -> dict:
     # the data lands. (force=True manual sends bypass this skip.)
     if not force and await db[SALES_COL].count_documents({"date": yday}) == 0:
         return {"skipped": True, "reason": f"no sales data for {yday} yet — will auto-retry", "day": yday}
+
+    # Atomic claim — race-safe across the (now wider) retry window AND across the
+    # preview + production pods (shared DB). Loser skips → no double-send.
+    if not force and not await claim_fire(FIRE_LOG_COLLECTION, "day_key", day_key):
+        return {"skipped": True, "reason": "already claimed (concurrent fire)", "day_key": day_key}
 
     # Build each distinct scope's PDF once, then fan out.
     from routes.scheduled_reports import build_pdf_for_job, _send_email_with_pdf

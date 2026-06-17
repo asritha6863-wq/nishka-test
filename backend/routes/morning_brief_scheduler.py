@@ -23,6 +23,8 @@ router = APIRouter(prefix="/api/morning-brief", tags=["Morning Brief"])
 
 UAE_OFFSET = timedelta(hours=4)
 CHECK_INTERVAL_SEC = 60  # poll once per minute
+from helpers.fire_claim import claim_fire, already_fired, record_fire_result
+
 FIRE_LOG_COLLECTION = "morning_brief_fire_log"
 
 _task = None
@@ -33,17 +35,11 @@ def _now_uae() -> datetime:
 
 
 async def _already_fired_today(fire_date: str) -> bool:
-    return await db[FIRE_LOG_COLLECTION].find_one({"fire_date": fire_date}) is not None
+    return await already_fired(FIRE_LOG_COLLECTION, "fire_date", fire_date)
 
 
 async def _record_fire(fire_date: str, recipients: list, success: bool, error: str = ""):
-    await db[FIRE_LOG_COLLECTION].insert_one({
-        "fire_date": fire_date,
-        "recipients": recipients,
-        "success": success,
-        "error": error[:300],
-        "ran_at": datetime.now(timezone.utc),
-    })
+    await record_fire_result(FIRE_LOG_COLLECTION, "fire_date", fire_date, recipients, success, error)
 
 
 async def _build_morning_brief_html() -> tuple[str, str]:
@@ -236,6 +232,11 @@ async def fire_morning_brief(force: bool = False) -> dict:
 
     if not (do_email and recipients) and not (do_whatsapp and phones):
         return {"skipped": True, "reason": "no channels/recipients configured"}
+
+    # Atomic claim — prevents double-send across the 2-min poll window AND across
+    # the preview + production pods (shared DB). Only one caller wins; loser skips.
+    if not force and not await claim_fire(FIRE_LOG_COLLECTION, "fire_date", fire_date):
+        return {"skipped": True, "reason": "already claimed (concurrent fire)", "fire_date": fire_date}
 
     try:
         subject, html = await _build_morning_brief_html()

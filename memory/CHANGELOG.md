@@ -1,3 +1,21 @@
+# Nishka One - Changelog
+
+## 2026-06-17 (fork) — FIX: Daily Sales Brief sent TWICE + race-safe fire-claim for all report schedulers
+
+User saw the "Daily Sales Brief" delivered twice at 12:01 (and confirmed the single-line fix DID deliver).
+Root cause: the schedulers' idempotency was check-then-act (a plain `find_one` read, then a later
+`insert_one`), while the loop fires across a 2-MINUTE window (polls at :00 and :01) AND both the preview
+and production pods poll the SAME database. The heavy report build takes >60s, so the second poll (or the
+other pod) started a second send before the first recorded → duplicate.
+
+Fix — new `helpers/fire_claim.py` with an ATOMIC claim (insert guarded by a UNIQUE INDEX on the key
+field; pre-existing duplicates are auto-deduped before the index is built). Exactly one caller wins per
+(collection, key); everyone else skips. Wired into all three schedulers, each keeping its own key:
+morning_brief (`fire_date`), sales_report (`day_key`), weekly_radar (`week_key`). `_record_fire` now
+UPDATES the claimed row (no second insert). VERIFIED: claim#1 True / claim#2 same-key False /
+different-key True; 2 docs not 3; all schedulers import OK.
+
+
 ## 2026-06-17 (fork) — Walk-in summary recipients: enabled manager + director (LIVE DB change)
 
 User asked why KARAMA's store manager (Lakshmanan, 133) wasn't getting the walk-in summary while
