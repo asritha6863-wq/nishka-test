@@ -12,7 +12,7 @@ from helpers.permissions import get_user_permissions
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 from helpers.audit import log_audit
-from helpers.org import get_department_head, get_branches_led_by, ACTIVE_FILTER
+from helpers.org import get_department_head, get_branches_led_by, ACTIVE_FILTER, ticket_departments_for
 import base64
 import os
 from pathlib import Path
@@ -695,20 +695,18 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by_name = approver.get("name", approver_id)
                     needs_approval = True
     else:
-        # HO staff — need HOD approval. First check departments collection for configured HOD
+        # HO staff — need HOD approval. Resolve the department head from the
+        # Departments master (with active validation + auto-infer fallback).
         ho_dept = creator.get("department", "")
         if ho_dept:
-            dept_doc = await db.departments.find_one({"name": ho_dept}, {"_id": 0})
-            configured_hod_id = dept_doc.get("hod_id") if dept_doc else None
-            
-            if configured_hod_id:
-                # Use the configured HOD from departments
+            configured_hod_id = await get_department_head(ho_dept)
+            if configured_hod_id and configured_hod_id != created_by:
                 hod = await db.users.find_one({"employee_id": configured_hod_id}, {"_id": 0})
                 if hod:
                     pending_approval_by = configured_hod_id
                     pending_approval_by_name = hod.get("name", "")
                     needs_approval = True
-            
+
             if not needs_approval:
                 # Fallback: find manager/director in same department at HO
                 hod = await db.users.find_one({
@@ -1090,9 +1088,14 @@ async def _build_visibility_query(viewer_id: str) -> dict:
         if led_branches:
             clauses.append({"store_id": {"$in": led_branches}})
         if is_dept_head:
-            members = await db.users.find({"department": dept}, {"_id": 0, "employee_id": 1}).to_list(2000)
+            members = await db.users.find({"department": dept, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1}).to_list(2000)
             clauses.append({"created_by": {"$in": [m["employee_id"] for m in members]}})
-            clauses.append({"routed_to_department": dept})
+            # Match helpdesk routing department names (e.g. HR dept
+            # "FINANCE & ACCOUNTS" -> ticket dept "Finance Department").
+            troutes = ticket_departments_for(dept)
+            if troutes:
+                clauses.append({"routed_to_department": {"$in": troutes}})
+                clauses.append({"department": {"$in": troutes}})
         return {"$or": clauses}
     
     # Check role-based visibility defaults

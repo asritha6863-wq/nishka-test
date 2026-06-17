@@ -1160,17 +1160,10 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
 
 @router.get("/users/team-assignments")
 async def get_team_assignments(branch_id: Optional[str] = None):
-    """Get all employees with their current manager/director/hod assignments"""
-    query = {"is_active": {"$ne": False}}
-    if branch_id:
-        query["branch_id"] = branch_id
-    
-    users = await db.users.find(
-        query,
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1, "department": 1, "manager_id": 1, "director_id": 1, "hod_id": 1, "reviewer_1": 1, "reviewer_2": 1, "reviewer_3": 1, "status": 1}
-    ).to_list(2000)
-    
-    return users
+    """Active employees with manager/director/hod resolved LIVE from Branch
+    Management + Department Heads (resigned/inactive excluded)."""
+    from helpers.org import resolve_team_assignments
+    return await resolve_team_assignments(branch_id)
 
 @router.get("/users/managers-list")
 async def get_managers_list():
@@ -2002,7 +1995,7 @@ async def get_branch_users(branch_id: str):
 
 @router.get("/users/manager/{manager_id}/team")
 async def get_manager_team(manager_id: str):
-    team = await db.users.find({"manager_id": manager_id}).to_list(1000)
+    team = await db.users.find({"manager_id": manager_id, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}).to_list(1000)
     for user in team:
         user["id"] = str(user["_id"])
         user.pop("_id")
