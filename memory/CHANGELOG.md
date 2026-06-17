@@ -1,3 +1,22 @@
+## 2026-06-17 (fork) — Walk-in summary recipients: enabled manager + director (LIVE DB change)
+
+User asked why KARAMA's store manager (Lakshmanan, 133) wasn't getting the walk-in summary while
+Shinoj (012) + Sameer (043) were. Root cause: `walk_in_summary_settings.recipient_roles` only had ONE
+role on at a time (was `['director']`, later `['manager']`). The two chips are independent toggles.
+
+Action (applied directly to the SHARED/PROD DB via `_save_summary_settings`, with user consent):
+- `recipient_roles = ['manager', 'director']` → every store now sends to its manager AND director(s).
+- Verified the director→store assignments the user listed are ALREADY correct in `users.assigned_branches`:
+  Sameer 043 → BARSHA/KARAMA/SAFARI MALL-SHARJAH; Afnas 057 → HAMDAN/MUSAFFAH/SILVER-MUSSAFAH;
+  HAMDAN resolves to Dehin 017 (manager) + Sunand 152 (director) + Afnas 057 (director). No record edits needed.
+- Fired a LIVE single-line KARAMA test → Shinoj 012, Sameer 043, Lakshmanan 133 all "accepted for delivery".
+- UI: clarified "Who gets each store's summary" copy + added a hint ("pick one or both") + red warning when none selected.
+
+NOTE: the recipient-role change is a DB setting → live in prod now (tonight's walk-in summary, which uses the
+approved multi-line template, will reach managers+directors without a redeploy). The newline/sanitizer/
+auto-retry/label fixes are CODE → still need Save to GitHub → Render Redeploy.
+
+
 # Nishka One - Changelog
 
 ## 2026-06-17 (fork) — FIX: "Shinoj not getting WhatsApp" + central sanitizer + sales-report auto-retry
