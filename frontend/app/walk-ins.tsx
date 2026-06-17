@@ -13,6 +13,7 @@ import { BillLinkView } from '../components/walk-ins/BillLinkView';
 import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } from '../components/walk-ins/Modals';
 import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
 import { DailySummarySettings } from '../components/walk-ins/DailySummarySettings';
+import { WalkOutsView } from '../components/walk-ins/WalkOutsView';
 import { shallow } from 'zustand/shallow';
 
 import { BackButton } from '../components/BackButton';
@@ -119,6 +120,7 @@ export default function WalkInsScreen() {
   useEffect(() => {
     if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); loadTodayLoggers(); }
     else if (view === 'billlink') { loadBillLinking(); }
+    else if (view === 'walkouts') { /* WalkOutsView loads its own data */ }
     else loadAnalytics();
   }, [view, selectedDate, selectedYear, selectedMonth, filterBranch]);
 
@@ -132,7 +134,7 @@ export default function WalkInsScreen() {
     const tick = () => {
       if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
-      else if (view === 'billlink') { /* skip — user-driven */ }
+      else if (view === 'billlink' || view === 'walkouts') { /* skip — user-driven */ }
       else { loadAnalytics(); }
     };
     const id = setInterval(tick, ms);
@@ -242,8 +244,10 @@ export default function WalkInsScreen() {
   const canSeeAnalytics = hasViewPermission;
   const showEntry = hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational);
   const showSettings = isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission));
+  const showWalkouts = hasAddPermission || canSeeAnalytics;
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
+    ...(showWalkouts ? [{ key: 'walkouts' as ViewMode, label: 'Walk-Outs', icon: 'exit-outline' }] : []),
     ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'daily' as ViewMode, label: 'Daily', icon: 'today-outline' }] : []),
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'weekly' as ViewMode, label: 'Weekly', icon: 'calendar-outline' }] : []),
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'monthly' as ViewMode, label: 'Monthly', icon: 'bar-chart-outline' }] : []),
@@ -288,7 +292,7 @@ export default function WalkInsScreen() {
         ))}
       </ScrollView>
 
-      {view !== 'entry' && view !== 'settings' && (
+      {view !== 'entry' && view !== 'settings' && view !== 'walkouts' && (
         <View style={styles.dateNav}>
           <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
           <Text style={styles.dateNavText} data-testid="date-display">
@@ -321,6 +325,7 @@ export default function WalkInsScreen() {
         ) : (
           <>
             {view === 'entry' && <EntryView user={user} counterValue={counterValue} setCounterValue={setCounterValue} liveFeed={liveFeed} shiftSummary={shiftSummary} counterSaving={counterSaving} lastEntryFlash={lastEntryFlash} hasUndone={hasUndone} rushStatus={rushStatus} todayLoggers={todayLoggers} isManager={isManager} isBranchMgmt={isBranchMgmt} isOperational={isOperational} isDirector={isDirector} isManagerLevel={isManagerLevel} recordEntry={recordEntry} undoLastEntry={undoLastEntry} initHourEntries={initHourEntries} setShowBulkEntry={setShowBulkEntry} setShowAssignLogger={setShowAssignLogger} setShowSetTarget={setShowSetTarget} setTargetInput={setTargetInput} loadTodayLoggers={loadTodayLoggers} />}
+            {view === 'walkouts' && <WalkOutsView user={user} isManagerLevel={isManagerLevel} isDirector={isDirector} isOperational={isOperational} branches={branches} canAdd={hasAddPermission} canExport={hasExportPermission} />}
             {view === 'daily' && <DailyView data={analyticsData} onSetStoreTarget={openStoreTarget} />}
             {view === 'weekly' && <WeeklyView data={analyticsData} />}
             {view === 'monthly' && <MonthlyView data={analyticsData} />}

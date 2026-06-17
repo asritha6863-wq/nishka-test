@@ -2429,3 +2429,264 @@ Return ONLY the JSON array, no other text."""
             "ai_powered": False,
             "note": "Rule-based insights (AI unavailable)"
         }
+
+
+
+# ── Walk-Outs (Lost-Sale capture) ───────────────────────────────
+# A customer who walked in but left WITHOUT buying. Logged by store staff so
+# managers/directors can follow up and recover the sale. Sits as its own tab
+# between "Entry" and "Daily" in the Walk-Ins module.
+
+WALK_OUT_STATUSES = ["Pending", "Contacted", "Converted", "Lost"]
+_WALKOUT_MGMT_ROLES = {"manager", "hod", "director", "cluster_director",
+                       "zonal_director", "hr", "coo", "md", "chairman", "superadmin"}
+
+
+class WalkOutCreate(BaseModel):
+    customer_name: str
+    mobile: Optional[str] = ""
+    item_type: str  # type of item the customer was looking for
+    description: Optional[str] = ""  # size / design notes
+    salesperson_id: Optional[str] = ""  # employee who attended
+    senior_manager_informed: bool = False
+    director_informed: bool = False
+    follow_up_status: str = "Pending"
+    branch: Optional[str] = None  # for multi-branch users; else from profile
+
+
+class WalkOutUpdate(BaseModel):
+    customer_name: Optional[str] = None
+    mobile: Optional[str] = None
+    item_type: Optional[str] = None
+    description: Optional[str] = None
+    salesperson_id: Optional[str] = None
+    senior_manager_informed: Optional[bool] = None
+    director_informed: Optional[bool] = None
+    follow_up_status: Optional[str] = None
+
+
+async def _name_for(employee_id: Optional[str]) -> str:
+    if not employee_id:
+        return ""
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    return (u or {}).get("name") or employee_id
+
+
+def _serialize_walk_out(doc: dict, names: dict) -> dict:
+    return {
+        "id": doc.get("id"),
+        "customer_name": doc.get("customer_name", ""),
+        "mobile": doc.get("mobile", ""),
+        "item_type": doc.get("item_type", ""),
+        "description": doc.get("description", ""),
+        "salesperson_id": doc.get("salesperson_id", ""),
+        "salesperson_name": names.get(doc.get("salesperson_id", ""), doc.get("salesperson_id", "")),
+        "senior_manager_informed": bool(doc.get("senior_manager_informed")),
+        "director_informed": bool(doc.get("director_informed")),
+        "follow_up_status": doc.get("follow_up_status", "Pending"),
+        "branch": doc.get("branch", ""),
+        "date": doc.get("date", ""),
+        "created_by": doc.get("created_by", ""),
+        "created_by_name": names.get(doc.get("created_by", ""), doc.get("created_by", "")),
+        "created_at": doc.get("created_at", ""),
+        "updated_at": doc.get("updated_at", ""),
+    }
+
+
+@router.post("/walk-outs", status_code=201)
+async def create_walk_out(body: WalkOutCreate, employee_id: str = Query(...)):
+    """Log a lost-sale (walk-out). Any store staff or manager can add for their
+    own store; multi-branch users must pass `branch`."""
+    user = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "role": 1, "branch_id": 1, "name": 1},
+    )
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    role, allowed = await get_user_branches(employee_id)
+    full = is_full_access(employee_id)
+
+    # Resolve target branch
+    if body.branch:
+        branch = normalize_branch(body.branch)
+        if not full and allowed is not None and branch not in allowed:
+            raise HTTPException(403, "Not authorized for this branch")
+    else:
+        branch = normalize_branch(user.get("branch_id") or "")
+    if not branch or branch in WALKIN_HO_NAMES:
+        raise HTTPException(400, "A valid retail branch is required")
+
+    status = body.follow_up_status if body.follow_up_status in WALK_OUT_STATUSES else "Pending"
+    now = datetime.now(timezone.utc)
+    uae_today = (now + timedelta(hours=4)).strftime("%Y-%m-%d")
+    import uuid
+    doc = {
+        "id": uuid.uuid4().hex,
+        "customer_name": (body.customer_name or "").strip(),
+        "mobile": (body.mobile or "").strip(),
+        "item_type": (body.item_type or "").strip(),
+        "description": (body.description or "").strip(),
+        "salesperson_id": (body.salesperson_id or "").strip(),
+        "senior_manager_informed": bool(body.senior_manager_informed),
+        "director_informed": bool(body.director_informed),
+        "follow_up_status": status,
+        "branch": branch,
+        "date": uae_today,
+        "created_by": employee_id,
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }
+    if not doc["customer_name"]:
+        raise HTTPException(400, "Customer name is required")
+    if not doc["item_type"]:
+        raise HTTPException(400, "Type of item is required")
+    await db.walk_outs.insert_one(dict(doc))
+    names = {
+        doc["salesperson_id"]: await _name_for(doc["salesperson_id"]),
+        employee_id: user.get("name") or employee_id,
+    }
+    return {"message": "Walk-out logged", "walk_out": _serialize_walk_out(doc, names)}
+
+
+@router.get("/walk-outs")
+async def list_walk_outs(
+    employee_id: str = Query(...),
+    date: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    branch: Optional[str] = None,
+    status: Optional[str] = None,
+):
+    """List walk-outs scoped to the caller: basic staff see only their own
+    entries, managers their branch, directors their directed branches, admins
+    all. Default returns the most recent 500."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not user:
+        raise HTTPException(404, "User not found")
+    role, allowed = await get_user_branches(employee_id)
+    full = is_full_access(employee_id)
+
+    q: dict = {}
+    # Branch scope
+    if branch:
+        canon = normalize_branch(branch)
+        if not full and allowed is not None and canon not in allowed:
+            raise HTTPException(403, "Not authorized for this branch")
+        q["branch"] = canon
+    elif allowed is not None:
+        q["branch"] = {"$in": allowed}
+
+    # Basic staff (non-management, no full access) see ONLY their own entries
+    if not full and role not in _WALKOUT_MGMT_ROLES:
+        q["created_by"] = employee_id
+
+    if date:
+        q["date"] = date
+    elif date_from or date_to:
+        rng: dict = {}
+        if date_from:
+            rng["$gte"] = date_from
+        if date_to:
+            rng["$lte"] = date_to
+        q["date"] = rng
+    if status and status in WALK_OUT_STATUSES:
+        q["follow_up_status"] = status
+
+    docs = await db.walk_outs.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    ids = {d.get("salesperson_id") for d in docs} | {d.get("created_by") for d in docs}
+    ids = {i for i in ids if i}
+    name_docs = await db.users.find(
+        {"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1}
+    ).to_list(1000) if ids else []
+    names = {d["employee_id"]: d.get("name") or d["employee_id"] for d in name_docs}
+
+    items = [_serialize_walk_out(d, names) for d in docs]
+    # Status breakdown for the in-app summary chips
+    counts = {s: 0 for s in WALK_OUT_STATUSES}
+    for it in items:
+        counts[it["follow_up_status"]] = counts.get(it["follow_up_status"], 0) + 1
+    return {"walk_outs": items, "total": len(items), "status_counts": counts,
+            "statuses": WALK_OUT_STATUSES}
+
+
+async def _can_manage_walk_out(employee_id: str, doc: dict) -> bool:
+    """Edit/delete allowed for the creator, a manager/director with access to
+    the entry's branch, or a full-access owner."""
+    if is_full_access(employee_id):
+        return True
+    if doc.get("created_by") == employee_id:
+        return True
+    role, allowed = await get_user_branches(employee_id)
+    if role in _WALKOUT_MGMT_ROLES and (allowed is None or doc.get("branch") in allowed):
+        return True
+    return False
+
+
+@router.put("/walk-outs/{walk_out_id}")
+async def update_walk_out(walk_out_id: str, body: WalkOutUpdate, employee_id: str = Query(...)):
+    """Update a walk-out (e.g. advance the follow-up status). Creator or their
+    managers only."""
+    doc = await db.walk_outs.find_one({"id": walk_out_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Walk-out not found")
+    if not await _can_manage_walk_out(employee_id, doc):
+        raise HTTPException(403, "Not authorized to edit this walk-out")
+
+    update: dict = {}
+    for field in ("customer_name", "mobile", "item_type", "description", "salesperson_id"):
+        val = getattr(body, field)
+        if val is not None:
+            update[field] = val.strip()
+    for field in ("senior_manager_informed", "director_informed"):
+        val = getattr(body, field)
+        if val is not None:
+            update[field] = bool(val)
+    if body.follow_up_status is not None:
+        if body.follow_up_status not in WALK_OUT_STATUSES:
+            raise HTTPException(400, "Invalid follow-up status")
+        update["follow_up_status"] = body.follow_up_status
+    if not update:
+        return {"message": "Nothing to update", "walk_out": _serialize_walk_out(doc, {})}
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.walk_outs.update_one({"id": walk_out_id}, {"$set": update})
+    merged = {**doc, **update}
+    ids = {i for i in (merged.get("salesperson_id"), merged.get("created_by")) if i}
+    name_docs = await db.users.find(
+        {"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1}
+    ).to_list(50) if ids else []
+    names = {d["employee_id"]: d.get("name") or d["employee_id"] for d in name_docs}
+    return {"message": "Walk-out updated", "walk_out": _serialize_walk_out(merged, names)}
+
+
+@router.delete("/walk-outs/{walk_out_id}")
+async def delete_walk_out(walk_out_id: str, employee_id: str = Query(...)):
+    """Delete a walk-out. Creator or their managers only."""
+    doc = await db.walk_outs.find_one({"id": walk_out_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Walk-out not found")
+    if not await _can_manage_walk_out(employee_id, doc):
+        raise HTTPException(403, "Not authorized to delete this walk-out")
+    await db.walk_outs.delete_one({"id": walk_out_id})
+    return {"message": "Walk-out deleted", "id": walk_out_id}
+
+
+@router.get("/walk-outs/staff")
+async def walk_out_staff(employee_id: str = Query(...), branch: Optional[str] = None):
+    """Salesperson dropdown for the walk-out form — active staff of the relevant
+    branch (the caller's store, or a chosen branch for multi-branch users)."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "branch_id": 1})
+    if not user:
+        raise HTTPException(404, "User not found")
+    br = normalize_branch(branch or user.get("branch_id") or "")
+    if not br:
+        return {"branch": "", "staff": []}
+    docs = await db.users.find(
+        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1},
+    ).to_list(500)
+    docs.sort(key=lambda d: d.get("name") or "")
+    return {"branch": br, "staff": [
+        {"employee_id": d["employee_id"], "name": d.get("name") or d["employee_id"], "role": d.get("role", "")}
+        for d in docs
+    ]}

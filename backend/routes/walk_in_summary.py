@@ -260,6 +260,18 @@ async def _bills_by_branch(date_str: str) -> Dict[str, dict]:
     return out
 
 
+async def _walk_outs_by_branch(date_str: str) -> Dict[str, int]:
+    """Count of walk-outs (lost-sale captures) per canonical branch for a date."""
+    out: Dict[str, int] = {}
+    async for r in db.walk_outs.aggregate([
+        {"$match": {"date": date_str}},
+        {"$group": {"_id": "$branch", "n": {"$sum": 1}}},
+    ]):
+        canon = normalize_branch(r.get("_id"))
+        out[canon] = out.get(canon, 0) + int(r.get("n") or 0)
+    return out
+
+
 async def _latest_bill_date(on_or_before: datetime, lookback: int = 8) -> str:
     """Most recent date (<= the given day) that actually has net bills. Invoices
     are uploaded with a ~1-day lag, so 'yesterday' may have no bills yet at fire
@@ -301,12 +313,13 @@ def _disp(date_str: str) -> str:
     return datetime.strptime(date_str, "%Y-%m-%d").strftime("%d/%m/%Y")
 
 
-def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs) -> str:
+def _branch_report_message(label, today_wi, yest_wi, bill_disp, bs, walk_outs: int = 0) -> str:
     # WhatsApp template body parameters CANNOT contain line breaks/tabs — they
     # are silently dropped (verified live). So the whole report MUST be ONE line.
     return (
         f"*Walk-In & Bill Report - {label}* | "
         f"Today's walk-ins: {today_wi} ({_trend(today_wi, yest_wi)}) | "
+        f"*Walk-Outs (lost):* {walk_outs} | "
         f"*Bill Link {bill_disp}:* {bs['walk_ins']} walk-ins • {bs['bills']} bills • "
         f"{bs['bill_conv_rate']}% conv{_warn(bs['bill_conv_rate'], bs['walk_ins'])}"
     )
@@ -324,10 +337,12 @@ async def _branch_report_data(canonical: str, now: datetime) -> dict:
     y_rows = [e for e in await _all_entries_today(y_date) if normalize_branch(e.get("branch")) == canonical]
     b_bills_all = await _bills_by_branch(bill_date)
     bill_s = _branch_day_stats(y_rows, b_bills_all.get(canonical))
+    wo_by = await _walk_outs_by_branch(t_date)
     return {
         "today_date": _disp(t_date), "bill_date": _disp(bill_date),
         "bills_uploaded": bool(b_bills_all),
         "today_wi": len(t_rows), "yest_wi": len(y_rows), "bill_s": bill_s,
+        "walk_outs": wo_by.get(canonical, 0),
     }
 
 
@@ -346,7 +361,7 @@ def _branch_template_params(label: str, data: dict) -> List[str]:
     {{5}} store, {{6}} yesterday 'wi - bills - conv%'."""
     p = [
         data["today_date"], label,
-        f"{data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
+        f"{data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])}) · {data.get('walk_outs', 0)} walk-outs",
         data["bill_date"], label, _branch_yesterday_line(data),
     ]
     return [_safe_param(x) for x in p]
@@ -358,6 +373,7 @@ def _branch_multiline_message(label: str, data: dict) -> str:
         "*Daily Walk-In Report*", "",
         f"*TODAY ({data['today_date']})*",
         f"{label}: {data['today_wi']} walk-ins({_trend(data['today_wi'], data['yest_wi'])})",
+        f"Walk-Outs (lost sales): {data.get('walk_outs', 0)}",
         "", "*Walk-In & Bill Report*",
         f"*YESTERDAY ({data['bill_date']})*",
         f"{label}: {_branch_yesterday_line(data)}",
@@ -370,7 +386,7 @@ async def _build_branch_report(canonical: str, label: str, now: datetime) -> tup
     data = await _branch_report_data(canonical, now)
     today_s = {"walk_ins": data["today_wi"]}
     bill_s = data["bill_s"]
-    msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], bill_s)
+    msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], bill_s, data.get("walk_outs", 0))
     return msg, today_s, bill_s
 
 
@@ -403,10 +419,14 @@ async def _build_coo_report(now: datetime) -> tuple:
         b_tot_bills += s["bills"]
     b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
 
+    wo_by = await _walk_outs_by_branch(t_date)
+    wo_total = sum(v for k, v in wo_by.items() if k in canon_set)
+
     # WhatsApp template params can't contain line breaks — build ONE line.
     bits = [
         "*Walk-In & Bill Report - All Stores*",
         f"Today's walk-ins: {t_total} ({_trend(t_total, y_total)})",
+        f"*Walk-Outs (lost):* {wo_total}",
         f"*Bill Link {_disp(bill_date)}:* Total {b_tot_wi} walk-ins • {b_tot_bills} bills • {b_conv}% conv{_warn(b_conv, b_tot_wi)}",
     ]
     for name, s in sorted(pb, key=lambda x: -x[1]["walk_ins"]):
@@ -467,12 +487,16 @@ async def _coo_report_data(now: datetime) -> dict:
         b_tot_bills += st["bills"]
     b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
 
+    wo_by = await _walk_outs_by_branch(t_date)
+    walk_outs_ps = {s: wo_by.get(s, 0) for s in REPORT_STORES}
+
     return {
         "today_date": _disp(t_date), "bill_date": _disp(bill_date),
         "bills_uploaded": bills_uploaded,
         "t_total": t_total, "y_total": y_total,
         "today_ps": today_ps, "bill_ps": bill_ps,
         "b_tot_wi": b_tot_wi, "b_tot_bills": b_tot_bills, "b_conv": b_conv,
+        "walk_outs_ps": walk_outs_ps, "walk_outs_total": sum(walk_outs_ps.values()),
     }
 
 
@@ -482,7 +506,7 @@ def _coo_template_params(data: dict) -> List[str]:
     walk-ins, {{8}} bill date, {{9}} yesterday total, {{10}}-{{14}} per-store
     yesterday 'wi - bills - conv%'. Store order = REPORT_STORES."""
     p = [data["today_date"],
-         f"{data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})"]
+         f"{data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])}) · {data.get('walk_outs_total', 0)} walk-outs"]
     p += [str(data["today_ps"][s]) for s in REPORT_STORES]
     p.append(data["bill_date"])
     if data.get("bills_uploaded", True):
@@ -507,6 +531,8 @@ def _coo_multiline_message(data: dict) -> str:
         f"TOTAL: {data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})",
     ]
     lines += [f"- {s}: {data['today_ps'][s]}" for s in REPORT_STORES]
+    lines += ["", f"*Walk-Outs (lost sales) today: {data.get('walk_outs_total', 0)}*"]
+    lines += [f"- {s}: {data.get('walk_outs_ps', {}).get(s, 0)}" for s in REPORT_STORES]
     lines += ["", "*Walk-In & Bill Report - All Stores*",
               f"*YESTERDAY ({data['bill_date']})*"]
     if uploaded:
@@ -703,7 +729,7 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
                                template_name=wa_cfg["branch_template_name"],
                                template_params=_branch_template_params(label, data))
     else:
-        msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], data["bill_s"])
+        msg = _branch_report_message(label, data["today_wi"], data["yest_wi"], data["bill_date"], data["bill_s"], data.get("walk_outs", 0))
         disp = await _dispatch(docs, title, msg, _effective_channels(settings, canonical), f"{canonical}_{fire_date}")
     result = {"branch": canonical, "label": label, "summary": summ, **disp}
     await _record_fire("branch", canonical, fire_date, result)
