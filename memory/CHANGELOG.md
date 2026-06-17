@@ -1,5 +1,40 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — NEW FEATURE: Walk-Outs (Lost-Sale capture) tab + daily-summary integration
+
+User requested a "Walk-Outs" tab in the Walk-Ins module — between **Entry** and **Daily** — to log
+customers who walked in but left WITHOUT buying, so managers can follow up and recover the sale.
+User choices: (1) follow-up status = Pending → Contacted → Converted → Lost; (2) any store staff +
+managers can ADD; (3) edit by creator + their managers; (4) the end-of-day daily walk-in summary message
+must include the walk-out total.
+
+Backend (`routes/walk_ins.py`): new `walk_outs` collection + CRUD —
+`POST/GET /api/walk-ins/walk-outs`, `PUT/DELETE /api/walk-ins/walk-outs/{id}`,
+`GET /api/walk-ins/walk-outs/staff` (salesperson dropdown). Fields: customer_name, mobile, item_type,
+description, salesperson_id, senior_manager_informed, director_informed, follow_up_status, branch
+(canonical), date (UAE YYYY-MM-DD), created_by, created_at. RBAC via `get_user_branches()`: basic staff
+see ONLY their own entries, managers their branch, directors their directed branches, full-access all.
+Edit/delete = creator OR manager-with-branch-access OR full access.
+
+Daily summary (`routes/walk_in_summary.py`): added `_walk_outs_by_branch()` and wired walk-out totals into
+both branch + COO reports (single-line fallback, in-app multiline, and WhatsApp template params). Counts
+are EMBEDDED into an existing template variable (today walk-ins var) so the approved template variable
+COUNT stays 6 (branch) / 14 (COO) — no Meta re-approval needed.
+
+Frontend: new `components/walk-ins/WalkOutsView.tsx` (form modal, list cards with status pills,
+status-filter chips with live counts, branch filter for multi-branch viewers, client-side CSV Export).
+Tab inserted in `app/walk-ins.tsx` between Entry and Daily; `walkouts` added to `ViewMode` and excluded
+from the date-nav + analytics polling.
+
+VERIFIED: backend curl (CRUD + RBAC for 007/050/018/014 + cross-branch isolation + 403 on non-creator +
+daily-summary preview shows Walk-Outs total with template_params length intact). Testing agent: 12/12
+backend pytest PASS + frontend 100% (tab placement, list, chips, RBAC). Test data wiped from shared DB.
+
+Also fixed a STALE `frontend/.env` — `EXPO_PUBLIC_BACKEND_URL` pointed to a dead pod
+(`employee-reviews-hub`, which served old code); corrected all URLs to this pod's authoritative
+`preview_endpoint` = `https://nishka-walkouts.preview.emergentagent.com`.
+
+
 ## 2026-06-17 (fork) — Daily Sales Brief now reports YESTERDAY + fires only when data is uploaded (user choice 2b)
 
 User: "we upload yesterday's sales data, so yesterday's info should go on today when we upload." Changed
