@@ -508,8 +508,24 @@ async def get_single_routing(category: str):
 
 @router.get("/ticket-visibility-settings")
 async def get_ticket_visibility_settings():
-    """Get all ticket visibility rules (role-based + employee-specific overrides)"""
+    """Get all ticket visibility rules (role-based + employee-specific overrides).
+    Employee overrides are enriched with the employee's current name/branch so the
+    admin table never shows empty Name/Branch columns."""
     settings = await db.ticket_visibility_settings.find({}, {"_id": 0}).to_list(100)
+    emp_ids = [s["employee_id"] for s in settings if s.get("employee_id")]
+    users = {}
+    if emp_ids:
+        async for u in db.users.find(
+            {"employee_id": {"$in": emp_ids}},
+            {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "role": 1},
+        ):
+            users[u["employee_id"]] = u
+    for s in settings:
+        if s.get("employee_id"):
+            u = users.get(s["employee_id"], {})
+            s["employee_name"] = s.get("employee_name") or u.get("name", "")
+            s["branch_id"] = s.get("branch_id") or u.get("branch_id", "")
+            s["role"] = s.get("role") or u.get("role", "")
     return settings
 
 
@@ -733,6 +749,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         
         # Department Routing
         "routed_to_department": routed_department,
+        "department": routed_department,
         
         # Location
         "store_id": ticket.store_id,
@@ -1143,8 +1160,6 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     my_query = {"$or": [
         {"created_by": employee_id},
         {"assigned_to": employee_id},
-        {"pending_approval_by": employee_id},
-        {"approved_by": employee_id},
     ]}
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
@@ -1812,8 +1827,6 @@ async def get_my_tickets(employee_id: str, role: str = "employee"):
     or_conditions = [
         {"created_by": employee_id},
         {"assigned_to": employee_id},
-        {"pending_approval_by": employee_id},
-        {"approved_by": employee_id},
     ]
     query = {"$or": or_conditions}
     

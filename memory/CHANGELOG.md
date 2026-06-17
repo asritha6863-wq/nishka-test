@@ -1,5 +1,25 @@
 # Nishka One - Changelog
 
+## 2026-06-17 (fork) — Helpdesk bug-fix batch (perf, timezone/SLA, department, my-tickets, visibility)
+
+- **Helpdesk tab-switch speed**: added a content loading spinner (no more blank screen), parallelized the
+  tab-counts + tab-data fetches (`Promise.all`), and added 12 DB indexes on `tickets`
+  (`helpers/db_indexes.py` → `ensure_ticket_indexes`) — the real cause of slowness on production with data.
+- **"4h ago" + false "SLA Breached"**: root cause was the backend returning naive UTC datetimes
+  (`2026-06-17T13:07:08`, no tz) which the Expo app parsed as local UAE time (+4h). Added a `parseUTC()`
+  helper in `tickets-hub.tsx` (appends `Z` when no tz marker) used by `getTimeAgo` + SLA calc. Verified:
+  ticket now shows "25m ago / 23h left" and a critical one "48m ago / 1h 11m" (green) instead of breached.
+- **Dashboard "By Department" = Unassigned**: tickets had no `department` field (only `routed_to_department`).
+  `create_ticket` now also stores `department`; existing tickets backfilled. Admin table now shows the dept.
+- **My Tickets leaking others' tickets** (e.g. Tharique seeing Javeed's): `get_my_tickets` + the my-tickets
+  tab-count no longer include `pending_approval_by`/`approved_by` (those belong to the Pending Approval tab).
+  My Tickets = created-by-me OR assigned-to-me only. Verified.
+- **Ticket Visibility admin — empty Name/Branch + "new rule not showing"**: `GET /ticket-visibility-settings`
+  now enriches employee overrides with the user's current name/branch; admin table labels role rows as
+  "All <Role>s / All branches". PUT/GET verified working (the "not showing" was a transient reload artifact).
+- **Resigned/inactive staff removed from Walk-In escalation recipients** (`is_active != False AND status != inactive`
+  on all role-based recipient queries) — COO recipient list dropped 7→5.
+
 ## 2026-06-17 (fork) — Walk-Out mobile country format + Helpdesk wipe + manager store-scoping
 
 1) **Walk-Out mobile field**: added a country toggle 🇦🇪 +971 (exactly 9 digits) / 🇮🇳 +91 (exactly 10 digits)

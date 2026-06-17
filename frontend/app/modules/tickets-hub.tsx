@@ -196,8 +196,15 @@ export default function TicketsHubPage() {
     loadData();
   };
 
+  const parseUTC = (dateStr: string) => {
+    if (!dateStr) return new Date(NaN);
+    // Backend stores UTC; if the string has no timezone marker, treat it as UTC.
+    const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(dateStr);
+    return new Date(hasTz ? dateStr : dateStr + 'Z');
+  };
+
   const getTimeAgo = (dateStr: string) => {
-    const date = new Date(dateStr);
+    const date = parseUTC(dateStr);
     const now = new Date();
     const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
     
@@ -211,7 +218,7 @@ export default function TicketsHubPage() {
     if (['closed', 'resolved', 'rejected'].includes(ticket.status)) return null;
     
     const now = new Date();
-    const due = new Date(ticket.sla_resolution_due);
+    const due = parseUTC(ticket.sla_resolution_due);
     const diff = due.getTime() - now.getTime();
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
