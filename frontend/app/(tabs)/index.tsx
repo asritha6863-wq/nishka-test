@@ -96,6 +96,12 @@ const PLATFORM_MODULES = [
     roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.6
   },
   { 
+    key: 'target-audit', icon: 'receipt-outline', title: 'Target Audit Log', 
+    description: 'History of Sales/GP target changes',
+    color: '#B45309', route: '/director/target-audit', 
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.65
+  },
+  { 
     key: 'performance-review', icon: 'speedometer-outline', title: 'Performance Review', 
     description: 'Monthly hit/miss + category breakdown',
     color: '#7C3AED', route: '/director/performance-review', 

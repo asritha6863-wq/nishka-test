@@ -338,6 +338,109 @@ async def get_target_audit(
     return {"count": len(out), "entries": out}
 
 
+# Roles / flags that may view ALL branches' target-change history.
+_AUDIT_SEE_ALL_ROLES = {"superadmin", "coo", "md", "chairman", "hr"}
+
+
+@router.get("/targets/audit-log")
+async def get_target_audit_log(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    employee_name: Optional[str] = None,
+    branch: Optional[str] = None,
+    source: Optional[str] = None,
+    viewer_id: Optional[str] = None,
+    meaningful_only: bool = True,
+    limit: int = 300,
+):
+    """Normalised target-change audit feed (newest first).
+
+    `employee_target_audit` holds two doc shapes — the field-level shape
+    (field / old_value / new_value / changed_by_name) and the legacy excel
+    shape (field_sales_prev/new, field_gp_prev/new, source). This flattens BOTH
+    into one row per actual change.
+
+    `viewer_id` (in-app Directors) scopes results to the branches they lead /
+    are assigned to; admins, COO/MD/Chairman, superadmin and HR see everything.
+    `meaningful_only` (default true) hides no-op rows (old≈new, e.g. excel
+    re-uploads with 0→0).
+    """
+    q: Dict = {}
+    if year is not None: q["year"] = int(year)
+    if month is not None: q["month"] = int(month)
+    if employee_name: q["employee_name"] = employee_name.upper()
+    if source: q["source"] = source
+
+    scope_branches = None
+    if viewer_id:
+        from helpers.org import get_branches_led_by
+        viewer = await db.users.find_one(
+            {"employee_id": viewer_id},
+            {"_id": 0, "role": 1, "is_admin": 1, "branch_id": 1, "assigned_branches": 1},
+        )
+        role = (viewer or {}).get("role", "")
+        sees_all = bool(viewer and (viewer.get("is_admin") or role in _AUDIT_SEE_ALL_ROLES))
+        if not sees_all:
+            led = await get_branches_led_by(viewer_id)
+            own = []
+            if viewer:
+                if viewer.get("branch_id"): own.append(viewer["branch_id"])
+                own += viewer.get("assigned_branches") or []
+            scope_branches = sorted({b for b in (led + own) if b})
+            if not scope_branches:
+                return {"count": 0, "entries": [], "scope_branches": []}
+
+    # Branch filter: explicit branch wins (but must respect scope), else scope.
+    if branch:
+        bu = branch.upper()
+        if scope_branches is not None and bu not in [b.upper() for b in scope_branches]:
+            return {"count": 0, "entries": [], "scope_branches": scope_branches}
+        q["branch"] = bu
+    elif scope_branches is not None:
+        q["branch"] = {"$in": scope_branches}
+
+    raw = []
+    async for r in db.employee_target_audit.find(q, {"_id": 0}).sort("changed_at", -1).limit(2000):
+        raw.append(r)
+
+    def _iso(v):
+        return v.isoformat() if hasattr(v, "isoformat") else v
+
+    entries = []
+    cap = max(1, min(int(limit), 1000))
+    for r in raw:
+        actor = r.get("changed_by_name") or r.get("changed_by") or r.get("source") or "—"
+        base = {
+            "employee_name": r.get("employee_name"), "branch": r.get("branch"),
+            "year": r.get("year"), "month": r.get("month"),
+            "changed_by": r.get("changed_by"), "changed_by_name": r.get("changed_by_name"),
+            "changed_by_role": r.get("changed_by_role"), "changed_by_label": actor,
+            "source": r.get("source") or r.get("changed_by"), "changed_at": _iso(r.get("changed_at")),
+        }
+        field_changes = []
+        if "field" in r:
+            fl = {"target_amount": "Sales Target", "gp_target_amount": "GP Target"}.get(r.get("field"), r.get("field"))
+            field_changes.append((fl, r.get("old_value") or 0, r.get("new_value") or 0))
+        else:
+            if "field_sales_prev" in r or "field_sales_new" in r:
+                field_changes.append(("Sales Target", r.get("field_sales_prev") or 0, r.get("field_sales_new") or 0))
+            if "field_gp_prev" in r or "field_gp_new" in r:
+                field_changes.append(("GP Target", r.get("field_gp_prev") or 0, r.get("field_gp_new") or 0))
+        for (label, ov, nv) in field_changes:
+            ov = ov or 0; nv = nv or 0
+            if meaningful_only and abs(nv - ov) < 0.5:
+                continue
+            entries.append({**base, "field_label": label, "old_value": round(ov, 2),
+                            "new_value": round(nv, 2), "delta": round(nv - ov, 2)})
+            if len(entries) >= cap:
+                break
+        if len(entries) >= cap:
+            break
+
+    return {"count": len(entries), "entries": entries, "scope_branches": scope_branches}
+
+
+
 @router.get("/targets/last-edited")
 async def get_target_last_edited(
     year: int = Query(...),
