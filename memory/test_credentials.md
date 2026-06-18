@@ -38,7 +38,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-14):** This fork's LIVE preview URL is **`https://nishka-workflows.preview.emergentagent.com`** (verified `/api/branches`=200). `REACT_APP_BACKEND_URL` was STALE (pointed to dead `gp-sale-location` pod) and has been CORRECTED to `nishka-workflows` so the preview frontend + curl + screenshot/testing tools reach the backend. `EXPO_PUBLIC_BACKEND_URL` already pointed to this pod. Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.
+- **IMPORTANT (fork env, 2026-06-18):** This fork's LIVE preview URL is **`https://nishka-pdf-debug.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN`; verified `/api/branches`=200 and frontend `/`=200). Both `EXPO_PUBLIC_BACKEND_URL` and `REACT_APP_BACKEND_URL` in `frontend/.env` now point here. The old `nishka-workflows`/`nishka-perf-mgmt-16` subdomains are dead. Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` if unsure.
 
 ## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)
 - **Daily Sales Brief (morning_brief)**: 12:00 PM UAE, daily. Email → javeed@nishkajewellery.com + chairman@morickapgroup.com (Chairman 001). WhatsApp → +971564562916 (Chairman, auto-resolved). channels {email:true, whatsapp:true}.

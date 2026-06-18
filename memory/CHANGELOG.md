@@ -1,5 +1,37 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork, part 2) — PDF Slow-Pace section restored, cross-branch "transfer" note, Workflow Builder polish
+
+**1. PDF "Slow-Pace bottom-5" section was SILENTLY DROPPED from every report (P1).**
+`reports/pdf_generator.py` logged `cannot access local variable '_gmd_trend_spark'` and skipped
+the whole "Bottom 5 by GP Target % (Slow-Pace)" section. Root cause: `_gmd_trend_spark` AND
+`_lookup_code_cov` were nested `def`s inside CONDITIONAL blocks (the Gold-Making-Discount block and
+`if salespeople and not lite:`), which made them function-local names of `_generate_pdf`; when those
+blocks were skipped the Slow-Pace section hit UnboundLocalError. Fix: hoisted `_gmd_trend_spark` to
+module scope and moved `_lookup_code_cov` to the outer scope so both sections always have them.
+Verified: section renders (with its 4-Wk Trend sparkline column) and emits NO warning, even with zero
+salespeople. Slow-pace rows also now use home-branch attribution (consistent with the rest).
+
+**2. Cross-branch ("transfer") note in the main Sales Report (user request, choice "a").**
+Under each seller in "Employee Rankings by Gross Profit" (and Top-5 Performers) the PDF now shows a
+small amber sub-line `also rang: N @ BRANCH (AED X)` — but ONLY for sellers who actually rang bills at
+a branch other than their current home branch during the period. A clean month shows NOTHING (verified:
+only 3 of 63 June sellers got a note). Implemented via `get_dashboard_v2` salespeople[].cross_branch
+(per-till-branch tally, home branch excluded) + a reusable `_cross_branch_note()` helper in the PDF.
+NOTE: the standalone Top Salespeople PDF & Incentive Audit PDF use a generic truncated-table renderer
+where an inline sub-line isn't clean — their BRANCH is already corrected to home branch, but the inline
+note there is a deferred follow-up.
+
+**3. Custom Workflow Builder (user request: ensure build/submit/approve flows work + visual polish).**
+Testing agent (iteration_232) verified ALL flows GREEN end-to-end on web: BUILD (create form fields +
+approval step + save + activate), SUBMIT (catalog → fill → submit), APPROVE/REJECT (timeline + status
+update), plus Duplicate & Archive. No functional bugs, no console errors. Polish applied to the builder
+list (`app/workflows/builder.tsx`): per-row "Working…" spinner during Activate/Archive/Duplicate (fixes
+the ~1s stale-state race where Archive looked like it did nothing) + balanced card vertical alignment.
+
+Tests: `tests/test_pdf_home_branch_v232.py` extended to 5 (home-branch invariant ×3 + Slow-Pace renders
+without warning + cross_branch only-when-relevant) — all pass. ⚠️ Backend changes need a prod REDEPLOY.
+
 ## 2026-06-18 (fork) — P0 FIX: PDF reports showed transferred sellers under a STALE till branch
 
 **Reported bug (user):** Employee RAMSAD KALARIKKAL SIDDIK (id 126) appeared under **HAMDAN** in the

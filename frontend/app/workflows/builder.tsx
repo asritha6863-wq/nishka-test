@@ -130,8 +130,15 @@ export default function WorkflowBuilderList() {
                 {!!w.description && <Text style={styles.cardDesc}>{w.description}</Text>}
               </View>
               <View style={styles.actions}>
+                {busy === w.id && (
+                  <View style={styles.busyWrap} testID={`wf-row-busy-${w.id}`} data-testid={`wf-row-busy-${w.id}`}>
+                    <ActivityIndicator size="small" color={Colors.primary} />
+                    <Text style={styles.busyText}>Working…</Text>
+                  </View>
+                )}
                 <TouchableOpacity
                   style={styles.actionBtn}
+                  disabled={busy === w.id}
                   onPress={() => router.push(`/workflows/edit?id=${w.id}` as any)}
                   testID={`wf-edit-${w.id}`}
                   data-testid={`wf-edit-${w.id}`}
@@ -195,7 +202,7 @@ const styles = StyleSheet.create({
   newBtnText: { color: Colors.white, fontWeight: '700', fontSize: 14 },
   content: { flex: 1, padding: 20 },
   card: {
-    flexDirection: 'row', backgroundColor: Colors.white, borderRadius: 14, padding: 16, marginBottom: 14, gap: 12,
+    flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.white, borderRadius: 14, padding: 16, marginBottom: 14, gap: 12,
     ...Platform.select({ web: { boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }, default: { elevation: 2 } }),
   },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
@@ -205,6 +212,8 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   badgeText: { fontSize: 10, fontWeight: '800' },
   actions: { justifyContent: 'center', gap: 8 },
+  busyWrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12 },
+  busyText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primaryLighter + '55', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8 },
   actionText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   empty: { alignItems: 'center', marginTop: 60, gap: 12 },
