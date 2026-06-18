@@ -1,5 +1,12 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork, part 6) — Weekly Stock Radar: silenced config + broken "Run Now" button
+
+**User report: Weekly Stock Radar not sending + its "Run Now" does nothing.** Two distinct issues:
+1. **Config silenced (live fix, no redeploy):** the saved `weekly_radar` scheduler had `channels={email:false, whatsapp:false}` and `days_of_week=[]`, so `fire_weekly_radar` hit *"no channels/recipients configured"* and sent nothing (it last sent Mon 15/06). Restored via `save_settings`: `channels={email:false, whatsapp:true}`, `days_of_week=[0]` (Monday, its historical day), `frequency='weekly'`, `fire_time_uae=15:00`, recipients kept (107 + user later added 007). It's a WEEKLY (Monday) report → next auto-send Mon 22/06 15:00 via WhatsApp. Verified `/api/weekly-radar/preview` builds and `POST /api/email-settings/weekly-radar/run-now` resolves recipients + builds the 11/06–17/06 report (WhatsApp suppressed on preview by SAFETY_MODE).
+2. **"Run Now" button bug (BACKEND-served portal JS → needs REDEPLOY):** `static/js/email-settings.js` had the button `onclick="_esRunWeeklyRadar()"` but **that function was never defined** (only `_esRunMorningBrief`/`_esRunSalesReport` existed), so clicking it threw a JS ReferenceError and nothing happened — even though the backend endpoint `POST /api/email-settings/weekly-radar/run-now` already existed and works. Added `_esRunWeeklyRadar()` mirroring the others. Verified the served `/api/portal-assets/email-settings.js` now contains it. The automatic Monday send does NOT depend on this button (it's fixed by #1); the button itself works on production after the next backend redeploy.
+
+
 ## 2026-06-18 (fork, part 5) — Temporarily switch a branch OFF across every module
 
 **User asked to temporarily take MEENA BAZAR + SILVER-MUSSAFAH offline everywhere (SAFARI stays ON, opening).** Branches already had an `is_active` flag (Branch Management → Active toggle) that ONLY the Sales dashboard honoured. Extended that single flag to every operational surface so a switched-OFF branch disappears app-wide, fully reversible (flip Active back ON):

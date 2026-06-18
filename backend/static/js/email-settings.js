@@ -495,6 +495,30 @@ async function _esRunMorningBrief() {
   }
 }
 
+async function _esRunWeeklyRadar() {
+  const t = document.getElementById('es-sched-toast');
+  t.innerHTML = '<span style="color:#6B7280">Building & sending the Weekly Stock Radar…</span>';
+  try {
+    const r = await fetch(API + '/email-settings/weekly-radar/run-now', { method: 'POST' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    const parts = [];
+    if (data.sent > 0) parts.push(data.sent + ' email(s)');
+    if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
+    if (parts.length) {
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Weekly Stock Radar sent: ' + parts.join(' + ') + '.</span>';
+    } else if (data.skipped) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
+    } else {
+      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check the activity log below.</span>';
+    }
+    setTimeout(() => _esLoad(), 1500);
+  } catch (e) {
+    t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
+
+
 async function _esRunSalesReport() {
   const t = document.getElementById('es-sched-toast');
   t.innerHTML = '<span style="color:#6B7280">Building & sending the Daily Sales Report…</span>';
