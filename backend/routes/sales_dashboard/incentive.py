@@ -514,6 +514,15 @@ async def incentive_audit(
     pool_pct = max(0.0, min(100.0, pool_pct))
     direct_pct = (100.0 - pool_pct) / 100.0
 
+    # v213.232 — show each salesperson under their CURRENT Employee-Management
+    # home branch (users.branch_id) — matching Performance Review + the Top
+    # Salespeople / Sales Report PDFs — instead of the first-seen invoice branch
+    # (which mislabels transferred sellers like RAMSAD HAMDAN->MUSAFFAH).
+    from helpers.branch_attribution import build_branch_override_map
+    from helpers.branch_scope import normalize_branch as _nb_aud
+    _aud_home_map = await build_branch_override_map(db)
+    _aud_home_norm = {" ".join(k.split()): v for k, v in _aud_home_map.items()}
+
     salespeople: list[dict] = []
     total_topup = 0.0
     for sp_name, b in per_sp.items():
@@ -558,10 +567,13 @@ async def incentive_audit(
         if topup < min_topup_aed:
             continue
         total_topup += topup
+        _ak = (sp_name or "").strip().upper()
+        _ahb = _aud_home_map.get(_ak) or _aud_home_norm.get(" ".join(_ak.split()))
+        _disp_branch = _nb_aud(_ahb) if _ahb else b["branch"]
         salespeople.append({
             "employee_id": emp_id,
             "name": sp_name,
-            "branch": b["branch"],
+            "branch": _disp_branch,
             "total_sales": round(b["total_sales"], 2),
             "total_gp": round(b["total_gp"], 2),
             "achievement_pct": round(ach_pct, 1),
@@ -907,6 +919,17 @@ async def top_salespeople_leaderboard(
     ).to_list(None)
     name_to_user = {(u.get("name") or "").upper(): u for u in user_docs}
 
+    # v213.232 — resolve each salesperson's branch from their CURRENT
+    # Employee-Management home branch (users.branch_id) — the same source of
+    # truth Performance Review uses — instead of an ARBITRARY element of the
+    # invoice-branch set ($addToSet is unordered). Fixes transferred sellers
+    # (e.g. RAMSAD HAMDAN->MUSAFFAH) showing under a stale till branch in the
+    # Top Salespeople PDF. Falls back to the till branch for sales-only names.
+    from helpers.branch_attribution import build_branch_override_map
+    from helpers.branch_scope import normalize_branch as _nb_lb
+    home_map = await build_branch_override_map(db)
+    home_norm = {" ".join(k.split()): v for k, v in home_map.items()}
+
     leaderboard = []
     for rank, row in enumerate(rows, start=1):
         sp_name = (row["_id"].get("name") or "").strip()
@@ -914,12 +937,16 @@ async def top_salespeople_leaderboard(
         user_match = name_to_user.get(sp_name.upper(), {})
         total_sales = round(row.get("total_sales") or 0, 2)
         total_gp = round(row.get("total_gp") or 0, 2)
+        _raw_nm = sp_name.upper()
+        _home_br = (home_map.get(_raw_nm) or home_norm.get(" ".join(_raw_nm.split()))
+                    or user_match.get("branch_id"))
+        _primary_branch = _nb_lb(_home_br) if _home_br else (row.get("branches") or [None])[0]
         leaderboard.append({
             "rank": rank,
             "employee_id": emp_id_from_invoice or user_match.get("employee_id") or "",
             "name": sp_name or user_match.get("name") or "Unknown",
             "designation": user_match.get("designation") or "",
-            "primary_branch": (row.get("branches") or [None])[0],
+            "primary_branch": _primary_branch,
             "branches": [b for b in (row.get("branches") or []) if b],
             "total_sales": total_sales,
             "total_gp": total_gp,

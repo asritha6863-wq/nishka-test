@@ -1245,6 +1245,22 @@ async def get_dashboard_v2(
         sp["total_profit"] = round(sp["total_profit"], 2)
         sp["total_gross_wt"] = round(sp["total_gross_wt"], 3)
 
+    # v213.232 — attribute each salesperson row to their CURRENT Employee-Management
+    # home branch (users.branch_id) — the same source of truth Performance Review
+    # uses — so the Sales Report PDF (Employee Rankings, nightly + on-demand) never
+    # shows a transferred seller under a stale till branch. The by_sp facet groups
+    # per (salesperson, till-branch), so a multi-branch seller (e.g. RAMSAD, who
+    # transferred HAMDAN->MUSAFFAH) would otherwise be labelled with whichever till
+    # branch MongoDB returned first. Falls back to the till branch for sales-only
+    # names with no employee/alias record.
+    _sp_home_map = await build_branch_override_map(db)
+    _sp_home_norm = {" ".join(k.split()): v for k, v in _sp_home_map.items()}
+    for sp in salespeople:
+        _raw_nm = (sp.get("sales_person") or "").strip().upper()
+        _hb = _sp_home_map.get(_raw_nm) or _sp_home_norm.get(" ".join(_raw_nm.split()))
+        if _hb:
+            sp["branch"] = normalize_branch(_hb)
+
     # Find current user's data
     my_data = None
     for sp in salespeople:

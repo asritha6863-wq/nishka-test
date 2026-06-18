@@ -1,5 +1,44 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork) — P0 FIX: PDF reports showed transferred sellers under a STALE till branch
+
+**Reported bug (user):** Employee RAMSAD KALARIKKAL SIDDIK (id 126) appeared under **HAMDAN** in the
+generated Sales Report PDF, while everywhere else (Performance Review etc.) correctly showed
+**MUSAFFAH** — "its a major bug".
+
+**Root cause:** RAMSAD transferred HAMDAN→MUSAFFAH (May bills all HAMDAN, June bills all MUSAFFAH;
+329 HAMDAN vs 117 MUSAFFAH historically). Three PDF data paths labelled a salesperson by their
+*invoice/till* branch and, for a multi-branch seller, picked an **arbitrary** branch (an unordered
+`$addToSet` element / the first `(sp, branch)` facet tuple) — NOT the canonical home branch
+(`users.branch_id`) that Performance Review uses via `build_branch_override_map`.
+
+**Fix (user choice "d" — fix all PDFs; confirmed home-branch rule):** every per-salesperson branch
+label now resolves from `helpers.branch_attribution.build_branch_override_map(db)` (current
+Employee-Management home branch, alias- + resigned-aware), falling back to the till branch only for
+sales-only names with no employee record. Touched:
+- `routes/sales_dashboard/dashboard.py` `get_dashboard_v2` salespeople list → Sales Report PDF
+  (Employee Rankings), nightly emailed report + scheduled reports (all derive from this).
+- `routes/sales_dashboard/incentive.py` `top_salespeople_leaderboard` (`primary_branch`) → Top
+  Salespeople PDF.
+- `routes/sales_dashboard/incentive.py` `incentive_audit` (per-salesperson `branch`) → Incentive Audit PDF.
+
+`branch_breakdown` / store-card / Sales-Turnover GP totals are computed independently (by till branch)
+and are UNCHANGED — only the per-person branch LABEL moved to the home branch.
+
+**Verified:** API (top-salespeople year-2026, incentive-audit May, v2/dashboard June) all return
+RAMSAD=MUSAFFAH; end-to-end reportlab PDF render shows "#1 RAMSAD KALARIKKAL SIDDIK" under MUSAFFAH
+(no HAMDAN); new regression `tests/test_pdf_home_branch_v232.py` (3 tests) asserts the home-branch
+invariant for EVERY matched employee across all 3 functions; adjacent suites
+`test_export_report_targets_v177` + `test_branch_perf_sales_gp_v181` (10) still pass.
+
+Also: corrected stale `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` (initially repointed, then reverted) —
+this fork's live pod ingress is **nishka-pdf-debug** (matches `EXPO_TUNNEL_SUBDOMAIN`); both backend
+URLs now point there. ⚠️ Backend-only fix → needs production REDEPLOY to reach the live PDFs.
+
+KNOWN PRE-EXISTING (not from this change, flagged): `reports/pdf_generator.py` logs
+`Slow-pace bottom-5 section build failed: cannot access local variable '_gmd_trend_spark'` and
+silently drops that section from PDFs.
+
 ## 2026-06-17 (fork) — Target Audit Log UI (P2): Admin Portal + in-app Director view
 
 Surfaced the existing target-change history (collection `employee_target_audit`) in TWO places
