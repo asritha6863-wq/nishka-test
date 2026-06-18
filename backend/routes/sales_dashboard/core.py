@@ -556,6 +556,11 @@ async def aggregate_salespeople_performance(
     if employee_id:
         directees = await get_directee_names(db, employee_id)
 
+    # Branches an admin switched OFF (Branch Management → Active toggle,
+    # metadata.is_active=False) drop out of the Targets/Performance grid AND
+    # their store card entirely. Reversible — flip the branch back to Active.
+    _inactive_norm = {_nbr(b) for b in await get_inactive_branch_aliases()}
+
     # ---- Phase 1: aggregate ALL sales by salesperson (NO scoping yet) ----
     # v213.168 — do NOT pre-filter by the invoice `branch`: a salesperson's sales
     # are attributed to their Employee-Management (home) branch, so all of their
@@ -725,6 +730,8 @@ async def aggregate_salespeople_performance(
     def _branch_in_view(b: str) -> bool:
         # Branch-level scope (store cards). NOT directee-filtered: a store owns the
         # GP of every bill rung at its till, including by visiting / transferred staff.
+        if _nbr(b) in _inactive_norm:
+            return False
         if branch_norm is not None and _nbr(b) != branch_norm:
             return False
         if allowed_branches is not None and _nbr(b) not in allowed_branches:
@@ -751,6 +758,8 @@ async def aggregate_salespeople_performance(
 
     def _default_scope(disp_branch: str) -> bool:
         # Per-person (grid) scope: directee precedence by name, else by home branch.
+        if _nbr(disp_branch) in _inactive_norm:
+            return False
         if branch_norm is not None and _nbr(disp_branch) != branch_norm:
             return False
         if directees:

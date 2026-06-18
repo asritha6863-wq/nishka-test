@@ -46,8 +46,15 @@ def _master_to_branch(m: dict) -> dict:
 
 
 @router.get("/branches")
-async def get_branches():
-    items = await db.masters.find({"master_type": "branch"}, {"_id": 0}).sort("value", 1).to_list(1000)
+async def get_branches(include_inactive: bool = False):
+    """List branches. By DEFAULT only ACTIVE branches are returned so a branch
+    switched OFF in Branch Management (metadata.is_active=False) disappears from
+    every picker/dropdown across the app. Branch-management screens pass
+    `?include_inactive=true` so they can still see (and re-activate) it."""
+    query: Dict = {"master_type": "branch"}
+    if not include_inactive:
+        query["metadata.is_active"] = {"$ne": False}
+    items = await db.masters.find(query, {"_id": 0}).sort("value", 1).to_list(1000)
     return [_master_to_branch(m) for m in items]
 
 

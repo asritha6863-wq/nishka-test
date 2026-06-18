@@ -1,5 +1,18 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork, part 5) — Temporarily switch a branch OFF across every module
+
+**User asked to temporarily take MEENA BAZAR + SILVER-MUSSAFAH offline everywhere (SAFARI stays ON, opening).** Branches already had an `is_active` flag (Branch Management → Active toggle) that ONLY the Sales dashboard honoured. Extended that single flag to every operational surface so a switched-OFF branch disappears app-wide, fully reversible (flip Active back ON):
+- **`routes/branches.py` `get_branches`** now defaults to ACTIVE-ONLY (`metadata.is_active != False`); added `?include_inactive=true` for the branch-management screens. So EVERY app picker that calls `/api/branches` (users, settings, hr-hub, tickets, create-employee, sales-targets, distribute-gp, …) auto-hides inactive branches with zero per-screen edits.
+- **`routes/walk_ins.py`**: `list_retail_stores` filters `metadata.is_active != False`; `/walk-ins/branches` excludes mirror `status=='inactive'`.
+- **`routes/sales_dashboard/core.py` `aggregate_salespeople_performance`** (Set Targets + Performance Review): excludes salespeople AND store cards whose branch is inactive (via `get_inactive_branch_aliases`, added to `_branch_in_view` + `_default_scope`).
+- **Daily Sales Report** (`sales_report_scheduler._resolve_scoped_recipients`): each recipient's branch list is filtered against inactive branches; a director whose ENTIRE scope is off is skipped. 098 (MEENA BAZAR director) removed from recipients while off.
+- **Branch-management screens** opt back in to see inactive: portal `static/js/branches-admin.js` + in-app `app/admin/settings.tsx` now pass `?include_inactive=true` (so admins can still re-activate).
+- **Data:** set `metadata.is_active=false` for MEENA BAZAR + SILVER-MUSSAFAH (shared DB → Sales dashboard hides them immediately on prod; the rest after redeploy). `db.branches` is a Mongo VIEW that maps `is_active`→`status`, so it auto-reflects.
+
+Verified: `/api/branches` default=6 active / `?include_inactive=true`=8; `/walk-ins/branches` excludes both; Targets grid+store cards exclude both (in-process); `/sales-report/preview`=5 recipients (057 dropped SILVER → HAMDAN,MUSAFFAH; 098 gone). Tests: `tests/test_sales_report_branch_routing.py` updated (3 pass). **Backend changes need prod REDEPLOY for walk-ins/dropdowns/targets/report; data flip is live now for the dashboard.**
+
+
 ## 2026-06-18 (fork, part 4) — Daily Sales Report: per-director branch routing + preview-pod scheduler suppression (P0)
 
 **Two changes (backend-only → need prod REDEPLOY):**

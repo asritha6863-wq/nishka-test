@@ -146,7 +146,9 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
       • A branch-restricted user with no resolvable branch is SKIPPED (never
         silently widened to all branches).
     """
-    from helpers.branch_scope import get_user_allowed_branches
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch as _nbr
+    from routes.sales_dashboard.core import get_inactive_branch_aliases
+    inactive_norm = {_nbr(b) for b in await get_inactive_branch_aliases()}
     out: list = []
     seen: set = set()
 
@@ -195,7 +197,12 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
             if allowed is None:
                 _add(email, phone, [])           # global view → whole company
             elif allowed:
-                _add(email, phone, list(allowed))  # store director/manager → their store(s)
+                live = [b for b in allowed if _nbr(b) not in inactive_norm]
+                if live:
+                    _add(email, phone, live)     # store director/manager → their ACTIVE store(s)
+                else:
+                    logger.warning(
+                        f"[sales-report] skipping {eid}: all assigned branches are switched OFF")
             else:
                 logger.warning(
                     f"[sales-report] skipping {eid}: branch-restricted role with no resolvable branch")

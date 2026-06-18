@@ -409,9 +409,13 @@ WALKIN_HO_NAMES = {"HO", "HEAD OFFICE"}
 async def list_retail_stores(allowed_branches=None):
     """Canonical retail-store names (from db.masters), HO excluded, optionally
     scoped to the caller's allowed branches. Used to list EVERY store so none
-    are hidden just because a target hasn't been set."""
+    are hidden just because a target hasn't been set. Branches switched OFF in
+    Branch Management (metadata.is_active=False) are excluded everywhere."""
     names = set()
-    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1}):
+    async for m in db.masters.find(
+        {"master_type": "branch", "metadata.is_active": {"$ne": False}},
+        {"_id": 0, "value": 1},
+    ):
         bn = (m.get("value") or "").upper()
         if bn and bn not in WALKIN_HO_NAMES:
             names.add(bn)
@@ -2192,7 +2196,9 @@ async def get_walk_in_branches(employee_id: str = Query(...)):
     branches = await db.walk_ins.distinct("branch", match)
     # Also get all branches from the branches collection for entry form.
     # Head Office is NEVER a retail store — exclude it from the store picker.
-    all_branches = await db.branches.find({}, {"_id": 0, "name": 1}).to_list(200)
+    all_branches = await db.branches.find(
+        {"status": {"$ne": "inactive"}}, {"_id": 0, "name": 1}
+    ).to_list(200)
     all_branch_names = sorted({
         b["name"].upper() for b in all_branches
         if b.get("name") and b["name"].strip().upper() not in ("HO", "HEAD OFFICE", "HEADOFFICE")

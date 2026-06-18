@@ -47,7 +47,7 @@ async function _brRefresh() {
   if (!host) return;
   host.innerHTML = '<div style="padding:14px;color:#6B7280">Loading branches…</div>';
   await _brLoadUsersOnce();
-  const r = await fetch(API + '/branches');
+  const r = await fetch(API + '/branches?include_inactive=true');
   const branches = await r.json();
 
   let h = '';
