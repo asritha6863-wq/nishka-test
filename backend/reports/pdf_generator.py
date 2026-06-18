@@ -30,6 +30,59 @@ def _fmt(n):
     return f"{n:,.2f}"
 
 
+def _gmd_trend_spark(values: list):
+    """Tiny 60x16pt sparkline (polyline + end marker + direction glyph) for a
+    4-week Making%/GP% trend. Pure + self-contained so BOTH the Gold-Making-
+    Discount and the Slow-Pace sections can reuse it.
+
+    v213.232: hoisted to MODULE scope. It was previously a nested `def` inside the
+    (conditional) Gold-Making-Discount block, which made `_gmd_trend_spark` a
+    function-local name of `_generate_pdf`; when that block was skipped, the
+    Slow-Pace section hit `UnboundLocalError` and was silently dropped from the PDF.
+    """
+    try:
+        from reportlab.lib import colors
+        from reportlab.graphics.shapes import Drawing, PolyLine, Circle, String as _S
+        clean = [v for v in values if isinstance(v, (int, float))]
+        if len(clean) < 2:
+            return ""  # not enough data — empty cell
+        # Replace None with previous-or-first to keep line continuous
+        filled = []
+        last = clean[0]
+        for v in values:
+            if isinstance(v, (int, float)):
+                last = v
+            filled.append(last)
+        n = len(filled)
+        w, h = 60, 16
+        d = Drawing(w, h)
+        vmin, vmax = min(filled), max(filled)
+        rng = (vmax - vmin) or 1.0
+        pad_x, pad_y = 4, 3
+        plot_w, plot_h = w - 2 * pad_x, h - 2 * pad_y
+        pts = []
+        for i, v in enumerate(filled):
+            x = pad_x + (i * plot_w / (n - 1))
+            y = pad_y + ((v - vmin) / rng) * plot_h
+            pts.extend([x, y])
+        delta = filled[-1] - filled[0]
+        line_col = (colors.HexColor("#15803D") if delta > 0
+                    else (colors.HexColor("#B91C1C") if delta < 0
+                          else colors.HexColor("#6B7280")))
+        d.add(PolyLine(pts, strokeColor=line_col, strokeWidth=1.2))
+        d.add(Circle(pts[-2], pts[-1], 1.4,
+                     fillColor=line_col, strokeColor=line_col))
+        arrow = "+" if delta > 0.3 else ("v" if delta < -0.3 else "=")
+        d.add(_S(w - 1, pad_y - 1, arrow,
+                 textAnchor="end", fontName="Helvetica-Bold",
+                 fontSize=7, fillColor=line_col))
+        return d
+    except Exception:
+        return ""
+
+
+
+
 def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
@@ -1313,7 +1366,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # Renders a tiny 60×16pt drawing with a polyline + start/end
                 # markers + a direction arrow chip. None values are bridged
                 # with the previous value so the line remains continuous.
-                def _gmd_trend_spark(values: list):
+                # v213.232 — the active sparkline helper is now the MODULE-LEVEL
+                # `_gmd_trend_spark` (top of file). This inner copy is retained but
+                # renamed so it no longer shadows it as a function-local (which was
+                # what broke the Slow-Pace section when this GMD block was skipped).
+                def _gmd_trend_spark_legacy_unused(values: list):
                     try:
                         from reportlab.graphics.shapes import Drawing, PolyLine, Circle, Rect, String as _S
                         clean = [v for v in values if isinstance(v, (int, float))]
@@ -1503,16 +1560,22 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
 
         # Top-5 Performers across all branches (by profit)
         # v213.3 (18/05/2026): skipped in lite mode — heavy table + lookups.
-        if salespeople and not lite:
-            code_map_cov = name_to_code or {}
-            def _lookup_code_cov(nm: str) -> str:
-                if not nm:
-                    return "-"
-                k = nm.strip().upper()
-                if k in code_map_cov: return code_map_cov[k]
-                f = k.split(" ")[0] if k else ""
-                if f and f in code_map_cov: return code_map_cov[f]
+        # v213.232 — `_lookup_code_cov` is defined ONCE at this (outer) scope so
+        # BOTH the Top-5 and the Slow-Pace sections can use it. It was previously
+        # nested inside `if salespeople and not lite:`, so a report with no
+        # salespeople (but with slow-pace rows) hit UnboundLocalError and silently
+        # dropped the Slow-Pace section.
+        code_map_cov = name_to_code or {}
+        def _lookup_code_cov(nm: str) -> str:
+            if not nm:
                 return "-"
+            k = nm.strip().upper()
+            if k in code_map_cov: return code_map_cov[k]
+            f = k.split(" ")[0] if k else ""
+            if f and f in code_map_cov: return code_map_cov[f]
+            return "-"
+
+        if salespeople and not lite:
             top5 = sorted(salespeople, key=lambda x: -(x.get("total_profit", 0)))[:5]
             if top5:
                 elements.append(Paragraph("Top 5 Performers (Overall)", section_style))

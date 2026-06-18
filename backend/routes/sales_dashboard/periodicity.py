@@ -305,6 +305,25 @@ async def _salesperson_slow_pace_bottom5(
         except Exception:
             for row in bottom5:
                 row["gp_pct_4w"] = []
+
+    # v213.232 — show each slow-pace seller under their CURRENT home branch
+    # (users.branch_id) so this section matches the rest of the PDF (Employee
+    # Rankings, Top Salespeople, Incentive Audit) and Performance Review. The
+    # GP-target match above still uses the per-branch target row; only the
+    # DISPLAY branch is re-attributed. Falls back to the till branch for
+    # sales-only names with no employee record.
+    try:
+        from helpers.branch_attribution import build_branch_override_map
+        from helpers.branch_scope import normalize_branch as _nb_sp
+        _hm = await build_branch_override_map(db)
+        _hm_norm = {" ".join(k.split()): v for k, v in _hm.items()}
+        for row in bottom5:
+            _k = (row.get("sales_person") or "").strip().upper()
+            _hb = _hm.get(_k) or _hm_norm.get(" ".join(_k.split()))
+            if _hb:
+                row["branch"] = _nb_sp(_hb)
+    except Exception:
+        pass
     return bottom5
 
 
