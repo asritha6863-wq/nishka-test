@@ -1,5 +1,27 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork, part 3) — Broken PDF link in WhatsApp/email notifications (P0 config)
+
+**Reported:** the WhatsApp "Nishka Daily Sales" notification's PDF link pointed to a DEAD emergent
+preview pod (`https://nishka-hr-portal-2.preview.emergentagent.com/api/sales-report/file/...`) → PDF
+wouldn't open. User wants links served from their branded production domain, and the "nishka-hr-portal"
+name gone.
+
+**Root cause:** `PUBLIC_BASE_URL` in `backend/.env` was set to the stale emergent pod. All report/sign-off
+links are built from this var (`sales_report_scheduler.py`, `whatsapp_engati.py`, `scheduled_audits.py`).
+There were NO code references to a "HR Portal" name — the ugly name only came from this URL.
+
+**Production architecture discovered (Render):** the live app is 2 Render services — Frontend at
+`nishkaone.nishkajewellery.com` (UI only; `/api` 404s here) and Backend/API at
+`https://api.nishkaone.nishkajewellery.com` (verified `/api/health`=200, serves the PDF route). The
+deployed frontend bundle calls `EXPO_PUBLIC_BACKEND_URL=https://nishka-backend.onrender.com`
+(== api.nishkaone.nishkajewellery.com).
+
+**Fix:** set `PUBLIC_BASE_URL=https://api.nishkaone.nishkajewellery.com` in `backend/.env` →
+PDF links are now branded AND resolvable: `https://api.nishkaone.nishkajewellery.com/api/sales-report/file/<token>`.
+⚠️ The LIVE bot reads this from the **Render `nishka-backend` service env vars** (still stale there) —
+that must be updated to the same value + redeploy (user action; can't edit Render from here).
+
 ## 2026-06-18 (fork, part 2) — PDF Slow-Pace section restored, cross-branch "transfer" note, Workflow Builder polish
 
 **1. PDF "Slow-Pace bottom-5" section was SILENTLY DROPPED from every report (P1).**
