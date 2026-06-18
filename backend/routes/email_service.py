@@ -14,11 +14,19 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
 import logging
 import asyncio
+import os
 
 from database import db
 
 router = APIRouter(prefix="/api/email", tags=["Email Service"])
 logger = logging.getLogger(__name__)
+
+
+def _is_preview_pod() -> bool:
+    """v213.232 — True on preview/fork pods (SAFETY_MODE=true), False on the live
+    Render service. Preview pods share the production DB + SMTP creds and run the
+    same schedulers, so they must NOT send real emails (dead preview links)."""
+    return os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes")
 
 EMAIL_CONFIG_COL = "email_config"
 EMAIL_LOG_COL = "email_log"
@@ -48,6 +56,10 @@ async def send_email(to_emails: List[str], subject: str, html_body: str, cc: Lis
 
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
+
+    if _is_preview_pod():
+        logger.warning("[email] SAFETY_MODE active — email to %s SUPPRESSED (preview/non-prod pod)", to_emails)
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview"}
 
     try:
         msg = MIMEMultipart("alternative")
@@ -111,6 +123,10 @@ async def send_email_with_attachment(
     config = await get_email_config()
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
+
+    if _is_preview_pod():
+        logger.warning("[email] SAFETY_MODE active — email-with-attachment to %s SUPPRESSED (preview/non-prod pod)", to_emails)
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview"}
 
     try:
         # `mixed` for body + attachment; the HTML still appears inline.

@@ -118,6 +118,20 @@ async def send_engati_template(
     if not config.get("enabled", True):
         return {"success": False, "error": "Engati WhatsApp channel disabled"}
 
+    # v213.232 — PREVIEW/FORK GUARD. Preview & fork pods share the PRODUCTION
+    # MongoDB + the same Engati credentials and run the SAME background schedulers,
+    # so without this they fire REAL daily-sales WhatsApp messages to staff using a
+    # throwaway preview URL (the dead "nishka-hr-portal-2.preview..." PDF link bug).
+    # SAFETY_MODE is true on every preview/fork pod and false on the live Render
+    # service, so it is the reliable "I am NOT production" signal. Suppress here at
+    # the single send chokepoint → no preview pod can ever message real staff.
+    if os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes"):
+        logger.warning(
+            "[engati] SAFETY_MODE active — WhatsApp send to %s SUPPRESSED (preview/non-prod pod)",
+            phone,
+        )
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone}
+
     # Defense-in-depth: WhatsApp drops template messages whose variable values
     # contain newlines/tabs/4+ spaces. Sanitize ALL text params at this single
     # chokepoint so no send path (notifications, reports, tests) can be dropped.

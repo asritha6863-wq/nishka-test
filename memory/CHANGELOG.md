@@ -19,8 +19,26 @@ deployed frontend bundle calls `EXPO_PUBLIC_BACKEND_URL=https://nishka-backend.o
 
 **Fix:** set `PUBLIC_BASE_URL=https://api.nishkaone.nishkajewellery.com` in `backend/.env` →
 PDF links are now branded AND resolvable: `https://api.nishkaone.nishkajewellery.com/api/sales-report/file/<token>`.
-⚠️ The LIVE bot reads this from the **Render `nishka-backend` service env vars** (still stale there) —
-that must be updated to the same value + redeploy (user action; can't edit Render from here).
+
+**BIGGER root cause found (the actual source of the dead link):** the user's Render `nishka-backend`
+env had `PUBLIC_BASE_URL=https://nishkaone.nishkajewellery.com` (the FRONTEND host, where `/api` 404s) —
+so even production-generated links would break. AND the specific dead `nishka-hr-portal-2.preview...`
+link did NOT come from production at all: **preview/fork pods share the SAME production MongoDB
+(`nishka_production`, same `MONGO_URL`) + the SAME Engati WhatsApp + SMTP creds, and run the SAME
+background schedulers.** A preview pod's daily-sales scheduler won the DB fire-claim and sent a REAL
+WhatsApp to staff using its throwaway preview URL.
+
+**Guard added (v213.232):** preview/fork pods now NEVER send real outbound messages. Added a
+`SAFETY_MODE` check at the single send chokepoints — `whatsapp_engati.send_engati_template` and
+`email_service.send_email` / `send_email_with_attachment` — that returns
+`{suppressed: True, reason: "safety_mode_preview"}`. `SAFETY_MODE=true` on every preview pod, false on
+the live Render service, so production is unaffected (verified: all 3 paths suppress here; prod sends
+normally). This stops preview/dev environments from spamming real staff with dead links.
+
+⚠️ **USER ACTIONS on Render `nishka-backend` → Environment (I can't edit Render):**
+  1. Change `PUBLIC_BASE_URL` from `https://nishkaone.nishkajewellery.com` → `https://api.nishkaone.nishkajewellery.com`, Save → redeploy.
+  2. (Recommended) point preview/staging environments at a SEPARATE database + a sandbox WhatsApp/SMTP,
+     OR ensure they keep `SAFETY_MODE=true`, so they can never message live staff.
 
 ## 2026-06-18 (fork, part 2) — PDF Slow-Pace section restored, cross-branch "transfer" note, Workflow Builder polish
 
