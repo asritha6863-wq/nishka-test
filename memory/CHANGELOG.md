@@ -12,6 +12,8 @@
 
 Verified: `/api/branches` default=6 active / `?include_inactive=true`=8; `/walk-ins/branches` excludes both; Targets grid+store cards exclude both (in-process); `/sales-report/preview`=5 recipients (057 dropped SILVER → HAMDAN,MUSAFFAH; 098 gone). Tests: `tests/test_sales_report_branch_routing.py` updated (3 pass). **Backend changes need prod REDEPLOY for walk-ins/dropdowns/targets/report; data flip is live now for the dashboard.**
 
+**Post-test fixes (iteration_233):** (1) In-app Branch Management (`app/admin/settings.tsx`) lost the `include_inactive` flag because the axios GET interceptor in `services/api.ts` rebuilds the query from `config.params` only — switched to `api.get('/branches', { params: { include_inactive: true } })`; verified all 8 branches now list (MEENA BAZAR + SILVER-MUSSAFAH visible to re-activate). Needed a Metro cache bust on preview to pick up. (2) Walk-Ins **branch-comparison** endpoint (`/api/walk-ins/analytics/branch-comparison`, line ~2091) still aggregated inactive branches — now filters them via `get_inactive_branch_aliases` (SILVER-MUSSAFAH gone; verified). Also applied the same filter in `bill_linking_daily`. Reversibility note: the PORTAL `branches-admin.js` (Active toggle + Inactive badge) is the primary re-activation surface and was unaffected.
+
 
 ## 2026-06-18 (fork, part 4) — Daily Sales Report: per-director branch routing + preview-pod scheduler suppression (P0)
 

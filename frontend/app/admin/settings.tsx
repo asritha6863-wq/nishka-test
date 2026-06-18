@@ -52,7 +52,7 @@ export default function AdminSettings() {
   const loadData = async () => {
     try {
       const [branchesRes, deptsRes, formsRes, weightsRes] = await Promise.all([
-        api.get('/branches?include_inactive=true'),
+        api.get('/branches', { params: { include_inactive: true } }),
         api.get('/departments'),
         api.get('/forms'),
         api.get('/settings/score-weights'),

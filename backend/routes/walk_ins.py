@@ -1491,8 +1491,14 @@ async def bill_linking_daily(
             "total_amount": round(r["total_amount"], 2),
         }
 
-    # ── Combine by branch ──
-    all_branches = set(list(wi_by_branch.keys()) + list(inv_by_branch.keys()))
+    # ── Combine by branch (exclude branches switched OFF in Branch Management) ──
+    from routes.sales_dashboard.core import get_inactive_branch_aliases
+    from helpers.branch_scope import normalize_branch as _nbr
+    _inactive = {_nbr(b) for b in await get_inactive_branch_aliases()}
+    all_branches = {
+        b for b in (set(wi_by_branch.keys()) | set(inv_by_branch.keys()))
+        if _nbr(b) not in _inactive
+    }
     branch_comparison = []
     total_wi_groups = 0
     total_wi_customers = 0
@@ -2083,6 +2089,13 @@ async def branch_comparison(
         {"$sort": {"walk_ins": -1}}
     ]
     results = await db.walk_ins.aggregate(pipeline).to_list(200)
+
+    # Drop branches switched OFF in Branch Management (metadata.is_active=False)
+    # so a paused store stops appearing in the Branches comparison tab.
+    from routes.sales_dashboard.core import get_inactive_branch_aliases
+    from helpers.branch_scope import normalize_branch as _nbr
+    _inactive = {_nbr(b) for b in await get_inactive_branch_aliases()}
+    results = [r for r in results if _nbr(r["_id"]) not in _inactive]
 
     # v213.164 — "vs yesterday" per branch: latest day in the range vs the day
     # before, so the Branches tab shows a footfall trend arrow per store.
