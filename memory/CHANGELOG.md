@@ -18,9 +18,13 @@ small amber sub-line `also rang: N @ BRANCH (AED X)` — but ONLY for sellers wh
 a branch other than their current home branch during the period. A clean month shows NOTHING (verified:
 only 3 of 63 June sellers got a note). Implemented via `get_dashboard_v2` salespeople[].cross_branch
 (per-till-branch tally, home branch excluded) + a reusable `_cross_branch_note()` helper in the PDF.
-NOTE: the standalone Top Salespeople PDF & Incentive Audit PDF use a generic truncated-table renderer
-where an inline sub-line isn't clean — their BRANCH is already corrected to home branch, but the inline
-note there is a deferred follow-up.
+NOTE: extended to ALL THREE PDFs (user choice "d"). The standalone Top Salespeople PDF & Incentive
+Audit PDF use the generic `helpers/pdf_table.py` renderer, which was upgraded to pass ReportLab
+Flowables through (`_cell`), so the Name cell can carry the same inline sub-line. Data: per-branch
+tallies added to `top_salespeople_leaderboard` (secondary by-branch aggregation → cross_branch) and
+`incentive_audit` (per_sp `_by_branch`). All three reuse the shared `_cross_branch_note()` helper.
+Verified end-to-end: "SAMBASIVA PAILA also rang: 543 @ KARAMA", "MOHAMMED SHIHAD also rang: 120 @
+MUSAFFAH" render inline under the seller in the Top-Salespeople / Incentive-Audit PDFs.
 
 **3. Custom Workflow Builder (user request: ensure build/submit/approve flows work + visual polish).**
 Testing agent (iteration_232) verified ALL flows GREEN end-to-end on web: BUILD (create form fields +

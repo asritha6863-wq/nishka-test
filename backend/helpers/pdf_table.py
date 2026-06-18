@@ -20,7 +20,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (
-    SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak,
+    SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, Flowable,
 )
 
 
@@ -155,8 +155,12 @@ def generate_table_pdf(
     return buf.getvalue()
 
 
-def _cell(value: Any) -> str:
-    """Stringify a cell value safely for ReportLab."""
+def _cell(value: Any) -> Any:
+    """Stringify a cell value safely for ReportLab. ReportLab Flowables
+    (e.g. a Paragraph used for a multi-line/styled cell — like a salesperson
+    name with a cross-branch sub-line) are passed through untouched."""
+    if isinstance(value, Flowable):
+        return value
     if value is None:
         return ""
     if isinstance(value, float):

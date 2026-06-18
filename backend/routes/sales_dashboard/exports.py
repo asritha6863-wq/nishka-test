@@ -11,7 +11,7 @@ from .periodicity import (  # noqa: F401
     _category_periodicity_breakdown,
 )
 from .incentive import incentive_audit, top_salespeople_leaderboard  # noqa: F401
-from reports.pdf_generator import _fmt, _generate_pdf  # noqa: F401
+from reports.pdf_generator import _fmt, _generate_pdf, _cross_branch_note  # noqa: F401
 
 
 @router.post("/v2/export-report")
@@ -1725,11 +1725,18 @@ async def incentive_audit_pdf(
     ]
     columns = ["#", "Employee", "ID", "Branch", "Sales", "GP",
                "Ach %", "Pieces", "Direct (buggy)", "Direct (correct)", "Top-up"]
+    from reportlab.platypus import Paragraph as _RLPara
+    from reportlab.lib.styles import ParagraphStyle as _RLStyle
+    _name_style = _RLStyle("wf_name_aud", fontName="Helvetica", fontSize=8, leading=9, textColor="#111827")
     rows = []
     for i, p in enumerate(salespeople, start=1):
+        _nm = (p.get("name") or "")[:28]
+        # v213.232 — inline cross-branch ("transfer") note under the employee.
+        _note = _cross_branch_note(p)
+        _name_cell = _RLPara(f"{_nm}{_note}", _name_style) if _note else _nm
         rows.append([
             i,
-            (p.get("name") or "")[:28],
+            _name_cell,
             p.get("employee_id") or "—",
             (p.get("branch") or "")[:8],
             float(p.get("total_sales") or 0),
@@ -1800,15 +1807,22 @@ async def top_salespeople_pdf(
     ]
     columns = ["Rank", "Name", "ID", "Branch", "Sales", "GP", "GP %",
                "Pieces", "Bills"]
+    from reportlab.platypus import Paragraph as _RLPara
+    from reportlab.lib.styles import ParagraphStyle as _RLStyle
+    _name_style = _RLStyle("wf_name_top", fontName="Helvetica", fontSize=8, leading=9, textColor="#111827")
     rows = []
     for r in rows_in:
         # v213.52 — Trim long names to first two whitespace tokens
         # ("name for only 2 words" per user mandate).
         _nm = (r.get("name") or "").strip()
-        _short = " ".join(_nm.split()[:2]) if _nm else ""
+        _short = (" ".join(_nm.split()[:2]) if _nm else "")[:30]
+        # v213.232 — inline cross-branch ("transfer") note under the name when the
+        # seller rang bills outside their home branch this period; else plain name.
+        _note = _cross_branch_note(r)
+        _name_cell = _RLPara(f"{_short}{_note}", _name_style) if _note else _short
         rows.append([
             r.get("rank"),
-            _short[:30],
+            _name_cell,
             r.get("employee_id") or "—",
             (r.get("primary_branch") or "")[:10],
             float(r.get("total_sales") or 0),

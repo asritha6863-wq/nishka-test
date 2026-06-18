@@ -483,12 +483,17 @@ async def incentive_audit(
                 "uncut_making": 0.0, "uncut_gp": 0.0,
                 "total_pieces": 0, "total_bills": set(),
                 "total_sales": 0.0, "total_gp": 0.0,
+                "_by_branch": {},
             }
         b = per_sp[sp]
         b["total_pieces"] += int(r.get("pieces", 0) or 0)
         b["total_bills"].update(r.get("invoices") or [])
         b["total_sales"] += r.get("sales", 0) or 0
         b["total_gp"] += r.get("gp", 0) or 0
+        # v213.232 — per-till-branch tally for the cross-branch "also rang" note.
+        _bbt = b["_by_branch"].setdefault(br, {"bills": set(), "amount": 0.0})
+        _bbt["bills"].update(r.get("invoices") or [])
+        _bbt["amount"] += r.get("sales", 0) or 0
         r_wt = r.get("gross_wt", 0) or 0
         r_gp = r.get("gp", 0) or 0
         if cat == "GJW":
@@ -570,10 +575,19 @@ async def incentive_audit(
         _ak = (sp_name or "").strip().upper()
         _ahb = _aud_home_map.get(_ak) or _aud_home_norm.get(" ".join(_ak.split()))
         _disp_branch = _nb_aud(_ahb) if _ahb else b["branch"]
+        # v213.232 — cross-branch ("transfer") note: bills rung outside the home
+        # branch this period. Only for known employees; empty otherwise.
+        _xb = []
+        if _ahb:
+            for _b2, _v2 in (b.get("_by_branch") or {}).items():
+                if _nb_aud(_b2) != _disp_branch and _v2["bills"]:
+                    _xb.append({"branch": _nb_aud(_b2), "bills": len(_v2["bills"]), "amount": round(_v2["amount"], 2)})
+            _xb.sort(key=lambda x: (-x["bills"], -x["amount"]))
         salespeople.append({
             "employee_id": emp_id,
             "name": sp_name,
             "branch": _disp_branch,
+            "cross_branch": _xb,
             "total_sales": round(b["total_sales"], 2),
             "total_gp": round(b["total_gp"], 2),
             "achievement_pct": round(ach_pct, 1),
@@ -912,6 +926,28 @@ async def top_salespeople_leaderboard(
     ]
     rows = await db["sales_invoices"].aggregate(pipe).to_list(None)
 
+    # v213.232 — per-branch tally (over the SAME match) keyed by salesperson name,
+    # so the PDF can show a cross-branch "also rang N @ X" note for transferred
+    # sellers. Uses the same line-item count as the leaderboard's Bills column.
+    by_branch_pipe = [
+        {"$match": match},
+        {"$group": {
+            "_id": {"name": {"$ifNull": ["$sales_person", "Unknown"]}, "branch": "$branch"},
+            "bills": {"$sum": 1},
+            "sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+        }},
+    ]
+    _bb_rows = await db["sales_invoices"].aggregate(by_branch_pipe).to_list(None)
+    name_branch_tally: dict = {}
+    for _r in _bb_rows:
+        _nm = (_r["_id"].get("name") or "").strip().upper()
+        _br = _r["_id"].get("branch")
+        if not _nm or not _br:
+            continue
+        name_branch_tally.setdefault(_nm, {})[_br] = {
+            "bills": _r.get("bills", 0), "sales": _r.get("sales", 0) or 0,
+        }
+
     # Enrich with primary branch (most-frequent), employee_id lookup.
     user_docs = await db.users.find(
         {"is_active": {"$ne": False}},
@@ -941,12 +977,21 @@ async def top_salespeople_leaderboard(
         _home_br = (home_map.get(_raw_nm) or home_norm.get(" ".join(_raw_nm.split()))
                     or user_match.get("branch_id"))
         _primary_branch = _nb_lb(_home_br) if _home_br else (row.get("branches") or [None])[0]
+        # v213.232 — cross-branch ("transfer") note: bills rung outside the home
+        # branch this period. Only for known employees; empty otherwise.
+        _xb = []
+        if _home_br:
+            for _b2, _v2 in (name_branch_tally.get(_raw_nm) or {}).items():
+                if _nb_lb(_b2) != _primary_branch and _v2.get("bills"):
+                    _xb.append({"branch": _nb_lb(_b2), "bills": _v2["bills"], "amount": round(_v2.get("sales", 0), 2)})
+            _xb.sort(key=lambda x: (-x["bills"], -x["amount"]))
         leaderboard.append({
             "rank": rank,
             "employee_id": emp_id_from_invoice or user_match.get("employee_id") or "",
             "name": sp_name or user_match.get("name") or "Unknown",
             "designation": user_match.get("designation") or "",
             "primary_branch": _primary_branch,
+            "cross_branch": _xb,
             "branches": [b for b in (row.get("branches") or []) if b],
             "total_sales": total_sales,
             "total_gp": total_gp,
