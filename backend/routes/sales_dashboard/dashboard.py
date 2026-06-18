@@ -1222,7 +1222,7 @@ async def get_dashboard_v2(
         sp = s["_id"]["sp"]
         br = normalize_branch(s["_id"]["branch"])
         if sp not in sp_map:
-            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0}
+            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "_by_branch": {}}
         sp_map[sp]["total_sales"] += s["sales_amount"]
         # Corrected profit: gold = making + stone, studded = raw profit
         s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
@@ -1230,7 +1230,13 @@ async def get_dashboard_v2(
         s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0)
         sp_map[sp]["total_profit"] += s_corrected_profit
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
-        sp_map[sp]["total_bills"] += len(s.get("invoices", []))
+        _sp_bills = len(s.get("invoices", []))
+        sp_map[sp]["total_bills"] += _sp_bills
+        # v213.232 — per-till-branch tally (bills + sales) so the PDF can show a
+        # cross-branch "also rang N bills at X" note for transferred sellers.
+        _bbt = sp_map[sp]["_by_branch"].setdefault(br, {"bills": 0, "amount": 0.0})
+        _bbt["bills"] += _sp_bills
+        _bbt["amount"] += s.get("sales_amount", 0) or 0
 
     # Rank by GP (total_profit) descending — see /performance for rationale.
     # Ties broken by sales so the order is deterministic.
@@ -1258,8 +1264,23 @@ async def get_dashboard_v2(
     for sp in salespeople:
         _raw_nm = (sp.get("sales_person") or "").strip().upper()
         _hb = _sp_home_map.get(_raw_nm) or _sp_home_norm.get(" ".join(_raw_nm.split()))
+        _bb = sp.pop("_by_branch", {}) or {}
         if _hb:
             sp["branch"] = normalize_branch(_hb)
+            # v213.232 — cross-branch ("transfer") activity: bills this seller rang
+            # at a till OTHER than their current home branch during this period.
+            # Only emitted for KNOWN employees; stays empty when there is no
+            # cross-branch activity (a clean month) so the PDF/UI shows nothing.
+            _home = sp["branch"]
+            _cross = [
+                {"branch": _b, "bills": _v.get("bills", 0), "amount": round(_v.get("amount", 0), 2)}
+                for _b, _v in _bb.items()
+                if _b and _b != _home and _v.get("bills", 0) > 0
+            ]
+            _cross.sort(key=lambda x: (-x["bills"], -x["amount"]))
+            sp["cross_branch"] = _cross
+        else:
+            sp["cross_branch"] = []
 
     # Find current user's data
     my_data = None

@@ -83,6 +83,23 @@ def _gmd_trend_spark(values: list):
 
 
 
+def _cross_branch_note(sp: dict, size: int = 6) -> str:
+    """v213.232 — inline "also rang: N @ BRANCH (AED X)" suffix (ReportLab markup)
+    for a seller who rang bills OUTSIDE their current home branch during the
+    report period. Returns "" (no note) when there is no cross-branch activity,
+    so a clean month shows nothing. Expects sp["cross_branch"] = list of
+    {branch, bills, amount}."""
+    xb = sp.get("cross_branch") or []
+    if not xb:
+        return ""
+    txt = ", ".join(
+        f"{c.get('bills', 0)} @ {c.get('branch', '')} (AED {c.get('amount', 0):,.0f})"
+        for c in xb
+    )
+    return f"<br/><font size={size} color='#B45309'>also rang: {txt}</font>"
+
+
+
 def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
@@ -1585,7 +1602,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     nm = sp.get('sales_person', '')
                     top_data.append([
                         f"#{i}",
-                        Paragraph(nm, name_cell_cover),
+                        Paragraph(f"{nm}{_cross_branch_note(sp)}", name_cell_cover),
                         _lookup_code_cov(nm),
                         sp.get('branch', ''),
                         Paragraph(_dh(_fmt(sp.get('total_profit', 0)), 9), name_cell_cover),
@@ -2098,8 +2115,22 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 for idx, sp in enumerate(branch_sp, 1):
                     sp_name = sp.get('sales_person', '')
                     name_text = f"#{idx} {sp_name}"
+                    # v213.232 — cross-branch (transfer) note: rendered ONLY when
+                    # this seller rang bills at a branch other than their home
+                    # branch during this period. A clean month shows nothing.
+                    _xb = sp.get("cross_branch") or []
+                    if _xb:
+                        _xb_txt = ", ".join(
+                            f"{c['bills']} @ {c['branch']} (AED {c['amount']:,.0f})" for c in _xb
+                        )
+                        name_para = Paragraph(
+                            f"{name_text}<br/><font size=6 color='#B45309'>also rang: {_xb_txt}</font>",
+                            name_cell_style,
+                        )
+                    else:
+                        name_para = Paragraph(name_text, name_cell_style)
                     sp_data.append([
-                        Paragraph(name_text, name_cell_style),
+                        name_para,
                         _lookup_code(sp_name),
                         _dh_cell(sp.get('total_profit', 0), size=8),
                         _dh_cell(sp.get('total_sales', 0), size=8),
