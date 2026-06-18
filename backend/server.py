@@ -438,63 +438,79 @@ async def startup_db_client():
         except Exception as role_err:
             logger.warning(f"Role normalization skipped: {role_err}")
 
-        # Start HR notification scheduler (daily birthday/anniversary emails)
-        from routes.hr_scheduler import start_scheduler
-        start_scheduler()
-        
-        # Start alert scheduler (overdue tasks & SLA breach notifications)
-        from routes.alert_scheduler import start_alert_scheduler
-        start_alert_scheduler()
-        
-        # Start BioTime sync scheduler (every 10 minutes)
-        from routes.biotime_sync import biotime_sync_loop
-        asyncio.create_task(biotime_sync_loop())
+        # ============ BACKGROUND SCHEDULERS ============
+        # SAFETY: On preview/staging pods (SAFETY_MODE=true) we must NOT start
+        # ANY background scheduler. Several (morning_brief, weekly_radar,
+        # scheduled_reports) send live email via RAW smtplib and others fire
+        # WhatsApp/push to REAL recipients, BYPASSING the central service-level
+        # SAFETY_MODE guards. Gating the startup is the only reliable way to stop
+        # a preview pod from leaking duplicate/stale notifications to production
+        # users (this is what caused the broken WhatsApp daily-sales link).
+        if SAFETY_MODE_ENABLED:
+            logger.warning(
+                "[safety-mode] SAFETY_MODE=true — ALL background schedulers are "
+                "DISABLED on this pod (HR, alerts, BioTime sync, scheduled "
+                "reports/audits, incentive nudge, unassigned-director, morning "
+                "brief, weekly radar, sales report, walk-in summary, workflow SLA)."
+            )
+        else:
+            # Start HR notification scheduler (daily birthday/anniversary emails)
+            from routes.hr_scheduler import start_scheduler
+            start_scheduler()
 
-        # Start Scheduled Sales Reports scheduler (polls every minute)
-        from routes.scheduled_reports import start_scheduler as start_scheduled_reports
-        start_scheduled_reports()
+            # Start alert scheduler (overdue tasks & SLA breach notifications)
+            from routes.alert_scheduler import start_alert_scheduler
+            start_alert_scheduler()
 
-        # Start Scheduled Permission Audits scheduler (polls every minute)
-        from routes.scheduled_audits import start_scheduler as start_scheduled_audits
-        start_scheduled_audits()
+            # Start BioTime sync scheduler (every 10 minutes)
+            from routes.biotime_sync import biotime_sync_loop
+            asyncio.create_task(biotime_sync_loop())
 
-        # Start Incentive Nudge scheduler (fires on the 1st & 15th of every
-        # month, sends a personalised push + in-app notification to every
-        # salesperson with a meaningful next-slab target to chase).
-        from routes.incentive_nudge_scheduler import start_incentive_nudge_scheduler
-        start_incentive_nudge_scheduler()
+            # Start Scheduled Sales Reports scheduler (polls every minute)
+            from routes.scheduled_reports import start_scheduler as start_scheduled_reports
+            start_scheduled_reports()
 
-        # v213.63 — Start the Unassigned-Director Reminder scheduler.
-        # Daily at 08:30 UAE: scans for active salespeople whose
-        # `director_id` has been empty for 7+ days post-joining and
-        # notifies HR + SuperAdmin + the branch's existing directors so
-        # someone closes the loop.
-        from routes.unassigned_director_reminder import start_unassigned_director_reminder_scheduler
-        start_unassigned_director_reminder_scheduler()
+            # Start Scheduled Permission Audits scheduler (polls every minute)
+            from routes.scheduled_audits import start_scheduler as start_scheduled_audits
+            start_scheduled_audits()
 
-        # v213.77 — Start Morning Spotlight Brief scheduler. Reads its
-        # configuration (enabled, fire-time UAE, recipients) from the
-        # centralized email_settings store so SuperAdmin can change the
-        # schedule from the portal without redeploy.
-        from routes.morning_brief_scheduler import start_morning_brief_scheduler
-        start_morning_brief_scheduler()
+            # Start Incentive Nudge scheduler (fires on the 1st & 15th of every
+            # month, sends a personalised push + in-app notification to every
+            # salesperson with a meaningful next-slab target to chase).
+            from routes.incentive_nudge_scheduler import start_incentive_nudge_scheduler
+            start_incentive_nudge_scheduler()
 
-        # v213.116 — Start Weekly Stock Radar scheduler (Mondays 09:00 UAE by
-        # default). Config (enabled, fire-time, days, recipients) read from the
-        # centralized email_settings store under key 'weekly_radar'.
-        from routes.weekly_radar_scheduler import start_weekly_radar_scheduler
-        start_weekly_radar_scheduler()
+            # v213.63 — Start the Unassigned-Director Reminder scheduler.
+            # Daily at 08:30 UAE: scans for active salespeople whose
+            # `director_id` has been empty for 7+ days post-joining and
+            # notifies HR + SuperAdmin + the branch's existing directors so
+            # someone closes the loop.
+            from routes.unassigned_director_reminder import start_unassigned_director_reminder_scheduler
+            start_unassigned_director_reminder_scheduler()
 
-        # v213.125 — Daily Sales Report (PDF) — Email Settings key 'sales_report'
-        from routes.sales_report_scheduler import start_sales_report_scheduler
-        start_sales_report_scheduler()
+            # v213.77 — Start Morning Spotlight Brief scheduler. Reads its
+            # configuration (enabled, fire-time UAE, recipients) from the
+            # centralized email_settings store so SuperAdmin can change the
+            # schedule from the portal without redeploy.
+            from routes.morning_brief_scheduler import start_morning_brief_scheduler
+            start_morning_brief_scheduler()
 
-        from routes.walk_in_summary import start_walk_in_summary_scheduler
-        start_walk_in_summary_scheduler()
+            # v213.116 — Start Weekly Stock Radar scheduler (Mondays 09:00 UAE by
+            # default). Config (enabled, fire-time, days, recipients) read from the
+            # centralized email_settings store under key 'weekly_radar'.
+            from routes.weekly_radar_scheduler import start_weekly_radar_scheduler
+            start_weekly_radar_scheduler()
 
-        # v213.178 — Workflow Builder SLA escalation poller
-        from routes.workflow_builder import start_workflow_sla_scheduler
-        start_workflow_sla_scheduler()
+            # v213.125 — Daily Sales Report (PDF) — Email Settings key 'sales_report'
+            from routes.sales_report_scheduler import start_sales_report_scheduler
+            start_sales_report_scheduler()
+
+            from routes.walk_in_summary import start_walk_in_summary_scheduler
+            start_walk_in_summary_scheduler()
+
+            # v213.178 — Workflow Builder SLA escalation poller
+            from routes.workflow_builder import start_workflow_sla_scheduler
+            start_workflow_sla_scheduler()
 
         # Initialize Emergent Object Storage for audit archives
         try:

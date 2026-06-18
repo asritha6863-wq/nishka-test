@@ -43,8 +43,6 @@ from helpers.fire_claim import claim_fire, already_fired, record_fire_result
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
-# Roles that receive the whole-company report; everyone else is branch-scoped.
-WHOLE_COMPANY_ROLES = {"superadmin", "coo", "chairman", "admin", "ceo", "md"}
 
 _task = None
 
@@ -133,25 +131,45 @@ async def get_report_file(token: str):
 
 # ── Recipient resolution (with role + branch scope) ──────────────
 async def _resolve_scoped_recipients(cfg: dict) -> list:
+    """Resolve a scheduler config's targeting into concrete recipients, each
+    tagged with the EXACT branches their report should cover.
+
+    Scope is resolved from the canonical branch helper
+    (helpers.branch_scope.get_user_allowed_branches) — NOT the stale `users.branch`
+    field (which is empty for every director, so the old code silently sent every
+    director the whole-company report = wrong numbers + a privacy leak):
+      • Global-view roles (superadmin/coo/chairman/hr/md/ceo), typed extra emails
+        and manual WhatsApp numbers → WHOLE-COMPANY (all branches) report.
+      • A store director/manager → a report covering ONLY the branch(es) they
+        DIRECT / are assigned (e.g. 057 → MUSAFFAH+HAMDAN+SILVER-MUSSAFAH,
+        012 → KARAMA). So each respective store director gets their own store.
+      • A branch-restricted user with no resolvable branch is SKIPPED (never
+        silently widened to all branches).
+    """
+    from helpers.branch_scope import get_user_allowed_branches
     out: list = []
     seen: set = set()
 
-    def _add(email, phone, scope, branch):
-        key = (email or "", phone or "", scope, branch or "")
+    def _add(email, phone, branches):
+        branches = sorted(branches) if branches else []
+        bkey = "|".join(branches)
+        key = (email or "", phone or "", bkey)
         if key in seen:
             return
         seen.add(key)
-        out.append({"email": email, "phone": phone, "scope": scope, "branch": branch})
+        out.append({"email": email, "phone": phone,
+                    "scope": "company" if not branches else "branch",
+                    "branches": branches})
 
     # Typed extra emails → whole-company (leadership / external).
     for e in (cfg.get("recipients") or []):
         if isinstance(e, str) and "@" in e:
-            _add(e.strip(), None, "company", None)
+            _add(e.strip(), None, [])
     # Manual WhatsApp overrides → whole-company.
     for p in (cfg.get("whatsapp_recipients") or []):
         ph = normalize_phone_intl(p)
         if ph:
-            _add(None, ph, "company", None)
+            _add(None, ph, [])
 
     eids = [str(x).strip() for x in (cfg.get("recipient_employee_ids") or []) if str(x).strip()]
     roles = [str(x).strip().lower() for x in (cfg.get("recipient_roles") or []) if str(x).strip()]
@@ -166,16 +184,21 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
         async for u in db.users.find({"$or": ors}, proj):
             if u.get("is_active") is False:
                 continue
-            role = (u.get("role") or "").lower()
+            eid = u.get("employee_id")
             email = (u.get("work_email") or u.get("email") or "").strip() or None
             if email and "@" not in email:
                 email = None
             phone = normalize_phone_intl(u.get("mobile_number"))
-            branch = (u.get("branch") or "").strip().upper() or None
-            if role in WHOLE_COMPANY_ROLES or not branch:
-                _add(email, phone, "company", None)
+            if not email and not phone:
+                continue
+            allowed = await get_user_allowed_branches(db, eid)
+            if allowed is None:
+                _add(email, phone, [])           # global view → whole company
+            elif allowed:
+                _add(email, phone, list(allowed))  # store director/manager → their store(s)
             else:
-                _add(email, phone, "branch", branch)
+                logger.warning(
+                    f"[sales-report] skipping {eid}: branch-restricted role with no resolvable branch")
     return out
 
 
@@ -275,7 +298,7 @@ async def fire_sales_report(force: bool = False) -> dict:
                "label": f"Daily Sales · {scope_name} · {yday_disp}", "branches": branches}
         pdf_bytes, _pi = await build_pdf_for_job(job)
         kpi = await _day_kpis(yday, branches)
-        sn = (branches[0] if branches else "AllBranches").replace(" ", "_")
+        sn = "AllBranches" if not branches else "_".join(b.replace(" ", "") for b in branches)[:60]
         filename = f"Sales_Report_{yday.replace('-', '')}_{sn}.pdf"
         token = await _cache_pdf(pdf_bytes, filename)
         pdf_cache[scope_key] = (pdf_bytes, filename, kpi, token, scope_name)
@@ -287,11 +310,11 @@ async def fire_sales_report(force: bool = False) -> dict:
     wa_failures: list = []
 
     for rc in recips:
-        if rc["scope"] == "company":
-            scope_key, branches, scope_name = "__company__", [], "All Branches"
+        branches = rc.get("branches") or []
+        if not branches:
+            scope_key, scope_name = "__company__", "All Branches"
         else:
-            b = rc["branch"]
-            scope_key, branches, scope_name = f"branch::{b}", [b], b
+            scope_key, scope_name = "branch::" + "|".join(branches), ", ".join(branches)
         try:
             pdf_bytes, filename, kpi, token, scope_name = await _get_scope(scope_key, branches, scope_name)
         except Exception as e:
@@ -390,17 +413,25 @@ def start_sales_report_scheduler():
 
 @router.get("/preview")
 async def preview():
-    """Lightweight preview — yesterday's whole-company headline + resolved recipient count."""
+    """Lightweight preview — yesterday's whole-company headline + the resolved
+    recipients with the EXACT branch scope each will receive (so you can confirm
+    branch-wise reports route to the right store director)."""
     cfg = await get_scheduler("sales_report")
     yday = _yesterday_iso()
     kpi = await _day_kpis(yday, [])
     recips = await _resolve_scoped_recipients(cfg)
+    routing = [{
+        "email": r.get("email"),
+        "whatsapp": r.get("phone"),
+        "scope": "All Branches" if not r.get("branches") else ", ".join(r["branches"]),
+    } for r in recips]
     return {
         "day": yday, "day_display": _ddmmyyyy(yday),
         "whole_company_kpi": kpi,
         "recipient_count": len(recips),
         "email_recipients": [r["email"] for r in recips if r.get("email")],
         "whatsapp_recipients": [r["phone"] for r in recips if r.get("phone")],
+        "routing": routing,
         "frequency": cfg.get("frequency", "weekly"),
         "enabled": cfg.get("enabled", False),
     }

@@ -1,5 +1,14 @@
 # Nishka One - Changelog
 
+## 2026-06-18 (fork, part 4) — Daily Sales Report: per-director branch routing + preview-pod scheduler suppression (P0)
+
+**Two changes (backend-only → need prod REDEPLOY):**
+
+1. **Branch-wise Daily Sales Report to the RIGHT store director (P0 bug fix).** `routes/sales_report_scheduler._resolve_scoped_recipients` resolved each recipient's branch scope from the stale `users.branch` field — which is EMPTY for every director — so the `not branch` fallback sent every targeted director the WHOLE-COMPANY report (wrong numbers + a cross-branch privacy leak). It now resolves scope via the canonical `helpers.branch_scope.get_user_allowed_branches` (directed `db.branches.director_id` ∪ `assigned_branches` ∪ station fallback): global-view roles (coo/superadmin/chairman/hr/md/ceo), typed extra-emails and manual WhatsApp numbers stay whole-company; a store director/manager gets a report covering ONLY the branch(es) they direct/are assigned (one combined PDF, e.g. 057→MUSAFFAH+SILVER-MUSSAFAH+HAMDAN, 012→KARAMA, 043→BARSHA+KARAMA+SAFARI MALL-SHARJAH, 018→MUSAFFAH); a branch-restricted user with no resolvable branch is SKIPPED (never widened to all branches). Recipient dict now carries `branches: [...]` (was single `branch`); `fire_sales_report` builds/caches one PDF per distinct branch-set. `/api/sales-report/preview` now returns a `routing[]` array (email/whatsapp + resolved scope) so routing is verifiable without sending. Removed the now-dead `WHOLE_COMPANY_ROLES` constant. Verified: `/preview` routing + new `tests/test_sales_report_branch_routing.py` (3 pass, RUN_LIVE_DATA=1) + existing sales-report suites (7 pass). NOTE for setup: add the STORE directors by Person (012, 043, 098, 152, 057) — NOT the blanket "director" role, which also catches HO/Finance directors 105 (HO-only → empty report) & 107 (global). Store managers 065/018/017/133 also scope to their store.
+
+2. **Preview pods no longer fire background schedulers (P0, finishes prior fork's last item).** `server.py` startup wrapped ALL scheduler starts (HR, alerts, BioTime sync, scheduled reports/audits, incentive nudge, unassigned-director, morning brief, weekly radar, sales report, walk-in summary, workflow SLA) in `if not SAFETY_MODE_ENABLED:`. Several bypassed the central WhatsApp/email SAFETY_MODE guards via raw `smtplib`, so a preview pod (SAFETY_MODE=true) was sending duplicate/stale notifications to REAL users (root of the broken WhatsApp link). Now on preview it logs one warning and starts none; production (no SAFETY_MODE) starts them normally. DB seeding / index ensure / data-hygiene still run (no outbound side-effects). Verified in backend logs (warning present, zero "loop started" lines) + safety-mode endpoint true.
+
+
 ## 2026-06-18 (fork, part 3) — Broken PDF link in WhatsApp/email notifications (P0 config)
 
 **Reported:** the WhatsApp "Nishka Daily Sales" notification's PDF link pointed to a DEAD emergent
