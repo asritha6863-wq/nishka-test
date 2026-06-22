@@ -1,5 +1,31 @@
 # Nishka One - Changelog
 
+## 2026-06-22 (fork) — Transferred staff showed "Monthly Target: Not set" (portal branch filter over-filtered targets)
+
+**User report:** In the portal Sales Dashboard → Salesperson Performance for SAFARI MALL, every
+newly-transferred salesperson showed "Monthly Target: Not set" (and the branch GP-target rollup ≈ 0)
+except SUTHEESH (2,000) — even though the mobile Set-Targets screen showed their targets (BIPIN 20500,
+AFRAZ 41500, etc.). "It's not interlinked."
+
+**Root cause:** `GET /api/sales-dashboard/performance` (the portal's data source) filtered the
+`employee_sales_targets` query by `?branch`. But the Safari Mall openers transferred in recently, so
+their June target rows still carry their OLD branch (KARAMA/HAMDAN/MUSAFFAH); only SUTHEESH's row was
+under "SAFARI MALL". The salesperson roster is already branch-scoped by the shared helper, and targets
+are matched by NAME — so the extra branch filter on the target query wrongly hid every transferred
+person's target. A salesperson's monthly target belongs to the PERSON and must follow them across moves.
+
+**Fix (`routes/sales_dashboard/dashboard.py`, v213.234):** removed the `if branch: target_query["branch"]`
+filter from `/performance`. Targets are now matched by name (with the existing latest-updated dedup),
+identical to the un-filtered view and the mobile app. No data migration needed.
+
+**Verified:** branch-filtered `/performance?branch=SAFARI MALL` now resolves 13/14 targets (was 1) and the
+branch `gp_target_amount` rollup = 132,050 (was ~2,000), gp_achievement 74%. New regression test
+`tests/test_v213_234_perf_branch_filter_transferred_targets.py` (3/3 pass); existing target tests
+(v147 dedupe, v159 perf-review-matches-set-targets, v189 ranking-filter, v148 always-include) still pass.
+
+⚠️ Needs a production **REDEPLOY** (Save to GitHub → Render) to take effect — backend code change only.
+
+
 ## 2026-06-22 (fork) — Unify duplicate "SAFARI MALL" branch (canonical = SAFARI MALL, short name)
 
 **User report:** After uploading sales Excel where the Safari branch was labelled "SAFARI MALL", the

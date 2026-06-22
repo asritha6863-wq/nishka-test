@@ -57,9 +57,16 @@ async def get_performance_dashboard(
     # /excel/upload-targets flow (v200) only sets gp_target_amount; previously
     # this endpoint ignored it entirely and showed "Not set" for every row.
     # Normalize the employee_name key to UPPERCASE to match sales_invoices.sales_person.
+    #
+    # v213.234 (2026-06-22) — Do NOT filter targets by `branch`. A salesperson's
+    # monthly target belongs to the PERSON and must follow them across branch
+    # transfers. The roster (sp_map) is already branch-scoped by the shared
+    # helper, and targets are matched by NAME below. Filtering the target query
+    # by branch made transferred staff (whose target row still carries their OLD
+    # branch — e.g. Safari Mall openers with June rows under KARAMA/HAMDAN/MUSAFFAH)
+    # show "Not set" in the branch-filtered portal Salesperson-Performance view,
+    # even though the un-filtered view + the mobile app resolve them correctly.
     target_query = {"month": month, "year": year}
-    if branch:
-        target_query["branch"] = branch.upper()
 
     emp_targets = {}      # sales target
     emp_gp_targets = {}   # gp target
