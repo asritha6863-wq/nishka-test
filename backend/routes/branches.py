@@ -300,7 +300,7 @@ async def delete_branch(branch_id: str):
 
 # Branches we KEEP as-is — they're either canonical already or we want to
 # leave them untouched (e.g. third-party stores).
-_KEEP_CANONICAL = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "HO", "MEENA BAZAR", "SAFARI MALL-SHARJAH"}
+_KEEP_CANONICAL = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "HO", "MEENA BAZAR", "SAFARI MALL"}
 
 
 def _canon_branch(raw: str) -> str:

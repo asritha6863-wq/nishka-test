@@ -1,5 +1,43 @@
 # Nishka One - Changelog
 
+## 2026-06-22 (fork) — Unify duplicate "SAFARI MALL" branch (canonical = SAFARI MALL, short name)
+
+**User report:** After uploading sales Excel where the Safari branch was labelled "SAFARI MALL", the
+system showed TWO branches — "SAFARI MALL" AND "SAFARI MALL-SHARJAH" — in the Sales module, Sales
+Targets, Performance Review (separate filter chips + per-person split chips), PDFs and Top Performers;
+the long name also overcrowded the Branch-wise Performance cards.
+
+**Root cause:** the branch master was renamed to "SAFARI MALL" (short) but its internal code stayed
+"SAFARI MALL-SHARJAH"; `sales_invoices` held BOTH spellings (338 "SAFARI MALL" + 86 "SAFARI MALL-SHARJAH",
+the 86 migrated by a prior fork), ~14 users still referenced the long name, and the alias maps still
+folded everything to the LONG canonical "SAFARI MALL-SHARJAH". Aggregation paths normalised to the long
+name while raw per-branch splits kept the short name → duplicates.
+
+**Fix (user choice "a" — canonical = "SAFARI MALL"):**
+- Flipped ALL branch alias maps to fold every Safari spelling → **"SAFARI MALL"**:
+  `helpers/branch_scope.py` (`_BRANCH_ALIAS_MAP`), `routes/sales_dashboard/core.py` (`BRANCH_CANONICAL_MAP`),
+  `routes/branches.py` (`_KEEP_CANONICAL`), `routes/users.py` (`BRANCH_STANDARDIZE_MAP`),
+  `routes/employee_import.py` (`LOCATION_TO_BRANCH`).
+- **Data migration (LIVE on shared prod DB, `scripts/migrate_safari_canonical.py --commit`):** renamed
+  "SAFARI MALL-SHARJAH"/"SAFARI MALL SHARJAH" → "SAFARI MALL" in sales_invoices (86), employee_sales_targets (1),
+  walk_in_targets (1), users.branch_id (13), users.assigned_branches (3) + portal_branches (3), and the
+  masters branch code `metadata.branch_id` (so code == name, satisfying the v213.172 invariant). Post-scan = 0 remaining.
+- Updated stale test assertions (test_v213_142, test_v213_68, test_v213_156, test_branch_team_filtering).
+
+**Verified (preview, new code):** `/api/branches`, performance-review (rows/per_branch/store_cards),
+v2/dashboard (branch_breakdown/salespeople/cross_branch) all return ONLY "SAFARI MALL"; live UI Performance
+Review shows a single "SAFARI MALL · 13" chip, zero "SAFARI MALL-SHARJAH" on the page. Sales-report routing
+tests 3/3 pass.
+
+⚠️ **Data fix is LIVE on production now** (duplicate gone). The **short-name-everywhere** display needs a
+prod **REDEPLOY** (Save to GitHub → Render) — until then production's old code may still relabel "SAFARI MALL"
+as the long name in some aggregation views.
+
+NOTE (pre-existing, NOT from this change): `test_v213_142` `returns_8_unified` / MEENA-BAZAR-visibility
+assertions fail because MEENA BAZAR + SILVER-MUSSAFAH are intentionally OFF (branch off-switch) and BR005 was
+renamed to SILVER-MUSSAFAH (v213.172) — stale test data, unrelated to Safari.
+
+
 ## 2026-06-18 (fork, part 6) — Weekly Stock Radar: silenced config + broken "Run Now" button
 
 **User report: Weekly Stock Radar not sending + its "Run Now" does nothing.** Two distinct issues:

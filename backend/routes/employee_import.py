@@ -29,7 +29,8 @@ LOCATION_TO_BRANCH = {
     "HAMDAN": "Hamdan",
     "MEENA BAZAR": "Meena Bazar",
     "MUSSAFAH": "Mussafah",
-    "SAFARI MALL-SHARJAH": "SAFARI MALL-SHARJAH",
+    "SAFARI MALL-SHARJAH": "SAFARI MALL",
+    "SAFARI MALL": "SAFARI MALL",
 }
 
 # Section → department mapping (from the Excel structure)

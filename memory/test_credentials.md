@@ -40,6 +40,8 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
 - **IMPORTANT (fork env, 2026-06-18 part 4):** This fork's LIVE preview URL is **`https://nishka-one-preview-2.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN` + the pod's `preview_endpoint`; verified `/api/health`=200, `/api/branches`=200). `EXPO_PUBLIC_BACKEND_URL` in `frontend/.env` correctly points here and the app uses it. (`REACT_APP_BACKEND_URL` still shows the dead old-fork `nishka-pdf-debug` but is only a fallback and unused since EXPO_PUBLIC is set.) Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / pod `preview_endpoint` if unsure.
 
+> **SAFARI BRANCH CANONICAL NAME (2026-06-22):** The Safari branch is now ONE canonical name **"SAFARI MALL"** (short) everywhere — data + alias maps + masters code all migrated from the legacy "SAFARI MALL-SHARJAH". Director 043 / Manager 021. If any "SAFARI MALL-SHARJAH" resurfaces, re-run `python scripts/migrate_safari_canonical.py --commit`. Short-name display on production requires a REDEPLOY.
+
 > **BRANCHES TEMPORARILY OFF (2026-06-18, user request):** **MEENA BAZAR** and **SILVER-MUSSAFAH** are set `metadata.is_active=false` (Branch Management → Active toggle). They are hidden from the Sales dashboard, Walk-Ins, Set Targets/Performance, all branch pickers, and the Daily Sales Report. SAFARI MALL-SHARJAH stays ON (opening). Reversible: flip Active back ON in Branch Management. Daily Sales Report recipient 098 (MEENA BAZAR director) was removed while it's off.
 
 ## Notification Schedules — CONFIGURED LIVE (2026-06-04, shared prod DB)

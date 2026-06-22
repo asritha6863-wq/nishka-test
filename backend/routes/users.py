@@ -2025,7 +2025,7 @@ BRANCH_STANDARDIZE_MAP = {
     'Mussafah': 'MUSAFFAH', 'MUSSAFAH': 'MUSAFFAH', 'Musaffah': 'MUSAFFAH',
     'Hamdan': 'HAMDAN', 'hamdan': 'HAMDAN',
     'Meena Bazar': 'MEENA BAZAR', 'meena bazar': 'MEENA BAZAR',
-    'SAFARI MALL-SHARJAH': 'SAFARI MALL-SHARJAH',
+    'SAFARI MALL-SHARJAH': 'SAFARI MALL', 'SAFARI MALL': 'SAFARI MALL', 'Safari Mall': 'SAFARI MALL',
     'HO': 'HO', 'ho': 'HO',
 }
 
