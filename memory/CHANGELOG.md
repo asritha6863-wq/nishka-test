@@ -1,5 +1,27 @@
 # Nishka One - Changelog
 
+## 2026-06-22 (fork) — Self-heal: targets auto-stamp the employee's HOME branch on save (v213.235)
+
+**Follow-up to the "Monthly Target: Not set" fix** (so the problem can't recur):
+- **`routes/sales_dashboard/targets.py` (bulk save):** every saved target now auto-stamps the employee's
+  CURRENT canonical home branch (Employee-Management `users.branch_id` via `build_branch_override_map` +
+  `normalize_branch`) instead of trusting the client-sent branch. Combined with the existing
+  one-target-per-month consolidation sweep, a transferred employee's target can never linger under a
+  stale branch. Verified: saving BIPIN with branch="KARAMA" stored the row under "SAFARI MALL"
+  (consolidated_stale=1, audited).
+- **One-time data heal (LIVE on prod DB):** re-homed all 12 current Safari-Mall staff's **June 2026**
+  target rows from their old branches (KARAMA/HAMDAN/MUSAFFAH) → "SAFARI MALL" via the audited save path
+  (only the current month; historical attribution untouched). Now 13/13 Safari June targets sit under
+  "SAFARI MALL" → this fixes the portal Salesperson-Performance "Not set" + branch GP-target rollup on
+  production IMMEDIATELY, even before the redeploy.
+
+**Incentive visibility (answer to user Q):** total incentive per branch & per employee is on the
+Admin Portal → Sales Dashboard (branch summary cards show branch total + click-to-drill per-employee;
+the Salesperson Performance table has a per-employee Incentive column). Mobile: Incentives tab,
+Director → Incentive Audit, HR → Scheme Incentives. Incentive amounts derive from the resolved targets,
+so they become correct for Safari staff with this fix (fully on prod after redeploy).
+
+
 ## 2026-06-22 (fork) — Transferred staff showed "Monthly Target: Not set" (portal branch filter over-filtered targets)
 
 **User report:** In the portal Sales Dashboard → Salesperson Performance for SAFARI MALL, every

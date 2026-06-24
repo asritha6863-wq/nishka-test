@@ -211,6 +211,20 @@ async def set_employee_targets_bulk(
     _id_map = await resolve_salesperson_codes(
         db, [str(it.get("employee_name") or "") for it in data])
 
+    # v213.235 (2026-06-22) — Auto-stamp the canonical HOME branch
+    # (Employee-Management `users.branch_id`) on every saved target. The
+    # Set-Targets roster groups people by their CURRENT home branch, but the
+    # row used to be stored under whatever branch the client sent — so a person
+    # who transferred (e.g. a Safari Mall opener seeded under KARAMA) kept a
+    # target row under the OLD branch and the branch-filtered portal showed
+    # "Monthly Target: Not set". Stamping the home branch here means the STORED
+    # row always agrees with the roster, and the consolidation sweep below drops
+    # any leftover other-branch row → exactly one self-healing row per person.
+    from helpers.branch_attribution import build_branch_override_map as _bom_v235
+    from helpers.branch_scope import normalize_branch as _nb_v235
+    _home_map_v235 = await _bom_v235(db)
+    _home_norm_v235 = {" ".join(k.split()): v for k, v in _home_map_v235.items()}
+
     for item in data:
         emp_name = item["employee_name"].upper()
         # Skip Excel/validation artefacts (e.g. "VALID") that surface as
@@ -218,6 +232,12 @@ async def set_employee_targets_bulk(
         if emp_name.strip() in JUNK_TARGET_NAMES:
             continue
         branch = item["branch"].upper()
+        # v213.235 — override with the employee's canonical home branch when known.
+        _hb_v235 = _home_map_v235.get(emp_name) or _home_norm_v235.get(" ".join(emp_name.split()))
+        if _hb_v235:
+            _hb_canon_v235 = _nb_v235(_hb_v235)
+            if _hb_canon_v235:
+                branch = _hb_canon_v235
         month = item["month"]
         year = item["year"]
         new_sales = float(item.get("target_amount") or 0)
