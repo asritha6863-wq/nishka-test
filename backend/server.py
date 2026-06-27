@@ -19,6 +19,7 @@ from routes import (
     auth, permissions, audit, users, branches, departments, designations,
     forms, responses, schemes, notifications, settings, sops, tasks,
     tickets, targets, scores, sales, reports, portal, backup, incentive_settings,
+    incentive_pool,
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
     email_service, performance_reports, notification_center,
@@ -90,6 +91,7 @@ app.include_router(reports.router)
 app.include_router(portal.router)
 app.include_router(backup.router)
 app.include_router(incentive_settings.router)
+app.include_router(incentive_pool.router)
 app.include_router(profile_requests.router)
 app.include_router(masters.router)
 app.include_router(attendance.router)

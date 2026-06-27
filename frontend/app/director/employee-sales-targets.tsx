@@ -131,6 +131,7 @@ export default function EmployeeSalesTargets() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [gpEdits, setGpEdits] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  const [branchFilter, setBranchFilter] = useState<string>('ALL');
   // v213.163 — tappable "N pending" → show only staff missing a GP target.
   // Snapshot the pending names when enabled so rows don't vanish mid-edit as
   // the director fills each one in; they stay visible until the filter is
@@ -385,6 +386,9 @@ export default function EmployeeSalesTargets() {
     const q = search.trim().toLowerCase();
     return salespeople
       .filter(s => !q || s.sales_person.toLowerCase().includes(q) || s.branch.toLowerCase().includes(q))
+      // v213.237 — branch chip filter (Set-Targets had no way to narrow to one
+      // store; users couldn't easily find e.g. all SAFARI MALL staff).
+      .filter(s => branchFilter === 'ALL' || (s.branch || '') === branchFilter)
       // v213.163 — when the "N pending" chip is tapped, narrow to the snapshot
       // of staff who had no GP target at toggle-time.
       .filter(s => !pendingOnly || pendingSnapshot.has(s.sales_person))
@@ -392,7 +396,14 @@ export default function EmployeeSalesTargets() {
       // profitable salespeople at the top when assigning targets. Falls back
       // to sales as tiebreaker.
       .sort((a, b) => ((b.total_profit || 0) - (a.total_profit || 0)) || ((b.total_sales || 0) - (a.total_sales || 0)));
-  }, [salespeople, search, pendingOnly, pendingSnapshot]);
+  }, [salespeople, search, branchFilter, pendingOnly, pendingSnapshot]);
+
+  // Distinct branches present in the current roster (for the branch chips).
+  const branchOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of salespeople) { if (s.branch) set.add(s.branch); }
+    return Array.from(set).sort();
+  }, [salespeople]);
 
   // Toggle the "show only pending targets" filter. Snapshots the currently
   // missing names on enable so the list stays stable while editing.
@@ -946,6 +957,37 @@ export default function EmployeeSalesTargets() {
                 </TouchableOpacity>
               )}
             </View>
+
+            {/* v213.237 — branch filter chips */}
+            {branchOptions.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginBottom: 10 }}
+                contentContainerStyle={{ paddingRight: 8 }}
+              >
+                {['ALL', ...branchOptions].map(b => {
+                  const active = branchFilter === b;
+                  return (
+                    <TouchableOpacity
+                      key={b}
+                      onPress={() => setBranchFilter(b)}
+                      testID={`est-branch-chip-${b.replace(/\s+/g, '-').toLowerCase()}`}
+                      style={{
+                        paddingVertical: 6, paddingHorizontal: 14, borderRadius: 999,
+                        borderWidth: 1, marginRight: 8,
+                        borderColor: active ? Colors.primary : (Colors.border || '#E5E7EB'),
+                        backgroundColor: active ? Colors.primary : 'transparent',
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: active ? '#fff' : Colors.textSecondary }}>
+                        {b === 'ALL' ? 'All branches' : b}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
 
             {/* Header strip — now reflects the stacked row layout
                 (name on its own line, metrics below). */}

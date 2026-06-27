@@ -70,6 +70,10 @@ class IncentiveSettingCreate(BaseModel):
     pool_ho_pct: Optional[float] = Field(None, description="%% of the common pool redistributed to head-office staff.")
     special_duty_aed_per_day: Optional[float] = Field(None, description="AED compensation per day for store staff assigned to HO/IT/SCM/HR/Accounts.")
     scheme_first_installment_pct: Optional[float] = Field(None, description="%% of first instalment paid out as scheme incentive (retention rules applied separately).")
+    # 27/06/2026 — 3-way GROSS split (configurable). direct + store_pool + ho_pool = 100.
+    split_direct_pct: Optional[float] = Field(None, description="%% of GROSS incentive paid directly to the selling employee (default 75).")
+    split_store_pool_pct: Optional[float] = Field(None, description="%% of GROSS that goes to the store support pool (mgr/cashier/GRE), distributed store-wise (default 20).")
+    split_ho_pool_pct: Optional[float] = Field(None, description="%% of GROSS that goes to the company-wide Head-Office pool (default 5).")
 
 class IncentiveSettingUpdate(BaseModel):
     name: Optional[str] = None
@@ -85,6 +89,9 @@ class IncentiveSettingUpdate(BaseModel):
     pool_ho_pct: Optional[float] = None
     special_duty_aed_per_day: Optional[float] = None
     scheme_first_installment_pct: Optional[float] = None
+    split_direct_pct: Optional[float] = None
+    split_store_pool_pct: Optional[float] = None
+    split_ho_pool_pct: Optional[float] = None
 
 
 # --- Default Structures ---

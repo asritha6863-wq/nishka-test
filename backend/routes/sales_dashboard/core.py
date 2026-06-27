@@ -153,6 +153,10 @@ def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
             "direct_to_staff": 0.0,
             "common_pool_contribution": 0.0,
             "common_pool_pct": pool_pct_for_floor,
+            "store_pool_contribution": 0.0,
+            "store_pool_pct": setting.get("split_store_pool_pct") or 0,
+            "ho_pool_contribution": 0.0,
+            "ho_pool_pct": setting.get("split_ho_pool_pct") or 0,
             "total_incentive": 0.0,
         }
 
@@ -233,13 +237,25 @@ def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
     pieces_incentive = max(0.0, pieces_incentive)
     gross = gold_incentive + diamond_incentive + precious_incentive + uncut_incentive + bills_incentive + pieces_incentive
 
-    # Common-pool contribution — 25% of gross goes to the team pool when the
-    # new policy is in force; remainder is the salesperson's direct payout.
-    pool_pct = setting.get("common_pool_pct")
-    if pool_pct is None:
-        pool_pct = 0  # legacy behaviour — no pool
-    pool_pct = max(0.0, min(100.0, float(pool_pct)))
-    pool_contribution = gross * pool_pct / 100.0
+    # ---- Pool split (v213.237, 27/06/2026 policy) -------------------------
+    # Of each salesperson's GROSS incentive:
+    #   • direct (remainder)      → paid to the salesperson (their app)
+    #   • split_store_pool_pct    → that store's support pool (mgr/cashier/GRE)
+    #   • split_ho_pool_pct       → company-wide Head-Office pool
+    # All %s are of GROSS and configurable on the active setting. When the new
+    # fields are absent we fall back to the legacy single common_pool_pct model.
+    store_pct = setting.get("split_store_pool_pct")
+    ho_pct = setting.get("split_ho_pool_pct")
+    if store_pct is None and ho_pct is None:
+        legacy_pool = setting.get("common_pool_pct")
+        legacy_pool = 0 if legacy_pool is None else max(0.0, min(100.0, float(legacy_pool)))
+        store_pct, ho_pct = legacy_pool, 0.0
+    store_pct = max(0.0, min(100.0, float(store_pct or 0)))
+    ho_pct = max(0.0, min(100.0, float(ho_pct or 0)))
+    pool_pct = min(100.0, store_pct + ho_pct)
+    store_pool_contribution = gross * store_pct / 100.0
+    ho_pool_contribution = gross * ho_pct / 100.0
+    pool_contribution = store_pool_contribution + ho_pool_contribution
     direct_to_staff = gross - pool_contribution
 
     return {
@@ -258,6 +274,10 @@ def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
         "direct_to_staff": round(direct_to_staff, 2),
         "common_pool_contribution": round(pool_contribution, 2),
         "common_pool_pct": pool_pct,
+        "store_pool_contribution": round(store_pool_contribution, 2),
+        "store_pool_pct": store_pct,
+        "ho_pool_contribution": round(ho_pool_contribution, 2),
+        "ho_pool_pct": ho_pct,
         # total_incentive kept for backwards compatibility with existing UI —
         # under the new policy it represents the DIRECT payout (after pool).
         "total_incentive": round(direct_to_staff if pool_pct > 0 else gross, 2),
