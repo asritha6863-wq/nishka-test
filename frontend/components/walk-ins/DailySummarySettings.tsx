@@ -178,7 +178,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
       const r = await api.post(`/walk-ins/daily-summary/test-template?employee_id=${eid}`, body);
       const d = r.data || {};
       notify(d.accepted ? 'Test sent ✓' : 'Not delivered',
-        `${scope === 'coo' ? 'Combined' : 'Per-store (KARAMA)'} template "${d.template_name}" → ${d.to}.\n\n${d.note || d.detail || ''}`);
+        `${scope === 'coo' ? 'Combined' : 'Per-store (KARAMA)'} template "${d.template_name}" → ${d.to}.\n\n${d.note || d.detail || ''}`); // date-fmt-ok (recipient, not a date)
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed to send test'); }
     setSaving(false);
   };

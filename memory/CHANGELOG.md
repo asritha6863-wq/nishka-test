@@ -1,5 +1,52 @@
 # Nishka One - Changelog
 
+## 2026-06-22 (fork) — New "Gold and Others" incentive policy wired end-to-end (v213.236)
+
+**User uploaded the new sales incentive policy PDF.** The incentive ENGINE already supported the new
+fields, but the saved settings had `gold_gp_rate`, `other_gp_rate`, `pieces_aed` all = 0 and the
+Settings **edit form** had no inputs for them (it still showed the old Diamond/Precious/Uncut % columns
+and never saved the new fields → they reset to 0). So "Other" categories, gold-GP% and pieces paid nothing.
+
+**User decisions:** gold incentive = (Gold GP Rate % × gold GP) **+** (AED/gram × gold weight), summed —
+gold = coins + jewellery, any purity. "Other GP Rate" = single % across COMBINED diamond+platinum+
+precious+uncut GP. **"No. of Pieces" = AED 1 per piece/item sold** (any article) → `pieces_aed`.
+Eligibility 30%, pool 75/25 (store 75 / HO 25), special duty AED 40/day.
+
+**Changes:**
+- `routes/sales_dashboard/core.py` — slab matching is now **max-EXCLUSIVE** (`mn <= a < mx`) so
+  contiguous bands route boundaries UP: exactly 100% → the "100%+" top slab, 50% → the 50-75 band.
+  Updated `DEFAULT_TARGET_SLABS` to the new policy.
+- `routes/incentive_settings.py` — `DEFAULT_TARGET_SLABS` updated to the new policy.
+- `static/js/admin-incentives.js` — Settings **edit form** now has columns: Min%, Max%, **Pieces (AED)**,
+  **Gold GP Rate (%)**, **Gold (AED/gm)**, **Other GP Rate (%)**; `_incCollectFormData` saves the new
+  fields (legacy diamond/precious/uncut/bills written as 0).
+- `frontend/components/walk-ins/DailySummarySettings.tsx:181` — added `date-fmt-ok` bypass; the portal
+  "Guards failing: check-dates" badge was a false positive (`${d.to}` is a recipient, not a date).
+  Build-status now **all_green**.
+- **Live DB (immediate):** active global setting "Monthly Sales & Scheme Incentive Policy" slabs set to
+  the policy values (pieces 1.0; gold GP 1.00/1.25/1.50/1.75%; gold 0.10/0.15/0.20/0.25 per gram;
+  other GP 2.00/2.50/3.00/3.25%). Eligibility 30, pool 25, store 75, HO 25, special-duty 40.
+
+**Verified:** worked example (50% → slab 50-75; gold 3000 GP + 100g → 37.5+15=52.5; other 2000 → 50;
+30 pieces → 30; **gross 132.5**, direct 99.38 / pool 33.12). 100% → top slab. Eligible employees now show
+correct incentives via /performance + v2/dashboard (RAMSAD 76% → AED 298.78 direct). Settings edit form
+renders + persists the new columns (screenshot-verified). New-policy/summary tests (v170, v174, v163) pass.
+
+**NOTE — not regressions from this change:**
+- `test_incentive_breakdown_v175` / `test_incentive_gcgb_inclusion_v180` (6 tests) fail because their
+  pinned May-2026 subjects (Asmita 050, Suresh) now have NO May target → achievement 0% → not eligible
+  (data drift). The engine is correct.
+- `test_incentive_audit_v176` branch-filter: the Incentive Audit filters by SALES branch but displays
+  HOME branch, so a Safari-home employee with KARAMA cross-branch sales appears under a KARAMA filter
+  (surfaced by the 22/06 Safari re-homing). Separate attribution-semantics item.
+- **Incentive amounts are GROSS; each person takes home 75% (direct), 25% → common pool** — per policy.
+- **Standalone "Incentive Calculator" page (`/calculate`) still uses OLD math** (divides gold by 100,
+  uses sale-value not GP) — separate what-if tool, NOT the employee-facing incentive. Flagged for follow-up.
+
+⚠️ Engine + data changes work on the CURRENT deployed engine immediately (rates are data). The Settings
+**edit-form** UI + boundary/default code changes need a production **REDEPLOY** to go live.
+
+
 ## 2026-06-22 (fork) — Self-heal: targets auto-stamp the employee's HOME branch on save (v213.235)
 
 **Follow-up to the "Monthly Target: Not set" fix** (so the problem can't recur):

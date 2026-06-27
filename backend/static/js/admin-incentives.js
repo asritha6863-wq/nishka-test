@@ -224,13 +224,12 @@ function _renderIncForm(c, data) {
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:1px solid #F0D4DB;padding-bottom:6px">Target Achievement Slabs</h4>';
   html += '<p style="font-size:12px;color:#666;margin:0 0 8px">Enter 0 in any field to skip that category for the slab</p>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px" id="inc-slabs-table">';
-  html += '<tr style="background:#F8E8EC"><th style="padding:8px;border:1px solid #eee;width:70px">Min %</th>';
-  html += '<th style="padding:8px;border:1px solid #eee;width:70px">Max %</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Gold (per GM)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Diamond (%)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Precious (%)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Uncut (%)</th>';
-  html += '<th style="padding:8px;border:1px solid #eee">Bills (per Bill)</th>';
+  html += '<tr style="background:#F8E8EC"><th style="padding:8px;border:1px solid #eee;width:64px">Min %</th>';
+  html += '<th style="padding:8px;border:1px solid #eee;width:64px">Max %</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Pieces (AED)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Gold GP Rate (%)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Gold (AED/gm)</th>';
+  html += '<th style="padding:8px;border:1px solid #eee">Other GP Rate (%)</th>';
   html += '<th style="padding:8px;border:1px solid #eee;width:36px"></th></tr>';
   (_incFormData.target_slabs||[]).forEach((sl, i) => {
     html += _incSlabRow(sl, i);
@@ -264,13 +263,13 @@ function _renderIncForm(c, data) {
 
 function _incSlabRow(sl, i) {
   const maxVal = sl.max_achievement === null ? '' : sl.max_achievement;
-  return '<tr><td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.min_achievement+'" class="inc-slab-min" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+maxVal+'" placeholder="No limit" class="inc-slab-max" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.gold_fills_per_gm||0)+'" class="inc-slab-gold" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center;font-weight:600;color:#C04365"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.diamond_pct||0)+'" class="inc-slab-diamond" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.precious_pct||0)+'" class="inc-slab-precious" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.uncut_pct||0)+'" class="inc-slab-uncut" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center"></td>'
-    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.bills_incentive_per_bill||0)+'" class="inc-slab-bills" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center;font-weight:600;color:#1565C0"></td>'
+  const inp = 'width:100%;padding:6px;border:1px solid #ddd;border-radius:4px;box-sizing:border-box;text-align:center';
+  return '<tr><td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+sl.min_achievement+'" class="inc-slab-min" style="'+inp+'"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+maxVal+'" placeholder="No limit" class="inc-slab-max" style="'+inp+'"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.pieces_aed||0)+'" class="inc-slab-pieces" style="'+inp+';font-weight:600;color:#1565C0"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.gold_gp_rate||0)+'" class="inc-slab-goldgp" style="'+inp+';font-weight:600;color:#166534"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.gold_fills_per_gm||0)+'" class="inc-slab-gold" style="'+inp+';font-weight:600;color:#C04365"></td>'
+    +'<td style="border:1px solid #eee;padding:4px"><input type="number" step="0.01" value="'+(sl.other_gp_rate||0)+'" class="inc-slab-other" style="'+inp+';font-weight:600;color:#1E3A8A"></td>'
     +'<td style="border:1px solid #eee;padding:4px;text-align:center"><button onclick="_incRemoveSlab(this)" style="background:#f4433620;color:#C62828;border:1px solid #f44336;border-radius:4px;cursor:pointer;padding:2px 6px;font-size:14px">x</button></td></tr>';
 }
 
@@ -285,7 +284,7 @@ function _incGPRow(gp, i) {
 function _incAddSlab() {
   const tbl = document.getElementById('inc-slabs-table');
   const temp = document.createElement('tbody');
-  temp.innerHTML = _incSlabRow({min_achievement:0, max_achievement:null, gold_fills_per_gm:0, diamond_pct:0, precious_pct:0, uncut_pct:0, bills_incentive_per_bill:0}, 0);
+  temp.innerHTML = _incSlabRow({min_achievement:0, max_achievement:null, pieces_aed:0, gold_gp_rate:0, gold_fills_per_gm:0, other_gp_rate:0}, 0);
   tbl.appendChild(temp.firstChild);
 }
 
@@ -340,24 +339,23 @@ function _incCollectFormData() {
   const targetSlabs = [];
   slabRows.forEach(row => {
     const inputs = row.querySelectorAll('input[type="number"]');
-    if (inputs.length >= 7) {
+    if (inputs.length >= 6) {
       const slab = {
         min_achievement: parseFloat(inputs[0].value) || 0,
         max_achievement: inputs[1].value === '' ? null : parseFloat(inputs[1].value),
-        gold_fills_per_gm: parseFloat(inputs[2].value) || 0,
-        diamond_pct: parseFloat(inputs[3].value) || 0,
-        precious_pct: parseFloat(inputs[4].value) || 0,
-        uncut_pct: parseFloat(inputs[5].value) || 0,
-        bills_incentive_per_bill: parseFloat(inputs[6].value) || 0,
+        pieces_aed: parseFloat(inputs[2].value) || 0,
+        gold_gp_rate: parseFloat(inputs[3].value) || 0,
+        gold_fills_per_gm: parseFloat(inputs[4].value) || 0,
+        other_gp_rate: parseFloat(inputs[5].value) || 0,
+        // legacy per-category fields retired by the 22/06/2026 policy
+        diamond_pct: 0, precious_pct: 0, uncut_pct: 0, bills_incentive_per_bill: 0,
       };
 
-      // Validate mandatory categories have non-zero values
-      const catMap = {gold:'gold_fills_per_gm', diamond:'diamond_pct', precious:'precious_pct', uncut:'uncut_pct', bills:'bills_incentive_per_bill'};
-      for (const [cat, field] of Object.entries(catMap)) {
-        if (categoryConfig[cat]?.mandatory && categoryConfig[cat]?.enabled && slab[field] === 0) {
-          alert(cat.charAt(0).toUpperCase()+cat.slice(1)+' is marked mandatory but has 0 value in slab '+(targetSlabs.length+1));
-          return;
-        }
+      // If Gold is marked mandatory it must carry a weight rate or a GP rate.
+      if (categoryConfig['gold']?.mandatory && categoryConfig['gold']?.enabled
+          && slab.gold_fills_per_gm === 0 && slab.gold_gp_rate === 0) {
+        alert('Gold is marked mandatory but has 0 in slab '+(targetSlabs.length+1));
+        return;
       }
 
       targetSlabs.push(slab);

@@ -164,7 +164,11 @@ def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
             if achievement_pct >= mn:
                 matched_slab = slab
                 break
-        elif mn <= achievement_pct <= mx:
+        elif mn <= achievement_pct < mx:
+            # Max is EXCLUSIVE so contiguous policy bands (30-50, 50-75, 75-100,
+            # 100+) route a boundary value to the HIGHER slab — e.g. exactly
+            # 100% lands in the "100% and above" top slab, and 50% in the 50-75
+            # band (per the 22/06/2026 Gold-and-Others policy).
             matched_slab = slab
             break
 

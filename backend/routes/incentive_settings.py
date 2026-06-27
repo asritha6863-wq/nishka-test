@@ -99,10 +99,13 @@ DEFAULT_CATEGORY_CONFIG = {
 }
 
 DEFAULT_TARGET_SLABS = [
-    {"min_achievement": 0, "max_achievement": 59.99, "gold_fills_per_gm": 15, "diamond_pct": 0.50, "precious_pct": 0.50, "uncut_pct": 0.50, "bills_incentive_per_bill": 0},
-    {"min_achievement": 60, "max_achievement": 79.99, "gold_fills_per_gm": 25, "diamond_pct": 0.75, "precious_pct": 0.75, "uncut_pct": 0.75, "bills_incentive_per_bill": 0},
-    {"min_achievement": 80, "max_achievement": 99.99, "gold_fills_per_gm": 40, "diamond_pct": 1.00, "precious_pct": 1.00, "uncut_pct": 1.00, "bills_incentive_per_bill": 0},
-    {"min_achievement": 100, "max_achievement": None, "gold_fills_per_gm": 50, "diamond_pct": 1.25, "precious_pct": 1.25, "uncut_pct": 1.25, "bills_incentive_per_bill": 0},
+    # 22/06/2026 "Gold and Others" policy. Per slab: AED/piece, % of gold GP,
+    # AED/gram of gold weight, and a single % across combined diamond+platinum+
+    # precious+uncut GP. Eligibility floor (30%) + 75/25 pool live on the setting.
+    {"min_achievement": 30, "max_achievement": 50, "pieces_aed": 1.0, "gold_gp_rate": 1.00, "gold_fills_per_gm": 0.10, "other_gp_rate": 2.00, "diamond_pct": 0, "precious_pct": 0, "uncut_pct": 0, "bills_incentive_per_bill": 0, "description": "Entry Level"},
+    {"min_achievement": 50, "max_achievement": 75, "pieces_aed": 1.0, "gold_gp_rate": 1.25, "gold_fills_per_gm": 0.15, "other_gp_rate": 2.50, "diamond_pct": 0, "precious_pct": 0, "uncut_pct": 0, "bills_incentive_per_bill": 0, "description": "Standard"},
+    {"min_achievement": 75, "max_achievement": 100, "pieces_aed": 1.0, "gold_gp_rate": 1.50, "gold_fills_per_gm": 0.20, "other_gp_rate": 3.00, "diamond_pct": 0, "precious_pct": 0, "uncut_pct": 0, "bills_incentive_per_bill": 0, "description": "High Performer"},
+    {"min_achievement": 100, "max_achievement": None, "pieces_aed": 1.0, "gold_gp_rate": 1.75, "gold_fills_per_gm": 0.25, "other_gp_rate": 3.25, "diamond_pct": 0, "precious_pct": 0, "uncut_pct": 0, "bills_incentive_per_bill": 0, "description": "Top Performer"},
 ]
 
 DEFAULT_GP_SLABS = [
