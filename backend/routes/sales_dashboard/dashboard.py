@@ -172,16 +172,18 @@ async def get_performance_dashboard(
             "sales_target_amount": sales_target,
             "target_metric": target_metric,
             "achievement_pct": round(achievement_pct, 1),
+            "gp_achievement_pct": round((s["total_profit"] / gp_target * 100) if gp_target > 0 else 0, 1),
+            "gp_target_amount": round(gp_target, 2),
+            "total_pieces": s.get("total_pieces", 0),
             "incentive": incentive,
             "categories": s["categories"]
         })
 
-    # Sort by total_sales descending (ranking)
-    # Rank by GP (total_profit) descending — the company optimises for
-    # profitability, not raw turnover. A salesperson doing AED 144k at
-    # 35% margin (~51k GP) outranks one doing AED 442k at 4% margin
-    # (~17k GP). Ties broken by raw sales so the leaderboard is stable.
-    results.sort(key=lambda x: (x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
+    # Rank by GP-target ACHIEVEMENT % descending (highest achiever first), per the
+    # 27/06/2026 policy — staff are recognised by how well they hit their GP target,
+    # not by raw GP/turnover. Ties broken by GP then sales. Salespeople with no GP
+    # target (achievement 0) naturally fall to the bottom.
+    results.sort(key=lambda x: (x.get("gp_achievement_pct", 0), x.get("total_profit", 0), x.get("total_sales", 0)), reverse=True)
 
     # Add rank
     for i, r in enumerate(results):

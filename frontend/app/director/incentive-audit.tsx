@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, RefreshControl, Platform, Alert, Modal,
@@ -58,6 +58,10 @@ export default function IncentiveAuditPage() {
     pool_pct: number;
     direct_share_pct: number;
   } | null>(null);
+
+  // Client-side branch view (filter + grouping). 'ALL' shows every branch
+  // grouped under headers; pick a branch to focus one store.
+  const [branchFilter, setBranchFilter] = useState<string>('ALL');
 
   // Notification state — companion feature to the audit table. Lets the
   // director / HR ping every underpaid salesperson via Expo Push + the
@@ -181,8 +185,30 @@ export default function IncentiveAuditPage() {
     }
   };
 
-  const branches = ['', 'AL Karama', 'Hamdan', 'Barsha', 'Musaffah'];
   const isSuperAdmin = user?.role === 'superadmin';
+
+  // Branch options derived from the actual loaded data (canonical names),
+  // and rows grouped by branch, each branch ranked by total top-up owed.
+  const branchOptions = useMemo(() => {
+    const set = new Set<string>();
+    (data?.salespeople || []).forEach(p => p.branch && set.add(p.branch));
+    return ['ALL', ...Array.from(set).sort()];
+  }, [data]);
+
+  const groupedAudit = useMemo(() => {
+    const rows = (data?.salespeople || []).filter(p => branchFilter === 'ALL' || p.branch === branchFilter);
+    const map: Record<string, AuditRow[]> = {};
+    rows.forEach(p => { (map[p.branch] = map[p.branch] || []).push(p); });
+    return Object.entries(map)
+      .map(([br, rs]) => ({
+        branch: br,
+        rows: rs,
+        topup: rs.reduce((a, r) => a + (r.topup_owed || 0), 0),
+        now: rs.reduce((a, r) => a + (r.direct_now || 0), 0),
+        count: rs.length,
+      }))
+      .sort((a, b) => b.topup - a.topup);
+  }, [data, branchFilter]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -234,17 +260,17 @@ export default function IncentiveAuditPage() {
         </TouchableOpacity>
       </View>
 
-      {isSuperAdmin && (
+      {branchOptions.length > 2 && (
         <View style={styles.branchChipRow}>
-          {branches.map(b => (
+          {branchOptions.map(b => (
             <TouchableOpacity
-              key={b || 'ALL'}
-              onPress={() => setBranch(b)}
-              style={[styles.branchChip, branch === b && styles.branchChipActive]}
-              testID={`audit-branch-${b || 'all'}`}
+              key={b}
+              onPress={() => setBranchFilter(b)}
+              style={[styles.branchChip, branchFilter === b && styles.branchChipActive]}
+              testID={`audit-branch-${b === 'ALL' ? 'all' : b}`}
             >
-              <Text style={[styles.branchChipText, branch === b && styles.branchChipTextActive]}>
-                {b || 'All branches'}
+              <Text style={[styles.branchChipText, branchFilter === b && styles.branchChipTextActive]}>
+                {b === 'ALL' ? 'All branches' : b}
               </Text>
             </TouchableOpacity>
           ))}
@@ -312,34 +338,41 @@ export default function IncentiveAuditPage() {
             <View style={styles.tableHeader}>
               <Text style={[styles.th, { flex: 1.6 }]}>Salesperson</Text>
               <Text style={[styles.th, { width: 50, textAlign: 'right' }]}>Pcs</Text>
-              <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>Now</Text>
+              <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>Incentive</Text>
               <Text style={[styles.th, { flex: 1, textAlign: 'right', color: '#B91C1C' }]}>Top-up</Text>
             </View>
 
-            {data.salespeople.map((p, idx) => (
-              <View key={`${p.name}-${idx}`} style={styles.row} testID={`audit-row-${idx}`}>
-                <View style={{ flex: 1.6 }}>
-                  <Text style={styles.rowName} numberOfLines={1}>{p.name}</Text>
-                  <Text style={styles.rowMeta}>
-                    {p.employee_id || '—'} · {p.branch} · {p.achievement_pct}%
-                  </Text>
-                </View>
-                <Text style={[styles.cell, { width: 50, textAlign: 'right' }]}>{p.total_pieces}</Text>
-                <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                  <Aed amount={p.direct_now} size={11} color={Colors.textPrimary} bold />
+            {groupedAudit.map((g) => (
+              <View key={g.branch}>
+                <View style={styles.branchGroupHeader} testID={`audit-branch-section-${g.branch}`}>
+                  <Text style={styles.branchGroupTitle}>{g.branch} · {g.count} staff</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={styles.beforeLbl}>was </Text>
-                    <Aed amount={p.direct_before_fix} size={9} color={Colors.textSecondary} />
+                    <Text style={styles.branchGroupSub}>Top-up </Text>
+                    <Aed amount={g.topup} size={12} color="#B91C1C" bold />
                   </View>
                 </View>
-                <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                  <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={styles.beforeLbl}>+ </Text>
-                    <DirhamSymbol size={8} color={Colors.textSecondary} />
-                    <Text style={styles.beforeLbl}> {p.pieces_incentive.toFixed(2)} pcs</Text>
+                {g.rows.map((p, idx) => (
+                  <View key={`${p.name}-${idx}`} style={styles.row} testID={`audit-row-${idx}`}>
+                    <View style={{ flex: 1.6 }}>
+                      <Text style={styles.rowName} numberOfLines={1}>{p.name}</Text>
+                      <Text style={styles.rowMeta}>
+                        {p.employee_id || '—'} · {p.branch} · {p.achievement_pct}%
+                      </Text>
+                    </View>
+                    <Text style={[styles.cell, { width: 50, textAlign: 'right' }]}>{p.total_pieces}</Text>
+                    <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                      <Aed amount={p.direct_now} size={11} color={Colors.textPrimary} bold />
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Text style={styles.beforeLbl}>was </Text>
+                        <Aed amount={p.direct_before_fix} size={9} color={Colors.textSecondary} />
+                      </View>
+                    </View>
+                    <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                      <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
+                      <Text style={styles.beforeLbl}>+{p.total_pieces} pcs uncredited</Text>
+                    </View>
                   </View>
-                </View>
+                ))}
               </View>
             ))}
 
@@ -464,6 +497,13 @@ const styles = StyleSheet.create({
   branchChipActive: { backgroundColor: Colors.primary },
   branchChipText: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
   branchChipTextActive: { color: '#FFF' },
+  branchGroupHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    backgroundColor: '#FEF2F2', borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12,
+    marginTop: 12, marginBottom: 4, borderLeftWidth: 3, borderLeftColor: '#B91C1C',
+  },
+  branchGroupTitle: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
+  branchGroupSub: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
   centerStatus: { alignItems: 'center', justifyContent: 'center', padding: 48, gap: 8 },
   loadingText: { fontSize: 12, color: Colors.textSecondary, marginTop: 8 },
   emptyText: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, marginTop: 8 },

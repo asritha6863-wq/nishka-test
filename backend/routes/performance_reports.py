@@ -121,57 +121,69 @@ async def generate_report_data(month: int, year: int) -> dict:
     result = await db[SALES_COL].aggregate(pipeline).to_list(None)
     facets = result[0] if result else {"by_branch": [], "by_person": [], "overall": []}
 
-    # Get targets
-    branch_targets = {}
-    async for t in db[BRANCH_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
-        if t.get("branch"):
-            branch_targets[t["branch"]] = t.get("target_amount") or t.get("amount") or 0
-
-    emp_targets = {}
+    # Targets — GP-based (the company sets GP targets on staff; branch *sales*
+    # targets are largely unset, which previously made every branch read 0%).
+    # Branch GP target = Σ of that branch's salespeople GP targets.
+    emp_gp_targets = {}
+    _best = {}
     async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
         nm = t.get("employee_name") or t.get("employee_full_name")
-        if nm:
-            emp_targets[nm] = t.get("target_amount") or 0
+        if not nm:
+            continue
+        ua = str(t.get("updated_at") or "")
+        if nm not in _best or ua >= _best[nm]:
+            _best[nm] = ua
+            emp_gp_targets[nm] = float(t.get("gp_target_amount") or 0)
 
-    # Build branch data
+    branch_gp_targets = {}
+    for p in facets["by_person"]:
+        br = p["_id"]["branch"]
+        branch_gp_targets[br] = branch_gp_targets.get(br, 0) + emp_gp_targets.get(p["_id"]["sp"], 0)
+
+    # Build branch data — achievement = branch GP ÷ branch GP target
     branches = []
     for b in facets["by_branch"]:
-        target = branch_targets.get(b["_id"], 0)
-        sales = round(b["sales_amount"], 2)
-        achievement = round((sales / target * 100) if target > 0 else 0, 1)
+        gp_target = round(branch_gp_targets.get(b["_id"], 0), 2)
+        profit = round(b["profit"], 2)
+        achievement = round((profit / gp_target * 100) if gp_target > 0 else 0, 1)
         branches.append({
             "branch": b["_id"],
-            "sales": sales,
+            "sales": round(b["sales_amount"], 2),
             "net_amount": round(b["net_amount"], 2),
-            "profit": round(b["profit"], 2),
+            "profit": profit,
             "gross_wt": round(b["gross_wt"], 3),
             "bills": len(b["invoices"]),
             "salespeople_count": len(b["salespeople"]),
-            "target": target,
-            "achievement_pct": achievement
+            "target": gp_target,            # GP target (sum of staff GP targets)
+            "achievement_pct": achievement  # GP-based
         })
+    # Rank branches by GP achievement % (highest first)
+    branches.sort(key=lambda x: x["achievement_pct"], reverse=True)
 
-    # Build top performers
+    # Build performers — achievement = person GP ÷ person GP target
     performers = []
     for p in facets["by_person"]:
-        target = emp_targets.get(p["_id"]["sp"], 0)
-        sales = round(p["sales_amount"], 2)
-        achievement = round((sales / target * 100) if target > 0 else 0, 1)
+        gp_target = round(emp_gp_targets.get(p["_id"]["sp"], 0), 2)
+        profit = round(p["profit"], 2)
+        achievement = round((profit / gp_target * 100) if gp_target > 0 else 0, 1)
         performers.append({
             "name": p["_id"]["sp"],
             "branch": p["_id"]["branch"],
-            "sales": sales,
-            "profit": round(p["profit"], 2),
+            "sales": round(p["sales_amount"], 2),
+            "profit": profit,
             "bills": len(p["invoices"]),
             "gross_wt": round(p["gross_wt"], 3),
-            "target": target,
+            "target": gp_target,
             "achievement_pct": achievement
         })
+    # Rank performers by GP achievement % (highest first); no-target (0%) fall last
+    performers.sort(key=lambda x: x["achievement_pct"], reverse=True)
 
     # Overall
     overall = facets["overall"][0] if facets["overall"] else {}
-    total_target = sum(branch_targets.values())
+    total_gp_target = round(sum(branch_gp_targets.values()), 2)
     total_sales = round(overall.get("sales_amount", 0), 2)
+    total_profit = round(overall.get("profit", 0), 2)
 
     return {
         "month": month,
@@ -181,11 +193,11 @@ async def generate_report_data(month: int, year: int) -> dict:
         "overall": {
             "total_sales": total_sales,
             "total_net": round(overall.get("net_amount", 0), 2),
-            "total_profit": round(overall.get("profit", 0), 2),
+            "total_profit": total_profit,
             "total_gross_wt": round(overall.get("gross_wt", 0), 3),
             "total_bills": len(overall.get("invoices", [])),
-            "total_target": total_target,
-            "achievement_pct": round((total_sales / total_target * 100) if total_target > 0 else 0, 1)
+            "total_target": total_gp_target,
+            "achievement_pct": round((total_profit / total_gp_target * 100) if total_gp_target > 0 else 0, 1)
         },
         "branches": branches,
         "top_performers": performers[:10],
@@ -291,8 +303,8 @@ def build_report_html(report_data: dict, ai_summary: str = "", settings: dict = 
         <thead><tr style="background:#1a1a2e;color:#fff">
             <th style="padding:8px;text-align:left">Branch</th>
             <th style="padding:8px;text-align:right">Sales (AED)</th>
-            <th style="padding:8px;text-align:right">Target (AED)</th>
-            <th style="padding:8px;text-align:center">Achievement</th>
+            <th style="padding:8px;text-align:right">GP Target (AED)</th>
+            <th style="padding:8px;text-align:center">GP Achievement</th>
             <th style="padding:8px;text-align:right">Profit (AED)</th>
             <th style="padding:8px;text-align:right">Gross Wt</th>
             <th style="padding:8px;text-align:center">Bills</th>
@@ -325,7 +337,7 @@ def build_report_html(report_data: dict, ai_summary: str = "", settings: dict = 
             <th style="padding:8px;text-align:left">Branch</th>
             <th style="padding:8px;text-align:right">Sales (AED)</th>
             <th style="padding:8px;text-align:right">Profit (AED)</th>
-            <th style="padding:8px;text-align:center">Achievement</th>
+            <th style="padding:8px;text-align:center">GP Achievement</th>
         </tr></thead><tbody>"""
 
         medals = ['', '#FFD700', '#C0C0C0', '#CD7F32']

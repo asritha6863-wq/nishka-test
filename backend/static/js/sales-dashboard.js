@@ -891,8 +891,8 @@ function renderDashboardContent(data, month, year) {
   // un-prorated full-month uploaded target. User was confused when the
   // mobile app (custom date range) showed prorated values that didn't
   // match what they saw here.
-  html += '<th style="padding:10px 8px;text-align:right" title="The full-month uploaded target. The mobile app may show a prorated value when a custom date range is active — see &quot;Monthly: AED …&quot; caption on each card.">Monthly Target (AED) ℹ</th>';
-  html += '<th style="padding:10px 8px;text-align:center;width:120px">Achievement</th>';
+  html += '<th style="padding:10px 8px;text-align:right" title="The full-month GP (Gross Profit) target — sum of category targets. Ranking and Achievement % are based on GP achieved vs this GP target.">Monthly GP Target (AED) ℹ</th>';
+  html += '<th style="padding:10px 8px;text-align:center;width:120px">GP Achievement</th>';
   html += '<th style="padding:10px 8px;text-align:right">Gross Profit (AED)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Gross Wt (gm)</th>';
   html += '<th style="padding:10px 8px;text-align:right">Bills</th>';
@@ -901,23 +901,25 @@ function renderDashboardContent(data, month, year) {
 
   data.salespeople.forEach((sp, i) => {
     const bg = i % 2 === 0 ? '#fff' : '#f8f9fa';
-    const achColor = sp.achievement_pct >= 100 ? '#2d6a4f' : sp.achievement_pct >= 80 ? '#e9c46a' : sp.achievement_pct >= 60 ? '#f4a261' : '#e76f51';
+    const ach = sp.gp_achievement_pct != null ? sp.gp_achievement_pct : 0;
+    const achColor = ach >= 100 ? '#2d6a4f' : ach >= 80 ? '#e9c46a' : ach >= 60 ? '#f4a261' : '#e76f51';
     const rankIcon = sp.rank === 1 ? '<i class="fa fa-trophy" style="color:#D4A017"></i>' : sp.rank === 2 ? '<i class="fa fa-trophy" style="color:#95a5a6"></i>' : sp.rank === 3 ? '<i class="fa fa-trophy" style="color:#cd7f32"></i>' : sp.rank;
+    const gpTarget = sp.gp_target_amount != null ? sp.gp_target_amount : 0;
 
-    html += `<tr style="background:${bg}">`;
+    html += `<tr style="background:${bg};cursor:pointer" onclick="toggleSpDetail(${i})" data-testid="dash-sp-row-${i}" title="Click to see the full incentive breakdown">`;
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:center;font-weight:700">${rankIcon}</td>`;
-    html += `<td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;font-weight:600">${sp.sales_person}</td>`;
+    html += `<td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;font-weight:600">${sp.sales_person} <i class="fa fa-chevron-down" id="sp-caret-${i}" style="font-size:9px;color:#bbb;transition:transform .2s"></i></td>`;
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;font-size:11px">${sp.branch}</td>`;
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:right;font-weight:600">${sp.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</td>`;
-    html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:right">${sp.target_amount > 0 ? sp.target_amount.toLocaleString(undefined,{minimumFractionDigits:2}) : '<span style="color:#aaa">Not set</span>'}</td>`;
+    html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:right">${gpTarget > 0 ? gpTarget.toLocaleString(undefined,{minimumFractionDigits:2}) : '<span style="color:#aaa">Not set</span>'}</td>`;
 
-    // Achievement bar
+    // GP Achievement bar
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:center">`;
-    if (sp.target_amount > 0) {
-      const barW = Math.min(sp.achievement_pct, 150);
+    if (gpTarget > 0) {
+      const barW = Math.min(ach, 150);
       html += `<div style="display:flex;align-items:center;gap:6px">`;
       html += `<div style="flex:1;background:#f0f0f0;border-radius:3px;height:6px;overflow:hidden"><div style="width:${Math.min(barW,100)}%;height:100%;background:${achColor};border-radius:3px"></div></div>`;
-      html += `<span style="font-size:11px;font-weight:700;color:${achColor};min-width:40px">${sp.achievement_pct}%</span>`;
+      html += `<span style="font-size:11px;font-weight:700;color:${achColor};min-width:40px">${ach}%</span>`;
       html += `</div>`;
     } else {
       html += '<span style="color:#aaa;font-size:11px">—</span>';
@@ -929,16 +931,62 @@ function renderDashboardContent(data, month, year) {
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:right">${sp.total_bills}</td>`;
     html += `<td style="padding:8px;border-bottom:1px solid #e0e0e0;text-align:right;font-weight:700;color:#4361ee">${sp.incentive.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</td>`;
     html += '</tr>';
+
+    // Expandable incentive breakdown row (hidden by default)
+    html += `<tr id="sp-detail-${i}" style="display:none"><td colspan="9" style="padding:0 12px 14px;background:#fbfcff;border-bottom:1px solid #e0e0e0">${renderSpBreakdown(sp)}</td></tr>`;
   });
 
   html += '</tbody></table></div>';
 
   // Incentive breakdown note
   html += '<div style="margin-top:8px;font-size:11px;color:#888">';
-  html += '<i class="fa fa-info-circle" style="margin-right:4px"></i> Incentive = Gold (per gm) + Diamond (% of making) + Precious (% of making) + Uncut (% of making) + Bills bonus. Slab based on target achievement %.';
+  html += '<i class="fa fa-info-circle" style="margin-right:4px"></i> <b>Click any salesperson row</b> to see their full incentive breakdown — Gold, Other (Diamond+Precious+Uncut), Bills, Pieces, the slab applied, and the 75/20/5 split. Ranking is by GP-target achievement %.';
   html += '</div>';
 
   content.innerHTML = html;
+}
+
+// Build the per-salesperson incentive breakdown (Gold / Other / Bills / Pieces /
+// slab / 75-20-5) shown when a performance row is expanded.
+function renderSpBreakdown(sp) {
+  const inc = sp.incentive || {};
+  const slab = inc.slab_applied || {};
+  const aed = v => 'AED ' + (Number(v || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const otherInc = (inc.diamond_incentive || 0) + (inc.precious_incentive || 0) + (inc.uncut_incentive || 0);
+  const slabMax = slab.max_achievement == null ? '∞' : slab.max_achievement + '%';
+  const slabLabel = (slab.min_achievement != null) ? (slab.min_achievement + '% – ' + slabMax) : '—';
+  const goldRate = slab.gold_per_gm != null ? slab.gold_per_gm : (slab.gold_fills_per_gm || 0);
+  const card = (label, val, sub) =>
+    `<div style="background:#fff;border:1px solid #e7e9f5;border-left:3px solid #4361ee;border-radius:6px;padding:8px 10px;min-width:150px;flex:1">`
+    + `<div style="font-size:10px;color:#888;font-weight:700">${label}</div>`
+    + `<div style="font-size:14px;font-weight:800;color:#1a1a2e">${val}</div>`
+    + (sub ? `<div style="font-size:10px;color:#aaa;margin-top:2px">${sub}</div>` : '') + `</div>`;
+
+  let h = '<div style="padding-top:10px">';
+  h += `<div style="font-size:11px;font-weight:700;color:#4361ee;margin-bottom:6px">INCENTIVE BREAKDOWN — ${sp.sales_person} · GP achievement ${sp.gp_achievement_pct || 0}%</div>`;
+  h += `<div style="font-size:12px;color:#555;margin-bottom:10px">Slab applied: <b>${slabLabel}</b> → Gold AED ${goldRate}/gm · Other ${slab.diamond_pct != null ? slab.diamond_pct : '–'}% of making · Bills AED ${slab.bills_per_bill || 0}/bill</div>`;
+  h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">';
+  h += card('Gold incentive', aed(inc.gold_incentive), `GP part ${aed(inc.gold_incentive_gp_part)} + Weight ${aed(inc.gold_incentive_weight_part)}`);
+  h += card('Other incentive', aed(otherInc), `Diamond ${aed(inc.diamond_incentive)} · Precious ${aed(inc.precious_incentive)} · Uncut ${aed(inc.uncut_incentive)}`);
+  h += card('Bills incentive', aed(inc.bills_incentive), `${sp.total_bills} bills`);
+  h += card('Pieces incentive', aed(inc.pieces_incentive), `${sp.total_pieces || 0} pcs`);
+  h += '</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:8px">';
+  h += card('GROSS incentive (100%)', aed(inc.gross_incentive));
+  h += card('Direct take-home (75%)', aed(inc.direct_to_staff));
+  h += card('Store pool (20%)', aed(inc.store_pool_contribution));
+  h += card('HO pool (5%)', aed(inc.ho_pool_contribution));
+  h += '</div></div>';
+  return h;
+}
+
+function toggleSpDetail(i) {
+  const row = document.getElementById('sp-detail-' + i);
+  const caret = document.getElementById('sp-caret-' + i);
+  if (!row) return;
+  const show = row.style.display === 'none';
+  row.style.display = show ? 'table-row' : 'none';
+  if (caret) caret.style.transform = show ? 'rotate(180deg)' : 'rotate(0deg)';
 }
 
 // Toggle branch drill-down expand/collapse
