@@ -1,5 +1,36 @@
 # Nishka One - Changelog
 
+## 2026-06-27 (fork, pt.3) — Role-based incentive visibility + branch totals (v213.240)
+
+User ask: employees see their 75%; directors see each person's individual + a branch
+total; HR/COO/owner (007) see the full 75/20/5. Plus "what incentive each person
+gets" + branch-wise totals in the reports, and clearer Incentive-Audit columns.
+
+- **Performance Review screen** (`app/director/performance-review.tsx` + backend
+  `targets.py` `get_performance_review`): the endpoint now computes per-salesperson
+  **incentive** (same achievement basis as `/performance` → `calc_incentive`) and
+  returns it per row + `branch_incentives` + summary roll-ups
+  (`total_incentive`/`total_store_pool`/`total_ho_pool`/`total_gross_incentive`),
+  which reconcile exactly with the Payout Sheet. Frontend shows "💰 Incentive AED X
+  (75%)" under each name, a role-aware **TOTAL INCENTIVE** card (directors → only
+  Take-home 75%; global roles → 75% + Store 20% + HO 5% + Gross), an expanded
+  per-row breakdown, and CSV columns (pool columns gated to global roles).
+  Verified: 007 (all-branches, full split) + Director 043 (branch-scoped, 75% only).
+- **Employees**: already saw their 75% (`total_incentive` == direct take-home in the
+  Incentives tab) — confirmed, no change needed.
+- **Incentive Audit** (`app/director/incentive-audit.tsx`): banner reworded so
+  "Now" = the incentive each person actually earns (75% take-home) and "Top-up" =
+  one-time back-pay only; CSV gained a clear **"Total Incentive (AED)"** column.
+- **Payout Sheet** (`incentive_pool.py`): added a **Branch Summary** (headcount,
+  sales, GP, total incentive 75%, store pool 20%, HO pool 5%, gross) to the JSON
+  `stores`, a 4th Excel sheet, a PDF section, and the portal preview table.
+- Tests: `test_v213_238_incentive_payout_sheet.py` now 12/12 (added perf-review↔payout
+  reconciliation + branch-summary field checks).
+- Note: required an `expo` (Metro) restart — the file-watcher missed the edits and
+  served a stale bundle until restarted. ⚠️ Backend + portal JS + app changes need a
+  prod REDEPLOY.
+
+
 ## 2026-06-27 (fork, pt.2) — Email Payout Sheet + portal render-race fix (v213.239)
 
 - **Email Payout Sheet to Accounts**: `POST /api/incentive-pool/payout-sheet/email`

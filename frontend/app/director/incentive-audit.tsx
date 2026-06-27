@@ -113,6 +113,7 @@ export default function IncentiveAuditPage() {
     const header = [
       'Employee ID','Name','Branch','Sales (AED)','GP (AED)','Achievement %',
       'Pieces','Bills','Pieces Incentive (AED)',
+      'Total Incentive (AED)',
       'Direct (corrected)','Direct (buggy)','Top-up Owed (AED)',
     ];
     const rows = data.salespeople.map(p => [
@@ -121,6 +122,7 @@ export default function IncentiveAuditPage() {
       p.branch || '',
       p.total_sales, p.total_gp, p.achievement_pct,
       p.total_pieces, p.total_bills, p.pieces_incentive,
+      p.direct_now,
       p.direct_now, p.direct_before_fix, p.topup_owed,
     ]);
     const csv = [header, ...rows].map(r => r.join(',')).join('\n');
@@ -288,8 +290,10 @@ export default function IncentiveAuditPage() {
               <Ionicons name="information-circle" size={18} color="#1E3A8A" />
               <Text style={styles.bannerText}>
                 The pieces incentive field was reading the wrong Mongo column (`pieces` instead of `pcs`)
-                from 08/05 onwards. The values below show the gap between the
-                buggy 75% direct take vs the corrected math. Pass this CSV to HR for payroll top-up.
+                from 08/05 onwards. <Text style={{ fontWeight: '700' }}>&quot;Now&quot; = the corrected incentive each
+                person actually earns (75% direct take-home)</Text>; &quot;was&quot; is the old buggy figure and
+                &quot;Top-up&quot; is only the one-time back-pay gap. The CSV includes a clear
+                &quot;Total Incentive&quot; column. Pass this CSV to HR for payroll top-up.
               </Text>
             </View>
 

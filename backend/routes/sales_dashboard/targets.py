@@ -1937,6 +1937,31 @@ async def get_performance_review(
         nm: float(t.get("gp_target_amount") or 0) for nm, t in _tgt_best.items()
     }
 
+    # v213.240 — Per-salesperson INCENTIVE, computed identically to /performance
+    # (Set-Targets, the source of truth): sales-target-preferred achievement else
+    # GP, fed to calc_incentive with the FULL setting (so the eligibility floor +
+    # 75/20/5 split fire). Surfaced so directors see each person's 75% take-home
+    # and a branch total; HR/global roles additionally see the 20%/5% pool split.
+    _inc_setting = await get_incentive_setting()
+    _inc_best: dict = {}
+    async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
+        nm = (t.get("employee_name") or "").upper().strip()
+        if not nm:
+            continue
+        ua = str(t.get("updated_at") or "").replace(" ", "T")[:26]
+        prev = _inc_best.get(nm)
+        if prev is None or ua >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
+            _inc_best[nm] = t
+    _inc_sales_t: dict = {}
+    _inc_gp_t: dict = {}
+    for nm, t in _inc_best.items():
+        st = float(t.get("target_amount") or 0)
+        gt = float(t.get("gp_target_amount") or 0)
+        if st:
+            _inc_sales_t[nm] = st
+        if gt:
+            _inc_gp_t[nm] = gt
+
     # Branch scope
     allowed_branches: Optional[set] = None
     if employee_id:
@@ -1989,6 +2014,15 @@ async def get_performance_review(
                 "gp_pct": round((c["gp"] / c["sales"]) * 100, 2) if c["sales"] else 0.0,
             })
 
+        # Incentive (same achievement basis as /performance: sales-target first, else GP)
+        if _inc_sales_t.get(name_up, 0) > 0:
+            _inc_ach = sales / _inc_sales_t[name_up] * 100
+        elif _inc_gp_t.get(name_up, 0) > 0:
+            _inc_ach = gp / _inc_gp_t[name_up] * 100 if _inc_gp_t[name_up] else 0
+        else:
+            _inc_ach = 0
+        _inc = calc_incentive(_inc_ach, s, _inc_setting)
+
         results.append({
             "salesperson": name,
             "branch": s["branch"],
@@ -2004,6 +2038,13 @@ async def get_performance_review(
             "bill_count": s["total_bills"],
             "status": status,
             "categories": cats,
+            "incentive": {
+                "gross_incentive": round(float(_inc.get("gross_incentive") or 0), 2),
+                "total_incentive": round(float(_inc.get("total_incentive") or 0), 2),  # 75% take-home
+                "store_pool_contribution": round(float(_inc.get("store_pool_contribution") or 0), 2),
+                "ho_pool_contribution": round(float(_inc.get("ho_pool_contribution") or 0), 2),
+                "eligible": bool(_inc.get("eligible")),
+            },
         })
 
     results.sort(key=lambda x: (x["achievement_pct"] or 0), reverse=True)
@@ -2037,6 +2078,25 @@ async def get_performance_review(
     total_target = sum(r["gp_target"] for r in results)
     total_gp = sum(r["gp"] for r in results)
 
+    # Incentive roll-ups: grand totals + per-branch (75% take-home + 20/5 pools).
+    total_incentive = round(sum(r["incentive"]["total_incentive"] for r in results), 2)
+    total_store_pool = round(sum(r["incentive"]["store_pool_contribution"] for r in results), 2)
+    total_ho_pool = round(sum(r["incentive"]["ho_pool_contribution"] for r in results), 2)
+    total_gross_incentive = round(sum(r["incentive"]["gross_incentive"] for r in results), 2)
+    branch_incentives: dict = {}
+    for r in results:
+        bi = branch_incentives.setdefault(
+            r["branch"], {"total_incentive": 0.0, "store_pool": 0.0, "ho_pool": 0.0, "gross": 0.0, "count": 0}
+        )
+        bi["total_incentive"] += r["incentive"]["total_incentive"]
+        bi["store_pool"] += r["incentive"]["store_pool_contribution"]
+        bi["ho_pool"] += r["incentive"]["ho_pool_contribution"]
+        bi["gross"] += r["incentive"]["gross_incentive"]
+        bi["count"] += 1
+    for b in branch_incentives.values():
+        for k in ("total_incentive", "store_pool", "ho_pool", "gross"):
+            b[k] = round(b[k], 2)
+
     return {
         "year": year,
         "month": month,
@@ -2053,9 +2113,14 @@ async def get_performance_review(
             "total_achievement_pct": round((total_gp / total_target) * 100, 1) if total_target else None,
             "total_gp_pct": round((total_gp / total_sales) * 100, 2) if total_sales else 0.0,
             "unmatched_target_count": len(unmatched_targets),
+            "total_incentive": total_incentive,
+            "total_store_pool": total_store_pool,
+            "total_ho_pool": total_ho_pool,
+            "total_gross_incentive": total_gross_incentive,
         },
         "rows": results,
         "store_cards": store_cards,
+        "branch_incentives": branch_incentives,
         "unmatched_targets": unmatched_targets,
     }
 

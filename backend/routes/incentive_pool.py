@@ -289,10 +289,12 @@ async def _build_payout_data(year: int, month: int) -> dict:
         }
         employees.append(emp)
         st = stores.setdefault(branch, {
-            "branch": branch, "employees_count": 0,
+            "branch": branch, "employees_count": 0, "total_sales": 0.0, "total_gp": 0.0,
             "gross": 0.0, "direct": 0.0, "store_pool": 0.0, "ho_pool": 0.0,
         })
         st["employees_count"] += 1
+        st["total_sales"] += s["total_sales"]
+        st["total_gp"] += s["total_profit"]
         st["gross"] += gross
         st["direct"] += direct
         st["store_pool"] += store_c
@@ -321,6 +323,8 @@ async def _build_payout_data(year: int, month: int) -> dict:
 
     store_list = []
     for br, st in stores.items():
+        st["total_sales"] = round(st["total_sales"], 2)
+        st["total_gp"] = round(st["total_gp"], 2)
         st["gross"] = round(st["gross"], 2)
         st["direct"] = round(st["direct"], 2)
         st["store_pool"] = round(st["store_pool"], 2)
@@ -461,6 +465,29 @@ def _build_payout_excel(data: dict) -> bytes:
     for idx, w in enumerate([34, 26, 10, 16], start=1):
         ws3.column_dimensions[chr(64 + idx)].width = w
 
+    # --- Sheet 4: Branch Summary (per-store totals) ---
+    ws4 = wb.create_sheet("Branch Summary")
+    bcols = ["Branch", "Staff", "Sales (AED)", "GP (AED)",
+             f"Total Incentive ({sp['split_direct_pct']:.0f}%)",
+             f"Store Pool ({sp['split_store_pool_pct']:.0f}%)",
+             f"HO Pool ({sp['split_ho_pool_pct']:.0f}%)", "Gross Incentive"]
+    ws4.append(bcols)
+    _style_header(ws4, len(bcols))
+    for st in data["stores"]:
+        ws4.append([st["branch"], st["employees_count"], st["total_sales"], st["total_gp"],
+                    st["direct"], st["store_pool"], st["ho_pool"], st["gross"]])
+    tt = data["totals"]
+    ws4.append(["TOTAL", tt["employees_count"], "", "", tt["direct"], tt["store_pool"], tt["ho_pool"], tt["gross"]])
+    blast = ws4.max_row
+    for col in range(1, len(bcols) + 1):
+        ws4.cell(row=blast, column=col).font = bold
+    for r in range(2, ws4.max_row + 1):
+        for c in range(3, len(bcols) + 1):
+            ws4.cell(row=r, column=c).number_format = money
+    for idx, w in enumerate([16, 7, 16, 16, 18, 16, 14, 16], start=1):
+        ws4.column_dimensions[chr(64 + idx)].width = w
+    ws4.freeze_panes = "A2"
+
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -534,6 +561,20 @@ def _build_payout_pdf(data: dict) -> bytes:
             styles.append(("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FCE7EE")))
         tbl.setStyle(TableStyle(styles))
         return tbl
+
+    # Branch summary
+    story.append(Paragraph("Branch Summary", sec_st))
+    b_headers = ["Branch", "Staff", "Sales", "GP",
+                 f"Incentive {sp['split_direct_pct']:.0f}%", f"Store {sp['split_store_pool_pct']:.0f}%",
+                 f"HO {sp['split_ho_pool_pct']:.0f}%", "Gross"]
+    b_rows = []
+    for st in data["stores"]:
+        b_rows.append([(st["branch"] or "")[:14], str(st["employees_count"]), _money(st["total_sales"]),
+                       _money(st["total_gp"]), _money(st["direct"]), _money(st["store_pool"]),
+                       _money(st["ho_pool"]), _money(st["gross"])])
+    b_total = ["TOTAL", str(t["employees_count"]), "", "", _money(t["direct"]),
+               _money(t["store_pool"]), _money(t["ho_pool"]), _money(t["gross"])]
+    story.append(_table(b_headers, b_rows, [34, 16, 36, 32, 34, 30, 26, 32], total_row=b_total))
 
     # Employee-wise table
     story.append(Paragraph("Employee-wise Payout", sec_st))

@@ -34,6 +34,13 @@ interface ReviewRow {
   bill_count: number;
   status: 'hit' | 'nearly' | 'missed' | 'no_target';
   categories: CatRow[];
+  incentive?: {
+    gross_incentive: number;
+    total_incentive: number;        // 75% take-home
+    store_pool_contribution: number; // 20%
+    ho_pool_contribution: number;    // 5%
+    eligible: boolean;
+  };
 }
 interface Summary {
   salesperson_count: number;
@@ -158,21 +165,46 @@ export default function PerformanceReview() {
     };
   }, [isFiltered, summary, filtered, storeCards, filter, branchFilter]);
 
+  // Incentive roll-up for the CURRENTLY filtered rows (respects branch/status
+  // chips), so the headline matches the visible list.
+  const incTotals = React.useMemo(() => {
+    return filtered.reduce((a, r) => {
+      const i = r.incentive || ({} as NonNullable<ReviewRow['incentive']>);
+      a.take += i.total_incentive || 0;
+      a.store += i.store_pool_contribution || 0;
+      a.ho += i.ho_pool_contribution || 0;
+      a.gross += i.gross_incentive || 0;
+      return a;
+    }, { take: 0, store: 0, ho: 0, gross: 0 });
+  }, [filtered]);
+
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)'];
-    const rowsCsv = filtered.map(r => [
-      `"${r.salesperson.replace(/"/g, '""')}"`,
-      `"${r.branch || ''}"`,
-      r.status,
-      r.gp.toFixed(2),
-      r.gp_target.toFixed(2),
-      r.gap.toFixed(2),
-      r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
-      r.gp_pct.toFixed(2),
-      r.bill_count,
-      r.sales.toFixed(2),
-    ].join(','));
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)', 'Incentive Take-home 75% (AED)',
+      ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
+    const rowsCsv = filtered.map(r => {
+      const base = [
+        `"${r.salesperson.replace(/"/g, '""')}"`,
+        `"${r.branch || ''}"`,
+        r.status,
+        r.gp.toFixed(2),
+        r.gp_target.toFixed(2),
+        r.gap.toFixed(2),
+        r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
+        r.gp_pct.toFixed(2),
+        r.bill_count,
+        r.sales.toFixed(2),
+        (r.incentive?.total_incentive ?? 0).toFixed(2),
+      ];
+      if (isGlobalView) {
+        base.push(
+          (r.incentive?.store_pool_contribution ?? 0).toFixed(2),
+          (r.incentive?.ho_pool_contribution ?? 0).toFixed(2),
+          (r.incentive?.gross_incentive ?? 0).toFixed(2),
+        );
+      }
+      return base.join(',');
+    });
     const csv = [headers.join(','), ...rowsCsv].join('\n');
     const filename = `performance-review_${year}-${String(month).padStart(2,'0')}_${branchFilter}_${filter}.csv`;
 
@@ -282,6 +314,38 @@ export default function PerformanceReview() {
               <View style={[styles.gpChip]}>
                 <Text style={styles.gpChipLabel}>GP%</Text>
                 <Text style={styles.gpChipVal}>{computedSummary.total_gp_pct}%</Text>
+              </View>
+            </View>
+          )}
+
+          {/* Incentive totals — directors see only Take-home (75%); global
+              roles (HR/COO/MD/Chairman/SuperAdmin) also see the 20/5 pools. */}
+          {computedSummary && (
+            <View style={styles.incCard} testID="pr-incentive-totals" data-testid="pr-incentive-totals">
+              <Text style={styles.incCardLabel}>
+                TOTAL INCENTIVE{isFiltered ? ' (filtered)' : ''}{branchFilter !== 'all' ? ` · ${branchFilter}` : ''}
+              </Text>
+              <View style={styles.incRow}>
+                <View style={[styles.incPill, { borderLeftColor: '#16A34A' }]}>
+                  <Text style={styles.incPillLabel}>Take-home (75%)</Text>
+                  <Text style={[styles.incPillVal, { color: '#16A34A' }]} data-testid="pr-inc-total-takehome">AED {fmt(incTotals.take)}</Text>
+                </View>
+                {isGlobalView && (
+                  <>
+                    <View style={[styles.incPill, { borderLeftColor: '#2563EB' }]}>
+                      <Text style={styles.incPillLabel}>Store Pool (20%)</Text>
+                      <Text style={styles.incPillVal} data-testid="pr-inc-total-store">AED {fmt(incTotals.store)}</Text>
+                    </View>
+                    <View style={[styles.incPill, { borderLeftColor: '#9333EA' }]}>
+                      <Text style={styles.incPillLabel}>HO Pool (5%)</Text>
+                      <Text style={styles.incPillVal} data-testid="pr-inc-total-ho">AED {fmt(incTotals.ho)}</Text>
+                    </View>
+                    <View style={[styles.incPill, { borderLeftColor: '#6B7280' }]}>
+                      <Text style={styles.incPillLabel}>Gross (100%)</Text>
+                      <Text style={styles.incPillVal} data-testid="pr-inc-total-gross">AED {fmt(incTotals.gross)}</Text>
+                    </View>
+                  </>
+                )}
               </View>
             </View>
           )}
@@ -420,6 +484,11 @@ export default function PerformanceReview() {
                             </View>
                           )}
                         </View>
+                        {r.incentive && (
+                          <Text style={styles.rowInc} testID={`pr-inc-${r.salesperson}-${r.branch}`} data-testid={`pr-inc-${r.salesperson}-${r.branch}`}>
+                            💰 Incentive AED {fmt(r.incentive.total_incentive)} <Text style={styles.rowIncPct}>(75%)</Text>
+                          </Text>
+                        )}
                       </View>
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
@@ -455,6 +524,20 @@ export default function PerformanceReview() {
                         <Text style={styles.detailMetaItem}>💵 Sales: AED {fmt(r.sales)}</Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
+                      {r.incentive && (
+                        <View style={styles.incDetail} data-testid={`pr-inc-detail-${r.salesperson}-${r.branch}`}>
+                          <Text style={styles.detailHead}>Incentive</Text>
+                          <Text style={styles.incDetailMain}>
+                            Take-home (75%): <Text style={{ color: '#16A34A', fontWeight: '800' }}>AED {fmt(r.incentive.total_incentive)}</Text>
+                            {!r.incentive.eligible && <Text style={styles.incIneligible}>  · below eligibility floor</Text>}
+                          </Text>
+                          {isGlobalView && (
+                            <Text style={styles.incDetailSub}>
+                              Gross AED {fmt(r.incentive.gross_incentive)} · Store pool (20%) AED {fmt(r.incentive.store_pool_contribution)} · HO pool (5%) AED {fmt(r.incentive.ho_pool_contribution)}
+                            </Text>
+                          )}
+                        </View>
+                      )}
                       {(r.per_branch?.length || 0) > 1 && (
                         <>
                           <Text style={styles.detailHead}>GP by store (sale location)</Text>
@@ -603,4 +686,25 @@ const styles = StyleSheet.create({
   catName: { width: 70, fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
   catSales: { flex: 1, fontSize: 11, color: Colors.textSecondary, textAlign: 'right' },
   catGp: { width: 70, fontSize: 11, fontWeight: '700', textAlign: 'right' },
+
+  rowInc: { fontSize: 11, fontWeight: '700', color: '#16A34A', marginTop: 3 },
+  rowIncPct: { fontSize: 9, fontWeight: '600', color: Colors.textSecondary },
+
+  incCard: {
+    backgroundColor: '#F0FDF4', borderRadius: 8, padding: 10, marginBottom: 10,
+    borderWidth: 1, borderColor: '#BBF7D0',
+  },
+  incCardLabel: { fontSize: 9, fontWeight: '700', color: '#166534', letterSpacing: 0.5, marginBottom: 6 },
+  incRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  incPill: {
+    flex: 1, minWidth: 120, backgroundColor: '#fff', borderRadius: 8, padding: 8,
+    borderLeftWidth: 3, borderWidth: 1, borderColor: Colors.border,
+  },
+  incPillLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary },
+  incPillVal: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, marginTop: 2 },
+
+  incDetail: { marginBottom: 6 },
+  incDetailMain: { fontSize: 12, color: Colors.textPrimary, fontWeight: '600' },
+  incDetailSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  incIneligible: { fontSize: 10, color: '#B45309', fontWeight: '600' },
 });

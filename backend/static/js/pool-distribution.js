@@ -412,17 +412,27 @@ async function previewPayoutSheet() {
     // Store pool table
     h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">';
     h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Store</th>'
-       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Gross</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Sales</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">GP</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Incentive (75%)</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Store Pool</th>'
        + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Recipients</th></tr>';
     d.stores.forEach(s => {
       const warn = s.recipients.length === 0 && s.store_pool > 0;
       h += '<tr><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + s.branch + '</td>'
-         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.gross) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.total_sales) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.total_gp) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A;font-weight:700">' + aed(s.direct) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f;font-weight:600">' + aed(s.store_pool) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">'
          + (warn ? '<span style="color:#C62828">⚠ none</span>' : s.recipients.length) + '</td></tr>';
     });
+    h += '<tr style="background:#FCE7EE;font-weight:700"><td style="padding:6px 8px;border:1px solid #eee">TOTAL</td>'
+       + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(t.gross > 0 ? d.stores.reduce((a,s)=>a+s.total_sales,0) : 0) + '</td>'
+       + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(d.stores.reduce((a,s)=>a+s.total_gp,0)) + '</td>'
+       + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A">' + aed(t.direct) + '</td>'
+       + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f">' + aed(t.store_pool) + '</td>'
+       + '<td style="padding:6px 8px;border:1px solid #eee"></td></tr>';
     h += '</table>';
 
     // HO pool recipients
