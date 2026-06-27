@@ -1,5 +1,28 @@
 # Nishka One - Changelog
 
+## 2026-06-27 (fork, pt.2) — Email Payout Sheet + portal render-race fix (v213.239)
+
+- **Email Payout Sheet to Accounts**: `POST /api/incentive-pool/payout-sheet/email`
+  generates the month's Excel + PDF and emails BOTH in one message. New
+  `send_email_with_attachments(...)` multi-attachment helper in `email_service.py`
+  (reuses the live M365 SMTP + the same SAFETY_MODE suppression as the single-file
+  helper). Recipients are validated, persisted to
+  `incentive_pool_distribution.payout_email_recipients`, returned in GET `/config`,
+  and pre-filled in the UI ("Email to Accounts" row on the payout card). On preview
+  pods the send is suppressed (no live mail) but recipients still save.
+- **Portal render-race fix** (`portal.html`): the Dashboard's slow `Promise.all`
+  load (started on login) could resolve late and overwrite whatever page the user
+  navigated to within ~3s. Added a monotonic `_renderToken` claimed by each
+  `renderPage()`; the dashboard's post-await `innerHTML` write now bails if a newer
+  render has superseded it. Verified by navigating to Pool Distribution 1.5s after
+  login — page renders and stays.
+- **Verified** the Safari Mall Set-Targets branch filter (007/COO): the SAFARI MALL
+  chip narrows the roster to only Safari Mall staff, all with GP targets set.
+- Tests: `test_v213_238_incentive_payout_sheet.py` now 10/10 (added email
+  suppressed-in-preview + recipient-persist, 400 invalid recipient, 403 gating).
+- ⚠️ Backend + portal JS need a prod REDEPLOY.
+
+
 ## 2026-06-27 (fork) — Incentive Pool Distribution UI + Monthly Payout Sheet (v213.238)
 
 **P0 — Pool Distribution config UI finished.** The prior fork wired the backend

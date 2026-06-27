@@ -182,6 +182,76 @@ async def send_email_with_attachment(
         return {"success": False, "error": f"Failed to send: {str(e)}"}
 
 
+async def send_email_with_attachments(
+    to_emails: List[str],
+    subject: str,
+    html_body: str,
+    attachments: List[tuple],  # [(filename, bytes, mime), ...]
+    cc: List[str] = None,
+) -> dict:
+    """Send ONE email carrying multiple binary attachments (e.g. an Excel +
+    a PDF payout sheet in a single message). Mirrors `send_email_with_attachment`
+    but accepts a list of (filename, bytes, mime) tuples."""
+    config = await get_email_config()
+    if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
+
+    if _is_preview_pod():
+        logger.warning("[email] SAFETY_MODE active — multi-attachment email to %s SUPPRESSED (preview/non-prod pod)", to_emails)
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview"}
+
+    try:
+        msg = MIMEMultipart("mixed")
+        msg["Subject"] = subject
+        msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
+        msg["To"] = ", ".join(to_emails)
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+
+        body_part = MIMEMultipart("alternative")
+        body_part.attach(MIMEText(html_body, "html"))
+        msg.attach(body_part)
+
+        saved_names = []
+        for filename, content, mime in attachments:
+            maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+            att = MIMEApplication(content, _subtype=(subtype or "octet-stream"))
+            safe_name = filename.encode("ascii", "ignore").decode("ascii") or "report.bin"
+            att.add_header("Content-Disposition", "attachment", filename=safe_name)
+            msg.attach(att)
+            saved_names.append(safe_name)
+
+        all_recipients = to_emails + (cc or [])
+
+        def _send():
+            context = ssl.create_default_context()
+            with smtplib.SMTP(config["smtp_server"], config["smtp_port"], timeout=90) as server:
+                if config.get("use_tls", True):
+                    server.starttls(context=context)
+                server.login(config["sender_email"], config["sender_password"])
+                server.sendmail(config["sender_email"], all_recipients, msg.as_string())
+
+        await asyncio.to_thread(_send)
+
+        await db[EMAIL_LOG_COL].insert_one({
+            "to": to_emails,
+            "cc": cc or [],
+            "subject": subject,
+            "attachment_filename": ", ".join(saved_names),
+            "status": "sent",
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"success": True, "message": f"Email with {len(saved_names)} attachment(s) sent to {len(all_recipients)} recipient(s)"}
+
+    except smtplib.SMTPAuthenticationError:
+        return {"success": False, "error": "Authentication failed. Check email/password."}
+    except smtplib.SMTPException as e:
+        return {"success": False, "error": f"SMTP error: {str(e)}"}
+    except Exception as e:
+        logger.error(f"Multi-attachment email error: {e}", exc_info=True)
+        return {"success": False, "error": f"Failed to send: {str(e)}"}
+
+
 # ============ CONFIG ENDPOINTS ============
 
 @router.get("/config")

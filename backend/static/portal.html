@@ -295,6 +295,11 @@ const now = new Date();
 const curMonth = now.getMonth()+1;
 const curYear = now.getFullYear();
 let currentPage = 'dashboard';
+// Monotonic render token — guards against a slow async page render (e.g. the
+// dashboard's ~7 parallel fetches kicked off on login) resolving LATE and
+// clobbering whatever page the user has since navigated to. Each renderPage()
+// call claims a token; any post-await innerHTML write checks it's still current.
+let _renderToken = 0;
 let currentUser = null;
 
 // Global searchable select helpers
@@ -878,6 +883,7 @@ function getPageTitle(page) {
 async function renderPage(page) {
   const c = document.getElementById('content');
   if (!c) { console.error('[portal renderPage] #content element missing'); return; }
+  const _myToken = ++_renderToken;  // claim this render; stale async writes will bail
   // ROOT-CAUSE FIX (13/05/2026): Always clear stale content + show a
   // loading placeholder BEFORE calling the renderer. Previously, if a
   // renderer threw synchronously (e.g. function undefined because its JS
@@ -919,7 +925,7 @@ async function renderPage(page) {
   // loading placeholder on screen forever.
   try {
     switch(page) {
-      case 'dashboard': c.innerHTML = await dashboardPage(); break;
+      case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
       case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':

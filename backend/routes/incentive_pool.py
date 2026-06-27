@@ -120,6 +120,7 @@ async def get_pool_config(employee_id: str = Query(...)):
         "ho_recipients": dist.get("ho_recipients", []),         # [{employee_id, pct}]
         "store_candidates": store_candidates,                   # {branch: [{employee_id, name, designation}]}
         "ho_candidates": ho_candidates,
+        "payout_email_recipients": dist.get("payout_email_recipients", []),
         "updated_at": dist.get("updated_at"),
         "updated_by": dist.get("updated_by"),
     }
@@ -608,3 +609,81 @@ async def payout_sheet(
             headers={"Content-Disposition": f'attachment; filename="{fname}"'},
         )
     return data
+
+
+@router.post("/payout-sheet/email")
+async def email_payout_sheet(
+    employee_id: str = Query(...),
+    payload: Dict = Body(...),
+):
+    """Generate the month's Excel + PDF payout sheet and email BOTH to the
+    Accounts team in one message. Recipients are saved for next time. On preview
+    pods (SAFETY_MODE) the send is suppressed by the email service (no live mail)."""
+    u = await db.users.find_one({"employee_id": employee_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
+        raise HTTPException(403, "Access denied. Executive / HR role required.")
+
+    year = int(payload.get("year"))
+    month = int(payload.get("month"))
+    if month < 1 or month > 12:
+        raise HTTPException(400, "month must be 1..12")
+
+    # Parse + validate recipients (accept list or comma/space/semicolon string).
+    raw = payload.get("recipients")
+    if isinstance(raw, str):
+        raw = [p for p in raw.replace(";", ",").replace(" ", ",").split(",")]
+    recipients = [r.strip() for r in (raw or []) if r and "@" in r]
+    if not recipients:
+        raise HTTPException(400, "Provide at least one valid email recipient.")
+
+    data = await _build_payout_data(year, month)
+    xlsx = await asyncio.to_thread(_build_payout_excel, data)
+    pdf = await asyncio.to_thread(_build_payout_pdf, data)
+
+    t = data["totals"]
+    sp = data["split"]
+    html = (
+        f"<div style='font-family:Arial,sans-serif;color:#1A1A1A'>"
+        f"<h2 style='color:#C04365;margin:0 0 8px'>Nishka Jewellery — Incentive Payout Sheet</h2>"
+        f"<p style='margin:0 0 12px;color:#555'>Period: <b>{data['period_label']}</b> · "
+        f"Split {sp['split_direct_pct']:.0f}% direct / {sp['split_store_pool_pct']:.0f}% store / {sp['split_ho_pool_pct']:.0f}% HO</p>"
+        f"<table style='border-collapse:collapse;font-size:14px'>"
+        f"<tr><td style='padding:4px 12px'>Employees</td><td style='padding:4px 12px;font-weight:700'>{t['employees_count']} ({t['eligible_count']} eligible)</td></tr>"
+        f"<tr><td style='padding:4px 12px'>Gross incentive</td><td style='padding:4px 12px;font-weight:700'>AED {t['gross']:,.2f}</td></tr>"
+        f"<tr><td style='padding:4px 12px'>Direct take-home</td><td style='padding:4px 12px;font-weight:700'>AED {t['direct']:,.2f}</td></tr>"
+        f"<tr><td style='padding:4px 12px'>Store pool</td><td style='padding:4px 12px;font-weight:700'>AED {t['store_pool']:,.2f}</td></tr>"
+        f"<tr><td style='padding:4px 12px'>HO pool</td><td style='padding:4px 12px;font-weight:700'>AED {t['ho_pool']:,.2f}</td></tr>"
+        f"</table>"
+        f"<p style='margin:14px 0 0;color:#777;font-size:12px'>Attached: full employee-wise + store-wise sheet (Excel) and a printable PDF. "
+        f"Automated message — please do not reply.</p></div>"
+    )
+    fname = f"incentive_payout_{year}-{month:02d}"
+
+    from routes.email_service import send_email_with_attachments
+    result = await send_email_with_attachments(
+        to_emails=recipients,
+        subject=f"Nishka Incentive Payout Sheet — {data['period_label']}",
+        html_body=html,
+        attachments=[
+            (f"{fname}.xlsx", xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            (f"{fname}.pdf", pdf, "application/pdf"),
+        ],
+    )
+
+    # Persist the recipient list for next time (even if the send was suppressed).
+    await db[DIST_COLLECTION].update_one(
+        {"_id": DIST_ID},
+        {"$set": {"payout_email_recipients": recipients,
+                  "payout_email_updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+
+    if result.get("suppressed"):
+        return {"success": True, "suppressed": True, "recipients": recipients,
+                "message": "Preview (Safety Mode): email NOT sent to avoid live mail. Recipients saved. "
+                           "Sends for real on production."}
+    if not result.get("success"):
+        raise HTTPException(502, result.get("error") or "Email send failed.")
+    return {"success": True, "recipients": recipients, "message": result.get("message")}

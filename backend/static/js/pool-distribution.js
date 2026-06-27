@@ -73,6 +73,14 @@ function _renderPoolUI(c) {
   html += '<button class="btn btn-info btn-sm" onclick="downloadPayoutSheet(\'pdf\')" data-testid="payout-pdf-btn">Download PDF</button>';
   html += '<span id="payout-status" data-testid="payout-status" style="font-size:12px;color:#666"></span>';
   html += '</div>';
+  // Email-to-Accounts row
+  const _emails = (_poolCfg.payout_email_recipients || []).join(', ');
+  html += '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px dashed #F0D4DB">';
+  html += '<div class="form-group" style="flex:1;min-width:260px"><label>Email payout sheet to Accounts (comma-separated)</label>'
+        + '<input type="text" id="payout-emails" data-testid="payout-emails" placeholder="accounts@nishkajewellery.com, hr@…" value="' + _poolAttr(_emails) + '" style="text-transform:none"></div>';
+  html += '<button class="btn btn-primary btn-sm" onclick="emailPayoutSheet()" data-testid="payout-email-btn">Email to Accounts</button>';
+  html += '<span id="payout-email-status" data-testid="payout-email-status" style="font-size:12px;color:#666"></span>';
+  html += '</div>';
   html += '<div id="payout-preview" data-testid="payout-preview" style="margin-top:14px"></div>';
   html += '</div>';
 
@@ -437,6 +445,33 @@ async function previewPayoutSheet() {
     }
     h += '<p style="font-size:11px;color:#999">Use <b>Download Excel</b> / <b>Download PDF</b> for the full employee-wise + store-wise sheet.</p>';
     box.innerHTML = h;
+  } catch (e) {
+    status.style.color = '#C62828';
+    status.textContent = 'Error: ' + e.message;
+  }
+}
+
+async function emailPayoutSheet() {
+  const { y, m } = _payoutPeriod();
+  const status = document.getElementById('payout-email-status');
+  const emails = (document.getElementById('payout-emails').value || '').trim();
+  if (!emails || emails.indexOf('@') === -1) {
+    status.style.color = '#C62828';
+    status.textContent = 'Enter at least one valid email address.';
+    return;
+  }
+  status.style.color = '#666';
+  status.textContent = 'Sending payout sheet…';
+  try {
+    const res = await fetch(API + '/incentive-pool/payout-sheet/email?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ year: Number(y), month: Number(m), recipients: emails }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    status.style.color = data.suppressed ? '#92400E' : '#2d6a4f';
+    status.textContent = data.message || 'Sent.';
   } catch (e) {
     status.style.color = '#C62828';
     status.textContent = 'Error: ' + e.message;
