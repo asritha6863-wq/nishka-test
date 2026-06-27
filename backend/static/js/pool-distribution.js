@@ -1,0 +1,444 @@
+// ========== INCENTIVE POOL DISTRIBUTION ==========
+// Editable 3-way split of each salesperson's GROSS incentive:
+//   • Direct %      -> paid to the salesperson
+//   • Store Pool %  -> that store's support staff (managers/cashiers/guest relations)
+//   • HO Pool %     -> company-wide Head-Office pool
+// Recipient %s follow the "enter % for some, split remainder equally" rule.
+// Backed by GET/PUT /api/incentive-pool/config (SuperAdmin / HR only).
+
+let _poolCfg = null;          // last-fetched config
+let _poolBranches = [];       // ordered list of store branch names
+
+async function renderPoolDistribution(c) {
+  c.innerHTML = '<div class="card"><p>Loading pool distribution config…</p></div>';
+  try {
+    const res = await fetch(API + '/incentive-pool/config?employee_id=' + encodeURIComponent(currentUser.employee_id));
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || ('HTTP ' + res.status));
+    }
+    _poolCfg = await res.json();
+    _poolBranches = Object.keys(_poolCfg.store_candidates || {}).sort();
+    _renderPoolUI(c);
+  } catch (e) {
+    c.innerHTML = '<div class="card"><h3 style="color:#C62828">Error</h3><p>' + e.message + '</p>'
+      + '<p style="color:#666;font-size:13px">Pool Distribution is restricted to SuperAdmin / HR roles.</p></div>';
+  }
+}
+
+// Build a quick lookup of saved recipient %s so the form pre-fills.
+function _poolSavedStorePct(branch, empId) {
+  const list = (_poolCfg.store_recipients || {})[branch] || [];
+  const hit = list.find(r => r.employee_id === empId);
+  return hit ? (hit.pct == null ? '' : hit.pct) : null; // null = not selected
+}
+function _poolSavedHoPct(empId) {
+  const list = _poolCfg.ho_recipients || [];
+  const hit = list.find(r => r.employee_id === empId);
+  return hit ? (hit.pct == null ? '' : hit.pct) : null;
+}
+
+function _renderPoolUI(c) {
+  const sp = _poolCfg.split || {};
+  let html = '';
+
+  // ---- Intro ----
+  html += '<div class="card" data-testid="pool-intro">';
+  html += '<h3 style="margin:0 0 6px;color:#2d6a4f">Incentive Pool Distribution</h3>';
+  html += '<p style="margin:0;color:#666;font-size:13px">Each eligible salesperson\'s <b>gross</b> incentive is split three ways. '
+        + 'The <b>Direct %</b> is paid to the salesperson. The <b>Store Pool %</b> is shared by that store\'s support staff. '
+        + 'The <b>HO Pool %</b> goes to a company-wide Head-Office pool.</p>';
+  if (_poolCfg.updated_at) {
+    html += '<p style="margin:8px 0 0;color:#999;font-size:12px">Last saved: ' + fmtDate(_poolCfg.updated_at)
+          + (_poolCfg.updated_by ? ' by ' + _poolCfg.updated_by : '') + '</p>';
+  }
+  html += '</div>';
+
+  // ---- Monthly Payout Sheet export ----
+  const _now = new Date();
+  let monthOpts = '';
+  const MN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  for (let m = 1; m <= 12; m++) monthOpts += '<option value="' + m + '"' + (m === _now.getMonth() + 1 ? ' selected' : '') + '>' + MN[m - 1] + '</option>';
+  let yearOpts = '';
+  for (let y = _now.getFullYear(); y >= _now.getFullYear() - 2; y--) yearOpts += '<option value="' + y + '">' + y + '</option>';
+  html += '<div class="card" data-testid="pool-payout-card" style="border-left:4px solid #2d6a4f">';
+  html += '<h3 style="margin:0 0 4px;color:#2d6a4f">Monthly Incentive Payout Sheet</h3>';
+  html += '<p style="margin:0 0 12px;color:#666;font-size:12px">Generate a store-wise &amp; employee-wise payout document for a chosen month — '
+        + 'gross incentive, ' + (sp.split_direct_pct || 75) + '% take-home, and the pool split distributed to each store + Head-Office recipient.</p>';
+  html += '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">';
+  html += '<div class="form-group" style="max-width:140px"><label>Month</label><select id="payout-month" data-testid="payout-month">' + monthOpts + '</select></div>';
+  html += '<div class="form-group" style="max-width:110px"><label>Year</label><select id="payout-year" data-testid="payout-year">' + yearOpts + '</select></div>';
+  html += '<button class="btn btn-outline btn-sm" onclick="previewPayoutSheet()" data-testid="payout-preview-btn">Preview</button>';
+  html += '<button class="btn btn-success btn-sm" onclick="downloadPayoutSheet(\'excel\')" data-testid="payout-excel-btn">Download Excel</button>';
+  html += '<button class="btn btn-info btn-sm" onclick="downloadPayoutSheet(\'pdf\')" data-testid="payout-pdf-btn">Download PDF</button>';
+  html += '<span id="payout-status" data-testid="payout-status" style="font-size:12px;color:#666"></span>';
+  html += '</div>';
+  html += '<div id="payout-preview" data-testid="payout-preview" style="margin-top:14px"></div>';
+  html += '</div>';
+
+  // ---- Split % card ----
+  html += '<div class="card" data-testid="pool-split-card">';
+  html += '<h3 style="margin:0 0 12px;color:#C04365">Split Percentages</h3>';
+  html += '<div class="form-row">';
+  html += _poolPctField('pool-direct', 'Direct (salesperson)', sp.split_direct_pct);
+  html += _poolPctField('pool-store', 'Store Pool', sp.split_store_pool_pct);
+  html += _poolPctField('pool-ho', 'HO Pool', sp.split_ho_pool_pct);
+  html += '</div>';
+  html += '<div id="pool-split-total" data-testid="pool-split-total" style="font-size:13px;font-weight:700;margin-top:4px"></div>';
+  html += '</div>';
+
+  // ---- Store pool recipients ----
+  html += '<div class="card" data-testid="pool-store-card">';
+  html += '<h3 style="margin:0 0 4px;color:#C04365">Store Pool Recipients (per store)</h3>';
+  html += '<p style="margin:0 0 12px;color:#666;font-size:12px">Pick who shares each store\'s pool. '
+        + 'Leave a recipient\'s % blank to split the remainder equally among the blanks. Suggested support roles are tagged.</p>';
+  if (_poolBranches.length === 0) {
+    html += '<p style="color:#999">No active stores found.</p>';
+  }
+  _poolBranches.forEach((br, i) => {
+    const cands = _poolCfg.store_candidates[br] || [];
+    const selectedCount = ((_poolCfg.store_recipients || {})[br] || []).length;
+    html += '<div style="border:1px solid #F0D4DB;border-radius:8px;margin-bottom:10px;overflow:hidden">';
+    html += '<div onclick="_poolToggleBranch(' + i + ')" data-testid="pool-branch-header-' + i + '" '
+          + 'style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#FAFAFA;cursor:pointer">';
+    html += '<span style="font-weight:600;color:#333">' + br
+          + ' <span style="color:#999;font-weight:400">(' + cands.length + ' staff)</span></span>';
+    html += '<span><span class="pool-branch-count" data-testid="pool-branch-count-' + i + '" '
+          + 'style="font-size:12px;color:#2d6a4f;font-weight:700;margin-right:10px">' + selectedCount + ' selected</span>'
+          + '<span class="arrow" id="pool-arrow-' + i + '" style="font-size:11px;color:#999">&#9656;</span></span>';
+    html += '</div>';
+    html += '<div id="pool-branch-body-' + i + '" style="display:none;padding:10px 14px">';
+    if (cands.length === 0) {
+      html += '<p style="color:#999;font-size:13px;margin:0">No active staff at this store.</p>';
+    } else {
+      html += '<div style="margin-bottom:8px"><button class="btn btn-outline btn-sm" '
+            + 'onclick="_poolSelectSuggested(' + i + ')" data-testid="pool-select-suggested-' + i + '">Auto-select suggested</button></div>';
+      cands.forEach(p => {
+        const saved = _poolSavedStorePct(br, p.employee_id);
+        html += _poolRecipientRow('store', i, br, p, saved);
+      });
+      html += '<div class="pool-group-note" id="pool-store-note-' + i + '" style="font-size:11px;color:#666;margin-top:6px"></div>';
+    }
+    html += '</div></div>';
+  });
+  html += '</div>';
+
+  // ---- HO pool recipients ----
+  const ho = _poolCfg.ho_candidates || [];
+  html += '<div class="card" data-testid="pool-ho-card">';
+  html += '<h3 style="margin:0 0 4px;color:#C04365">Head-Office Pool Recipients</h3>';
+  html += '<p style="margin:0 0 12px;color:#666;font-size:12px">Company-wide pool shared by selected HO staff. Same blank = equal-remainder rule.</p>';
+  if (ho.length === 0) {
+    html += '<p style="color:#999;font-size:13px">No active Head-Office staff found.</p>';
+  } else {
+    ho.forEach(p => {
+      const saved = _poolSavedHoPct(p.employee_id);
+      html += _poolRecipientRow('ho', 'ho', 'HO', p, saved);
+    });
+    html += '<div class="pool-group-note" id="pool-ho-note" style="font-size:11px;color:#666;margin-top:6px"></div>';
+  }
+  html += '</div>';
+
+  // ---- Save bar ----
+  html += '<div class="card" style="display:flex;justify-content:space-between;align-items:center">';
+  html += '<div id="pool-save-result" class="result"></div>';
+  html += '<button class="btn btn-success" onclick="savePoolConfig()" data-testid="pool-save-btn">Save Pool Distribution</button>';
+  html += '</div>';
+
+  c.innerHTML = html;
+  _poolUpdateSplitTotal();
+  _poolBranches.forEach((br, i) => _poolRecalcGroup('store', i));
+  _poolRecalcGroup('ho', 'ho');
+}
+
+function _poolPctField(id, label, val) {
+  return '<div class="form-group"><label>' + label + ' (%)</label>'
+    + '<input type="number" id="' + id + '-pct" data-testid="' + id + '-pct" min="0" max="100" step="0.5" '
+    + 'value="' + (val == null ? '' : val) + '" oninput="_poolUpdateSplitTotal()"></div>';
+}
+
+// One recipient row: checkbox + name/designation + optional % input + effective %.
+function _poolRecipientRow(group, gid, branch, p, saved) {
+  const checked = saved !== null;
+  const pctVal = (saved === null || saved === '') ? '' : saved;
+  const badge = p.suggested
+    ? '<span style="background:#DCFCE7;color:#166534;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;margin-left:6px">support</span>'
+    : '';
+  return '<div class="pool-recipient-row" data-group="' + group + '" data-gid="' + gid + '" '
+    + 'data-branch="' + _poolAttr(branch) + '" data-emp="' + p.employee_id + '" '
+    + 'style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #f5f5f5">'
+    + '<input type="checkbox" class="pool-chk" ' + (checked ? 'checked' : '') + ' '
+    + 'data-testid="pool-chk-' + group + '-' + gid + '-' + p.employee_id + '" '
+    + 'onchange="_poolRecalcGroup(\'' + group + '\',\'' + gid + '\')" style="width:16px;height:16px;flex-shrink:0">'
+    + '<div style="flex:1;min-width:0"><span style="font-size:13px;color:#333">' + (p.name || '—')
+    + ' <span style="color:#999;font-size:11px">(' + p.employee_id + ')</span>' + badge + '</span>'
+    + '<div style="font-size:11px;color:#999">' + (p.designation || '') + '</div></div>'
+    + '<div style="display:flex;align-items:center;gap:4px;flex-shrink:0">'
+    + '<input type="number" class="pool-pct" min="0" max="100" step="0.5" placeholder="auto" value="' + pctVal + '" '
+    + 'data-testid="pool-pct-' + group + '-' + gid + '-' + p.employee_id + '" '
+    + 'oninput="_poolRecalcGroup(\'' + group + '\',\'' + gid + '\')" '
+    + 'style="width:70px;padding:6px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;text-align:right">'
+    + '<span style="font-size:12px;color:#999">%</span>'
+    + '<span class="pool-eff" style="font-size:11px;color:#2d6a4f;font-weight:700;width:54px;text-align:right">—</span>'
+    + '</div></div>';
+}
+
+// Escape double-quotes for safe HTML attribute embedding.
+function _poolAttr(s) { return (s || '').replace(/"/g, '&quot;'); }
+
+function _poolToggleBranch(i) {
+  const body = document.getElementById('pool-branch-body-' + i);
+  const arrow = document.getElementById('pool-arrow-' + i);
+  if (!body) return;
+  const open = body.style.display !== 'none';
+  body.style.display = open ? 'none' : 'block';
+  if (arrow) arrow.innerHTML = open ? '&#9656;' : '&#9662;';
+}
+
+function _poolSelectSuggested(i) {
+  const rows = _poolGroupRows('store', i);
+  rows.forEach(row => {
+    const cands = _poolCfg.store_candidates[_poolBranches[i]] || [];
+    const emp = row.dataset.emp;
+    const cand = cands.find(p => p.employee_id === emp);
+    if (cand && cand.suggested) {
+      const chk = row.querySelector('.pool-chk');
+      if (chk) chk.checked = true;
+    }
+  });
+  _poolRecalcGroup('store', i);
+}
+
+function _poolGroupRows(group, gid) {
+  return Array.from(document.querySelectorAll(
+    '.pool-recipient-row[data-group="' + group + '"][data-gid="' + gid + '"]'
+  ));
+}
+
+// Recompute effective % within one pool group + selected-count badge + note.
+function _poolRecalcGroup(group, gid) {
+  const rows = _poolGroupRows(group, gid);
+  const selected = rows.filter(r => r.querySelector('.pool-chk').checked);
+  // explicit = checked rows with a numeric pct
+  let sumExplicit = 0, blanks = 0;
+  selected.forEach(r => {
+    const v = r.querySelector('.pool-pct').value.trim();
+    if (v === '') blanks++;
+    else sumExplicit += parseFloat(v) || 0;
+  });
+  const remainderEach = blanks > 0 ? Math.max(0, (100 - sumExplicit)) / blanks : 0;
+
+  rows.forEach(r => {
+    const chk = r.querySelector('.pool-chk');
+    const pctInput = r.querySelector('.pool-pct');
+    const eff = r.querySelector('.pool-eff');
+    pctInput.disabled = !chk.checked;
+    r.style.opacity = chk.checked ? '1' : '0.55';
+    if (!chk.checked) { eff.textContent = '—'; return; }
+    const v = pctInput.value.trim();
+    const e = v === '' ? remainderEach : (parseFloat(v) || 0);
+    eff.textContent = e.toFixed(1) + '%';
+  });
+
+  // selected-count badge (store groups only)
+  if (group === 'store') {
+    const badge = document.querySelector('.pool-branch-count[data-testid="pool-branch-count-' + gid + '"]');
+    if (badge) badge.textContent = selected.length + ' selected';
+  }
+
+  // note / warning
+  const note = document.getElementById(group === 'ho' ? 'pool-ho-note' : 'pool-store-note-' + gid);
+  if (note) {
+    if (selected.length === 0) {
+      note.textContent = 'No recipients selected — this pool will not be distributed.';
+      note.style.color = '#999';
+    } else if (sumExplicit > 100.01) {
+      note.textContent = '⚠ Explicit %s total ' + sumExplicit.toFixed(1) + '% (over 100%). Reduce before saving.';
+      note.style.color = '#C62828';
+    } else {
+      note.textContent = selected.length + ' recipient(s) · explicit ' + sumExplicit.toFixed(1) + '%'
+        + (blanks > 0 ? ' · ' + blanks + ' auto @ ' + remainderEach.toFixed(1) + '% each' : '');
+      note.style.color = '#2d6a4f';
+    }
+  }
+}
+
+function _poolUpdateSplitTotal() {
+  const d = parseFloat(document.getElementById('pool-direct-pct').value) || 0;
+  const s = parseFloat(document.getElementById('pool-store-pct').value) || 0;
+  const h = parseFloat(document.getElementById('pool-ho-pct').value) || 0;
+  const total = d + s + h;
+  const el = document.getElementById('pool-split-total');
+  if (!el) return;
+  const ok = Math.abs(total - 100) < 0.01;
+  el.textContent = 'Total: ' + total.toFixed(1) + '%' + (ok ? ' ✓' : ' — must equal 100%');
+  el.style.color = ok ? '#2d6a4f' : '#C62828';
+}
+
+function _poolCollectGroup(group, gid) {
+  const rows = _poolGroupRows(group, gid);
+  const out = [];
+  rows.forEach(r => {
+    if (!r.querySelector('.pool-chk').checked) return;
+    const v = r.querySelector('.pool-pct').value.trim();
+    const item = { employee_id: r.dataset.emp };
+    if (v !== '') item.pct = parseFloat(v) || 0;
+    out.push(item);
+  });
+  return out;
+}
+
+async function savePoolConfig() {
+  const result = document.getElementById('pool-save-result');
+  const d = parseFloat(document.getElementById('pool-direct-pct').value) || 0;
+  const s = parseFloat(document.getElementById('pool-store-pct').value) || 0;
+  const h = parseFloat(document.getElementById('pool-ho-pct').value) || 0;
+
+  const show = (msg, ok) => {
+    result.textContent = msg;
+    result.className = 'result show ' + (ok ? 'success' : 'error');
+  };
+
+  if (Math.abs((d + s + h) - 100) > 0.01) {
+    show('Split percentages must total 100% (currently ' + (d + s + h).toFixed(1) + '%).', false);
+    return;
+  }
+
+  const store_recipients = {};
+  _poolBranches.forEach((br, i) => {
+    const items = _poolCollectGroup('store', i);
+    if (items.length > 0) store_recipients[br] = items;
+  });
+  const ho_recipients = _poolCollectGroup('ho', 'ho');
+
+  const payload = {
+    split: { split_direct_pct: d, split_store_pool_pct: s, split_ho_pool_pct: h },
+    store_recipients,
+    ho_recipients,
+  };
+
+  show('Saving…', true);
+  try {
+    const res = await fetch(API + '/incentive-pool/config?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    show('Pool distribution saved successfully.', true);
+    // refresh so saved state + last-saved timestamp reflect immediately
+    await renderPoolDistribution(document.getElementById('content'));
+  } catch (e) {
+    show('Error: ' + e.message, false);
+  }
+}
+
+// ========== PAYOUT SHEET (export + preview) ==========
+function _payoutPeriod() {
+  return {
+    y: document.getElementById('payout-year').value,
+    m: document.getElementById('payout-month').value,
+  };
+}
+
+async function downloadPayoutSheet(fmt) {
+  const { y, m } = _payoutPeriod();
+  const status = document.getElementById('payout-status');
+  status.style.color = '#666';
+  status.textContent = 'Generating ' + fmt.toUpperCase() + ' for ' + m + '/' + y + '…';
+  try {
+    const url = API + '/incentive-pool/payout-sheet?year=' + y + '&month=' + m
+      + '&employee_id=' + encodeURIComponent(currentUser.employee_id) + '&format=' + fmt;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.detail || ('HTTP ' + res.status));
+    }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'incentive_payout_' + y + '-' + String(m).padStart(2, '0') + '.' + (fmt === 'excel' ? 'xlsx' : 'pdf');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    status.style.color = '#2d6a4f';
+    status.textContent = 'Downloaded ' + a.download;
+  } catch (e) {
+    status.style.color = '#C62828';
+    status.textContent = 'Error: ' + e.message;
+  }
+}
+
+async function previewPayoutSheet() {
+  const { y, m } = _payoutPeriod();
+  const box = document.getElementById('payout-preview');
+  const status = document.getElementById('payout-status');
+  status.style.color = '#666';
+  status.textContent = 'Loading preview…';
+  box.innerHTML = '';
+  try {
+    const res = await fetch(API + '/incentive-pool/payout-sheet?year=' + y + '&month=' + m
+      + '&employee_id=' + encodeURIComponent(currentUser.employee_id) + '&format=json');
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.detail || ('HTTP ' + res.status));
+    }
+    const d = await res.json();
+    status.textContent = '';
+    const t = d.totals;
+    const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let h = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">';
+    const kpi = (label, val) => '<div style="background:#F8E8EC;border-radius:8px;padding:8px 14px;min-width:110px">'
+      + '<div style="font-size:11px;color:#999">' + label + '</div>'
+      + '<div style="font-size:15px;font-weight:700;color:#C04365">' + val + '</div></div>';
+    h += kpi('Employees', t.employees_count);
+    h += kpi('Eligible', t.eligible_count);
+    h += kpi('Gross', aed(t.gross));
+    h += kpi('Direct (' + d.split.split_direct_pct + '%)', aed(t.direct));
+    h += kpi('Store Pool (' + d.split.split_store_pool_pct + '%)', aed(t.store_pool));
+    h += kpi('HO Pool (' + d.split.split_ho_pool_pct + '%)', aed(t.ho_pool));
+    h += '</div>';
+
+    // Store pool table
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">';
+    h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Store</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Gross</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Store Pool</th>'
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Recipients</th></tr>';
+    d.stores.forEach(s => {
+      const warn = s.recipients.length === 0 && s.store_pool > 0;
+      h += '<tr><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + s.branch + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.gross) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f;font-weight:600">' + aed(s.store_pool) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">'
+         + (warn ? '<span style="color:#C62828">⚠ none</span>' : s.recipients.length) + '</td></tr>';
+    });
+    h += '</table>';
+
+    // HO pool recipients
+    h += '<div style="font-size:13px;font-weight:700;color:#C04365;margin-bottom:4px">Head-Office Pool — ' + aed(d.ho_pool.amount) + '</div>';
+    if (d.ho_pool.recipients.length) {
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:8px">';
+      h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Recipient</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Designation</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Share %</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Amount</th></tr>';
+      d.ho_pool.recipients.forEach(r => {
+        h += '<tr><td style="padding:6px 8px;border:1px solid #eee">' + r.name + ' <span style="color:#999">(' + r.employee_id + ')</span></td>'
+           + '<td style="padding:6px 8px;border:1px solid #eee;color:#666">' + (r.designation || '') + '</td>'
+           + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + r.pct + '%</td>'
+           + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:600">' + aed(r.amount) + '</td></tr>';
+      });
+      h += '</table>';
+    } else {
+      h += '<p style="font-size:12px;color:#999">No HO recipients configured — pool unallocated.</p>';
+    }
+    h += '<p style="font-size:11px;color:#999">Use <b>Download Excel</b> / <b>Download PDF</b> for the full employee-wise + store-wise sheet.</p>';
+    box.innerHTML = h;
+  } catch (e) {
+    status.style.color = '#C62828';
+    status.textContent = 'Error: ' + e.message;
+  }
+}

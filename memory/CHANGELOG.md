@@ -1,5 +1,44 @@
 # Nishka One - Changelog
 
+## 2026-06-27 (fork) — Incentive Pool Distribution UI + Monthly Payout Sheet (v213.238)
+
+**P0 — Pool Distribution config UI finished.** The prior fork wired the backend
+(`routes/incentive_pool.py` GET/PUT `/api/incentive-pool/config`) + the `core.py`
+3-way split math + the `portal.html` menu/route, but never created the page's JS.
+Built `static/js/pool-distribution.js`:
+- Editable split %s (Direct / Store / HO) with a live "Total = 100% ✓" validator.
+- Per-store recipient pickers (collapsible per branch; suggested support roles —
+  Manager/Cashier/Guest-Relations — tagged + an "Auto-select suggested" button).
+- Head-Office recipient picker. Both groups show each recipient's **effective %**
+  live, using the "enter % for some, split the remainder equally among the blanks" rule.
+- Save → PUT; the split %s persist on the active incentive setting, the recipient
+  lists in `incentive_pool_distribution`.
+
+**P1 — NEW Monthly Incentive Payout Sheet.** `GET /api/incentive-pool/payout-sheet`
+`?year&month&employee_id&format=json|excel|pdf` (gated to superadmin/hr/coo/md/
+chairman/director or is_admin; plain employees -> 403). Re-uses the exact
+`/sales-dashboard/performance` incentive path (`aggregate_salespeople_performance`
+-> per-person target -> achievement % -> `calc_incentive`) so figures reconcile with
+the app. Per salesperson: gross + 75% direct + 20% store pool + 5% HO pool; then each
+store's pool is distributed to its configured recipients and the company-wide HO pool
+to the HO recipients.
+- Excel: 3 sheets — Employee Payout (totals row), Store Pool (per-branch recipients), HO Pool.
+- PDF: multi-section landscape (KPI strip + employee table + per-store pool + HO pool).
+- In-portal Preview card on the Pool Distribution page: month/year picker, KPI strip,
+  per-store pool table (flags stores with a pool but no recipients), HO recipients with
+  AED amounts, and Download Excel / Download PDF buttons.
+
+**Verification:** 7 pytests `tests/test_v213_238_incentive_payout_sheet.py` (RUN_LIVE_DATA=1,
+all pass) — config round-trip, split-must-total-100, JSON split reconciles, HO recipient
+amounts sum to the HO pool, Excel 3-sheet validity, PDF validity, 403 gating. Plus curl
+round-trips and a live Playwright run (UI recipient-select -> Save persisted; preview KPIs
+correct for May-2026: gross 4,928.20 / direct 3,696.17 / store 985.64 / HO 246.42).
+
+**Notes:** Backend + new portal JS need a prod REDEPLOY. Pre-existing portal render race
+(not introduced here): the Dashboard's slow async load can overwrite a page if you navigate
+within ~3s of login.
+
+
 ## 2026-06-22 (fork) — New "Gold and Others" incentive policy wired end-to-end (v213.236)
 
 **User uploaded the new sales incentive policy PDF.** The incentive ENGINE already supported the new
