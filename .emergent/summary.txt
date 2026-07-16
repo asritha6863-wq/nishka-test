@@ -1,57 +1,51 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements revolve around fixing branch naming collisions (Safari Mall), fixing target retrieval for transferred staff, updating the sales incentive engine to conform to a new policy (Gold GP + Weight, Combined Other GP, Pieces sold), and building an editable backend configuration for distributing incentive pools (75% direct, 20% store pool, 5% HO pool).
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools (75% direct, 20% store pool, 5% HO pool), generating monthly Payout Sheet exports, fixing GP achievement rankings, and fixing WhatsApp automated reporting bugs related to branch naming collisions (Safari Mall).
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
 **what currently exists?**: 
-A full-stack performance management application (FastAPI backend, React Native Expo frontend, MongoDB). Features include custom Workflow Builder, automated notifications (WhatsApp, Email), Sales Dashboard, Walk-ins tracker, and a dynamic Sales Incentive calculator using customizable target achievement slabs.
+A full-stack performance management application (FastAPI backend, React Native Expo frontend, MongoDB). Features include a custom Workflow Builder, automated notifications (WhatsApp, Email), Sales Dashboard, Walk-ins tracker, Sales Incentive calculator, Incentive Pool Distribution Config, Payout Sheet exports, and role-based performance review screens.
 
 **Last working item**: 
-    - Last item agent was working: Implementing the editable backend configuration and UI for Incentive Pool Distribution (75% direct, 20% store pool, 5% HO pool). The agent successfully wired up the backend endpoints (), updated the incentive calculator math (), and modified the portal wrapper () to link a new page. The agent was just about to create the required frontend Javascript file () to render this new admin portal page.
+    - Last item agent was working: Investigating a bug where Safari Mall walk-in details are missing from the WhatsApp daily report. The agent started searching through the report builder files (, , ) but did not implement a fix before the context window ended.
     - Status: IN PROGRESS
     - Agent Testing Done: N
-    - Which testing method agent to use?: Screenshot tool for the frontend portal UI; main agent  /  for the  endpoints. 
+    - Which testing method agent to use?: backend testing agent (As per the system prompt, since this is a bug fix reported by the user, the  MUST be used after applying the fix).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**: 
-  - Issue 1: Missing Safari Mall staff in Set Targets roster.
-     - Attempted fixes: The agent found that the staff *are* present, but mixed in without a branch filter. The agent added a branch filter to . 
-     - Next debug checklist: Verify the UI filter works as expected for end-users to easily find specific branch staff.
-     - Why fix this issue and what will be achieved with the fix?: Ensures managers can quickly assign monthly targets to transferred staff so they qualify for incentives.
-     - Status: USER VERIFICATION PENDING
+  - Issue 1: Missing Safari Mall walk-ins details in WhatsApp report (P0)
+     - Attempted fixes: Explored file names and imports. No code changes have been made yet.
+     - Next debug checklist: Check how  and  query or format branch names. It is highly likely the script is failing to match the canonical name  (perhaps expecting an older alias like  or an exclusion list). Check the WhatsApp message assembly logic.
+     - Why fix this issue and what will be achieved with the fix?: Ensures management receives accurate daily walk-in counts for all active stores including the newly migrated Safari Mall branch.
+     - Status: IN PROGRESS
      - Is recurring issue? N
-     - Should Test frontend/backend/both after fix?: Frontend
+     - Should Test frontend/backend/both after fix?: backend (using )
+     - Blocked on other issue: None
 
 **In progress Task List**: 
-  - Task 1: Incentive Pool Distribution Config UI
-     - Where to resume: Create  (or similar location referenced in ) to complete the portal UI wiring. Implement the save logic hooking into .
-     - What will be achieved with this?: HR/Admins can configure exact % splits for the incentive pool across direct salespeople, store managers/cashiers, and HO employees.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix?: Both
-     - Blocked on something: None
-
-  - Task 2: Incentive payout sheet export
-     - Where to resume: Build a one-tap export to PDF/Excel, store-wise & employee-wise for a chosen month (showing gross, 75% take-home, and the 25% pool split per branch).
-     - What will be achieved with this?: Provides a ready-to-use document for the accounting team at month-end.
-     - Status: NOT STARTED
-     - Should Test frontend/backend/both after fix?: Both
-     - Blocked on something: Blocked until Task 1 (Pool Distribution Config) is complete.
+  - None
 
 **Upcoming and Future Tasks**
   - Task 1: Production Password Policy (P3) - Pending from the original project requirements.
+  - Task 2: Per-salesperson incentive slip (Proposed) - Build a one-tap PDF/WhatsApp export so each staff member privately gets just their own 75% breakdown at month-end.
 
 **Completed work in this session**
-- Safari Mall canonical name duplicate bug (DONE): Unified DB to , updated alias mappings, and migrated 86 raw invoices.
-- Monthly Target Not set for transferred staff (DONE): Fixed  to correctly resolve targets for employees who recently transferred branches. Added auto-stamp capability to correct data on save.
-- New Gold and Others incentive policy logic (DONE): Exposed , , , and  to the admin settings UI and mapped them into the active config.
+- Built Incentive Pool Distribution Config UI (editable 75/20/5 split) (DONE)
+- Implemented Monthly Incentive Payout Sheet export (JSON, Excel, PDF) with Branch Summary (DONE)
+- Added one-click email export for Payout Sheet to Accounts via M365 SMTP (DONE)
+- Fixed portal render race condition where Dashboard async load overwrote navigation (DONE)
+- Implemented Role-based Incentive Visibility in Performance Review (): Employees see 75%, Directors see Branch 75%, Global sees full split (DONE)
+- Updated Performance Reports & Sales Dashboard to correctly calculate and rank by GP achievement % instead of general sales target achievement (DONE)
+- Enhanced Incentive Audit screen with branch filter chips, grouping, clear banner text, and total incentive CSV column (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-  - None explicitly mentioned beyond tracked items.
+   - None
 
 **Known issue recurrence from previous fork**
   - Issue recurrence in previous fork:  stripping in React Native Web (ALWAYS use  which automatically maps to ).
   - Recurrence count: 1
   - Status: RESOLVED
-  - Issue recurrence in previous fork: Transient Pytest Failures via Hot Reload (Running pytest immediately after backend edits causes  - allow 10-15s to settle).
+  - Issue recurrence in previous fork: Portal Dashboard async load clobbering navigation.
   - Recurrence count: 1
   - Status: RESOLVED
 
@@ -62,39 +56,47 @@ A full-stack performance management application (FastAPI backend, React Native E
 -  - Contains the vanilla JS/HTML wrapper for the Admin portal ().
 
 **Key Technical Concepts**
--  env var: Prevents mutating production state or sending live notifications in preview environments.
-- Incentive Math Engine: Calculates Other GP as the combined GP of Diamond, Platinum, Precious, and Uncut. Pieces =  per item.
+-  env var: Prevents mutating production state or sending live notifications (Email/WhatsApp) in preview environments.
+- Incentive Math Engine: GP targets, 75/20/5 pool splits, pieces calculated using  field from DB.
+- Performance Review rankings: Driven by GP achievement % across all relevant endpoints.
+- Expo CI Mode: The React Native frontend runs in CI mode (). Edits to frontend code require expo: ERROR (not running)
+expo: started to rebuild and take effect.
 
 **key DB schema**
   - : Core employee data.
   - : View derived from  collection reflecting canonical branches.
-  - : Raw sales data with branch names.
+  - : Raw sales data (uses  column for pieces logic).
   - : Target rows keyed by .
   - : Active configurations for slabs and GP rates.
+  - : Stores the 75/20/5 configurations and exact recipients.
 
 **changes in tech stack**
   - None
 
 **All files of reference**
-  -  (Updated Safari alias maps & modified  for 3-way split)
-  - , , ,  (Safari alias updates)
-  - ,  (Fixed target retrieval for transferred staff)
-  - ,  (Updated incentive settings form with new policy fields)
-  -  (Added branch filter dropdown)
-  - , ,  (Wired new Pool Distribution admin page - *IN PROGRESS*)
+  -  (Updated with payout sheet endpoints & email logic)
+  -  (Created for pool UI & payout preview)
+  -  (Updated for role-based incentive visibility)
+  -  (Updated branch grouping & export fields)
+  -  (Fixed GP % ranking calculations)
+  -  (Added GP ranking & expandable breakdown rows)
+  - , ,  (Pending debugging for WhatsApp Walk-in bug)
 
 **Areas that need refactoring**
   - The dual branch aliasing systems ( vs ) could be unified into a single source of truth.
 
 **key api endpoints**
--  (GET / PUT) - Newly created for 3-way pool split.
--  - Gets employee performance metrics and retrieves sales targets.
--  - Configures achievement slabs and component rates.
+-  (GET / PUT) - For 3-way pool split.
+-  (GET) - JSON/Excel/PDF exports.
+-  (GET) - Feeds role-based row-level incentives.
+-  (POST) - Generates Performance Reports email data.
 
 **Critical Info for New Agent**
-- **SAFETY_MODE**: This preview environment has  set in the environment variables. You must use this flag to suppress outbound side effects.
-- **Canonical Naming**: Ensure all future data references the canonical name , *not* .
-- **False Positive Guard**: A date-format scanner script flags a WhatsApp recipient string as a date error. Keep the  comment in  to bypass.
+- **SAFETY_MODE**: This preview environment has . You must use this flag to suppress outbound side effects (Emails, WhatsApps) while keeping logs indicating success.
+- **Expo Restart**: Due to Metro CI mode, if you edit files inside , always restart expo (expo: stopped
+expo: started or restart the yarn command) to see the changes.
+- **Canonical Naming**: Ensure all future data references the canonical name .
+- **MANDATORY TESTING**: The user specifically reported the Safari Mall Walk-ins WhatsApp bug. After implementing the fix, you MUST run the  to verify the resolution.
 
 **documents and test reports created in this job**
   - 
@@ -102,20 +104,15 @@ A full-stack performance management application (FastAPI backend, React Native E
   - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
- - when i am uploading the excel which has safari mall... (Resolved - fixed duplicate data issue)
- - a (Resolved - confirmed Safari Mall canonical name)
- - eventhogh we have target for safari mall employees and in backend everything is showing 0... (Resolved - resolved branch filtering issue on targets)
- - please continue with screen shot (Resolved)
- - Potential improvement: yes where do i find total incentive for the staff... (Resolved - clarified incentive UI locations)
- - i have uploaded this sales incentive... (Resolved - reviewed new incentive policy)
- - 2 gold incentive : for eg if i target of target of 10000 aed... (Resolved - matched logic with engine)
- - sorry to interrupt its not bills its on number of pieces... (Resolved - corrected config field mapping)
- - Potential improvement: yes Some employees show 0 incentive simply because they have no target... cant find any staff of salary of safari mall... (In Progress - added branch filter to Set Targets to locate staff)
- - A a B a C b... E also we should set in the backend for store wise 20%... (In Progress - designing the 75/20/5 incentive pool split feature)
- - Confirm: b. Almost — one correction: ______ i hope i will be able to change this percentage in the backend... please start with 1 and 2 (In Progress - Agent is actively wiring the backend and frontend for the editable split)
+ - i still cant find safari walkins details in whatsapp (IN PROGRESS - Bug report, agent was actively investigating )
+ - 1 a 2 a 3 a 4 c 5 i want to know fro eg : ajnas what is now column... why there is wrong field reading in mongo db... performance reports target is not set... rank according to percentage... (RESOLVED - Agent clarified fields, fixed GP percentage rankings, and grouped branches)
+ - 1 a in frontend for employees 75% should be shown... HR and 007 we should know all detils... (RESOLVED - Role-based incentive visibility implemented)
+ - i am not knowing what is the incentive he will be going to get and i also want to know branch wise... (RESOLVED - Agent clarified UI and prompted to add visibility)
+ - yes and for potential improvement also (RESOLVED - Agent added email export capability)
+ - P0 and P1 also in p1 options c (RESOLVED - Confirmed P0 and P1 task execution)
 
 **Project Health Check:**
-- Broken: None
+- Broken: WhatsApp Safari Mall walk-ins report.
 - Mocked:  mocked inside  for Jest.
 
 **3rd Party Integrations**
@@ -124,7 +121,7 @@ A full-stack performance management application (FastAPI backend, React Native E
 - OpenAI / Claude / Gemini via LlmChat (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: NO
+  - Testing agent used after significant changes: YES ()
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None
@@ -132,8 +129,9 @@ A full-stack performance management application (FastAPI backend, React Native E
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - HR:  / 
-- Director/Owner (sees all): 
+- Director/Owner (sees all):  / 
+- KARAMA Director (branch scoped):  / 
 - Manager MUSAFFAH: 
 
 **What agent forgot to execute**
-- The agent was in the middle of creating the frontend Javascript file for the new pool distribution portal page (). This needs to be completed to finish Task 1.</analysis>
+- The agent was in the middle of diagnosing why the WhatsApp Walk-ins report is omitting Safari Mall. You must resume this debugging, implement the fix, and then verify it using the .</analysis>
