@@ -1837,3 +1837,18 @@ Completed the 6-item batch from the user's last message (all tested):
 ### Env note
 - Live preview URL (this fork): `https://safari-mall-fix-1.preview.emergentagent.com` (EXPO_PUBLIC_BACKEND_URL). `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE.
 - Frontend (Expo web) runs in CI mode (no hot reload): after `.tsx` edits, clear `.metro-cache` + `supervisorctl restart expo` to refresh the served bundle.
+
+---
+## Status Update — 2026-07-16 (v213.239)
+✅ FIXED (P0): Safari Mall missing from WhatsApp combined walk-in report — `REPORT_STORES` swapped dead `SILVER-MUSSAFAH` → active `SAFARI MALL` (keeps approved 14-var template valid). Verified by testing_agent (iteration_235, 100% backend pass) + 11 pytest.
+
+### ⚠️ User action pending (ConnectPanels)
+- Rename the 5th store label in approved template `nishka_walkin_combined` from `SILVER-MUSSAFAH` → `SAFARI MALL` ({{7}} & {{14}}; variable numbers unchanged). Then production REDEPLOY for nightly 23:00 send to use the fixed code.
+
+### Backlog (prioritized)
+- 🟡 P2: Per-salesperson incentive slip — one-tap PDF/WhatsApp so each staff privately gets just their own 75% breakdown at month-end.
+- 🟢 P3: Production Password Policy.
+- 🟢 P3: Consider driving `REPORT_STORES` from the branch-master `active` flag (self-heal on add/remove) — requires a flexible/re-approved WhatsApp template since the current one is fixed at 5 stores.
+
+### Env note
+- Live preview URL (this fork): `https://safari-mall-fix-1.preview.emergentagent.com`.
