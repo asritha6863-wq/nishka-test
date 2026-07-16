@@ -444,7 +444,10 @@ async def _build_coo_report(now: datetime) -> tuple:
 # ({{3}}..{{7}} = today walk-ins) and the YESTERDAY section ({{10}}..{{14}} =
 # 'wi - bills - conv%'). Must match the store lines in the ConnectPanels-approved
 # template body EXACTLY (a fixed-variable template can't reorder at runtime).
-REPORT_STORES = ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SILVER-MUSSAFAH"]
+# v213.239 — slot 5 migrated SILVER-MUSSAFAH (now inactive) -> SAFARI MALL (now
+# active) so Safari Mall walk-ins finally flow into the combined report. The
+# ConnectPanels-approved template's 5th store LABEL must be renamed to match.
+REPORT_STORES = ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SAFARI MALL"]
 
 
 def _safe_param(s) -> str:
