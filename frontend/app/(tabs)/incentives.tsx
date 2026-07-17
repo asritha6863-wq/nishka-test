@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
@@ -953,6 +953,16 @@ export default function IncentivesTab() {
     }
   };
 
+  // Open the employee's OWN incentive slip PDF for the selected month. Opens a
+  // direct backend URL (the endpoint enforces self-only access) so the staff
+  // member can view / share their private 75% breakdown themselves.
+  const downloadMySlip = () => {
+    if (!user?.employee_id) return;
+    const base = (api.defaults.baseURL || '').replace(/\/$/, '');
+    const url = `${base}/incentive-pool/incentive-slip/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}&format=pdf`;
+    Linking.openURL(url).catch(() => {});
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -1058,6 +1068,15 @@ export default function IncentivesTab() {
                 <Aed amount={summary?.balance_to_pay || 0} size={20} bold color="#6366F1" />
               </View>
             </View>
+
+            <TouchableOpacity
+              onPress={downloadMySlip}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, paddingVertical: 12, borderRadius: 10, borderWidth: 1, borderColor: '#F1C6D4', backgroundColor: '#FFF0F5' }}
+              testID="download-my-slip-btn" data-testid="download-my-slip-btn"
+            >
+              <Ionicons name="document-text-outline" size={16} color="#C04365" />
+              <Text style={{ color: '#C04365', fontWeight: '700', fontSize: 13 }}>Download my incentive slip ({MONTH_NAMES[month]})</Text>
+            </TouchableOpacity>
 
             {/* Scheme Stats */}
             {summary && (

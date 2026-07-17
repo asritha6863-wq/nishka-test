@@ -728,3 +728,342 @@ async def email_payout_sheet(
     if not result.get("success"):
         raise HTTPException(502, result.get("error") or "Email send failed.")
     return {"success": True, "recipients": recipients, "message": result.get("message")}
+
+
+
+# ==========================================================================
+# Per-salesperson INCENTIVE SLIP (v213.242)
+# One-page private statement of a single employee's own 75% take-home
+# breakdown. Employees self-serve their OWN slip from the app; HR / executives
+# can bulk-generate all staff slips (one page each) from the portal.
+# ==========================================================================
+
+SLIP_SELF_OR_MGMT = PAYOUT_ROLES  # management roles that may pull anyone's slip
+
+
+async def _compute_slips(year: int, month: int, only_employee_id: str = None,
+                         branch: str = None) -> tuple:
+    """Compute per-employee incentive slips using the SAME math as the payout
+    sheet (target -> achievement -> calc_incentive -> 75/20/5 split), keeping
+    the full component breakdown so the slip can show gold/other/bills/pieces."""
+    from routes.sales_dashboard.core import (
+        aggregate_salespeople_performance, get_incentive_setting, calc_incentive,
+        EMP_TARGETS_COL,
+    )
+    sp_map, blocked_names = await aggregate_salespeople_performance(year, month, employee_id=None)
+
+    emp_sales_t: Dict[str, float] = {}
+    emp_gp_t: Dict[str, float] = {}
+    _best: Dict[str, dict] = {}
+    async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
+        key = (t.get("employee_name") or "").strip().upper()
+        if not key:
+            continue
+        ua = str(t.get("updated_at") or "").replace(" ", "T")[:26]
+        prev = _best.get(key)
+        if prev is None or ua >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
+            _best[key] = t
+    for key, t in _best.items():
+        st = float(t.get("target_amount") or 0)
+        gt = float(t.get("gp_target_amount") or 0)
+        if st:
+            emp_sales_t[key] = st
+        if gt:
+            emp_gp_t[key] = gt
+
+    setting = await get_incentive_setting()
+    split = {
+        "split_direct_pct": setting.get("split_direct_pct", DEFAULT_SPLIT["split_direct_pct"]),
+        "split_store_pool_pct": setting.get("split_store_pool_pct", DEFAULT_SPLIT["split_store_pool_pct"]),
+        "split_ho_pool_pct": setting.get("split_ho_pool_pct", DEFAULT_SPLIT["split_ho_pool_pct"]),
+    }
+    sd_rate = float(setting.get("special_duty_aed_per_day") or 0)
+
+    by_name: Dict[str, dict] = {}
+    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1}):
+        nm = (u.get("name") or "").strip().upper()
+        if nm:
+            by_name[nm] = u
+
+    target_name = None
+    if only_employee_id:
+        ut = await db.users.find_one({"employee_id": str(only_employee_id)}, {"_id": 0, "name": 1})
+        if not ut:
+            raise HTTPException(404, "Employee not found")
+        target_name = (ut.get("name") or "").strip().upper()
+
+    period_label = datetime(year, month, 1).strftime("%B %Y")
+    br_norm = normalize_branch(branch) if branch else None
+
+    slips: List[dict] = []
+    for sp_name, s in sp_map.items():
+        key = (sp_name or "").strip().upper()
+        if key in blocked_names:
+            continue
+        if only_employee_id and key != target_name:
+            continue
+        emp_branch = normalize_branch(s.get("branch") or "") or (s.get("branch") or "")
+        if br_norm and normalize_branch(emp_branch) != br_norm:
+            continue
+
+        sales_t = emp_sales_t.get(key, 0)
+        gp_t = emp_gp_t.get(key, 0)
+        if sales_t > 0:
+            target = sales_t
+            ach = s["total_sales"] / sales_t * 100
+            metric = "sales"
+        elif gp_t > 0:
+            target = gp_t
+            ach = (s["total_profit"] / gp_t * 100) if gp_t else 0
+            metric = "gp"
+        else:
+            target = 0
+            ach = 0
+            metric = "none"
+
+        inc = calc_incentive(ach, s, setting)
+        emp_ref = by_name.get(key) or {}
+        emp_id = emp_ref.get("employee_id")
+
+        sd_days = 0
+        if emp_id:
+            sd_doc = await db["special_duty_log"].find_one(
+                {"employee_id": str(emp_id), "year": year, "month": month}, {"_id": 0, "days": 1})
+            sd_days = (sd_doc or {}).get("days", 0) or 0
+        sd_aed = round(sd_days * sd_rate, 2)
+
+        direct = float(inc.get("direct_to_staff") or 0)
+        gross = float(inc.get("gross_incentive") or 0)
+        diamond = float(inc.get("diamond_incentive") or 0)
+        precious = float(inc.get("precious_incentive") or 0)
+        uncut = float(inc.get("uncut_incentive") or 0)
+
+        slips.append({
+            "employee_id": emp_id, "name": sp_name, "branch": emp_branch,
+            "designation": emp_ref.get("designation") or "",
+            "year": year, "month": month, "period_label": period_label,
+            "target_metric": metric, "target_amount": round(target, 2),
+            "sales_target": round(sales_t, 2), "gp_target": round(gp_t, 2),
+            "total_sales": round(s["total_sales"], 2), "total_gp": round(s["total_profit"], 2),
+            "total_bills": s.get("total_bills", 0), "total_pieces": s.get("total_pieces", 0),
+            "sales_achievement_pct": round((s["total_sales"] / sales_t * 100) if sales_t else 0, 1),
+            "gp_achievement_pct": round((s["total_profit"] / gp_t * 100) if gp_t else 0, 1),
+            "achievement_pct": round(ach, 1),
+            "eligible": bool(inc.get("eligible")),
+            "slab_desc": (inc.get("slab_applied") or {}).get("description") or "",
+            "components": {
+                "gold": round(float(inc.get("gold_incentive") or 0), 2),
+                "diamond": round(diamond, 2), "precious": round(precious, 2), "uncut": round(uncut, 2),
+                "other_gp": round(diamond + precious + uncut, 2),
+                "bills": round(float(inc.get("bills_incentive") or 0), 2),
+                "pieces": round(float(inc.get("pieces_incentive") or 0), 2),
+            },
+            "gross": round(gross, 2),
+            "direct": round(direct, 2),
+            "store_pool": round(float(inc.get("store_pool_contribution") or 0), 2),
+            "ho_pool": round(float(inc.get("ho_pool_contribution") or 0), 2),
+            "special_duty_days": sd_days, "special_duty_aed": sd_aed,
+            "total_payout": round(direct + sd_aed, 2),
+            "split": split,
+        })
+
+    slips.sort(key=lambda e: (e["branch"], -e["gross"], e["name"] or ""))
+    return slips, split
+
+
+def _slip_styles():
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    base = getSampleStyleSheet()
+    return {
+        "title": ParagraphStyle("st_t", parent=base["Title"], fontSize=18,
+                                 textColor=colors.HexColor("#C04365"), alignment=0, spaceAfter=2),
+        "sub": ParagraphStyle("st_s", parent=base["Normal"], fontSize=9.5,
+                              textColor=colors.HexColor("#6B7280"), spaceAfter=6),
+        "sec": ParagraphStyle("st_se", parent=base["Heading2"], fontSize=11.5,
+                              textColor=colors.HexColor("#111827"), spaceBefore=10, spaceAfter=4),
+        "small": ParagraphStyle("st_sm", parent=base["Normal"], fontSize=8.5,
+                                textColor=colors.HexColor("#6B7280")),
+    }
+
+
+def _slip_flowables(slip: dict, st) -> list:
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Table, TableStyle, Paragraph, Spacer
+
+    BRAND = colors.HexColor("#C04365")
+    BRAND_LIGHT = colors.HexColor("#FFF0F5")
+    GRID = colors.HexColor("#E5E7EB")
+    sp = slip["split"]
+
+    def money(v):
+        return f"AED {float(v or 0):,.2f}"
+
+    def tbl(rows, widths, header=True, highlight_last=False):
+        t = Table(rows, colWidths=[w * mm for w in widths], hAlign="LEFT")
+        styles = [
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("GRID", (0, 0), (-1, -1), 0.25, GRID),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ]
+        if header:
+            styles += [("BACKGROUND", (0, 0), (-1, 0), BRAND), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                       ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("ALIGN", (0, 0), (-1, 0), "LEFT")]
+        if highlight_last:
+            styles += [("BACKGROUND", (0, -1), (-1, -1), BRAND_LIGHT),
+                       ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold")]
+        t.setStyle(TableStyle(styles))
+        return t
+
+    story = [
+        Paragraph("Nishka Jewellery — Incentive Slip", st["title"]),
+        Paragraph(f"{slip['period_label']} · Confidential — personal incentive statement · "
+                  f"Generated {datetime.now().strftime('%d/%m/%Y')}", st["sub"]),
+    ]
+
+    # Employee identity block
+    ident = [
+        ["Employee", (slip["name"] or "-"), "ID", (slip["employee_id"] or "-")],
+        ["Branch", (slip["branch"] or "-"), "Designation", (slip["designation"] or "-")],
+    ]
+    it = Table(ident, colWidths=[24 * mm, 66 * mm, 26 * mm, 50 * mm], hAlign="LEFT")
+    it.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 9), ("GRID", (0, 0), (-1, -1), 0.25, GRID),
+        ("BACKGROUND", (0, 0), (0, -1), BRAND_LIGHT), ("BACKGROUND", (2, 0), (2, -1), BRAND_LIGHT),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"), ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story += [it, Spacer(1, 8)]
+
+    # Target vs achievement
+    metric_label = "Sales" if slip["target_metric"] == "sales" else ("GP" if slip["target_metric"] == "gp" else "—")
+    story.append(Paragraph("Target &amp; Achievement", st["sec"]))
+    ach_rows = [
+        ["Metric", "Target", "Actual", "Achievement"],
+        [f"{metric_label} target",
+         money(slip["target_amount"]),
+         money(slip["total_sales"] if slip["target_metric"] == "sales" else slip["total_gp"]),
+         f"{slip['achievement_pct']:.0f}%"],
+        ["Sales / GP", money(slip["total_sales"]), money(slip["total_gp"]),
+         f"GP {slip['gp_achievement_pct']:.0f}%"],
+    ]
+    story += [tbl(ach_rows, [42, 40, 40, 34]), Spacer(1, 8)]
+
+    # Component breakdown (detailed)
+    story.append(Paragraph("Incentive Breakdown", st["sec"]))
+    c = slip["components"]
+    comp_rows = [
+        ["Component", "Amount"],
+        ["Gold", money(c["gold"])],
+        ["Diamond / Precious / Uncut (GP)", money(c["other_gp"])],
+        ["Bills", money(c["bills"])],
+        ["Pieces", money(c["pieces"])],
+        ["GROSS INCENTIVE", money(slip["gross"])],
+    ]
+    story += [tbl(comp_rows, [110, 46], highlight_last=True), Spacer(1, 8)]
+
+    # The split — highlight the take-home
+    story.append(Paragraph("Your Take-Home", st["sec"]))
+    take_rows = [
+        ["Item", "Amount"],
+        [f"Direct incentive ({sp['split_direct_pct']:.0f}% of gross)", money(slip["direct"])],
+        [f"Special duty ({slip['special_duty_days']} day(s))", money(slip["special_duty_aed"])],
+        ["YOU TAKE HOME", money(slip["total_payout"])],
+    ]
+    story += [tbl(take_rows, [110, 46], highlight_last=True)]
+    story += [Spacer(1, 4), Paragraph(
+        f"For transparency: of your gross incentive, {sp['split_store_pool_pct']:.0f}% "
+        f"({money(slip['store_pool'])}) goes to your store support pool and "
+        f"{sp['split_ho_pool_pct']:.0f}% ({money(slip['ho_pool'])}) to the Head-Office pool.",
+        st["small"])]
+    if not slip["eligible"]:
+        story += [Spacer(1, 4), Paragraph(
+            "Not eligible for incentive this month (below the minimum achievement floor).", st["small"])]
+    story += [Spacer(1, 8), Paragraph(
+        "This statement is personal and confidential. Automated document — please do not reply.",
+        st["small"])]
+    return story
+
+
+def _build_slip_pdf(slip: dict) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm,
+                            topMargin=16 * mm, bottomMargin=16 * mm,
+                            title="Incentive Slip", author="Nishka One")
+    doc.build(_slip_flowables(slip, _slip_styles()))
+    return buf.getvalue()
+
+
+def _build_bulk_slips_pdf(slips: List[dict]) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, PageBreak
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm,
+                            topMargin=16 * mm, bottomMargin=16 * mm,
+                            title="Incentive Slips", author="Nishka One")
+    st = _slip_styles()
+    story: list = []
+    for i, slip in enumerate(slips):
+        story += _slip_flowables(slip, st)
+        if i < len(slips) - 1:
+            story.append(PageBreak())
+    doc.build(story)
+    return buf.getvalue()
+
+
+@router.get("/incentive-slip/{employee_id}")
+async def incentive_slip(employee_id: str, year: int = Query(...),
+                         month: int = Query(..., ge=1, le=12),
+                         requester_id: str = Query(...), format: str = Query("pdf")):
+    """A single employee's private incentive slip. Employees may pull their OWN
+    slip; management (HR / executive) may pull anyone's."""
+    req = await db.users.find_one({"employee_id": str(requester_id)})
+    if not req:
+        raise HTTPException(404, "Requester not found")
+    is_self = str(requester_id) == str(employee_id)
+    is_mgmt = req.get("role") in SLIP_SELF_OR_MGMT or req.get("is_admin")
+    if not (is_self or is_mgmt):
+        raise HTTPException(403, "You can only view your own incentive slip.")
+    slips, _split = await _compute_slips(year, month, only_employee_id=employee_id)
+    if not slips:
+        raise HTTPException(404, f"No incentive record for {datetime(year, month, 1).strftime('%B %Y')}.")
+    slip = slips[0]
+    if (format or "pdf").lower() == "json":
+        return slip
+    pdf = await asyncio.to_thread(_build_slip_pdf, slip)
+    fname = f"incentive_slip_{employee_id}_{year}-{month:02d}.pdf"
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.get("/incentive-slips")
+async def incentive_slips_bulk(year: int = Query(...), month: int = Query(..., ge=1, le=12),
+                               requester_id: str = Query(...), branch: Optional[str] = None,
+                               format: str = Query("pdf")):
+    """Bulk per-staff incentive slips (one page each) for HR / executives —
+    optionally scoped to one branch."""
+    req = await db.users.find_one({"employee_id": str(requester_id)})
+    if not req:
+        raise HTTPException(404, "Requester not found")
+    if req.get("role") not in PAYOUT_ROLES and not req.get("is_admin"):
+        raise HTTPException(403, "Access denied. Executive / HR role required.")
+    slips, _split = await _compute_slips(year, month, branch=branch)
+    if not slips:
+        raise HTTPException(404, "No incentive records for this period.")
+    if (format or "pdf").lower() == "json":
+        return {"count": len(slips), "period_label": slips[0]["period_label"], "employees": slips}
+    pdf = await asyncio.to_thread(_build_bulk_slips_pdf, slips)
+    tag = (normalize_branch(branch) or "all") if branch else "all"
+    fname = f"incentive_slips_{tag}_{year}-{month:02d}.pdf".replace(" ", "_")
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})

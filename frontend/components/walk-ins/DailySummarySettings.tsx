@@ -216,6 +216,28 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
     <View style={{ flex: 1, marginTop: 4 }} data-testid="daily-summary-settings" testID="daily-summary-settings">
       <View style={s.divider} />
 
+      {data.template_drift?.has_drift && (
+        <View style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 }} testID="ds-template-drift-banner" data-testid="ds-template-drift-banner">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+            <Ionicons name="warning" size={16} color="#DC2626" />
+            <Text style={{ color: '#B91C1C', fontWeight: '800', fontSize: 13 }}>WhatsApp combined report is out of date</Text>
+          </View>
+          {data.template_drift.missing_from_template?.length > 0 && (
+            <Text style={{ color: '#7F1D1D', fontSize: 12, marginBottom: 2 }} data-testid="ds-drift-missing">
+              Active but hidden from WhatsApp: {data.template_drift.missing_from_template.join(', ')}
+            </Text>
+          )}
+          {data.template_drift.extra_in_template?.length > 0 && (
+            <Text style={{ color: '#7F1D1D', fontSize: 12, marginBottom: 2 }} data-testid="ds-drift-extra">
+              In template but no longer active: {data.template_drift.extra_in_template.join(', ')}
+            </Text>
+          )}
+          <Text style={{ color: '#7F1D1D', fontSize: 11, marginTop: 4 }}>
+            Update + re-approve the combined template on ConnectPanels, then set the store list below to match. The in-app report already shows all active stores.
+          </Text>
+        </View>
+      )}
+
       <View style={s.section}>
         <View style={s.rowBetween}>
           <Text style={s.sectionTitle}>Daily Walk-In Summary</Text>
@@ -427,6 +449,21 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             onBlur={() => { const v = (edits.__cooTpl ?? (wa.coo_template_name || '')).trim(); if (v !== (wa.coo_template_name || '')) saveGlobal({ whatsapp: { ...wa, coo_template_name: v } }); }}
             testID="ds-wa-coo-template" data-testid="ds-wa-coo-template"
           />
+          <Text style={[s.fieldLabel, { marginTop: 10 }]}>Combined template store order (must match the approved template)</Text>
+          <TextInput
+            style={[s.input, { textAlign: 'left', marginTop: 4 }]}
+            placeholder="KARAMA, BARSHA, MUSAFFAH, HAMDAN, SAFARI MALL" autoCapitalize="characters"
+            value={edits.__cooStores ?? ((wa.combined_template_stores || []).join(', '))}
+            onChangeText={(v) => setEdits(p => ({ ...p, __cooStores: v }))}
+            onBlur={() => {
+              if (edits.__cooStores == null) return;
+              const arr = edits.__cooStores.split(',').map((x: string) => x.trim().toUpperCase()).filter(Boolean);
+              const cur = wa.combined_template_stores || [];
+              if (JSON.stringify(arr) !== JSON.stringify(cur)) saveGlobal({ whatsapp: { ...wa, combined_template_stores: arr } });
+            }}
+            testID="ds-wa-coo-stores" data-testid="ds-wa-coo-stores"
+          />
+          <Text style={s.note}>List the store labels EXACTLY as they appear in the approved combined template, in the same order — this maps live numbers to each template slot. A mismatch with your active stores raises the alert above.</Text>
           <Text style={[s.fieldLabel, { marginTop: 10 }]}>Per-store report template (Directors)</Text>
           <TextInput
             style={[s.input, { textAlign: 'left', marginTop: 4 }]}

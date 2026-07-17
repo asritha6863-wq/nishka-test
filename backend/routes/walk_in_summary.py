@@ -54,7 +54,8 @@ DEFAULT_DAILY_SUMMARY = {
     # the matching template name is set, that report is sent via the approved
     # ConnectPanels template (line-breaks live in the approved body; we pass
     # single-line values), instead of the WhatsApp-safe single-line text.
-    "whatsapp": {"template_mode": False, "coo_template_name": "", "branch_template_name": ""},
+    "whatsapp": {"template_mode": False, "coo_template_name": "", "branch_template_name": "",
+                 "combined_template_stores": ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SAFARI MALL"]},
 }
 
 _task = None
@@ -449,6 +450,123 @@ async def _build_coo_report(now: datetime) -> tuple:
 # ConnectPanels-approved template's 5th store LABEL must be renamed to match.
 REPORT_STORES = ["KARAMA", "BARSHA", "MUSAFFAH", "HAMDAN", "SAFARI MALL"]
 
+# Runtime throttle for the once-per-drift alert (see _maybe_check_drift).
+_last_drift_check_ts = 0.0
+
+
+async def _active_report_stores() -> List[str]:
+    """Canonical ACTIVE retail stores from the branch master (excludes HO +
+    inactive), in master order. Self-heals: a store added/removed/renamed in
+    Branch Management is reflected here automatically."""
+    return [b["canonical"] for b in await _branch_master()]
+
+
+def _combined_template_stores(settings: dict) -> List[str]:
+    """The ORDERED store slots the approved combined WhatsApp template covers.
+    A fixed-variable approved template can't reorder at runtime, so this list
+    must mirror the approved template body. Editable in settings; falls back to
+    REPORT_STORES."""
+    stores = (settings.get("whatsapp") or {}).get("combined_template_stores") or REPORT_STORES
+    return [s for s in stores if s]
+
+
+async def _detect_combined_store_drift(settings: dict) -> dict:
+    """Compare the fixed WhatsApp template slots against the live active stores.
+    DRIFT = a store changed in Branch Management but the approved template
+    wasn't updated + re-approved. `missing_from_template` are ACTIVE stores NOT
+    in the template — their walk-ins never reach the WhatsApp combined report
+    (this is exactly the Safari Mall bug). `extra_in_template` are template
+    slots for stores that are no longer active."""
+    declared = _combined_template_stores(settings)
+    active = await _active_report_stores()
+    declared_set, active_set = set(declared), set(active)
+    missing = [s for s in active if s not in declared_set]
+    extra = [s for s in declared if s not in active_set]
+    return {
+        "has_drift": bool(missing or extra),
+        "template_stores": declared,
+        "active_stores": active,
+        "missing_from_template": missing,
+        "extra_in_template": extra,
+    }
+
+
+async def _alert_combined_store_drift(drift: dict, settings: dict):
+    """Alert leadership (in-app + email) the FIRST time a distinct store drift
+    is seen, so the fixed WhatsApp template is never silently out of date.
+    Deduped by a signature stored on the settings doc; cleared when resolved."""
+    wa = settings.get("whatsapp") or {}
+    if not drift["has_drift"]:
+        if wa.get("last_drift_signature"):
+            await _save_summary_settings(
+                {"whatsapp": {k: v for k, v in wa.items() if k != "last_drift_signature"}})
+        return
+    sig = "A:" + "|".join(sorted(drift["active_stores"])) + " T:" + "|".join(drift["template_stores"])
+    if wa.get("last_drift_signature") == sig:
+        return
+
+    parts = []
+    if drift["missing_from_template"]:
+        parts.append("hidden from WhatsApp (active but NOT in the template): "
+                     + ", ".join(drift["missing_from_template"]))
+    if drift["extra_in_template"]:
+        parts.append("template slot for a store no longer active: "
+                     + ", ".join(drift["extra_in_template"]))
+    title = "⚠️ Walk-In WhatsApp template out of date"
+    message = (
+        "Your active stores changed but the fixed combined WhatsApp template wasn't updated. "
+        + " ; ".join(parts)
+        + f". Active stores: {', '.join(drift['active_stores'])}. "
+        + f"Template stores: {', '.join(drift['template_stores'])}. "
+        + "Update + re-approve the combined template on ConnectPanels, then set the store list "
+        + "in Walk-In → Settings. (The in-app report already shows all active stores.)"
+    )
+    try:
+        recips = await db.users.find(
+            {"role": {"$in": GLOBAL_EDIT_ROLES}, "is_active": {"$ne": False}},
+            {"_id": 0, "employee_id": 1},
+        ).to_list(200)
+        ids = [r["employee_id"] for r in recips if r.get("employee_id")]
+        if ids:
+            await create_bulk_notifications(
+                ids, title, message, "walk_in_template_drift",
+                "walk_in_summary", "combined_store_drift")
+    except Exception as e:
+        logger.error(f"[walk-in-summary] drift in-app notify failed: {e}")
+    try:
+        docs = await db.users.find(
+            {"role": {"$in": GLOBAL_EDIT_ROLES}, "is_active": {"$ne": False}},
+            {"_id": 0, "email": 1, "work_email": 1, "official_email": 1},
+        ).to_list(200)
+        emails = []
+        for d in docs:
+            em = d.get("email") or d.get("work_email") or d.get("official_email")
+            if em and "@" in str(em):
+                emails.append(str(em).strip())
+        if emails:
+            from routes.email_service import send_email
+            html = (f"<div style='font-family:Arial,sans-serif;color:#1A1A1A'>"
+                    f"<h3 style='color:#C04365;margin:0 0 8px'>{title}</h3>"
+                    f"<p style='margin:0 0 8px'>{message}</p></div>")
+            await send_email(sorted(set(emails)), title, html)
+    except Exception as e:
+        logger.error(f"[walk-in-summary] drift email failed: {e}")
+    await _save_summary_settings({"whatsapp": {**wa, "last_drift_signature": sig}})
+
+
+async def _maybe_check_drift(settings: dict):
+    """Throttled (<= every 30 min) drift check + alert, called from the loop."""
+    global _last_drift_check_ts
+    import time as _t
+    if _t.time() - _last_drift_check_ts < 1800:
+        return
+    _last_drift_check_ts = _t.time()
+    try:
+        drift = await _detect_combined_store_drift(settings)
+        await _alert_combined_store_drift(drift, settings)
+    except Exception as e:
+        logger.error(f"[walk-in-summary] drift check failed: {e}")
+
 
 def _safe_param(s) -> str:
     """WhatsApp template params: no newline/tab, no 4+ spaces, never empty."""
@@ -458,15 +576,14 @@ def _safe_param(s) -> str:
     return s or "0"
 
 
-async def _coo_report_data(now: datetime) -> dict:
-    """Shared numbers for the combined all-stores report (multi-line in-app +
-    WhatsApp template params). Fixed store order = REPORT_STORES."""
+async def _coo_report_data(now: datetime, stores: List[str]) -> dict:
+    """Per-store walk-in / bill numbers for the combined all-stores report.
+    `stores` is the ordered list to compute — the in-app report may render more
+    stores than the fixed WhatsApp template (active stores are appended)."""
     yest = now - timedelta(days=1)
     t_date, y_date = now.strftime("%Y-%m-%d"), yest.strftime("%Y-%m-%d")
-    # YESTERDAY/Bill section = strict calendar yesterday (per user request).
-    # Bills upload with a lag, so the day may have walk-ins but no bills yet —
-    # we flag that (bills_uploaded) and render "bills not uploaded yet" rather
-    # than a misleading 0%.
+    # YESTERDAY/Bill section = strict calendar yesterday. Bills upload with a
+    # lag, so we flag bills_uploaded and render "bills not uploaded yet".
     bill_date = y_date
     t_entries = await _all_entries_today(t_date)
     y_entries = await _all_entries_today(y_date)
@@ -477,75 +594,83 @@ async def _coo_report_data(now: datetime) -> dict:
     def wi(entries, store):
         return sum(1 for e in entries if normalize_branch(e.get("branch")) == store)
 
-    today_ps = {s: wi(t_entries, s) for s in REPORT_STORES}
-    t_total = sum(today_ps.values())
-    y_total = sum(wi(y_entries, s) for s in REPORT_STORES)
-
-    bill_ps, b_tot_wi, b_tot_bills = {}, 0, 0
-    for s in REPORT_STORES:
+    today_ps = {s: wi(t_entries, s) for s in stores}
+    yest_ps = {s: wi(y_entries, s) for s in stores}
+    bill_ps = {}
+    for s in stores:
         rows = [e for e in b_entries if normalize_branch(e.get("branch")) == s]
-        st = _branch_day_stats(rows, b_bills.get(s))
-        bill_ps[s] = st
-        b_tot_wi += st["walk_ins"]
-        b_tot_bills += st["bills"]
-    b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
-
+        bill_ps[s] = _branch_day_stats(rows, b_bills.get(s))
     wo_by = await _walk_outs_by_branch(t_date)
-    walk_outs_ps = {s: wo_by.get(s, 0) for s in REPORT_STORES}
+    walk_outs_ps = {s: wo_by.get(s, 0) for s in stores}
 
     return {
         "today_date": _disp(t_date), "bill_date": _disp(bill_date),
         "bills_uploaded": bills_uploaded,
-        "t_total": t_total, "y_total": y_total,
-        "today_ps": today_ps, "bill_ps": bill_ps,
-        "b_tot_wi": b_tot_wi, "b_tot_bills": b_tot_bills, "b_conv": b_conv,
-        "walk_outs_ps": walk_outs_ps, "walk_outs_total": sum(walk_outs_ps.values()),
+        "stores": list(stores),
+        "today_ps": today_ps, "yest_ps": yest_ps, "bill_ps": bill_ps,
+        "walk_outs_ps": walk_outs_ps,
     }
 
 
-def _coo_template_params(data: dict) -> List[str]:
+def _coo_totals(data: dict, stores: List[str]) -> dict:
+    """Self-consistent totals over a store SUBSET so each channel (fixed
+    template vs dynamic in-app) sums only the stores it actually shows."""
+    t_total = sum(data["today_ps"].get(s, 0) for s in stores)
+    y_total = sum(data["yest_ps"].get(s, 0) for s in stores)
+    wo_total = sum(data["walk_outs_ps"].get(s, 0) for s in stores)
+    b_tot_wi = sum(data["bill_ps"][s]["walk_ins"] for s in stores if s in data["bill_ps"])
+    b_tot_bills = sum(data["bill_ps"][s]["bills"] for s in stores if s in data["bill_ps"])
+    b_conv = round(b_tot_bills / b_tot_wi * 100) if b_tot_wi else 0
+    return {"t_total": t_total, "y_total": y_total, "walk_outs_total": wo_total,
+            "b_tot_wi": b_tot_wi, "b_tot_bills": b_tot_bills, "b_conv": b_conv}
+
+
+def _coo_template_params(data: dict, template_stores: List[str]) -> List[str]:
     """14 single-line values for the approved combined-report template body.
     {{1}} today date, {{2}} today total+trend, {{3}}-{{7}} per-store today
     walk-ins, {{8}} bill date, {{9}} yesterday total, {{10}}-{{14}} per-store
-    yesterday 'wi - bills - conv%'. Store order = REPORT_STORES."""
+    yesterday 'wi - bills - conv%'. Order = template_stores (fixed slots)."""
+    tot = _coo_totals(data, template_stores)
     p = [data["today_date"],
-         f"{data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])}) · {data.get('walk_outs_total', 0)} walk-outs"]
-    p += [str(data["today_ps"][s]) for s in REPORT_STORES]
+         f"{tot['t_total']} walk-ins({_trend(tot['t_total'], tot['y_total'])}) · {tot['walk_outs_total']} walk-outs"]
+    p += [str(data["today_ps"].get(s, 0)) for s in template_stores]
     p.append(data["bill_date"])
     if data.get("bills_uploaded", True):
-        p.append(f"{data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
-        for s in REPORT_STORES:
+        p.append(f"{tot['b_tot_wi']} walk-ins - {tot['b_tot_bills']} bills - {tot['b_conv']}% conv")
+        for s in template_stores:
             st = data["bill_ps"][s]
             p.append(f"{st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
     else:
-        p.append(f"{data['b_tot_wi']} walk-ins - bills not uploaded yet")
-        for s in REPORT_STORES:
+        p.append(f"{tot['b_tot_wi']} walk-ins - bills not uploaded yet")
+        for s in template_stores:
             p.append(f"{data['bill_ps'][s]['walk_ins']} - pending")
     return [_safe_param(x) for x in p]
 
 
-def _coo_multiline_message(data: dict) -> str:
+def _coo_multiline_message(data: dict, display_stores: List[str]) -> str:
     """Readable multi-line report for the in-app notification (no WhatsApp
-    line-break constraints here). Mirrors the approved WhatsApp template."""
+    line-break constraints). Renders ALL active stores (self-heals) even when
+    the fixed WhatsApp template lags behind."""
+    tot = _coo_totals(data, display_stores)
     uploaded = data.get("bills_uploaded", True)
     lines = [
         "*Daily Walk-In Report — All Stores*", "",
         f"*TODAY ({data['today_date']})*",
-        f"TOTAL: {data['t_total']} walk-ins({_trend(data['t_total'], data['y_total'])})",
+        f"TOTAL: {tot['t_total']} walk-ins({_trend(tot['t_total'], tot['y_total'])})",
     ]
-    lines += [f"- {s}: {data['today_ps'][s]}" for s in REPORT_STORES]
-    lines += ["", f"*Walk-Outs (lost sales) today: {data.get('walk_outs_total', 0)}*"]
-    lines += [f"- {s}: {data.get('walk_outs_ps', {}).get(s, 0)}" for s in REPORT_STORES]
+    lines += [f"- {s}: {data['today_ps'].get(s, 0)}" for s in display_stores]
+    lines += ["", f"*Walk-Outs (lost sales) today: {tot['walk_outs_total']}*"]
+    lines += [f"- {s}: {data.get('walk_outs_ps', {}).get(s, 0)}" for s in display_stores]
     lines += ["", "*Walk-In & Bill Report - All Stores*",
               f"*YESTERDAY ({data['bill_date']})*"]
     if uploaded:
-        lines.append(f"TOTAL: {data['b_tot_wi']} walk-ins - {data['b_tot_bills']} bills - {data['b_conv']}% conv")
-        for s in REPORT_STORES:
+        lines.append(f"TOTAL: {tot['b_tot_wi']} walk-ins - {tot['b_tot_bills']} bills - {tot['b_conv']}% conv")
+        for s in display_stores:
             st = data["bill_ps"][s]
             lines.append(f"- {s}: {st['walk_ins']} - {st['bills']} - {st['bill_conv_rate']}%")
     else:
-        lines.append(f"TOTAL: {data['b_tot_wi']} walk-ins - bills not uploaded yet")
-        for s in REPORT_STORES:
+        lines.append(f"TOTAL: {tot['b_tot_wi']} walk-ins - bills not uploaded yet")
+        for s in display_stores:
             lines.append(f"- {s}: {data['bill_ps'][s]['walk_ins']} - pending")
     return "\n".join(lines)
 
@@ -756,16 +881,20 @@ async def fire_coo_summary(force: bool = False) -> dict:
     coo_docs = await _resolve_coo_recipient_docs(coo_cfg)
 
     if use_tpl:
-        data = await _coo_report_data(now)
-        in_app_msg = _coo_multiline_message(data)
+        template_stores = _combined_template_stores(settings)
+        active = await _active_report_stores()
+        display_stores = template_stores + [s for s in active if s not in template_stores]
+        data = await _coo_report_data(now, display_stores)
+        in_app_msg = _coo_multiline_message(data, display_stores)
+        tot = _coo_totals(data, template_stores)
         disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", in_app_msg,
                                settings.get("channels") or {}, f"COO_{fire_date}",
                                template_name=wa_cfg["coo_template_name"],
-                               template_params=_coo_template_params(data))
-        company = {"walk_ins_today": data["t_total"], "walk_ins_yest": data["y_total"],
-                   "bill_date": data["bill_date"], "bill_walk_ins": data["b_tot_wi"],
-                   "bills": data["b_tot_bills"], "conv": data["b_conv"]}
-        n_branches = len(REPORT_STORES)
+                               template_params=_coo_template_params(data, template_stores))
+        company = {"walk_ins_today": tot["t_total"], "walk_ins_yest": tot["y_total"],
+                   "bill_date": data["bill_date"], "bill_walk_ins": tot["b_tot_wi"],
+                   "bills": tot["b_tot_bills"], "conv": tot["b_conv"]}
+        n_branches = len(template_stores)
     else:
         msg, company, n_branches = await _build_coo_report(now)
         disp = await _dispatch(coo_docs, "Daily Walk-In Report — All Stores", msg,
@@ -813,6 +942,7 @@ async def _loop():
     while True:
         try:
             settings = await get_summary_settings()
+            await _maybe_check_drift(settings)
             if settings.get("enabled", True):
                 now = _now_uae()
                 default_time = settings.get("default_send_time", "21:30")
@@ -903,6 +1033,7 @@ async def get_settings_endpoint(employee_id: str = Query(...)):
     return {
         "settings": {k: v for k, v in settings.items() if k != "branch_send_times"},
         "branches": branches,
+        "template_drift": await _detect_combined_store_drift(settings),
         "can_edit_global": role in GLOBAL_EDIT_ROLES,
         "your_role": role,
     }
@@ -1028,15 +1159,20 @@ async def preview_endpoint(employee_id: str = Query(...), branch: Optional[str] 
     coo_msg, company, _n = await _build_coo_report(now)
     coo_cfg = settings.get("coo") or {}
     wa_cfg = settings.get("whatsapp") or {}
-    coo_data = await _coo_report_data(now)
+    template_stores = _combined_template_stores(settings)
+    active = await _active_report_stores()
+    display_stores = template_stores + [s for s in active if s not in template_stores]
+    coo_data = await _coo_report_data(now, display_stores)
+    drift = await _detect_combined_store_drift(settings)
     rdocs = await _resolve_coo_recipient_docs(coo_cfg)
     recipients = [{"employee_id": d["employee_id"], "name": d.get("name"),
                    "has_phone": bool(_clean_phone(d.get("mobile_number") or d.get("work_phone")))} for d in rdocs]
     return {"scope": "coo", "company": company, "message": coo_msg,
-            "template_message": _coo_multiline_message(coo_data),
-            "template_params": _coo_template_params(coo_data),
+            "template_message": _coo_multiline_message(coo_data, display_stores),
+            "template_params": _coo_template_params(coo_data, template_stores),
             "template_name": wa_cfg.get("coo_template_name") or "",
             "template_mode": bool(wa_cfg.get("template_mode")),
+            "template_drift": drift,
             "recipients": recipients,
             "uses_explicit_recipients": bool([x for x in (coo_cfg.get("recipient_ids") or []) if x])}
 
@@ -1216,8 +1352,9 @@ async def test_template_endpoint(req: TemplateTestRequest, employee_id: str = Qu
         name = (req.template_name or wa_cfg.get("coo_template_name") or "").strip()
         if not name:
             raise HTTPException(400, "Enter the combined template name first.")
-        data = await _coo_report_data(now)
-        params = _coo_template_params(data)
+        _tpl_stores = _combined_template_stores(await get_summary_settings())
+        data = await _coo_report_data(now, _tpl_stores)
+        params = _coo_template_params(data, _tpl_stores)
         title = "TEST — Daily Walk-In Report (All Stores)"
 
     if req.dry_run:

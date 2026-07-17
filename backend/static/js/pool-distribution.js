@@ -84,6 +84,21 @@ function _renderPoolUI(c) {
   html += '<div id="payout-preview" data-testid="payout-preview" style="margin-top:14px"></div>';
   html += '</div>';
 
+  // ---- Per-staff incentive slips card ----
+  html += '<div class="card" data-testid="pool-slips-card" style="border-left:4px solid #C04365">';
+  html += '<h3 style="margin:0 0 4px;color:#C04365">Per-Staff Incentive Slips</h3>';
+  html += '<p style="margin:0 0 12px;color:#666;font-size:12px">One private PDF slip per salesperson showing ONLY their own 75% take-home breakdown — hand out at month-end. Uses the <b>Month/Year selected above</b>.</p>';
+  html += '<div class="form-row" style="align-items:flex-end;gap:10px;flex-wrap:wrap">';
+  html += '<div class="form-group" style="max-width:170px"><label>Branch (optional)</label><input type="text" id="slips-branch" data-testid="slips-branch" placeholder="All stores"></div>';
+  html += '<button class="btn btn-primary btn-sm" onclick="downloadStaffSlips()" data-testid="slips-all-btn">Download all staff slips (PDF)</button>';
+  html += '</div>';
+  html += '<div class="form-row" style="align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px">';
+  html += '<div class="form-group" style="max-width:170px"><label>Single employee ID</label><input type="text" id="slip-emp-id" data-testid="slip-emp-id" placeholder="e.g. 043"></div>';
+  html += '<button class="btn btn-outline btn-sm" onclick="downloadOneSlip()" data-testid="slip-one-btn">Download this slip</button>';
+  html += '<span id="slips-status" data-testid="slips-status" style="font-size:12px;color:#666"></span>';
+  html += '</div>';
+  html += '</div>';
+
   // ---- Split % card ----
   html += '<div class="card" data-testid="pool-split-card">';
   html += '<h3 style="margin:0 0 12px;color:#C04365">Split Percentages</h3>';
@@ -377,6 +392,49 @@ async function downloadPayoutSheet(fmt) {
     status.style.color = '#C62828';
     status.textContent = 'Error: ' + e.message;
   }
+}
+
+async function downloadStaffSlips() {
+  const { y, m } = _payoutPeriod();
+  const br = ((document.getElementById('slips-branch') || {}).value || '').trim();
+  const status = document.getElementById('slips-status');
+  status.style.color = '#666';
+  status.textContent = 'Generating slips for ' + m + '/' + y + '…';
+  try {
+    let url = API + '/incentive-pool/incentive-slips?year=' + y + '&month=' + m
+      + '&requester_id=' + encodeURIComponent(currentUser.employee_id) + '&format=pdf';
+    if (br) url += '&branch=' + encodeURIComponent(br);
+    const res = await fetch(url);
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + res.status)); }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'incentive_slips_' + (br || 'all') + '_' + y + '-' + String(m).padStart(2, '0') + '.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    status.style.color = '#2d6a4f'; status.textContent = 'Downloaded ' + a.download;
+  } catch (e) { status.style.color = '#C62828'; status.textContent = 'Error: ' + e.message; }
+}
+
+async function downloadOneSlip() {
+  const { y, m } = _payoutPeriod();
+  const eid = ((document.getElementById('slip-emp-id') || {}).value || '').trim();
+  const status = document.getElementById('slips-status');
+  if (!eid) { status.style.color = '#C62828'; status.textContent = 'Enter an Employee ID.'; return; }
+  status.style.color = '#666'; status.textContent = 'Generating slip for ' + eid + '…';
+  try {
+    const url = API + '/incentive-pool/incentive-slip/' + encodeURIComponent(eid)
+      + '?year=' + y + '&month=' + m + '&requester_id=' + encodeURIComponent(currentUser.employee_id) + '&format=pdf';
+    const res = await fetch(url);
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + res.status)); }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'incentive_slip_' + eid + '_' + y + '-' + String(m).padStart(2, '0') + '.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    status.style.color = '#2d6a4f'; status.textContent = 'Downloaded ' + a.download;
+  } catch (e) { status.style.color = '#C62828'; status.textContent = 'Error: ' + e.message; }
 }
 
 async function previewPayoutSheet() {
