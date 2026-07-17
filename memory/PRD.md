@@ -1852,3 +1852,9 @@ Completed the 6-item batch from the user's last message (all tested):
 
 ### Env note
 - Live preview URL (this fork): `https://safari-mall-fix-1.preview.emergentagent.com`.
+
+---
+## Status Update — 2026-07-17 (v213.241) ✅ SAFARI MALL WHATSAPP FIX COMPLETE
+P0 resolved end-to-end. New Meta-approved template `nishka_walkin_combined_v2` (5th store label = SAFARI MALL) is live; DB `walk_in_summary_settings.whatsapp.coo_template_name` flipped to it. Production backend (nishka-backend.onrender.com) confirmed deployed with the REPORT_STORES code fix. testing_agent iteration_236 = 100% pass (20/20). Nightly 23:00 combined WhatsApp now includes Safari Mall (TODAY + YESTERDAY), SILVER-MUSSAFAH removed. Per-store report unaffected.
+- Remaining user step: self-confirm live delivery via app → Walk-In → Settings → "Send Combined test to me".
+- Backlog unchanged: P2 per-salesperson incentive slip; P3 password policy; P3 make REPORT_STORES auto-derive from active branch master (needs flexible template).
