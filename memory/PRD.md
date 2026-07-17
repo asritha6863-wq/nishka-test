@@ -1858,3 +1858,14 @@ Completed the 6-item batch from the user's last message (all tested):
 P0 resolved end-to-end. New Meta-approved template `nishka_walkin_combined_v2` (5th store label = SAFARI MALL) is live; DB `walk_in_summary_settings.whatsapp.coo_template_name` flipped to it. Production backend (nishka-backend.onrender.com) confirmed deployed with the REPORT_STORES code fix. testing_agent iteration_236 = 100% pass (20/20). Nightly 23:00 combined WhatsApp now includes Safari Mall (TODAY + YESTERDAY), SILVER-MUSSAFAH removed. Per-store report unaffected.
 - Remaining user step: self-confirm live delivery via app → Walk-In → Settings → "Send Combined test to me".
 - Backlog unchanged: P2 per-salesperson incentive slip; P3 password policy; P3 make REPORT_STORES auto-derive from active branch master (needs flexible template).
+
+---
+## Status Update — 2026-07-17 (v213.242) ✅ P2 + P3 DELIVERED
+- ✅ P2 Per-salesperson incentive slip: detailed private PDF (own 75% take-home breakdown). Employee self-serve on Incentives tab; HR/COO bulk + single from admin portal. Endpoints /api/incentive-pool/incentive-slip/{id} & /incentive-slips. Privacy enforced (403 for others). Empty period → friendly zero slip.
+- ✅ P3 Auto-derive combined-report stores + drift alert: in-app report self-heals from active branches; fixed WhatsApp template mapped via settings.whatsapp.combined_template_stores; drift detection on /settings & /preview; scheduler alert (in-app + email + Walk-In Settings banner) when active stores ≠ template. Editable store-order field added.
+- Verified: testing_agent iteration_237 + pytest test_v213_242 (12/12).
+- WhatsApp auto-send of the slip (P2 phase 2) still deferred — needs a Meta-approved template.
+### Backlog
+- 🟢 P2b: Auto WhatsApp delivery of incentive slips to each employee (needs approved template).
+- 🟢 P3: Custom / disable store-order field when WhatsApp toggle OFF (minor UX).
+- 🟢 P3(orig): Production Password Policy.
