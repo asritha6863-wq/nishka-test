@@ -216,6 +216,60 @@ async def _walk_ins(spec, now, allowed) -> dict:
             "note": None if out else "No walk-in entries found for that date/branch."}
 
 
+async def _daily_sales(spec, now, allowed) -> dict:
+    """Sales + GP (+ net bills) per branch for a SINGLE day. Sales files are often
+    uploaded a day late, so if the requested day has no rows we fall back to the
+    most recent day that does and flag the substitution."""
+    from helpers.gp_expr import SAFE_GP_EXPR
+    from routes.walk_in_summary import _bills_by_branch, _latest_bill_date
+    date_str = _resolve_date(spec, now)
+    substituted = None
+    if await db.sales_invoices.count_documents({"date": date_str}) == 0:
+        latest = await _latest_bill_date(datetime.strptime(date_str, "%Y-%m-%d"))
+        if latest != date_str:
+            substituted = date_str
+            date_str = latest
+    aset = _allowed_set(allowed)
+    want = normalize_branch(spec["branch"]) if spec.get("branch") else None
+    pipeline = [
+        {"$match": {"date": date_str}},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$group": {"_id": "$branch",
+                    "sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
+                    "gp": {"$sum": "$_row_gp"}}},
+    ]
+    bills = await _bills_by_branch(date_str)
+    per: dict = {}
+    for r in await db.sales_invoices.aggregate(pipeline).to_list(1000):
+        br = normalize_branch(r.get("_id"))
+        if not br or br == "HO":
+            continue
+        if aset is not None and br not in aset:
+            continue
+        if want and br != want:
+            continue
+        e = per.setdefault(br, {"branch": br, "sales": 0.0, "gp": 0.0, "bills": 0})
+        e["sales"] += r.get("sales") or 0
+        e["gp"] += r.get("gp") or 0
+    for br, b in bills.items():
+        if br in per:
+            per[br]["bills"] = int(b.get("bills", 0) or 0)
+    out = sorted(
+        ({**e, "sales": round(e["sales"], 2), "gp": round(e["gp"], 2)} for e in per.values()),
+        key=lambda x: -x["gp"],
+    )
+    dd = datetime.strptime(date_str, "%Y-%m-%d").strftime("%d/%m/%Y")
+    note = None
+    if not out:
+        note = "No sales found for that date/branch (daily sales files are often uploaded a day late)."
+    elif substituted:
+        sub_disp = datetime.strptime(substituted, "%Y-%m-%d").strftime("%d/%m/%Y")
+        note = f"Sales for {sub_disp} aren't uploaded yet; showing the latest available day ({dd})."
+    return {"intent": "daily_sales", "date": dd, "branch": spec.get("branch"), "results": out,
+            "total_sales": round(sum(x["sales"] for x in out), 2),
+            "total_gp": round(sum(x["gp"] for x in out), 2), "note": note}
+
+
 async def _employee_incentive(spec, year, month, allowed) -> dict:
     who = (spec.get("employee") or "").strip()
     if not who:
@@ -270,6 +324,8 @@ async def _run_intent(intent, spec, year, month, now, allowed) -> dict:
             return await _top_performers(spec, year, month, allowed)
         if intent == "branch_performance":
             return await _branch_performance(spec, year, month, allowed)
+        if intent == "daily_sales":
+            return await _daily_sales(spec, now, allowed)
         if intent == "walk_ins":
             return await _walk_ins(spec, now, allowed)
         if intent == "employee_incentive":
@@ -288,19 +344,20 @@ async def _run_intent(intent, spec, year, month, now, allowed) -> dict:
 _CLASSIFY_SYS = """You are the query router for Nishka Jewellery's internal analytics assistant.
 Convert the user's question into a STRICT JSON object (no prose, no markdown fences) with EXACTLY these keys:
 {
-  "intent": one of ["top_performers","branch_performance","walk_ins","employee_incentive","employee_lookup","unknown"],
+  "intent": one of ["top_performers","branch_performance","daily_sales","walk_ins","employee_incentive","employee_lookup","unknown"],
   "branch": string or null,        // a canonical branch name if the user names one, else null
   "metric": "gp" or "sales",       // default "gp"
   "direction": "top" or "bottom",  // default "top"
   "limit": integer,                // default 5
   "month": integer 1-12 or null,
   "year": integer or null,
-  "date_ref": "today" or "yesterday" or "YYYY-MM-DD" or null,  // only for walk_ins
+  "date_ref": "today" or "yesterday" or "YYYY-MM-DD" or null,  // for walk_ins and daily_sales
   "employee": string or null       // a person's name or id for employee_* intents
 }
 Guidance:
 - "top_performers": ranking salespeople (best/worst by GP or sales, optionally within a branch).
-- "branch_performance": how branches/stores are doing (sales, GP, achievement).
+- "branch_performance": how branches/stores are doing this MONTH (monthly sales, GP, achievement).
+- "daily_sales": sales or GP (gross profit) for a SPECIFIC DAY/date (e.g. "yesterday", "on 10 July", "today"), optionally for one branch. Set date_ref. Choose this (NOT branch_performance) whenever the question is about a single day/date rather than the whole month.
 - "walk_ins": store footfall / walk-in counts / conversion for a day.
 - "employee_incentive": how much incentive a named person earns/took home.
 - "employee_lookup": find a person's branch/designation.
@@ -363,6 +420,24 @@ async def ask(body: AskBody):
     intent = spec.get("intent") or "unknown"
     month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
     year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
+    result = await _run_intent(intent, spec, year, month, now, allowed)
+
+    try:
+        answer = await _llm(_ANSWER_SYS, f"Question: {q}\n\nDATA (JSON):\n{json.dumps(result, default=str)}",
+                            sid + "-answer")
+    except Exception as e:
+        logger.error(f"[ai-search] answer failed: {e}")
+        raise HTTPException(502, "AI assistant is busy, please try again.")
+
+    try:
+        await db.ai_search_log.insert_one({
+            "employee_id": body.employee_id, "session_id": sid, "query": q,
+            "intent": intent, "spec": spec, "created_at": datetime.now(timezone.utc).isoformat()})
+    except Exception:
+        pass
+
+    return {"answer": (answer or "").strip(), "intent": intent, "data": result,
+            "session_id": sid, "period": {"month": month, "year": year, "month_name": MONTHS[month]}}
 
 
 @router.get("/recent")
@@ -382,22 +457,3 @@ async def recent(employee_id: str):
         if len(seen) >= 6:
             break
     return {"recent": seen}
-
-    result = await _run_intent(intent, spec, year, month, now, allowed)
-
-    try:
-        answer = await _llm(_ANSWER_SYS, f"Question: {q}\n\nDATA (JSON):\n{json.dumps(result, default=str)}",
-                            sid + "-answer")
-    except Exception as e:
-        logger.error(f"[ai-search] answer failed: {e}")
-        raise HTTPException(502, "AI assistant is busy, please try again.")
-
-    try:
-        await db.ai_search_log.insert_one({
-            "employee_id": body.employee_id, "session_id": sid, "query": q,
-            "intent": intent, "spec": spec, "created_at": datetime.now(timezone.utc).isoformat()})
-    except Exception:
-        pass
-
-    return {"answer": (answer or "").strip(), "intent": intent, "data": result,
-            "session_id": sid, "period": {"month": month, "year": year, "month_name": MONTHS[month]}}
