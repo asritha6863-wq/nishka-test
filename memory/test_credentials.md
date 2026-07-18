@@ -38,7 +38,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-18 part 4):** This fork's LIVE preview URL is **`https://safari-mall-fix-1.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN` + the pod's `preview_endpoint`; verified `/api/health`=200, `/api/branches`=200). `EXPO_PUBLIC_BACKEND_URL` in `frontend/.env` correctly points here and the app uses it. (`REACT_APP_BACKEND_URL` still shows the dead old-fork `nishka-pdf-debug` but is only a fallback and unused since EXPO_PUBLIC is set.) Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / pod `preview_endpoint` if unsure.
+- **IMPORTANT (fork env, 2026-06-18 part 4):** This fork's LIVE preview URL is **`https://nishka-perf-mgmt-17.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN` + the pod's `preview_endpoint`; verified `/api/health`=200, `/api/branches`=200). `EXPO_PUBLIC_BACKEND_URL` in `frontend/.env` correctly points here and the app uses it. (`REACT_APP_BACKEND_URL` still shows the dead old-fork `nishka-pdf-debug` but is only a fallback and unused since EXPO_PUBLIC is set.) Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / pod `preview_endpoint` if unsure.
 
 > **SAFARI BRANCH CANONICAL NAME (2026-06-22):** The Safari branch is now ONE canonical name **"SAFARI MALL"** (short) everywhere — data + alias maps + masters code all migrated from the legacy "SAFARI MALL-SHARJAH". Director 043 / Manager 021. If any "SAFARI MALL-SHARJAH" resurfaces, re-run `python scripts/migrate_safari_canonical.py --commit`. Short-name display on production requires a REDEPLOY.
 
