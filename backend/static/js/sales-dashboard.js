@@ -419,12 +419,26 @@ async function _nishkaUploadSubmit() {
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || 'Upload failed');
     const errors = (d.errors || []).length;
-    status.innerHTML = `<span style="color:#166534">✔ Parsed ${(d.sheets_processed||[]).length} sheets · ${d.annual_upserts} annual rows · ${d.monthly_upserts} monthly rows${errors?` · ${errors} warning(s)`:''}</span>`;
+    const processed = d.sheets_processed || [];
+    const skipped = d.sheets_skipped || [];
+    const procList = processed.map(s => `${s.sheet} (${s.product}/${s.metric})`).join(', ');
+    let html = `<span style="color:#166534">✔ Loaded ${processed.length} target sheet(s) · ${d.annual_upserts} annual · ${d.monthly_upserts} monthly rows${errors?` · ${errors} error(s)`:''}</span>`;
+    if (procList) html += `<div style="color:#166534;font-size:11px;margin-top:3px">${procList}</div>`;
+    if (skipped.length) {
+      html += `<div data-testid="nishka-upload-skipped" style="margin-top:8px;padding:8px 10px;background:#FEF3C7;border:1px solid #F59E0B;border-radius:6px;color:#92400E;font-size:12px"><i class="fa fa-exclamation-triangle" style="margin-right:6px"></i><b>${skipped.length} sheet(s) not imported</b> (not recognised as target sheets): ${skipped.join(', ')}.<br/>If any of these were meant to be Sales/GP targets, rename the tab to include the product + "Target" (e.g. "Gold Sales Target").</div>`;
+    }
+    status.innerHTML = html;
     // Refresh heatmap
     const month = parseInt(document.getElementById('dash-month').value);
     const year = parseInt(document.getElementById('dash-year').value);
     renderNishkaHeatmap(month, year);
-    setTimeout(() => { const m = document.getElementById('nishka-upload-modal'); if (m) m.remove(); }, 1500);
+    // Auto-close only when nothing was skipped — otherwise keep the warning on screen.
+    if (!skipped.length) {
+      setTimeout(() => { const m = document.getElementById('nishka-upload-modal'); if (m) m.remove(); }, 1500);
+    } else {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa fa-upload"></i> Upload &amp; Parse';
+    }
   } catch (e) {
     status.innerHTML = `<span style="color:#DC2626">Error: ${e.message}</span>`;
     btn.disabled = false;

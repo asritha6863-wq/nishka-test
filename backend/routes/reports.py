@@ -1363,6 +1363,31 @@ _NISHKA_SHEET_MAP = {
     "diamond gp target":    {"product": "diamond", "metric": "gp"},
 }
 
+
+def _classify_nishka_sheet(sheet_name: str):
+    """Fuzzily map a workbook tab name to {product, metric}, or None to skip.
+
+    Accepts any tab that names exactly ONE product (gold XOR diamond) so naming
+    variants all Just Work: 'Gold Target', 'Gold Sales Target', 'Diamond',
+    'Diamond Sales target', 'Gold gp Target', 'Diamond GP', etc.
+      - metric = 'gp' when the name mentions gp / g/p / gross profit, else 'sales'.
+      - Skips summary tabs like 'Total Target' (no single product).
+      - Skips any 'Metal' GP sub-component ('Gold Metal Gp') ON PURPOSE — loading
+        it would double the gold GP target vs the standard Trading GP sheet.
+    """
+    n = _norm(sheet_name)
+    if not n:
+        return None
+    if "metal" in n:
+        return None
+    has_gold = "gold" in n
+    has_diamond = "diamond" in n
+    if has_gold == has_diamond:  # need exactly one product (both/neither → skip)
+        return None
+    product = "gold" if has_gold else "diamond"
+    metric = "gp" if ("gp" in n or "g/p" in n or "gross profit" in n) else "sales"
+    return {"product": product, "metric": metric}
+
 _MONTH_HEADERS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 
@@ -1604,12 +1629,12 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
     now_iso = datetime.utcnow().isoformat()
 
     for sheet_name in wb.sheetnames:
-        key = _norm(sheet_name)
-        if key not in _NISHKA_SHEET_MAP:
+        cls = _classify_nishka_sheet(sheet_name)
+        if not cls:
             summary["sheets_skipped"].append(sheet_name)
             continue
-        product = _NISHKA_SHEET_MAP[key]["product"]
-        metric = _NISHKA_SHEET_MAP[key]["metric"]
+        product = cls["product"]
+        metric = cls["metric"]
         try:
             data = _parse_nishka_target_sheet(wb[sheet_name], product, metric)
         except Exception as e:
@@ -1712,6 +1737,12 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
             summary["monthly_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
     except Exception as e:
         summary["errors"].append(f"bulk_write: {e}")
+
+    if summary["sheets_skipped"]:
+        summary["warning"] = (
+            f"{len(summary['sheets_skipped'])} sheet(s) were skipped (not recognised as "
+            f"target sheets): {', '.join(summary['sheets_skipped'])}"
+        )
 
     return summary
 
