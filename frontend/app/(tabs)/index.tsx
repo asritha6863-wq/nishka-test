@@ -122,7 +122,7 @@ const PLATFORM_MODULES = [
   { 
     key: 'workflow-hub', icon: 'git-network-outline', title: 'Workflows', 
     description: 'Requests, approvals & automations',
-    color: '#00BCD4', route: '/workflows', roles: ['all'], priority: 7
+    color: '#00BCD4', route: '/workflows', roles: ['superadmin', 'coo'], priority: 7
   },
   { 
     key: 'reports', icon: 'pie-chart-outline', title: 'Reports & Analytics', 
@@ -289,7 +289,7 @@ export default function Home() {
       'sales-turnover': 'sales-turnover',
       'incentives': 'incentives', 'attendance': 'attendance', 'payroll': 'attendance',
       'tasks': 'tasks', 'task-management': 'tasks', 'tickets': 'tickets',
-      'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows',
+      'appraisals': 'appraisals', 'quarterly': 'quarterly', 'workflows': 'workflows', 'workflow-hub': 'workflows',
       'reports': 'reports', 'incidents': 'incidents', 'crm': 'crm',
       'walk-ins': 'walk_ins',
       // v213.47 — Sales dashboard sub-tiles wired into RBAC, one key per tile.
