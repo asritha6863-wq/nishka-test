@@ -110,7 +110,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
   };
 
   return (
-    <View style={styles.card} data-testid="branch-year-targets">
+    <View style={styles.card} testID="branch-year-targets">
       <View style={styles.headerRow}>
         <Text style={styles.titleSmall}>BRANCH TARGETS · MTD + YTD</Text>
         {usingCustomRange && !data?.mtd_fallback && (() => {
@@ -125,7 +125,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
             <TouchableOpacity
               onPress={() => setMathOpen(true)}
               style={styles.proRatedBadge}
-              data-testid="bt-prorated-badge"
+              testID="bt-prorated-badge"
               activeOpacity={0.7}
             >
               <Ionicons name="time-outline" size={10} color="#92400E" />
@@ -137,13 +137,13 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
         <View style={{ flex: 1 }} />
 
         {/* Day-of-week filter toggle */}
-        <View style={styles.dayFilterRow} data-testid="bt-day-filter">
+        <View style={styles.dayFilterRow} testID="bt-day-filter">
           {(['all', 'weekends', 'weekdays'] as const).map(opt => (
             <TouchableOpacity
               key={opt}
               onPress={() => setDayFilter(opt)}
               style={[styles.dayFilterChip, dayFilter === opt && styles.dayFilterChipActive]}
-              data-testid={`bt-dayfilter-${opt}`}
+              testID={`bt-dayfilter-${opt}`}
             >
               <Text style={[styles.dayFilterText, dayFilter === opt && styles.dayFilterTextActive]}>
                 {opt === 'all' ? 'All days' : opt === 'weekends' ? 'Fri–Sun' : 'Mon–Thu'}
@@ -156,7 +156,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
           <TouchableOpacity
             onPress={() => downloadGpReconciliation()}
             style={styles.gpAuditBtnAll}
-            data-testid="bt-gp-audit-all"
+            testID="bt-gp-audit-all"
           >
             <Ionicons name="download-outline" size={11} color="#fff" />
             <Text style={styles.gpAuditTextAll}>GP audit · all</Text>
@@ -168,7 +168,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
       {showMtd && data.mtd_fallback && data.mtd_month_label && (
         <View
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, marginBottom: 8 }}
-          data-testid="bt-mtd-fallback-note"
+          testID="bt-mtd-fallback-note"
         >
           <Ionicons name="information-circle-outline" size={12} color="#1E40AF" />
           <Text style={{ flex: 1, fontSize: 11, color: '#1E40AF', lineHeight: 15 }}>
@@ -194,7 +194,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
               onPress={() => setOpenCat(isOpen ? null : b.branch)}
               activeOpacity={0.7}
               style={styles.branchHead}
-              data-testid={`bt-row-${b.branch}`}
+              testID={`bt-row-${b.branch}`}
             >
               <Ionicons
                 name={isOpen ? 'chevron-down' : 'chevron-forward'}
@@ -211,7 +211,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
                     downloadGpReconciliation(b.branch);
                   }}
                   style={styles.gpAuditBtn}
-                  data-testid={`bt-gp-audit-${b.branch}`}
+                  testID={`bt-gp-audit-${b.branch}`}
                 >
                   <Ionicons name="download-outline" size={11} color={Colors.primary} />
                   <Text style={styles.gpAuditText}>GP audit</Text>
