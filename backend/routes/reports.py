@@ -1355,10 +1355,12 @@ async def get_annual_summary(year: int = None):
 import re as _re
 
 _NISHKA_SHEET_MAP = {
-    "gold target":       {"product": "gold",    "metric": "sales"},
-    "gold gp target":    {"product": "gold",    "metric": "gp"},
-    "diamond":           {"product": "diamond", "metric": "sales"},
-    "diamond gp target": {"product": "diamond", "metric": "gp"},
+    "gold target":          {"product": "gold",    "metric": "sales"},
+    "gold sales target":    {"product": "gold",    "metric": "sales"},
+    "gold gp target":       {"product": "gold",    "metric": "gp"},
+    "diamond":              {"product": "diamond", "metric": "sales"},
+    "diamond sales target": {"product": "diamond", "metric": "sales"},
+    "diamond gp target":    {"product": "diamond", "metric": "gp"},
 }
 
 _MONTH_HEADERS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
