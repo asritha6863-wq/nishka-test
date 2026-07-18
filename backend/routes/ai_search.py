@@ -14,7 +14,9 @@ Available to leadership roles only (see AI_SEARCH_ROLES).
 import json
 import logging
 import re
+import time
 import uuid
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -33,6 +35,24 @@ AI_SEARCH_ROLES = {"superadmin", "coo", "chairman", "md", "director",
 AI_MODEL = ("gemini", "gemini-2.5-flash")
 MONTHS = ["", "January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
+
+# Lightweight in-memory per-user throttle (protects the LLM budget).
+_RATE: dict = defaultdict(deque)
+_RATE_MAX = 15          # max requests ...
+_RATE_WINDOW = 60.0     # ... per 60 seconds
+_RATE_MIN_GAP = 2.0     # min seconds between two questions
+
+
+def _check_rate(employee_id: str) -> None:
+    now_ts = time.monotonic()
+    dq = _RATE[str(employee_id)]
+    while dq and now_ts - dq[0] > _RATE_WINDOW:
+        dq.popleft()
+    if dq and now_ts - dq[-1] < _RATE_MIN_GAP:
+        raise HTTPException(429, "You're asking a bit fast — give it a couple of seconds.")
+    if len(dq) >= _RATE_MAX:
+        raise HTTPException(429, "Too many questions in a short time. Please wait a minute and try again.")
+    dq.append(now_ts)
 
 
 class AskBody(BaseModel):
@@ -324,6 +344,7 @@ async def ask(body: AskBody):
     if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
         raise HTTPException(503, "AI assistant is not configured.")
     _user, allowed = await _scope(body.employee_id)  # role gate + branch scope
+    _check_rate(body.employee_id)                    # protect the LLM budget
     q = (body.query or "").strip()
     if not q:
         raise HTTPException(400, "Please type a question.")
@@ -342,6 +363,26 @@ async def ask(body: AskBody):
     intent = spec.get("intent") or "unknown"
     month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
     year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
+
+
+@router.get("/recent")
+async def recent(employee_id: str):
+    """Return this leader's last few distinct questions for one-tap re-use."""
+    await _scope(employee_id)  # gate + leadership check
+    seen: List[str] = []
+    lower: set = set()
+    cursor = db.ai_search_log.find(
+        {"employee_id": str(employee_id)}, {"_id": 0, "query": 1, "created_at": 1}
+    ).sort("created_at", -1).limit(40)
+    async for d in cursor:
+        qv = (d.get("query") or "").strip()
+        if qv and qv.lower() not in lower:
+            lower.add(qv.lower())
+            seen.append(qv)
+        if len(seen) >= 6:
+            break
+    return {"recent": seen}
+
     result = await _run_intent(intent, spec, year, month, now, allowed)
 
     try:

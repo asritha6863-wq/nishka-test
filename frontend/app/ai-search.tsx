@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,8 +21,19 @@ export default function AiSearchScreen() {
   const [query, setQuery] = useState('');
   const [messages, setMessages] = useState<Msg[]>([]);
   const [loading, setLoading] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
   const sessionId = useRef<string | undefined>(undefined);
   const scrollRef = useRef<ScrollView>(null);
+
+  const loadRecent = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const r = await api.get('/ai-search/recent', { params: { employee_id: user.employee_id } });
+      setRecent(r.data?.recent || []);
+    } catch { /* silent */ }
+  }, [user?.employee_id]);
+
+  useEffect(() => { loadRecent(); }, [loadRecent]);
 
   const ask = useCallback(async (q: string) => {
     const question = (q || '').trim();
@@ -72,6 +83,17 @@ export default function AiSearchScreen() {
                   <Text style={styles.chipText}>{s}</Text>
                 </TouchableOpacity>
               ))}
+              {recent.length > 0 && (
+                <View style={styles.recentWrap} testID="ai-recent-section">
+                  <Text style={styles.recentHeading}>RECENT</Text>
+                  {recent.map((s, i) => (
+                    <TouchableOpacity key={`r-${i}`} style={[styles.chip, styles.recentChip]} onPress={() => ask(s)} testID={`ai-recent-${i}`}>
+                      <Ionicons name="time-outline" size={16} color="#6B7280" />
+                      <Text style={[styles.chipText, { color: Colors.textSecondary }]} numberOfLines={1}>{s}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
           ) : (
             messages.map((m, i) => (
@@ -130,6 +152,9 @@ const styles = StyleSheet.create({
   introSub: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center', marginBottom: 18, lineHeight: 19, maxWidth: 340 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#EAD9FB', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 10, width: '100%', maxWidth: 380 },
   chipText: { flex: 1, fontSize: 13.5, color: Colors.text, fontWeight: '600' },
+  recentWrap: { width: '100%', maxWidth: 380, marginTop: 8 },
+  recentHeading: { fontSize: 11, fontWeight: '800', color: Colors.textSecondary, letterSpacing: 1, marginBottom: 8, marginLeft: 2 },
+  recentChip: { borderColor: '#E5E7EB', backgroundColor: '#FAFAFB' },
   bubbleRow: { marginBottom: 10, flexDirection: 'row' },
   rowRight: { justifyContent: 'flex-end' },
   rowLeft: { justifyContent: 'flex-start' },
