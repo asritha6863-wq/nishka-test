@@ -2112,7 +2112,7 @@ async def branch_target_achievement(
 # Each bucket is what leadership wants to see on the per-branch GP card.
 _CATEGORY_BUCKETS = [
     ("22K Gold",    {"gold_22k_ornaments"}),
-    ("24K Gold",    {"24_kt"}),
+    ("24K Jewellery",    {"24_kt"}),
     ("18K Gold",    {"gold_18k_ornaments", "18k_ornaments"}),
     ("Coins / Bars",{"coins_22k", "coins_18k"}),
     ("Diamond",     {"diamond_jewellery"}),
@@ -2127,7 +2127,7 @@ _CAT_TO_BUCKET = {cat: label for label, cats in _CATEGORY_BUCKETS for cat in cat
 # branch_target_achievement endpoint.
 _BUCKET_TO_ARTICLE = {
     "22K Gold":     {"GJW"},   # Gold ornaments — purity filter applied separately
-    "24K Gold":     {"GJW"},
+    "24K Jewellery":     {"GJW"},
     "18K Gold":     {"GJW"},
     "Coins / Bars": {"GCGB"},
     "Diamond":      {"DJW"},
@@ -2290,7 +2290,7 @@ async def branch_targets_comprehensive(
             bucket = None
             if at == "GJW":
                 if "22" in purity: bucket = "22K Gold"
-                elif "24" in purity: bucket = "24K Gold"
+                elif "24" in purity: bucket = "24K Jewellery"
                 elif "18" in purity: bucket = "18K Gold"
             elif at == "GCGB":
                 bucket = "Coins / Bars"

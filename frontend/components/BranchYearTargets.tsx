@@ -231,8 +231,11 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
                 <Text style={styles.catTitle}>GP Margin Health · {MONTHS[data.month]} MTD</Text>
                 <Text style={styles.catSubtitle}>Bar width = sales share · Color = actual GP%</Text>
                 {(() => {
-                  const totalSales = b.categories.reduce((acc, c) => acc + c.sales.actual, 0);
-                  const sorted = [...b.categories].sort((a, c) => c.sales.actual - a.sales.actual);
+                  // Hide empty categories (e.g. 24K Jewellery / Platinum with no
+                  // actual sales) so the Margin Health view only shows real activity.
+                  const visible = b.categories.filter(c => (c.sales?.actual || 0) !== 0 || (c.gp?.actual || 0) !== 0);
+                  const totalSales = visible.reduce((acc, c) => acc + c.sales.actual, 0);
+                  const sorted = [...visible].sort((a, c) => c.sales.actual - a.sales.actual);
                   return sorted.map(c => {
                     const sales = c.sales.actual;
                     const gp = c.gp.actual;
