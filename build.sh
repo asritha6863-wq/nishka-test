@@ -126,5 +126,7 @@ fi
 echo "--- Installing backend dependencies ---"
 cd backend
 pip install -r requirements.txt
+# emergentintegrations lives on a private index; ensure it's installed for the AI assistant ("Ask Nishka")
+pip install emergentintegrations --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/ || echo "WARN: emergentintegrations install failed — Ask Nishka AI will be disabled"
 
 echo "=== Build complete ==="
