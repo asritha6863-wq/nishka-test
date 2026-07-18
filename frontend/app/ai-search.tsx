@@ -49,12 +49,12 @@ export default function AiSearchScreen() {
   const empty = messages.length === 0;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']} data-testid="ai-search-screen">
+    <SafeAreaView style={styles.container} edges={['top']} testID="ai-search-screen">
       <View style={styles.header}>
         <BackButton />
         <View style={styles.headerTitleWrap}>
           <Ionicons name="sparkles" size={18} color="#7C3AED" />
-          <Text style={styles.headerTitle} data-testid="ai-search-title">Ask Nishka</Text>
+          <Text style={styles.headerTitle} testID="ai-search-title">Ask Nishka</Text>
         </View>
         <View style={{ width: 34 }} />
       </View>
@@ -62,12 +62,12 @@ export default function AiSearchScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {empty ? (
-            <View style={styles.intro} data-testid="ai-search-intro">
+            <View style={styles.intro} testID="ai-search-intro">
               <View style={styles.introIcon}><Ionicons name="sparkles" size={26} color="#7C3AED" /></View>
               <Text style={styles.introTitle}>Ask about your business in plain English</Text>
               <Text style={styles.introSub}>Sales, GP, achievement, walk-ins and incentives — answered from live data, scoped to your branches.</Text>
               {SUGGESTIONS.map((s, i) => (
-                <TouchableOpacity key={i} style={styles.chip} onPress={() => ask(s)} data-testid={`ai-suggestion-${i}`}>
+                <TouchableOpacity key={i} style={styles.chip} onPress={() => ask(s)} testID={`ai-suggestion-${i}`}>
                   <Ionicons name="arrow-forward-circle-outline" size={16} color="#7C3AED" />
                   <Text style={styles.chipText}>{s}</Text>
                 </TouchableOpacity>
@@ -76,7 +76,7 @@ export default function AiSearchScreen() {
           ) : (
             messages.map((m, i) => (
               <View key={i} style={[styles.bubbleRow, m.role === 'user' ? styles.rowRight : styles.rowLeft]}>
-                <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.aiBubble, m.error && styles.errBubble]} data-testid={`ai-msg-${m.role}-${i}`}>
+                <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.aiBubble, m.error && styles.errBubble]} testID={`ai-msg-${m.role}-${i}`}>
                   <Text style={[styles.bubbleText, m.role === 'user' && { color: '#fff' }, m.error && { color: '#B91C1C' }]}>{m.text}</Text>
                 </View>
               </View>
@@ -84,7 +84,7 @@ export default function AiSearchScreen() {
           )}
           {loading && (
             <View style={[styles.bubbleRow, styles.rowLeft]}>
-              <View style={[styles.bubble, styles.aiBubble, { flexDirection: 'row', alignItems: 'center', gap: 8 }]} data-testid="ai-loading">
+              <View style={[styles.bubble, styles.aiBubble, { flexDirection: 'row', alignItems: 'center', gap: 8 }]} testID="ai-loading">
                 <ActivityIndicator size="small" color="#7C3AED" />
                 <Text style={styles.thinking}>Thinking…</Text>
               </View>
@@ -102,13 +102,13 @@ export default function AiSearchScreen() {
             onSubmitEditing={() => ask(query)}
             returnKeyType="send"
             editable={!loading}
-            data-testid="ai-search-input"
+            testID="ai-search-input"
           />
           <TouchableOpacity
             style={[styles.sendBtn, (!query.trim() || loading) && styles.sendBtnDisabled]}
             onPress={() => ask(query)}
             disabled={!query.trim() || loading}
-            data-testid="ai-search-send"
+            testID="ai-search-send"
           >
             <Ionicons name="send" size={18} color="#fff" />
           </TouchableOpacity>
