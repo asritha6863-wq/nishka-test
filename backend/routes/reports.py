@@ -1783,6 +1783,60 @@ async def get_branch_monthly_targets(
     return {"count": len(out), "targets": out}
 
 
+@router.get("/branch-targets/coverage")
+async def branch_targets_coverage(year: int):
+    """Which branches have Sales / GP targets loaded for the year — powers the
+    Sales Dashboard 'targets loaded' chips so leadership can spot any branch
+    still missing its target sheets before month-end."""
+    expected = []
+    async for b in db.branches.find({"status": "active"}, {"_id": 0, "name": 1}):
+        nm = (b.get("name") or "").strip()
+        if nm and nm.upper() != "HO":
+            expected.append(nm)
+    expected = sorted(set(expected))
+
+    loaded: dict = {}
+    async for d in db.branch_monthly_targets.find(
+        {"year": year}, {"_id": 0, "branch": 1, "metric": 1, "product": 1, "month": 1, "updated_at": 1}
+    ):
+        key = (d.get("branch") or "").strip().lower()
+        if not key:
+            continue
+        e = loaded.setdefault(key, {"sales": False, "gp": False, "products": set(), "months": set(), "updated_at": ""})
+        if d.get("metric") == "sales":
+            e["sales"] = True
+        elif d.get("metric") == "gp":
+            e["gp"] = True
+        if d.get("product"):
+            e["products"].add(d["product"])
+        if d.get("month"):
+            e["months"].add(d["month"])
+        u = str(d.get("updated_at") or "")
+        if u > e["updated_at"]:
+            e["updated_at"] = u
+
+    def _row(name, e, unlisted=False):
+        status = "full" if (e["sales"] and e["gp"]) else ("partial" if (e["sales"] or e["gp"]) else "missing")
+        r = {"branch": name, "sales": e["sales"], "gp": e["gp"],
+             "products": sorted(e["products"]), "months": len(e["months"]),
+             "updated_at": e["updated_at"] or None, "status": status}
+        if unlisted:
+            r["unlisted"] = True
+        return r
+
+    empty = {"sales": False, "gp": False, "products": set(), "months": set(), "updated_at": ""}
+    out = [_row(nm, loaded.get(nm.lower(), empty)) for nm in expected]
+    for key in sorted(set(loaded.keys()) - {nm.lower() for nm in expected}):
+        out.append(_row(key.upper(), loaded[key], unlisted=True))
+
+    return {"year": year, "branches": out, "summary": {
+        "total": len(out),
+        "full": sum(1 for x in out if x["status"] == "full"),
+        "partial": sum(1 for x in out if x["status"] == "partial"),
+        "missing": sum(1 for x in out if x["status"] == "missing"),
+    }}
+
+
 # ==============================================================================
 # TARGET vs ACTUAL HEATMAP — branch achievement for a given month
 # ==============================================================================

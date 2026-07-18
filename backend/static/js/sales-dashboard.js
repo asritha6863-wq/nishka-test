@@ -300,6 +300,26 @@ window.openGpTrend = openGpTrend;
       host.innerHTML = `<div data-testid="nishka-heatmap-empty" style="padding:10px 14px;background:#F8F9FB;border:1px dashed #D1D5DB;border-radius:10px;font-size:12px;color:#6B7280"><i class="fa fa-info-circle" style="margin-right:6px;color:#C04365"></i><b>No Nishka targets loaded for ${year}-${String(month).padStart(2,'0')}.</b> <a href="#" onclick="openNishkaTargetUpload();return false" style="color:#C04365;text-decoration:underline;font-weight:600">Upload Target Branch Wise file</a> to enable this view.</div>`;
       return;
     }
+    // Targets-loaded coverage chips — which branches have Sales/GP loaded this year.
+    let covStrip = '';
+    try {
+      const coverage = await (await fetch(`${API}/branch-targets/coverage?year=${year}`)).json();
+      if (coverage && coverage.branches && coverage.branches.length) {
+        const covChip = (c) => {
+          const col = c.status === 'full' ? {bg:'#DCFCE7',bd:'#22C55E',tx:'#166534',ic:'check-circle'}
+                    : c.status === 'partial' ? {bg:'#FEF3C7',bd:'#F59E0B',tx:'#92400E',ic:'exclamation-circle'}
+                    : {bg:'#FEE2E2',bd:'#DC2626',tx:'#991B1B',ic:'times-circle'};
+          const upd = c.updated_at ? new Date(c.updated_at).toLocaleDateString('en-GB') : '';
+          const tip = `Sales ${c.sales?'loaded':'MISSING'} · GP ${c.gp?'loaded':'MISSING'}${upd?` · updated ${upd}`:''}`;
+          return `<span data-testid="cov-${c.branch}" title="${tip}" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;background:${col.bg};border:1px solid ${col.bd};border-radius:14px;font-size:11px;color:${col.tx};font-weight:600"><i class="fa fa-${col.ic}"></i>${c.branch}<span style="font-weight:700;opacity:0.85">S${c.sales?'✓':'✗'}·G${c.gp?'✓':'✗'}</span></span>`;
+        };
+        const s = coverage.summary || {};
+        const attn = (s.missing || 0) + (s.partial || 0);
+        covStrip = `<div data-testid="nishka-coverage" style="margin-bottom:10px;padding:8px 10px;background:#FBFBFD;border:1px solid #ECECF1;border-radius:8px">
+          <div style="font-size:10px;font-weight:800;color:#6B7280;letter-spacing:1px;margin-bottom:6px">TARGETS LOADED · ${year} ${attn ? `· <span style="color:#B45309">${attn} branch(es) need attention</span>` : `· <span style="color:#166534">all set ✓</span>`}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">${coverage.branches.map(covChip).join('')}</div></div>`;
+      }
+    } catch (e) { /* coverage is best-effort */ }
     const tierStyle = t => t === 'green'
       ? {bg:'#DCFCE7', border:'#22C55E', text:'#166534'}
       : t === 'amber'
@@ -334,6 +354,7 @@ window.openGpTrend = openGpTrend;
         ${tabBtn('weekday','Weekday')}
         ${tabBtn('weekend','Weekend')}
       </div>
+      ${covStrip}
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px">`;
     d.branches.forEach((b, idx) => {
       const ts = tierStyle(b.tier);
