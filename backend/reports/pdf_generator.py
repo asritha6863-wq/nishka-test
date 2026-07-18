@@ -531,7 +531,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         tile_row1 = [
             _tile("Turnover (Net)", _dh(f"{_fmt(total_sales_val)}", 13)),
             _tile("Gross Profit", _dh(f"{_fmt(gross_profit_val)}", 13)),
-            _tile("Profit Margin", f"{margin_val:.1f}%"),
+            _tile("GP", f"{margin_val:.1f}%"),
         ]
         tile_row2 = [
             _tile("Gold Weight", f"{gold_wt_val:,.1f} gm"),
@@ -1337,7 +1337,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 gmd_caption = Paragraph(
                     "<i>Discount = Making Amt. − Collected Making Amount &nbsp; · &nbsp; "
                     f"Discount % = Discount / Making Amt. &nbsp; · &nbsp; "
-                    f"Making % = Making Profit / Net Sales (same as the app) &nbsp; · &nbsp; "
+                    f"GP% = Making Profit / Net Sales (same as the app) &nbsp; · &nbsp; "
                     f"Thresholds: <font color=\"#15803D\">≤ 30%</font> healthy, "
                     f"<font color=\"#B45309\">30–50%</font> watch, "
                     f"<font color=\"#B91C1C\">≥ 50%</font> alert</i>",
@@ -1446,7 +1446,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     Paragraph("Making Amt.", head),
                     Paragraph("Collected", head),
                     Paragraph("Discount", head),
-                    Paragraph("Making %", head),
+                    Paragraph("GP%", head),
                     Paragraph("Discount %", head),
                 ]]
                 roll_tier_meta = []
@@ -1506,7 +1506,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph("Gold Disc %", br_head),
                         Paragraph("GJW Disc %", br_head),
                         Paragraph("GCGB Disc %", br_head),
-                        Paragraph("Making %", br_head),
+                        Paragraph("GP%", br_head),
                         Paragraph("4-Wk Trend", br_head),
                         Paragraph("Discount", br_head),
                     ]]
@@ -1737,7 +1737,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # as the cover-page tile (= turnover_net, post-discount) so the
         # report doesn't show "9.5% in summary" vs "9.9% in header" for the
         # same numbers.
-        ["Profit Margin", f"{((kpi.get('gross_profit',0) / kpi.get('turnover_net',1)) * 100):.1f}%" if kpi.get('turnover_net') else "0.0%"],
+        ["GP", f"{((kpi.get('gross_profit',0) / kpi.get('turnover_net',1)) * 100):.1f}%" if kpi.get('turnover_net') else "0.0%"],
         ["Total Bills", f"{kpi.get('total_bills', 0):,}"],
         ["Avg Bills/Day", f"{kpi.get('avg_bills', 0):.1f}"],
         ["Data Days", f"{kpi.get('num_data_days', 0)}"],
@@ -1767,7 +1767,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # figure agrees with the header KPI tile ("Turnover (Net)") and
         # the KPI Summary table.
         _bw_num_days = kpi.get("num_data_days", 1) or 1
-        bw_data = [["Branch", "Sales (Net)", "Profit", "Margin %", "Gold Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
+        bw_data = [["Branch", "Sales (Net)", "GP", "GP%", "Gold Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
         for b in branches:
             b_sales = b.get("net_amount", b.get("sales_amount", 0))
             b_profit = b.get("profit", 0)
@@ -1981,7 +1981,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     gpb = kpi.get("gold_purity_breakdown", {})
     if gpb:
         elements.append(Paragraph("Gold Profit by Karat", section_style))
-        gold_table_data = [["Purity", "Making Profit", "Making %", "Discount", "Discount %"]]
+        gold_table_data = [["Purity", "GP", "GP%", "Discount", "Discount %"]]
         for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
             if purity == "OTHER":
                 continue
@@ -2015,7 +2015,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     spb_data = kpi.get("studded_profit_breakdown", {})
     if spb_data and any(isinstance(v, dict) for v in spb_data.values()):
         elements.append(Paragraph("Studded Article Breakdown", section_style))
-        article_table_data = [["Article", "Profit", "Profit %", "Discount", "Discount %"]]
+        article_table_data = [["Article", "GP", "GP%", "Discount", "Discount %"]]
         for article, v in sorted(spb_data.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
             if isinstance(v, dict):
                 # Profit % = profit / net (Margin on net). If net unavailable
@@ -2049,7 +2049,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     spurity = kpi.get("studded_purity_breakdown", {})
     if spurity:
         elements.append(Paragraph("Studded Profit by Karat", section_style))
-        studded_table_data = [["Purity", "Profit", "Discount", "Discount %"]]
+        studded_table_data = [["Purity", "GP", "Discount", "Discount %"]]
         for purity, v in sorted(spurity.items(), key=lambda x: -(x[1].get("profit", 0))):
             if purity == "OTHER":
                 continue
