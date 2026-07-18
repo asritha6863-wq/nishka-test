@@ -25,7 +25,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm, salesperson_aliases, gp_distribution
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search
 
 # API documentation metadata
 tags_metadata = [
@@ -92,6 +92,7 @@ app.include_router(portal.router)
 app.include_router(backup.router)
 app.include_router(incentive_settings.router)
 app.include_router(incentive_pool.router)
+app.include_router(ai_search.router)
 app.include_router(profile_requests.router)
 app.include_router(masters.router)
 app.include_router(attendance.router)

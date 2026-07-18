@@ -23,6 +23,12 @@ import { LeadershipAlertsCard } from '../../components/LeadershipAlertsCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
+  {
+    key: 'ai-search', icon: 'sparkles-outline', title: 'Ask Nishka (AI)',
+    description: 'Ask about sales, GP, walk-ins & incentives in plain English',
+    color: '#7C3AED', route: '/ai-search',
+    roles: ['superadmin', 'coo', 'chairman', 'md', 'director', 'cluster_director', 'zonal_director', 'hr'], priority: 0.5
+  },
   { 
     key: 'sop', icon: 'document-text-outline', title: 'SOP Platform', 
     description: 'SOPs, compliance tracking & checklists',
