@@ -1869,3 +1869,15 @@ P0 resolved end-to-end. New Meta-approved template `nishka_walkin_combined_v2` (
 - 🟢 P2b: Auto WhatsApp delivery of incentive slips to each employee (needs approved template).
 - 🟢 P3: Custom / disable store-order field when WhatsApp toggle OFF (minor UX).
 - 🟢 P3(orig): Production Password Policy.
+
+---
+## Status Update — 2026-07-18 (v213.243) ✅ "Ask Nishka" AI search DELIVERED
+- ✅ Natural-language Q&A over live data (sales, GP, walk-ins, incentives). LLM routes→our aggregation→LLM summarises (no hallucinated numbers). Leadership-only + branch-scoped (privacy enforced at data layer). Gemini 2.5 Flash via Emergent LLM key.
+- Backend POST /api/ai-search/ask (routes/ai_search.py); Frontend app/ai-search.tsx + dashboard module card 'Ask Nishka (AI)'.
+- Verified: testing_agent iteration_238 (backend 9/9) + iteration_239 (frontend 100%, all testids + real answer). Fixed RN-Web data-testid→testID recurrence.
+### Backlog
+- 🟢 Add testID='module-ai-search' to the dashboard card (minor test robustness).
+- 🟢 Backend: graceful 200 fallback instead of 502 when LLM upstream is slow (edge timeout).
+- 🟢 More AI intents (e.g. targets vs actuals trends, comparisons across months); charts/export in answers.
+- 🟢 P2b: Auto WhatsApp/email delivery of incentive slips (needs approved template).
+- 🟢 Production Password Policy.
