@@ -46,6 +46,12 @@ async def send_whatsapp_text(
             # Normalise to the {success, message_id/error} shape used by callers.
             if res.get("success"):
                 return {"success": True, "message_id": "engati", "provider": "engati"}
+            # Preserve the SAFETY_MODE suppression signal so callers (e.g. the
+            # daily-sales test-send) can show "suppressed in preview" instead of a
+            # confusing "failed: None".
+            if res.get("suppressed"):
+                return {"success": False, "suppressed": True,
+                        "reason": res.get("reason"), "provider": "engati"}
             return {"success": False, "error": res.get("error") or str(res.get("response")), "provider": "engati"}
     except Exception as e:
         logger.error(f"Engati WhatsApp routing failed, falling back to Meta Cloud: {e}")
