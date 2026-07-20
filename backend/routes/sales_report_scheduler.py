@@ -317,6 +317,20 @@ async def _alert_recipients(cfg: dict) -> list:
     return out
 
 
+async def _today_fire_since() -> str | None:
+    """ISO timestamp (UTC, minus a 5-min buffer) of when TODAY's report fired —
+    used to scope delivery receipts to the CURRENT day's send so a stale
+    delivered/read from a previous day can't mask a fresh undelivered one."""
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key})
+    ran = (fire or {}).get("ran_at") or (fire or {}).get("claimed_at")
+    if not ran:
+        return None
+    if getattr(ran, "tzinfo", None) is None:
+        ran = ran.replace(tzinfo=timezone.utc)
+    return (ran - timedelta(minutes=5)).isoformat()
+
+
 async def _mark_delivery_audited(day_key: str, note: str):
     await db[FIRE_LOG_COLLECTION].update_one(
         {"day_key": day_key},
@@ -365,12 +379,13 @@ async def _run_delivery_audit(force: bool = False) -> dict:
                 "note": "Delivery receipts aren't flowing yet — configure the ConnectPanels webhook (shown in Check recipients) to enable this alert."}
 
     recips = await _resolve_scoped_recipients(cfg)
+    since = await _today_fire_since()
     flagged = []
     for rc in recips:
         phone = rc.get("phone")
         if not phone:
             continue
-        rec = await latest_status_for_phone(phone)
+        rec = await latest_status_for_phone(phone, since)
         st = (rec or {}).get("status") or "awaiting"
         if st not in ("delivered", "read"):
             flagged.append({"name": rc.get("name") or "(recipient)",
@@ -650,6 +665,7 @@ async def recipients_status():
     channels = cfg.get("channels") or {"email": True, "whatsapp": False}
     do_whatsapp = bool(channels.get("whatsapp", False))
     recips = await _resolve_scoped_recipients(cfg)
+    since = await _today_fire_since()
 
     rows = []
     for rc in recips:
@@ -675,7 +691,7 @@ async def recipients_status():
                 entry["last_send_status"] = log.get("status")
                 sa = log.get("sent_at")
                 entry["last_send_at"] = sa.isoformat() if hasattr(sa, "isoformat") else sa
-            rec = await latest_status_for_phone(phone)
+            rec = await latest_status_for_phone(phone, since)
             if rec:
                 entry["delivery_status"] = rec.get("status")
                 entry["delivery_error"] = rec.get("error")
