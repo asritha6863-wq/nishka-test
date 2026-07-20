@@ -659,7 +659,7 @@ export default function SalesTab() {
           </View>
         )}
         {period === 'month' && (
-          <View style={s.dateNav} data-testid="month-nav">
+          <View style={s.dateNav} testID="month-nav">
             <TouchableOpacity onPress={() => { if(month===1){setMonth(12);setYear(y=>y-1);}else setMonth(m=>m-1); }} style={s.navBtn}><Text style={s.navBtnText}>{'<'}</Text></TouchableOpacity>
             <Text style={s.navLabel}>{MONTH_NAMES[month]} {year}</Text>
             <TouchableOpacity onPress={() => { if(month===12){setMonth(1);setYear(y=>y+1);}else setMonth(m=>m+1); }} style={s.navBtn}><Text style={s.navBtnText}>{'>'}</Text></TouchableOpacity>
@@ -811,8 +811,8 @@ export default function SalesTab() {
             exempt barcodes this period. Hidden when nothing is exempt or the
             viewer lacks the incentive_exemptions permission (fetch 403 → null). */}
         {(promoExp?.totals?.promotion_expense || 0) > 0 && (
-          <View style={s.kpiGrid} data-testid="kpi-row-promo-expense">
-            <TouchableOpacity onPress={() => setShowPromoModal(true)} activeOpacity={0.7} style={{width:'100%' as any}} data-testid="kpi-promo-expense">
+          <View style={s.kpiGrid} testID="kpi-row-promo-expense">
+            <TouchableOpacity onPress={() => setShowPromoModal(true)} activeOpacity={0.7} style={{width:'100%' as any}} testID="kpi-promo-expense">
               <KpiCard
                 label="Promotion Expense (zero-making)"
                 value={`AED ${formatNum(promoExp.totals.promotion_expense)}`}
@@ -1254,7 +1254,7 @@ export default function SalesTab() {
                 <Text style={s.promoTitle}>Promotion Expense</Text>
                 <Text style={s.promoSub}>{promoExp?.period_label || ''} · GP absorbed on zero-making offers</Text>
               </View>
-              <TouchableOpacity onPress={() => setShowPromoModal(false)} data-testid="promo-modal-close" style={s.promoCloseBtn}>
+              <TouchableOpacity onPress={() => setShowPromoModal(false)} testID="promo-modal-close" style={s.promoCloseBtn}>
                 <Text style={s.promoCloseTxt}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -1268,7 +1268,7 @@ export default function SalesTab() {
                 <>
                   <Text style={s.promoSecTitle}>By branch</Text>
                   {(promoExp.by_branch || []).map((b:any, i:number) => (
-                    <View key={`pb-${i}`} style={s.promoRow} data-testid={`promo-branch-${b.branch}`}>
+                    <View key={`pb-${i}`} style={s.promoRow} testID={`promo-branch-${b.branch}`}>
                       <Text style={s.promoRowName} numberOfLines={1}>{b.branch}</Text>
                       <Text style={s.promoRowSub}>{b.lines} pc</Text>
                       <Text style={s.promoRowVal}>AED {formatNum(b.promotion_expense)}</Text>
@@ -1278,7 +1278,7 @@ export default function SalesTab() {
               )}
               <Text style={s.promoSecTitle}>Products given at zero-making</Text>
               {(promoExp?.detail || []).map((d:any, i:number) => (
-                <View key={`pd-${i}`} style={s.promoDetailRow} data-testid={`promo-detail-${i}`}>
+                <View key={`pd-${i}`} style={s.promoDetailRow} testID={`promo-detail-${i}`}>
                   <View style={{flex:1, minWidth:0}}>
                     <Text style={s.promoRowName} numberOfLines={1}>{d.barcode} · {d.product || d.article_type}</Text>
                     <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person}</Text>
