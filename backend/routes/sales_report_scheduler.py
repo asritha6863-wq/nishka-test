@@ -284,6 +284,149 @@ async def _seed_wa_sent(phone: str):
         logger.warning(f"[sales-report] seed WA receipt failed: {e}")
 
 
+def _alert_email_html(day_disp: str, flagged: list) -> str:
+    items = "".join(
+        f"<li style='margin:3px 0'><b>{f['name']}</b>"
+        + (f" (#{f['employee_id']})" if f.get('employee_id') else "")
+        + f" — {f['phone_masked']} · <span style='color:#B45309'>{f['status']}</span></li>"
+        for f in flagged)
+    return f"""<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#111827;line-height:1.55;padding:16px 0">
+  <div style="max-width:560px;margin:0 auto">
+    <h2 style="margin:0 0 4px;color:#B91C1C">⚠ Daily Sales Report — delivery issue</h2>
+    <div style="color:#6B7280;font-size:12px;margin-bottom:12px">Report for {day_disp} · Nishka One</div>
+    <p style="margin:0 0 8px">{len(flagged)} leader(s) have <b>not confirmed receiving</b> today's WhatsApp sales report:</p>
+    <ul style="margin:0 0 12px;padding-left:18px">{items}</ul>
+    <p style="margin:0;color:#374151;font-size:13px">Open the portal → <b>Email Settings → Check recipients</b> to review, or use <b>Send test to #</b> to re-send to a single number.</p>
+    <div style="color:#9CA3AF;font-size:11px;margin-top:18px;border-top:1px solid #E5E7EB;padding-top:10px">Automated delivery watch · Nishka One · {_now_uae().strftime('%d/%m/%Y %H:%M')} GST.</div>
+  </div></body></html>"""
+
+
+async def _alert_recipients(cfg: dict) -> list:
+    """Who to ping when a report isn't delivered. Configurable via
+    `delivery_alert_ids` (employee ids); defaults to the owner (007)."""
+    ids = [str(x).strip() for x in (cfg.get("delivery_alert_ids") or ["007"]) if str(x).strip()]
+    out = []
+    if ids:
+        proj = {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_email": 1, "email": 1}
+        async for u in db.users.find({"employee_id": {"$in": ids}}, proj):
+            em = (u.get("work_email") or u.get("email") or "").strip() or None
+            if em and "@" not in em:
+                em = None
+            out.append({"employee_id": u.get("employee_id"), "name": u.get("name"),
+                        "mobile": normalize_phone_intl(u.get("mobile_number")), "email": em})
+    return out
+
+
+async def _mark_delivery_audited(day_key: str, note: str):
+    await db[FIRE_LOG_COLLECTION].update_one(
+        {"day_key": day_key},
+        {"$set": {"delivery_audit_done": True,
+                  "delivery_audit_at": datetime.now(timezone.utc),
+                  "delivery_audit_note": note}},
+        upsert=True)
+
+
+async def _run_delivery_audit(force: bool = False) -> dict:
+    """Some minutes after the Daily Sales Report fires, check TRUE WhatsApp
+    delivery for each recipient and ping the alert recipients (once/day) if
+    anyone hasn't received it. Only meaningful once delivery receipts flow
+    (ConnectPanels webhook configured); otherwise it stays quiet."""
+    cfg = await get_scheduler("sales_report")
+    if not force and not cfg.get("delivery_alert_enabled", True):
+        return {"skipped": True, "reason": "delivery alert disabled"}
+
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key})
+    if not force:
+        if not fire or not fire.get("success"):
+            return {"skipped": True, "reason": "report not sent yet today"}
+        if fire.get("delivery_audit_done"):
+            return {"skipped": True, "reason": "already audited today"}
+        offset = int(cfg.get("delivery_alert_offset_min") or 45)
+        ran = fire.get("ran_at")
+        if ran:
+            if ran.tzinfo is None:
+                ran = ran.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) < ran + timedelta(minutes=offset):
+                return {"skipped": True, "reason": "waiting for delivery window"}
+
+    channels = cfg.get("channels") or {}
+    if not channels.get("whatsapp", False):
+        if not force:
+            await _mark_delivery_audited(day_key, "whatsapp channel off")
+        return {"audited": True, "reason": "whatsapp channel off", "flagged": [], "alerted": False}
+
+    from routes.whatsapp_engati import latest_status_for_phone, DELIVERY_RECEIPTS_COLLECTION
+    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({})
+    if receipts_total == 0:
+        if not force:
+            await _mark_delivery_audited(day_key, "receipts_inactive")
+        return {"audited": True, "receipts_active": False, "flagged": [], "alerted": False,
+                "note": "Delivery receipts aren't flowing yet — configure the ConnectPanels webhook (shown in Check recipients) to enable this alert."}
+
+    recips = await _resolve_scoped_recipients(cfg)
+    flagged = []
+    for rc in recips:
+        phone = rc.get("phone")
+        if not phone:
+            continue
+        rec = await latest_status_for_phone(phone)
+        st = (rec or {}).get("status") or "awaiting"
+        if st not in ("delivered", "read"):
+            flagged.append({"name": rc.get("name") or "(recipient)",
+                            "employee_id": rc.get("employee_id"),
+                            "phone_masked": _mask_phone(phone), "status": st})
+
+    if not flagged:
+        if not force:
+            await _mark_delivery_audited(day_key, "all_delivered")
+        return {"audited": True, "receipts_active": True, "flagged": [], "alerted": False,
+                "note": "All WhatsApp recipients confirmed delivered/read. 🎉"}
+
+    day_disp = _ddmmyyyy(_yesterday_iso())
+    targets = await _alert_recipients(cfg)
+    names_line = "; ".join(f"{f['name']} ({f['phone_masked']}, {f['status']})" for f in flagged)
+    wa_msg = (f"⚠ Nishka Daily Sales delivery alert · report for {day_disp} — "
+              f"{len(flagged)} leader(s) have NOT confirmed receiving today's WhatsApp report: {names_line}. "
+              f"Open the portal → Email Settings → Check recipients to review / re-send.")
+    email_html = _alert_email_html(day_disp, flagged)
+
+    alerted = False
+    suppressed = False
+    for t in targets:
+        if t.get("mobile"):
+            try:
+                res = await _send_whatsapp(t["mobile"], wa_msg, None, "")
+                if res.get("suppressed"):
+                    suppressed = True
+                elif res.get("success"):
+                    alerted = True
+            except Exception as e:
+                logger.warning(f"[delivery-audit] alert WA failed: {e}")
+        if t.get("email"):
+            try:
+                from routes.email_service import send_email
+                r = await send_email([t["email"]],
+                                     f"⚠ Nishka — Daily Sales report NOT delivered to {len(flagged)} leader(s)",
+                                     email_html)
+                if r.get("success"):
+                    alerted = True
+            except Exception as e:
+                logger.warning(f"[delivery-audit] alert email failed: {e}")
+
+    await log_send(scheduler_key="sales_report", status="ok" if (alerted or suppressed) else "failed",
+                   recipient="Delivery alert → " + (", ".join(
+                       (t.get("name") or t.get("email") or t.get("mobile") or "?") for t in targets) or "(none)"),
+                   subject="Daily Sales delivery alert",
+                   error="" if (alerted or suppressed) else "no alert channel succeeded")
+    if not force:
+        await _mark_delivery_audited(day_key, f"alerted {len(flagged)} undelivered")
+    return {"audited": True, "receipts_active": True, "flagged": flagged, "alerted": alerted,
+            "suppressed": suppressed,
+            "alert_recipients": [(t.get("name") or t.get("email") or t.get("mobile")) for t in targets],
+            "message_preview": wa_msg}
+
+
 # ── Fire ─────────────────────────────────────────────────────────
 async def fire_sales_report(force: bool = False) -> dict:
     day_key = _now_uae().strftime("%Y-%m-%d")
@@ -431,6 +574,13 @@ async def _loop():
                 fired_today = await _already_fired(now.strftime("%Y-%m-%d"))
                 if day_ok and at_or_after and not fired_today:
                     await fire_sales_report(force=False)
+                # Delivery watch — runs ~offset mins after the report went out and
+                # pings the alert recipients if anyone didn't receive it. Fully
+                # self-guarded + idempotent (once/day), so poll it every minute.
+                try:
+                    await _run_delivery_audit(force=False)
+                except Exception as e:
+                    logger.error(f"[sales-report] delivery audit error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)
@@ -471,6 +621,20 @@ async def preview():
 class TestSendBody(BaseModel):
     phone: str | None = None
     employee_id: str | None = None
+
+
+class DeliveryAuditBody(BaseModel):
+    force: bool | None = True
+
+
+@router.post("/delivery-audit")
+async def delivery_audit(body: DeliveryAuditBody | None = None):
+    """Run the WhatsApp delivery watch now — flags recipients who haven't
+    confirmed receiving today's report and (on production) pings the alert
+    recipients. `force` (default true) bypasses the once/day + offset gates so
+    leadership can check on-demand from the portal."""
+    force = True if (body is None or body.force is None) else bool(body.force)
+    return await _run_delivery_audit(force=force)
 
 
 @router.get("/recipients-status")
@@ -530,6 +694,11 @@ async def recipients_status():
         "receipts_total": receipts_total,
         "delivery_receipts_active": receipts_total > 0,
         "delivery_webhook_url": webhook_url,
+        "delivery_alert": {
+            "enabled": bool(cfg.get("delivery_alert_enabled", True)),
+            "ids": cfg.get("delivery_alert_ids") or ["007"],
+            "offset_min": int(cfg.get("delivery_alert_offset_min") or 45),
+        },
         "note": ("Delivery ✓✓ / read status appears here once ConnectPanels is configured "
                  "to POST message-status callbacks to the delivery-webhook URL. Until then, "
                  "'sent' means Engati accepted the broadcast (not a guarantee it reached the phone)."),

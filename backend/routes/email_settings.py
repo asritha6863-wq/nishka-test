@@ -52,6 +52,9 @@ class SchedulerPatch(BaseModel):
     whatsapp_recipients: Optional[List[str]] = None
     frequency: Optional[str] = None       # 'weekly' | 'monthly'
     day_of_month: Optional[int] = None    # 1..31 (used when frequency='monthly')
+    delivery_alert_enabled: Optional[bool] = None
+    delivery_alert_offset_min: Optional[int] = None
+    delivery_alert_ids: Optional[List[str]] = None
 
 
 class SettingsPatch(BaseModel):

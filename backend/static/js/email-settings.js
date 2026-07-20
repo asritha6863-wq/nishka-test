@@ -295,7 +295,7 @@ function _esRenderSchedulers() {
                 ? '<button onclick="_esRunWeeklyRadar()" data-testid="es-run-weekly-radar" style="margin-left:8px;padding:3px 10px;background:#2563EB;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
                 : ''}
               ${s.key === 'sales_report'
-                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button>'
+                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button><button onclick="_esRunDeliveryAudit()" data-testid="es-run-delivery-audit" style="margin-left:6px;padding:3px 10px;background:#DC2626;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run delivery check</button>'
                 : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
@@ -622,10 +622,78 @@ async function _esCheckRecipients() {
         + '<td style="padding:5px 8px">' + last + '</td>'
         + '<td style="padding:5px 8px">' + _esDeliveryBadge(x.delivery_status) + (x.delivery_error ? ' <span style="color:#DC2626">(' + x.delivery_error + ')</span>' : '') + '</td></tr>';
     });
-    h += '</table></div>';
+    h += '</table>';
+    // Delivery-alert config — who to ping if a report isn't delivered.
+    var da = d.delivery_alert || { enabled: true, ids: ['007'], offset_min: 45 };
+    h += '<div style="margin-top:10px;border-top:1px solid #E5E7EB;padding-top:8px">'
+      + '<div style="font-size:11px;font-weight:700;color:#0F172A;margin-bottom:4px">⚠ Not-delivered alert</div>'
+      + '<div style="font-size:11px;color:#6B7280;margin-bottom:6px">If anyone above hasn\'t confirmed delivery this many minutes after the report goes out, Nishka pings the people below (once/day, WhatsApp + email).</div>'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+      + '<label style="font-size:11px;color:#374151"><input type="checkbox" id="es-da-enabled" data-testid="es-da-enabled" ' + (da.enabled ? 'checked' : '') + '> Enabled</label>'
+      + '<span style="font-size:11px;color:#374151">Alert employee IDs: <input id="es-da-ids" data-testid="es-da-ids" value="' + (da.ids || []).join(', ') + '" placeholder="e.g. 007, 006" style="width:130px;padding:3px 6px;font-size:11px;border:1px solid #D1D5DB;border-radius:4px"></span>'
+      + '<span style="font-size:11px;color:#374151">Check after <input id="es-da-offset" data-testid="es-da-offset" type="number" min="5" max="600" value="' + (da.offset_min || 45) + '" style="width:56px;padding:3px 6px;font-size:11px;border:1px solid #D1D5DB;border-radius:4px"> min</span>'
+      + '<button onclick="_esSaveDeliveryAlert()" data-testid="es-save-delivery-alert" style="padding:3px 12px;background:#0F172A;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600">Save</button>'
+      + '<span id="es-da-savemsg" style="font-size:11px"></span>'
+      + '</div></div>';
+    h += '</div>';
     box.innerHTML = h;
   } catch (e) {
     box.innerHTML = '<span style="color:#DC2626;font-size:12px">Could not load recipient status: ' + e.message + '</span>';
+  }
+}
+
+async function _esRunDeliveryAudit() {
+  const box = document.getElementById('es-recip-status');
+  if (box) box.innerHTML = '<span style="color:#6B7280;font-size:12px">Running delivery check…</span>';
+  try {
+    const r = await fetch(API + '/sales-report/delivery-audit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    let h = '<div style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
+    if (d.receipts_active === false) {
+      h += '<div style="font-size:12px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:8px">⚠ ' + (d.note || 'Delivery receipts not flowing yet.') + '</div>';
+    } else if ((d.flagged || []).length === 0) {
+      h += '<div style="font-size:12px;color:#059669;font-weight:600">✓ ' + (d.note || 'All WhatsApp recipients confirmed delivered/read.') + '</div>';
+    } else {
+      h += '<div style="font-size:12px;color:#B91C1C;font-weight:700;margin-bottom:6px">⚠ ' + d.flagged.length + ' recipient(s) have NOT received today\'s report:</div>';
+      h += '<ul style="margin:0 0 8px;padding-left:18px;font-size:12px">';
+      d.flagged.forEach(function (f) {
+        h += '<li>' + f.name + (f.employee_id ? ' <span style="color:#9CA3AF">#' + f.employee_id + '</span>' : '') + ' — ' + f.phone_masked + ' · <span style="color:#B45309">' + f.status + '</span></li>';
+      });
+      h += '</ul>';
+      var who = (d.alert_recipients || []).join(', ') || '(no alert recipients configured)';
+      if (d.suppressed) {
+        h += '<div style="font-size:11px;color:#B45309">Preview mode: the alert to <b>' + who + '</b> is suppressed here. On production it is sent via WhatsApp + email.</div>';
+      } else if (d.alerted) {
+        h += '<div style="font-size:11px;color:#059669">✔ Alert sent to ' + who + '.</div>';
+      } else {
+        h += '<div style="font-size:11px;color:#DC2626">Could not send the alert to ' + who + ' — check their number/email.</div>';
+      }
+    }
+    h += '</div>';
+    box.innerHTML = h;
+  } catch (e) {
+    if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Delivery check failed: ' + e.message + '</span>';
+  }
+}
+
+async function _esSaveDeliveryAlert() {
+  const msg = document.getElementById('es-da-savemsg');
+  const enabled = document.getElementById('es-da-enabled').checked;
+  const ids = (document.getElementById('es-da-ids').value || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  const offset = parseInt(document.getElementById('es-da-offset').value, 10) || 45;
+  if (msg) { msg.style.color = '#6B7280'; msg.textContent = 'Saving…'; }
+  try {
+    const r = await fetch(API + '/email-settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schedulers: [{ key: 'sales_report', delivery_alert_enabled: enabled, delivery_alert_ids: ids, delivery_alert_offset_min: offset }] }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (msg) { msg.style.color = '#059669'; msg.textContent = '✔ Saved'; }
+    _esState.schedulers = d.schedulers || _esState.schedulers;
+  } catch (e) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
   }
 }
 
