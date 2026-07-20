@@ -193,7 +193,7 @@ async def verify_otp(body: OtpVerify, request: Request = None):
         await log_audit(employee_id=otp.get("employee_id"), action="otp_failed",
                         details="Incorrect OTP", ip_address=_client_ip(request))
         if remaining <= 0:
-            raise HTTPException(429, "Too many incorrect attempts. Please request a new code.")
+            raise HTTPException(429, "Incorrect code — that was your last attempt. Please request a new code.")
         raise HTTPException(401, f"Incorrect code. {remaining} attempt(s) remaining.")
 
     # Success — consume the code.
