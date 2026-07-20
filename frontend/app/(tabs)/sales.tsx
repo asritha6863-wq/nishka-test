@@ -52,6 +52,8 @@ export default function SalesTab() {
   const [data, setData] = useState<any>(null);
   const [targets, setTargets] = useState<any>(null);
   const [trendData, setTrendData] = useState<any>(null);
+  const [promoExp, setPromoExp] = useState<any>(null);
+  const [showPromoModal, setShowPromoModal] = useState(false);
   // v213.60 — Data-coverage banner state. Loaded once on mount; user can dismiss per session.
   const [coverageWarning, setCoverageWarning] = useState<any>(null);
   const [coverageDismissed, setCoverageDismissed] = useState(false);
@@ -512,6 +514,17 @@ export default function SalesTab() {
         const dRes = await api.get(`/sales-dashboard/v2/trend?employee_id=${user?.employee_id}&period=${period}&year=${year}&month=${period==='month'?month:0}&from_date=${fromDate||''}&to_date=${toDate||''}`);
         setTrendData(dRes.data);
       } catch {}
+      // v213.243 — Promotion Expense (GP absorbed on zero-making exempt barcodes).
+      // Hidden for users without the incentive_exemptions permission (403 → null).
+      try {
+        let pUrl = `/incentive-exemptions/promotion-expenses?employee_id=${user?.employee_id}`;
+        if (period === 'month') pUrl += `&year=${year}&month=${month}`;
+        else if (period === 'year') pUrl += `&year=${year}`;
+        else if (period === 'custom' && fromDate && toDate) pUrl += `&date_from=${fromDate}&date_to=${toDate}`;
+        if (selectedBranches.length) pUrl += `&branch=${encodeURIComponent(selectedBranches.join(','))}`;
+        const pRes = await api.get(pUrl);
+        setPromoExp(pRes.data);
+      } catch { setPromoExp(null); }
     } catch (e: any) {
       setError(e?.message || 'Failed to load data');
     } finally {
@@ -792,6 +805,23 @@ export default function SalesTab() {
               </TouchableOpacity>
             </View>
           </>
+        )}
+
+        {/* v213.243 — Promotion Expense: GP the company absorbed on zero-making
+            exempt barcodes this period. Hidden when nothing is exempt or the
+            viewer lacks the incentive_exemptions permission (fetch 403 → null). */}
+        {(promoExp?.totals?.promotion_expense || 0) > 0 && (
+          <View style={s.kpiGrid} data-testid="kpi-row-promo-expense">
+            <TouchableOpacity onPress={() => setShowPromoModal(true)} activeOpacity={0.7} style={{width:'100%' as any}} data-testid="kpi-promo-expense">
+              <KpiCard
+                label="Promotion Expense (zero-making)"
+                value={`AED ${formatNum(promoExp.totals.promotion_expense)}`}
+                color="#C04365"
+                sub={`${promoExp.totals.lines} product(s) given at zero-making · Tap for detail`}
+                fullWidth
+              />
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Daily Trend Chart */}
@@ -1214,6 +1244,55 @@ export default function SalesTab() {
         pivotLoading={pivotLoading}
         pivotData={pivotData}
       />
+
+      {/* v213.243 — Promotion Expense detail modal (zero-making products) */}
+      <Modal visible={showPromoModal} transparent animationType="slide" onRequestClose={() => setShowPromoModal(false)}>
+        <View style={s.promoOverlay}>
+          <View style={s.promoCard}>
+            <View style={s.promoHeader}>
+              <View style={{flex:1}}>
+                <Text style={s.promoTitle}>Promotion Expense</Text>
+                <Text style={s.promoSub}>{promoExp?.period_label || ''} · GP absorbed on zero-making offers</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowPromoModal(false)} data-testid="promo-modal-close" style={s.promoCloseBtn}>
+                <Text style={s.promoCloseTxt}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={s.promoKpiRow}>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>AED {formatNum(promoExp?.totals?.promotion_expense || 0)}</Text><Text style={s.promoKpiLbl}>Promo Expense</Text></View>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.lines || 0}</Text><Text style={s.promoKpiLbl}>Products</Text></View>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.bills || 0}</Text><Text style={s.promoKpiLbl}>Bills</Text></View>
+            </View>
+            <ScrollView style={{maxHeight: 420}}>
+              {(promoExp?.by_branch || []).length > 0 && (
+                <>
+                  <Text style={s.promoSecTitle}>By branch</Text>
+                  {(promoExp.by_branch || []).map((b:any, i:number) => (
+                    <View key={`pb-${i}`} style={s.promoRow} data-testid={`promo-branch-${b.branch}`}>
+                      <Text style={s.promoRowName} numberOfLines={1}>{b.branch}</Text>
+                      <Text style={s.promoRowSub}>{b.lines} pc</Text>
+                      <Text style={s.promoRowVal}>AED {formatNum(b.promotion_expense)}</Text>
+                    </View>
+                  ))}
+                </>
+              )}
+              <Text style={s.promoSecTitle}>Products given at zero-making</Text>
+              {(promoExp?.detail || []).map((d:any, i:number) => (
+                <View key={`pd-${i}`} style={s.promoDetailRow} data-testid={`promo-detail-${i}`}>
+                  <View style={{flex:1, minWidth:0}}>
+                    <Text style={s.promoRowName} numberOfLines={1}>{d.barcode} · {d.product || d.article_type}</Text>
+                    <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person}</Text>
+                  </View>
+                  <Text style={s.promoRowVal}>AED {formatNum(d.promotion_expense)}</Text>
+                </View>
+              ))}
+              {(promoExp?.detail || []).length === 0 && (
+                <Text style={s.promoEmpty}>No zero-making products in this period.</Text>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

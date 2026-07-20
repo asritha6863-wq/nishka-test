@@ -108,6 +108,8 @@ async def promotion_expenses(
     year: Optional[int] = Query(None),
     month: Optional[int] = Query(None),
     branch: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
 ):
     """How much GP the company absorbed via zero-making offers (= the making +
     stone cost we exclude from salesmen's incentive GP), broken down by branch,
@@ -118,7 +120,10 @@ async def promotion_expenses(
 
     period_label = "All time"
     match: Dict = {"barcode": {"$in": exempt}}
-    if year and month:
+    if date_from and date_to:
+        match["date"] = {"$gte": date_from, "$lte": date_to}
+        period_label = f"{date_from} → {date_to}"
+    elif year and month:
         last = calendar.monthrange(year, month)[1]
         match["date"] = {"$gte": f"{year}-{month:02d}-01", "$lte": f"{year}-{month:02d}-{last}"}
         period_label = datetime(year, month, 1).strftime("%B %Y")
@@ -128,7 +133,7 @@ async def promotion_expenses(
 
     allowed = await get_user_allowed_branches(db, str(employee_id))
     allowed_norm = {normalize_branch(b) for b in allowed} if allowed is not None else None
-    branch_norm = normalize_branch(branch) if branch else None
+    branch_set = {normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None
 
     base_totals = {"lines": 0, "pieces": 0, "bills": 0, "making_cost": 0.0,
                    "stone_cost": 0.0, "promotion_expense": 0.0, "net_amount": 0.0,
@@ -150,7 +155,7 @@ async def promotion_expenses(
     detail: List[dict] = []
     for d in docs:
         b = normalize_branch(d.get("branch") or "") or (d.get("branch") or "")
-        if branch_norm and normalize_branch(b) != branch_norm:
+        if branch_set and normalize_branch(b) not in branch_set:
             continue
         if allowed_norm is not None and normalize_branch(b) not in allowed_norm:
             continue

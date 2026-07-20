@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://gp-adjustment-portal.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://sales-exempt-portal.preview.emergentagent.com"
       }
     },
     "preview": {
