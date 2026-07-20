@@ -17,6 +17,7 @@ Channels:
     real document, otherwise we send the summary + link).
 """
 import os
+import re
 import base64
 import secrets
 import asyncio
@@ -153,7 +154,7 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
     out: list = []
     seen: set = set()
 
-    def _add(email, phone, branches):
+    def _add(email, phone, branches, name=None, employee_id=None):
         branches = sorted(branches) if branches else []
         bkey = "|".join(branches)
         key = (email or "", phone or "", bkey)
@@ -162,7 +163,7 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
         seen.add(key)
         out.append({"email": email, "phone": phone,
                     "scope": "company" if not branches else "branch",
-                    "branches": branches})
+                    "branches": branches, "name": name, "employee_id": employee_id})
 
     # Typed extra emails → whole-company (leadership / external).
     for e in (cfg.get("recipients") or []):
@@ -182,7 +183,7 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
             ors.append({"employee_id": {"$in": eids}})
         if roles:
             ors.append({"role": {"$in": roles}})
-        proj = {"_id": 0, "employee_id": 1, "role": 1, "branch": 1,
+        proj = {"_id": 0, "employee_id": 1, "role": 1, "branch": 1, "name": 1,
                 "email": 1, "work_email": 1, "mobile_number": 1, "is_active": 1}
         async for u in db.users.find({"$or": ors}, proj):
             if u.get("is_active") is False:
@@ -192,15 +193,16 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
             if email and "@" not in email:
                 email = None
             phone = normalize_phone_intl(u.get("mobile_number"))
+            uname = u.get("name")
             if not email and not phone:
                 continue
             allowed = await get_user_allowed_branches(db, eid)
             if allowed is None:
-                _add(email, phone, [])           # global view → whole company
+                _add(email, phone, [], name=uname, employee_id=eid)           # global view → whole company
             elif allowed:
                 live = [b for b in allowed if _nbr(b) not in inactive_norm]
                 if live:
-                    _add(email, phone, live)     # store director/manager → their ACTIVE store(s)
+                    _add(email, phone, live, name=uname, employee_id=eid)     # store director/manager → their ACTIVE store(s)
                 else:
                     logger.warning(
                         f"[sales-report] skipping {eid}: all assigned branches are switched OFF")
@@ -260,6 +262,26 @@ async def _send_whatsapp(phone: str, text: str, link: str | None, filename: str)
         logger.warning(f"[sales-report] doc WhatsApp failed, falling back to text+link: {e}")
     from routes.whatsapp_service import send_whatsapp_text
     return await send_whatsapp_text(phone, text)
+
+
+def _mask_phone(phone) -> str:
+    p = str(phone or "")
+    if len(p) <= 5:
+        return p
+    return p[:4] + "•" * (len(p) - 7) + p[-3:]
+
+
+async def _seed_wa_sent(phone: str):
+    """Record a baseline 'sent' (accepted-by-Engati) receipt so the recipient
+    delivery-check has a row that a later delivered/read callback will upgrade."""
+    try:
+        from routes.whatsapp_engati import record_delivery_status, _norm_wa_phone
+        await record_delivery_status({
+            "phone": _norm_wa_phone(phone), "wamid": None, "status": "sent",
+            "status_at": datetime.now(timezone.utc), "error": None,
+        })
+    except Exception as e:
+        logger.warning(f"[sales-report] seed WA receipt failed: {e}")
 
 
 # ── Fire ─────────────────────────────────────────────────────────
@@ -359,6 +381,7 @@ async def fire_sales_report(force: bool = False) -> dict:
                                error="" if ok else str(res.get("error")))
                 if ok:
                     wa_sent += 1
+                    await _seed_wa_sent(rc["phone"])
                 else:
                     wa_failures.append({"recipient": rc["phone"], "error": res.get("error")})
             except Exception as e:
@@ -450,6 +473,69 @@ class TestSendBody(BaseModel):
     employee_id: str | None = None
 
 
+@router.get("/recipients-status")
+async def recipients_status():
+    """Per-recipient send + TRUE WhatsApp delivery status for the Daily Sales
+    Report. Lets leadership confirm each person (especially a newly-added one like
+    Vibin) is actually RECEIVING it — not just 'accepted' by Engati. Delivery
+    status upgrades (sent → delivered → read) once ConnectPanels posts callbacks
+    to our delivery-webhook."""
+    from routes.whatsapp_engati import (get_engati_config, latest_status_for_phone,
+                                        _norm_wa_phone, DELIVERY_RECEIPTS_COLLECTION)
+    cfg = await get_scheduler("sales_report")
+    channels = cfg.get("channels") or {"email": True, "whatsapp": False}
+    do_whatsapp = bool(channels.get("whatsapp", False))
+    recips = await _resolve_scoped_recipients(cfg)
+
+    rows = []
+    for rc in recips:
+        phone = rc.get("phone")
+        entry = {
+            "name": rc.get("name") or ("(external email)" if rc.get("email") else "(manual number)"),
+            "employee_id": rc.get("employee_id"),
+            "email": rc.get("email"),
+            "phone_masked": _mask_phone(phone) if phone else None,
+            "phone_valid": bool(phone and phone.startswith("+") and len(re.sub(r"\D", "", phone)) >= 10),
+            "scope": "All Branches" if not rc.get("branches") else ", ".join(rc["branches"]),
+            "whatsapp_target": bool(do_whatsapp and phone),
+            "last_send_status": None,
+            "last_send_at": None,
+            "delivery_status": None,
+            "delivery_error": None,
+        }
+        if do_whatsapp and phone:
+            log = await db.email_send_log.find_one(
+                {"scheduler_key": "sales_report", "recipient": {"$regex": re.escape(phone)}},
+                sort=[("sent_at", -1)])
+            if log:
+                entry["last_send_status"] = log.get("status")
+                sa = log.get("sent_at")
+                entry["last_send_at"] = sa.isoformat() if hasattr(sa, "isoformat") else sa
+            rec = await latest_status_for_phone(phone)
+            if rec:
+                entry["delivery_status"] = rec.get("status")
+                entry["delivery_error"] = rec.get("error")
+            else:
+                entry["delivery_status"] = "awaiting" if log else "not_sent"
+        rows.append(entry)
+
+    # Webhook readiness — 0 receipts means ConnectPanels isn't posting callbacks yet.
+    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({})
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    token = ((await get_engati_config()) or {}).get("webhook_token") or ""
+    webhook_url = (f"{base}/api/whatsapp/engati/delivery-webhook" + (f"?token={token}" if token else "")) if base else ""
+    return {
+        "whatsapp_enabled": do_whatsapp,
+        "recipients": rows,
+        "receipts_total": receipts_total,
+        "delivery_receipts_active": receipts_total > 0,
+        "delivery_webhook_url": webhook_url,
+        "note": ("Delivery ✓✓ / read status appears here once ConnectPanels is configured "
+                 "to POST message-status callbacks to the delivery-webhook URL. Until then, "
+                 "'sent' means Engati accepted the broadcast (not a guarantee it reached the phone)."),
+    }
+
+
 @router.post("/test-send")
 async def test_send(body: TestSendBody):
     """Send the (yesterday, whole-company) Daily Sales Report to ONE WhatsApp
@@ -488,6 +574,8 @@ async def test_send(body: TestSendBody):
         return {"ok": False, "suppressed": True, "phone": phone, "name": name, "day": yday_disp,
                 "message": "Preview environment — the real WhatsApp send is suppressed here. On production this delivers to the number."}
     ok = bool(res.get("success"))
+    if ok:
+        await _seed_wa_sent(phone)
     await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
                    recipient=f"WA {phone} (TEST)", subject="Daily Sales Report (TEST)",
                    error="" if ok else str(res.get("error")))

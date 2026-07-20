@@ -295,7 +295,7 @@ function _esRenderSchedulers() {
                 ? '<button onclick="_esRunWeeklyRadar()" data-testid="es-run-weekly-radar" style="margin-left:8px;padding:3px 10px;background:#2563EB;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
                 : ''}
               ${s.key === 'sales_report'
-                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button>'
+                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button>'
                 : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
@@ -309,6 +309,7 @@ function _esRenderSchedulers() {
   h += `
       </div>
       <div id="es-sched-toast" style="margin-top:8px;font-size:12px"></div>
+      <div id="es-recip-status" style="margin-top:8px"></div>
     </div>
   `;
   host.innerHTML = h;
@@ -566,6 +567,65 @@ async function _esTestSalesReport() {
     setTimeout(() => _esLoad(), 1500);
   } catch (e) {
     t.innerHTML = '<span style="color:#DC2626">Test failed: ' + e.message + '</span>';
+  }
+}
+
+function _esDeliveryBadge(st) {
+  var map = {
+    read:      ['✓✓ Read',       '#2563EB'],
+    delivered: ['✓✓ Delivered',  '#059669'],
+    sent:      ['✓ Sent (accepted)', '#6B7280'],
+    awaiting:  ['⏳ Awaiting receipt', '#B45309'],
+    failed:    ['✗ Failed',      '#DC2626'],
+    undelivered: ['✗ Not delivered', '#DC2626'],
+    rejected:  ['✗ Rejected',    '#DC2626'],
+    not_sent:  ['—',             '#9CA3AF'],
+  };
+  var m = map[st] || [st || '—', '#6B7280'];
+  return '<span style="color:' + m[1] + ';font-weight:600">' + m[0] + '</span>';
+}
+
+async function _esCheckRecipients() {
+  const box = document.getElementById('es-recip-status');
+  if (!box) return;
+  box.innerHTML = '<span style="color:#6B7280;font-size:12px">Loading recipient delivery status…</span>';
+  try {
+    const r = await fetch(API + '/sales-report/recipients-status');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (!d.whatsapp_enabled) {
+      box.innerHTML = '<div style="font-size:12px;color:#B45309">WhatsApp channel is OFF for the Daily Sales Report — turn it on above to track WhatsApp delivery.</div>';
+      return;
+    }
+    let rows = (d.recipients || []).filter(function (x) { return x.whatsapp_target; });
+    let h = '<div style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
+    h += '<div style="font-weight:700;color:#0F172A;font-size:12px;margin-bottom:6px">WhatsApp recipient delivery (' + rows.length + ')</div>';
+    if (!d.delivery_receipts_active) {
+      h += '<div style="font-size:11px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:6px 8px;margin-bottom:8px">'
+        + '⚠ True ✓✓ delivered/read status is <b>not flowing yet</b>. "Sent (accepted)" only means Engati accepted the broadcast — not that it reached the phone. '
+        + 'To turn this on, paste this URL in ConnectPanels → Developer/Webhook as the <b>message-status callback</b>:<br>'
+        + '<code data-testid="es-webhook-url" style="font-size:10px;word-break:break-all;color:#374151">' + (d.delivery_webhook_url || '(set PUBLIC_BASE_URL)') + '</code></div>';
+    }
+    h += '<table style="width:100%;border-collapse:collapse;font-size:11px" data-testid="es-recipients-table">'
+      + '<tr style="background:#0F172A;color:#fff"><th style="padding:5px 8px;text-align:left">Name</th>'
+      + '<th style="padding:5px 8px;text-align:left">Number</th>'
+      + '<th style="padding:5px 8px;text-align:left">Scope</th>'
+      + '<th style="padding:5px 8px;text-align:left">Last send</th>'
+      + '<th style="padding:5px 8px;text-align:left">Delivery</th></tr>';
+    rows.forEach(function (x, i) {
+      var bg = i % 2 ? '#F9FAFB' : '#fff';
+      var last = x.last_send_status ? (x.last_send_status === 'ok' ? '<span style="color:#059669">accepted</span>' : '<span style="color:#DC2626">' + x.last_send_status + '</span>') : '<span style="color:#9CA3AF">never</span>';
+      var num = (x.phone_masked || '—') + (x.phone_valid ? '' : ' <span style="color:#DC2626">(invalid)</span>');
+      h += '<tr style="background:' + bg + '"><td style="padding:5px 8px">' + (x.name || '') + (x.employee_id ? ' <span style="color:#9CA3AF">#' + x.employee_id + '</span>' : '') + '</td>'
+        + '<td style="padding:5px 8px;font-family:monospace">' + num + '</td>'
+        + '<td style="padding:5px 8px">' + (x.scope || '') + '</td>'
+        + '<td style="padding:5px 8px">' + last + '</td>'
+        + '<td style="padding:5px 8px">' + _esDeliveryBadge(x.delivery_status) + (x.delivery_error ? ' <span style="color:#DC2626">(' + x.delivery_error + ')</span>' : '') + '</td></tr>';
+    });
+    h += '</table></div>';
+    box.innerHTML = h;
+  } catch (e) {
+    box.innerHTML = '<span style="color:#DC2626;font-size:12px">Could not load recipient status: ' + e.message + '</span>';
   }
 }
 
