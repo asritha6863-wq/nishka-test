@@ -845,6 +845,8 @@ async def _compute_slips(year: int, month: int, only_employee_id: str = None,
             "target_metric": metric, "target_amount": round(target, 2),
             "sales_target": round(sales_t, 2), "gp_target": round(gp_t, 2),
             "total_sales": round(s["total_sales"], 2), "total_gp": round(s["total_profit"], 2),
+            "promo_adjustment": round(s.get("promo_adjustment", 0), 2),
+            "true_gp": round(s.get("true_profit", s["total_profit"]), 2),
             "total_bills": s.get("total_bills", 0), "total_pieces": s.get("total_pieces", 0),
             "sales_achievement_pct": round((s["total_sales"] / sales_t * 100) if sales_t else 0, 1),
             "gp_achievement_pct": round((s["total_profit"] / gp_t * 100) if gp_t else 0, 1),
@@ -952,6 +954,14 @@ def _slip_flowables(slip: dict, st) -> list:
          f"GP {slip['gp_achievement_pct']:.0f}%"],
     ]
     story += [tbl(ach_rows, [42, 40, 40, 34]), Spacer(1, 8)]
+
+    # Promotion add-back — transparency for zero-making corporate offers.
+    if slip.get("promo_adjustment", 0) > 0:
+        story += [Paragraph(
+            f"Promotion add-back: AED {slip['promo_adjustment']:,.2f} of making/stone cost from company "
+            f"zero-making offers was excluded from your GP, so your incentive is not reduced by promotional "
+            f"discounts (your true GP was AED {slip.get('true_gp', slip['total_gp']):,.2f}).", st["small"]),
+            Spacer(1, 6)]
 
     # Component breakdown (detailed)
     story.append(Paragraph("Incentive Breakdown", st["sec"]))

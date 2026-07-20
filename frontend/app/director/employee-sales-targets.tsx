@@ -28,6 +28,8 @@ interface Salesperson {
   branch_mismatch?: boolean;
   total_sales: number;
   total_profit: number;
+  promo_adjustment?: number;
+  true_gp?: number;
   invoice_count?: number;
   bills?: number;
   total_gross_wt?: number;
@@ -1073,6 +1075,12 @@ export default function EmployeeSalesTargets() {
                         </View>
                       )}
                     </View>
+                    {(sp.promo_adjustment || 0) > 0 && (
+                      <View style={styles.estPromoBadge} testID={`est-promo-${sp.sales_person}`} data-testid={`est-promo-${sp.sales_person}`}>
+                        <Ionicons name="pricetag" size={9} color="#0F766E" />
+                        <Text style={styles.estPromoText} numberOfLines={1}>+AED {fmt(sp.promo_adjustment || 0)} promo added back · true GP {fmt(sp.true_gp || 0)}</Text>
+                      </View>
+                    )}
 
                     {/* Bottom: 3-column metric strip — full width, no name competing. */}
                     <View style={styles.rowMetrics}>
@@ -2068,6 +2076,8 @@ const styles = StyleSheet.create({
   estBranchLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
   estMismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF3C7', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
   estMismatchText: { fontSize: 9, fontWeight: '700', color: '#92400E', textTransform: 'uppercase' },
+  estPromoBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#CCFBF1', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
+  estPromoText: { fontSize: 9.5, fontWeight: '700', color: '#0F766E' },
   numActual: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'center' },
   numLabel: { fontSize: 9, color: Colors.textDisabled, textTransform: 'uppercase', textAlign: 'center' },
   inputCol: { flex: 1.2, alignItems: 'flex-end' },

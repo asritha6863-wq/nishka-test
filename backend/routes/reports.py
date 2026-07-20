@@ -2167,6 +2167,15 @@ async def branch_targets_comprehensive(
     full_month_from = f"{year}-{month:02d}-01"
     full_month_to = f"{year}-{month:02d}-{last_day}"
 
+    # v213.243 — GP actuals use the salesman-incentive-adjusted expr so the
+    # Set-Targets store card reconciles with the (also-adjusted) grid. Sales
+    # actuals and the Sales Dashboard (/v2/dashboard) stay TRUE. Empty exempt
+    # list => byte-identical to SAFE_GP_EXPR.
+    from helpers.incentive_exempt import get_exempt_barcodes as _get_exempt_bc
+    from helpers.gp_expr import build_incentive_gp_expr as _build_inc_gp
+    _exempt_comp = await _get_exempt_bc()
+    _inc_gp_expr_comp = _build_inc_gp(_exempt_comp)
+
     # Normalize day filter
     day_filter = (day_filter or "all").lower()
     if day_filter not in ("all", "weekends", "weekdays"):
@@ -2262,7 +2271,7 @@ async def branch_targets_comprehensive(
         v213.168 — branch is the salesperson's HOME (Employee-Management) branch, so a
         transferred/cross-branch seller's revenue counts under their current store.
         """
-        amount_expr = "$net_amount" if metric == "sales" else _SAFE_GP_EXPR
+        amount_expr = "$net_amount" if metric == "sales" else _inc_gp_expr_comp
         match_stage: Dict = {"date": {"$gte": date_from, "$lte": date_to}}
         pipeline: List[Dict] = [{"$match": match_stage}]
         pipeline += _branch_attr_stages  # rewrite $branch -> home branch
