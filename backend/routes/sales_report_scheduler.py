@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
+from pydantic import BaseModel
 
 from database import db
 from helpers.email_settings import (
@@ -442,3 +443,53 @@ async def preview():
         "frequency": cfg.get("frequency", "weekly"),
         "enabled": cfg.get("enabled", False),
     }
+
+
+class TestSendBody(BaseModel):
+    phone: str | None = None
+    employee_id: str | None = None
+
+
+@router.post("/test-send")
+async def test_send(body: TestSendBody):
+    """Send the (yesterday, whole-company) Daily Sales Report to ONE WhatsApp
+    number — so a newly-added recipient can be verified WITHOUT re-sending to the
+    whole leadership group. Logs to the Activity Log exactly like a normal send."""
+    phone = normalize_phone_intl(body.phone) if body.phone else None
+    name = None
+    if not phone and body.employee_id:
+        u = await db.users.find_one({"employee_id": str(body.employee_id).strip()},
+                                    {"_id": 0, "name": 1, "mobile_number": 1})
+        if u:
+            phone = normalize_phone_intl(u.get("mobile_number"))
+            name = u.get("name")
+    if not phone:
+        raise HTTPException(400, "Enter a valid WhatsApp number (e.g. +9715xxxxxxxx), or an employee id who has a mobile number on file.")
+
+    yday = _yesterday_iso()
+    yday_disp = _ddmmyyyy(yday)
+    from routes.scheduled_reports import build_pdf_for_job
+    job = {"period": "custom", "from_date": yday, "to_date": yday,
+           "label": f"Daily Sales · All Branches · {yday_disp} (TEST)", "branches": []}
+    try:
+        pdf_bytes, _pi = await build_pdf_for_job(job)
+    except Exception as e:
+        logger.exception(f"[sales-report] test PDF build failed: {e}")
+        raise HTTPException(500, f"Could not build the report PDF: {e}")
+
+    kpi = await _day_kpis(yday, [])
+    filename = f"Sales_Report_{yday.replace('-', '')}_AllBranches_TEST.pdf"
+    token = await _cache_pdf(pdf_bytes, filename)
+    link = _file_link(token)
+    wa_text = "🧪 TEST · " + _wa_text("All Branches", yday_disp, kpi, link)
+
+    res = await _send_whatsapp(phone, wa_text, link, filename)
+    if res.get("suppressed"):
+        return {"ok": False, "suppressed": True, "phone": phone, "name": name, "day": yday_disp,
+                "message": "Preview environment — the real WhatsApp send is suppressed here. On production this delivers to the number."}
+    ok = bool(res.get("success"))
+    await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
+                   recipient=f"WA {phone} (TEST)", subject="Daily Sales Report (TEST)",
+                   error="" if ok else str(res.get("error")))
+    return {"ok": ok, "phone": phone, "name": name, "day": yday_disp,
+            "error": None if ok else str(res.get("error"))}

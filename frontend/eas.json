@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-17.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-mgmt-18.preview.emergentagent.com"
       }
     },
     "preview": {

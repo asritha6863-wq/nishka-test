@@ -295,7 +295,7 @@ function _esRenderSchedulers() {
                 ? '<button onclick="_esRunWeeklyRadar()" data-testid="es-run-weekly-radar" style="margin-left:8px;padding:3px 10px;background:#2563EB;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
                 : ''}
               ${s.key === 'sales_report'
-                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button>'
+                ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button>'
                 : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
@@ -539,6 +539,33 @@ async function _esRunSalesReport() {
     setTimeout(() => _esLoad(), 1500);
   } catch (e) {
     t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
+
+async function _esTestSalesReport() {
+  const num = prompt('Send a TEST Daily Sales Report to which WhatsApp number? Include country code (e.g. +971509276916). You can also enter an employee ID.');
+  if (!num || !num.trim()) return;
+  const v = num.trim();
+  const t = document.getElementById('es-sched-toast');
+  const isEmp = /^[0-9]{1,4}$/.test(v);
+  const payload = isEmp ? { employee_id: v } : { phone: v };
+  t.innerHTML = '<span style="color:#6B7280">Sending test Daily Sales Report to ' + v + '…</span>';
+  try {
+    const r = await fetch(API + '/sales-report/test-send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    if (data.suppressed) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">' + (data.message || 'Suppressed in preview.') + '</span>';
+    } else if (data.ok) {
+      const who = data.name ? (data.name + ' (' + data.phone + ')') : data.phone;
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">✔ Test report sent to ' + who + ' — check the Activity Log below for the OK row.</span>';
+    } else {
+      t.innerHTML = '<span style="color:#DC2626">Test failed: ' + (data.error || 'unknown') + '</span>';
+    }
+    setTimeout(() => _esLoad(), 1500);
+  } catch (e) {
+    t.innerHTML = '<span style="color:#DC2626">Test failed: ' + e.message + '</span>';
   }
 }
 
