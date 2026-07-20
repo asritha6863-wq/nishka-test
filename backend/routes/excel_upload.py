@@ -697,6 +697,13 @@ async def upload_and_save(
             stone_collected = f["stone_collected"]
             stone_cost = f["stone_cost"]
             discount = f["discount"]
+            # v213.244 — capture DiscountPer + Discount Type via EXACT col_map
+            # lookup. get_cell's fuzzy fallback would otherwise wrongly grab the
+            # "Discount" amount column when these specific columns are absent.
+            _dp_idx = col_map.get("discountper")
+            discount_per = safe_float(row[_dp_idx]) if (_dp_idx is not None and _dp_idx < len(row)) else 0.0
+            _dt_idx = col_map.get("discount_type")
+            discount_type = str(row[_dt_idx] or "").strip() if (_dt_idx is not None and _dt_idx < len(row)) else ""
             diamond_charge = f["diamond_charge"]
             diamond_charge_collected = f["diamond_charge_collected"]
             pcs = f["pcs"]
@@ -764,6 +771,10 @@ async def upload_and_save(
                 "stone_collected": round(stone_collected, 2),
                 "stone_cost": round(stone_cost, 2),
                 "discount": round(discount, 2),
+                # v213.244 — "DiscountPer" (making-discount %) + "Discount Type"
+                # ("On Making Amount" etc.), used to auto-detect zero-making promos.
+                "discount_per": round(discount_per, 2),
+                "discount_type": discount_type,
                 "diamond_charge": round(diamond_charge, 2),
                 "diamond_charge_collected": round(diamond_charge_collected, 2),
                 "profit": round(profit, 2),

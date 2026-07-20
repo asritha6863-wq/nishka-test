@@ -807,22 +807,35 @@ export default function SalesTab() {
           </>
         )}
 
-        {/* v213.243 — Promotion Expense: GP the company absorbed on zero-making
-            exempt barcodes this period. Hidden when nothing is exempt or the
-            viewer lacks the incentive_exemptions permission (fetch 403 → null). */}
-        {(promoExp?.totals?.promotion_expense || 0) > 0 && (
-          <View style={s.kpiGrid} testID="kpi-row-promo-expense">
-            <TouchableOpacity onPress={() => setShowPromoModal(true)} activeOpacity={0.7} style={{width:'100%' as any}} testID="kpi-promo-expense">
-              <KpiCard
-                label="Promotion Expense (zero-making)"
-                value={`AED ${formatNum(promoExp.totals.promotion_expense)}`}
-                color="#C04365"
-                sub={`${promoExp.totals.lines} product(s) given at zero-making · Tap for detail`}
-                fullWidth
-              />
-            </TouchableOpacity>
-          </View>
-        )}
+        {/* v213.243/244 — Promotion Expense: GP the company absorbed on
+            zero-making offers (CONFIRMED exempt + DETECTED ≥threshold making
+            discount). Hidden when nothing qualifies or the viewer lacks the
+            incentive_exemptions permission (fetch 403 → null). */}
+        {(() => {
+          const confP = promoExp?.totals?.promotion_expense || 0;
+          const detP = promoExp?.detected?.totals?.promotion_expense || 0;
+          const total = confP + detP;
+          if (total <= 0) return null;
+          const confLines = promoExp?.totals?.lines || 0;
+          const detCount = promoExp?.detected?.count || 0;
+          const thr = promoExp?.threshold_pct || 90;
+          const parts: string[] = [];
+          if (confLines) parts.push(`${confLines} confirmed`);
+          if (detCount) parts.push(`${detCount} detected \u2265${thr}%`);
+          return (
+            <View style={s.kpiGrid} testID="kpi-row-promo-expense">
+              <TouchableOpacity onPress={() => setShowPromoModal(true)} activeOpacity={0.7} style={{width:'100%' as any}} testID="kpi-promo-expense">
+                <KpiCard
+                  label="Promotion Expense (zero-making)"
+                  value={`AED ${formatNum(total)}`}
+                  color="#C04365"
+                  sub={`${parts.join(' + ')} \u00b7 Tap for detail`}
+                  fullWidth
+                />
+              </TouchableOpacity>
+            </View>
+          );
+        })()}
 
         {/* Daily Trend Chart */}
         {trendData?.daily?.length > 0 && (
@@ -1259,24 +1272,20 @@ export default function SalesTab() {
               </TouchableOpacity>
             </View>
             <View style={s.promoKpiRow}>
-              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>AED {formatNum(promoExp?.totals?.promotion_expense || 0)}</Text><Text style={s.promoKpiLbl}>Promo Expense</Text></View>
-              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.lines || 0}</Text><Text style={s.promoKpiLbl}>Products</Text></View>
-              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.bills || 0}</Text><Text style={s.promoKpiLbl}>Bills</Text></View>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>AED {formatNum((promoExp?.totals?.promotion_expense || 0) + (promoExp?.detected?.totals?.promotion_expense || 0))}</Text><Text style={s.promoKpiLbl}>Promo Expense</Text></View>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.lines || 0}</Text><Text style={s.promoKpiLbl}>Confirmed</Text></View>
+              <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.detected?.count || 0}</Text><Text style={s.promoKpiLbl}>Detected {'\u2265'}{promoExp?.threshold_pct || 90}%</Text></View>
             </View>
             <ScrollView style={{maxHeight: 420}}>
-              {(promoExp?.by_branch || []).length > 0 && (
-                <>
-                  <Text style={s.promoSecTitle}>By branch</Text>
-                  {(promoExp.by_branch || []).map((b:any, i:number) => (
-                    <View key={`pb-${i}`} style={s.promoRow} testID={`promo-branch-${b.branch}`}>
-                      <Text style={s.promoRowName} numberOfLines={1}>{b.branch}</Text>
-                      <Text style={s.promoRowSub}>{b.lines} pc</Text>
-                      <Text style={s.promoRowVal}>AED {formatNum(b.promotion_expense)}</Text>
-                    </View>
-                  ))}
-                </>
-              )}
-              <Text style={s.promoSecTitle}>Products given at zero-making</Text>
+              {/* CONFIRMED — on the manual exempt list (these protect incentive GP) */}
+              <Text style={s.promoSecTitle}>Confirmed exempt {'\u00b7'} protects incentive GP</Text>
+              {(promoExp?.by_branch || []).map((b:any, i:number) => (
+                <View key={`pb-${i}`} style={s.promoRow} testID={`promo-branch-${b.branch}`}>
+                  <Text style={s.promoRowName} numberOfLines={1}>{b.branch}</Text>
+                  <Text style={s.promoRowSub}>{b.lines} pc</Text>
+                  <Text style={s.promoRowVal}>AED {formatNum(b.promotion_expense)}</Text>
+                </View>
+              ))}
               {(promoExp?.detail || []).map((d:any, i:number) => (
                 <View key={`pd-${i}`} style={s.promoDetailRow} testID={`promo-detail-${i}`}>
                   <View style={{flex:1, minWidth:0}}>
@@ -1287,7 +1296,24 @@ export default function SalesTab() {
                 </View>
               ))}
               {(promoExp?.detail || []).length === 0 && (
-                <Text style={s.promoEmpty}>No zero-making products in this period.</Text>
+                <Text style={s.promoEmpty}>No confirmed exempt barcodes in this period.</Text>
+              )}
+
+              {/* DETECTED — auto-flagged by making-discount threshold (NOT yet protected) */}
+              {(promoExp?.detected?.detail || []).length > 0 && (
+                <>
+                  <Text style={[s.promoSecTitle, {marginTop:18, color:'#B45309'}]}>Detected {'\u00b7'} {'\u2265'}{promoExp?.threshold_pct || 90}% making discount</Text>
+                  <Text style={[s.promoSub, {marginTop:2, marginBottom:8}]}>Auto-detected zero-making offers {'\u00b7'} not protected yet. Add the barcode in Admin Portal {'\u2192'} Zero-Making Exemptions to protect the salesman&apos;s incentive GP.</Text>
+                  {(promoExp.detected.detail || []).map((d:any, i:number) => (
+                    <View key={`det-${i}`} style={s.promoDetailRow} testID={`promo-detected-${i}`}>
+                      <View style={{flex:1, minWidth:0}}>
+                        <Text style={s.promoRowName} numberOfLines={1}>{d.barcode} · {d.product || d.article_type}</Text>
+                        <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person} · {d.making_discount_pct}% off making</Text>
+                      </View>
+                      <Text style={s.promoRowVal}>AED {formatNum(d.promotion_expense)}</Text>
+                    </View>
+                  ))}
+                </>
               )}
             </ScrollView>
           </View>

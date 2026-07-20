@@ -24,6 +24,7 @@ import logging
 from database import db
 from helpers.incentive_exempt import (
     EXEMPT_COLLECTION, get_exempt_barcodes, bump_exempt_cache, _norm,
+    get_zero_making_threshold, set_zero_making_threshold,
 )
 from helpers.permissions import verify_permission, is_full_access
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
@@ -102,53 +103,20 @@ async def remove_barcode(barcode: str, employee_id: str = Query(...)):
     return {"success": True, "removed": code}
 
 
-@router.get("/promotion-expenses")
-async def promotion_expenses(
-    employee_id: str = Query(...),
-    year: Optional[int] = Query(None),
-    month: Optional[int] = Query(None),
-    branch: Optional[str] = Query(None),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-):
-    """How much GP the company absorbed via zero-making offers (= the making +
-    stone cost we exclude from salesmen's incentive GP), broken down by branch,
-    salesperson and product. Branch-scoped to the viewer (directors → their
-    stores only)."""
-    await _verify(employee_id, "view")
-    exempt = await get_exempt_barcodes(force=True)
+_PROMO_PROJ = {"_id": 0, "barcode": 1, "product": 1, "article_type": 1, "branch": 1,
+               "sales_person": 1, "date": 1, "invoice_no": 1, "net_amount": 1,
+               "making_cost": 1, "stone_cost": 1, "collected_making": 1,
+               "making_amount": 1, "stone_collected": 1, "pcs": 1, "is_return": 1}
 
-    period_label = "All time"
-    match: Dict = {"barcode": {"$in": exempt}}
-    if date_from and date_to:
-        match["date"] = {"$gte": date_from, "$lte": date_to}
-        period_label = f"{date_from} → {date_to}"
-    elif year and month:
-        last = calendar.monthrange(year, month)[1]
-        match["date"] = {"$gte": f"{year}-{month:02d}-01", "$lte": f"{year}-{month:02d}-{last}"}
-        period_label = datetime(year, month, 1).strftime("%B %Y")
-    elif year:
-        match["date"] = {"$gte": f"{year}-01-01", "$lte": f"{year}-12-31"}
-        period_label = str(year)
 
-    allowed = await get_user_allowed_branches(db, str(employee_id))
-    allowed_norm = {normalize_branch(b) for b in allowed} if allowed is not None else None
-    branch_set = {normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None
-
-    base_totals = {"lines": 0, "pieces": 0, "bills": 0, "making_cost": 0.0,
-                   "stone_cost": 0.0, "promotion_expense": 0.0, "net_amount": 0.0,
-                   "collected_making": 0.0}
-    if not exempt:
-        return {"period_label": period_label, "exempt_barcode_count": 0,
-                "totals": base_totals, "by_branch": [], "by_salesperson": [], "detail": []}
-
-    proj = {"_id": 0, "barcode": 1, "product": 1, "article_type": 1, "branch": 1,
-            "sales_person": 1, "date": 1, "invoice_no": 1, "net_amount": 1,
-            "making_cost": 1, "stone_cost": 1, "collected_making": 1,
-            "stone_collected": 1, "pcs": 1, "is_return": 1}
-    docs = await db[SALES_COL].find(match, proj).to_list(None)
-
-    tot = dict(base_totals)
+def _summarize(docs, branch_set, allowed_norm, with_disc=False):
+    """Aggregate sales lines into totals / by-branch / by-salesperson / detail.
+    Each line's promotion_expense = making_cost + stone_cost (the cost the
+    company absorbed). When ``with_disc`` the derived making-discount % is added
+    to each detail row (= (making_amount − collected_making) / making_amount)."""
+    tot = {"lines": 0, "pieces": 0, "bills": 0, "making_cost": 0.0,
+           "stone_cost": 0.0, "promotion_expense": 0.0, "net_amount": 0.0,
+           "collected_making": 0.0}
     by_branch: Dict[str, dict] = {}
     by_sp: Dict[str, dict] = {}
     bills = set()
@@ -164,6 +132,7 @@ async def promotion_expenses(
         promo = round(mc + sc, 2)
         net = float(d.get("net_amount") or 0)
         cm = float(d.get("collected_making") or 0)
+        ma = float(d.get("making_amount") or 0)
         pcs = int(d.get("pcs") or 0)
         inv = d.get("invoice_no")
         sp = d.get("sales_person") or "—"
@@ -188,7 +157,7 @@ async def promotion_expenses(
         ss["pieces"] += pcs
         ss["promotion_expense"] += promo
         ss["net_amount"] += net
-        detail.append({
+        row = {
             "barcode": d.get("barcode"), "product": d.get("product") or "",
             "article_type": d.get("article_type") or "", "branch": b,
             "sales_person": sp, "date": d.get("date"), "invoice_no": inv,
@@ -196,7 +165,11 @@ async def promotion_expenses(
             "stone_cost": round(sc, 2), "collected_making": round(cm, 2),
             "stone_collected": round(float(d.get("stone_collected") or 0), 2),
             "pieces": pcs, "promotion_expense": promo,
-        })
+        }
+        if with_disc:
+            row["making_amount"] = round(ma, 2)
+            row["making_discount_pct"] = round(((ma - cm) / ma * 100) if ma > 0 else 0.0, 1)
+        detail.append(row)
 
     tot["bills"] = len(bills)
     for k in ("making_cost", "stone_cost", "promotion_expense", "net_amount", "collected_making"):
@@ -208,12 +181,121 @@ async def promotion_expenses(
         v["promotion_expense"] = round(v["promotion_expense"], 2)
         v["net_amount"] = round(v["net_amount"], 2)
     detail.sort(key=lambda x: (x["branch"], -(x["promotion_expense"] or 0)))
+    return tot, by_branch, by_sp, detail
+
+
+@router.get("/config")
+async def get_config(employee_id: str = Query(...)):
+    """Zero-making auto-detection config (editable making-discount threshold)."""
+    await _verify(employee_id, "view")
+    return {"zero_making_threshold_pct": await get_zero_making_threshold(force=True)}
+
+
+@router.put("/config")
+async def update_config(employee_id: str = Query(...), payload: Dict = Body(...)):
+    """Set the making-discount % at/above which a gold piece is auto-DETECTED
+    as a zero-making promotion. Detection is for VISIBILITY only — it does NOT
+    protect incentive GP; the manual exempt list still governs protection."""
+    await _verify(employee_id, "update")
+    raw = payload.get("zero_making_threshold_pct")
+    if raw is None:
+        raise HTTPException(400, "Provide zero_making_threshold_pct (0-100).")
+    try:
+        pct = float(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "zero_making_threshold_pct must be a number.")
+    if not (0 <= pct <= 100):
+        raise HTTPException(400, "zero_making_threshold_pct must be between 0 and 100.")
+    saved = await set_zero_making_threshold(pct, by=str(employee_id))
+    return {"success": True, "zero_making_threshold_pct": saved}
+
+
+@router.get("/promotion-expenses")
+async def promotion_expenses(
+    employee_id: str = Query(...),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+    branch: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+):
+    """How much GP the company absorbed via zero-making offers.
+
+    Two sets, both branch-scoped to the viewer (directors → their stores):
+      • CONFIRMED — barcodes on the manual exempt list. These ALSO protect the
+        salesman's incentive GP. Returned as the top-level totals/detail.
+      • DETECTED — gold pieces whose MAKING discount ≥ the configured threshold
+        (default 90%), i.e. the making charge was effectively given away. These
+        are auto-detected for VISIBILITY only; they do NOT protect incentive GP
+        until an admin adds the barcode to the exempt list. Returned under
+        ``detected`` (excludes anything already on the confirmed list)."""
+    await _verify(employee_id, "view")
+    exempt = await get_exempt_barcodes(force=True)
+    threshold_pct = await get_zero_making_threshold(force=True)
+
+    period_label = "All time"
+    date_filter: Dict = {}
+    if date_from and date_to:
+        date_filter = {"$gte": date_from, "$lte": date_to}
+        period_label = f"{date_from} → {date_to}"
+    elif year and month:
+        last = calendar.monthrange(year, month)[1]
+        date_filter = {"$gte": f"{year}-{month:02d}-01", "$lte": f"{year}-{month:02d}-{last}"}
+        period_label = datetime(year, month, 1).strftime("%B %Y")
+    elif year:
+        date_filter = {"$gte": f"{year}-01-01", "$lte": f"{year}-12-31"}
+        period_label = str(year)
+
+    allowed = await get_user_allowed_branches(db, str(employee_id))
+    allowed_norm = {normalize_branch(b) for b in allowed} if allowed is not None else None
+    branch_set = {normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None
+
+    # ---- CONFIRMED (manual exempt list) ----
+    conf_tot, conf_bb, conf_sp, conf_detail = _summarize([], None, None)
+    if exempt:
+        cmatch: Dict = {"barcode": {"$in": exempt}}
+        if date_filter:
+            cmatch["date"] = date_filter
+        cdocs = await db[SALES_COL].find(cmatch, _PROMO_PROJ).to_list(None)
+        conf_tot, conf_bb, conf_sp, conf_detail = _summarize(cdocs, branch_set, allowed_norm)
+
+    # ---- DETECTED (gold making discount ≥ threshold, not already exempt) ----
+    # (making_amount − collected_making) / making_amount ≥ frac  ⟺
+    #   collected_making ≤ making_amount · (1 − frac)   [making_amount > 0]
+    # Expressed without $divide so MongoDB's planner never hits divide-by-zero.
+    frac = float(threshold_pct) / 100.0
+    dmatch: Dict = {
+        "article_type": {"$in": ["GJW", "GCGB"]},
+        "making_amount": {"$gt": 0},
+        "is_return": {"$ne": True},
+        "$expr": {"$lte": [
+            {"$ifNull": ["$collected_making", 0]},
+            {"$multiply": [{"$ifNull": ["$making_amount", 0]}, (1.0 - frac)]},
+        ]},
+    }
+    if exempt:
+        dmatch["barcode"] = {"$nin": exempt}
+    if date_filter:
+        dmatch["date"] = date_filter
+    ddocs = await db[SALES_COL].find(dmatch, _PROMO_PROJ).to_list(None)
+    det_tot, det_bb, det_sp, det_detail = _summarize(ddocs, branch_set, allowed_norm, with_disc=True)
 
     return {
         "period_label": period_label,
+        "threshold_pct": threshold_pct,
         "exempt_barcode_count": len(exempt),
-        "totals": tot,
-        "by_branch": sorted(by_branch.values(), key=lambda x: -x["promotion_expense"]),
-        "by_salesperson": sorted(by_sp.values(), key=lambda x: -x["promotion_expense"]),
-        "detail": detail,
+        # CONFIRMED (top-level, backward-compatible)
+        "totals": conf_tot,
+        "by_branch": sorted(conf_bb.values(), key=lambda x: -x["promotion_expense"]),
+        "by_salesperson": sorted(conf_sp.values(), key=lambda x: -x["promotion_expense"]),
+        "detail": conf_detail,
+        # DETECTED (auto-flagged, visibility only)
+        "detected": {
+            "threshold_pct": threshold_pct,
+            "count": det_tot["lines"],
+            "totals": det_tot,
+            "by_branch": sorted(det_bb.values(), key=lambda x: -x["promotion_expense"]),
+            "by_salesperson": sorted(det_sp.values(), key=lambda x: -x["promotion_expense"]),
+            "detail": det_detail,
+        },
     }

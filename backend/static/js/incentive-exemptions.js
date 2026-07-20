@@ -6,6 +6,7 @@
 
 let _exBarcodes = [];
 let _exReport = null;
+let _exThreshold = 90;
 
 function _exMoney(v){ return 'AED ' + (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
@@ -18,6 +19,10 @@ async function renderIncentiveExemptions(c){
     if(!res.ok){ const e = await res.json().catch(()=>({})); throw new Error(e.detail || ('HTTP '+res.status)); }
     const data = await res.json();
     _exBarcodes = data.barcodes || [];
+    try {
+      const cRes = await fetch(API + '/incentive-exemptions/config?employee_id=' + encodeURIComponent(currentUser.employee_id));
+      if(cRes.ok){ const cData = await cRes.json(); if(cData.zero_making_threshold_pct != null) _exThreshold = cData.zero_making_threshold_pct; }
+    } catch(_){}
     _renderExUI(c);
   } catch(e){
     c.innerHTML = '<div class="card"><h3 style="color:#C62828">Error</h3><p>'+_exEsc(e.message)+'</p>'
@@ -42,6 +47,16 @@ function _renderExUI(c){
         + '<b>salesman&rsquo;s incentive GP</b> only (Payout Sheet, Incentive Slips, Performance Review, Set-Targets and the staff My-Performance tile), '
         + 'so a below-cost promotional sale no longer unfairly reduces the salesman&rsquo;s incentive. The <b>true store GP on the Sales Dashboard is unaffected</b>. '
         + 'The cost the company absorbs is tracked below as <b>Promotion Expense</b>.</p>';
+  html += '</div>';
+
+  // ---- Auto-detect threshold ----
+  html += '<div class="card" data-testid="ex-threshold-card">';
+  html += '<h4 style="margin:0 0 6px;color:#B45309">Auto-detect zero-making (making discount %)</h4>';
+  html += '<p style="margin:0 0 10px;color:#666;font-size:13px">Any <b>gold</b> piece whose making discount is at or above this % is auto-flagged as a zero-making candidate in the Promotion Expense report below. This is for <b>visibility only</b> &mdash; it does <b>not</b> protect the salesman&rsquo;s incentive GP until you add the barcode to the exempt list.</p>';
+  html += '<label style="font-size:12px;color:#555">Threshold %</label> ';
+  html += '<input id="ex-threshold-input" data-testid="ex-threshold-input" type="number" min="0" max="100" step="1" value="'+_exEsc(_exThreshold)+'" style="width:90px;padding:7px;border:1px solid #ddd;border-radius:6px;margin:0 8px">';
+  html += '<button class="btn btn-primary" data-testid="ex-threshold-save" onclick="_exSaveThreshold()">Save threshold</button>';
+  html += '<span id="ex-threshold-msg" style="margin-left:12px;font-size:13px"></span>';
   html += '</div>';
 
   // ---- Add barcodes ----
@@ -153,13 +168,16 @@ async function _exLoadReport(allTime){
 
 function _renderExReport(out, d){
   const t = d.totals || {};
+  const det = d.detected || {};
+  const thr = d.threshold_pct != null ? d.threshold_pct : (_exThreshold||90);
   let html = '';
-  html += '<div style="margin-bottom:8px;color:#555;font-size:13px">Period: <b>'+_exEsc(d.period_label)+'</b> · '+ (d.exempt_barcode_count||0) +' exempt barcode(s) configured</div>';
+  html += '<div style="margin-bottom:8px;color:#555;font-size:13px">Period: <b>'+_exEsc(d.period_label)+'</b> · '+ (d.exempt_barcode_count||0) +' exempt barcode(s) configured · auto-detect threshold <b>'+_exNum(thr)+'%</b></div>';
 
-  // KPI strip
+  // ===== CONFIRMED (manual exempt list — protects incentive GP) =====
+  html += '<h5 style="margin:10px 0 6px;color:#2d6a4f">Confirmed exempt (protects incentive GP)</h5>';
   const kpis = [
     ['Promotion Expense', _exMoney(t.promotion_expense), '#C04365'],
-    ['Products given (lines)', _exNum(t.lines), '#2d6a4f'],
+    ['Products (lines)', _exNum(t.lines), '#2d6a4f'],
     ['Pieces', _exNum(t.pieces), '#2d6a4f'],
     ['Bills', _exNum(t.bills), '#2d6a4f'],
     ['Making cost', _exMoney(t.making_cost), '#555'],
@@ -167,57 +185,169 @@ function _renderExReport(out, d){
   ];
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">';
   kpis.forEach(k => {
-    html += '<div style="flex:1;min-width:150px;border:1px solid #eee;border-radius:8px;padding:10px 12px;background:#fafafa">'
+    html += '<div style="flex:1;min-width:140px;border:1px solid #eee;border-radius:8px;padding:10px 12px;background:#fafafa">'
       + '<div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.4px">'+k[0]+'</div>'
       + '<div style="font-size:18px;font-weight:700;color:'+k[2]+';margin-top:4px">'+k[1]+'</div></div>';
   });
   html += '</div>';
 
   if(!(d.detail||[]).length){
-    html += '<p style="color:#888;font-size:13px">No exempt-barcode sales found for this period / branch scope.</p>';
-    out.innerHTML = html; return;
+    html += '<p style="color:#888;font-size:13px">No confirmed exempt-barcode sales for this period / branch scope.</p>';
+  } else {
+    // By branch
+    html += '<h6 style="margin:6px 0 6px;color:#555">By branch</h6>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-rep-branch-table"><thead><tr style="background:#f6f6f6;text-align:left">'
+      + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px;text-align:right">Products</th>'
+      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense</th></tr></thead><tbody>';
+    (d.by_branch||[]).forEach(b => {
+      html += '<tr style="border-top:1px solid #eee"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(b.promotion_expense)+'</td></tr>';
+    });
+    html += '</tbody></table>';
+
+    // Detail
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px">';
+    html += '<h6 style="margin:0;color:#555">Product detail ('+(d.detail||[]).length+')</h6>';
+    html += '<button class="btn" style="background:#2d6a4f;color:#fff;padding:5px 12px;font-size:12px" data-testid="ex-rep-csv" onclick="_exExportCsv()">Export CSV</button>';
+    html += '</div>';
+    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-rep-detail-table"><thead><tr style="background:#f6f6f6;text-align:left">'
+      + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Type</th>'
+      + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
+      + '<th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px;text-align:right">Net</th>'
+      + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
+      + '<th style="padding:6px 8px;text-align:right">Promo Exp.</th></tr></thead><tbody>';
+    (d.detail||[]).forEach(r => {
+      html += '<tr style="border-top:1px solid #eee">'
+        + '<td style="padding:6px 8px;font-family:monospace">'+_exEsc(r.barcode)+'</td>'
+        + '<td style="padding:6px 8px">'+_exEsc(r.product)+'</td>'
+        + '<td style="padding:6px 8px">'+_exEsc(r.article_type)+'</td>'
+        + '<td style="padding:6px 8px">'+_exEsc(r.branch)+'</td>'
+        + '<td style="padding:6px 8px">'+_exEsc(r.sales_person)+'</td>'
+        + '<td style="padding:6px 8px">'+(r.date?_exEsc(fmtDate(r.date)):'—')+'</td>'
+        + '<td style="padding:6px 8px">'+_exEsc(r.invoice_no||'—')+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.net_amount)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.making_cost)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.stone_cost)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(r.promotion_expense)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
   }
 
-  // By branch
-  html += '<h5 style="margin:14px 0 6px">By branch</h5>';
-  html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-rep-branch-table"><thead><tr style="background:#f6f6f6;text-align:left">'
-    + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px;text-align:right">Products</th>'
-    + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense</th></tr></thead><tbody>';
-  (d.by_branch||[]).forEach(b => {
-    html += '<tr style="border-top:1px solid #eee"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(b.promotion_expense)+'</td></tr>';
-  });
-  html += '</tbody></table>';
+  // ===== DETECTED (auto-flagged by making-discount threshold) =====
+  html += _exDetectedHtml(det, thr);
 
-  // Detail
-  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px">';
-  html += '<h5 style="margin:0">Product detail ('+(d.detail||[]).length+')</h5>';
-  html += '<button class="btn" style="background:#2d6a4f;color:#fff;padding:5px 12px;font-size:12px" data-testid="ex-rep-csv" onclick="_exExportCsv()">Export CSV</button>';
+  out.innerHTML = html;
+}
+
+function _exDetectedHtml(det, thr){
+  const dt = det.totals || {};
+  const rows = det.detail || [];
+  let html = '';
+  html += '<h5 style="margin:22px 0 4px;color:#B45309" data-testid="ex-det-heading">Detected zero-making candidates &middot; &ge; '+_exNum(thr)+'% making discount</h5>';
+  html += '<p style="margin:0 0 10px;color:#666;font-size:13px">Auto-flagged from the making discount &mdash; <b>not yet protecting</b> incentive GP. Review and add to the exempt list to protect the salesman.</p>';
+  if(!rows.length){
+    html += '<p style="color:#888;font-size:13px" data-testid="ex-det-empty">No pieces at or above '+_exNum(thr)+'% making discount in this period / scope.</p>';
+    return html;
+  }
+  html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">';
+  [['Detected promo cost', _exMoney(dt.promotion_expense), '#B45309'],
+   ['Candidates', _exNum(det.count!=null?det.count:dt.lines), '#B45309'],
+   ['Pieces', _exNum(dt.pieces), '#555'],
+   ['Bills', _exNum(dt.bills), '#555']].forEach(k => {
+    html += '<div style="flex:1;min-width:130px;border:1px solid #f2e6d0;border-radius:8px;padding:10px 12px;background:#fffaf2">'
+      + '<div style="font-size:11px;color:#a06a2a;text-transform:uppercase;letter-spacing:.4px">'+k[0]+'</div>'
+      + '<div style="font-size:18px;font-weight:700;color:'+k[2]+';margin-top:4px">'+k[1]+'</div></div>';
+  });
   html += '</div>';
-  html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-rep-detail-table"><thead><tr style="background:#f6f6f6;text-align:left">'
-    + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Type</th>'
-    + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
-    + '<th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px;text-align:right">Net</th>'
-    + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
-    + '<th style="padding:6px 8px;text-align:right">Promo Exp.</th></tr></thead><tbody>';
-  (d.detail||[]).forEach(r => {
-    html += '<tr style="border-top:1px solid #eee">'
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px">';
+  html += '<span style="font-size:13px;color:#555">'+rows.length+' candidate(s)</span><span>';
+  html += '<button class="btn" style="background:#eee;padding:5px 12px;font-size:12px;margin-right:6px" data-testid="ex-det-csv" onclick="_exExportDetectedCsv()">Export CSV</button>';
+  html += '<button class="btn btn-primary" style="padding:5px 12px;font-size:12px" data-testid="ex-det-addall" onclick="_exAddAllDetected()">Add all '+rows.length+' to exempt list</button>';
+  html += '</span></div>';
+  html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-det-table"><thead><tr style="background:#fdf6ec;text-align:left">'
+    + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Branch</th>'
+    + '<th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
+    + '<th style="padding:6px 8px;text-align:right">Making disc%</th><th style="padding:6px 8px;text-align:right">Promo cost</th>'
+    + '<th style="padding:6px 8px"></th></tr></thead><tbody>';
+  rows.forEach(r => {
+    html += '<tr style="border-top:1px solid #f3e9d8">'
       + '<td style="padding:6px 8px;font-family:monospace">'+_exEsc(r.barcode)+'</td>'
-      + '<td style="padding:6px 8px">'+_exEsc(r.product)+'</td>'
-      + '<td style="padding:6px 8px">'+_exEsc(r.article_type)+'</td>'
+      + '<td style="padding:6px 8px">'+_exEsc(r.product||r.article_type)+'</td>'
       + '<td style="padding:6px 8px">'+_exEsc(r.branch)+'</td>'
       + '<td style="padding:6px 8px">'+_exEsc(r.sales_person)+'</td>'
       + '<td style="padding:6px 8px">'+(r.date?_exEsc(fmtDate(r.date)):'—')+'</td>'
-      + '<td style="padding:6px 8px">'+_exEsc(r.invoice_no||'—')+'</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.net_amount)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.making_cost)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.stone_cost)+'</td>'
-      + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(r.promotion_expense)+'</td></tr>';
+      + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exNum(r.making_discount_pct)+'%</td>'
+      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.promotion_expense)+'</td>'
+      + '<td style="padding:6px 8px"><button class="btn btn-primary" style="padding:3px 9px;font-size:11px" data-testid="ex-det-add-'+_exEsc(r.barcode)+'" onclick="_exAddDetected(\''+_exEsc(r.barcode)+'\')">Add</button></td>'
+      + '</tr>';
   });
   html += '</tbody></table></div>';
-  out.innerHTML = html;
+  return html;
+}
+
+async function _exSaveThreshold(){
+  const inp = document.getElementById('ex-threshold-input');
+  const msg = document.getElementById('ex-threshold-msg');
+  const val = parseFloat(inp.value);
+  if(isNaN(val) || val < 0 || val > 100){ msg.innerHTML = '<span style="color:#C62828">Enter 0–100.</span>'; return; }
+  msg.innerHTML = '<span style="color:#888">Saving…</span>';
+  try {
+    const res = await fetch(API + '/incentive-exemptions/config?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ zero_making_threshold_pct: val })
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail || ('HTTP '+res.status));
+    _exThreshold = data.zero_making_threshold_pct;
+    msg.innerHTML = '<span style="color:#2d6a4f">Saved (' + _exNum(_exThreshold) + '%).</span>';
+    if(_exReport) _exLoadReport(_exReport.period_label === 'All time');
+  } catch(e){ msg.innerHTML = '<span style="color:#C62828">'+_exEsc(e.message)+'</span>'; }
+}
+
+async function _exAddDetected(bc){
+  try {
+    const res = await fetch(API + '/incentive-exemptions/barcodes?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ barcode: bc, note: 'Auto-detected zero-making (≥'+_exNum(_exThreshold||90)+'% making discount)' })
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail || ('HTTP '+res.status));
+    if(_exReport) _exLoadReport(_exReport.period_label === 'All time');
+  } catch(e){ alert('Add failed: '+e.message); }
+}
+
+async function _exAddAllDetected(){
+  const rows = (_exReport && _exReport.detected && _exReport.detected.detail) || [];
+  if(!rows.length){ alert('Load a report first.'); return; }
+  const codes = rows.map(r => r.barcode).filter(Boolean);
+  if(!codes.length) return;
+  if(!confirm('Add all '+codes.length+' detected candidate(s) to the exempt list? Their making/stone cost will be excluded from the salesman incentive GP.')) return;
+  try {
+    const res = await fetch(API + '/incentive-exemptions/barcodes?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ barcodes: codes, note: 'Auto-detected zero-making (≥'+_exNum(_exThreshold||90)+'% making discount)' })
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail || ('HTTP '+res.status));
+    alert('Added '+(data.added||[]).length+' · skipped '+(data.skipped_already_present||[]).length+' already present.');
+    if(_exReport) _exLoadReport(_exReport.period_label === 'All time');
+  } catch(e){ alert('Add all failed: '+e.message); }
+}
+
+function _exExportDetectedCsv(){
+  const rows = (_exReport && _exReport.detected && _exReport.detected.detail) || [];
+  if(!rows.length){ alert('Load a report first.'); return; }
+  const cols = ['barcode','product','article_type','branch','sales_person','date','invoice_no','net_amount','making_amount','collected_making','making_discount_pct','making_cost','stone_cost','pieces','promotion_expense'];
+  let csv = cols.join(',') + '\n';
+  rows.forEach(r => { csv += cols.map(k => { const v = r[k]==null?'':String(r[k]); return '"'+v.replace(/"/g,'""')+'"'; }).join(',') + '\n'; });
+  const blob = new Blob([csv], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'zero_making_detected_'+((_exReport.period_label||'report').replace(/\s+/g,'_'))+'.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function _exExportCsv(){
