@@ -513,8 +513,9 @@ async def record_delivery_status(event: dict):
 
 async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -> Optional[dict]:
     """Best delivery status reached for a phone since `since_iso` (ISO string).
-    'failed' wins (so a failure is never hidden by an earlier 'sent'); otherwise
-    the highest-rank status (read > delivered > sent)."""
+    A confirmed delivery wins: read > delivered. Only if the message never reached
+    delivered/read does 'failed' win (so an accepted-but-undelivered send is never
+    hidden by an earlier 'sent'); otherwise the highest-rank status."""
     ph = _norm_wa_phone(phone)
     q: Dict[str, Any] = {"phone": ph}
     if since_iso:
@@ -522,6 +523,13 @@ async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -
     docs = await db[DELIVERY_RECEIPTS_COLLECTION].find(q, {"_id": 0}).to_list(200)
     if not docs:
         return None
+    # A confirmed delivery/read (rank>=2) means the message DID reach the phone —
+    # never let a stale/duplicate 'failed' callback that lands afterwards override
+    # it. Prefer the best success first; only fall back to 'failed' when the
+    # message never reached delivered/read.
+    success = [d for d in docs if d.get("rank", 0) >= 2]
+    if success:
+        return sorted(success, key=lambda d: (d.get("rank", 0), d.get("status_at") or ""))[-1]
     failed = [d for d in docs if d.get("rank", 0) < 0]
     if failed:
         return sorted(failed, key=lambda d: d.get("status_at") or "")[-1]
