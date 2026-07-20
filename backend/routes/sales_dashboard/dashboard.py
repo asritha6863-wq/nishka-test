@@ -167,6 +167,8 @@ async def get_performance_dashboard(
             "total_sales": round(s["total_sales"], 2),
             "total_net": round(s["total_net"], 2),
             "total_profit": round(s["total_profit"], 2),
+            "true_gp": round(s.get("true_profit", s["total_profit"]), 2),
+            "promo_adjustment": round(s.get("promo_adjustment", 0), 2),
             "total_gross_wt": round(s["total_gross_wt"], 3),
             "total_bills": s["total_bills"],
             "target_amount": target,

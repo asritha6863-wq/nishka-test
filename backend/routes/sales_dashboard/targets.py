@@ -2034,6 +2034,8 @@ async def get_performance_review(
             "gap": round(gp - target, 2) if target else 0.0,
             "achievement_pct": ach_pct,
             "gp": round(gp, 2),
+            "true_gp": round(s.get("true_profit", gp), 2),
+            "promo_adjustment": round(s.get("promo_adjustment", 0), 2),
             "gp_pct": gp_pct,
             "bill_count": s["total_bills"],
             "status": status,

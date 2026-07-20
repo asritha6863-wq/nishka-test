@@ -603,18 +603,24 @@ async def aggregate_salespeople_performance(
     _exempt_bc = await get_exempt_barcodes()
     _inc_gp_expr = build_incentive_gp_expr(_exempt_bc)
 
+    _group = {
+        "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
+        "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
+        "gross_wt": {"$sum": "$gross_wt"},
+        "net_wt": {"$sum": "$net_wt"},
+        "sales_amount": {"$sum": "$sales_amount"},
+        "net_amount": {"$sum": "$net_amount"},
+        "collected_making": {"$sum": "$collected_making"},
+        "profit": {"$sum": _inc_gp_expr},
+    }
+    # Only compute the TRUE (un-exempted) GP alongside when there ARE exempt
+    # barcodes, so the no-exemption hot path stays identical. The per-person
+    # delta (adjusted - true) is surfaced as `promo_adjustment`.
+    if _exempt_bc:
+        _group["true_profit"] = {"$sum": SAFE_GP_EXPR}
     pipeline = [
         {"$match": match_filter},
-        {"$group": {
-            "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
-            "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
-            "gross_wt": {"$sum": "$gross_wt"},
-            "net_wt": {"$sum": "$net_wt"},
-            "sales_amount": {"$sum": "$sales_amount"},
-            "net_amount": {"$sum": "$net_amount"},
-            "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": _inc_gp_expr},
-        }},
+        {"$group": _group},
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
@@ -631,6 +637,7 @@ async def aggregate_salespeople_performance(
         return {
             "sales_person": name,
             "total_sales": 0, "total_net": 0, "total_profit": 0,
+            "total_true_profit": 0,
             "total_gross_wt": 0, "total_bills": 0,
             "gold_gjw_wt": 0, "diamond_making": 0,
             "precious_making": 0, "uncut_making": 0, "categories": {},
@@ -640,6 +647,7 @@ async def aggregate_salespeople_performance(
         dst["total_sales"] += r["sales_amount"]
         dst["total_net"] += r["net_amount"]
         dst["total_profit"] += r["profit"]
+        dst["total_true_profit"] += r.get("true_profit", r["profit"])
         dst["total_gross_wt"] += r["gross_wt"]
         dst["total_bills"] += r_bills
         if cat in ("GJW", "GCGB"):
@@ -698,8 +706,8 @@ async def aggregate_salespeople_performance(
         merged = _empty(name)
         split = []
         for br, s in per_b.items():
-            for fld in ("total_sales", "total_net", "total_profit", "total_gross_wt",
-                        "total_bills", "gold_gjw_wt", "diamond_making",
+            for fld in ("total_sales", "total_net", "total_profit", "total_true_profit",
+                        "total_gross_wt", "total_bills", "gold_gjw_wt", "diamond_making",
                         "precious_making", "uncut_making"):
                 merged[fld] += s[fld]
             for cat, c in s["categories"].items():
@@ -820,6 +828,11 @@ async def aggregate_salespeople_performance(
         s["hr_branch"] = eligible_branch.get(key, "") or disp_branch
         s["branch_mismatch"] = False
         s["per_branch"] = per_branch_split.get(key, [])
+        # Promo add-back = adjusted incentive GP − true GP (making/stone cost
+        # forgiven on zero-making EXEMPT barcodes). 0 when nothing is exempt.
+        _true = s.get("total_true_profit", s["total_profit"])
+        s["true_profit"] = round(_true, 2)
+        s["promo_adjustment"] = round(s["total_profit"] - _true, 2)
         sp_map[key] = s
 
     if with_store_cards:

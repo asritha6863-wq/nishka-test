@@ -31,6 +31,8 @@ interface ReviewRow {
   achievement_pct: number | null;
   gp: number;
   gp_pct: number;
+  promo_adjustment?: number;
+  true_gp?: number;
   bill_count: number;
   status: 'hit' | 'nearly' | 'missed' | 'no_target';
   categories: CatRow[];
@@ -180,7 +182,7 @@ export default function PerformanceReview() {
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)', 'Incentive Take-home 75% (AED)',
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)', 'Incentive Take-home 75% (AED)',
       ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
     const rowsCsv = filtered.map(r => {
       const base = [
@@ -188,6 +190,8 @@ export default function PerformanceReview() {
         `"${r.branch || ''}"`,
         r.status,
         r.gp.toFixed(2),
+        (r.promo_adjustment ?? 0).toFixed(2),
+        (r.true_gp ?? r.gp).toFixed(2),
         r.gp_target.toFixed(2),
         r.gap.toFixed(2),
         r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
@@ -489,6 +493,14 @@ export default function PerformanceReview() {
                             💰 Incentive AED {fmt(r.incentive.total_incentive)} <Text style={styles.rowIncPct}>(75%)</Text>
                           </Text>
                         )}
+                        {(r.promo_adjustment || 0) > 0 && (
+                          <View style={styles.promoBadge} testID={`pr-promo-${r.salesperson}-${r.branch}`} data-testid={`pr-promo-${r.salesperson}-${r.branch}`}>
+                            <Ionicons name="pricetag" size={9} color="#0F766E" />
+                            <Text style={styles.promoText} numberOfLines={1}>
+                              +AED {fmt(r.promo_adjustment || 0)} promo added back · true GP {fmt(r.true_gp || 0)}
+                            </Text>
+                          </View>
+                        )}
                       </View>
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
@@ -656,6 +668,8 @@ const styles = StyleSheet.create({
   branchLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
   mismatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#DBEAFE', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 },
   mismatchText: { fontSize: 9, fontWeight: '700', color: '#1D4ED8', textTransform: 'uppercase' },
+  promoBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#CCFBF1', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
+  promoText: { fontSize: 9.5, fontWeight: '700', color: '#0F766E' },
 
   transferBox: { backgroundColor: '#EFF6FF', borderRadius: 8, borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 10, overflow: 'hidden' },
   transferHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
