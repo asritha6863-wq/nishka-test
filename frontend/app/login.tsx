@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,11 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { authAPI, checkServerHealth, api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { getPendingLogoutReason, clearPendingLogoutReason } from '../services/logoutReason';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  isBiometricSupported, isBiometricEnabled, getBiometryLabel,
+  enableBiometric, disableBiometric, authenticateBiometric,
+} from '../services/biometric';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -114,6 +119,184 @@ export default function Login() {
   const [passwordError, setPasswordError] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // --- Mobile login additions ---
+  const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
+  const [rememberMe, setRememberMe] = useState(true);
+  // OTP flow
+  const [mobile, setMobile] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpStep, setOtpStep] = useState<'enter-mobile' | 'enter-code'>('enter-mobile');
+  const [otpInfo, setOtpInfo] = useState<any>(null);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+  const resendTimerRef = useRef<any>(null);
+  // Biometric (native only)
+  const [bioEnabled, setBioEnabled] = useState(false);
+  const [bioLabel, setBioLabel] = useState('Biometrics');
+
+  // On mount: detect biometric availability + prefill last-used Employee ID.
+  useEffect(() => {
+    (async () => {
+      try {
+        const enabled = await isBiometricEnabled();
+        setBioEnabled(enabled);
+        if (enabled) setBioLabel(await getBiometryLabel());
+        const lastId = await AsyncStorage.getItem('last_login_id');
+        if (lastId && (/^\d{3,4}$/.test(lastId) || lastId.toLowerCase() === 'superadmin')) {
+          setEmployeeId(lastId);
+        }
+        const lastMobile = await AsyncStorage.getItem('last_login_mobile');
+        if (lastMobile) setMobile(lastMobile);
+      } catch {}
+    })();
+    return () => { if (resendTimerRef.current) clearInterval(resendTimerRef.current); };
+  }, []);
+
+  const startResendTimer = (secs: number) => {
+    setResendIn(secs);
+    if (resendTimerRef.current) clearInterval(resendTimerRef.current);
+    resendTimerRef.current = setInterval(() => {
+      setResendIn((s) => {
+        if (s <= 1) { clearInterval(resendTimerRef.current); return 0; }
+        return s - 1;
+      });
+    }, 1000);
+  };
+
+  // Offer to enable biometric quick-login after a successful sign-in (native only).
+  const offerEnableBiometric = async (employeeId: string) => {
+    if (Platform.OS === 'web') return;
+    try {
+      const supported = await isBiometricSupported();
+      const already = await isBiometricEnabled();
+      if (!supported || already) return;
+      const label = await getBiometryLabel();
+      await new Promise<void>((resolve) => {
+        Alert.alert(
+          `Enable ${label} login?`,
+          `Sign in faster next time using ${label} on this device.`,
+          [
+            { text: 'Not now', style: 'cancel', onPress: () => resolve() },
+            { text: 'Enable', onPress: async () => { try { await enableBiometric(employeeId); } catch {} resolve(); } },
+          ],
+          { cancelable: true, onDismiss: () => resolve() }
+        );
+      });
+    } catch {}
+  };
+
+  // Shared post-login: session stamp, user, RBAC, remember-me, biometric offer, navigate.
+  const finalizeLogin = async (user: any, sessionPolicy: any, rememberVal?: string) => {
+    await setSessionStamp(sessionPolicy?.force_logout_at || null);
+    await setUser(user);
+    useAuthStore.getState().setLogoutReason(null);
+    clearPendingLogoutReason();
+    try {
+      const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
+      if (rbacRes.data?.effective_permissions) setPermissions(rbacRes.data.effective_permissions);
+    } catch (e) {
+      console.log('Could not fetch RBAC permissions:', e);
+    }
+    try {
+      if (rememberMe && rememberVal) {
+        const isId = /^\d{3,4}$/.test(rememberVal) || rememberVal.toLowerCase() === 'superadmin';
+        if (isId) await AsyncStorage.setItem('last_login_id', rememberVal);
+        else await AsyncStorage.setItem('last_login_mobile', rememberVal);
+      } else if (!rememberMe) {
+        await AsyncStorage.multiRemove(['last_login_id', 'last_login_mobile']);
+      }
+    } catch {}
+    await offerEnableBiometric(user.employee_id);
+    router.replace('/(tabs)');
+  };
+
+  const handleSendOtp = async () => {
+    setErrorMessage('');
+    const m = mobile.trim();
+    if (!m) { setErrorMessage('Enter your registered mobile number'); return; }
+    setOtpLoading(true);
+    try {
+      const res = await authAPI.requestOtp(m);
+      setOtpInfo(res.data);
+      setOtpStep('enter-code');
+      startResendTimer(45);
+      if (res.data?.dev_otp) setOtpCode(res.data.dev_otp); // preview convenience only
+    } catch (error: any) {
+      setErrorMessage(error.response?.data?.detail || 'Could not send the code. Please try again.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    setErrorMessage('');
+    if (!otpCode.trim()) { setErrorMessage('Enter the 6-digit code'); return; }
+    setOtpLoading(true);
+    try {
+      resetLogoutFlag();
+      const res = await authAPI.verifyOtp(mobile.trim(), otpCode.trim());
+      if (res.data?.must_change_password) {
+        setPendingUser(res.data.user);
+        setShowPasswordChangeModal(true);
+        setOtpLoading(false);
+        return;
+      }
+      await finalizeLogin(res.data.user, res.data?.session_policy, mobile.trim());
+    } catch (error: any) {
+      setErrorMessage(error.response?.data?.detail || 'Verification failed. Please try again.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleBiometricLogin = async () => {
+    setErrorMessage('');
+    const r = await authenticateBiometric();
+    if (!r.success || !r.employeeId) return;
+    setLoading(true);
+    try {
+      resetLogoutFlag();
+      const [uRes, pRes] = await Promise.all([
+        api.get(`/users/${r.employeeId}`),
+        api.get('/auth/session-policy'),
+      ]);
+      const u = uRes.data;
+      if (!u || u.is_active === false) {
+        setErrorMessage('This account is no longer active. Please sign in with your password.');
+        await disableBiometric();
+        setBioEnabled(false);
+        setLoading(false);
+        return;
+      }
+      const user = {
+        id: u.id || u._id || '',
+        employee_id: u.employee_id,
+        name: u.name,
+        email: u.work_email || u.email || u.personal_email || '',
+        work_email: u.work_email,
+        personal_email: u.personal_email,
+        role: u.role,
+        department: u.department,
+        branch_id: u.branch_id,
+        designation: u.designation,
+        profile_picture: u.profile_picture,
+      };
+      await setSessionStamp(pRes.data?.force_logout_at || null);
+      await setUser(user);
+      useAuthStore.getState().setLogoutReason(null);
+      clearPendingLogoutReason();
+      try {
+        const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
+        if (rbacRes.data?.effective_permissions) setPermissions(rbacRes.data.effective_permissions);
+      } catch {}
+      router.replace('/(tabs)');
+    } catch (e) {
+      setErrorMessage('Quick sign-in failed. Please use your password.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Dynamic greeting based on UAE time (GMT+4)
   const getGreeting = () => {
@@ -221,24 +404,7 @@ export default function Login() {
         return;
       }
       
-      await setSessionStamp(response.data?.session_policy?.force_logout_at || null);
-      await setUser(response.data.user);
-      useAuthStore.getState().setLogoutReason(null);
-      clearPendingLogoutReason();
-      
-      // Fetch user's RBAC permissions
-      try {
-        const rbacRes = await api.get(`/user-rbac/${response.data.user.employee_id}`);
-        if (rbacRes.data?.effective_permissions) {
-          setPermissions(rbacRes.data.effective_permissions);
-        }
-      } catch (e) {
-        console.log('Could not fetch RBAC permissions:', e);
-      }
-      
-      console.log('Login: Success, navigating to tabs...');
-      
-      router.replace('/(tabs)');
+      await finalizeLogin(response.data.user, response.data?.session_policy, employeeId);
     } catch (error: any) {
       console.error('Login error:', error);
       
@@ -381,73 +547,196 @@ export default function Login() {
           ) : null}
 
           <View style={styles.form}>
-            <View style={styles.inputContainer}>
-              <Ionicons name="person-outline" size={24} color={Colors.textPrimary} />
-              <TextInput
-                style={styles.input}
-                placeholder="Your ID"
-                placeholderTextColor={Colors.textDisabled}
-                value={employeeId}
-                onChangeText={(text) => {
-                  // Allow only digits, max 4 characters (exception for 'superadmin')
-                  const cleaned = text.replace(/[^0-9]/g, '');
-                  // If user types 'superadmin', allow it through
-                  if (text.toLowerCase().startsWith('s') || employeeId.toLowerCase().startsWith('s')) {
-                    setEmployeeId(text);
-                  } else {
-                    setEmployeeId(cleaned.slice(0, 4));
-                  }
-                  setErrorMessage('');
-                }}
-                autoCapitalize="none"
-                keyboardType="default"
-                maxLength={10}
-                editable={!loading}
-                onSubmitEditing={() => {/* Focus password field */}}
-                data-testid="employee-id-input"
-              />
-            </View>
-
-            <View style={styles.inputContainer}>
-              <Ionicons name="lock-closed-outline" size={24} color={Colors.textPrimary} />
-              <TextInput
-                style={styles.input}
-                placeholder="Password"
-                placeholderTextColor={Colors.textDisabled}
-                value={password}
-                onChangeText={(text) => {
-                  setPassword(text);
-                  setErrorMessage('');
-                }}
-                secureTextEntry={!showPassword}
-                editable={!loading}
-                onSubmitEditing={handleLogin}
-              />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} data-testid="toggle-password" style={{ padding: 4 }}>
-                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={Colors.textPrimary} />
+            {/* Login-mode toggle: Employee ID vs Mobile OTP */}
+            <View style={styles.modeToggle}>
+              <TouchableOpacity
+                style={[styles.modeBtn, loginMode === 'password' && styles.modeBtnActive]}
+                onPress={() => { setLoginMode('password'); setErrorMessage(''); }}
+                testID="mode-password"
+                data-testid="mode-password"
+              >
+                <Text style={[styles.modeBtnText, loginMode === 'password' && styles.modeBtnTextActive]}>Employee ID</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modeBtn, loginMode === 'otp' && styles.modeBtnActive]}
+                onPress={() => { setLoginMode('otp'); setErrorMessage(''); }}
+                testID="mode-otp"
+                data-testid="mode-otp"
+              >
+                <Text style={[styles.modeBtnText, loginMode === 'otp' && styles.modeBtnTextActive]}>Mobile OTP</Text>
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-              style={[
-                styles.loginButton, 
-                loading && styles.loginButtonDisabled,
-                serverStatus === 'offline' && styles.loginButtonWarning
-              ]}
-              onPress={handleLogin}
-              disabled={loading || serverStatus === 'checking'}
-              accessibilityRole="button"
-              testID="login-button"
-              data-testid="login-button"
-            >
-              {loading ? (
-                <ActivityIndicator color={Colors.white} />
-              ) : (
-                <Text style={styles.loginButtonText}>
-                  {serverStatus === 'offline' ? 'Try Again' : 'Enter the Hub'}
-                </Text>
-              )}
-            </TouchableOpacity>
+            {loginMode === 'password' ? (
+              <>
+                <View style={styles.inputContainer}>
+                  <Ionicons name="person-outline" size={24} color={Colors.textPrimary} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Your ID"
+                    placeholderTextColor={Colors.textDisabled}
+                    value={employeeId}
+                    onChangeText={(text) => {
+                      const cleaned = text.replace(/[^0-9]/g, '');
+                      if (text.toLowerCase().startsWith('s') || employeeId.toLowerCase().startsWith('s')) {
+                        setEmployeeId(text);
+                      } else {
+                        setEmployeeId(cleaned.slice(0, 4));
+                      }
+                      setErrorMessage('');
+                    }}
+                    autoCapitalize="none"
+                    keyboardType="default"
+                    maxLength={10}
+                    editable={!loading}
+                    onSubmitEditing={() => {/* Focus password field */}}
+                    data-testid="employee-id-input"
+                  />
+                </View>
+
+                <View style={styles.inputContainer}>
+                  <Ionicons name="lock-closed-outline" size={24} color={Colors.textPrimary} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Password"
+                    placeholderTextColor={Colors.textDisabled}
+                    value={password}
+                    onChangeText={(text) => {
+                      setPassword(text);
+                      setErrorMessage('');
+                    }}
+                    secureTextEntry={!showPassword}
+                    editable={!loading}
+                    onSubmitEditing={handleLogin}
+                  />
+                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} data-testid="toggle-password" style={{ padding: 4 }}>
+                    <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={Colors.textPrimary} />
+                  </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.rememberBtn}
+                  onPress={() => setRememberMe(!rememberMe)}
+                  testID="remember-me-toggle"
+                  data-testid="remember-me-toggle"
+                >
+                  <Ionicons name={rememberMe ? 'checkbox' : 'square-outline'} size={20} color={Colors.primary} />
+                  <Text style={styles.rememberText}>Remember me on this device</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.loginButton,
+                    loading && styles.loginButtonDisabled,
+                    serverStatus === 'offline' && styles.loginButtonWarning
+                  ]}
+                  onPress={handleLogin}
+                  disabled={loading || serverStatus === 'checking'}
+                  accessibilityRole="button"
+                  testID="login-button"
+                  data-testid="login-button"
+                >
+                  {loading ? (
+                    <ActivityIndicator color={Colors.white} />
+                  ) : (
+                    <Text style={styles.loginButtonText}>
+                      {serverStatus === 'offline' ? 'Try Again' : 'Enter the Hub'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+
+                {bioEnabled && (
+                  <TouchableOpacity
+                    style={styles.bioBtn}
+                    onPress={handleBiometricLogin}
+                    testID="biometric-login-btn"
+                    data-testid="biometric-login-btn"
+                  >
+                    <Ionicons name="finger-print-outline" size={22} color={Colors.primary} />
+                    <Text style={styles.bioBtnText}>Sign in with {bioLabel}</Text>
+                  </TouchableOpacity>
+                )}
+              </>
+            ) : (
+              <>
+                {otpStep === 'enter-mobile' ? (
+                  <>
+                    <View style={styles.inputContainer}>
+                      <Ionicons name="call-outline" size={22} color={Colors.textPrimary} />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Mobile number (e.g. +9715XXXXXXXX)"
+                        placeholderTextColor={Colors.textDisabled}
+                        value={mobile}
+                        onChangeText={(t) => { setMobile(t); setErrorMessage(''); }}
+                        keyboardType="phone-pad"
+                        autoCapitalize="none"
+                        editable={!otpLoading}
+                        onSubmitEditing={handleSendOtp}
+                        testID="otp-mobile-input"
+                        data-testid="otp-mobile-input"
+                      />
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.loginButton, otpLoading && styles.loginButtonDisabled]}
+                      onPress={handleSendOtp}
+                      disabled={otpLoading}
+                      testID="otp-send-btn"
+                      data-testid="otp-send-btn"
+                    >
+                      {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Send Code via WhatsApp</Text>}
+                    </TouchableOpacity>
+                    <Text style={styles.otpHint}>We'll WhatsApp a 6-digit code to your registered number.</Text>
+                  </>
+                ) : (
+                  <>
+                    {otpInfo ? (
+                      <Text style={styles.otpSentNote} testID="otp-sent-note">
+                        Code sent to {otpInfo.masked_phone}{otpInfo.name ? ` · ${otpInfo.name}` : ''}
+                      </Text>
+                    ) : null}
+                    <View style={styles.inputContainer}>
+                      <Ionicons name="keypad-outline" size={22} color={Colors.textPrimary} />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="6-digit code"
+                        placeholderTextColor={Colors.textDisabled}
+                        value={otpCode}
+                        onChangeText={(t) => { setOtpCode(t.replace(/[^0-9]/g, '').slice(0, 6)); setErrorMessage(''); }}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        editable={!otpLoading}
+                        onSubmitEditing={handleVerifyOtp}
+                        testID="otp-code-input"
+                        data-testid="otp-code-input"
+                      />
+                    </View>
+                    {otpInfo?.dev_otp ? (
+                      <Text style={styles.otpDevNote}>Preview code (test only): {otpInfo.dev_otp}</Text>
+                    ) : null}
+                    <TouchableOpacity
+                      style={[styles.loginButton, otpLoading && styles.loginButtonDisabled]}
+                      onPress={handleVerifyOtp}
+                      disabled={otpLoading}
+                      testID="otp-verify-btn"
+                      data-testid="otp-verify-btn"
+                    >
+                      {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Verify & Sign In</Text>}
+                    </TouchableOpacity>
+                    <View style={styles.otpActionsRow}>
+                      <TouchableOpacity onPress={() => { setOtpStep('enter-mobile'); setOtpCode(''); setErrorMessage(''); }} testID="otp-change-number">
+                        <Text style={styles.otpLink}>Change number</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={handleSendOtp} disabled={resendIn > 0 || otpLoading} testID="otp-resend">
+                        <Text style={[styles.otpLink, resendIn > 0 && styles.otpLinkDisabled]}>
+                          {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                )}
+              </>
+            )}
           </View>
 
           <Text style={styles.footer}>© 2026 Nishka</Text>
@@ -650,6 +939,99 @@ const styles = StyleSheet.create({
   },
   form: {
     width: '100%',
+  },
+  modeToggle: {
+    flexDirection: 'row',
+    backgroundColor: Colors.cardBackground,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 4,
+    marginBottom: 16,
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeBtnActive: {
+    backgroundColor: Colors.primary,
+  },
+  modeBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  modeBtnTextActive: {
+    color: Colors.white,
+  },
+  rememberBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+    marginBottom: 4,
+    paddingVertical: 4,
+  },
+  rememberText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  bioBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: 'transparent',
+  },
+  bioBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  otpHint: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  otpSentNote: {
+    fontSize: 13,
+    color: Colors.textPrimary,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  otpDevNote: {
+    fontSize: 12,
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    textAlign: 'center',
+    marginBottom: 8,
+    overflow: 'hidden',
+  },
+  otpActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  otpLink: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  otpLinkDisabled: {
+    color: Colors.textDisabled,
   },
   inputContainer: {
     flexDirection: 'row',

@@ -25,6 +25,17 @@
 
 > **Default-password scheme (P3):** Default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`). Employees with **no DOB default to `1`**. As of 2026-06-08 all 122 active employees (DOB on record) were bulk-reset to their DOB password; the 38 resigned/not-in-file accounts are unchanged. `must_change_password=False` (DOB IS the working password, no forced change).
 
+## Mobile OTP Login (NEW 2026-07-20) — WhatsApp-delivered one-time passcode
+- **Additional** login path alongside Employee ID + password (both still work). Login screen has a toggle: **Employee ID** | **Mobile OTP**.
+- Endpoints: `POST /api/auth/otp/request {mobile_number}` → `POST /api/auth/otp/verify {mobile_number, code}` (returns the SAME `{user, session_policy}` payload as `/login`).
+- OTP is 6 digits, single-use, expires 5 min; resend cooldown 45s; max 5 verify attempts; bcrypt-hashed at rest; TTL-purged (`login_otps` collection).
+- **PREVIEW TESTING:** SAFETY_MODE suppresses the real WhatsApp send, so `/request` returns the code as **`dev_otp`** in the JSON (and the login UI auto-fills it + shows "Preview code (test only): …"). On production `dev_otp` is NEVER returned; the code arrives on WhatsApp.
+- Test mobiles (active staff, from `users.mobile_number`): **025** `+971545495242` (NIKHILDAS), **067** `+971547495824` (CHARLENE), **058** `+971507980093` (DINESH), **003** `+971562456916` (SAMEER). Accepts local formats too (e.g. `0545495242`) — normalized to +971 (UAE default).
+- Edge cases: unknown number → 404; number linked to >1 ACTIVE user → 409 (use ID+password); too-soon resend → 429.
+- **Remember me** checkbox (password mode) + prefill of last-used ID/mobile via AsyncStorage `last_login_id` / `last_login_mobile`.
+- **Biometric (Face ID / Fingerprint)**: NATIVE ONLY (`expo-local-authentication` + `expo-secure-store`). Hidden on web (preview) — CANNOT be tested in the web preview; needs a real device build. After any successful login on native, the app offers to enable it; stores only the employee_id in the OS secure enclave.
+
+
 
 ## Velocity Radar Drill (v213.35-37) — fixture supplier
 The May-2026 seed reliably surfaces **PPM CHAINS  GOLD AND JEWELLERY AND DIAMOND TR** as

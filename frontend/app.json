@@ -22,6 +22,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Camera access is needed to upload profile pictures",
         "NSPhotoLibraryUsageDescription": "Photo library access is needed to upload profile pictures and documents",
+        "NSFaceIDUsageDescription": "Allow Nishka One to use Face ID to sign you in quickly.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -53,7 +54,13 @@
         }
       ],
       "expo-web-browser",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Nishka One to use Face ID to sign you in quickly."
+        }
+      ]
     ],
     "extra": {
       "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",

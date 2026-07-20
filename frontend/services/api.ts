@@ -130,6 +130,10 @@ export const authAPI = {
       throw error;
     }
   },
+  requestOtp: (mobile_number: string) =>
+    api.post('/auth/otp/request', { mobile_number }),
+  verifyOtp: (mobile_number: string, code: string) =>
+    api.post('/auth/otp/verify', { mobile_number, code }),
 };
 
 // User API

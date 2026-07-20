@@ -25,7 +25,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm, salesperson_aliases, gp_distribution
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search, otp_auth
 
 # API documentation metadata
 tags_metadata = [
@@ -69,6 +69,7 @@ app = FastAPI(
 
 # Include all routers
 app.include_router(auth.router)
+app.include_router(otp_auth.router)
 app.include_router(permissions.router)
 app.include_router(audit.router)
 app.include_router(users.router)
