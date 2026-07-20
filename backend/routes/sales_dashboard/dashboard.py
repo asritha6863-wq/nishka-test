@@ -4,6 +4,8 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .core import _build_gold_making_discount, _is_sales_target_eligible  # noqa: F401
+from helpers.incentive_exempt import get_exempt_barcodes  # noqa: E402
+from helpers.gp_expr import build_incentive_gp_expr, _exempt_cost_expr  # noqa: E402
 
 
 @router.get("/performance")
@@ -687,6 +689,12 @@ async def get_dashboard_v2(
             match_filter["purity"] = {"$in": purities}
 
     # Aggregate: by salesperson + article type + branch
+    # v213.243 — the per-SALESPERSON GP (by_sp) treats making/stone cost as 0
+    # for zero-making EXEMPT barcodes so a promo offer doesn't penalise HIS
+    # incentive; the STORE totals (by_branch / gold_weight) stay TRUE.
+    _exempt_bc = await get_exempt_barcodes()
+    _exempt_mc = _exempt_cost_expr("making_cost", _exempt_bc)
+    _exempt_sc = _exempt_cost_expr("stone_cost", _exempt_bc)
     pipeline = [
         {"$match": match_filter},
         {"$facet": {
@@ -701,9 +709,9 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
-                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_mc, 0]}},
                     "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
-                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_sc, 0]}},
                     "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
                 }}
             ],
@@ -1348,7 +1356,7 @@ async def get_dashboard_v2(
         my_match = {**match_filter, "sales_person": my_data["sales_person"]}
         art_rows = await db[SALES_COL].aggregate([
             {"$match": my_match},
-            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$addFields": {"_row_gp": build_incentive_gp_expr(_exempt_bc)}},
             {"$group": {
                 "_id": "$article_type",
                 "gross_wt": {"$sum": "$gross_wt"},

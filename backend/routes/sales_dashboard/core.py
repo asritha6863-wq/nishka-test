@@ -24,7 +24,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 from database import db
 from helpers.data_hygiene import JUNK_TARGET_NAMES
-from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR
+from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR, build_incentive_gp_expr
 from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names, home_branch_stages_from_match, build_alias_name_map
 
 router = APIRouter(prefix="/api/sales-dashboard", tags=["Sales Dashboard"])
@@ -597,6 +597,12 @@ async def aggregate_salespeople_performance(
     if employee_name:
         match_filter["sales_person"] = employee_name.upper()
 
+    # v213.243 — salesman-incentive GP treats making_cost/stone_cost as 0 for
+    # zero-making EXEMPT barcodes. Empty list -> identical to SAFE_GP_EXPR.
+    from helpers.incentive_exempt import get_exempt_barcodes
+    _exempt_bc = await get_exempt_barcodes()
+    _inc_gp_expr = build_incentive_gp_expr(_exempt_bc)
+
     pipeline = [
         {"$match": match_filter},
         {"$group": {
@@ -607,7 +613,7 @@ async def aggregate_salespeople_performance(
             "sales_amount": {"$sum": "$sales_amount"},
             "net_amount": {"$sum": "$net_amount"},
             "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": SAFE_GP_EXPR},
+            "profit": {"$sum": _inc_gp_expr},
         }},
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)

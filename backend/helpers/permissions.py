@@ -515,6 +515,19 @@ for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
         if _key not in _perms:
             _perms[_key] = list(_parent)
 
+# v213.243 — Zero-making incentive EXEMPT-barcode management (RBAC-gated).
+# SuperAdmin / HR / Directors may MANAGE (view/add/update/delete/export);
+# COO / MD / Chairman / HOD may VIEW the promotion-expense report.
+_EXEMPT_MANAGE_ROLES = {"superadmin", "hr", "director", "cluster_director", "zonal_director"}
+_EXEMPT_VIEW_ROLES = {"coo", "md", "chairman", "hod"}
+for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
+    if "incentive_exemptions" in _perms:
+        continue
+    if _role in _EXEMPT_MANAGE_ROLES:
+        _perms["incentive_exemptions"] = ["view", "add", "update", "delete", "export"]
+    elif _role in _EXEMPT_VIEW_ROLES:
+        _perms["incentive_exemptions"] = ["view", "export"]
+
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {

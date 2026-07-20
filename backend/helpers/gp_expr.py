@@ -128,3 +128,74 @@ GUARDED_RAW_GP_EXPR = {
         },
     }
 }
+
+
+
+# ============================================================================
+# Salesman-INCENTIVE GP (zero-making exempt barcodes) — v213.243
+# ----------------------------------------------------------------------------
+# For barcodes on the incentive-exempt list (below-cost / "zero making"
+# promotional offers), the making_cost AND stone_cost are treated as 0 so the
+# item no longer produces a NEGATIVE GP that unfairly drags down the salesman's
+# incentive achievement. The true store GP (Sales Dashboard) uses SAFE_GP_EXPR /
+# GUARDED_RAW_GP_EXPR and is unaffected. With an EMPTY exempt list the expression
+# below is byte-identical to SAFE_GP_EXPR (zero behaviour change).
+# ============================================================================
+
+
+def _exempt_cost_expr(field: str, exempt_barcodes):
+    """Aggregation expr for a cost field (making_cost / stone_cost) forced to 0
+    for incentive-EXEMPT barcodes; otherwise the stored cost passes through.
+    Empty list -> exactly `{"$ifNull": ["$<field>", 0]}` (no behaviour change)."""
+    base = {"$ifNull": ["$" + field, 0]}
+    bc = list(exempt_barcodes or [])
+    if not bc:
+        return base
+    return {"$cond": [{"$in": ["$barcode", bc]}, 0, base]}
+
+
+def build_incentive_gp_expr(exempt_barcodes=None):
+    """SAFE_GP_EXPR variant used ONLY for salesman-incentive GP. Making & stone
+    cost are 0 for exempt barcodes. Identical to SAFE_GP_EXPR when the list is
+    empty."""
+    mc = _exempt_cost_expr("making_cost", exempt_barcodes)
+    sc = _exempt_cost_expr("stone_cost", exempt_barcodes)
+    return {
+        "$let": {
+            "vars": {
+                "gjwGp": {"$add": [
+                    {"$subtract": [{"$ifNull": ["$collected_making", 0]}, mc]},
+                    {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, sc]},
+                ]},
+                "rawGp": {"$ifNull": ["$profit", 0]},
+                "isGold": {"$in": ["$article_type", ["GJW", "GCGB"]]},
+                "netAmt": {"$ifNull": ["$net_amount", 0]},
+            },
+            "in": {
+                "$let": {
+                    "vars": {
+                        "primary": {"$cond": ["$$isGold", "$$gjwGp", "$$rawGp"]},
+                        "alt": {"$cond": ["$$isGold", "$$rawGp", "$$gjwGp"]},
+                        "ceil": {"$multiply": [GP_PLAUSIBLE_RATIO, "$$netAmt"]},
+                    },
+                    "in": {
+                        "$cond": [
+                            {"$and": [
+                                {"$gt": ["$$netAmt", 0]},
+                                {"$gt": ["$$primary", "$$ceil"]},
+                            ]},
+                            {"$cond": [
+                                {"$and": [
+                                    {"$gte": ["$$alt", 0]},
+                                    {"$lte": ["$$alt", "$$ceil"]},
+                                ]},
+                                "$$alt",
+                                0,
+                            ]},
+                            "$$primary",
+                        ]
+                    },
+                }
+            },
+        }
+    }
