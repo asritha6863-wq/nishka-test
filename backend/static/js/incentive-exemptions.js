@@ -276,10 +276,10 @@ function _exDetectedHtml(det, thr){
   html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-det-table"><thead><tr style="background:#fdf6ec;text-align:left">'
     + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Branch</th>'
     + '<th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
-    + '<th style="padding:6px 8px;text-align:right">Gross Wt</th>'
+    + '<th style="padding:6px 8px;text-align:right">Gross Wt (gm)</th>'
     + '<th style="padding:6px 8px;text-align:right">Making disc%</th>'
-    + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
-    + '<th style="padding:6px 8px;text-align:right">Promo cost</th>'
+    + '<th style="padding:6px 8px;text-align:right">Making cost (AED)</th><th style="padding:6px 8px;text-align:right">Stone cost (AED)</th>'
+    + '<th style="padding:6px 8px;text-align:right">Promo cost (AED)</th>'
     + '<th style="padding:6px 8px"></th></tr></thead><tbody>';
   rows.forEach(r => {
     html += '<tr style="border-top:1px solid #f3e9d8">'
