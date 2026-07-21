@@ -8,9 +8,9 @@ let _exBarcodes = [];
 let _exReport = null;
 let _exThreshold = 90;
 
-function _exMoney(v){ return 'AED ' + (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function _exMoney(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
-function _exWt(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:3,maximumFractionDigits:3}) + ' gm'; }
+function _exWt(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:3,maximumFractionDigits:3}); }
 function _exEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function renderIncentiveExemptions(c){
@@ -177,13 +177,13 @@ function _renderExReport(out, d){
   // ===== CONFIRMED (manual exempt list — protects incentive GP) =====
   html += '<h5 style="margin:10px 0 6px;color:#2d6a4f">Confirmed exempt (protects incentive GP)</h5>';
   const kpis = [
-    ['Promotion Expense', _exMoney(t.promotion_expense), '#C04365'],
+    ['Promotion Expense (AED)', _exMoney(t.promotion_expense), '#C04365'],
     ['Products (lines)', _exNum(t.lines), '#2d6a4f'],
     ['Pieces', _exNum(t.pieces), '#2d6a4f'],
     ['Bills', _exNum(t.bills), '#2d6a4f'],
-    ['Making cost', _exMoney(t.making_cost), '#555'],
-    ['Stone cost', _exMoney(t.stone_cost), '#555'],
-    ['Gross Wt sold', _exWt(t.gross_wt), '#555'],
+    ['Making cost (AED)', _exMoney(t.making_cost), '#555'],
+    ['Stone cost (AED)', _exMoney(t.stone_cost), '#555'],
+    ['Gross Wt sold (gm)', _exWt(t.gross_wt), '#555'],
   ];
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">';
   kpis.forEach(k => {
@@ -200,7 +200,7 @@ function _renderExReport(out, d){
     html += '<h6 style="margin:6px 0 6px;color:#555">By branch</h6>';
     html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-rep-branch-table"><thead><tr style="background:#f6f6f6;text-align:left">'
       + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px;text-align:right">Products</th>'
-      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense</th></tr></thead><tbody>';
+      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense (AED)</th></tr></thead><tbody>';
     (d.by_branch||[]).forEach(b => {
       html += '<tr style="border-top:1px solid #eee"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
@@ -217,10 +217,10 @@ function _renderExReport(out, d){
     html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-rep-detail-table"><thead><tr style="background:#f6f6f6;text-align:left">'
       + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Type</th>'
       + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
-      + '<th style="padding:6px 8px;text-align:right">Gross Wt</th>'
-      + '<th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px;text-align:right">Net</th>'
-      + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
-      + '<th style="padding:6px 8px;text-align:right">Promo Exp.</th></tr></thead><tbody>';
+      + '<th style="padding:6px 8px;text-align:right">Gross Wt (gm)</th>'
+      + '<th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px;text-align:right">Net (AED)</th>'
+      + '<th style="padding:6px 8px;text-align:right">Making cost (AED)</th><th style="padding:6px 8px;text-align:right">Stone cost (AED)</th>'
+      + '<th style="padding:6px 8px;text-align:right">Promo Exp. (AED)</th></tr></thead><tbody>';
     (d.detail||[]).forEach(r => {
       html += '<tr style="border-top:1px solid #eee">'
         + '<td style="padding:6px 8px;font-family:monospace">'+_exEsc(r.barcode)+'</td>'
@@ -256,10 +256,10 @@ function _exDetectedHtml(det, thr){
     return html;
   }
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">';
-  [['Total cost incurred', _exMoney(dt.promotion_expense), '#B45309'],
-   ['Making cost', _exMoney(dt.making_cost), '#555'],
-   ['Stone cost', _exMoney(dt.stone_cost), '#555'],
-   ['Gross Wt sold', _exWt(dt.gross_wt), '#555'],
+  [['Total cost incurred (AED)', _exMoney(dt.promotion_expense), '#B45309'],
+   ['Making cost (AED)', _exMoney(dt.making_cost), '#555'],
+   ['Stone cost (AED)', _exMoney(dt.stone_cost), '#555'],
+   ['Gross Wt sold (gm)', _exWt(dt.gross_wt), '#555'],
    ['Candidates', _exNum(det.count!=null?det.count:dt.lines), '#B45309'],
    ['Pieces', _exNum(dt.pieces), '#555'],
    ['Bills', _exNum(dt.bills), '#555']].forEach(k => {

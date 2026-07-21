@@ -1154,6 +1154,9 @@ async function showPortalAccessModal(eid, name) {
     'scheduled-reports': 'Scheduled Reports',
     'incentive-calculator': 'Incentive Calculator',
     'incentive-settings': 'Incentive Settings',
+    'incentive-pool': 'Pool Distribution',
+    'incentive-exemptions': 'Zero-Making Exemptions',
+    'target-audit': 'Target Audit Log',
     'payroll-analytics': 'Payroll Analytics',
     'payroll-settings': 'Payroll Settings',
     'salary-grades': 'Salary Grades',
@@ -1221,7 +1224,7 @@ async function showPortalAccessModal(eid, name) {
 
   // Group modules by section for a cleaner UI.
   const GROUPS = [
-    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'salesperson-linking']},
+    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'salesperson-linking']},
     {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
     {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
