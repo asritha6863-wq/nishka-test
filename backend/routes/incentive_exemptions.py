@@ -28,6 +28,7 @@ from helpers.incentive_exempt import (
 )
 from helpers.permissions import verify_permission, is_full_access
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+from helpers.gp_expr import GUARDED_RAW_GP_EXPR
 
 router = APIRouter(prefix="/api/incentive-exemptions", tags=["Incentive Exemptions"])
 logger = logging.getLogger(__name__)
@@ -298,13 +299,38 @@ async def promotion_expenses(
     ddocs = await db[SALES_COL].find(dmatch, _PROMO_PROJ).to_list(None)
     det_tot, det_bb, det_sp, det_detail = _summarize(ddocs, branch_set, allowed_norm, with_disc=True)
 
+    # ---- Per-branch TRUE store GP (same GUARDED_RAW_GP_EXPR the Sales
+    # Dashboard by_branch card uses) so each branch's promotion expense can be
+    # shown as a % of that branch's actual gross profit for the same period.
+    branch_gp: Dict[str, float] = {}
+    gp_match: Dict = {}
+    if date_filter:
+        gp_match["date"] = date_filter
+    gp_rows = await db[SALES_COL].aggregate([
+        {"$match": gp_match},
+        {"$group": {"_id": "$branch", "gp": {"$sum": GUARDED_RAW_GP_EXPR}}},
+    ]).to_list(None)
+    for r in gp_rows:
+        bn = normalize_branch(r.get("_id") or "") or (r.get("_id") or "")
+        branch_gp[bn] = round(branch_gp.get(bn, 0.0) + float(r.get("gp") or 0), 2)
+
+    def _with_gp(bb_values):
+        out = []
+        for b in sorted(bb_values, key=lambda x: -x["promotion_expense"]):
+            b = dict(b)
+            gp = branch_gp.get(normalize_branch(b.get("branch") or ""), 0.0)
+            b["branch_gp"] = round(gp, 2)
+            b["promo_pct_of_gp"] = round(b["promotion_expense"] / gp * 100, 2) if gp > 0 else None
+            out.append(b)
+        return out
+
     return {
         "period_label": period_label,
         "threshold_pct": threshold_pct,
         "exempt_barcode_count": len(exempt),
         # CONFIRMED (top-level, backward-compatible)
         "totals": conf_tot,
-        "by_branch": sorted(conf_bb.values(), key=lambda x: -x["promotion_expense"]),
+        "by_branch": _with_gp(conf_bb.values()),
         "by_salesperson": sorted(conf_sp.values(), key=lambda x: -x["promotion_expense"]),
         "detail": conf_detail,
         # DETECTED (auto-flagged, visibility only)
@@ -312,7 +338,7 @@ async def promotion_expenses(
             "threshold_pct": threshold_pct,
             "count": det_tot["lines"],
             "totals": det_tot,
-            "by_branch": sorted(det_bb.values(), key=lambda x: -x["promotion_expense"]),
+            "by_branch": _with_gp(det_bb.values()),
             "by_salesperson": sorted(det_sp.values(), key=lambda x: -x["promotion_expense"]),
             "detail": det_detail,
         },

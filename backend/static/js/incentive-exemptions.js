@@ -11,6 +11,7 @@ let _exThreshold = 90;
 function _exMoney(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
 function _exWt(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:3,maximumFractionDigits:3}); }
+function _exPct(v){ return (v==null) ? 'n/a' : (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}) + '%'; }
 function _exEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function renderIncentiveExemptions(c){
@@ -197,15 +198,18 @@ function _renderExReport(out, d){
     html += '<p style="color:#888;font-size:13px">No confirmed exempt-barcode sales for this period / branch scope.</p>';
   } else {
     // By branch
-    html += '<h6 style="margin:6px 0 6px;color:#555">By branch</h6>';
+    html += '<h6 style="margin:6px 0 6px;color:#555">By branch — promo cost vs branch GP</h6>';
     html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-rep-branch-table"><thead><tr style="background:#f6f6f6;text-align:left">'
       + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px;text-align:right">Products</th>'
-      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense (AED)</th></tr></thead><tbody>';
+      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense (AED)</th>'
+      + '<th style="padding:6px 8px;text-align:right">Branch GP (AED)</th><th style="padding:6px 8px;text-align:right">% of GP</th></tr></thead><tbody>';
     (d.by_branch||[]).forEach(b => {
       html += '<tr style="border-top:1px solid #eee"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(b.promotion_expense)+'</td></tr>';
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(b.promotion_expense)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(b.branch_gp)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exPct(b.promo_pct_of_gp)+'</td></tr>';
     });
     html += '</tbody></table>';
 
@@ -268,6 +272,23 @@ function _exDetectedHtml(det, thr){
       + '<div style="font-size:18px;font-weight:700;color:'+k[2]+';margin-top:4px">'+k[1]+'</div></div>';
   });
   html += '</div>';
+  // By-branch detected promo cost vs that branch's TRUE store GP
+  if((det.by_branch||[]).length){
+    html += '<h6 style="margin:12px 0 6px;color:#555" data-testid="ex-det-branch-heading">By branch — detected promo cost vs branch GP</h6>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-det-branch-table"><thead><tr style="background:#fdf6ec;text-align:left">'
+      + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px;text-align:right">Candidates</th>'
+      + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Detected cost (AED)</th>'
+      + '<th style="padding:6px 8px;text-align:right">Branch GP (AED)</th><th style="padding:6px 8px;text-align:right">% of GP</th></tr></thead><tbody>';
+    (det.by_branch||[]).forEach(b => {
+      html += '<tr style="border-top:1px solid #f3e9d8"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exMoney(b.promotion_expense)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(b.branch_gp)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exPct(b.promo_pct_of_gp)+'</td></tr>';
+    });
+    html += '</tbody></table>';
+  }
   html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px">';
   html += '<span style="font-size:13px;color:#555">'+rows.length+' candidate(s)</span><span>';
   html += '<button class="btn" style="background:#eee;padding:5px 12px;font-size:12px;margin-right:6px" data-testid="ex-det-csv" onclick="_exExportDetectedCsv()">Export CSV</button>';
