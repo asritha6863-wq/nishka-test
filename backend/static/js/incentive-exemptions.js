@@ -10,6 +10,7 @@ let _exThreshold = 90;
 
 function _exMoney(v){ return 'AED ' + (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
+function _exWt(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:3,maximumFractionDigits:3}) + ' gm'; }
 function _exEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function renderIncentiveExemptions(c){
@@ -182,6 +183,7 @@ function _renderExReport(out, d){
     ['Bills', _exNum(t.bills), '#2d6a4f'],
     ['Making cost', _exMoney(t.making_cost), '#555'],
     ['Stone cost', _exMoney(t.stone_cost), '#555'],
+    ['Gross Wt sold', _exWt(t.gross_wt), '#555'],
   ];
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">';
   kpis.forEach(k => {
@@ -215,6 +217,7 @@ function _renderExReport(out, d){
     html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-rep-detail-table"><thead><tr style="background:#f6f6f6;text-align:left">'
       + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Type</th>'
       + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
+      + '<th style="padding:6px 8px;text-align:right">Gross Wt</th>'
       + '<th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px;text-align:right">Net</th>'
       + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
       + '<th style="padding:6px 8px;text-align:right">Promo Exp.</th></tr></thead><tbody>';
@@ -226,6 +229,7 @@ function _renderExReport(out, d){
         + '<td style="padding:6px 8px">'+_exEsc(r.branch)+'</td>'
         + '<td style="padding:6px 8px">'+_exEsc(r.sales_person)+'</td>'
         + '<td style="padding:6px 8px">'+(r.date?_exEsc(fmtDate(r.date)):'—')+'</td>'
+        + '<td style="padding:6px 8px;text-align:right">'+_exWt(r.gross_wt)+'</td>'
         + '<td style="padding:6px 8px">'+_exEsc(r.invoice_no||'—')+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.net_amount)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.making_cost)+'</td>'
@@ -252,7 +256,10 @@ function _exDetectedHtml(det, thr){
     return html;
   }
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">';
-  [['Detected promo cost', _exMoney(dt.promotion_expense), '#B45309'],
+  [['Total cost incurred', _exMoney(dt.promotion_expense), '#B45309'],
+   ['Making cost', _exMoney(dt.making_cost), '#555'],
+   ['Stone cost', _exMoney(dt.stone_cost), '#555'],
+   ['Gross Wt sold', _exWt(dt.gross_wt), '#555'],
    ['Candidates', _exNum(det.count!=null?det.count:dt.lines), '#B45309'],
    ['Pieces', _exNum(dt.pieces), '#555'],
    ['Bills', _exNum(dt.bills), '#555']].forEach(k => {
@@ -269,7 +276,10 @@ function _exDetectedHtml(det, thr){
   html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="ex-det-table"><thead><tr style="background:#fdf6ec;text-align:left">'
     + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th><th style="padding:6px 8px">Branch</th>'
     + '<th style="padding:6px 8px">Salesperson</th><th style="padding:6px 8px">Date</th>'
-    + '<th style="padding:6px 8px;text-align:right">Making disc%</th><th style="padding:6px 8px;text-align:right">Promo cost</th>'
+    + '<th style="padding:6px 8px;text-align:right">Gross Wt</th>'
+    + '<th style="padding:6px 8px;text-align:right">Making disc%</th>'
+    + '<th style="padding:6px 8px;text-align:right">Making cost</th><th style="padding:6px 8px;text-align:right">Stone cost</th>'
+    + '<th style="padding:6px 8px;text-align:right">Promo cost</th>'
     + '<th style="padding:6px 8px"></th></tr></thead><tbody>';
   rows.forEach(r => {
     html += '<tr style="border-top:1px solid #f3e9d8">'
@@ -278,8 +288,11 @@ function _exDetectedHtml(det, thr){
       + '<td style="padding:6px 8px">'+_exEsc(r.branch)+'</td>'
       + '<td style="padding:6px 8px">'+_exEsc(r.sales_person)+'</td>'
       + '<td style="padding:6px 8px">'+(r.date?_exEsc(fmtDate(r.date)):'—')+'</td>'
+      + '<td style="padding:6px 8px;text-align:right">'+_exWt(r.gross_wt)+'</td>'
       + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exNum(r.making_discount_pct)+'%</td>'
-      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.promotion_expense)+'</td>'
+      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.making_cost)+'</td>'
+      + '<td style="padding:6px 8px;text-align:right">'+_exMoney(r.stone_cost)+'</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(r.promotion_expense)+'</td>'
       + '<td style="padding:6px 8px"><button class="btn btn-primary" style="padding:3px 9px;font-size:11px" data-testid="ex-det-add-'+_exEsc(r.barcode)+'" onclick="_exAddDetected(\''+_exEsc(r.barcode)+'\')">Add</button></td>'
       + '</tr>';
   });
@@ -339,7 +352,7 @@ async function _exAddAllDetected(){
 function _exExportDetectedCsv(){
   const rows = (_exReport && _exReport.detected && _exReport.detected.detail) || [];
   if(!rows.length){ alert('Load a report first.'); return; }
-  const cols = ['barcode','product','article_type','branch','sales_person','date','invoice_no','net_amount','making_amount','collected_making','making_discount_pct','making_cost','stone_cost','pieces','promotion_expense'];
+  const cols = ['barcode','product','article_type','branch','sales_person','date','invoice_no','net_amount','making_amount','collected_making','making_discount_pct','gross_wt','making_cost','stone_cost','pieces','promotion_expense'];
   let csv = cols.join(',') + '\n';
   rows.forEach(r => { csv += cols.map(k => { const v = r[k]==null?'':String(r[k]); return '"'+v.replace(/"/g,'""')+'"'; }).join(',') + '\n'; });
   const blob = new Blob([csv], {type:'text/csv'});
@@ -352,7 +365,7 @@ function _exExportDetectedCsv(){
 
 function _exExportCsv(){
   if(!_exReport || !(_exReport.detail||[]).length){ alert('Load a report first.'); return; }
-  const cols = ['barcode','product','article_type','branch','sales_person','date','invoice_no','net_amount','making_cost','stone_cost','collected_making','stone_collected','pieces','promotion_expense'];
+  const cols = ['barcode','product','article_type','branch','sales_person','date','invoice_no','net_amount','making_cost','stone_cost','collected_making','stone_collected','pieces','gross_wt','promotion_expense'];
   let csv = cols.join(',') + '\n';
   _exReport.detail.forEach(r => {
     csv += cols.map(k => { const v = r[k]==null?'':String(r[k]); return '"'+v.replace(/"/g,'""')+'"'; }).join(',') + '\n';

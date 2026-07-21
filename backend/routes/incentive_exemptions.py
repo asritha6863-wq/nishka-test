@@ -106,7 +106,8 @@ async def remove_barcode(barcode: str, employee_id: str = Query(...)):
 _PROMO_PROJ = {"_id": 0, "barcode": 1, "product": 1, "article_type": 1, "branch": 1,
                "sales_person": 1, "date": 1, "invoice_no": 1, "net_amount": 1,
                "making_cost": 1, "stone_cost": 1, "collected_making": 1,
-               "making_amount": 1, "stone_collected": 1, "pcs": 1, "is_return": 1}
+               "making_amount": 1, "stone_collected": 1, "pcs": 1, "is_return": 1,
+               "gross_wt": 1}
 
 
 def _summarize(docs, branch_set, allowed_norm, with_disc=False):
@@ -116,7 +117,7 @@ def _summarize(docs, branch_set, allowed_norm, with_disc=False):
     to each detail row (= (making_amount − collected_making) / making_amount)."""
     tot = {"lines": 0, "pieces": 0, "bills": 0, "making_cost": 0.0,
            "stone_cost": 0.0, "promotion_expense": 0.0, "net_amount": 0.0,
-           "collected_making": 0.0}
+           "collected_making": 0.0, "gross_wt": 0.0}
     by_branch: Dict[str, dict] = {}
     by_sp: Dict[str, dict] = {}
     bills = set()
@@ -134,6 +135,7 @@ def _summarize(docs, branch_set, allowed_norm, with_disc=False):
         cm = float(d.get("collected_making") or 0)
         ma = float(d.get("making_amount") or 0)
         pcs = int(d.get("pcs") or 0)
+        gw = float(d.get("gross_wt") or 0)
         inv = d.get("invoice_no")
         sp = d.get("sales_person") or "—"
         tot["lines"] += 1
@@ -143,20 +145,29 @@ def _summarize(docs, branch_set, allowed_norm, with_disc=False):
         tot["promotion_expense"] += promo
         tot["net_amount"] += net
         tot["collected_making"] += cm
+        tot["gross_wt"] += gw
         if inv and not d.get("is_return"):
             bills.add(inv)
         bb = by_branch.setdefault(b, {"branch": b, "lines": 0, "pieces": 0,
-                                      "promotion_expense": 0.0, "net_amount": 0.0})
+                                      "promotion_expense": 0.0, "net_amount": 0.0,
+                                      "making_cost": 0.0, "stone_cost": 0.0, "gross_wt": 0.0})
         bb["lines"] += 1
         bb["pieces"] += pcs
         bb["promotion_expense"] += promo
         bb["net_amount"] += net
+        bb["making_cost"] += mc
+        bb["stone_cost"] += sc
+        bb["gross_wt"] += gw
         ss = by_sp.setdefault(sp, {"sales_person": sp, "branch": b, "lines": 0,
-                                   "pieces": 0, "promotion_expense": 0.0, "net_amount": 0.0})
+                                   "pieces": 0, "promotion_expense": 0.0, "net_amount": 0.0,
+                                   "making_cost": 0.0, "stone_cost": 0.0, "gross_wt": 0.0})
         ss["lines"] += 1
         ss["pieces"] += pcs
         ss["promotion_expense"] += promo
         ss["net_amount"] += net
+        ss["making_cost"] += mc
+        ss["stone_cost"] += sc
+        ss["gross_wt"] += gw
         row = {
             "barcode": d.get("barcode"), "product": d.get("product") or "",
             "article_type": d.get("article_type") or "", "branch": b,
@@ -164,7 +175,7 @@ def _summarize(docs, branch_set, allowed_norm, with_disc=False):
             "net_amount": round(net, 2), "making_cost": round(mc, 2),
             "stone_cost": round(sc, 2), "collected_making": round(cm, 2),
             "stone_collected": round(float(d.get("stone_collected") or 0), 2),
-            "pieces": pcs, "promotion_expense": promo,
+            "pieces": pcs, "gross_wt": round(gw, 3), "promotion_expense": promo,
         }
         if with_disc:
             row["making_amount"] = round(ma, 2)
@@ -174,12 +185,19 @@ def _summarize(docs, branch_set, allowed_norm, with_disc=False):
     tot["bills"] = len(bills)
     for k in ("making_cost", "stone_cost", "promotion_expense", "net_amount", "collected_making"):
         tot[k] = round(tot[k], 2)
+    tot["gross_wt"] = round(tot["gross_wt"], 3)
     for v in by_branch.values():
         v["promotion_expense"] = round(v["promotion_expense"], 2)
         v["net_amount"] = round(v["net_amount"], 2)
+        v["making_cost"] = round(v["making_cost"], 2)
+        v["stone_cost"] = round(v["stone_cost"], 2)
+        v["gross_wt"] = round(v["gross_wt"], 3)
     for v in by_sp.values():
         v["promotion_expense"] = round(v["promotion_expense"], 2)
         v["net_amount"] = round(v["net_amount"], 2)
+        v["making_cost"] = round(v["making_cost"], 2)
+        v["stone_cost"] = round(v["stone_cost"], 2)
+        v["gross_wt"] = round(v["gross_wt"], 3)
     detail.sort(key=lambda x: (x["branch"], -(x["promotion_expense"] or 0)))
     return tot, by_branch, by_sp, detail
 
