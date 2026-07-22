@@ -1820,10 +1820,14 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         ),
         ip_address=ip,
     )
+    saved_branches = clean_branches if branches_provided else (target_user or {}).get("portal_branches")
+    if saved_branches is None:
+        _fresh = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "portal_branches": 1})
+        saved_branches = (_fresh or {}).get("portal_branches", [])
     return {
         "message": f"Portal access updated for {employee_id}",
         "portal_access": clean_modules,
-        "portal_branches": clean_branches,
+        "portal_branches": saved_branches,
         "bundle": bundle,
     }
 
