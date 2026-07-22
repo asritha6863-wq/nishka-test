@@ -17,7 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 
-interface CatRow { category: string; sales: number; gp: number; gp_pct: number; }
+interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; gross_wt?: number; }
 interface ReviewRow {
   salesperson: string;
   branch: string;
@@ -26,6 +26,7 @@ interface ReviewRow {
   is_primary?: boolean;
   per_branch?: PerBranch[];
   sales: number;
+  net_sales?: number;
   gp_target: number;
   gap: number;
   achievement_pct: number | null;
@@ -116,6 +117,8 @@ export default function PerformanceReview() {
 
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
+  const wt = (n: number) =>
+    new Intl.NumberFormat('en-AE', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(n || 0);
 
   const branches = Array.from(new Set(rows.map(r => (r.branch || '').toUpperCase()))).filter(Boolean).sort();
   const filtered = rows.filter(r =>
@@ -182,7 +185,7 @@ export default function PerformanceReview() {
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales (AED)', 'Incentive Take-home 75% (AED)',
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
       ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
     const rowsCsv = filtered.map(r => {
       const base = [
@@ -198,6 +201,7 @@ export default function PerformanceReview() {
         r.gp_pct.toFixed(2),
         r.bill_count,
         r.sales.toFixed(2),
+        (r.net_sales ?? r.sales).toFixed(2),
         (r.incentive?.total_incentive ?? 0).toFixed(2),
       ];
       if (isGlobalView) {
@@ -533,7 +537,7 @@ export default function PerformanceReview() {
                     <View style={styles.detail}>
                       <View style={styles.detailMeta}>
                         <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills</Text>
-                        <Text style={styles.detailMetaItem}>💵 Sales: AED {fmt(r.sales)}</Text>
+                        <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
                       {r.incentive && (
@@ -564,9 +568,16 @@ export default function PerformanceReview() {
                       )}
                       <Text style={styles.detailHead}>By Category</Text>
                       {r.categories.map(c => (
-                        <View key={c.category} style={styles.catRow}>
+                        <View key={c.category} style={styles.catRow} testID={`pr-cat-${r.salesperson}-${c.category}`}>
                           <Text style={styles.catName}>{c.category.toUpperCase()}</Text>
-                          <Text style={styles.catSales}>AED {fmt(c.sales)}</Text>
+                          <View style={styles.catMid}>
+                            <Text style={styles.catSalesNet}>AED {fmt(c.net ?? c.sales)}</Text>
+                            <Text style={styles.catSubHint}>
+                              incl VAT {fmt(c.gross ?? c.sales)}
+                              {typeof c.bills === 'number' ? ` · ${c.bills} bill${c.bills === 1 ? '' : 's'}` : ''}
+                              {(c.category === 'gold' || c.category === 'coins') && c.gross_wt ? ` · ${wt(c.gross_wt)} g` : ''}
+                            </Text>
+                          </View>
                           <Text style={[styles.catGp, { color: c.gp_pct < 0 ? '#DC2626' : c.gp_pct < 3 ? '#F59E0B' : '#16A34A' }]}>
                             GP {c.gp_pct}%
                           </Text>
@@ -699,6 +710,10 @@ const styles = StyleSheet.create({
   catRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3 },
   catName: { width: 70, fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
   catSales: { flex: 1, fontSize: 11, color: Colors.textSecondary, textAlign: 'right' },
+  catMid: { flex: 1, alignItems: 'flex-end' },
+  catSalesNet: { fontSize: 11, color: Colors.textSecondary, textAlign: 'right', fontWeight: '600' },
+  catSubHint: { fontSize: 9, color: Colors.textSecondary, opacity: 0.7, textAlign: 'right', marginTop: 1 },
+  vatHint: { fontSize: 9, color: Colors.textSecondary, opacity: 0.7 },
   catGp: { width: 70, fontSize: 11, fontWeight: '700', textAlign: 'right' },
 
   rowInc: { fontSize: 11, fontWeight: '700', color: '#16A34A', marginTop: 3 },

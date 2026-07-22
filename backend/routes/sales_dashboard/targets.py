@@ -1996,22 +1996,34 @@ async def get_performance_review(
             status = "missed"
 
         # Category split (gold/coins/diamond/other) from the shared categories map.
+        # Surface BOTH the NET amount (VAT-excluded — the "Turnover NET" the Sales
+        # Dashboard reports) as the primary figure AND the GROSS sales_amount
+        # (VAT-inclusive) as a secondary line, plus per-category bill counts and
+        # gross weight (gold/coins). GP% stays computed on the GROSS base so the
+        # historical GP% values are unchanged.
         by_cat: dict = {}
         for at, c in (s.get("categories") or {}).items():
             ck = _CAT_MAP.get((at or "").upper(), "other")
-            agg = by_cat.setdefault(ck, {"sales": 0.0, "gp": 0.0})
-            agg["sales"] += float(c.get("sales_amount") or 0)
+            agg = by_cat.setdefault(ck, {"net": 0.0, "gross": 0.0, "gp": 0.0, "bills": 0, "gross_wt": 0.0})
+            agg["net"] += float(c.get("net_amount") or 0)
+            agg["gross"] += float(c.get("sales_amount") or 0)
             agg["gp"] += float(c.get("profit") or 0)
+            agg["bills"] += int(c.get("bills") or 0)
+            agg["gross_wt"] += float(c.get("gross_wt") or 0)
         cats = []
         for ck in ("gold", "coins", "diamond", "other"):
             c = by_cat.get(ck)
-            if not c or (c["sales"] == 0 and c["gp"] == 0):
+            if not c or (c["net"] == 0 and c["gross"] == 0 and c["gp"] == 0):
                 continue
             cats.append({
                 "category": ck,
-                "sales": round(c["sales"], 2),
+                "net": round(c["net"], 2),
+                "sales": round(c["net"], 2),        # primary = NET (kept as `sales` for back-compat)
+                "gross": round(c["gross"], 2),      # VAT-inclusive
                 "gp": round(c["gp"], 2),
-                "gp_pct": round((c["gp"] / c["sales"]) * 100, 2) if c["sales"] else 0.0,
+                "gp_pct": round((c["gp"] / c["gross"]) * 100, 2) if c["gross"] else 0.0,
+                "bills": int(c["bills"]),
+                "gross_wt": round(c["gross_wt"], 3) if ck in ("gold", "coins") else 0.0,
             })
 
         # Incentive (same achievement basis as /performance: sales-target first, else GP)
@@ -2030,6 +2042,7 @@ async def get_performance_review(
             "branch_mismatch": s.get("branch_mismatch", False),
             "per_branch": s.get("per_branch", []),
             "sales": round(sales, 2),
+            "net_sales": round(s.get("total_net", 0), 2),
             "gp_target": round(target, 2),
             "gap": round(gp - target, 2) if target else 0.0,
             "achievement_pct": ach_pct,

@@ -667,6 +667,7 @@ async def aggregate_salespeople_performance(
             _cat["bills"] += r_bills
             _cat["gross_wt"] = round(_cat["gross_wt"] + r["gross_wt"], 3)
             _cat["sales_amount"] = round(_cat["sales_amount"] + r["sales_amount"], 2)
+            _cat["net_amount"] = round(_cat.get("net_amount", 0) + r["net_amount"], 2)
             _cat["collected_making"] = round(_cat["collected_making"] + r["collected_making"], 2)
             _cat["profit"] = round(_cat["profit"] + r["profit"], 2)
         else:
@@ -674,6 +675,7 @@ async def aggregate_salespeople_performance(
                 "bills": r_bills,
                 "gross_wt": round(r["gross_wt"], 3),
                 "sales_amount": round(r["sales_amount"], 2),
+                "net_amount": round(r["net_amount"], 2),
                 "collected_making": round(r["collected_making"], 2),
                 "profit": round(r["profit"], 2),
             }
@@ -716,6 +718,7 @@ async def aggregate_salespeople_performance(
                     mc["bills"] += c["bills"]
                     mc["gross_wt"] = round(mc["gross_wt"] + c["gross_wt"], 3)
                     mc["sales_amount"] = round(mc["sales_amount"] + c["sales_amount"], 2)
+                    mc["net_amount"] = round(mc.get("net_amount", 0) + c.get("net_amount", 0), 2)
                     mc["collected_making"] = round(mc["collected_making"] + c["collected_making"], 2)
                     mc["profit"] = round(mc["profit"] + c["profit"], 2)
                 else:
