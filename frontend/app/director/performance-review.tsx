@@ -27,6 +27,7 @@ interface ReviewRow {
   per_branch?: PerBranch[];
   sales: number;
   net_sales?: number;
+  pieces?: number;
   gp_target: number;
   gap: number;
   achievement_pct: number | null;
@@ -185,7 +186,7 @@ export default function PerformanceReview() {
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Pieces', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
       ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
     const rowsCsv = filtered.map(r => {
       const base = [
@@ -200,6 +201,7 @@ export default function PerformanceReview() {
         r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
         r.gp_pct.toFixed(2),
         r.bill_count,
+        r.pieces ?? 0,
         r.sales.toFixed(2),
         (r.net_sales ?? r.sales).toFixed(2),
         (r.incentive?.total_incentive ?? 0).toFixed(2),
@@ -536,7 +538,7 @@ export default function PerformanceReview() {
                   {isOpen && (
                     <View style={styles.detail}>
                       <View style={styles.detailMeta}>
-                        <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills</Text>
+                        <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills · {fmt(r.pieces ?? 0)} pcs</Text>
                         <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
@@ -567,22 +569,30 @@ export default function PerformanceReview() {
                         </>
                       )}
                       <Text style={styles.detailHead}>By Category</Text>
-                      {r.categories.map(c => (
+                      {r.categories.map(c => {
+                        const bills = c.bills || 0;
+                        const net = c.net ?? c.sales ?? 0;
+                        return (
                         <View key={c.category} style={styles.catRow} testID={`pr-cat-${r.salesperson}-${c.category}`}>
                           <Text style={styles.catName}>{c.category.toUpperCase()}</Text>
                           <View style={styles.catMid}>
-                            <Text style={styles.catSalesNet}>AED {fmt(c.net ?? c.sales)}</Text>
+                            <Text style={styles.catSalesNet}>AED {fmt(net)}</Text>
                             <Text style={styles.catSubHint}>
                               incl VAT {fmt(c.gross ?? c.sales)}
                               {typeof c.bills === 'number' ? ` · ${c.bills} bill${c.bills === 1 ? '' : 's'}` : ''}
+                              {typeof c.pieces === 'number' ? ` · ${fmt(c.pieces)} pcs` : ''}
                               {(c.category === 'gold' || c.category === 'coins') && c.gross_wt ? ` · ${wt(c.gross_wt)} g` : ''}
                             </Text>
+                            {bills > 0 && (
+                              <Text style={styles.catSubHint}>avg/bill AED {fmt(net / bills)}</Text>
+                            )}
                           </View>
                           <Text style={[styles.catGp, { color: c.gp_pct < 0 ? '#DC2626' : c.gp_pct < 3 ? '#F59E0B' : '#16A34A' }]}>
                             GP {c.gp_pct}%
                           </Text>
                         </View>
-                      ))}
+                        );
+                      })}
                     </View>
                   )}
                 </View>

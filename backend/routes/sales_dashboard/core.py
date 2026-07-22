@@ -608,6 +608,7 @@ async def aggregate_salespeople_performance(
         "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
         "gross_wt": {"$sum": "$gross_wt"},
         "net_wt": {"$sum": "$net_wt"},
+        "pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         "sales_amount": {"$sum": "$sales_amount"},
         "net_amount": {"$sum": "$net_amount"},
         "collected_making": {"$sum": "$collected_making"},
@@ -638,7 +639,7 @@ async def aggregate_salespeople_performance(
             "sales_person": name,
             "total_sales": 0, "total_net": 0, "total_profit": 0,
             "total_true_profit": 0,
-            "total_gross_wt": 0, "total_bills": 0,
+            "total_gross_wt": 0, "total_bills": 0, "total_pieces": 0,
             "gold_gjw_wt": 0, "diamond_making": 0,
             "precious_making": 0, "uncut_making": 0, "categories": {},
         }
@@ -649,7 +650,8 @@ async def aggregate_salespeople_performance(
         dst["total_profit"] += r["profit"]
         dst["total_true_profit"] += r.get("true_profit", r["profit"])
         dst["total_gross_wt"] += r["gross_wt"]
-        dst["total_bills"] += r_bills
+        dst["total_pieces"] += int(r.get("pcs") or 0)
+        dst.setdefault("_inv", set()).update(r.get("invoices") or [])
         if cat in ("GJW", "GCGB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
         elif cat == "DJW":
@@ -666,6 +668,7 @@ async def aggregate_salespeople_performance(
             # same person at the same branch — accumulate, never overwrite.
             _cat["bills"] += r_bills
             _cat["gross_wt"] = round(_cat["gross_wt"] + r["gross_wt"], 3)
+            _cat["pcs"] = _cat.get("pcs", 0) + int(r.get("pcs") or 0)
             _cat["sales_amount"] = round(_cat["sales_amount"] + r["sales_amount"], 2)
             _cat["net_amount"] = round(_cat.get("net_amount", 0) + r["net_amount"], 2)
             _cat["collected_making"] = round(_cat["collected_making"] + r["collected_making"], 2)
@@ -674,6 +677,7 @@ async def aggregate_salespeople_performance(
             dst["categories"][cat] = {
                 "bills": r_bills,
                 "gross_wt": round(r["gross_wt"], 3),
+                "pcs": int(r.get("pcs") or 0),
                 "sales_amount": round(r["sales_amount"], 2),
                 "net_amount": round(r["net_amount"], 2),
                 "collected_making": round(r["collected_making"], 2),
@@ -698,6 +702,14 @@ async def aggregate_salespeople_performance(
         _add_metrics(s, cat, bills, r)
         _add_cat(s, cat, bills, r)
 
+    # total_bills = DISTINCT invoices across ALL categories per (person, branch).
+    # An invoice spanning gold + diamond is ONE bill — summing per-category counts
+    # double-counted multi-category bills (showed "47" when the source has 44).
+    # Returns already excluded via the $$REMOVE addToSet. Mirrors incentive.py.
+    for _pb in raw_pb.values():
+        for _s in _pb.values():
+            _s["total_bills"] = len(_s.pop("_inv", set()))
+
     # Per-person merged totals + per-branch GP/sales split (primary = highest GP;
     # ties broken by sales then branch name for determinism).
     raw: dict = {}
@@ -709,7 +721,7 @@ async def aggregate_salespeople_performance(
         split = []
         for br, s in per_b.items():
             for fld in ("total_sales", "total_net", "total_profit", "total_true_profit",
-                        "total_gross_wt", "total_bills", "gold_gjw_wt", "diamond_making",
+                        "total_gross_wt", "total_bills", "total_pieces", "gold_gjw_wt", "diamond_making",
                         "precious_making", "uncut_making"):
                 merged[fld] += s[fld]
             for cat, c in s["categories"].items():
@@ -717,6 +729,7 @@ async def aggregate_salespeople_performance(
                 if mc:
                     mc["bills"] += c["bills"]
                     mc["gross_wt"] = round(mc["gross_wt"] + c["gross_wt"], 3)
+                    mc["pcs"] = mc.get("pcs", 0) + c.get("pcs", 0)
                     mc["sales_amount"] = round(mc["sales_amount"] + c["sales_amount"], 2)
                     mc["net_amount"] = round(mc.get("net_amount", 0) + c.get("net_amount", 0), 2)
                     mc["collected_making"] = round(mc["collected_making"] + c["collected_making"], 2)
