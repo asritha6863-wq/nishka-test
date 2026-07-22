@@ -12,6 +12,7 @@ function _exMoney(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFract
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
 function _exWt(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:3,maximumFractionDigits:3}); }
 function _exPct(v){ return (v==null) ? 'n/a' : (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}) + '%'; }
+function _exNegBadge(){ return ' <span style="display:inline-block;background:#fde2e2;color:#c0392b;font-size:10px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:6px" data-testid="ex-neg-gp-flag" title="This branch is running a negative store GP for the period">NEGATIVE GP</span>'; }
 function _exEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function renderIncentiveExemptions(c){
@@ -204,11 +205,12 @@ function _renderExReport(out, d){
       + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Promotion Expense (AED)</th>'
       + '<th style="padding:6px 8px;text-align:right">Branch GP (AED)</th><th style="padding:6px 8px;text-align:right">% of GP</th></tr></thead><tbody>';
     (d.by_branch||[]).forEach(b => {
-      html += '<tr style="border-top:1px solid #eee"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
+      var neg = (b.branch_gp!=null && b.branch_gp<=0);
+      html += '<tr style="border-top:1px solid #eee'+(neg?';background:#fff5f5':'')+'"><td style="padding:6px 8px">'+_exEsc(b.branch)+(neg?_exNegBadge():'')+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
         + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exMoney(b.promotion_expense)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(b.branch_gp)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right'+(neg?';color:#c0392b;font-weight:700':'')+'">'+_exMoney(b.branch_gp)+'</td>'
         + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exPct(b.promo_pct_of_gp)+'</td></tr>';
     });
     html += '</tbody></table>';
@@ -280,11 +282,12 @@ function _exDetectedHtml(det, thr){
       + '<th style="padding:6px 8px;text-align:right">Pieces</th><th style="padding:6px 8px;text-align:right">Detected cost (AED)</th>'
       + '<th style="padding:6px 8px;text-align:right">Branch GP (AED)</th><th style="padding:6px 8px;text-align:right">% of GP</th></tr></thead><tbody>';
     (det.by_branch||[]).forEach(b => {
-      html += '<tr style="border-top:1px solid #f3e9d8"><td style="padding:6px 8px">'+_exEsc(b.branch)+'</td>'
+      var neg = (b.branch_gp!=null && b.branch_gp<=0);
+      html += '<tr style="border-top:1px solid #f3e9d8'+(neg?';background:#fff5f5':'')+'"><td style="padding:6px 8px">'+_exEsc(b.branch)+(neg?_exNegBadge():'')+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.lines)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+_exNum(b.pieces)+'</td>'
         + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#B45309">'+_exMoney(b.promotion_expense)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right">'+_exMoney(b.branch_gp)+'</td>'
+        + '<td style="padding:6px 8px;text-align:right'+(neg?';color:#c0392b;font-weight:700':'')+'">'+_exMoney(b.branch_gp)+'</td>'
         + '<td style="padding:6px 8px;text-align:right;font-weight:600;color:#C04365">'+_exPct(b.promo_pct_of_gp)+'</td></tr>';
     });
     html += '</tbody></table>';

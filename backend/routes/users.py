@@ -1772,7 +1772,12 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         modules = PORTAL_ACCESS_BUNDLES[bundle]
     if not isinstance(modules, list):
         modules = []
-    if not isinstance(branches, list):
+    # Only touch portal_branches when the caller EXPLICITLY sends a
+    # `branches` list. A modules-only update (e.g. granting one extra
+    # module) must NOT silently wipe the user's existing branch scope —
+    # that regression once zeroed a Finance director's Sales Dashboard.
+    branches_provided = isinstance(branches, list)
+    if not branches_provided:
         branches = []
     # Silently drop unknown module keys; preserves input order otherwise.
     clean_modules = [m for m in modules if m in VALID_PORTAL_MODULES]
@@ -1789,9 +1794,12 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
             if bn and bn in valid_branches and bn not in clean_branches:
                 clean_branches.append(bn)
 
+    update_set = {"portal_access": clean_modules}
+    if branches_provided:
+        update_set["portal_branches"] = clean_branches
     result = await db.users.update_one(
         {"employee_id": employee_id},
-        {"$set": {"portal_access": clean_modules, "portal_branches": clean_branches}},
+        {"$set": update_set},
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1807,7 +1815,8 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
             f"Set portal_access for {employee_id} ({target_name}) to "
             f"{'(none)' if not clean_modules else ', '.join(clean_modules)}"
             + (f" via bundle={bundle}" if bundle else "")
-            + (f" | branches: {', '.join(clean_branches)}" if clean_branches else " | branches: ALL")
+            + (" | branches: (unchanged)" if not branches_provided
+               else (f" | branches: {', '.join(clean_branches)}" if clean_branches else " | branches: ALL"))
         ),
         ip_address=ip,
     )
