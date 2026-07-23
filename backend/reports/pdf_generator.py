@@ -2496,8 +2496,24 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # bottom margin without affecting flow.
     _snapshot_label = _dubai_label
 
+    # v.pt30: running header — repeat the period + branch on EVERY page so
+    # recipients don't have to scroll back to page 1 to see what the report
+    # covers. Reuses the exact period_text + branch_text rendered on the cover.
+    _running_header = f"{period_text}  \u00b7  {branch_text}"
+
     def _draw_watermark(canvas_, doc_):
         canvas_.saveState()
+        # Running header (top of every page): period + branches, in brand maroon.
+        try:
+            canvas_.setFont("Helvetica-Bold", 8)
+            canvas_.setFillColor(colors.HexColor("#8B1A3A"))
+            canvas_.drawCentredString(
+                doc_.pagesize[0] / 2,
+                doc_.pagesize[1] - 26,
+                _running_header,
+            )
+        except Exception:
+            pass
         canvas_.setFont("Helvetica", 7)
         canvas_.setFillColor(colors.HexColor("#94A3B8"))
         # Text along the bottom-centre of the page. A4 width = 595 pt, so
