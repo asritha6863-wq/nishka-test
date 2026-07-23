@@ -2061,7 +2061,20 @@ async def get_performance_review(
                 "total_incentive": round(float(_inc.get("total_incentive") or 0), 2),  # 75% take-home
                 "store_pool_contribution": round(float(_inc.get("store_pool_contribution") or 0), 2),
                 "ho_pool_contribution": round(float(_inc.get("ho_pool_contribution") or 0), 2),
+                "store_pool_pct": float(_inc.get("store_pool_pct") or 0),
+                "ho_pool_pct": float(_inc.get("ho_pool_pct") or 0),
+                "min_eligibility_pct": float(_inc.get("min_eligibility_pct") or 0),
                 "eligible": bool(_inc.get("eligible")),
+                "components": {
+                    "gold": round(float(_inc.get("gold_incentive") or 0), 2),
+                    "gold_gp_part": round(float(_inc.get("gold_incentive_gp_part") or 0), 2),
+                    "gold_weight_part": round(float(_inc.get("gold_incentive_weight_part") or 0), 2),
+                    "diamond": round(float(_inc.get("diamond_incentive") or 0), 2),
+                    "precious": round(float(_inc.get("precious_incentive") or 0), 2),
+                    "uncut": round(float(_inc.get("uncut_incentive") or 0), 2),
+                    "bills": round(float(_inc.get("bills_incentive") or 0), 2),
+                    "pieces": round(float(_inc.get("pieces_incentive") or 0), 2),
+                },
             },
         })
 

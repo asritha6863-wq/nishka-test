@@ -43,7 +43,15 @@ interface ReviewRow {
     total_incentive: number;        // 75% take-home
     store_pool_contribution: number; // 20%
     ho_pool_contribution: number;    // 5%
+    store_pool_pct?: number;
+    ho_pool_pct?: number;
+    min_eligibility_pct?: number;
     eligible: boolean;
+    components?: {
+      gold: number; gold_gp_part: number; gold_weight_part: number;
+      diamond: number; precious: number; uncut: number;
+      bills: number; pieces: number;
+    };
   };
 }
 interface Summary {
@@ -97,6 +105,7 @@ export default function PerformanceReview() {
   const [unmatchedTargets, setUnmatchedTargets] = useState<UnmatchedTarget[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
   const [storeCards, setStoreCards] = useState<Record<string, { gp: number; sales: number; bills: number }>>({});
+  const [whyKey, setWhyKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -554,6 +563,49 @@ export default function PerformanceReview() {
                               Gross AED {fmt(r.incentive.gross_incentive)} · Store pool (20%) AED {fmt(r.incentive.store_pool_contribution)} · HO pool (5%) AED {fmt(r.incentive.ho_pool_contribution)}
                             </Text>
                           )}
+                          <TouchableOpacity
+                            onPress={() => setWhyKey(whyKey === (r.salesperson + '::' + r.branch) ? null : (r.salesperson + '::' + r.branch))}
+                            activeOpacity={0.7}
+                            testID={`pr-why-toggle-${r.salesperson}-${r.branch}`}
+                          >
+                            <Text style={styles.whyToggle}>
+                              {whyKey === (r.salesperson + '::' + r.branch) ? '▾ Hide breakdown' : '▸ Why this incentive?'}
+                            </Text>
+                          </TouchableOpacity>
+                          {whyKey === (r.salesperson + '::' + r.branch) && r.incentive.components && (
+                            <View style={styles.whyBox} testID={`pr-why-box-${r.salesperson}-${r.branch}`}>
+                              {([
+                                ['Gold — GP share', r.incentive.components.gold_gp_part],
+                                ['Gold — weight share', r.incentive.components.gold_weight_part],
+                                ['Diamond', r.incentive.components.diamond],
+                                ['Precious', r.incentive.components.precious],
+                                ['Uncut', r.incentive.components.uncut],
+                                [`Bills (${r.bill_count})`, r.incentive.components.bills],
+                                [`Pieces (${fmt(r.pieces ?? 0)})`, r.incentive.components.pieces],
+                              ] as [string, number][]).filter(([, v]) => (v || 0) !== 0).map(([label, v]) => (
+                                <View key={label} style={styles.whyRow}>
+                                  <Text style={styles.whyLabel}>{label}</Text>
+                                  <Text style={styles.whyVal}>AED {fmt(v)}</Text>
+                                </View>
+                              ))}
+                              <View style={[styles.whyRow, styles.whyTotalRow]}>
+                                <Text style={styles.whyTotalLabel}>= Gross incentive</Text>
+                                <Text style={styles.whyTotalVal}>AED {fmt(r.incentive.gross_incentive)}</Text>
+                              </View>
+                              {(r.incentive.store_pool_contribution > 0 || r.incentive.ho_pool_contribution > 0) && (
+                                <Text style={styles.whyPoolNote}>
+                                  − Store pool ({r.incentive.store_pool_pct ?? 20}%) AED {fmt(r.incentive.store_pool_contribution)}  ·  − HO pool ({r.incentive.ho_pool_pct ?? 5}%) AED {fmt(r.incentive.ho_pool_contribution)}
+                                </Text>
+                              )}
+                              <View style={[styles.whyRow, styles.whyTotalRow]}>
+                                <Text style={styles.whyTotalLabel}>→ Take-home (75%)</Text>
+                                <Text style={[styles.whyTotalVal, { color: '#16A34A' }]}>AED {fmt(r.incentive.total_incentive)}</Text>
+                              </View>
+                              {!r.incentive.eligible && (
+                                <Text style={styles.incIneligible}>Below eligibility floor{r.incentive.min_eligibility_pct ? ` (min ${r.incentive.min_eligibility_pct}% achievement)` : ''} — shown for reference.</Text>
+                              )}
+                            </View>
+                          )}
                         </View>
                       )}
                       {(r.per_branch?.length || 0) > 1 && (
@@ -724,6 +776,15 @@ const styles = StyleSheet.create({
   catSalesNet: { fontSize: 11, color: Colors.textSecondary, textAlign: 'right', fontWeight: '600' },
   catSubHint: { fontSize: 9, color: Colors.textSecondary, opacity: 0.7, textAlign: 'right', marginTop: 1 },
   vatHint: { fontSize: 9, color: Colors.textSecondary, opacity: 0.7 },
+  whyToggle: { fontSize: 11, color: '#2563EB', fontWeight: '700', marginTop: 6 },
+  whyBox: { marginTop: 6, backgroundColor: 'rgba(0,0,0,0.03)', borderRadius: 8, padding: 8 },
+  whyRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 },
+  whyLabel: { fontSize: 11, color: Colors.textSecondary },
+  whyVal: { fontSize: 11, color: '#1F2937', fontWeight: '600' },
+  whyTotalRow: { borderTopWidth: 1, borderTopColor: 'rgba(0,0,0,0.08)', marginTop: 4, paddingTop: 4 },
+  whyTotalLabel: { fontSize: 11, color: '#1F2937', fontWeight: '700' },
+  whyTotalVal: { fontSize: 11, color: '#1F2937', fontWeight: '800' },
+  whyPoolNote: { fontSize: 9, color: Colors.textSecondary, opacity: 0.8, marginTop: 3 },
   catGp: { width: 70, fontSize: 11, fontWeight: '700', textAlign: 'right' },
 
   rowInc: { fontSize: 11, fontWeight: '700', color: '#16A34A', marginTop: 3 },
