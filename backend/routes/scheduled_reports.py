@@ -150,6 +150,22 @@ async def build_pdf_for_job(job: dict):
         if fn:
             name_to_code.setdefault(fn, eid)
 
+    # Also map SALES-DATA names → employee code via the robust resolver
+    # (exact + admin alias + safe auto-match) so the daily report shows a code
+    # even when the POS sales name differs from the employee name (e.g.
+    # "BIBIN BABU" → "BIPIN BIPIN" / 168). Mirrors the manual export endpoint;
+    # without this the daily PDF showed "-" for auto-matchable salespeople.
+    try:
+        from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
+        _sales_names = await db.sales_invoices.distinct("sales_person")
+        _resolved = await resolve_salesperson_codes(db, [s for s in _sales_names if s and str(s).strip()])
+        for _sp, _info in _resolved.items():
+            if _info.get("code"):
+                name_to_code[normalize_person_name(_sp)] = _info["code"]
+                name_to_code[str(_sp).strip().upper()] = _info["code"]
+    except Exception as _e:
+        logger.warning(f"[sales-report] salesperson resolver failed: {_e}")
+
     # Build monthly trend (last 6 months)
     monthly_trend = []
     try:
