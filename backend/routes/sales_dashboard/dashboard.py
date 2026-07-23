@@ -714,7 +714,11 @@ async def get_dashboard_v2(
                     "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_mc, 0]}},
                     "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
                     "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_sc, 0]}},
-                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
+                    # v.pt29: apply the SAME plausibility guard the KPI Summary uses
+                    # (GUARDED_RAW_GP_EXPR) so studded GP here reconciles with the
+                    # KPI diamond_profit facet — a corrupt ~100%-GP studded row was
+                    # inflating the branch/salesperson tables above the KPI total.
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
                 }}
             ],
             "by_article": [
@@ -751,7 +755,8 @@ async def get_dashboard_v2(
                     "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
                     "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
                     "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
-                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, "$profit", 0]}},
+                    # v.pt29: guarded studded GP (matches KPI Summary) — see by_sp facet note.
+                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
                 }},
                 {"$sort": {"sales_amount": -1}}
             ],
@@ -1235,7 +1240,7 @@ async def get_dashboard_v2(
             "profit": round(item.get("profit", 0), 2),
         }
 
-    # Salesperson rankings — corrected profit: gold = making + stone, studded = raw profit
+    # Salesperson rankings — corrected profit: gold = making + stone, studded = guarded GP
     sp_map = {}
     for s in facets.get("by_sp", []):
         sp = s["_id"]["sp"]
@@ -1243,7 +1248,7 @@ async def get_dashboard_v2(
         if sp not in sp_map:
             sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "_by_branch": {}}
         sp_map[sp]["total_sales"] += s["sales_amount"]
-        # Corrected profit: gold = making + stone, studded = raw profit
+        # Corrected profit: gold = making + stone, studded = guarded GP
         s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
         s_gold_stone = s.get("gold_stone_collected", 0) - s.get("gold_stone_cost", 0)
         s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0)
