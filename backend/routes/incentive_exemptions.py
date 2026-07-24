@@ -368,6 +368,7 @@ async def build_promo_summary_for_pdf(employee_id, year=None, month=None,
     if gp <= 0 and gw <= 0:
         return None
     merged: Dict[str, dict] = {}
+    branch_gp_map: Dict[str, float] = {}
     for src in ((data.get("by_branch") or []), ((data.get("detected") or {}).get("by_branch") or [])):
         for b in src:
             name = b.get("branch") or "\u2014"
@@ -375,10 +376,17 @@ async def build_promo_summary_for_pdf(employee_id, year=None, month=None,
             m["items"] += int(b.get("lines") or 0)
             m["gross_wt"] += float(b.get("gross_wt") or 0)
             m["promotion_expense"] += float(b.get("promotion_expense") or 0)
+            # branch_gp is identical across confirmed/detected (same period) — capture it.
+            if b.get("branch_gp") is not None:
+                branch_gp_map[name] = float(b.get("branch_gp") or 0)
     by_branch = sorted(merged.values(), key=lambda x: -x["promotion_expense"])
     for m in by_branch:
         m["gross_wt"] = round(m["gross_wt"], 3)
         m["promotion_expense"] = round(m["promotion_expense"], 2)
+        # promo cost as a % of that branch's TRUE store GP (null when GP<=0 → loss-making)
+        bgp = branch_gp_map.get(m["branch"])
+        m["branch_gp"] = round(bgp, 2) if bgp is not None else None
+        m["promo_pct_of_gp"] = round(m["promotion_expense"] / bgp * 100, 2) if (bgp and bgp > 0) else None
     return {
         "gp_absorbed": gp,
         "gross_wt": gw,

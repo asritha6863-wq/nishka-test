@@ -1786,16 +1786,29 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         _pe_branches = promo_expense.get("by_branch") or []
         if _pe_branches:
             elements.append(Spacer(1, 6))
-            pe_bw = [["Branch", "Items", "Gross Wt (gm)", "GP Absorbed"]]
-            for b in _pe_branches:
+            _PROMO_GP_FLAG = 10.0  # ≥10% of a branch's GP given away on making = outsized
+            pe_bw = [["Branch", "Items", "Gross Wt (gm)", "% of GP", "GP Absorbed"]]
+            _flag_rows = []
+            for _ri, b in enumerate(_pe_branches, start=1):
+                _pct = b.get("promo_pct_of_gp")
+                if _pct is None:
+                    _pct_txt = "n/a"
+                    _flagged = True  # negative / zero GP branch — worth flagging
+                else:
+                    _pct_txt = f"{_pct:.1f}%"
+                    _flagged = _pct >= _PROMO_GP_FLAG
+                if _flagged:
+                    _flag_rows.append(_ri)
+                    _pct_txt = "! " + _pct_txt
                 pe_bw.append([
                     b.get("branch", ""),
                     f"{b.get('items', 0):,}",
                     f"{b.get('gross_wt', 0):,.3f}",
+                    _pct_txt,
                     _dh_cell(b.get("promotion_expense", 0), size=8),
                 ])
-            pe_bt = Table(pe_bw, colWidths=[150, 70, 110, 100], repeatRows=1)
-            pe_bt.setStyle(TableStyle([
+            pe_bt = Table(pe_bw, colWidths=[130, 55, 90, 65, 100], repeatRows=1)
+            _pe_style = [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#B45309")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
@@ -1805,8 +1818,19 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF7ED")]),
                 ("TOPPADDING", (0, 0), (-1, -1), 3),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-            ]))
+            ]
+            for _fr in _flag_rows:
+                # red + bold on the "% of GP" cell (col 3) of flagged branches
+                _pe_style.append(("TEXTCOLOR", (3, _fr), (3, _fr), colors.HexColor("#DC2626")))
+                _pe_style.append(("FONTNAME", (3, _fr), (3, _fr), "Helvetica-Bold"))
+            pe_bt.setStyle(TableStyle(_pe_style))
             elements.append(pe_bt)
+            if _flag_rows:
+                _flag_note = ParagraphStyle("PromoFlagNote", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#DC2626"), spaceBefore=3)
+                elements.append(Paragraph(
+                    f"! = branch giving away \u2265{_PROMO_GP_FLAG:.0f}% of its store GP on making (or operating at a loss). % of GP = promo cost \u00f7 that branch's true store GP.",
+                    _flag_note,
+                ))
         elements.append(Spacer(1, 10))
 
     # v211 (15/05/2026): Branch-wise Performance moved up to immediately
