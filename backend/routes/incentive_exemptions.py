@@ -343,3 +343,47 @@ async def promotion_expenses(
             "detail": det_detail,
         },
     }
+
+
+
+async def build_promo_summary_for_pdf(employee_id, year=None, month=None,
+                                      date_from=None, date_to=None, branch=None):
+    """Compact Promotion-Expense (zero-making) summary for the Sales Report PDF.
+
+    Merges CONFIRMED + DETECTED totals & by-branch into a single block including
+    the GROSS WEIGHT of gold given away. Returns None if the viewer lacks the
+    incentive_exemptions permission (403) or there is nothing to show — so the
+    PDF simply omits the section (mirrors the mobile card's auto-hide)."""
+    try:
+        data = await promotion_expenses(
+            employee_id=str(employee_id), year=year, month=month,
+            branch=branch, date_from=date_from, date_to=date_to,
+        )
+    except Exception:
+        return None
+    conf = data.get("totals", {}) or {}
+    det = (data.get("detected", {}) or {}).get("totals", {}) or {}
+    gp = round(float(conf.get("promotion_expense", 0) or 0) + float(det.get("promotion_expense", 0) or 0), 2)
+    gw = round(float(conf.get("gross_wt", 0) or 0) + float(det.get("gross_wt", 0) or 0), 3)
+    if gp <= 0 and gw <= 0:
+        return None
+    merged: Dict[str, dict] = {}
+    for src in ((data.get("by_branch") or []), ((data.get("detected") or {}).get("by_branch") or [])):
+        for b in src:
+            name = b.get("branch") or "\u2014"
+            m = merged.setdefault(name, {"branch": name, "items": 0, "gross_wt": 0.0, "promotion_expense": 0.0})
+            m["items"] += int(b.get("lines") or 0)
+            m["gross_wt"] += float(b.get("gross_wt") or 0)
+            m["promotion_expense"] += float(b.get("promotion_expense") or 0)
+    by_branch = sorted(merged.values(), key=lambda x: -x["promotion_expense"])
+    for m in by_branch:
+        m["gross_wt"] = round(m["gross_wt"], 3)
+        m["promotion_expense"] = round(m["promotion_expense"], 2)
+    return {
+        "gp_absorbed": gp,
+        "gross_wt": gw,
+        "confirmed_lines": int(conf.get("lines", 0) or 0),
+        "detected_count": int((data.get("detected") or {}).get("count", 0) or 0),
+        "threshold_pct": data.get("threshold_pct", 90),
+        "by_branch": by_branch,
+    }

@@ -100,7 +100,7 @@ def _cross_branch_note(sp: dict, size: int = 6) -> str:
 
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
     # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
@@ -1756,6 +1756,58 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     ]))
     elements.append(t)
     elements.append(Spacer(1, 10))
+
+    # pt.31 — Promotion Expense (Zero-Making): GP the company absorbed on
+    # below-cost / zero-making promotional offers, with the GROSS WEIGHT of
+    # gold given away, so leadership sees the printed figure (not just mobile).
+    if promo_expense and (promo_expense.get("gp_absorbed", 0) or promo_expense.get("gross_wt", 0)):
+        elements.append(Paragraph("Promotion Expense (Zero-Making)", section_style))
+        _thr = promo_expense.get("threshold_pct", 90)
+        pe_kpi = [
+            ["Metric", "Value"],
+            ["GP Absorbed", _dh_cell(promo_expense.get("gp_absorbed", 0))],
+            ["Gross Wt", f"{promo_expense.get('gross_wt', 0):,.3f} gm"],
+            ["Confirmed exempt (pieces)", f"{promo_expense.get('confirmed_lines', 0):,}"],
+            [f"Detected \u2265{_thr}% making disc. (pieces)", f"{promo_expense.get('detected_count', 0):,}"],
+        ]
+        pe_t = Table(pe_kpi, colWidths=[190, 110], repeatRows=1)
+        pe_t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF0F5")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(pe_t)
+        _pe_branches = promo_expense.get("by_branch") or []
+        if _pe_branches:
+            elements.append(Spacer(1, 6))
+            pe_bw = [["Branch", "Items", "Gross Wt (gm)", "GP Absorbed"]]
+            for b in _pe_branches:
+                pe_bw.append([
+                    b.get("branch", ""),
+                    f"{b.get('items', 0):,}",
+                    f"{b.get('gross_wt', 0):,.3f}",
+                    _dh_cell(b.get("promotion_expense", 0), size=8),
+                ])
+            pe_bt = Table(pe_bw, colWidths=[150, 70, 110, 100], repeatRows=1)
+            pe_bt.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#B45309")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF7ED")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]))
+            elements.append(pe_bt)
+        elements.append(Spacer(1, 10))
 
     # v211 (15/05/2026): Branch-wise Performance moved up to immediately
     # follow the consolidated KPI Summary — the user asked that "after every

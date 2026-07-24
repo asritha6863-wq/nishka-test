@@ -214,6 +214,23 @@ async def build_pdf_for_job(job: dict):
     except Exception as _te:
         logger.warning(f"scheduled report monthly trend failed: {_te}")
 
+    # pt.31 — Promotion Expense (zero-making) summary incl. GROSS WEIGHT so the
+    # printed report shows the grams given away on promo offers. Scoped to the
+    # same period + branch filter as the report; None (section omitted) on error.
+    promo_summary = None
+    try:
+        from routes.incentive_exemptions import build_promo_summary_for_pdf
+        promo_summary = await build_promo_summary_for_pdf(
+            sender_emp_id,
+            year=job.get("year"),
+            month=job.get("month"),
+            date_from=job.get("from_date"),
+            date_to=job.get("to_date"),
+            branch=(",".join(want_branches) if want_branches else None),
+        )
+    except Exception as _pe:
+        logger.warning(f"[sales-report] promo-expense summary failed: {_pe}")
+
     # Generate the PDF
     resp = _generate_pdf(
         dash.get("kpi", {}),
@@ -224,6 +241,7 @@ async def build_pdf_for_job(job: dict):
         branch_studded_articles,
         name_to_code,
         monthly_trend,
+        promo_expense=promo_summary,
     )
     buf = io.BytesIO()
     async for chunk in resp.body_iterator:

@@ -566,6 +566,20 @@ async def export_sales_report(
             name_to_code, targets_data, target_history,
         )
     else:
+        # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT so the
+        # on-demand PDF matches the mobile card / daily report. None on 403/empty.
+        promo_summary = None
+        try:
+            from routes.incentive_exemptions import build_promo_summary_for_pdf
+            _sel_b = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+            promo_summary = await build_promo_summary_for_pdf(
+                employee_id,
+                date_from=period_info.get("date_from"),
+                date_to=period_info.get("date_to"),
+                branch=(",".join(_sel_b) if isinstance(_sel_b, list) and _sel_b else None),
+            )
+        except Exception as _pe:
+            logger.warning(f"export-report: promo-expense summary failed (non-fatal): {_pe}")
         try:
             return await asyncio.to_thread(
                 _generate_pdf,
@@ -577,6 +591,7 @@ async def export_sales_report(
                 salesperson_periodicity,  # v213.74: per-salesperson DTD/MTD/YTD
                 category_periodicity,    # v213.75: per-category DTD/MTD/YTD
                 slow_pace_bottom5,        # v213.79: bottom-5 slow-pace salespeople
+                promo_expense=promo_summary,  # pt.31: zero-making promo expense + gross wt
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
