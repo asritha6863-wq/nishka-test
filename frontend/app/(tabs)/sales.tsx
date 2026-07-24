@@ -1273,6 +1273,7 @@ export default function SalesTab() {
             </View>
             <View style={s.promoKpiRow}>
               <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>AED {formatNum((promoExp?.totals?.promotion_expense || 0) + (promoExp?.detected?.totals?.promotion_expense || 0))}</Text><Text style={s.promoKpiLbl}>Promo Expense</Text></View>
+              <View style={s.promoKpiBox} testID="promo-gross-wt"><Text style={s.promoKpiVal}>{((promoExp?.totals?.gross_wt || 0) + (promoExp?.detected?.totals?.gross_wt || 0)).toLocaleString(undefined,{maximumFractionDigits:1})} gm</Text><Text style={s.promoKpiLbl}>Gross Wt</Text></View>
               <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.totals?.lines || 0}</Text><Text style={s.promoKpiLbl}>Confirmed</Text></View>
               <View style={s.promoKpiBox}><Text style={s.promoKpiVal}>{promoExp?.detected?.count || 0}</Text><Text style={s.promoKpiLbl}>Detected {'\u2265'}{promoExp?.threshold_pct || 90}%</Text></View>
             </View>
@@ -1282,7 +1283,7 @@ export default function SalesTab() {
               {(promoExp?.by_branch || []).map((b:any, i:number) => (
                 <View key={`pb-${i}`} style={s.promoRow} testID={`promo-branch-${b.branch}`}>
                   <Text style={s.promoRowName} numberOfLines={1}>{b.branch}</Text>
-                  <Text style={s.promoRowSub}>{b.lines} pc</Text>
+                  <Text style={s.promoRowSub}>{b.lines} pc {'\u00b7'} {(b.gross_wt || 0).toLocaleString(undefined,{maximumFractionDigits:1})} gm</Text>
                   <Text style={s.promoRowVal}>AED {formatNum(b.promotion_expense)}</Text>
                 </View>
               ))}
@@ -1290,7 +1291,7 @@ export default function SalesTab() {
                 <View key={`pd-${i}`} style={s.promoDetailRow} testID={`promo-detail-${i}`}>
                   <View style={{flex:1, minWidth:0}}>
                     <Text style={s.promoRowName} numberOfLines={1}>{d.barcode} · {d.product || d.article_type}</Text>
-                    <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person}</Text>
+                    <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person} · {(d.gross_wt || 0).toLocaleString(undefined,{maximumFractionDigits:1})} gm</Text>
                   </View>
                   <Text style={s.promoRowVal}>AED {formatNum(d.promotion_expense)}</Text>
                 </View>
@@ -1308,7 +1309,7 @@ export default function SalesTab() {
                     <View key={`det-${i}`} style={s.promoDetailRow} testID={`promo-detected-${i}`}>
                       <View style={{flex:1, minWidth:0}}>
                         <Text style={s.promoRowName} numberOfLines={1}>{d.barcode} · {d.product || d.article_type}</Text>
-                        <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person} · {d.making_discount_pct}% off making</Text>
+                        <Text style={s.promoRowSub} numberOfLines={1}>{d.branch} · {d.sales_person} · {(d.gross_wt || 0).toLocaleString(undefined,{maximumFractionDigits:1})} gm · {d.making_discount_pct}% off making</Text>
                       </View>
                       <Text style={s.promoRowVal}>AED {formatNum(d.promotion_expense)}</Text>
                     </View>
