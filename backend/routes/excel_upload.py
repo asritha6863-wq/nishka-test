@@ -262,6 +262,20 @@ def get_cell(row, col_map, *keys, default=None):
     return default
 
 
+def _text_attr(val):
+    """Reject purely-numeric values for TEXT attributes (e.g. Metal Color).
+
+    Some POS product exports omit a 'Metal Color' column; the fuzzy header
+    matcher then latched onto a numeric 'Metal' column, storing values like
+    '1504.64' as the metal colour. Blank those out so they don't pollute the
+    'By Metal Color' pivot / stock exports."""
+    s = str(val or "").strip()
+    if s and re.match(r'^-?\d+(\.\d+)?$', s):
+        return ""
+    return s
+
+
+
 def extract_sales_row(row, col_map, file_type):
     """Single source of truth for mapping ONE JewelStep Excel data row to
     normalized fields. Shared by the persistence path (`/upload`) and the
@@ -343,7 +357,7 @@ def extract_sales_row(row, col_map, file_type):
         "supplier_name": str(get_cell(row, col_map, "Supplier Name", "Supplier_Name", "Supplier") or "").strip(),
         "sub_brand": str(get_cell(row, col_map, "SUB BRAND", "Sub Brand", "Sub_Brand", "SubBrand") or "").strip(),
         "gender": str(get_cell(row, col_map, "GENDER", "Gender") or "").strip(),
-        "metal_color": str(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color") or "").strip(),
+        "metal_color": _text_attr(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color")),
         "collection": str(get_cell(row, col_map, "COLLECTION", "Collection") or "").strip(),
         "product_desc": str(get_cell(row, col_map, "Product", "Product_") or "").strip(),
         "barcode_val": str(get_cell(row, col_map, "Barcode", "Barcode_") or "").strip(),

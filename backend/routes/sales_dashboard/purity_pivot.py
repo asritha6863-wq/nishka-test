@@ -81,6 +81,29 @@ async def get_studded_purity(
     }
 
 
+def _metal_color_group_expr(field: str = "$metal_color"):
+    """Bucket empty / purely-numeric metal_color values into 'UNKNOWN'.
+
+    A bad product-catalog upload mapped a numeric column onto `metal_color`
+    for ~5k rows (values like '1504.64', '-1117.13'). Those pollute the
+    'By Metal Color' pivot and, being numeric, sort to the top of the list.
+    Collapse them into a single UNKNOWN bucket so the real colours show."""
+    return {
+        "$let": {
+            "vars": {"mc": {"$trim": {"input": {"$ifNull": [field, ""]}}}},
+            "in": {"$cond": [
+                {"$or": [
+                    {"$eq": ["$$mc", ""]},
+                    {"$regexMatch": {"input": "$$mc", "regex": r"^-?[0-9]+(\.[0-9]+)?$"}},
+                ]},
+                "UNKNOWN",
+                "$$mc",
+            ]},
+        }
+    }
+
+
+
 @router.get("/v2/purity-products")
 async def get_purity_products(
     employee_id: str = Query(...),
@@ -159,6 +182,8 @@ async def get_purity_products(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=f"group_by must be one of {sorted(GROUP_FIELDS)}")
     group_field = GROUP_FIELDS[gb_key]
+    if gb_key == "metal_color":
+        group_field = _metal_color_group_expr()
 
     _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
@@ -254,6 +279,8 @@ async def dashboard_pivot(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=f"dimension must be one of {sorted(DIM_FIELDS)}")
     group_field = DIM_FIELDS[key]
+    if key == "metal_color":
+        group_field = _metal_color_group_expr()
 
     _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
@@ -978,7 +1005,7 @@ async def get_stock_detail(
             {"$match": match_filter},
             *_home,
             {"$group": {
-                "_id": GROUPABLE[group_by],
+                "_id": (_metal_color_group_expr() if group_by == "metal_color" else GROUPABLE[group_by]),
                 "gross_wt": {"$sum": "$gross_wt"},
                 "net_amount": {"$sum": "$net_amount"},
                 "pcs": {"$sum": {"$ifNull": ["$pcs", 1]}},
