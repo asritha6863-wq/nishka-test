@@ -796,7 +796,11 @@ async function editEmployee(eid) {
   try { const mres = await fetch(API+'/masters'); mastersData = await mres.json(); } catch(e) { /* masters fetch failed; keep defaults */ }
   const mGet = (type) => (mastersData[type]||[]).map(i=>i.value);
   
-  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
+  // pt.34: DO NOT close the Edit form on backdrop click — on a wide screen the
+  // dark side-margins are easy to hit accidentally while working through this
+  // long form, which discarded all unsaved edits ("window keeps closing").
+  // Dismiss only via the × or Cancel button (matches the Create form).
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px">';
   html += '<div style="max-width:900px;margin:20px auto;background:#fff;border-radius:12px;padding:24px">';
   html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h3 style="margin:0;color:#C04365">Edit: '+u.name+' ('+eid+')</h3><button onclick="closeEmployeeModal()" style="background:none;border:none;font-size:24px;cursor:pointer">&times;</button></div>';
   
