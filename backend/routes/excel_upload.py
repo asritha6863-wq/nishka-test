@@ -262,6 +262,13 @@ def get_cell(row, col_map, *keys, default=None):
     return default
 
 
+def _numeric_str(val) -> bool:
+    """True when a cell value is purely numeric (a symptom of a mis-mapped
+    numeric column landing in a TEXT attribute like Metal Color)."""
+    s = str(val or "").strip()
+    return bool(s) and bool(re.match(r'^-?\d+(\.\d+)?$', s))
+
+
 def _text_attr(val):
     """Reject purely-numeric values for TEXT attributes (e.g. Metal Color).
 
@@ -269,10 +276,9 @@ def _text_attr(val):
     matcher then latched onto a numeric 'Metal' column, storing values like
     '1504.64' as the metal colour. Blank those out so they don't pollute the
     'By Metal Color' pivot / stock exports."""
-    s = str(val or "").strip()
-    if s and re.match(r'^-?\d+(\.\d+)?$', s):
+    if _numeric_str(val):
         return ""
-    return s
+    return str(val or "").strip()
 
 
 
@@ -358,6 +364,7 @@ def extract_sales_row(row, col_map, file_type):
         "sub_brand": str(get_cell(row, col_map, "SUB BRAND", "Sub Brand", "Sub_Brand", "SubBrand") or "").strip(),
         "gender": str(get_cell(row, col_map, "GENDER", "Gender") or "").strip(),
         "metal_color": _text_attr(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color")),
+        "metal_color_numeric_raw": _numeric_str(get_cell(row, col_map, "METAL COLOR", "Metal Color", "Metal_Color")),
         "collection": str(get_cell(row, col_map, "COLLECTION", "Collection") or "").strip(),
         "product_desc": str(get_cell(row, col_map, "Product", "Product_") or "").strip(),
         "barcode_val": str(get_cell(row, col_map, "Barcode", "Barcode_") or "").strip(),
@@ -637,6 +644,7 @@ async def upload_and_save(
         date_min = None
         date_max = None
         total_rows = 0
+        mc_numeric_raw = 0   # pt.35: column-drift detector for the Metal Color attribute
 
         for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
             f = extract_sales_row(row, col_map, file_type)
@@ -705,6 +713,8 @@ async def upload_and_save(
             sub_brand = f["sub_brand"]
             gender = f["gender"]
             metal_color = f["metal_color"]
+            if f.get("metal_color_numeric_raw"):
+                mc_numeric_raw += 1
             collection = f["collection"]
             product_desc = f["product_desc"]
             barcode_val = f["barcode_val"]
@@ -952,6 +962,19 @@ async def upload_and_save(
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
+        # pt.35 — column-drift warning: if a large share of rows had a numeric
+        # value where "Metal Color" (a text attribute) was expected, the source
+        # file's column headers are almost certainly mis-mapped. We already
+        # blanked those values; surface a warning so the admin can fix the file.
+        warnings = []
+        if total_rows > 0 and (mc_numeric_raw / total_rows) >= 0.2:
+            _pct = mc_numeric_raw / total_rows * 100
+            warnings.append(
+                f"Metal Color looks mis-mapped: {mc_numeric_raw:,} of {total_rows:,} rows "
+                f"({_pct:.0f}%) had a numeric value instead of a colour and were left blank. "
+                f"Check the source file's 'Metal Color' column header/position."
+            )
+
         return {
             "success": True,
             "file_name": file.filename,
@@ -965,6 +988,7 @@ async def upload_and_save(
             # supplier, product, barcode) refreshed in-place.
             "metadata_refreshed": refreshed_count,
             "null_date_rows": null_date_count,
+            "warnings": warnings,
             "date_range": {
                 "from": date_min,
                 "to": date_max,
@@ -2069,6 +2093,50 @@ async def cleanup_target_ghosts(
         "deleted": res.deleted_count,
         "deleted_sample": sample,
         "naive_timestamps_normalized": normalized,
+        "actor": actor,
+    }
+
+
+@router.post("/admin/fix-numeric-metal-color")
+async def fix_numeric_metal_color(
+    confirm: str = Query(..., description="Pass confirm=YES to proceed"),
+    actor: str = Query("superadmin", description="employee_id of the caller (audit)")
+):
+    """One-shot cleanup: blank out `metal_color` values in `sales_invoices`
+    that are purely numeric (e.g. '1504.64', '-1117.13') — the residue of a
+    product-catalog upload whose 'Metal Color' column was mis-mapped onto a
+    numeric column. Aggregations already bucket these as 'UNKNOWN'; this makes
+    raw line-item / export views consistent too. Safe to re-run (idempotent)."""
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to proceed")
+
+    # Authorize: only superadmin / chairman / md / coo may run this.
+    if actor and actor.lower() != "superadmin":
+        u = await db.users.find_one({"employee_id": actor}, {"_id": 0, "role": 1})
+        role = ((u or {}).get("role") or "").lower()
+        if role not in {"superadmin", "chairman", "md", "coo"}:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{role or 'unknown'}' not permitted. Need superadmin/chairman/md/coo.",
+            )
+
+    numeric_filter = {"metal_color": {"$regex": r"^\s*-?[0-9]+(\.[0-9]+)?\s*$"}}
+    before = await db.sales_invoices.count_documents(numeric_filter)
+    # Sample a few for audit visibility before wiping.
+    sample = []
+    async for d in db.sales_invoices.find(numeric_filter, {"_id": 0, "barcode": 1, "product": 1, "metal_color": 1}).limit(10):
+        sample.append(d)
+    res = await db.sales_invoices.update_many(numeric_filter, {"$set": {"metal_color": ""}})
+    # Post-cleanup health snapshot.
+    remaining = await db.sales_invoices.count_documents(numeric_filter)
+    distinct_colours = await db.sales_invoices.distinct("metal_color", {"metal_color": {"$regex": "[A-Za-z]"}})
+    return {
+        "success": True,
+        "matched": before,
+        "cleared": res.modified_count,
+        "remaining_numeric": remaining,
+        "distinct_valid_colours": len(distinct_colours),
+        "cleared_sample": sample,
         "actor": actor,
     }
 

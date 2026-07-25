@@ -315,6 +315,14 @@ async function doSalesUpload(type) {
     msg += '</span>';
     statusDiv.innerHTML = msg;
 
+    // pt.35 — surface column-drift warnings (e.g. Metal Color mis-mapped)
+    if (Array.isArray(data.warnings) && data.warnings.length) {
+      statusDiv.innerHTML += data.warnings.map(w =>
+        `<div style="margin-top:8px;padding:8px 10px;background:#FEF3C7;border:1px solid #FCD34D;border-radius:6px;color:#92400E;font-size:11px;font-weight:500">` +
+        `<i class="fa fa-exclamation-triangle"></i> ${w}</div>`
+      ).join('');
+    }
+
     // Refresh date range and branches
     const [drRes, brRes] = await Promise.all([
       fetch(API + '/excel-upload/date-range'),

@@ -1146,6 +1146,26 @@ async function runTargetBackfill() {
   }
 }
 
+async function runMetalColorFix() {
+  const out = document.getElementById('target-admin-result');
+  if (!confirm('Blank out numeric Metal Color values (e.g. 1504.64) left by a mis-mapped upload? Aggregations already bucket these as UNKNOWN; this cleans raw line-item / export views too. Safe to re-run.')) return;
+  if (out) out.innerHTML = '<span style="color:#64748b">Fixing numeric Metal Color…</span>';
+  try {
+    const actor = (window.user && window.user.employee_id) || 'superadmin';
+    const r = await fetch(`${API}/excel-upload/admin/fix-numeric-metal-color?confirm=YES&actor=${encodeURIComponent(actor)}`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    if (out) out.innerHTML =
+      `<span style="color:#15803d;font-weight:600">✓ Metal Color cleaned.</span> ` +
+      `Cleared <b>${d.cleared}</b> of ${d.matched} numeric values. ` +
+      `<b>${d.distinct_valid_colours}</b> valid colours remain` +
+      (d.remaining_numeric ? ` · <span style="color:#b45309">${d.remaining_numeric} still numeric</span>` : '') + `.`;
+  } catch (e) {
+    if (out) out.innerHTML = `<span style="color:#b91c1c">✗ ${e.message}</span>`;
+  }
+}
+
+
 async function upload(type, prefix) {
   const input = document.getElementById(prefix+'-file');
   const month = document.getElementById(prefix+'-month').value;
