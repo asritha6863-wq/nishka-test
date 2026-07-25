@@ -644,7 +644,16 @@ async def upload_and_save(
         date_min = None
         date_max = None
         total_rows = 0
-        mc_numeric_raw = 0   # pt.35: column-drift detector for the Metal Color attribute
+        # pt.37: per-attribute column-health tally (blank / numeric-drift) so a
+        # future POS-export format change is caught right after upload.
+        _HEALTH_ATTRS = [
+            ("metal_color", "Metal Color"),
+            ("sub_brand", "Sub-Brand"),
+            ("collection", "Collection"),
+            ("gender", "Gender"),
+            ("supplier_name", "Supplier"),
+        ]
+        col_health = {a: {"blank": 0, "numeric": 0} for a, _ in _HEALTH_ATTRS}
 
         for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
             f = extract_sales_row(row, col_map, file_type)
@@ -713,8 +722,18 @@ async def upload_and_save(
             sub_brand = f["sub_brand"]
             gender = f["gender"]
             metal_color = f["metal_color"]
-            if f.get("metal_color_numeric_raw"):
-                mc_numeric_raw += 1
+            for _attr, _ in _HEALTH_ATTRS:
+                if _attr == "metal_color":
+                    _is_num = bool(f.get("metal_color_numeric_raw"))
+                    _is_blank = (not metal_color) and not _is_num
+                else:
+                    _v = str(f.get(_attr) or "").strip()
+                    _is_num = _numeric_str(_v)
+                    _is_blank = (_v == "")
+                if _is_num:
+                    col_health[_attr]["numeric"] += 1
+                elif _is_blank:
+                    col_health[_attr]["blank"] += 1
             collection = f["collection"]
             product_desc = f["product_desc"]
             barcode_val = f["barcode_val"]
@@ -962,18 +981,27 @@ async def upload_and_save(
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
-        # pt.35 — column-drift warning: if a large share of rows had a numeric
-        # value where "Metal Color" (a text attribute) was expected, the source
-        # file's column headers are almost certainly mis-mapped. We already
-        # blanked those values; surface a warning so the admin can fix the file.
+        # pt.37 — per-column health summary + drift warnings. A high numeric%
+        # on a text attribute means the source file's column headers drifted.
+        column_health = []
         warnings = []
-        if total_rows > 0 and (mc_numeric_raw / total_rows) >= 0.2:
-            _pct = mc_numeric_raw / total_rows * 100
-            warnings.append(
-                f"Metal Color looks mis-mapped: {mc_numeric_raw:,} of {total_rows:,} rows "
-                f"({_pct:.0f}%) had a numeric value instead of a colour and were left blank. "
-                f"Check the source file's 'Metal Color' column header/position."
-            )
+        for _attr, _label in _HEALTH_ATTRS:
+            if total_rows <= 0:
+                break
+            nb = col_health[_attr]["numeric"]
+            bl = col_health[_attr]["blank"]
+            np = nb / total_rows * 100
+            bp = bl / total_rows * 100
+            column_health.append({
+                "field": _attr, "label": _label,
+                "numeric": nb, "blank": bl,
+                "numeric_pct": round(np, 1), "blank_pct": round(bp, 1),
+            })
+            if np >= 20:
+                warnings.append(
+                    f"{_label} looks mis-mapped: {nb:,} of {total_rows:,} rows ({np:.0f}%) "
+                    f"had a numeric value where text was expected — check the source file's '{_label}' column."
+                )
 
         return {
             "success": True,
@@ -989,6 +1017,7 @@ async def upload_and_save(
             "metadata_refreshed": refreshed_count,
             "null_date_rows": null_date_count,
             "warnings": warnings,
+            "column_health": column_health,
             "date_range": {
                 "from": date_min,
                 "to": date_max,
