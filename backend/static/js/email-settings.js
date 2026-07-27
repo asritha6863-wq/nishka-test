@@ -556,11 +556,16 @@ async function _esTestSalesReport() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    // Show WHICH branches the test report covered so you can confirm the right
+    // store was targeted before the real WhatsApp goes out.
+    const scopeChip = data.scope
+      ? ' <span style="display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:#EEF2FF;color:#4338CA;font-weight:700;font-size:11px">Scope: ' + data.scope + '</span>'
+      : '';
     if (data.suppressed) {
-      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">' + (data.message || 'Suppressed in preview.') + '</span>';
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">' + (data.message || 'Suppressed in preview.') + '</span>' + scopeChip;
     } else if (data.ok) {
       const who = data.name ? (data.name + ' (' + data.phone + ')') : data.phone;
-      t.innerHTML = '<span style="color:#10B981;font-weight:600">✔ Test report sent to ' + who + ' — check the Activity Log below for the OK row.</span>';
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">✔ Test report sent to ' + who + ' — check the Activity Log below for the OK row.</span>' + scopeChip;
     } else {
       t.innerHTML = '<span style="color:#DC2626">Test failed: ' + (data.error || 'unknown') + '</span>';
     }
