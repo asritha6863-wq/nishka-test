@@ -866,8 +866,66 @@ async function loadSalesUploadHistory() {
     });
     html += '</tbody></table>';
     html += '<div style="margin-top:10px;text-align:right"><button onclick="fixAllRecords()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;
+    renderDataQualityTrend();
   } catch(e) { /* ignore */ }
+}
+
+
+async function renderDataQualityTrend() {
+  const host = document.getElementById('sa-data-quality');
+  if (!host) return;
+  try {
+    const res = await fetch(API + '/excel-upload/data-quality-history?limit=20');
+    if (!res.ok) { host.innerHTML = ''; return; }
+    const d = await res.json();
+    if (!d.uploads || d.uploads.length < 2) {
+      host.innerHTML = '<p style="color:#94a3b8;font-size:11px;margin-top:12px">Data-quality trend appears after 2+ uploads with health snapshots.</p>';
+      return;
+    }
+    const N = d.uploads.length;
+    const spark = (vals, color) => {
+      const W = 130, H = 26, mx = 100;
+      const xs = i => (N <= 1 ? 0 : (i / (N - 1)) * (W - 2)) + 1;
+      const ys = v => H - 2 - ((Math.max(0, Math.min(mx, v)) / mx) * (H - 4));
+      let path = '', started = false, lastPt = null;
+      vals.forEach((v, i) => {
+        if (v == null) return;
+        const cmd = started ? 'L' : 'M';
+        path += `${cmd}${xs(i).toFixed(1)},${ys(v).toFixed(1)} `;
+        started = true; lastPt = [xs(i), ys(v)];
+      });
+      const dot = lastPt ? `<circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="2" fill="${color}"/>` : '';
+      return `<svg width="${W}" height="${H}" style="vertical-align:middle;background:#F8FAFC;border-radius:3px"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.5"/>${dot}</svg>`;
+    };
+    const rows = d.fields.map(f => {
+      const numVals = d.uploads.map(u => (u.health[f.field] || {}).numeric_pct);
+      const blankVals = d.uploads.map(u => (u.health[f.field] || {}).blank_pct);
+      const lastNum = numVals[numVals.length - 1];
+      const lastBlank = blankVals[blankVals.length - 1];
+      const bad = (lastNum >= 20) || (lastBlank >= 50);
+      return `<tr>
+        <td style="padding:4px 10px 4px 0;color:#334155;font-weight:${bad ? '700' : '500'}">${bad ? '<span style="color:#b91c1c">&#9888;</span> ' : ''}${f.label}</td>
+        <td style="padding:4px 6px">${spark(numVals, '#b91c1c')}</td>
+        <td style="padding:4px 10px;text-align:right;color:${lastNum >= 20 ? '#b91c1c' : '#94a3b8'};font-weight:${lastNum >= 20 ? '600' : '400'}">${lastNum == null ? '-' : lastNum + '%'}</td>
+        <td style="padding:4px 6px">${spark(blankVals, '#b45309')}</td>
+        <td style="padding:4px 10px;text-align:right;color:${lastBlank >= 50 ? '#b45309' : '#94a3b8'};font-weight:${lastBlank >= 50 ? '600' : '400'}">${lastBlank == null ? '-' : lastBlank + '%'}</td>
+      </tr>`;
+    }).join('');
+    host.innerHTML = `<div style="margin-top:16px" data-testid="data-quality-panel">
+      <h4 style="margin:0 0 6px;font-size:14px;font-weight:600;color:#1a1a2e">Data Quality — attribute mapping (last ${N} uploads)</h4>
+      <table style="border-collapse:collapse;font-size:11px">
+        <thead><tr style="color:#64748b">
+          <th style="text-align:left;padding:2px 10px 2px 0">Attribute</th>
+          <th style="padding:2px 6px">Numeric% trend</th><th style="padding:2px 10px">now</th>
+          <th style="padding:2px 6px">Blank% trend</th><th style="padding:2px 10px">now</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div style="font-size:10px;color:#94a3b8;margin-top:4px">Red = % numeric (column likely mis-mapped). Amber = % blank (column missing). Oldest &#8594; newest.</div>
+    </div>`;
+  } catch (e) { /* ignore */ }
 }
 
 

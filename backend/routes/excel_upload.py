@@ -1812,6 +1812,46 @@ async def get_upload_history(limit: int = 10):
     return {"uploads": uploads}
 
 
+@router.get("/data-quality-history")
+async def get_data_quality_history(limit: int = 20):
+    """Column-health timeline for the admin 'Data Quality' view — the last N
+    uploads (returned oldest→newest) that carry a `column_health` snapshot, so
+    the portal can chart each attribute's numeric%/blank% trend across uploads."""
+    docs = []
+    async for doc in db[UPLOAD_HISTORY].find(
+        {"column_health": {"$exists": True, "$ne": []}}
+    ).sort("created_at", -1).limit(max(1, min(limit, 100))):
+        docs.append(doc)
+    docs.reverse()  # chronological (oldest first)
+
+    # Canonical field order/labels taken from the most recent snapshot.
+    fields = []
+    seen = set()
+    for d in reversed(docs):  # newest first for label source
+        for c in d.get("column_health", []):
+            f = c.get("field")
+            if f and f not in seen:
+                seen.add(f)
+                fields.append({"field": f, "label": c.get("label") or f})
+
+    uploads = []
+    for d in docs:
+        hmap = {c.get("field"): c for c in d.get("column_health", [])}
+        uploads.append({
+            "file_name": d.get("file_name"),
+            "file_type": d.get("file_type"),
+            "created_at": d.get("created_at"),
+            "total_rows": d.get("total_rows"),
+            "health": {
+                f["field"]: {
+                    "numeric_pct": (hmap.get(f["field"]) or {}).get("numeric_pct"),
+                    "blank_pct": (hmap.get(f["field"]) or {}).get("blank_pct"),
+                } for f in fields
+            },
+        })
+    return {"fields": fields, "uploads": uploads}
+
+
 @router.get("/last-upload")
 async def get_last_upload():
     """Compact "when was the last Sales Excel uploaded?" widget data —
