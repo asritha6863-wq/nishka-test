@@ -1,5 +1,5 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../constants/Colors';
@@ -7,7 +7,8 @@ import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { BackButton } from '../components/BackButton';
 
-type Msg = { role: 'user' | 'assistant'; text: string; error?: boolean };
+type Msg = { role: 'user' | 'assistant'; text: string; error?: boolean; data?: any; intent?: string };
+type Bar = { label: string; sub?: string; value: number };
 
 const SUGGESTIONS = [
   'Who are the top 5 GP performers this month?',
@@ -16,14 +17,76 @@ const SUGGESTIONS = [
   'Which salespeople are below target in HAMDAN?',
 ];
 
+// Intents whose live data can be rendered as a bar chart. Non-chartable
+// answers (e.g. a single person's incentive, employee lookup) get no button.
+const CHARTABLE = new Set(['top_performers', 'branch_performance', 'daily_sales', 'walk_ins']);
+
+const money = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US');
+
+function buildSeries(intent?: string, data?: any): { bars: Bar[]; caption: string } | null {
+  if (!intent || !data || !CHARTABLE.has(intent)) return null;
+  let bars: Bar[] = [];
+  let caption = '';
+  if (intent === 'top_performers') {
+    const metric = data.metric === 'sales' ? 'sales' : 'gp';
+    caption = metric === 'sales' ? 'Sales (AED)' : 'Gross Profit (AED)';
+    bars = (data.results || []).map((r: any) => ({ label: r.name, sub: r.branch, value: Number(r[metric]) || 0 }));
+  } else if (intent === 'branch_performance') {
+    caption = 'Gross Profit (AED)';
+    bars = (data.branches || []).map((b: any) => ({ label: b.branch, value: Number(b.gp) || 0 }));
+  } else if (intent === 'daily_sales') {
+    caption = `Gross Profit (AED)${data.date ? ` · ${data.date}` : ''}`;
+    bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.gp) || 0 }));
+  } else if (intent === 'walk_ins') {
+    caption = `Walk-ins${data.date ? ` · ${data.date}` : ''}`;
+    bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.walk_ins) || 0 }));
+  }
+  bars = bars.filter((b) => b.label);
+  if (bars.length < 1 || !bars.some((b) => b.value > 0)) return null;
+  return { bars: bars.slice(0, 8), caption };
+}
+
+const isMoney = (caption: string) => caption.includes('AED');
+
+const BarChartInline = ({ bars, caption }: { bars: Bar[]; caption: string }) => {
+  const max = Math.max(...bars.map((b) => b.value), 1);
+  const fmt = (n: number) => (isMoney(caption) ? money(n) : (Number(n) || 0).toLocaleString('en-US'));
+  return (
+    <View style={styles.chartWrap} testID="ai-chart">
+      <Text style={styles.chartCaption}>{caption}</Text>
+      {bars.map((b, i) => (
+        <View key={i} style={styles.chartRow} testID={`ai-chart-bar-${i}`}>
+          <View style={styles.chartLabelWrap}>
+            <Text style={styles.chartLabel} numberOfLines={1}>{b.label}</Text>
+            {b.sub ? <Text style={styles.chartSub} numberOfLines={1}>{b.sub}</Text> : null}
+          </View>
+          <View style={styles.chartBarTrack}>
+            <View style={[styles.chartBarFill, { width: (`${Math.max((b.value / max) * 100, 2)}%` as any) }]} />
+          </View>
+          <Text style={styles.chartValue}>{fmt(b.value)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+};
+
 export default function AiSearchScreen() {
   const { user } = useAuthStore();
   const [query, setQuery] = useState('');
   const [messages, setMessages] = useState<Msg[]>([]);
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
+  const [chartOpen, setChartOpen] = useState<Record<number, boolean>>({});
   const sessionId = useRef<string | undefined>(undefined);
   const scrollRef = useRef<ScrollView>(null);
+
+  const toggleChart = useCallback((i: number) => setChartOpen((o) => ({ ...o, [i]: !o[i] })), []);
+
+  const shareToWhatsApp = useCallback((text: string) => {
+    const header = `*Nishka One*\n${new Date().toLocaleDateString('en-GB')}\n\n`;
+    const url = `https://wa.me/?text=${encodeURIComponent(header + text)}`;
+    Linking.openURL(url).catch(() => { /* silent — WhatsApp may not be installed */ });
+  }, []);
 
   const loadRecent = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -47,7 +110,10 @@ export default function AiSearchScreen() {
         employee_id: user.employee_id, query: question, session_id: sessionId.current,
       });
       sessionId.current = res.data?.session_id || sessionId.current;
-      setMessages((m) => [...m, { role: 'assistant', text: res.data?.answer || 'No answer.' }]);
+      setMessages((m) => [...m, {
+        role: 'assistant', text: res.data?.answer || 'No answer.',
+        data: res.data?.data, intent: res.data?.intent,
+      }]);
     } catch (e: any) {
       const detail = e?.response?.data?.detail || 'Something went wrong. Please try again.';
       setMessages((m) => [...m, { role: 'assistant', text: detail, error: true }]);
@@ -96,13 +162,33 @@ export default function AiSearchScreen() {
               )}
             </View>
           ) : (
-            messages.map((m, i) => (
-              <View key={i} style={[styles.bubbleRow, m.role === 'user' ? styles.rowRight : styles.rowLeft]}>
-                <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.aiBubble, m.error && styles.errBubble]} testID={`ai-msg-${m.role}-${i}`}>
-                  <Text style={[styles.bubbleText, m.role === 'user' && { color: '#fff' }, m.error && { color: '#B91C1C' }]}>{m.text}</Text>
+            messages.map((m, i) => {
+              const series = (m.role === 'assistant' && !m.error) ? buildSeries(m.intent, m.data) : null;
+              return (
+                <View key={i} style={[styles.bubbleRow, m.role === 'user' ? styles.rowRight : styles.rowLeft]}>
+                  <View style={styles.msgCol}>
+                    <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.aiBubble, m.error && styles.errBubble]} testID={`ai-msg-${m.role}-${i}`}>
+                      <Text style={[styles.bubbleText, m.role === 'user' && { color: '#fff' }, m.error && { color: '#B91C1C' }]}>{m.text}</Text>
+                    </View>
+                    {m.role === 'assistant' && !m.error && (
+                      <View style={styles.actionRow} testID={`ai-actions-${i}`}>
+                        {series && (
+                          <TouchableOpacity style={styles.actionBtn} onPress={() => toggleChart(i)} testID={`ai-chart-btn-${i}`}>
+                            <Ionicons name="bar-chart-outline" size={15} color="#7C3AED" />
+                            <Text style={styles.actionText}>{chartOpen[i] ? 'Hide chart' : 'Chart it'}</Text>
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity style={styles.actionBtn} onPress={() => shareToWhatsApp(m.text)} testID={`ai-share-btn-${i}`}>
+                          <Ionicons name="logo-whatsapp" size={15} color="#25D366" />
+                          <Text style={styles.actionText}>Share to WhatsApp</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                    {series && chartOpen[i] && <BarChartInline bars={series.bars} caption={series.caption} />}
+                  </View>
                 </View>
-              </View>
-            ))
+              );
+            })
           )}
           {loading && (
             <View style={[styles.bubbleRow, styles.rowLeft]}>
@@ -158,12 +244,25 @@ const styles = StyleSheet.create({
   bubbleRow: { marginBottom: 10, flexDirection: 'row' },
   rowRight: { justifyContent: 'flex-end' },
   rowLeft: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '86%', borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14 },
-  userBubble: { backgroundColor: '#7C3AED', borderTopRightRadius: 4 },
+  msgCol: { maxWidth: '88%' },
+  bubble: { borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14, alignSelf: 'flex-start' },
+  userBubble: { backgroundColor: '#7C3AED', borderTopRightRadius: 4, alignSelf: 'flex-end' },
   aiBubble: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECECF2', borderTopLeftRadius: 4 },
   errBubble: { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' },
   bubbleText: { fontSize: 14, color: Colors.text, lineHeight: 20 },
   thinking: { fontSize: 13, color: '#7C3AED', fontWeight: '600' },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6, marginLeft: 2 },
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 20, paddingVertical: 6, paddingHorizontal: 11 },
+  actionText: { fontSize: 12.5, fontWeight: '700', color: Colors.text },
+  chartWrap: { marginTop: 8, marginLeft: 2, backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECECF2', borderRadius: 12, padding: 12 },
+  chartCaption: { fontSize: 11, fontWeight: '800', color: '#7C3AED', letterSpacing: 0.5, marginBottom: 10, textTransform: 'uppercase' },
+  chartRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 9 },
+  chartLabelWrap: { width: 96, paddingRight: 8 },
+  chartLabel: { fontSize: 11.5, fontWeight: '700', color: Colors.text },
+  chartSub: { fontSize: 9.5, color: Colors.textSecondary },
+  chartBarTrack: { flex: 1, height: 16, backgroundColor: '#F1EDFA', borderRadius: 8, overflow: 'hidden' },
+  chartBarFill: { height: 16, backgroundColor: '#7C3AED', borderRadius: 8 },
+  chartValue: { width: 78, textAlign: 'right', fontSize: 11.5, fontWeight: '700', color: Colors.text },
   inputBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#EEE' },
   input: { flex: 1, backgroundColor: '#F2F2F7', borderRadius: 22, paddingHorizontal: 16, paddingVertical: Platform.OS === 'ios' ? 12 : 8, fontSize: 14, color: Colors.text },
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center' },

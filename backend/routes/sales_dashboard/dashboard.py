@@ -895,6 +895,17 @@ async def get_dashboard_v2(
                 }},
                 {"$sort": {"net_amount": -1}}
             ],
+            # pt.43 — Coins/Bars (GCGB) split by purity so leadership can see
+            # how much of the coins line is 24K vs 22K (net turnover + weight).
+            "gcgb_by_purity": [
+                {"$match": {"article_type": "GCGB"}},
+                {"$group": {
+                    "_id": "$purity",
+                    "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+                }},
+                {"$sort": {"net_amount": -1}}
+            ],
             "studded_by_purity": [
                 {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
                 {"$group": {
@@ -1045,6 +1056,21 @@ async def get_dashboard_v2(
             "discount_pct": round(gp_discount / gp_net * 100, 2) if gp_net > 0 else 0,
         }
 
+    # pt.43 — Coins/Bars (GCGB) purity split (24K vs 22K) for the "of which
+    # 24K" sub-figure under the Coins & Bars line on the Sales Dashboard.
+    coins_purity_breakdown = {}
+    coins_turnover = 0.0
+    coins_weight = 0.0
+    for cp in facets.get("gcgb_by_purity", []):
+        purity_label = cp["_id"] or "OTHER"
+        cp_net = round(cp.get("net_amount", 0), 2)
+        cp_wt = round(cp.get("gross_wt", 0), 3)
+        coins_purity_breakdown[purity_label] = {"net_amount": cp_net, "gross_wt": cp_wt}
+        coins_turnover += cp_net
+        coins_weight += cp_wt
+    coins_turnover = round(coins_turnover, 2)
+    coins_weight = round(coins_weight, 3)
+
     # Studded purity breakdown (18K, 14K, etc.) — profit by karat
     studded_purity_data = facets.get("studded_by_purity", [])
     studded_purity_breakdown = {}
@@ -1113,6 +1139,10 @@ async def get_dashboard_v2(
         "studded_turnover": studded_turnover,
         "gjw_weight": gjw_weight,
         "gcgb_weight": gcgb_weight,
+        # pt.43 — Coins/Bars (GCGB) turnover, weight + 24K/22K purity split.
+        "coins_turnover": coins_turnover,
+        "coins_weight": coins_weight,
+        "coins_purity_breakdown": coins_purity_breakdown,
         "gold_bills": gold_bills,
         "studded_bills": studded_bills,
         "avg_studded": avg_studded,

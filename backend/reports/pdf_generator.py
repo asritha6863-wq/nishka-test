@@ -550,6 +550,18 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ]))
         elements.append(Spacer(1, 6))
         elements.append(tiles_table)
+        # pt.43 — Confidence line right under the KPI headline so a
+        # branch-scoped recipient instantly trusts the numbers are their
+        # store(s) only (user-approved improvement).
+        if branches_selected:
+            _covers = (", ".join(branches_selected) if len(branches_selected) <= 3
+                       else f"All {len(branches_selected)} branches")
+        else:
+            _covers = "All branches"
+        _covers_style = ParagraphStyle(
+            "KpiCovers", parent=styles["Normal"], fontSize=8.5,
+            textColor=colors.HexColor("#6B7280"), alignment=1, spaceBefore=5)
+        elements.append(Paragraph(f"This report covers: <b>{_covers}</b>", _covers_style))
         elements.append(Spacer(1, 14))
 
         # ============ TARGETS — MTD & YTD ============

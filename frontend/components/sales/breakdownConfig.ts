@@ -13,12 +13,21 @@ export function getBreakdownConfig(type: string, kpi: any) {
               name: `  ${purityKey}`, display: `AED ${formatNum(val?.net_amount||0)}`, pct: pct(val?.net_amount||0, kpi.gold_turnover||0), indent: true
             }))
         : [];
+      // pt.43 — Coins & Bars (GCGB) turnover line + "of which 24K / 22K".
+      const coinsTurnover = kpi.coins_turnover || 0;
+      const cpb = kpi.coins_purity_breakdown || {};
+      const coinsTurnoverItems = coinsTurnover > 0 ? [
+        {name:'Coins & Bars (GCGB)', display:`AED ${formatNum(coinsTurnover)}`, pct: pct(coinsTurnover, kpi.turnover_net||0)},
+        ...(cpb['24K']?.net_amount ? [{name:'  of which 24K', display:`AED ${formatNum(cpb['24K'].net_amount)}`, pct: pct(cpb['24K'].net_amount, coinsTurnover), indent: true}] : []),
+        ...(cpb['22K']?.net_amount ? [{name:'  of which 22K', display:`AED ${formatNum(cpb['22K'].net_amount)}`, pct: pct(cpb['22K'].net_amount, coinsTurnover), indent: true}] : []),
+      ] : [];
       return {
         title: 'Turnover Breakdown', totalLabel: 'Total Turnover (Net)',
         totalDisplay: `AED ${formatNum(kpi.turnover_net||0)}`,
         items: [
           {name:'Gold Turnover', display:`AED ${formatNum(kpi.gold_turnover||0)}`, pct: pct(kpi.gold_turnover||0, kpi.turnover_net||0)},
           ...goldPurityItems,
+          ...coinsTurnoverItems,
           {name:'Studded Turnover', display:`AED ${formatNum(kpi.studded_turnover||0)}`, pct: pct(kpi.studded_turnover||0, kpi.turnover_net||0)},
         ]
       };
@@ -41,10 +50,18 @@ export function getBreakdownConfig(type: string, kpi: any) {
               name: purityKey, display: `${(val?.gross_wt||0).toFixed(3)} gm`, pct: pct(val?.gross_wt||0, kpi.total_gold_weight||0), drillPurity: purityKey
             }))
         : [];
+      // pt.43 — Coins & Bars (GCGB) weight line + "of which 24K / 22K".
+      const coinsWeight = kpi.coins_weight || 0;
+      const cpbW = kpi.coins_purity_breakdown || {};
+      const coinsWeightItems = coinsWeight > 0 ? [
+        {name:'Coins & Bars (GCGB)', display:`${coinsWeight.toFixed(3)} gm`, pct: pct(coinsWeight, kpi.total_gold_weight||0)},
+        ...(cpbW['24K']?.gross_wt ? [{name:'  of which 24K', display:`${cpbW['24K'].gross_wt.toFixed(3)} gm`, pct: pct(cpbW['24K'].gross_wt, coinsWeight), indent: true}] : []),
+        ...(cpbW['22K']?.gross_wt ? [{name:'  of which 22K', display:`${cpbW['22K'].gross_wt.toFixed(3)} gm`, pct: pct(cpbW['22K'].gross_wt, coinsWeight), indent: true}] : []),
+      ] : [];
       return {
         title: 'Gold Weight Breakdown', totalLabel: 'Total Gold Gross Weight',
         totalDisplay: `${(kpi.total_gold_weight||0).toFixed(3)} gm`,
-        items: purityItems
+        items: [...purityItems, ...coinsWeightItems]
       };
     }
     case 'avg_gold_wt':
