@@ -323,26 +323,38 @@ async function doSalesUpload(type) {
       ).join('');
     }
 
-    // pt.37 — compact per-column health summary (blank% / numeric%) so any
-    // future POS-export mapping drift is visible immediately after upload.
+    // pt.37/pt.38 — per-column health summary (blank%/numeric%) + trend vs the
+    // previous upload, so a POS-export mapping drift is visible immediately.
     if (Array.isArray(data.column_health) && data.column_health.length) {
+      const trendMap = {};
+      (data.column_health_trend || []).forEach(t => { trendMap[t.field] = t; });
+      const arrow = (delta) => {
+        if (delta == null || Math.abs(delta) < 1) return '';
+        const up = delta > 0;  // more numeric/blank = worse
+        return `<span style="color:${up?'#b91c1c':'#15803d'};font-weight:600"> ${up?'&#9650;':'&#9660;'}${Math.abs(delta)}%</span>`;
+      };
       const rows = data.column_health.map(c => {
+        const t = trendMap[c.field];
         const numBad = c.numeric_pct >= 20;
         const blankBad = c.blank_pct >= 50;
-        const col = numBad ? '#b91c1c' : (blankBad ? '#b45309' : '#15803d');
+        const col = (numBad || blankBad) ? '#b91c1c' : '#15803d';
         const icon = (numBad || blankBad) ? '&#9888;' : '&#10003;';
         return `<tr>
           <td style="padding:2px 10px 2px 0;color:#334155">${c.label}</td>
-          <td style="padding:2px 10px;text-align:right;color:${blankBad?'#b45309':'#94a3b8'}">${c.blank_pct}% blank</td>
-          <td style="padding:2px 10px;text-align:right;color:${numBad?'#b91c1c':'#94a3b8'}">${c.numeric_pct}% numeric</td>
+          <td style="padding:2px 10px;text-align:right;color:${blankBad?'#b45309':'#94a3b8'}">${c.blank_pct}% blank${t?arrow(t.blank_pct_delta):''}</td>
+          <td style="padding:2px 10px;text-align:right;color:${numBad?'#b91c1c':'#94a3b8'}">${c.numeric_pct}% numeric${t?arrow(t.numeric_pct_delta):''}</td>
           <td style="padding:2px 0;color:${col};font-weight:700">${icon}</td>
         </tr>`;
       }).join('');
       const anyBad = data.column_health.some(c => c.numeric_pct >= 20 || c.blank_pct >= 50);
-      statusDiv.innerHTML += `<details style="margin-top:8px" ${anyBad?'open':''}>
+      const anyTrendUp = (data.column_health_trend||[]).some(t => (t.numeric_pct_delta||0) >= 5 || (t.blank_pct_delta||0) >= 10);
+      const prevNote = data.column_health_prev_file
+        ? `<div style="font-size:10px;color:#94a3b8;margin-top:2px">Trend vs last upload: ${data.column_health_prev_file}</div>` : '';
+      statusDiv.innerHTML += `<details style="margin-top:8px" ${(anyBad||anyTrendUp)?'open':''}>
         <summary style="cursor:pointer;font-size:11px;color:#475569;font-weight:600">Column health (attribute mapping)</summary>
         <table style="margin-top:6px;font-size:11px;border-collapse:collapse">${rows}</table>
-        <div style="font-size:10px;color:#94a3b8;margin-top:4px">High numeric% = column likely mis-mapped. High blank% = column missing in the file.</div>
+        ${prevNote}
+        <div style="font-size:10px;color:#94a3b8;margin-top:4px">High numeric% = column likely mis-mapped. High blank% = column missing. &#9650; = worse vs last upload.</div>
       </details>`;
     }
 

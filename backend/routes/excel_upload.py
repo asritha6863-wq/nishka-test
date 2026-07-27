@@ -916,6 +916,50 @@ async def upload_and_save(
         await db[SALES_COLLECTION].create_index("sales_person")
         await db[SALES_COLLECTION].create_index([("date", 1), ("branch", 1)])
 
+        # pt.37 — per-column health summary (blank%/numeric%) + drift warnings.
+        column_health = []
+        warnings = []
+        for _attr, _label in _HEALTH_ATTRS:
+            if total_rows <= 0:
+                break
+            nb = col_health[_attr]["numeric"]; bl = col_health[_attr]["blank"]
+            np = nb / total_rows * 100; bp = bl / total_rows * 100
+            column_health.append({
+                "field": _attr, "label": _label,
+                "numeric": nb, "blank": bl,
+                "numeric_pct": round(np, 1), "blank_pct": round(bp, 1),
+            })
+            if np >= 20:
+                warnings.append(
+                    f"{_label} looks mis-mapped: {nb:,} of {total_rows:,} rows ({np:.0f}%) "
+                    f"had a numeric value where text was expected — check the source file's '{_label}' column."
+                )
+
+        # pt.38 — trend vs the PREVIOUS upload of the same file_type so the admin
+        # sees exactly which upload a format drift crept in on (not just current).
+        column_health_trend = []
+        prev_snap = None
+        try:
+            prev_snap = await db[UPLOAD_HISTORY].find_one(
+                {"file_type": file_type, "column_health": {"$exists": True, "$ne": []}},
+                sort=[("created_at", -1)],
+                projection={"column_health": 1, "file_name": 1, "created_at": 1},
+            )
+        except Exception:
+            prev_snap = None
+        _prev_map = {c.get("field"): c for c in (prev_snap or {}).get("column_health", [])}
+        for c in column_health:
+            p = _prev_map.get(c["field"])
+            if not p:
+                continue
+            column_health_trend.append({
+                "field": c["field"], "label": c["label"],
+                "numeric_pct": c["numeric_pct"], "numeric_pct_prev": p.get("numeric_pct"),
+                "numeric_pct_delta": round(c["numeric_pct"] - (p.get("numeric_pct") or 0), 1),
+                "blank_pct": c["blank_pct"], "blank_pct_prev": p.get("blank_pct"),
+                "blank_pct_delta": round(c["blank_pct"] - (p.get("blank_pct") or 0), 1),
+            })
+
         # Save upload history
         history_doc = {
             "upload_id": batch_id,
@@ -926,6 +970,8 @@ async def upload_and_save(
             "duplicates_skipped": duplicate_count,
             "date_range": {"from": date_min, "to": date_max},
             "branches": sorted(branch_set),
+            # pt.38 — persist the column-health snapshot for trend comparison.
+            "column_health": column_health,
             "created_by": created_by,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
@@ -981,28 +1027,6 @@ async def upload_and_save(
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
-        # pt.37 — per-column health summary + drift warnings. A high numeric%
-        # on a text attribute means the source file's column headers drifted.
-        column_health = []
-        warnings = []
-        for _attr, _label in _HEALTH_ATTRS:
-            if total_rows <= 0:
-                break
-            nb = col_health[_attr]["numeric"]
-            bl = col_health[_attr]["blank"]
-            np = nb / total_rows * 100
-            bp = bl / total_rows * 100
-            column_health.append({
-                "field": _attr, "label": _label,
-                "numeric": nb, "blank": bl,
-                "numeric_pct": round(np, 1), "blank_pct": round(bp, 1),
-            })
-            if np >= 20:
-                warnings.append(
-                    f"{_label} looks mis-mapped: {nb:,} of {total_rows:,} rows ({np:.0f}%) "
-                    f"had a numeric value where text was expected — check the source file's '{_label}' column."
-                )
-
         return {
             "success": True,
             "file_name": file.filename,
@@ -1018,6 +1042,8 @@ async def upload_and_save(
             "null_date_rows": null_date_count,
             "warnings": warnings,
             "column_health": column_health,
+            "column_health_trend": column_health_trend,
+            "column_health_prev_file": (prev_snap or {}).get("file_name"),
             "date_range": {
                 "from": date_min,
                 "to": date_max,
