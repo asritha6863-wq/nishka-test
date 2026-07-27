@@ -1934,10 +1934,38 @@ async def get_last_upload():
     if candidates:
         overall = max(candidates, key=lambda d: d.get("created_at") or "")
 
+    # pt.41 — pairing gap: Gold & Diamond are uploaded as a daily pair. Flag when
+    # the latest business date differs between them (one side lags or is missing),
+    # so a half-finished daily upload is caught immediately.
+    def _to_date(doc):
+        return ((doc or {}).get("date_range") or {}).get("to")
+
+    def _ddmmyyyy(s):
+        p = str(s or "").split("-")
+        return f"{p[2][:2]}/{p[1]}/{p[0]}" if len(p) == 3 else (s or "")
+
+    g_date = _to_date(gold)
+    d_date = _to_date(diamond)
+    pairing = {"gap": False, "message": None}
+    if gold and not diamond:
+        pairing = {"gap": True, "missing": "diamond", "date": g_date,
+                   "message": f"Diamond never uploaded — only Gold exists (latest {_ddmmyyyy(g_date)})."}
+    elif diamond and not gold:
+        pairing = {"gap": True, "missing": "gold", "date": d_date,
+                   "message": f"Gold never uploaded — only Diamond exists (latest {_ddmmyyyy(d_date)})."}
+    elif gold and diamond and g_date and d_date and g_date != d_date:
+        if g_date > d_date:
+            pairing = {"gap": True, "missing": "diamond", "date": g_date,
+                       "message": f"Diamond missing for {_ddmmyyyy(g_date)} — Gold is uploaded through {_ddmmyyyy(g_date)} but Diamond only through {_ddmmyyyy(d_date)}."}
+        else:
+            pairing = {"gap": True, "missing": "gold", "date": d_date,
+                       "message": f"Gold missing for {_ddmmyyyy(d_date)} — Diamond is uploaded through {_ddmmyyyy(d_date)} but Gold only through {_ddmmyyyy(g_date)}."}
+
     return {
         "gold": gold,
         "diamond": diamond,
         "overall": overall,
+        "pairing": pairing,
         # Stale-data warning: true if no upload in the last 48h (gives
         # leadership a clear red signal when the daily cadence breaks).
         "is_stale": overall is None or (overall.get("uploaded_ago", "").endswith("d ago") and overall.get("uploaded_ago", "").split("d")[0].strip().isdigit() and int(overall.get("uploaded_ago", "0d").split("d")[0].strip()) >= 2),

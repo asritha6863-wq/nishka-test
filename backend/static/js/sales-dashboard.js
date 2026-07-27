@@ -1306,6 +1306,12 @@ function renderLastUploadCard(data) {
   html += pill('Gold', data.gold);
   html += pill('Diamond', data.diamond);
   html += '</div>';
+  // pt.41 — pairing-gap warning (Gold/Diamond uploaded as a daily pair).
+  if (data.pairing && data.pairing.gap) {
+    html += '<div style="flex-basis:100%;width:100%;margin-top:4px;padding:7px 11px;background:#FEF3C7;border:1px solid #FCD34D;border-radius:6px;color:#92400E;font-size:11px;font-weight:600" data-testid="pairing-gap-warning">'
+      + '<i class="fa fa-exclamation-triangle"></i> ' + ((data.pairing.message || 'Gold/Diamond upload pair is incomplete.').replace(/</g,'&lt;'))
+      + '</div>';
+  }
   html += '</div>';
   return html;
 }

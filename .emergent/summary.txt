@@ -2,48 +2,49 @@
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Zero-Making Exemptions module to protect salesman incentive GP, and a Salesperson Linking module for mapping POS names to employee records.
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Zero-Making Exemptions module to protect salesman incentive GP, a Salesperson Linking module, and Admin Data Hygiene tools.
 
-**Last working item**: 
-    - Last item agent was working: The agent fixed a bug where the daily Sales Report PDF showed blank employee codes (-) for some staff. The fix was applying the  helper to the PDF builder (). The agent then suggested building a Salesperson Linking UI. The user pointed out this UI *already exists*. The agent checked the backend code and confirmed that the applied fix already seamlessly integrates with the existing manual  mapping from that UI. The session ended while the agent was confirming this.
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y
-    - Which testing method agent to use?: Backend testing agent (Verified via ).
-    - User Testing Done: N
+**Last working item**:
+- Last item agent was working: The agent implemented a pairing gap banner warning on the Sales Dashboard. If Gold sales data is uploaded but Diamond data for the same business date is missing (or vice versa), it displays an amber warning banner. 
+- Status: USER VERIFICATION PENDING
+- Agent Testing Done: Y
+- Which testing method agent to use?: manual testing by python -c / bash script (Agent simulated seeded uploads and verified gap detection logic end-to-end).
+- User Testing Done: N
 
-**All Pending/In progress Issue list**:  
-  None
+**All Pending/In progress Issue list**:
+None
 
-**In progress Task List**: 
-  None
+**In progress Task List**:
+None
 
 **Upcoming and Future Tasks**
-    - Task 1: Add Chart it and Share to WhatsApp action buttons under Ask Nishka AI answers (P2).
-    - Task 2: Add a month-end send all slips one-tap email dispatcher for incentive slips (P2).
-    - Task 3: Add of which 24K sub-figure under the Coins / Bars line on the Sales Dashboard to split 24K vs 22K coins for leadership (P3).
-    - Task 4: Production Password Policy (P3).
-    - Task 5: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
-    - Task 6: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
+- Task 1: Add Chart it and Share to WhatsApp action buttons under Ask Nishka AI answers (P2).
+- Task 2: Add a month-end send all slips one-tap email dispatcher for incentive slips (P2).
+- Task 3: Add of which 24K sub-figure under the Coins / Bars line on the Sales Dashboard to split 24K vs 22K coins for leadership (P3).
+- Task 4: Production Password Policy (P3).
+- Task 5: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
+- Task 6: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
 
 **Completed work in this session**
-- Admin Portal Threshold UI Fix (DONE): Validated via screenshot that the missing threshold input was a Cloudflare bot-challenge timing issue; confirmed it works.
-- Promotion-Expense report cost breakdown (DONE): Added Making cost, Stone cost, Gross Wt columns + KPI cards to the Admin Portal Zero-Making Exemptions.
-- Portal Access bug fix + AED/gm cleanup (DONE): Added missing modules (, , ) to the backend  and frontend groups. Stripped repetitive AED/gm labels from table cells.
-- Per-branch % of GP & Negative GP Flag (DONE): Added branch promo cost as a % of true store GP. Added a red NEGATIVE GP flag for branches operating at a loss.
-- Tharique (107) June sales = 0 scope bug (DONE): Fixed  to preserve  when updating modules only.
-- Performance Review: NET vs GROSS (DONE): Changed Performance Review category amounts to show Net amount (excl VAT) as primary, Gross as secondary, plus Gross Wt.
-- Bill-count bug fix (47→44) + Pieces + Avg/Bill (DONE): Replaced summing per-category bills (which double-counted) with distinct invoice counts. Exposed piece counts and avg/bill values. Reconciled  to use distinct bills.
-- Why this incentive? breakdown (DONE): Added a toggle in Performance Review showing a detailed buildup of incentive components (Gold GP, weight, pool deductions).
-- Sales Report PDF blank code bug (DONE): Updated  in  to use  ensuring auto-matched and manually linked aliases map to employee codes correctly.
+- KPI GP vs Branch-wise Performance GP reconciliation (DONE)
+- Repeated Period + Branch header on every PDF page (DONE)
+- Handled Render SPA Refresh Bug via user instructions for Render Dashboard (DONE)
+- Gross Weight addition to Promotion Expense in mobile modal & PDF report (DONE)
+- % of GP column with red flags added to PDF Promotion Expense table (DONE)
+- Fixed Admin Portal Edit Employee modal backdrop closing issue (DONE)
+- Fixed numeric Metal Color bug in dashboard aggregation (DONE)
+- Built Admin Data Hygiene tools: metal color cleanup, post-upload column health, and history/trends (DONE)
+- Fixed Diamond - never banner issue ( mapping) (DONE)
+- Added pairing gap alert for Gold/Diamond uploads (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-  None
+None
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork:  stripping in React Native Web causing E2E tests to fail. 
-  - Recurrence count: 4
-  - Status: RESOLVED
-  Note: ALWAYS use  on React Native elements instead of .
+- Issue recurrence in previous fork:  stripping in React Native Web causing E2E tests to fail. 
+- Recurrence count: 4
+- Status: RESOLVED
+Note: ALWAYS use  on React Native elements instead of .
 
 **Code Architecture**
 -  - FastAPI backend, MongoDB routing.  is the entry point. 
@@ -51,7 +52,7 @@
 -  - Vanilla JS/HTML wrapper for the Admin portal ().
 
 **Key Technical Concepts**
--  env var: Prevents mutating production state (DELETE requests are blocked).
+-  env var: Prevents mutating production state (DELETE requests and bulk edits are blocked).
 - Expo CI Mode: Edits to frontend code require expo: ERROR (not running)
 expo: started to rebuild and take effect.
 - : The single source of truth for true store GP calculation (in ).
@@ -59,54 +60,57 @@ expo: started to rebuild and take effect.
 - Sales Dashboard uses NET turnover (VAT excluded), whereas raw upload Excel Sales Amount is GROSS (VAT included).
 
 **key DB schema**
-  - : Core employee data.
-  - : Raw sales data.
-  - : Holds configuration.
-  - : Stores manual mapping configurations from the Salesperson Linking portal.
+- : Core employee data.
+- : Raw sales data.
+- : Holds configuration.
+- : Tracks upload history, metrics, and column-health hygiene snapshots.
+- : Stores manual mapping configurations.
 
 **changes in tech stack**
-  - None
+- None
 
 **All files of reference**
-  - ,  (Updated for promo expenses logic and UI)
-  - ,  (Fixed Portal Access module list and backend PUT validation)
-  - ,  (Updated to handle net/gross splits, distinct bills, and incentive breakdown)
-  -  (Updated to render Net vs Gross, bill counts, Pieces, and the Why this incentive? accordion)
-  -  (Patched to resolve employee aliases for the PDF)
+-  (Fixed GP guarded logic).
+- ,  (Added repeating PDF headers and Promotion Expenses section).
+- ,  (Fixed Edit Employee modal backdrop).
+- , ,  (Added column-health hygiene tracking, timeline chart, and file type corrections).
+-  (Fixed metal color numeric bug).
+- ,  (Added Gross weight to UI).
 
 **Areas that need refactoring**
-  - None flagged in this session.
+- None flagged in this session.
 
 **key api endpoints**
 -  - Core endpoint for Director performance reviews.
--  - Modifies user admin module/branch permissions.
--  - Aggregated promotion expenses dashboard report.
+-  - Returns last N uploads' column health snapshots for UI timeline charting.
+-  - Fetches the latest uploaded Gold/Diamond files and computes data gap pairing.
 
 **Critical Info for New Agent**
 - You MUST use  instead of  in all React Native code.
 - Admin portal is accessed at .
-- When calculating bill counts, always compute distinct bills via a Set union (as seen in  and ) rather than summing category bill totals to prevent double-counting.
+- Deep-linking 404s (e.g.,  on refresh) are a Render static hosting config constraint, not an application codebase bug. Use the rewrite rule  in Render Dashboard.
+-  inherently blocks admin Data Hygiene cleanup actions in the preview pod. Do not waste time debugging why a data cleanup returned a 403 on the preview server.
 
 **documents and test reports created in this job**
-  - 
-  - 
-  - 
-  - 
-  - 
-  - 
-  - 
+- 
+- 
+- 
+- 
+- 
+- 
 
-**Last 10 User Messages and any pending HUMAN messages** 
- - i want to give axcess to tharique on zero making module , why there is bug... you can removed AED in front of all figures... (Bug fix & cleanup - Done)
- - Potential improvement: yes (Approved % of GP - Done)
- - Potential improvement: yes why for thariq 107 showing for june month sale is zero why there is a bug... (Reported scope bug - Done)
- - by manually when we added arjun das for barsha store for gold it was total amount to 294833 but its actually showing 296,028 why (Asked about Net vs Gross - Explained)
- - sorry what i mentioned is 294833 including gold and coin of net amount (Clarification)
- - c and please include g w of gold also and please include sepeate bills in seperate category also (Chose Net primary / Gross secondary feature - Done)
- - Potential improvement: yes , in incentive we have included no of pcs , why cant u bring no of peices sold here... I have major concern as per our excel report there is only 44 bills there is no 47 bill (Bug fix for bill double-counting - Done)
- - Potential improvement: yes (Approved 'Why this incentive?' toggle - Done)
- - why employee code empty in some column (Reported missing code in PDF - Done)
- - there is also this module , then u asking this same bug (User noted the Salesperson Linking module already exists. *Agent to respond and confirm the code fix directly hooked into this exact module to solve the PDF issue*).
+**Last 10 User Messages and any pending HUMAN messages**
+- why in KPI there is difference in gp % and gp amount and branch wise performance in hamdan for july month (Bug fix - Done)
+- can you bring date and branch in every page so i dont have scroll the pdf till page 1 (UI Enhancement - Done)
+- why if i click any module and if i click refresh page goes blank , what is the solution (Hosting clarification provided - Done)
+- please include gross weight of zero making in promo expenses (UI Enhancement - Done)
+- Potential improvement: yes (Add Gross Wt to PDF - Done)
+- Potential improvement: yes (Flag % of GP in PDF - Done)
+- the window keeps closing while i am editing , why its a bug (Bug fix - Done)
+- WHEN I CLICK ON METAL COLOUR WHY ITS COMING AS NUMBER (Bug fix - Done)
+- Potential improvement: YES (Data hygiene checks - Done)
+- IN SALES ANALYSIS DATA IS UPLOADED ON 24 TH FOR DIAMOND BUT IN SALES DASHBOARD SAYS ONLY GOLD UPLOADED AND DIAMOND IS NOT WHY (Bug fix - Done)
+- Potential improvement: yes (Add pairing gap banner - Done)
 
 **Project Health Check:**
 - Broken: None
@@ -118,15 +122,14 @@ expo: started to rebuild and take effect.
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES
-  - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: [/app/test_reports/iteration_252.json, /app/test_reports/iteration_253.json, /app/test_reports/iteration_254.json, /app/test_reports/iteration_255.json, /app/test_reports/iteration_256.json]
-  - Known regressions: None
+- Testing agent used after significant changes: YES
+- Troubleshoot agent used after agent stuck in loop: NO
+- Test files created: [/app/test_reports/iteration_257.json, /app/test_reports/iteration_258.json, /app/test_reports/iteration_259.json, /app/test_reports/iteration_260.json]
+- Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  / 
-- User with mobile number for OTP test:  (+971545495242)
 
 **What agent forgot to execute**
-The agent did not forget anything, but the job ended right as the user replied to the agent's redundant suggestion for a Salesperson Linking feature. The next agent simply needs to reassure the user that the backend PDF fix successfully integrated with their existing Salesperson Linking module to resolve the blank code issue.</analysis>
+- Nothing. The agent perfectly tested and executed all user requests and suggested optimizations. Next agent should continue from the user response/task list.</analysis>
