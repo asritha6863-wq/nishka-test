@@ -723,40 +723,78 @@ async def recipients_status():
 
 @router.post("/test-send")
 async def test_send(body: TestSendBody):
-    """Send the (yesterday, whole-company) Daily Sales Report to ONE WhatsApp
-    number — so a newly-added recipient can be verified WITHOUT re-sending to the
-    whole leadership group. Logs to the Activity Log exactly like a normal send."""
+    """Send yesterday's Daily Sales Report to ONE WhatsApp number — so a newly-added
+    recipient can be verified WITHOUT re-sending to the whole leadership group.
+    The TEST is scoped EXACTLY like the real daily send: if the number belongs to a
+    store director/manager, the PDF + summary cover ONLY their active store(s);
+    global-view roles (and unresolved manual numbers) get the whole-company report.
+    Logs to the Activity Log exactly like a normal send."""
     phone = normalize_phone_intl(body.phone) if body.phone else None
     name = None
-    if not phone and body.employee_id:
+    eid = None
+    if body.employee_id:
         u = await db.users.find_one({"employee_id": str(body.employee_id).strip()},
-                                    {"_id": 0, "name": 1, "mobile_number": 1})
+                                    {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1})
         if u:
-            phone = normalize_phone_intl(u.get("mobile_number"))
+            eid = u.get("employee_id")
             name = u.get("name")
+            if not phone:
+                phone = normalize_phone_intl(u.get("mobile_number"))
     if not phone:
         raise HTTPException(400, "Enter a valid WhatsApp number (e.g. +9715xxxxxxxx), or an employee id who has a mobile number on file.")
+
+    # If a raw phone was given (no employee_id), resolve the single ACTIVE user
+    # who owns it so the TEST is scoped like the real send (a store director
+    # sees only their store). Ambiguous / no match → whole-company (unchanged).
+    if not eid:
+        try:
+            owners = []
+            async for m in db.users.find(
+                {"is_active": {"$ne": False}},
+                {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1},
+            ):
+                if m.get("mobile_number") and normalize_phone_intl(m.get("mobile_number")) == phone:
+                    owners.append(m)
+            if len(owners) == 1:
+                eid = owners[0].get("employee_id")
+                name = name or owners[0].get("name")
+        except Exception:
+            pass
+
+    # Resolve the recipient's branch scope (mirrors _resolve_scoped_recipients):
+    # global-view role → whole company ([]); store director/manager → active store(s).
+    scope_branches: list = []
+    if eid:
+        from helpers.branch_scope import get_user_allowed_branches, normalize_branch as _nbr
+        from routes.sales_dashboard.core import get_inactive_branch_aliases
+        allowed = await get_user_allowed_branches(db, eid)
+        if allowed:
+            inactive_norm = {_nbr(b) for b in await get_inactive_branch_aliases()}
+            scope_branches = [b for b in allowed if _nbr(b) not in inactive_norm]
+    scope_name = "All Branches" if not scope_branches else ", ".join(sorted(scope_branches))
 
     yday = _yesterday_iso()
     yday_disp = _ddmmyyyy(yday)
     from routes.scheduled_reports import build_pdf_for_job
     job = {"period": "custom", "from_date": yday, "to_date": yday,
-           "label": f"Daily Sales · All Branches · {yday_disp} (TEST)", "branches": []}
+           "label": f"Daily Sales · {scope_name} · {yday_disp} (TEST)", "branches": scope_branches}
     try:
         pdf_bytes, _pi = await build_pdf_for_job(job)
     except Exception as e:
         logger.exception(f"[sales-report] test PDF build failed: {e}")
         raise HTTPException(500, f"Could not build the report PDF: {e}")
 
-    kpi = await _day_kpis(yday, [])
-    filename = f"Sales_Report_{yday.replace('-', '')}_AllBranches_TEST.pdf"
+    kpi = await _day_kpis(yday, scope_branches)
+    sn = "AllBranches" if not scope_branches else "_".join(b.replace(" ", "") for b in scope_branches)[:60]
+    filename = f"Sales_Report_{yday.replace('-', '')}_{sn}_TEST.pdf"
     token = await _cache_pdf(pdf_bytes, filename)
     link = _file_link(token)
-    wa_text = "🧪 TEST · " + _wa_text("All Branches", yday_disp, kpi, link)
+    wa_text = "🧪 TEST · " + _wa_text(scope_name, yday_disp, kpi, link)
 
     res = await _send_whatsapp(phone, wa_text, link, filename)
     if res.get("suppressed"):
         return {"ok": False, "suppressed": True, "phone": phone, "name": name, "day": yday_disp,
+                "scope": scope_name,
                 "message": "Preview environment — the real WhatsApp send is suppressed here. On production this delivers to the number."}
     ok = bool(res.get("success"))
     if ok:
@@ -764,5 +802,5 @@ async def test_send(body: TestSendBody):
     await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
                    recipient=f"WA {phone} (TEST)", subject="Daily Sales Report (TEST)",
                    error="" if ok else str(res.get("error")))
-    return {"ok": ok, "phone": phone, "name": name, "day": yday_disp,
+    return {"ok": ok, "phone": phone, "name": name, "day": yday_disp, "scope": scope_name,
             "error": None if ok else str(res.get("error"))}
