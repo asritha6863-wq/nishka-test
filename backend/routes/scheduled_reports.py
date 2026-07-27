@@ -78,6 +78,17 @@ async def build_pdf_for_job(job: dict):
     # Call the dashboard function directly to get aggregated data
     from routes.sales_dashboard import get_dashboard_v2, _generate_pdf
 
+    # Branch scope (from the job). When the job carries a branch filter we
+    # pass it STRAIGHT INTO the dashboard so the ENTIRE kpi payload — the
+    # headline KPIs AND the Gold Making Discount per-branch block — is
+    # scoped to those branches. Previously the dashboard was fetched with
+    # branch=None (whole company) and only a handful of top-level fields
+    # were post-filtered, so a store director's report leaked the
+    # company-wide KPI headline + a 5-branch Gold Making Discount table
+    # (bug: "store director sunand 152 seeing all branch sales in the pdf").
+    want_branches = set((b or "").upper() for b in (job.get("branches") or []) if b)
+    _branch_arg = ",".join(sorted(want_branches)) if want_branches else None
+
     dash = await get_dashboard_v2(
         employee_id=sender_emp_id,
         period=job.get("period", "year"),
@@ -85,12 +96,12 @@ async def build_pdf_for_job(job: dict):
         month=job.get("month"),
         from_date=job.get("from_date"),
         to_date=job.get("to_date"),
-        branch=None,
+        branch=_branch_arg,
         article_type=None,
     )
 
-    # Optional branch filter (post-fetch)
-    want_branches = set((b or "").upper() for b in (job.get("branches") or []) if b)
+    # Post-fetch branch filter — now defensive/no-op (the dashboard is
+    # already DB-scoped above) but kept as a belt-and-braces guard.
     branch_breakdown = dash.get("branch_breakdown", []) or []
     salespeople = dash.get("salespeople", []) or []
     branch_gold_purity = dash.get("branch_gold_purity", {}) or {}
@@ -230,6 +241,24 @@ async def build_pdf_for_job(job: dict):
         )
     except Exception as _pe:
         logger.warning(f"[sales-report] promo-expense summary failed: {_pe}")
+
+    # 4-week Making % trend per branch — powers the sparkline in the Gold
+    # Making Discount per-branch table's "4-Wk Trend" column. Mirrors the
+    # on-demand export path (exports.py); without this the daily report's
+    # "4-Wk Trend" column rendered empty for every branch.
+    try:
+        from routes.sales_dashboard import _gmd_making_pct_4w_trend
+        _trend_branches = sorted(want_branches) if want_branches else None
+        _trend_map = await _gmd_making_pct_4w_trend(
+            end_date=(period_info.get("date_to") or ""),
+            allowed_branches=_trend_branches,
+        )
+        _gmd_block = (dash.get("kpi") or {}).get("gold_making_discount") or {}
+        for _br_row in (_gmd_block.get("by_branch") or []):
+            _bname = (_br_row.get("branch") or "").upper().strip()
+            _br_row["making_pct_4w"] = _trend_map.get(_bname, [])
+    except Exception as _trd:
+        logger.warning(f"[sales-report] making-pct 4w trend failed (non-fatal): {_trd}")
 
     # Generate the PDF
     resp = _generate_pdf(
