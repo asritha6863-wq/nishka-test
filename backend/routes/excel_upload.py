@@ -1886,8 +1886,16 @@ async def get_last_upload():
         except Exception:
             return ""
 
-    async def _latest(file_type):
-        q = {"file_type": file_type} if file_type else {}
+    async def _latest(file_types):
+        # Accept a single file_type or a list of candidates. Diamond uploads are
+        # stored as "diamond_stone" (not "diamond"), which is why this widget
+        # previously reported "Diamond — never" despite diamond uploads existing.
+        if file_types is None:
+            q = {}
+        elif isinstance(file_types, (list, tuple, set)):
+            q = {"file_type": {"$in": list(file_types)}}
+        else:
+            q = {"file_type": file_types}
         doc = await db[UPLOAD_HISTORY].find_one(
             q,
             {
@@ -1920,7 +1928,7 @@ async def get_last_upload():
         return doc
 
     gold = await _latest("gold")
-    diamond = await _latest("diamond")
+    diamond = await _latest(["diamond", "diamond_stone", "stone"])
     overall = None
     candidates = [d for d in (gold, diamond) if d]
     if candidates:
