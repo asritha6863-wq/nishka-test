@@ -796,7 +796,11 @@ function checkAuth() {
     // not see it until a full logout+login. Now we silently re-sync the
     // latest portal_access from the server on every load — so a simple
     // page refresh reflects any access change immediately.
-    refreshCurrentUserAccess();
+    refreshCurrentUserAccess(false);
+    // v215 (28/06/2026): also poll every 45s so a LIVE grant/revoke made
+    // while the user has the portal open shows a "access updated" toast —
+    // no need for them to know to refresh.
+    if (!_accessPollTimer) _accessPollTimer = setInterval(() => refreshCurrentUserAccess(true), 45000);
     return true;
   }
   document.getElementById('login-screen').style.display = 'flex';
@@ -804,10 +808,14 @@ function checkAuth() {
   return false;
 }
 
+let _accessPollTimer = null;
+
 // Pull the freshest portal_access / branch scope / role for the logged-in
 // user and re-paint the sidebar if anything changed. Fire-and-forget: the
 // sidebar already shows the cached version instantly; this just corrects it.
-async function refreshCurrentUserAccess() {
+// notifyOnChange=true (used by the poll) shows a toast so a live change is
+// noticed; the silent initial sync passes false.
+async function refreshCurrentUserAccess(notifyOnChange) {
   if (!currentUser || !currentUser.employee_id) return;
   try {
     const r = await fetch(API + '/users/' + encodeURIComponent(currentUser.employee_id) + '/portal-access');
@@ -832,6 +840,7 @@ async function refreshCurrentUserAccess() {
     }
     document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
     renderSidebar();
+    if (notifyOnChange) showAccessToast();
   } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }
 
