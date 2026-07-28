@@ -1910,7 +1910,7 @@ async def get_canonical_branch_names(requester_id: Optional[str] = None):
 
 
 @router.get("/users/{employee_id}/portal-access")
-async def get_portal_access(employee_id: str, requester_id: Optional[str] = None):
+async def get_portal_access(employee_id: str, requester_id: Optional[str] = None, request: Request = None):
     """Read a user's current portal_access list + branch scope. Empty
     portal_access = no portal access at all (unless is_admin / role is in
     the existing portal allow-list, in which case they fall back to
@@ -1918,18 +1918,32 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
 
     RBAC caller-check: a user may always read their OWN access (the portal
     hydrates the logged-in user's sidebar this way); reading ANOTHER user's
-    access requires admin / full-access / the 'employees' view permission."""
+    access requires admin / full-access / the 'employees' view permission.
+    Cross-reads (admin viewing someone else) are written to the audit log."""
     requester = (requester_id or "").strip()
     if not requester:
         raise HTTPException(status_code=403, detail="Missing requester identity")
-    if requester != str(employee_id):
+    is_cross_read = requester != str(employee_id)
+    if is_cross_read:
         await _require_employees_perm(requester, "view")
     u = await db.users.find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1},
+        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1, "name": 1},
     )
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
+    # Compliance trail: record WHO viewed WHOSE access. Self-reads (the
+    # portal's 45s sidebar re-sync) are intentionally NOT logged — they'd
+    # flood the log with noise.
+    if is_cross_read:
+        from helpers.audit import log_audit
+        ip = request.client.host if request and request.client else ""
+        await log_audit(
+            employee_id=requester,
+            action="portal_access_viewed",
+            details=f"Viewed portal access of {employee_id} ({u.get('name') or employee_id})",
+            ip_address=ip,
+        )
     return {
         "employee_id": employee_id,
         "portal_access": u.get("portal_access") or [],
