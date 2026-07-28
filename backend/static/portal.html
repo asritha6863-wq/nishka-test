@@ -790,11 +790,49 @@ function checkAuth() {
     document.getElementById('user-name').textContent = currentUser.name;
     document.getElementById('user-role').textContent = currentUser.role.toUpperCase();
     renderSidebar();
+    // v214 (28/06/2026) BUG FIX: the sidebar was rendered from the
+    // localStorage-cached user and NEVER re-fetched, so when an admin
+    // granted a new portal module (e.g. Pool Distribution) the user could
+    // not see it until a full logout+login. Now we silently re-sync the
+    // latest portal_access from the server on every load — so a simple
+    // page refresh reflects any access change immediately.
+    refreshCurrentUserAccess();
     return true;
   }
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('main-app').style.display = 'none';
   return false;
+}
+
+// Pull the freshest portal_access / branch scope / role for the logged-in
+// user and re-paint the sidebar if anything changed. Fire-and-forget: the
+// sidebar already shows the cached version instantly; this just corrects it.
+async function refreshCurrentUserAccess() {
+  if (!currentUser || !currentUser.employee_id) return;
+  try {
+    const r = await fetch(API + '/users/' + encodeURIComponent(currentUser.employee_id) + '/portal-access');
+    if (!r.ok) return;
+    const d = await r.json();
+    const changed =
+      JSON.stringify(currentUser.portal_access || []) !== JSON.stringify(d.portal_access || []) ||
+      JSON.stringify(currentUser.portal_branches || []) !== JSON.stringify(d.portal_branches || []) ||
+      !!currentUser.is_admin !== !!d.is_admin ||
+      currentUser.role !== d.role;
+    if (!changed) return;
+    currentUser.portal_access = d.portal_access;
+    currentUser.portal_branches = d.portal_branches;
+    currentUser.is_admin = d.is_admin;
+    currentUser.role = d.role;
+    localStorage.setItem('portal_user', JSON.stringify(currentUser));
+    // Access may have been REVOKED entirely — re-gate the whole portal.
+    if (!canAccessPortal(currentUser)) {
+      alert('Your portal access has changed. Please log in again.');
+      logout();
+      return;
+    }
+    document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
+    renderSidebar();
+  } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }
 
 async function portalLogin() {

@@ -416,9 +416,14 @@ export default function IncentiveAuditPage() {
             {(data.summary.total_pool_topup_owed || 0) > 0 && (
               <View style={styles.poolNote} testID="audit-pool-note">
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
-                <Text style={styles.poolNoteText}>
-                  + Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> from this same correction feeds the Store / HO pools — distributed via the <Text style={{ fontWeight: '700' }}>Payout Sheet</Text> (Pool Distribution), not paid directly here.
-                </Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.poolNoteText}>
+                    + Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> from this same correction feeds the Store / HO pools — distributed via the <Text style={{ fontWeight: '700' }}>Payout Sheet</Text> (Pool Distribution), not paid directly here.
+                  </Text>
+                  <Text style={styles.grandTotalText} testID="audit-grand-total">
+                    = Grand total this month (Direct + Pool): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
+                  </Text>
+                </View>
               </View>
             )}
 
@@ -805,5 +810,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 10,
   },
   poolNoteText: { flex: 1, fontSize: 11.5, color: '#5B21B6', lineHeight: 16 },
+  grandTotalText: { fontSize: 12, color: '#4C1D95', marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#DDD6FE' },
   poolHint: { fontSize: 9.5, color: '#7C3AED', fontWeight: '700', marginTop: 1 },
 });
