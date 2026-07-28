@@ -818,7 +818,7 @@ let _accessPollTimer = null;
 async function refreshCurrentUserAccess(notifyOnChange) {
   if (!currentUser || !currentUser.employee_id) return;
   try {
-    const r = await fetch(API + '/users/' + encodeURIComponent(currentUser.employee_id) + '/portal-access');
+    const r = await fetch(API + '/users/' + encodeURIComponent(currentUser.employee_id) + '/portal-access?requester_id=' + encodeURIComponent(currentUser.employee_id));
     if (!r.ok) return;
     const d = await r.json();
     const changed =

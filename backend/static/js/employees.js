@@ -1137,7 +1137,7 @@ async function showPortalAccessModal(eid, name) {
   try {
     const [bundlesRes, currentRes, branchesRes] = await Promise.all([
       fetch(API+'/portal-access/bundles').then(r => r.json()),
-      fetch(API+'/users/'+eid+'/portal-access').then(r => r.json()),
+      fetch(API+'/users/'+eid+'/portal-access?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
       fetch(API+'/portal-access/branches').then(r => r.json()),
     ]);
     bundles = bundlesRes.bundles || {};

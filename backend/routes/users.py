@@ -11,7 +11,7 @@ import re
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
-from helpers.permissions import verify_permission
+from helpers.permissions import verify_permission, is_full_access
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
 
@@ -1743,6 +1743,30 @@ VALID_PORTAL_MODULES: set[str] = {
 }
 
 
+async def _require_employees_perm(requester_id: str, action: str):
+    """Authorize a caller for an employees-management action, mirroring the
+    RBAC pattern used across the backend (see incentive_exemptions._verify).
+    Full-access roles / is_admin pass; otherwise the caller must hold the
+    'employees' permission for `action`. A missing/unknown caller -> 403."""
+    requester = (requester_id or "").strip()
+    if not requester:
+        raise HTTPException(status_code=403, detail="Missing requester identity")
+    ru = await db.users.find_one(
+        {"employee_id": requester}, {"_id": 0, "role": 1, "is_admin": 1}
+    )
+    if not ru:
+        raise HTTPException(status_code=403, detail="Unknown requester")
+    role = (ru.get("role") or "").lower()
+    if is_full_access(requester, role) or ru.get("is_admin"):
+        return
+    if not await verify_permission(requester, "employees", action):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to manage portal access",
+        )
+
+
+
 @router.put("/users/{employee_id}/portal-access")
 async def set_portal_access(employee_id: str, body: dict, request: Request = None):
     """Set the list of portal modules a user can see/use in the sidebar.
@@ -1764,7 +1788,10 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     bundle = (body.get("bundle") or "").strip().lower() or None
     modules = body.get("modules")
     branches = body.get("branches")
-    performed_by = body.get("performed_by", "superadmin")
+    performed_by = (body.get("performed_by") or "").strip()
+    # RBAC caller-check: only admins / full-access / users with the
+    # 'employees' update permission may change someone's portal access.
+    await _require_employees_perm(performed_by, "update")
 
     if bundle:
         if bundle not in PORTAL_ACCESS_BUNDLES:
@@ -1881,11 +1908,20 @@ async def get_canonical_branch_names():
 
 
 @router.get("/users/{employee_id}/portal-access")
-async def get_portal_access(employee_id: str):
+async def get_portal_access(employee_id: str, requester_id: Optional[str] = None):
     """Read a user's current portal_access list + branch scope. Empty
     portal_access = no portal access at all (unless is_admin / role is in
     the existing portal allow-list, in which case they fall back to
-    seeing everything). Empty portal_branches = unrestricted view."""
+    seeing everything). Empty portal_branches = unrestricted view.
+
+    RBAC caller-check: a user may always read their OWN access (the portal
+    hydrates the logged-in user's sidebar this way); reading ANOTHER user's
+    access requires admin / full-access / the 'employees' view permission."""
+    requester = (requester_id or "").strip()
+    if not requester:
+        raise HTTPException(status_code=403, detail="Missing requester identity")
+    if requester != str(employee_id):
+        await _require_employees_perm(requester, "view")
     u = await db.users.find_one(
         {"employee_id": employee_id},
         {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1},
