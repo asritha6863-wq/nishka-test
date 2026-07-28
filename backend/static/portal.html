@@ -844,6 +844,36 @@ async function refreshCurrentUserAccess(notifyOnChange) {
   } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }
 
+// Persistent, click-to-dismiss toast shown when a LIVE access change was
+// detected by the 45s poll. The sidebar has already been re-painted; this
+// just makes the user aware. Stays until the user closes it (no auto-hide).
+function showAccessToast() {
+  let t = document.getElementById('access-toast');
+  if (t) { t.remove(); }
+  t = document.createElement('div');
+  t.id = 'access-toast';
+  t.setAttribute('data-testid', 'access-updated-toast');
+  t.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:10000;max-width:340px;'
+    + 'background:#C04365;color:#fff;padding:14px 16px;border-radius:12px;'
+    + 'box-shadow:0 10px 30px rgba(0,0,0,0.25);font-size:13px;line-height:1.4;'
+    + 'display:flex;align-items:flex-start;gap:10px;animation:accessToastIn .28s ease-out';
+  t.innerHTML =
+    '<span style="font-size:18px;line-height:1">&#128276;</span>'
+    + '<div style="flex:1">'
+    + '<div style="font-weight:700;margin-bottom:2px">Portal access updated</div>'
+    + '<div style="opacity:.92">Your portal access was updated — the menu has been refreshed.</div>'
+    + '</div>'
+    + '<button data-testid="access-updated-toast-dismiss" onclick="document.getElementById(\'access-toast\').remove()" '
+    + 'style="background:transparent;border:none;color:#fff;font-size:20px;line-height:1;cursor:pointer;padding:0;opacity:.85">&times;</button>';
+  if (!document.getElementById('access-toast-style')) {
+    const s = document.createElement('style');
+    s.id = 'access-toast-style';
+    s.textContent = '@keyframes accessToastIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}';
+    document.head.appendChild(s);
+  }
+  document.body.appendChild(t);
+}
+
 async function portalLogin() {
   const empId = document.getElementById('login-emp-id').value.trim();
   const pwd = document.getElementById('login-pwd').value;
