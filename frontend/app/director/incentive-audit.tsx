@@ -74,6 +74,88 @@ export default function IncentiveAuditPage() {
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [notifying, setNotifying] = useState(false);
 
+  // ── Settlement ("Mark as PAID") state ──────────────────────────────────
+  // Tracks which salespeople's top-up has already been paid so it stops
+  // showing as owed. Backed by /api/incentive-settlements (kind=audit_topup).
+  const SETTLE_KIND = 'audit_topup';
+  const [settled, setSettled] = useState<Record<string, any>>({});
+  const [settledSummary, setSettledSummary] = useState<{ settled_count: number; settled_amount: number }>({ settled_count: 0, settled_amount: 0 });
+  const [canSettle, setCanSettle] = useState(false);
+  const [showSettled, setShowSettled] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<any[]>([]);
+
+  const settleKey = (employee_id?: string | null, name?: string) =>
+    employee_id ? `emp:${String(employee_id).trim()}` : 'name:' + (name || '').trim().toUpperCase().split(/\s+/).join(' ');
+
+  const loadSettled = useCallback(async () => {
+    try {
+      const r = await api.get('/incentive-settlements/status', {
+        params: { kind: SETTLE_KIND, year, month, employee_id: user?.employee_id },
+      });
+      setSettled(r.data?.settled || {});
+      setSettledSummary(r.data?.summary || { settled_count: 0, settled_amount: 0 });
+      setCanSettle(!!r.data?.can_settle);
+    } catch (e) {
+      setSettled({}); setSettledSummary({ settled_count: 0, settled_amount: 0 }); setCanSettle(false);
+    }
+  }, [year, month, user?.employee_id]);
+
+  const doSettle = useCallback(async (rows: AuditRow[], scope: 'company' | 'branch' | 'employee', branchName?: string) => {
+    if (settling || !rows.length) return;
+    setSettling(true);
+    try {
+      const entries = rows.map(p => ({
+        settle_key: settleKey(p.employee_id, p.name),
+        employee_id: p.employee_id, name: p.name, branch: p.branch, amount: p.topup_owed,
+      }));
+      const r = await api.post('/incentive-settlements/settle', {
+        kind: SETTLE_KIND, year, month, actor_employee_id: user?.employee_id,
+        scope, branch: branchName || null, entries,
+      });
+      await loadSettled();
+      Alert.alert('Marked as paid', `${r.data?.settled_count} person(s) settled · AED ${(r.data?.total_amount || 0).toFixed(2)}.`);
+    } catch (e: any) {
+      Alert.alert('Could not settle', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
+    } finally {
+      setSettling(false);
+    }
+  }, [settling, year, month, user?.employee_id, loadSettled]);
+
+  const doUnsettle = useCallback(async (keys: string[]) => {
+    if (settling || !keys.length) return;
+    setSettling(true);
+    try {
+      await api.post('/incentive-settlements/unsettle', {
+        kind: SETTLE_KIND, year, month, actor_employee_id: user?.employee_id, settle_keys: keys,
+      });
+      await loadSettled();
+    } catch (e: any) {
+      Alert.alert('Could not undo', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
+    } finally {
+      setSettling(false);
+    }
+  }, [settling, year, month, user?.employee_id, loadSettled]);
+
+  const confirmSettle = (rows: AuditRow[], scope: 'company' | 'branch' | 'employee', branchName?: string) => {
+    const total = rows.reduce((a, r) => a + (r.topup_owed || 0), 0);
+    const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : rows[0]?.name;
+    Alert.alert(
+      'Mark as PAID?',
+      `Confirm you've paid ${rows.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".`,
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Mark PAID', onPress: () => doSettle(rows, scope, branchName) }],
+    );
+  };
+
+  const openHistory = useCallback(async () => {
+    setHistoryOpen(true);
+    try {
+      const r = await api.get('/incentive-settlements/history', { params: { kind: SETTLE_KIND, year, month } });
+      setHistory(r.data?.events || []);
+    } catch { setHistory([]); }
+  }, [year, month]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -103,6 +185,7 @@ export default function IncentiveAuditPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadNotifStatus(); }, [loadNotifStatus]);
+  useEffect(() => { loadSettled(); }, [loadSettled]);
 
   const adjustMonth = (delta: number) => {
     let m = month + delta;
@@ -196,7 +279,8 @@ export default function IncentiveAuditPage() {
   }, [data]);
 
   const groupedAudit = useMemo(() => {
-    const rows = (data?.salespeople || []).filter(p => branchFilter === 'ALL' || p.branch === branchFilter);
+    let rows = (data?.salespeople || []).filter(p => branchFilter === 'ALL' || p.branch === branchFilter);
+    if (!showSettled) rows = rows.filter(p => !settled[settleKey(p.employee_id, p.name)]);
     const map: Record<string, AuditRow[]> = {};
     rows.forEach(p => { (map[p.branch] = map[p.branch] || []).push(p); });
     return Object.entries(map)
@@ -206,9 +290,22 @@ export default function IncentiveAuditPage() {
         topup: rs.reduce((a, r) => a + (r.topup_owed || 0), 0),
         now: rs.reduce((a, r) => a + (r.direct_now || 0), 0),
         count: rs.length,
+        unsettled: rs.filter(p => !settled[settleKey(p.employee_id, p.name)]),
       }))
       .sort((a, b) => b.topup - a.topup);
-  }, [data, branchFilter]);
+  }, [data, branchFilter, showSettled, settled]);
+
+  // All rows currently in scope (respecting branch filter) — for company/branch settle.
+  const scopedRows = useMemo(
+    () => (data?.salespeople || []).filter(p => branchFilter === 'ALL' || p.branch === branchFilter),
+    [data, branchFilter],
+  );
+  const unsettledScoped = useMemo(
+    () => scopedRows.filter(p => !settled[settleKey(p.employee_id, p.name)]),
+    [scopedRows, settled],
+  );
+  const totalOwed = data?.summary?.total_topup_owed || 0;
+  const remainingOwed = Math.max(0, totalOwed - (settledSummary.settled_amount || 0));
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -323,6 +420,36 @@ export default function IncentiveAuditPage() {
               </Text>
             </View>
 
+            {/* Settlement bar — mark paid + show/hide settled + history */}
+            <View style={styles.settleBar} testID="audit-settle-bar">
+              <View style={{ flex: 1 }}>
+                <Text style={styles.settleBarTitle}>
+                  <Ionicons name="cash-outline" size={13} color="#065F46" /> Settled: AED {settledSummary.settled_amount.toFixed(2)}
+                  <Text style={styles.settleBarSub}>  ({settledSummary.settled_count} paid)</Text>
+                </Text>
+                <Text style={styles.settleBarSub}>Remaining owed: AED {remainingOwed.toFixed(2)}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowSettled(s => !s)} style={styles.settleGhostBtn} testID="audit-toggle-settled">
+                <Ionicons name={showSettled ? 'eye-off-outline' : 'eye-outline'} size={14} color={Colors.textPrimary} />
+                <Text style={styles.settleGhostText}>{showSettled ? 'Hide settled' : 'Show settled'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={openHistory} style={styles.settleGhostBtn} testID="audit-history-btn">
+                <Ionicons name="time-outline" size={14} color={Colors.textPrimary} />
+                <Text style={styles.settleGhostText}>History</Text>
+              </TouchableOpacity>
+              {canSettle && (
+                <TouchableOpacity
+                  onPress={() => confirmSettle(unsettledScoped, 'company')}
+                  disabled={settling || !unsettledScoped.length}
+                  style={[styles.settlePayBtn, (settling || !unsettledScoped.length) && { opacity: 0.4 }]}
+                  testID="audit-settle-all"
+                >
+                  <Ionicons name="checkmark-done" size={14} color="#FFF" />
+                  <Text style={styles.settlePayText}>{branchFilter === 'ALL' ? 'Mark month PAID' : `Mark ${branchFilter} PAID`}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
             {notifStatus && notifStatus.already_notified_count > 0 ? (
               <View style={styles.notifStatusCard} testID="audit-notif-status">
                 <Ionicons name="checkmark-done" size={18} color="#065F46" />
@@ -346,13 +473,24 @@ export default function IncentiveAuditPage() {
               <View key={g.branch}>
                 <View style={styles.branchGroupHeader} testID={`audit-branch-section-${g.branch}`}>
                   <Text style={styles.branchGroupTitle}>{g.branch} · {g.count} staff</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={styles.branchGroupSub}>Top-up </Text>
-                    <Aed amount={g.topup} size={12} color="#B91C1C" bold />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    {canSettle && g.unsettled.length > 0 && (
+                      <TouchableOpacity onPress={() => confirmSettle(g.unsettled, 'branch', g.branch)} disabled={settling} style={styles.branchPayBtn} testID={`audit-settle-branch-${g.branch}`}>
+                        <Ionicons name="checkmark" size={12} color="#065F46" />
+                        <Text style={styles.branchPayText}>Mark PAID</Text>
+                      </TouchableOpacity>
+                    )}
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Text style={styles.branchGroupSub}>Top-up </Text>
+                      <Aed amount={g.topup} size={12} color="#B91C1C" bold />
+                    </View>
                   </View>
                 </View>
-                {g.rows.map((p, idx) => (
-                  <View key={`${p.name}-${idx}`} style={styles.row} testID={`audit-row-${idx}`}>
+                {g.rows.map((p, idx) => {
+                  const sk = settleKey(p.employee_id, p.name);
+                  const st = settled[sk];
+                  return (
+                  <View key={`${p.name}-${idx}`} style={[styles.row, st && styles.rowSettled]} testID={`audit-row-${idx}`}>
                     <View style={{ flex: 1.6 }}>
                       <Text style={styles.rowName} numberOfLines={1}>{p.name}</Text>
                       <Text style={styles.rowMeta}>
@@ -367,12 +505,33 @@ export default function IncentiveAuditPage() {
                         <Aed amount={p.direct_before_fix} size={9} color={Colors.textSecondary} />
                       </View>
                     </View>
-                    <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                      <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
-                      <Text style={styles.beforeLbl}>+{p.total_pieces} pcs uncredited</Text>
+                    <View style={{ flex: 1.15, alignItems: 'flex-end' }}>
+                      {st ? (
+                        <TouchableOpacity
+                          onPress={canSettle ? () => Alert.alert('Undo settlement?', `Mark ${p.name} as NOT paid again?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Undo', onPress: () => doUnsettle([sk]) }]) : undefined}
+                          disabled={!canSettle}
+                          style={styles.paidBadge}
+                          testID={`audit-paid-badge-${idx}`}
+                        >
+                          <Ionicons name="checkmark-circle" size={12} color="#065F46" />
+                          <Text style={styles.paidBadgeText}>PAID{st.settled_at ? ` ${new Date(st.settled_at).toLocaleDateString('en-GB')}` : ''}</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <>
+                          <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
+                          {canSettle ? (
+                            <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
+                              <Text style={styles.rowPayText}>Mark paid</Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <Text style={styles.beforeLbl}>+{p.total_pieces} pcs uncredited</Text>
+                          )}
+                        </>
+                      )}
                     </View>
                   </View>
-                ))}
+                  );
+                })}
               </View>
             ))}
 
@@ -426,6 +585,47 @@ export default function IncentiveAuditPage() {
                 ) : (
                   <Text style={styles.modalBtnPrimaryText}>Send notifications</Text>
                 )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Settlements history modal */}
+      <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-history-modal">
+            <View style={styles.modalHeader}>
+              <Ionicons name="time" size={20} color="#065F46" />
+              <Text style={styles.modalTitle}>Settlements history — {MONTHS[month - 1]} {year}</Text>
+            </View>
+            <ScrollView style={{ maxHeight: 320 }}>
+              {history.length === 0 ? (
+                <Text style={styles.modalBody}>No settlements recorded yet for this month.</Text>
+              ) : history.map((ev, i) => (
+                <View key={i} style={styles.histRow} testID={`audit-history-row-${i}`}>
+                  <Ionicons
+                    name={ev.action === 'settle' ? 'checkmark-circle' : 'arrow-undo-circle'}
+                    size={16}
+                    color={ev.action === 'settle' ? '#059669' : '#B45309'}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.histText}>
+                      <Text style={{ fontWeight: '800' }}>{ev.action === 'settle' ? 'Marked PAID' : 'Undone'}</Text>
+                      {' '}· {ev.count} person(s) · AED {(ev.total_amount || 0).toFixed(2)}
+                      {ev.branch ? ` · ${ev.branch}` : ''}
+                    </Text>
+                    <Text style={styles.histMeta}>
+                      {ev.actor_name || ev.actor} · {ev.at ? new Date(ev.at).toLocaleString('en-GB') : ''}
+                      {ev.note ? ` · "${ev.note}"` : ''}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setHistoryOpen(false)} testID="audit-history-close">
+                <Text style={styles.modalBtnGhostText}>Close</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -540,4 +740,47 @@ const styles = StyleSheet.create({
   cell: { fontSize: 12, color: Colors.textPrimary, fontWeight: '600' },
   beforeLbl: { fontSize: 9, color: Colors.textSecondary, fontWeight: '500' },
   footerSpacer: { height: 40 },
+  // Settlement UI
+  settleBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+    backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', borderWidth: 1,
+    marginHorizontal: 12, marginTop: 4, marginBottom: 4, padding: 10, borderRadius: 10,
+  },
+  settleBarTitle: { fontSize: 12, fontWeight: '800', color: '#065F46' },
+  settleBarSub: { fontSize: 10, color: '#047857', fontWeight: '600', marginTop: 1 },
+  settleGhostBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#FFF', borderWidth: 1, borderColor: '#D1D5DB',
+    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6,
+  },
+  settleGhostText: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  settlePayBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#059669', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7,
+  },
+  settlePayText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+  branchPayBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    backgroundColor: '#D1FAE5', borderWidth: 1, borderColor: '#6EE7B7',
+    borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4,
+  },
+  branchPayText: { fontSize: 10, fontWeight: '800', color: '#065F46' },
+  rowSettled: { backgroundColor: '#F0FDF4' },
+  paidBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    backgroundColor: '#D1FAE5', borderWidth: 1, borderColor: '#6EE7B7',
+    borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4,
+  },
+  paidBadgeText: { fontSize: 10, fontWeight: '800', color: '#065F46' },
+  rowPayBtn: {
+    marginTop: 3, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA',
+    borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3,
+  },
+  rowPayText: { fontSize: 9.5, fontWeight: '800', color: '#B91C1C' },
+  histRow: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#F3F4F6',
+  },
+  histText: { fontSize: 12, color: Colors.textPrimary },
+  histMeta: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
 });

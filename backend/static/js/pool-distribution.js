@@ -455,6 +455,20 @@ async function previewPayoutSheet() {
     status.textContent = '';
     const t = d.totals;
     const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // Settlement ("Mark as PAID") status for this month (kind=payout).
+    let settledMap = {}, canSettle = false, settledSummary = { settled_count: 0, settled_amount: 0 };
+    try {
+      const sr = await fetch(API + '/incentive-settlements/status?kind=payout&year=' + y + '&month=' + m
+        + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
+      if (sr.ok) { const sd = await sr.json(); settledMap = sd.settled || {}; canSettle = !!sd.can_settle; settledSummary = sd.summary || settledSummary; }
+    } catch (e) { /* non-fatal */ }
+    // Store settlement context for the settle helpers (store-level payout).
+    _payoutCtx = {
+      y: y, m: m,
+      stores: d.stores.map(s => ({ branch: s.branch, amount: (s.direct || 0) + (s.store_pool || 0) })),
+    };
+
     let h = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">';
     const kpi = (label, val) => '<div style="background:#F8E8EC;border-radius:8px;padding:8px 14px;min-width:110px">'
       + '<div style="font-size:11px;color:#999">' + label + '</div>'
@@ -467,30 +481,51 @@ async function previewPayoutSheet() {
     h += kpi('HO Pool (' + d.split.split_ho_pool_pct + '%)', aed(t.ho_pool));
     h += '</div>';
 
-    // Store pool table
+    // Settlement bar
+    h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:8px 12px;margin-bottom:12px">'
+      + '<div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:800;color:#065F46">💵 Settled: ' + aed(settledSummary.settled_amount) + ' <span style="font-weight:600;color:#047857">(' + settledSummary.settled_count + ' store(s))</span></div></div>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
+      + (canSettle ? '<button class="btn btn-success btn-sm" data-testid="payout-settle-month" onclick="payoutSettleMonth()">Mark month PAID</button>' : '')
+      + '</div>';
+
+    // Store pool table (+ settlement column)
     h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">';
     h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Store</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Sales</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">GP</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Incentive (75%)</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Store Pool</th>'
-       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Recipients</th></tr>';
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Recipients</th>'
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Payment</th></tr>';
     d.stores.forEach(s => {
       const warn = s.recipients.length === 0 && s.store_pool > 0;
-      h += '<tr><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + s.branch + '</td>'
+      const skey = 'branch:' + s.branch;
+      const st = settledMap[skey];
+      let payCell;
+      if (st) {
+        const dt = st.settled_at ? new Date(st.settled_at).toLocaleDateString('en-GB') : '';
+        payCell = '<span style="display:inline-block;background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ PAID ' + dt + '</span>'
+          + (canSettle ? ' <a href="#" style="font-size:10px;color:#B45309" onclick="payoutUnsettle(\'' + _poolAttr(skey) + '\');return false;">undo</a>' : '');
+      } else if (canSettle) {
+        payCell = '<button class="btn btn-success btn-sm" data-testid="payout-settle-store" style="padding:2px 8px;font-size:11px" onclick="payoutSettleStore(\'' + _poolAttr(s.branch) + '\')">Mark PAID</button>';
+      } else {
+        payCell = '<span style="color:#999;font-size:11px">—</span>';
+      }
+      h += '<tr' + (st ? ' style="background:#F0FDF4"' : '') + '><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + s.branch + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.total_sales) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.total_gp) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A;font-weight:700">' + aed(s.direct) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f;font-weight:600">' + aed(s.store_pool) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">'
-         + (warn ? '<span style="color:#C62828">⚠ none</span>' : s.recipients.length) + '</td></tr>';
+         + (warn ? '<span style="color:#C62828">⚠ none</span>' : s.recipients.length) + '</td>'
+         + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">' + payCell + '</td></tr>';
     });
     h += '<tr style="background:#FCE7EE;font-weight:700"><td style="padding:6px 8px;border:1px solid #eee">TOTAL</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(t.gross > 0 ? d.stores.reduce((a,s)=>a+s.total_sales,0) : 0) + '</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(d.stores.reduce((a,s)=>a+s.total_gp,0)) + '</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A">' + aed(t.direct) + '</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f">' + aed(t.store_pool) + '</td>'
-       + '<td style="padding:6px 8px;border:1px solid #eee"></td></tr>';
+       + '<td style="padding:6px 8px;border:1px solid #eee"></td><td style="padding:6px 8px;border:1px solid #eee"></td></tr>';
     h += '</table>';
 
     // HO pool recipients
@@ -543,5 +578,76 @@ async function emailPayoutSheet() {
   } catch (e) {
     status.style.color = '#C62828';
     status.textContent = 'Error: ' + e.message;
+  }
+}
+
+
+// ── Payout settlement ("Mark as PAID") — store-level + whole-month ──────────
+var _payoutCtx = { y: null, m: null, stores: [] };
+
+async function _payoutSettleEntries(entries, scope, branch) {
+  try {
+    const res = await fetch(API + '/incentive-settlements/settle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'payout', year: Number(_payoutCtx.y), month: Number(_payoutCtx.m),
+        actor_employee_id: currentUser.employee_id, scope: scope, branch: branch || null, entries: entries,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    await previewPayoutSheet();
+  } catch (e) {
+    alert('Could not mark as paid: ' + e.message);
+  }
+}
+
+function payoutSettleStore(branch) {
+  const s = (_payoutCtx.stores || []).find(x => x.branch === branch);
+  if (!s) return;
+  if (!confirm('Confirm you have PAID ' + branch + ' — AED ' + Number(s.amount || 0).toFixed(2) + ' for this month?')) return;
+  _payoutSettleEntries([{ settle_key: 'branch:' + branch, name: branch + ' store payout', branch: branch, amount: s.amount }], 'branch', branch);
+}
+
+function payoutSettleMonth() {
+  const stores = _payoutCtx.stores || [];
+  if (!stores.length) return;
+  const total = stores.reduce((a, s) => a + (s.amount || 0), 0);
+  if (!confirm('Mark the WHOLE month PAID across ' + stores.length + ' store(s) — AED ' + total.toFixed(2) + '?')) return;
+  const entries = stores.map(s => ({ settle_key: 'branch:' + s.branch, name: s.branch + ' store payout', branch: s.branch, amount: s.amount }));
+  _payoutSettleEntries(entries, 'company', null);
+}
+
+async function payoutUnsettle(settleKey) {
+  if (!confirm('Undo this settlement (mark as NOT paid)?')) return;
+  try {
+    const res = await fetch(API + '/incentive-settlements/unsettle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'payout', year: Number(_payoutCtx.y), month: Number(_payoutCtx.m),
+        actor_employee_id: currentUser.employee_id, settle_keys: [settleKey],
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    await previewPayoutSheet();
+  } catch (e) {
+    alert('Could not undo: ' + e.message);
+  }
+}
+
+async function payoutHistory() {
+  try {
+    const res = await fetch(API + '/incentive-settlements/history?kind=payout&year=' + _payoutCtx.y + '&month=' + _payoutCtx.m);
+    const data = await res.json();
+    const ev = data.events || [];
+    if (!ev.length) { alert('No settlements recorded yet for this month.'); return; }
+    const lines = ev.map(e => (e.action === 'settle' ? '✔ PAID' : '↩ Undone')
+      + ' · ' + e.count + ' store(s) · AED ' + Number(e.total_amount || 0).toFixed(2)
+      + (e.branch ? ' · ' + e.branch : '')
+      + '  — ' + (e.actor_name || e.actor) + ' · ' + (e.at ? new Date(e.at).toLocaleString('en-GB') : ''));
+    alert('Settlements history (' + _payoutCtx.m + '/' + _payoutCtx.y + '):\n\n' + lines.join('\n'));
+  } catch (e) {
+    alert('Could not load history: ' + e.message);
   }
 }
