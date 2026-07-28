@@ -33,6 +33,7 @@ type AuditRow = {
   direct_now: number;
   direct_before_fix: number;
   topup_owed: number;
+  pool_topup_owed: number;
 };
 
 /**
@@ -412,6 +413,15 @@ export default function IncentiveAuditPage() {
               </View>
             </View>
 
+            {(data.summary.total_pool_topup_owed || 0) > 0 && (
+              <View style={styles.poolNote} testID="audit-pool-note">
+                <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
+                <Text style={styles.poolNoteText}>
+                  + Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> from this same correction feeds the Store / HO pools — distributed via the <Text style={{ fontWeight: '700' }}>Payout Sheet</Text> (Pool Distribution), not paid directly here.
+                </Text>
+              </View>
+            )}
+
             <View style={styles.bannerCard} testID="audit-banner">
               <Ionicons name="information-circle" size={18} color="#1E3A8A" />
               <Text style={styles.bannerText}>
@@ -522,6 +532,9 @@ export default function IncentiveAuditPage() {
                       ) : (
                         <>
                           <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
+                          {p.pool_topup_owed > 0 ? (
+                            <Text style={styles.poolHint}>+ pool <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
+                          ) : null}
                           {canSettle ? (
                             <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
                               <Text style={styles.rowPayText}>Mark paid</Text>
@@ -786,4 +799,11 @@ const styles = StyleSheet.create({
   },
   histText: { fontSize: 12, color: Colors.textPrimary },
   histMeta: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+  poolNote: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 6,
+    backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE',
+    marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 10,
+  },
+  poolNoteText: { flex: 1, fontSize: 11.5, color: '#5B21B6', lineHeight: 16 },
+  poolHint: { fontSize: 9.5, color: '#7C3AED', fontWeight: '700', marginTop: 1 },
 });

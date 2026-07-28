@@ -548,6 +548,7 @@ async def incentive_audit(
 
     salespeople: list[dict] = []
     total_topup = 0.0
+    total_pool_topup = 0.0
     for sp_name, b in per_sp.items():
         # Lookup target to get achievement % (batched above).
         tdoc = _target_by_name.get(sp_name)
@@ -579,10 +580,16 @@ async def incentive_audit(
         direct_now = float(inc_now.get("direct_to_staff") or 0)
         direct_before = float(inc_before.get("direct_to_staff") or 0)
         topup = round(direct_now - direct_before, 2)
+        # Pool (25%) portion of the SAME pieces-fix correction — goes to the
+        # Store/HO pools (distributed via the Payout Sheet), not paid directly.
+        pool_now = float(inc_now.get("common_pool_contribution") or 0)
+        pool_before = float(inc_before.get("common_pool_contribution") or 0)
+        pool_topup = round(pool_now - pool_before, 2)
         pieces_inc = float(inc_now.get("pieces_incentive") or 0)
         if topup < min_topup_aed:
             continue
         total_topup += topup
+        total_pool_topup += pool_topup
         _ak = (sp_name or "").strip().upper()
         _ahb = _aud_home_map.get(_ak) or _aud_home_norm.get(" ".join(_ak.split()))
         _disp_branch = _nb_aud(_ahb) if _ahb else b["branch"]
@@ -608,6 +615,7 @@ async def incentive_audit(
             "direct_now": round(direct_now, 2),
             "direct_before_fix": round(direct_before, 2),
             "topup_owed": topup,
+            "pool_topup_owed": pool_topup,
         })
 
     salespeople.sort(key=lambda x: x["topup_owed"], reverse=True)
@@ -621,6 +629,7 @@ async def incentive_audit(
         "summary": {
             "salespeople_count": len(salespeople),
             "total_topup_owed": round(total_topup, 2),
+            "total_pool_topup_owed": round(total_pool_topup, 2),
             "total_pieces_credited": sum(s["total_pieces"] for s in salespeople),
         },
     }
