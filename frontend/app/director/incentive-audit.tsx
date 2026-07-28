@@ -13,6 +13,7 @@ import { BackButton } from '../../components/BackButton';
 import { Aed } from '../../components/Aed';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
+import { confirmDialog, showAlert } from '../../utils/dialog';
 
 const MONTHS = [
   'January','February','March','April','May','June',
@@ -115,9 +116,9 @@ export default function IncentiveAuditPage() {
         scope, branch: branchName || null, entries,
       });
       await loadSettled();
-      Alert.alert('Marked as paid', `${r.data?.settled_count} person(s) settled · AED ${(r.data?.total_amount || 0).toFixed(2)}.`);
+      showAlert('Marked as paid', `${r.data?.settled_count} person(s) settled · AED ${(r.data?.total_amount || 0).toFixed(2)}.`);
     } catch (e: any) {
-      Alert.alert('Could not settle', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
+      showAlert('Could not settle', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
     } finally {
       setSettling(false);
     }
@@ -132,20 +133,22 @@ export default function IncentiveAuditPage() {
       });
       await loadSettled();
     } catch (e: any) {
-      Alert.alert('Could not undo', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
+      showAlert('Could not undo', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
     } finally {
       setSettling(false);
     }
   }, [settling, year, month, user?.employee_id, loadSettled]);
 
-  const confirmSettle = (rows: AuditRow[], scope: 'company' | 'branch' | 'employee', branchName?: string) => {
+  const confirmSettle = async (rows: AuditRow[], scope: 'company' | 'branch' | 'employee', branchName?: string) => {
+    if (!rows.length) return;
     const total = rows.reduce((a, r) => a + (r.topup_owed || 0), 0);
     const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : rows[0]?.name;
-    Alert.alert(
+    const ok = await confirmDialog(
       'Mark as PAID?',
       `Confirm you've paid ${rows.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".`,
-      [{ text: 'Cancel', style: 'cancel' }, { text: 'Mark PAID', onPress: () => doSettle(rows, scope, branchName) }],
+      'Mark PAID',
     );
+    if (ok) doSettle(rows, scope, branchName);
   };
 
   const openHistory = useCallback(async () => {
@@ -257,12 +260,12 @@ export default function IncentiveAuditPage() {
         body.skipped_no_employee_id > 0 ? `${body.skipped_no_employee_id} skipped (no employee_id)` : null,
         `AED ${(body.total_topup_aed || 0).toFixed(2)} of top-up communicated`,
       ].filter(Boolean).join(' · ');
-      Alert.alert('Notifications sent', msg);
+      showAlert('Notifications sent', msg);
       setNotifyOpen(false);
       await loadNotifStatus();
     } catch (e: any) {
       const detail = e?.response?.data?.detail || e?.message || 'Unknown error';
-      Alert.alert('Notify failed', String(detail));
+      showAlert('Notify failed', String(detail));
     } finally {
       setNotifying(false);
     }
@@ -508,7 +511,7 @@ export default function IncentiveAuditPage() {
                     <View style={{ flex: 1.15, alignItems: 'flex-end' }}>
                       {st ? (
                         <TouchableOpacity
-                          onPress={canSettle ? () => Alert.alert('Undo settlement?', `Mark ${p.name} as NOT paid again?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Undo', onPress: () => doUnsettle([sk]) }]) : undefined}
+                          onPress={canSettle ? async () => { const ok = await confirmDialog('Undo settlement?', `Mark ${p.name} as NOT paid again?`, 'Undo'); if (ok) doUnsettle([sk]); } : undefined}
                           disabled={!canSettle}
                           style={styles.paidBadge}
                           testID={`audit-paid-badge-${idx}`}
