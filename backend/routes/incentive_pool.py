@@ -280,6 +280,7 @@ async def _build_payout_data(year: int, month: int) -> dict:
             "branch": branch,
             "total_sales": round(s["total_sales"], 2),
             "total_gp": round(s["total_profit"], 2),
+            "gross_wt": round(float(s.get("total_gross_wt") or 0), 3),
             "achievement_pct": round(ach, 1),
             "eligible": bool(inc.get("eligible")),
             "gross": round(gross, 2),
@@ -359,6 +360,108 @@ async def _build_payout_data(year: int, month: int) -> dict:
         "ho_pool": ho_block,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# ── Lightweight TTL cache — the payout sheet is identical for every employee
+# in a given month, so we don't recompute the whole company on each of the
+# (up to ~78) self-serve pool-payout / leaderboard calls that a month's tab
+# loads trigger. 60s is plenty for a live view.
+import time as _time
+_PAYOUT_CACHE: Dict[str, tuple] = {}
+_PAYOUT_TTL = 60.0
+
+
+async def _build_payout_data_cached(year: int, month: int) -> dict:
+    k = f"{year}-{month}"
+    now = _time.time()
+    hit = _PAYOUT_CACHE.get(k)
+    if hit and (now - hit[0]) < _PAYOUT_TTL:
+        return hit[1]
+    data = await _build_payout_data(year, month)
+    _PAYOUT_CACHE[k] = (now, data)
+    return data
+
+
+async def _slip_self_or_mgmt(requester_id: str, employee_id: str):
+    """Self-serve gate: an employee may read their OWN pool figures; HR /
+    executive roles may read anyone's. Mirrors the incentive-slip endpoint."""
+    req = await db.users.find_one({"employee_id": str(requester_id)})
+    if not req:
+        raise HTTPException(404, "Requester not found")
+    is_self = str(requester_id) == str(employee_id)
+    is_mgmt = req.get("role") in SLIP_SELF_OR_MGMT or req.get("is_admin")
+    if not (is_self or is_mgmt):
+        raise HTTPException(403, "You can only view your own pool figures.")
+
+
+@router.get("/my-pool-payout/{employee_id}")
+async def my_pool_payout(employee_id: str, year: int = Query(...),
+                         month: int = Query(..., ge=1, le=12),
+                         requester_id: str = Query(...)):
+    """An employee's SHARE RECEIVED from the common pool for a month — i.e.
+    the store-pool + HO-pool amounts distributed BACK to them as a configured
+    recipient (NOT their own contribution). Returns is_recipient=False / 0.0
+    when they aren't a configured recipient that month."""
+    await _slip_self_or_mgmt(requester_id, employee_id)
+    data = await _build_payout_data_cached(year, month)
+    store_recv = 0.0
+    ho_recv = 0.0
+    for st in data.get("stores", []):
+        for r in st.get("recipients", []):
+            if str(r.get("employee_id")) == str(employee_id):
+                store_recv += float(r.get("amount") or 0)
+    for r in (data.get("ho_pool") or {}).get("recipients", []):
+        if str(r.get("employee_id")) == str(employee_id):
+            ho_recv += float(r.get("amount") or 0)
+    total = round(store_recv + ho_recv, 2)
+    return {
+        "employee_id": employee_id,
+        "year": year,
+        "month": month,
+        "period_label": data.get("period_label"),
+        "store_pool_received": round(store_recv, 2),
+        "ho_pool_received": round(ho_recv, 2),
+        "total_pool_received": total,
+        "is_recipient": total > 0,
+    }
+
+
+@router.get("/leaderboard/{employee_id}")
+async def branch_leaderboard(employee_id: str, year: int = Query(...),
+                             month: int = Query(..., ge=1, le=12),
+                             requester_id: str = Query(...)):
+    """Privacy-safe branch leaderboard for an employee: their store's
+    salespeople ranked by GP achievement %. Exposes ONLY rank / name /
+    achievement % / gross weight (gm) — NO sales value or GP in AED."""
+    await _slip_self_or_mgmt(requester_id, employee_id)
+    data = await _build_payout_data_cached(year, month)
+    employees = data.get("employees", [])
+    me = next((e for e in employees if str(e.get("employee_id")) == str(employee_id)), None)
+    branch = me["branch"] if me else None
+    if not branch:
+        # Fallback: resolve the viewer's branch from their user record so a
+        # name-mismatch (no sales row) still shows their store's board.
+        u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "branch_id": 1})
+        branch = normalize_branch((u or {}).get("branch_id") or "") or None
+    peers = [e for e in employees if branch and e.get("branch") == branch]
+    peers.sort(key=lambda e: (-float(e.get("achievement_pct") or 0), e.get("name") or ""))
+    rows = []
+    for i, e in enumerate(peers):
+        rows.append({
+            "rank": i + 1,
+            "employee_id": e.get("employee_id"),
+            "name": e.get("name"),
+            "achievement_pct": e.get("achievement_pct", 0),
+            "gross_wt": e.get("gross_wt", 0),
+            "is_me": str(e.get("employee_id")) == str(employee_id),
+        })
+    return {
+        "branch": branch,
+        "period_label": data.get("period_label"),
+        "count": len(rows),
+        "rows": rows,
+    }
+
 
 
 def _build_payout_excel(data: dict) -> bytes:

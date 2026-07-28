@@ -94,7 +94,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
   );
 }
 
-function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void}) {
+function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -300,10 +300,11 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
                   </View>
                 )}
               </View>
-              {/* GROSS / POOL / DIRECT split is intentionally hidden from the
-                  employee view (12/05/2026). They see only their direct 75%
-                  take. The pool contribution is tracked internally for the
-                  Common Pool report and never surfaced here. */}
+              {/* The GROSS and the pool CONTRIBUTION (the 25% deducted from
+                  gross) stay hidden from the employee — they see their direct
+                  75% take here. What they RECEIVE BACK from the pool (as a
+                  configured recipient) is shown separately in the Common Pool
+                  Payout block below (added 28/07/2026, owner-approved). */}
             </>
           )}
 
@@ -323,14 +324,78 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
         </View>
       )}
 
+      {/* Common pool payout RECEIVED — the employee's share of the store /
+          Head-Office incentive pool this month (only when they're a
+          configured recipient). Shown as an additive benefit on top of
+          their direct 75% take, with a combined total. */}
+      {poolPayout?.is_recipient && (poolPayout.total_pool_received || 0) > 0 && (
+        <View style={personalStyles.poolBlock} testID="my-pool-payout-block">
+          <View style={personalStyles.poolHeader}>
+            <Text style={personalStyles.poolTitle}>Common Pool Payout</Text>
+            <Aed amount={poolPayout.total_pool_received} size={15} bold color="#6D28D9" />
+          </View>
+          <Text style={personalStyles.poolHint}>
+            Your share of the store / Head-Office incentive pool this month.
+          </Text>
+          {(my.incentive?.total_incentive || 0) > 0 && (
+            <View style={personalStyles.poolTotalRow} testID="my-total-takehome">
+              <Text style={personalStyles.poolTotalLbl}>Total this month (direct + pool)</Text>
+              <Aed
+                amount={(my.incentive?.total_incentive || 0) + (poolPayout.total_pool_received || 0)}
+                size={15}
+                bold
+                color="#166534"
+              />
+            </View>
+          )}
+        </View>
+      )}
+
       {/* Forecast nudge */}
       {showForecast && <MyIncentiveForecast my={my} avgBill={avgBill} />}
     </View>
   );
 }
 
-function TargetProgressRow({label, actual, target, pct}:{label:string; actual:number; target:number; pct:number}) {
-  // Achievement tone — same thresholds used elsewhere on the dashboard.
+function BranchLeaderboard({data}:{data:any}) {
+  if (!data || !Array.isArray(data.rows) || data.rows.length === 0) return null;
+  const rankColor = (rank:number) => rank === 1 ? '#B45309' : rank === 2 ? '#6B7280' : rank === 3 ? '#92400E' : '#9CA3AF';
+  const rankBg = (rank:number) => rank <= 3 ? '#FEF3C7' : '#F3F4F6';
+  const achTone = (pct:number) => pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
+  return (
+    <View style={personalStyles.lbCard} testID="branch-leaderboard">
+      <View style={personalStyles.lbHeader}>
+        <Text style={personalStyles.lbTitle}>Branch Leaderboard</Text>
+        <View style={personalStyles.rankPill}>
+          <Text style={personalStyles.rankNum}>{data.branch || '—'}</Text>
+        </View>
+      </View>
+      <Text style={personalStyles.lbSub}>{data.period_label} · ranked by GP achievement %</Text>
+      {data.rows.map((r:any, idx:number) => (
+        <View
+          key={`${r.employee_id || r.name}-${r.rank}-${idx}`}
+          style={[personalStyles.lbRow, r.is_me && personalStyles.lbRowMe]}
+          testID={`lb-row-${r.rank}`}
+        >
+          <View style={[personalStyles.lbRankBadge, {backgroundColor: rankBg(r.rank)}]}>
+            <Text style={[personalStyles.lbRankText, {color: rankColor(r.rank)}]}>{r.rank}</Text>
+          </View>
+          <Text style={personalStyles.lbName} numberOfLines={1}>
+            {r.name}{r.is_me ? ' (You)' : ''}
+          </Text>
+          <Text style={[personalStyles.lbAch, {color: achTone(r.achievement_pct || 0)}]}>
+            {Math.round(r.achievement_pct || 0)}%
+          </Text>
+          <Text style={personalStyles.lbWt}>
+            {(r.gross_wt || 0).toLocaleString(undefined, {maximumFractionDigits: 1})} gm
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function TargetProgressRow({label, actual, target, pct}:{label:string; actual:number; target:number; pct:number}) {  // Achievement tone — same thresholds used elsewhere on the dashboard.
   const tone = pct >= 95 ? '#16A34A' : pct >= 70 ? '#F59E0B' : '#DC2626';
   const fillPct = Math.min(Math.max(pct, 0), 100);
   return (
@@ -743,6 +808,38 @@ const personalStyles = StyleSheet.create({
   incentiveSlabHint: { fontSize: 10, color: '#166534', opacity: 0.75 },
   incentiveBreak: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   incentiveBreakItem: { fontSize: 10, color: '#166534', fontWeight: '600' },
+  // Common pool payout block
+  poolBlock: {
+    marginTop: 12, padding: 12, borderRadius: 10,
+    backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE',
+  },
+  poolHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  poolTitle: { fontSize: 11, fontWeight: '800', color: '#6D28D9', letterSpacing: 0.8, textTransform: 'uppercase' },
+  poolHint: { fontSize: 10.5, color: '#6D28D9', opacity: 0.85, marginTop: 4, lineHeight: 15 },
+  poolTotalRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: '#DDD6FE',
+  },
+  poolTotalLbl: { fontSize: 11, fontWeight: '800', color: '#166534' },
+  // Branch leaderboard
+  lbCard: {
+    marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
+    borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border,
+  },
+  lbHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  lbTitle: { fontSize: 15, fontWeight: '800', color: Colors.textPrimary },
+  lbSub: { fontSize: 11, color: Colors.textSecondary, marginBottom: 10 },
+  lbRow: {
+    flexDirection: 'row', alignItems: 'center', paddingVertical: 9,
+    borderBottomWidth: 1, borderBottomColor: '#F1F1F4', gap: 10,
+  },
+  lbRowMe: { backgroundColor: '#FFF0F5', borderRadius: 8, paddingHorizontal: 8, borderBottomColor: 'transparent' },
+  lbRankBadge: { width: 26, height: 26, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  lbRankText: { fontSize: 12, fontWeight: '800' },
+  lbName: { flex: 1, fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  lbAch: { fontSize: 13, fontWeight: '800', minWidth: 52, textAlign: 'right' },
+  lbWt: { fontSize: 11, color: Colors.textSecondary, fontWeight: '600', minWidth: 70, textAlign: 'right' },
+  lbEmpty: { fontSize: 12, color: Colors.textSecondary, fontStyle: 'italic', paddingVertical: 8 },
   forecastBlock: {
     marginTop: 10, paddingTop: 10, paddingHorizontal: 10, paddingBottom: 10,
     borderRadius: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A',
@@ -876,6 +973,8 @@ export default function IncentivesTab() {
   const [myBills, setMyBills] = useState<any | null>(null);
   const [specialDuty, setSpecialDuty] = useState<any | null>(null);
   const [ytdSummary, setYtdSummary] = useState<any | null>(null);
+  const [poolPayout, setPoolPayout] = useState<any | null>(null);
+  const [leaderboard, setLeaderboard] = useState<any | null>(null);
   // Compare-to-Peers — anonymous branch trend overlay on the 3-month chart.
   // Persists across month-offset changes; the user explicitly toggles it
   // on/off via the chart header. Default: off (privacy-by-default).
@@ -901,7 +1000,7 @@ export default function IncentivesTab() {
     if (!user?.employee_id) return;
     
     try {
-      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes, peerRes] = await Promise.all([
+      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes, peerRes, poolPayoutRes, leaderboardRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
@@ -916,6 +1015,10 @@ export default function IncentivesTab() {
         // Loaded eagerly so the toggle is instant; backend is cheap (one
         // aggregate per month).
         api.get(`/sales-dashboard/branch-incentive-trend/${user.employee_id}?months_back=3`).catch(() => ({ data: null })),
+        // Common-pool share RECEIVED this month (if a configured recipient).
+        api.get(`/incentive-pool/my-pool-payout/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
+        // Privacy-safe branch leaderboard (rank by GP achievement %, weight only).
+        api.get(`/incentive-pool/leaderboard/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
@@ -924,6 +1027,8 @@ export default function IncentivesTab() {
       setSpecialDuty(specialDutyRes.data || null);
       setYtdSummary(ytdRes.data || null);
       setPeerTrend(peerRes.data || null);
+      setPoolPayout(poolPayoutRes.data || null);
+      setLeaderboard(leaderboardRes.data || null);
     } catch (error) {
       console.error('Error loading incentives:', error);
     } finally {
@@ -1026,8 +1131,13 @@ export default function IncentivesTab() {
             peerHistory={peerTrend?.months}
             showPeers={showPeers}
             onTogglePeers={() => setShowPeers(s => !s)}
+            poolPayout={poolPayout}
           />
         )}
+
+        {/* Branch leaderboard — peers ranked by GP achievement %, weight-only
+            (no AED sales value exposed to peers). */}
+        {leaderboard && <BranchLeaderboard data={leaderboard} />}
 
         {/* This month's bills — strictly personal timeline. */}
         {myBills && <MyBillsTimeline data={myBills} compactMode={(user?.role || 'employee') === 'employee'} />}
