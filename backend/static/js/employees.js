@@ -1136,9 +1136,9 @@ async function showPortalAccessModal(eid, name) {
   let allBranches = [];
   try {
     const [bundlesRes, currentRes, branchesRes] = await Promise.all([
-      fetch(API+'/portal-access/bundles').then(r => r.json()),
+      fetch(API+'/portal-access/bundles?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
       fetch(API+'/users/'+eid+'/portal-access?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
-      fetch(API+'/portal-access/branches').then(r => r.json()),
+      fetch(API+'/portal-access/branches?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
     ]);
     bundles = bundlesRes.bundles || {};
     allModules = bundlesRes.all_modules || [];
@@ -1296,7 +1296,7 @@ function closePortalAccessModal() {
 
 function applyPortalBundle(bundleName) {
   // Re-fetch the bundle and tick exactly its keys.
-  fetch(API+'/portal-access/bundles').then(r => r.json()).then(data => {
+  fetch(API+'/portal-access/bundles?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()).then(data => {
     const keys = new Set((data.bundles || {})[bundleName] || []);
     document.querySelectorAll('.pa-cb').forEach(cb => {
       cb.checked = keys.has(cb.dataset.key);

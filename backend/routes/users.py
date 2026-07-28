@@ -1860,10 +1860,11 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
 
 
 @router.get("/portal-access/bundles")
-async def list_portal_access_bundles():
+async def list_portal_access_bundles(requester_id: Optional[str] = None):
     """Returns the pre-defined module bundles + the full module
     whitelist. Powers the Portal Access modal in the Employee Management
     page."""
+    await _require_employees_perm(requester_id, "view")
     return {
         "bundles": PORTAL_ACCESS_BUNDLES,
         "all_modules": sorted(VALID_PORTAL_MODULES),
@@ -1871,7 +1872,7 @@ async def list_portal_access_bundles():
 
 
 @router.get("/branches/canonical-names")
-async def get_canonical_branch_names():
+async def get_canonical_branch_names(requester_id: Optional[str] = None):
     """Returns the canonical branch list + every known typo / alias.
     Powers the "Did you mean MUSAFFAH?" suggestion on Employee Edit
     forms in the portal — and any future autocomplete dropdown that
@@ -1889,6 +1890,7 @@ async def get_canonical_branch_names():
             // = sales_invoices distinct branch — branches with real data
         }
     """
+    await _require_employees_perm(requester_id, "view")
     from helpers.branch_scope import _BRANCH_ALIAS_MAP
     canonical_set = set(_BRANCH_ALIAS_MAP.values())
     aliases: dict[str, list[str]] = {}
@@ -1938,9 +1940,10 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
 
 
 @router.get("/portal-access/branches")
-async def list_branches_for_portal_access():
+async def list_branches_for_portal_access(requester_id: Optional[str] = None):
     """Return the distinct list of branches available on the platform —
     used to populate the branch-multiselect on the Portal Access modal."""
+    await _require_employees_perm(requester_id, "view")
     branches = await db["sales_invoices"].distinct("branch")
     return {"branches": sorted([b for b in branches if b])}
 
