@@ -539,14 +539,12 @@ async def incentive_audit(
         _nm = _t.get("employee_name")
         if _nm and _nm not in _target_by_name:
             _target_by_name[_nm] = _t
-    _user_rows = await db.users.find(
-        {}, {"_id": 0, "name": 1, "employee_id": 1},
-    ).to_list(None)
-    _empid_by_name: dict[str, str] = {}
-    for _u in _user_rows:
-        _nm = _u.get("name")
-        if _nm and _nm not in _empid_by_name:
-            _empid_by_name[_nm] = _u.get("employee_id")
+    # Resolve salesperson → employee code via the shared resolver (manual alias
+    # → exact name → safe token-subset). Fixes "—" codes for short/typo invoice
+    # names like "ABIN" → 119 or "BELCHMAN JR ONGAYO GUNDAYA" → 156. Batched +
+    # 60s-cached, so no per-row DB round-trips.
+    from helpers.salesperson_match import resolve_salesperson_codes
+    _codes = await resolve_salesperson_codes(db, list(per_sp.keys()))
 
     salespeople: list[dict] = []
     total_topup = 0.0
@@ -562,9 +560,9 @@ async def incentive_audit(
                 b["total_gp"] / gp_t * 100
             )
 
-        # employee_id for the salesperson name (batched above; may be
-        # missing for ad-hoc names captured only in invoices).
-        emp_id = _empid_by_name.get(sp_name)
+        # employee_id for the salesperson name (alias-aware; may still be
+        # missing for ad-hoc names with no confident match).
+        emp_id = (_codes.get(sp_name) or {}).get("code")
 
         sd_input = {
             k: b[k] for k in (
