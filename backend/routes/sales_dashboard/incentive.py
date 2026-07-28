@@ -528,14 +528,31 @@ async def incentive_audit(
     _aud_home_map = await build_branch_override_map(db)
     _aud_home_norm = {" ".join(k.split()): v for k, v in _aud_home_map.items()}
 
+    # PERF: batch-load targets + user employee_ids ONCE (was 2 awaited DB
+    # round-trips PER salesperson → hundreds of sequential queries → ~22s load).
+    _tgt_rows = await db[EMP_TARGETS_COL].find(
+        {"year": year, "month": month},
+        {"_id": 0, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+    ).to_list(None)
+    _target_by_name: dict[str, dict] = {}
+    for _t in _tgt_rows:
+        _nm = _t.get("employee_name")
+        if _nm and _nm not in _target_by_name:
+            _target_by_name[_nm] = _t
+    _user_rows = await db.users.find(
+        {}, {"_id": 0, "name": 1, "employee_id": 1},
+    ).to_list(None)
+    _empid_by_name: dict[str, str] = {}
+    for _u in _user_rows:
+        _nm = _u.get("name")
+        if _nm and _nm not in _empid_by_name:
+            _empid_by_name[_nm] = _u.get("employee_id")
+
     salespeople: list[dict] = []
     total_topup = 0.0
     for sp_name, b in per_sp.items():
-        # Lookup target to get achievement %
-        tdoc = await db[EMP_TARGETS_COL].find_one(
-            {"year": year, "month": month, "employee_name": sp_name},
-            {"_id": 0, "target_amount": 1, "gp_target_amount": 1},
-        )
+        # Lookup target to get achievement % (batched above).
+        tdoc = _target_by_name.get(sp_name)
         sales_t = float((tdoc or {}).get("target_amount") or 0)
         gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
         if sales_t <= 0 and gp_t <= 0:
@@ -545,13 +562,9 @@ async def incentive_audit(
                 b["total_gp"] / gp_t * 100
             )
 
-        # Resolve employee_id for the salesperson name (best-effort, may
-        # not exist for ad-hoc names captured in invoices).
-        user_doc = await db.users.find_one(
-            {"name": sp_name},
-            {"_id": 0, "employee_id": 1},
-        )
-        emp_id = (user_doc or {}).get("employee_id") if user_doc else None
+        # employee_id for the salesperson name (batched above; may be
+        # missing for ad-hoc names captured only in invoices).
+        emp_id = _empid_by_name.get(sp_name)
 
         sd_input = {
             k: b[k] for k in (
