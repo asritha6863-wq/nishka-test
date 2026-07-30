@@ -349,6 +349,42 @@ async def _build_payout_data(year: int, month: int) -> dict:
         "ho_pool": ho_pool_total,
     }
 
+    # Pool recipients who received a share but did NOT meet the direct 30%
+    # eligibility — flagged for a leadership review before marking PAID.
+    # "below_target" = a salesperson under the eligibility threshold;
+    # "no_sales" = a recipient with no direct sales this month (e.g. support
+    # staff / manager who is a pool recipient by design).
+    perf_by_id = {str(e["employee_id"]): e for e in employees if e.get("employee_id")}
+    below_target_recipients: List[dict] = []
+
+    def _scan_recipients(recips, scope_label, pool_type):
+        for r in recips:
+            amt = float(r.get("amount") or 0)
+            if amt <= 0:
+                continue
+            eid = str(r.get("employee_id"))
+            perf = perf_by_id.get(eid)
+            if perf is None:
+                below_target_recipients.append({
+                    "employee_id": r.get("employee_id"), "name": r.get("name"),
+                    "scope": scope_label, "pool_type": pool_type,
+                    "amount": round(amt, 2), "achievement_pct": None,
+                    "eligible": None, "category": "no_sales",
+                })
+            elif not perf.get("eligible"):
+                below_target_recipients.append({
+                    "employee_id": r.get("employee_id"), "name": r.get("name"),
+                    "scope": scope_label, "pool_type": pool_type,
+                    "amount": round(amt, 2),
+                    "achievement_pct": perf.get("achievement_pct"),
+                    "eligible": False, "category": "below_target",
+                })
+
+    for st in store_list:
+        _scan_recipients(st.get("recipients", []), st["branch"], "store")
+    _scan_recipients(ho_block.get("recipients", []), "Head Office", "ho")
+    below_target_recipients.sort(key=lambda x: -x["amount"])
+
     return {
         "year": year,
         "month": month,
@@ -358,6 +394,7 @@ async def _build_payout_data(year: int, month: int) -> dict:
         "employees": employees,
         "stores": store_list,
         "ho_pool": ho_block,
+        "below_target_recipients": below_target_recipients,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 

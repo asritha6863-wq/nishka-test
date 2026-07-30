@@ -547,6 +547,34 @@ async function previewPayoutSheet() {
       h += '<p style="font-size:12px;color:#999">No HO recipients configured — pool unallocated.</p>';
     }
     h += '<p style="font-size:11px;color:#999">Use <b>Download Excel</b> / <b>Download PDF</b> for the full employee-wise + store-wise sheet.</p>';
+
+    // ---- Pool recipients below the 30% direct target (leadership review) ----
+    const bt = d.below_target_recipients || [];
+    if (bt.length) {
+      const btAmt = bt.reduce((a, r) => a + (r.amount || 0), 0);
+      h += '<div data-testid="payout-below-target" style="margin-top:14px;border:1px solid #FCD34D;background:#FFFBEB;border-radius:8px;padding:12px">';
+      h += '<div style="font-size:13px;font-weight:800;color:#92400E;margin-bottom:2px">⚠ Pool recipients below the 30% target — ' + bt.length + ' · ' + aed(btAmt) + '</div>';
+      h += '<p style="margin:0 0 10px;font-size:11px;color:#92400E">These employees receive a common-pool share this month even though they did NOT meet the direct 30% eligibility (or have no direct sales). Review before marking PAID.</p>';
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+      h += '<tr style="background:#FEF3C7"><th style="padding:6px 8px;text-align:left;border:1px solid #FDE68A">Recipient</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #FDE68A">Scope</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #FDE68A">Pool</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #FDE68A">GP Achievement</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #FDE68A">Pool Amount</th></tr>';
+      bt.forEach(r => {
+        const achCell = r.category === 'no_sales'
+          ? '<span style="color:#B45309;font-weight:700">No direct sales</span>'
+          : '<span style="color:#DC2626;font-weight:700">' + Math.round(r.achievement_pct || 0) + '%</span>';
+        h += '<tr><td style="padding:6px 8px;border:1px solid #FDE68A;font-weight:600">' + r.name
+           + ' <span style="color:#999">(' + (r.employee_id || '—') + ')</span></td>'
+           + '<td style="padding:6px 8px;border:1px solid #FDE68A">' + r.scope + '</td>'
+           + '<td style="padding:6px 8px;border:1px solid #FDE68A">' + (r.pool_type === 'ho' ? 'HO' : 'Store') + '</td>'
+           + '<td style="padding:6px 8px;border:1px solid #FDE68A;text-align:right">' + achCell + '</td>'
+           + '<td style="padding:6px 8px;border:1px solid #FDE68A;text-align:right;color:#92400E;font-weight:700">' + aed(r.amount) + '</td></tr>';
+      });
+      h += '</table></div>';
+    }
+
     box.innerHTML = h;
   } catch (e) {
     status.style.color = '#C62828';
