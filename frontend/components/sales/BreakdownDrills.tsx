@@ -54,9 +54,10 @@ export function StockDrillModal(props: any) {
         if (typeof va === 'string' || typeof vb === 'string') return _sortMul * String(va || '').localeCompare(String(vb || ''));
         return _sortMul * (((vb || 0) - (va || 0)));
       });
+    const _dimVal = stockDrill.metalColor || stockDrill.catValue || stockDrill.supplierName || stockDrill.subBrand || stockDrill.collection || stockDrill.gender || stockDrill.subCategory;
     const headerTitle = stockDrill.product
       ? `${stockDrill.purity} · ${stockDrill.product}`
-      : `${stockDrill.purity} Products`;
+      : (_dimVal ? `${stockDrill.purity} · ${_dimVal}` : `${stockDrill.purity} Products`);
     return (
       <Modal visible={true} transparent={false} animationType="slide" onRequestClose={() => setStockDrill(null)}>
         <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="stock-drill-fullscreen">
@@ -474,10 +475,12 @@ export function CategoryDrillModal(props: any) {
 }
 
 export function ProductDrillModal(props: any) {
-  const { productDrill, setProductDrill, onClose, loadingProducts, canExport, downloading, downloadElapsed, handleProductsDownload, productGroupBy, setProductGroupBy, productSearch, setProductSearch, productSort, setProductSort, productSortDir, setProductSortDir, productTopMoversOnly, setProductTopMoversOnly, handleProductTap } = props;
+  const { productDrill, setProductDrill, onClose, loadingProducts, canExport, downloading, downloadElapsed, handleProductsDownload, productGroupBy, setProductGroupBy, productSearch, setProductSearch, productSort, setProductSort, productSortDir, setProductSortDir, productTopMoversOnly, setProductTopMoversOnly, handleProductTap, handleGroupTap } = props;
     const totalWt = productDrill.products.reduce((s: number, p: any) => s + p.gross_wt, 0);
     const totalAmt = productDrill.products.reduce((s: number, p: any) => s + p.net_amount, 0);
     const totalItems = productDrill.products.reduce((s: number, p: any) => s + p.count, 0);
+    const GB_LABEL: string = ({product:'product', supplier_name:'supplier', sub_brand:'sub-brand', collection:'collection', gender:'gender', category:'category', sub_category:'sub-category', metal_color:'metal colour'} as any)[productGroupBy] || 'item';
+    const isProductGrouping = (productGroupBy || 'product') === 'product';
     const totalDmCarat = productDrill.products.reduce((s: number, p: any) => s + (p.diamond_carat || 0), 0);
     const headerTitle = productDrill.articleLabel
       ? `${productDrill.articleLabel} - ${productDrill.purity}`
@@ -639,7 +642,7 @@ export function ProductDrillModal(props: any) {
                   </TouchableOpacity>
                 </View>
               </View>
-              <Text style={{fontSize:12,color:'#94A3B8',marginBottom:8,textAlign:'center'}}>Tap a product to see categories</Text>
+              <Text style={{fontSize:12,color:'#94A3B8',marginBottom:8,textAlign:'center'}}>{isProductGrouping ? 'Tap a product to see categories' : `Tap a ${GB_LABEL} to see its items`}</Text>
               {(() => {
                 // v213.10: Compute the filtered + sorted product list.
                 // Apply same logic as the backend export so the on-screen
@@ -679,7 +682,7 @@ export function ProductDrillModal(props: any) {
                 const itemPct = totalItems > 0 ? ((p.count / totalItems) * 100).toFixed(1) : '0';
                 const dmCarat = p.diamond_carat || 0;
                 return (
-                  <TouchableOpacity key={i} activeOpacity={0.6} onPress={() => handleProductTap(p.product, productDrill.purity, productDrill.articleType)} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`product-row-${i}`}>
+                  <TouchableOpacity key={i} activeOpacity={0.6} onPress={() => isProductGrouping ? handleProductTap(p.product, productDrill.purity, productDrill.articleType) : (handleGroupTap && handleGroupTap(productGroupBy, p.product, productDrill.purity, productDrill.articleType))} style={{backgroundColor:'#fff',borderRadius:10,padding:14,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6'}} data-testid={`product-row-${i}`}>
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <View style={{flexDirection:'row',alignItems:'center',flex:1}}>
                         <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E',flex:1}} numberOfLines={1}>{p.product}</Text>

@@ -904,6 +904,12 @@ async def get_stock_detail(
         description="One of: supplier_name | sub_brand | collection | gender | category | sub_category | metal_color. "
                     "When set, returns grouped totals only (no individual line items)."
     ),
+    metal_color: Optional[str] = Query(None, description="Filter to one metal-colour group (e.g. 'YELLOW'). 'UNKNOWN' matches blank/numeric metal_color."),
+    category: Optional[str] = Query(None, description="Filter to one Category value (e.g. 'UAE'). 'UNKNOWN' matches blank."),
+    supplier_name: Optional[str] = Query(None, description="Filter to one supplier."),
+    sub_brand: Optional[str] = Query(None, description="Filter to one sub-brand."),
+    collection: Optional[str] = Query(None, description="Filter to one collection."),
+    gender: Optional[str] = Query(None, description="Filter to one gender."),
     limit: int = Query(500, le=2000, description="Max line items returned in flat mode (safety cap)."),
 ):
     """Level-4 stock-item drill-down for the Gold Weight Breakdown (and Studded
@@ -962,6 +968,34 @@ async def get_stock_detail(
             ]
         else:
             match_filter["sub_category"] = sc
+
+    # v213.x — optional single-value filters forwarded when the user taps a
+    # ROW in a non-product grouping (By Metal Color / By Category / By
+    # Supplier / …). Lets "tap YELLOW" drill into the YELLOW items. Each is
+    # a trim+case-insensitive exact match; the "UNKNOWN" bucket round-trips
+    # to blank (and, for metal_color, blank-or-numeric) so the drill matches
+    # exactly what the grouped list showed.
+    import re as _re
+
+    def _dim_match(field: str, value: str):
+        v = (value or "").strip()
+        if v == "" or v.upper() == "UNKNOWN":
+            conds = [{field: {"$in": [None, ""]}}, {field: {"$exists": False}}]
+            if field == "metal_color":
+                conds.append({field: {"$regex": r"^\s*-?[0-9]+(\.[0-9]+)?\s*$"}})
+            return {"$or": conds}
+        return {field: {"$regex": f"^\\s*{_re.escape(v)}\\s*$", "$options": "i"}}
+
+    _extra_and = []
+    for _field, _val in [
+        ("metal_color", metal_color), ("category", category),
+        ("supplier_name", supplier_name), ("sub_brand", sub_brand),
+        ("collection", collection), ("gender", gender),
+    ]:
+        if _val is not None:
+            _extra_and.append(_dim_match(_field, _val))
+    if _extra_and:
+        match_filter.setdefault("$and", []).extend(_extra_and)
 
     # v212.2: branch scope — apply user privacy FIRST, then the explicit
     # `branch` query filter on top. A user limited to HAMDAN cannot get

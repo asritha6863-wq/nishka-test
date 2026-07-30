@@ -557,7 +557,8 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   // the modal re-calls this with a different `groupBy` for one-tap pivots.
   const fetchStockDetail = async (
     purity: string,
-    args: {product?: string; articleType?: string; category?: string; subCategory?: string; groupBy?: string | null},
+    args: {product?: string; articleType?: string; category?: string; subCategory?: string; groupBy?: string | null;
+           metalColor?: string; catValue?: string; supplierName?: string; subBrand?: string; collection?: string; gender?: string},
   ) => {
     if (!filterParams) return;
     // v213.27: if the caller did NOT explicitly specify a groupBy (i.e.
@@ -576,6 +577,14 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       });
       if (args.articleType) params.set("article_type", args.articleType);
       if (args.product)     params.set("product", args.product);
+      if (args.subCategory) params.set("sub_category", args.subCategory);
+      // v213.x — non-product group-row drill filters.
+      if (args.metalColor)   params.set("metal_color", args.metalColor);
+      if (args.catValue)     params.set("category", args.catValue);
+      if (args.supplierName) params.set("supplier_name", args.supplierName);
+      if (args.subBrand)     params.set("sub_brand", args.subBrand);
+      if (args.collection)   params.set("collection", args.collection);
+      if (args.gender)       params.set("gender", args.gender);
       if (filterParams.month)     params.set("month", String(filterParams.month));
       if (filterParams.from_date) params.set("from_date", filterParams.from_date);
       if (filterParams.to_date)   params.set("to_date", filterParams.to_date);
@@ -586,6 +595,21 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
     } catch (e) {
       setStockDrill({purity, ...args, groupBy: effectiveGroupBy, data: {error: 'Failed to load stock detail'}, loading: false});
     }
+  };
+
+  // v213.x — tapping a ROW when grouped by a NON-product dimension (By Metal
+  // Color / Category / Supplier / …) drills into the flat item list filtered
+  // to that value, instead of mis-treating the group label as a product name
+  // (which returned nothing). groupKey is the row label (e.g. "YELLOW").
+  const handleGroupTap = (groupBy: string, groupKey: string, purity: string, articleType?: string) => {
+    const map: Record<string, string> = {
+      metal_color: 'metalColor', category: 'catValue', supplier_name: 'supplierName',
+      sub_brand: 'subBrand', collection: 'collection', gender: 'gender', sub_category: 'subCategory',
+    };
+    const argKey = map[groupBy];
+    if (!argKey) return;
+    // Force flat item mode (groupBy: null) so the user sees the actual items.
+    fetchStockDetail(purity, {articleType, groupBy: null, [argKey]: groupKey} as any);
   };
 
   React.useEffect(() => { setProductDrill(null); setPurityDrill(null); setCategoryDrill(null); setStockDrill(null); }, [activeType]);
@@ -1138,6 +1162,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
       productTopMoversOnly={productTopMoversOnly}
       setProductTopMoversOnly={setProductTopMoversOnly}
       handleProductTap={handleProductTap}
+      handleGroupTap={handleGroupTap}
     />
   );
 

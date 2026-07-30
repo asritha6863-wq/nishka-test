@@ -863,22 +863,42 @@ async def upload_and_save(
         # This lets re-uploads of the SAME data with enriched columns refresh
         # the analytics dimensions WITHOUT touching the financial values.
         new_rows = []
-        rows_to_refresh = []  # list of (filter, $set-dict) tuples
+        # v213.48 → v213.x (issue B): refresh product attributes on re-upload.
+        # We now match existing rows by a STABLE IDENTITY key (barcode, else
+        # invoice_no + product) rather than the strict financial fingerprint,
+        # so a re-upload that has a populated Category / Metal Color column
+        # RELIABLY overwrites the old article-type-fallback ("GOLD JEWELLERY")
+        # on the matching existing rows — even when profit / making were
+        # recalculated between exports (which changes the fingerprint).
         REFRESH_FIELDS = {
             "category", "sub_category", "sub_brand", "collection",
             "gender", "metal_color", "supplier_name", "product",
             "barcode",
         }
+        refresh_by_key: dict = {}  # stable-key tuple -> (match_filter, $set-dict)
+
+        def _stable_refresh_target(r):
+            bc = (r.get("barcode") or "").strip()
+            if bc:
+                return (("bc", bc), {"barcode": bc, "file_type": file_type})
+            inv = (r.get("invoice_no") or "").strip()
+            prod = (r.get("product") or "").strip()
+            if inv and prod:
+                return (("ip", inv, prod), {"invoice_no": inv, "product": prod, "file_type": file_type})
+            # No stable identity — fall back to the exact fingerprint.
+            return (("fp", r["row_fingerprint"]), {"row_fingerprint": r["row_fingerprint"], "file_type": file_type})
+
         for r in rows_to_insert:
             is_dup_invoice = r["invoice_no"] and r["invoice_no"] in existing_invoices
             is_dup_fp = r["row_fingerprint"] in existing_fingerprints
+            # Build a $set of ONLY non-empty attributes (never wipe an existing
+            # value when the re-uploaded row leaves a column blank). Keyed by
+            # stable identity; last row wins for a given key.
+            set_dict = {k: r[k] for k in REFRESH_FIELDS if r.get(k)}
+            if set_dict:
+                key, mfilter = _stable_refresh_target(r)
+                refresh_by_key[key] = (mfilter, set_dict)
             if is_dup_invoice or is_dup_fp:
-                # Build a $set with only NON-EMPTY metadata fields. This
-                # protects existing values when the re-uploaded row leaves
-                # a column blank (Excel-export artefact).
-                set_dict = {k: r[k] for k in REFRESH_FIELDS if r.get(k)}
-                if set_dict:
-                    rows_to_refresh.append((r["row_fingerprint"], set_dict))
                 continue
             new_rows.append(r)
         duplicate_count = len(rows_to_insert) - len(new_rows)
@@ -889,18 +909,13 @@ async def upload_and_save(
             await db[SALES_COLLECTION].insert_many(new_rows)
             inserted_count = len(new_rows)
 
-        # v213.48 — bulk-refresh metadata on duplicate rows so re-uploads
-        # with enriched columns hydrate the analytics dimensions.
+        # Bulk-refresh metadata on ALL matching existing rows (by stable key).
+        # A brand-new row simply matches itself post-insert (values identical →
+        # no-op), so `refreshed_count` reflects genuinely-changed existing rows.
         refreshed_count = 0
-        if rows_to_refresh:
-            from pymongo import UpdateOne
-            ops = [
-                UpdateOne(
-                    {"row_fingerprint": fp, "file_type": file_type},
-                    {"$set": set_dict},
-                )
-                for fp, set_dict in rows_to_refresh
-            ]
+        if refresh_by_key:
+            from pymongo import UpdateMany
+            ops = [UpdateMany(mf, {"$set": sd}) for (mf, sd) in refresh_by_key.values()]
             # Chunk into 1000-op batches to stay under the MongoDB wire size limit
             for i in range(0, len(ops), 1000):
                 chunk = ops[i:i + 1000]
@@ -911,6 +926,7 @@ async def upload_and_save(
         # Ensure indexes
         await db[SALES_COLLECTION].create_index("invoice_no")
         await db[SALES_COLLECTION].create_index("row_fingerprint")
+        await db[SALES_COLLECTION].create_index("barcode")
         await db[SALES_COLLECTION].create_index("date")
         await db[SALES_COLLECTION].create_index("branch")
         await db[SALES_COLLECTION].create_index("sales_person")
@@ -933,6 +949,14 @@ async def upload_and_save(
                 warnings.append(
                     f"{_label} looks mis-mapped: {nb:,} of {total_rows:,} rows ({np:.0f}%) "
                     f"had a numeric value where text was expected — check the source file's '{_label}' column."
+                )
+            # v213.x — inform on EMPTY fields too (not just numeric mis-maps).
+            # Blank text attributes silently bucket as UNKNOWN/UNCATEGORIZED in
+            # the drill-downs, so surface them so the user can fix the source.
+            if bl > 0:
+                warnings.append(
+                    f"{_label}: {bl:,} of {total_rows:,} rows ({bp:.0f}%) were blank "
+                    f"— these show as UNKNOWN/uncategorized in reports."
                 )
 
         # pt.38 — trend vs the PREVIOUS upload of the same file_type so the admin
@@ -1076,6 +1100,12 @@ _ISSUE_META = {
     "missing_invoice": ("info", "Rows with no Invoice No — a synthetic invoice number is generated"),
     "implausible_profit": ("info", "Rows with an implausible Profit — auto-recomputed from making+stone (or 0)"),
     "zero_amount": ("warning", "Rows with zero Sales and Net amount — likely blank/junk rows"),
+    # v213.x — empty descriptive attributes that silently bucket as
+    # UNKNOWN / UNCATEGORIZED in the drill-down reports. Info-severity so
+    # they don't block, but the user is INFORMED before uploading.
+    "blank_metal_color": ("info", "Rows with a blank Metal Color — shown as UNKNOWN in the 'By Metal Color' breakdown"),
+    "blank_category": ("info", "Rows with a blank Category — shown as GOLD JEWELLERY / uncategorized in the 'By Category' breakdown"),
+    "blank_sub_category": ("info", "Rows with a blank Sub-Category — shown as UNCATEGORIZED in the 'By Sub-Category' breakdown"),
 }
 
 # Short, single-line labels used in the downloadable rejected-rows CSV.
@@ -1087,6 +1117,9 @@ _ISSUE_SHORT = {
     "missing_invoice": "Missing Invoice No (synthetic generated)",
     "implausible_profit": "Implausible Profit (auto-sanitised)",
     "zero_amount": "Zero Sales & Net amount",
+    "blank_metal_color": "Blank Metal Color (shown as UNKNOWN)",
+    "blank_category": "Blank Category (shown as GOLD JEWELLERY / uncategorized)",
+    "blank_sub_category": "Blank Sub-Category (shown as UNCATEGORIZED)",
 }
 
 
@@ -1153,6 +1186,15 @@ def _detect_row_issues(row, col_map, file_type):
         issue_keys.append("implausible_profit")
     if f["sales_amount"] == 0 and f["net_amount"] == 0:
         issue_keys.append("zero_amount")
+    # v213.x — empty descriptive attributes (informational). These silently
+    # bucket as UNKNOWN/uncategorized in the drill-downs; flag so the user can
+    # populate the source columns before committing the upload.
+    if not (f.get("metal_color") or "").strip():
+        issue_keys.append("blank_metal_color")
+    if not (f.get("category_val") or "").strip():
+        issue_keys.append("blank_category")
+    if not (f.get("sub_category") or "").strip():
+        issue_keys.append("blank_sub_category")
 
     info = {
         "valid": True,
