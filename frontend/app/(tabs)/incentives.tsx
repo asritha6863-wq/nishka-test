@@ -326,30 +326,36 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
 
       {/* Common pool payout RECEIVED — the employee's share of the store /
           Head-Office incentive pool this month (only when they're a
-          configured recipient). Shown as an additive benefit on top of
-          their direct 75% take, with a combined total. */}
-      {poolPayout?.is_recipient && (poolPayout.total_pool_received || 0) > 0 && (
-        <View style={personalStyles.poolBlock} testID="my-pool-payout-block">
-          <View style={personalStyles.poolHeader}>
-            <Text style={personalStyles.poolTitle}>Common Pool Payout</Text>
-            <Aed amount={poolPayout.total_pool_received} size={15} bold color="#6D28D9" />
-          </View>
-          <Text style={personalStyles.poolHint}>
-            Your share of the store / Head-Office incentive pool this month.
-          </Text>
-          {(my.incentive?.total_incentive || 0) > 0 && (
-            <View style={personalStyles.poolTotalRow} testID="my-total-takehome">
-              <Text style={personalStyles.poolTotalLbl}>Total this month (direct + pool)</Text>
-              <Aed
-                amount={(my.incentive?.total_incentive || 0) + (poolPayout.total_pool_received || 0)}
-                size={15}
-                bold
-                color="#166534"
-              />
+          configured recipient). Shown even when their DIRECT incentive is 0
+          (not eligible) so a below-target recipient still sees what they
+          earned from the pool. */}
+      {poolPayout?.is_recipient && (poolPayout.total_pool_received || 0) > 0 && (() => {
+        const direct = my.incentive?.total_incentive || 0;
+        const pool = poolPayout.total_pool_received || 0;
+        const notEligible = my.incentive && my.incentive.eligible === false;
+        return (
+          <View style={personalStyles.poolBlock} testID="my-pool-payout-block">
+            <View style={personalStyles.poolHeader}>
+              <Text style={personalStyles.poolTitle}>Common Pool Payout</Text>
+              <Aed amount={pool} size={15} bold color="#6D28D9" />
             </View>
-          )}
-        </View>
-      )}
+            <Text style={personalStyles.poolHint}>
+              Your share of the store / Head-Office incentive pool this month.
+            </Text>
+            {notEligible && direct === 0 && (
+              <Text style={personalStyles.poolNote} testID="my-pool-not-eligible-note">
+                You didn't reach the 30% direct target this month — but you still earned this from the store common pool.
+              </Text>
+            )}
+            <View style={personalStyles.poolTotalRow} testID="my-total-takehome">
+              <Text style={personalStyles.poolTotalLbl}>
+                {direct > 0 ? 'Total this month (direct + pool)' : 'Total earned this month'}
+              </Text>
+              <Aed amount={direct + pool} size={15} bold color="#166534" />
+            </View>
+          </View>
+        );
+      })()}
 
       {/* Forecast nudge */}
       {showForecast && <MyIncentiveForecast my={my} avgBill={avgBill} />}
@@ -380,6 +386,17 @@ function BranchLeaderboard({data}:{data:any}) {
           <View style={[personalStyles.lbRankBadge, {backgroundColor: rankBg(r.rank)}]}>
             <Text style={[personalStyles.lbRankText, {color: rankColor(r.rank)}]}>{r.rank}</Text>
           </View>
+          {(() => {
+            // Rank movement vs last month: ▲ up (green), ▼ down (red),
+            // – no change (grey), "new" when they weren't on the board.
+            const d = r.rank_delta;
+            if (r.prev_rank == null || d == null) {
+              return <Text style={[personalStyles.lbDelta, {color: '#9CA3AF'}]} testID={`lb-delta-${r.rank}`}>new</Text>;
+            }
+            if (d > 0) return <Text style={[personalStyles.lbDelta, {color: '#16A34A'}]} testID={`lb-delta-${r.rank}`}>▲{d}</Text>;
+            if (d < 0) return <Text style={[personalStyles.lbDelta, {color: '#DC2626'}]} testID={`lb-delta-${r.rank}`}>▼{Math.abs(d)}</Text>;
+            return <Text style={[personalStyles.lbDelta, {color: '#9CA3AF'}]} testID={`lb-delta-${r.rank}`}>–</Text>;
+          })()}
           <Text style={personalStyles.lbName} numberOfLines={1}>
             {r.name}{r.is_me ? ' (You)' : ''}
           </Text>
@@ -821,6 +838,7 @@ const personalStyles = StyleSheet.create({
     marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: '#DDD6FE',
   },
   poolTotalLbl: { fontSize: 11, fontWeight: '800', color: '#166534' },
+  poolNote: { fontSize: 10.5, color: '#166534', fontWeight: '600', marginTop: 8, lineHeight: 15, backgroundColor: '#DCFCE7', padding: 8, borderRadius: 8 },
   // Branch leaderboard
   lbCard: {
     marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
@@ -836,6 +854,7 @@ const personalStyles = StyleSheet.create({
   lbRowMe: { backgroundColor: '#FFF0F5', borderRadius: 8, paddingHorizontal: 8, borderBottomColor: 'transparent' },
   lbRankBadge: { width: 26, height: 26, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   lbRankText: { fontSize: 12, fontWeight: '800' },
+  lbDelta: { fontSize: 10, fontWeight: '800', minWidth: 26, textAlign: 'center' },
   lbName: { flex: 1, fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
   lbAch: { fontSize: 13, fontWeight: '800', minWidth: 52, textAlign: 'right' },
   lbWt: { fontSize: 11, color: Colors.textSecondary, fontWeight: '600', minWidth: 70, textAlign: 'right' },

@@ -445,15 +445,38 @@ async def branch_leaderboard(employee_id: str, year: int = Query(...),
         branch = normalize_branch((u or {}).get("branch_id") or "") or None
     peers = [e for e in employees if branch and e.get("branch") == branch]
     peers.sort(key=lambda e: (-float(e.get("achievement_pct") or 0), e.get("name") or ""))
+
+    # Previous-month ranks for the SAME branch, to show each person's
+    # movement (▲/▼). Keyed by employee_id; None when they weren't on the
+    # board last month (rendered as "new" by the client).
+    prev_rank_by_id: Dict[str, int] = {}
+    py, pm = (year - 1, 12) if month == 1 else (year, month - 1)
+    try:
+        prev_data = await _build_payout_data_cached(py, pm)
+        prev_peers = [e for e in prev_data.get("employees", []) if branch and e.get("branch") == branch]
+        prev_peers.sort(key=lambda e: (-float(e.get("achievement_pct") or 0), e.get("name") or ""))
+        for i, e in enumerate(prev_peers):
+            if e.get("employee_id"):
+                prev_rank_by_id[str(e["employee_id"])] = i + 1
+    except Exception:
+        prev_rank_by_id = {}
+
     rows = []
     for i, e in enumerate(peers):
+        rank = i + 1
+        eid = e.get("employee_id")
+        prev_rank = prev_rank_by_id.get(str(eid)) if eid else None
+        # Positive delta = moved UP the board (prev rank number was larger).
+        rank_delta = (prev_rank - rank) if prev_rank is not None else None
         rows.append({
-            "rank": i + 1,
-            "employee_id": e.get("employee_id"),
+            "rank": rank,
+            "employee_id": eid,
             "name": e.get("name"),
             "achievement_pct": e.get("achievement_pct", 0),
             "gross_wt": e.get("gross_wt", 0),
-            "is_me": str(e.get("employee_id")) == str(employee_id),
+            "is_me": str(eid) == str(employee_id),
+            "prev_rank": prev_rank,
+            "rank_delta": rank_delta,
         })
     return {
         "branch": branch,
