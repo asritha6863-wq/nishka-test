@@ -651,6 +651,39 @@ def _build_payout_excel(data: dict) -> bytes:
         ws4.column_dimensions[chr(64 + idx)].width = w
     ws4.freeze_panes = "A2"
 
+    # --- Sheet 5: Below-target pool recipients (leadership review) ---
+    bt = data.get("below_target_recipients", [])
+    ws5 = wb.create_sheet("Below Target")
+    ws5.append([f"Pool Recipients Below the 30% Target — {data['period_label']}"])
+    ws5.cell(row=1, column=1).font = Font(bold=True, size=13, color=BRAND)
+    ws5.append(["Receive a common-pool share despite NOT meeting the direct 30% eligibility (or with no direct sales). Review before marking PAID."])
+    ws5.cell(row=2, column=1).font = Font(italic=True, size=9, color="92400E")
+    ws5.append([])
+    bt_cols = ["Recipient", "Scope", "Pool", "GP Achievement", "Amount (AED)"]
+    ws5.append(bt_cols)
+    bt_hdr = ws5.max_row
+    for col in range(1, len(bt_cols) + 1):
+        cell = ws5.cell(row=bt_hdr, column=col)
+        cell.fill = head_fill
+        cell.font = head_font
+        cell.alignment = Alignment(horizontal="center")
+        cell.border = border
+    if bt:
+        for r in bt:
+            ach = "No direct sales" if r.get("category") == "no_sales" else f"{(r.get('achievement_pct') or 0):.0f}%"
+            ws5.append([f"{r['name']} ({r.get('employee_id') or '-'})", r.get("scope", ""),
+                        "HO" if r.get("pool_type") == "ho" else "Store", ach, r.get("amount", 0)])
+            ws5.cell(row=ws5.max_row, column=5).number_format = money
+        ws5.append(["TOTAL", "", "", "", round(sum(x.get("amount", 0) for x in bt), 2)])
+        ws5.cell(row=ws5.max_row, column=1).font = bold
+        ws5.cell(row=ws5.max_row, column=5).font = bold
+        ws5.cell(row=ws5.max_row, column=5).number_format = money
+    else:
+        ws5.append(["— No below-target pool recipients this month —"])
+    for idx, w in enumerate([34, 16, 8, 18, 16], start=1):
+        ws5.column_dimensions[chr(64 + idx)].width = w
+    ws5.freeze_panes = "A5"
+
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -774,6 +807,25 @@ def _build_payout_pdf(data: dict) -> bytes:
         story.append(_table(["Recipient", "Designation", "Share %", "Amount"], h_rows, [70, 60, 24, 30]))
     else:
         story.append(Paragraph("<i>No HO recipients configured — pool unallocated.</i>", sub_st))
+
+    # Below-target pool recipients (leadership review)
+    bt = data.get("below_target_recipients", [])
+    if bt:
+        bt_total = sum(x.get("amount", 0) for x in bt)
+        warn_st = ParagraphStyle("warn", parent=base["Normal"], fontSize=9,
+                                 textColor=colors.HexColor("#92400E"), spaceAfter=6)
+        story.append(Paragraph(
+            f"Pool Recipients Below the 30% Target — {len(bt)} · AED {bt_total:,.2f}", sec_st))
+        story.append(Paragraph(
+            "These recipients receive a common-pool share this month even though they did NOT meet "
+            "the direct 30% eligibility (or have no direct sales). Review before marking PAID.", warn_st))
+        bt_rows = []
+        for r in bt:
+            ach = "No direct sales" if r.get("category") == "no_sales" else f"{(r.get('achievement_pct') or 0):.0f}%"
+            bt_rows.append([(r["name"] or "")[:34], (r.get("scope") or "")[:16],
+                            "HO" if r.get("pool_type") == "ho" else "Store", ach, _money(r.get("amount", 0))])
+        story.append(_table(["Recipient", "Scope", "Pool", "GP Achievement", "Amount"],
+                            bt_rows, [70, 40, 20, 40, 30]))
 
     doc.build(story)
     return buf.getvalue()
