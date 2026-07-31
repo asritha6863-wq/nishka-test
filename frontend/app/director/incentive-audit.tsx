@@ -141,15 +141,19 @@ export default function IncentiveAuditPage() {
   }, [settling, year, month, user?.employee_id, loadSettled]);
 
   const confirmSettle = async (rows: AuditRow[], scope: 'company' | 'branch' | 'employee', branchName?: string) => {
-    if (!rows.length) return;
-    const total = rows.reduce((a, r) => a + (r.topup_owed || 0), 0);
-    const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : rows[0]?.name;
+    // Only the DIRECT retroactive top-up is settled here (kind=audit_topup);
+    // pool-only recipient rows (topup 0) are excluded — their pool share is
+    // released via the Payout Sheet, not the audit top-up.
+    const payable = rows.filter(r => (r.topup_owed || 0) > 0);
+    if (!payable.length) return;
+    const total = payable.reduce((a, r) => a + (r.topup_owed || 0), 0);
+    const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : payable[0]?.name;
     const ok = await confirmDialog(
       'Mark as PAID?',
-      `Confirm you've paid ${rows.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".`,
+      `Confirm you've paid ${payable.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".`,
       'Mark PAID',
     );
-    if (ok) doSettle(rows, scope, branchName);
+    if (ok) doSettle(payable, scope, branchName);
   };
 
   const openHistory = useCallback(async () => {
@@ -207,15 +211,17 @@ export default function IncentiveAuditPage() {
       'Total Incentive (AED)',
       'Direct (corrected)','Direct (buggy)','Top-up Owed (AED)',
     ];
-    const rows = data.salespeople.map(p => [
-      p.employee_id || '',
-      `"${p.name.replace(/"/g, '""')}"`,
-      p.branch || '',
-      p.total_sales, p.total_gp, p.achievement_pct,
-      p.total_pieces, p.total_bills, p.pieces_incentive,
-      p.direct_now,
-      p.direct_now, p.direct_before_fix, p.topup_owed,
-    ]);
+    const rows = data.salespeople
+      .filter(p => (p.topup_owed || 0) > 0)
+      .map(p => [
+        p.employee_id || '',
+        `"${p.name.replace(/"/g, '""')}"`,
+        p.branch || '',
+        p.total_sales, p.total_gp, p.achievement_pct,
+        p.total_pieces, p.total_bills, p.pieces_incentive,
+        p.direct_now,
+        p.direct_now, p.direct_before_fix, p.topup_owed,
+      ]);
     const csv = [header, ...rows].map(r => r.join(',')).join('\n');
     if (Platform.OS === 'web') {
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -233,13 +239,13 @@ export default function IncentiveAuditPage() {
   const notifiableCount = (() => {
     if (!data?.salespeople) return 0;
     const alreadyDone = notifStatus?.already_notified_count || 0;
-    const withId = data.salespeople.filter(p => p.employee_id).length;
+    const withId = data.salespeople.filter(p => p.employee_id && (p.topup_owed || 0) > 0).length;
     return Math.max(0, withId - alreadyDone);
   })();
   const notifiableTopup = (() => {
     if (!data?.salespeople) return 0;
     return data.salespeople
-      .filter(p => p.employee_id)
+      .filter(p => p.employee_id && (p.topup_owed || 0) > 0)
       .reduce((sum, p) => sum + (p.topup_owed || 0), 0);
   })();
 
@@ -294,7 +300,7 @@ export default function IncentiveAuditPage() {
         topup: rs.reduce((a, r) => a + (r.topup_owed || 0), 0),
         now: rs.reduce((a, r) => a + (r.direct_now || 0), 0),
         count: rs.length,
-        unsettled: rs.filter(p => !settled[settleKey(p.employee_id, p.name)]),
+        unsettled: rs.filter(p => !settled[settleKey(p.employee_id, p.name)] && (p.topup_owed || 0) > 0),
       }))
       .sort((a, b) => b.topup - a.topup);
   }, [data, branchFilter, showSettled, settled]);
@@ -305,7 +311,7 @@ export default function IncentiveAuditPage() {
     [data, branchFilter],
   );
   const unsettledScoped = useMemo(
-    () => scopedRows.filter(p => !settled[settleKey(p.employee_id, p.name)]),
+    () => scopedRows.filter(p => !settled[settleKey(p.employee_id, p.name)] && (p.topup_owed || 0) > 0),
     [scopedRows, settled],
   );
   const totalOwed = data?.summary?.total_topup_owed || 0;
@@ -418,10 +424,10 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.poolNoteText}>
-                    + Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> from this same correction feeds the Store / HO pools — distributed via the <Text style={{ fontWeight: '700' }}>Payout Sheet</Text> (Pool Distribution), not paid directly here.
+                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> of this correction is distributed to the <Text style={{ fontWeight: '700' }}>configured pool recipients</Text> (your Pool Distribution setup) — shown as each recipient&apos;s <Text style={{ fontWeight: '700' }}>&quot;pool share&quot;</Text> below. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
                   </Text>
                   <Text style={styles.grandTotalText} testID="audit-grand-total">
-                    = Grand total this month (Direct + Pool): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
+                    = Grand total this month (Direct top-up + Pool distributed): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
                   </Text>
                 </View>
               </View>
@@ -536,16 +542,22 @@ export default function IncentiveAuditPage() {
                         </TouchableOpacity>
                       ) : (
                         <>
-                          <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
-                          {p.pool_topup_owed > 0 ? (
-                            <Text style={styles.poolHint}>+ pool <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
+                          {p.topup_owed > 0 ? (
+                            <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
                           ) : null}
-                          {canSettle ? (
-                            <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
-                              <Text style={styles.rowPayText}>Mark paid</Text>
-                            </TouchableOpacity>
+                          {p.pool_topup_owed > 0 ? (
+                            <Text style={styles.poolHint}>pool share <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
+                          ) : null}
+                          {p.topup_owed > 0 ? (
+                            canSettle ? (
+                              <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
+                                <Text style={styles.rowPayText}>Mark paid</Text>
+                              </TouchableOpacity>
+                            ) : (
+                              <Text style={styles.beforeLbl}>+{p.total_pieces} pcs uncredited</Text>
+                            )
                           ) : (
-                            <Text style={styles.beforeLbl}>+{p.total_pieces} pcs uncredited</Text>
+                            <Text style={styles.poolRecipientLbl}>pool recipient</Text>
                           )}
                         </>
                       )}
@@ -812,4 +824,5 @@ const styles = StyleSheet.create({
   poolNoteText: { flex: 1, fontSize: 11.5, color: '#5B21B6', lineHeight: 16 },
   grandTotalText: { fontSize: 12, color: '#4C1D95', marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#DDD6FE' },
   poolHint: { fontSize: 9.5, color: '#7C3AED', fontWeight: '700', marginTop: 1 },
+  poolRecipientLbl: { fontSize: 9, color: '#7C3AED', fontWeight: '600', marginTop: 2, fontStyle: 'italic' },
 });

@@ -1730,6 +1730,9 @@ async def incentive_audit_pdf(
     )
     summary = data.get("summary") or {}
     salespeople = data.get("salespeople") or []
+    # The payroll top-up PDF is about the DIRECT top-up — drop pool-only
+    # recipient rows (direct top-up 0) the audit now surfaces on-screen.
+    salespeople = [p for p in salespeople if float(p.get("topup_owed") or 0) > 0]
     label = datetime(year, month, 1).strftime("%B %Y")
 
     kpis = [

@@ -444,10 +444,12 @@ async def incentive_audit(
     # Viewer scoping (privacy): a manager/director only sees their own branch(es);
     # HQ roles (None) see all. Out-of-scope → force an impossible match so the
     # pipeline returns 0 rows and the normal (fully-shaped) empty response flows.
+    _viewer_allowed = None  # None = full company view; else set of allowed (normalized) branches
     if employee_id:
         from helpers.branch_scope import get_user_allowed_branches, branch_match_regex, normalize_branch
         allowed = await get_user_allowed_branches(db, employee_id)
         if allowed is not None:
+            _viewer_allowed = set(allowed)
             if not allowed or (branch and normalize_branch(branch) not in set(allowed)):
                 match["branch"] = "__NONE__"
             elif not branch:
@@ -566,9 +568,25 @@ async def incentive_audit(
     # 60s-cached, so no per-row DB round-trips.
     _codes = await resolve_salesperson_codes(db, list(per_sp.keys()))
 
-    salespeople: list[dict] = []
-    total_topup = 0.0
-    total_pool_topup = 0.0
+    # ── OPTION A (user-approved) — the pool 25% top-up is DISTRIBUTED to the
+    # configured pool recipients (incentive_pool_distribution), NOT shown as each
+    # seller's own contribution. Each branch's store-pool top-up goes to that
+    # branch's store recipients; the HO-pool top-up goes to the HO recipients
+    # (same "explicit % else split remainder equally" rule as the Payout Sheet).
+    # Sellers who are not configured recipients show ﷼0 pool; configured
+    # recipients with no direct sales are ADDED so their received share shows.
+    # Everything is gated to the viewer's branch scope for privacy.
+    from helpers.branch_scope import normalize_branch as _nb_pool
+    if branch:
+        _bf = _nb_pool(branch)
+        _allowed_branches = ({_bf} & _viewer_allowed) if _viewer_allowed is not None else {_bf}
+    else:
+        _allowed_branches = _viewer_allowed  # None = full company
+
+    raw_rows: list[dict] = []
+    branch_store_pool_topup: dict[str, float] = {}
+    ho_pool_topup_total = 0.0
+
     for sp_name, b in per_sp.items():
         # Lookup target to get achievement % — by employee code first (robust to
         # POS spelling drift), then raw-name fallback (batched above).
@@ -602,16 +620,8 @@ async def incentive_audit(
         direct_now = float(inc_now.get("direct_to_staff") or 0)
         direct_before = float(inc_before.get("direct_to_staff") or 0)
         topup = round(direct_now - direct_before, 2)
-        # Pool (25%) portion of the SAME pieces-fix correction — goes to the
-        # Store/HO pools (distributed via the Payout Sheet), not paid directly.
-        pool_now = float(inc_now.get("common_pool_contribution") or 0)
-        pool_before = float(inc_before.get("common_pool_contribution") or 0)
-        pool_topup = round(pool_now - pool_before, 2)
         pieces_inc = float(inc_now.get("pieces_incentive") or 0)
-        if topup < min_topup_aed:
-            continue
-        total_topup += topup
-        total_pool_topup += pool_topup
+
         _ak = (sp_name or "").strip().upper()
         _ahb = _aud_home_map.get(_ak) or _aud_home_norm.get(" ".join(_ak.split()))
         _disp_branch = _nb_aud(_ahb) if _ahb else b["branch"]
@@ -623,7 +633,17 @@ async def incentive_audit(
                 if _nb_aud(_b2) != _disp_branch and _v2["bills"]:
                     _xb.append({"branch": _nb_aud(_b2), "bills": len(_v2["bills"]), "amount": round(_v2["amount"], 2)})
             _xb.sort(key=lambda x: (-x["bills"], -x["amount"]))
-        salespeople.append({
+
+        # Pool CONTRIBUTION from this correction, split store vs HO — accumulated
+        # into the branch/HO pools that get distributed to recipients below.
+        _store_c = round(float(inc_now.get("store_pool_contribution") or 0) - float(inc_before.get("store_pool_contribution") or 0), 2)
+        _ho_c = round(float(inc_now.get("ho_pool_contribution") or 0) - float(inc_before.get("ho_pool_contribution") or 0), 2)
+        _bkey = _nb_pool(_disp_branch)
+        if _store_c:
+            branch_store_pool_topup[_bkey] = round(branch_store_pool_topup.get(_bkey, 0.0) + _store_c, 4)
+        ho_pool_topup_total += _ho_c
+
+        raw_rows.append({
             "employee_id": emp_id,
             "name": sp_name,
             "branch": _disp_branch,
@@ -637,10 +657,80 @@ async def incentive_audit(
             "direct_now": round(direct_now, 2),
             "direct_before_fix": round(direct_before, 2),
             "topup_owed": topup,
-            "pool_topup_owed": pool_topup,
+            "pool_topup_owed": 0.0,  # filled by the distribution pass below
         })
 
-    salespeople.sort(key=lambda x: x["topup_owed"], reverse=True)
+    # Distribute each pool's top-up to its configured recipients.
+    from routes.incentive_pool import DIST_COLLECTION, DIST_ID, _effective_pcts
+    _dist = await db[DIST_COLLECTION].find_one({"_id": DIST_ID}) or {}
+    _store_cfg = _dist.get("store_recipients", {}) or {}
+    _ho_cfg = _dist.get("ho_recipients", []) or []
+    pool_received_by_id: dict[str, float] = {}
+
+    def _distribute_pool(cfg_list, amount):
+        if amount <= 0 or not cfg_list:
+            return
+        for r in _effective_pcts(cfg_list):
+            eid = str(r.get("employee_id") or "").strip()
+            if not eid:
+                continue
+            pool_received_by_id[eid] = pool_received_by_id.get(eid, 0.0) + amount * float(r.get("pct") or 0) / 100.0
+
+    for _bk, _amt in branch_store_pool_topup.items():
+        if _allowed_branches is None or _bk in _allowed_branches:
+            _distribute_pool(_store_cfg.get(_bk, []), _amt)
+    # HO pool is company-wide — only surface it in the full (unscoped) view so a
+    # branch-scoped viewer never sees Head-Office recipients.
+    if _allowed_branches is None:
+        _distribute_pool(_ho_cfg, ho_pool_topup_total)
+
+    # Attach the RECEIVED pool top-up to each seller row.
+    _present_ids: set = set()
+    for row in raw_rows:
+        eid = str(row["employee_id"]) if row.get("employee_id") else None
+        if eid:
+            _present_ids.add(eid)
+            row["pool_topup_owed"] = round(pool_received_by_id.get(eid, 0.0), 2)
+
+    # Add configured recipients who received a pool share but have NO direct
+    # sales row this month (e.g. cashiers / managers) so their share is visible.
+    _missing_ids = [eid for eid, amt in pool_received_by_id.items() if amt > 0 and eid not in _present_ids]
+    if _missing_ids:
+        async for u in db.users.find(
+            {"employee_id": {"$in": _missing_ids}},
+            {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
+        ):
+            _eid = str(u.get("employee_id"))
+            raw_rows.append({
+                "employee_id": u.get("employee_id"),
+                "name": u.get("name") or _eid,
+                "branch": _nb_pool(u.get("branch_id") or "") or (u.get("branch_id") or ""),
+                "cross_branch": [],
+                "total_sales": 0.0,
+                "total_gp": 0.0,
+                "achievement_pct": 0.0,
+                "total_pieces": 0,
+                "total_bills": 0,
+                "pieces_incentive": 0.0,
+                "direct_now": 0.0,
+                "direct_before_fix": 0.0,
+                "topup_owed": 0.0,
+                "pool_topup_owed": round(pool_received_by_id.get(_eid, 0.0), 2),
+            })
+
+    # Keep rows with a direct top-up at/above the threshold OR a pool share.
+    salespeople: list[dict] = []
+    total_topup = 0.0
+    total_pool_topup = 0.0
+    for row in raw_rows:
+        if row["topup_owed"] < min_topup_aed and row["pool_topup_owed"] <= 0:
+            continue
+        total_topup += row["topup_owed"]
+        total_pool_topup += row["pool_topup_owed"]
+        salespeople.append(row)
+
+    # Sort by direct top-up desc, then pool share (pool-only recipients trail).
+    salespeople.sort(key=lambda x: (x["topup_owed"], x["pool_topup_owed"]), reverse=True)
     return {
         "year": year,
         "month": month,
@@ -703,8 +793,12 @@ async def notify_underpaid_employees(
     # ---- 2. Reuse the audit endpoint to get the list ----------------------
     audit = await incentive_audit(
         year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
+        employee_id=None,
     )
     candidates = audit.get("salespeople") or []
+    # Notify is about the DIRECT retroactive top-up only — exclude pool-only
+    # recipient rows (direct top-up 0) that the audit now surfaces.
+    candidates = [c for c in candidates if float(c.get("topup_owed") or 0) >= max(min_topup_aed, 0.01)]
 
     if not candidates:
         return {
