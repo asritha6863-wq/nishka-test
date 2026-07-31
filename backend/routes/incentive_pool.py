@@ -992,6 +992,92 @@ async def reconciliation(
     if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
         raise HTTPException(403, "Access denied. Executive / HR role required.")
     return await _build_reconciliation(year, month)
+
+
+# ── Payout ↔ Settlements (marked PAID) reconciliation ──────────────────────
+async def _build_settlement_reconciliation(year: int, month: int) -> dict:
+    """Compare the Payout Sheet's per-store amount (Direct + Store Pool — the
+    exact figure the 'Mark as PAID' flow settles) against what has ACTUALLY
+    been marked PAID this month, so Accounts can confirm they released exactly
+    the sheet before/after payment. HO pool is reported separately (it is
+    distributed via the HO process, not the store settlement flow)."""
+    payout = await _build_payout_data(year, month)
+
+    expected: Dict[str, dict] = {}   # branch_norm -> {branch, expected}
+    for st in payout.get("stores", []):
+        br = st.get("branch") or ""
+        bn = normalize_branch(br)
+        expected[bn] = {"branch": br,
+                        "expected": round((st.get("direct") or 0) + (st.get("store_pool") or 0), 2)}
+
+    paid: Dict[str, dict] = {}
+    async for d in db["incentive_settlements"].find(
+        {"kind": "payout", "year": year, "month": month, "active": True}
+    ):
+        bn = d.get("branch_norm") or normalize_branch(d.get("branch") or "")
+        if not bn:
+            continue
+        cur = paid.setdefault(bn, {"amount": 0.0, "settled_at": None, "settled_by_name": None})
+        cur["amount"] = round(cur["amount"] + float(d.get("amount") or 0), 2)
+        cur["settled_at"] = d.get("settled_at")
+        cur["settled_by_name"] = d.get("settled_by_name")
+
+    TOL = 0.5
+    rows: List[dict] = []
+    sheet_total = 0.0
+    paid_total = 0.0
+    for bn in sorted(set(expected) | set(paid)):
+        exp = expected.get(bn, {}).get("expected", 0.0)
+        br = expected.get(bn, {}).get("branch") or bn
+        pd = paid.get(bn, {})
+        pa = float(pd.get("amount", 0.0))
+        diff = round(pa - exp, 2)
+        if pa <= 0:
+            status = "outstanding"
+        elif diff > TOL:
+            status = "over"
+        elif diff < -TOL:
+            status = "partial"
+        else:
+            status = "paid"
+        rows.append({
+            "branch": br, "expected": round(exp, 2), "paid": round(pa, 2),
+            "outstanding": round(exp - pa, 2), "diff": diff, "status": status,
+            "settled_at": pd.get("settled_at"), "settled_by_name": pd.get("settled_by_name"),
+        })
+        sheet_total += exp
+        paid_total += pa
+
+    stores_with_exp = [r for r in rows if r["expected"] > 0]
+    reconciled = bool(stores_with_exp) and all(r["status"] == "paid" for r in stores_with_exp)
+    return {
+        "year": year, "month": month,
+        "period_label": payout.get("period_label"),
+        "rows": rows,
+        "sheet_total": round(sheet_total, 2),
+        "paid_total": round(paid_total, 2),
+        "outstanding_total": round(sheet_total - paid_total, 2),
+        "ho_pool_amount": round(payout.get("ho_pool", {}).get("amount") or 0, 2),
+        "reconciled": reconciled,
+        "outstanding_count": sum(1 for r in rows if r["status"] in ("outstanding", "partial")),
+        "over_count": sum(1 for r in rows if r["status"] == "over"),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/settlement-reconciliation")
+async def settlement_reconciliation(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    employee_id: str = Query(...),
+):
+    """Payout Sheet vs amounts marked PAID — a release safety-net for Accounts."""
+    u = await db.users.find_one({"employee_id": employee_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
+        raise HTTPException(403, "Access denied. Executive / HR role required.")
+    return await _build_settlement_reconciliation(year, month)
 async def email_payout_sheet(
     employee_id: str = Query(...),
     payload: Dict = Body(...),

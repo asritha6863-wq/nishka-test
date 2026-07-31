@@ -484,9 +484,12 @@ async function previewPayoutSheet() {
     // Settlement bar
     h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:8px 12px;margin-bottom:12px">'
       + '<div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:800;color:#065F46">💵 Settled: ' + aed(settledSummary.settled_amount) + ' <span style="font-weight:600;color:#047857">(' + settledSummary.settled_count + ' store(s))</span></div></div>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-reconcile-payments-btn" onclick="payoutReconcilePayments()">Reconcile Payments</button>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-attribution-review-btn" onclick="payoutAttributionReview()">Attribution Review</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
       + (canSettle ? '<button class="btn btn-success btn-sm" data-testid="payout-settle-month" onclick="payoutSettleMonth()">Mark month PAID</button>' : '')
       + '</div>';
+    h += '<div id="payout-reconcile" style="margin-bottom:12px"></div>';
 
     // Store pool table (+ settlement column)
     h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">';
@@ -677,5 +680,96 @@ async function payoutHistory() {
     alert('Settlements history (' + _payoutCtx.m + '/' + _payoutCtx.y + '):\n\n' + lines.join('\n'));
   } catch (e) {
     alert('Could not load history: ' + e.message);
+  }
+}
+
+
+// ── Reconciliation: Payout Sheet vs amounts marked PAID ─────────────────────
+async function payoutReconcilePayments() {
+  const { y, m } = _payoutPeriod();
+  const box = document.getElementById('payout-reconcile');
+  if (!box) return;
+  box.innerHTML = '<div style="font-size:12px;color:#666">Reconciling payments…</div>';
+  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  try {
+    const res = await fetch(API + '/incentive-pool/settlement-reconciliation?year=' + y + '&month=' + m
+      + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    const ok = d.reconciled;
+    let h = '<div data-testid="payout-reconcile-payments" style="border:1px solid ' + (ok ? '#A7F3D0' : '#FCD34D')
+      + ';background:' + (ok ? '#ECFDF5' : '#FFFBEB') + ';border-radius:8px;padding:12px">';
+    h += '<div style="font-size:13px;font-weight:800;color:' + (ok ? '#065F46' : '#92400E') + ';margin-bottom:2px">'
+      + (ok ? '✓ Payments reconciled — every store paid matches the sheet'
+            : '⚠ Payment reconciliation — ' + d.outstanding_count + ' outstanding'
+              + (d.over_count ? ', ' + d.over_count + ' over-paid' : '')) + '</div>';
+    h += '<p style="margin:0 0 10px;font-size:11px;color:#666">Sheet total (Direct + Store Pool): <b>' + aed(d.sheet_total)
+      + '</b> · Paid: <b>' + aed(d.paid_total) + '</b> · Outstanding: <b>' + aed(d.outstanding_total)
+      + '</b>.<br>HO Pool ' + aed(d.ho_pool_amount) + ' is distributed via the Head-Office process (not part of store settlements).</p>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+    h += '<tr style="background:#F1F5F9"><th style="padding:6px 8px;text-align:left;border:1px solid #E2E8F0">Store</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #E2E8F0">Sheet</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #E2E8F0">Paid</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #E2E8F0">Outstanding</th>'
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #E2E8F0">Status</th></tr>';
+    const pill = (r) => {
+      if (r.status === 'paid') return '<span style="background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ Paid</span>';
+      if (r.status === 'over') return '<span style="background:#FEE2E2;border:1px solid #FCA5A5;color:#991B1B;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">⛔ Over-paid</span>';
+      if (r.status === 'partial') return '<span style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">◑ Partial</span>';
+      return '<span style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">⏳ Outstanding</span>';
+    };
+    d.rows.forEach(r => {
+      h += '<tr><td style="padding:6px 8px;border:1px solid #E2E8F0;font-weight:600">' + r.branch + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #E2E8F0;text-align:right">' + aed(r.expected) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #E2E8F0;text-align:right">' + aed(r.paid) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #E2E8F0;text-align:right;color:' + (r.outstanding > 0.5 ? '#B45309' : '#666') + '">' + aed(r.outstanding) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #E2E8F0;text-align:center">' + pill(r) + '</td></tr>';
+    });
+    h += '</table></div>';
+    box.innerHTML = h;
+  } catch (e) {
+    box.innerHTML = '<div style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
+  }
+}
+
+
+// ── Attribution Review: Payout Sheet vs independent Incentive-Audit recompute ─
+async function payoutAttributionReview() {
+  const { y, m } = _payoutPeriod();
+  const box = document.getElementById('payout-reconcile');
+  if (!box) return;
+  box.innerHTML = '<div style="font-size:12px;color:#666">Cross-checking against the Incentive Audit…</div>';
+  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  try {
+    const res = await fetch(API + '/incentive-pool/reconciliation?year=' + y + '&month=' + m
+      + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    let h = '<div data-testid="payout-attribution-review" style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:12px">';
+    if (d.mismatch_count === 0) {
+      h += '<div style="font-size:13px;font-weight:800;color:#1E40AF">✓ Attribution matches — the Payout Sheet and Incentive Audit agree for all ' + d.checked_count + ' matched employee(s)</div>';
+    } else {
+      h += '<div style="font-size:13px;font-weight:800;color:#1E40AF;margin-bottom:2px">ℹ Attribution review — ' + d.mismatch_count + ' employee(s) attributed differently between the two reports</div>';
+      h += '<p style="margin:0 0 10px;font-size:11px;color:#666">These are usually <b>Salesperson-Linking</b> differences: the Payout Sheet uses your <b>manual</b> links only, while the Incentive Audit also <b>auto-matches</b> names. Link these names in <b>Salesperson Linking</b> so both reports agree. This is a data-hygiene note, not a calculation error.</p>';
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+      h += '<tr style="background:#DBEAFE"><th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Employee</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Branch</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Payout Direct</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Audit Direct</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Diff</th></tr>';
+      d.mismatches.forEach(mm => {
+        h += '<tr><td style="padding:6px 8px;border:1px solid #BFDBFE;font-weight:600">' + mm.name
+          + ' <span style="color:#999">(' + (mm.employee_id || '—') + ')</span></td>'
+          + '<td style="padding:6px 8px;border:1px solid #BFDBFE">' + (mm.branch || '') + '</td>'
+          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right">' + aed(mm.payout_direct) + '</td>'
+          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right">' + aed(mm.audit_direct) + '</td>'
+          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right;color:' + (mm.diff >= 0 ? '#065F46' : '#991B1B') + ';font-weight:700">' + aed(mm.diff) + '</td></tr>';
+      });
+      h += '</table>';
+    }
+    h += '</div>';
+    box.innerHTML = h;
+  } catch (e) {
+    box.innerHTML = '<div style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
   }
 }
