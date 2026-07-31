@@ -8,7 +8,7 @@ The mapping is consumed by `helpers.salesperson_match.resolve_salesperson_codes`
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, Body, Query
 
 from database import db
 from helpers.salesperson_match import (
@@ -18,6 +18,33 @@ from helpers.salesperson_match import (
 )
 
 router = APIRouter(prefix="/api", tags=["Salesperson Aliases"])
+
+ALIAS_EVENTS_COL = "salesperson_alias_events"
+
+
+async def _actor_name(requester_id: str) -> str:
+    """Resolve an actor's display name for the audit log (best-effort)."""
+    rid = (requester_id or "").strip()
+    if not rid:
+        return ""
+    u = await db["users"].find_one({"employee_id": rid}, {"_id": 0, "name": 1})
+    return (u or {}).get("name") or rid
+
+
+async def _log_alias_event(action: str, sales_name: str, employee_id, employee_name,
+                           actor: str, actor_name: str, confidence: str = None):
+    """Append an audit record so any auto/manual link can be traced & undone."""
+    await db[ALIAS_EVENTS_COL].insert_one({
+        "action": action,                       # auto_link | link | unlink
+        "sales_name": sales_name,
+        "sales_name_norm": normalize_person_name(sales_name),
+        "employee_id": employee_id,
+        "employee_name": employee_name,
+        "confidence": confidence,
+        "actor": (actor or "").strip() or None,
+        "actor_name": actor_name or None,
+        "at": datetime.now(timezone.utc).isoformat(),
+    })
 
 
 def _tokens(s: str) -> set:
@@ -154,7 +181,9 @@ async def auto_link_salespeople(payload: dict = Body(default={})):
     """One-click: create manual links for every HIGH-confidence unmatched sales
     name (unique match, same first name, ≥2 shared name parts). Returns exactly
     what was linked so the admin can review/undo. Idempotent — re-running links
-    only names that are still unmatched."""
+    only names that are still unmatched. Every link is written to the audit log."""
+    requester_id = (payload.get("requester_id") or "").strip()
+    actor_name = await _actor_name(requester_id)
     emp_dir, emp_tokens, active_ids, sales_names, resolved = await _load_link_context()
     linked = []
     now = datetime.now(timezone.utc).isoformat()
@@ -174,10 +203,29 @@ async def auto_link_salespeople(payload: dict = Body(default={})):
             "branch_id": (emp or {}).get("branch_id"),
             "updated_at": now,
             "auto_linked": True,
+            "auto_linked_by": requester_id or None,
+            "auto_linked_by_name": actor_name or None,
+            "auto_linked_at": now,
         }
         await db[ALIAS_COL].update_one({"sales_name_norm": key}, {"$set": doc}, upsert=True)
+        await _log_alias_event("auto_link", sp, best["employee_id"], best["name"],
+                               requester_id, actor_name, confidence=conf)
         linked.append({"sales_name": sp, "employee_id": best["employee_id"], "employee_name": best["name"]})
     return {"success": True, "linked_count": len(linked), "linked": linked}
+
+
+@router.get("/salesperson-aliases/auto-link-log")
+async def auto_link_log(limit: int = Query(100, ge=1, le=500)):
+    """Audit trail of auto/manual links & unlinks — newest first — so a wrong
+    auto-link can be traced (who/when) and undone."""
+    rows = await db[ALIAS_EVENTS_COL].find({}, {"_id": 0}).sort("at", -1).to_list(limit)
+    # Flag which sales names are still actively linked (so the UI can offer Undo).
+    active_norms = set()
+    async for a in db[ALIAS_COL].find({}, {"_id": 0, "sales_name_norm": 1}):
+        active_norms.add(a.get("sales_name_norm"))
+    for r in rows:
+        r["still_linked"] = r.get("sales_name_norm") in active_norms
+    return {"events": rows, "count": len(rows)}
 
 
 @router.post("/salesperson-aliases")
@@ -185,6 +233,7 @@ async def set_salesperson_alias(payload: dict = Body(...)):
     """Create/update a manual mapping: sales_name → employee_id."""
     sales_name = (payload.get("sales_name") or "").strip()
     employee_id = (payload.get("employee_id") or "").strip()
+    requester_id = (payload.get("requester_id") or "").strip()
     if not sales_name or not employee_id:
         raise HTTPException(status_code=400, detail="sales_name and employee_id are required")
 
@@ -204,11 +253,20 @@ async def set_salesperson_alias(payload: dict = Body(...)):
     await db[ALIAS_COL].update_one(
         {"sales_name_norm": key}, {"$set": doc}, upsert=True
     )
+    await _log_alias_event("link", sales_name, employee_id, emp.get("name"),
+                           requester_id, await _actor_name(requester_id))
     return {"success": True, "alias": doc}
 
 
 @router.delete("/salesperson-aliases")
-async def delete_salesperson_alias(sales_name: str):
+async def delete_salesperson_alias(sales_name: str, requester_id: str = Query(None)):
     key = normalize_person_name(sales_name)
+    existing = await db[ALIAS_COL].find_one({"sales_name_norm": key}, {"_id": 0, "sales_name": 1, "employee_id": 1, "employee_name": 1})
     res = await db[ALIAS_COL].delete_one({"sales_name_norm": key})
+    if res.deleted_count:
+        await _log_alias_event(
+            "unlink", (existing or {}).get("sales_name", sales_name),
+            (existing or {}).get("employee_id"), (existing or {}).get("employee_name"),
+            requester_id or "", await _actor_name(requester_id or ""),
+        )
     return {"success": True, "deleted": res.deleted_count}

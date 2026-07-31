@@ -17,6 +17,7 @@ Permissions: SuperAdmin / HR / executive can settle any branch; a Director can
 only settle their own branch(es).
 """
 from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi.responses import Response
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 import uuid
@@ -240,6 +241,112 @@ async def unsettle(body: Dict[str, Any] = Body(...)):
         "note": None, "at": ts,
     })
     return {"ok": True, "unsettled_count": res.modified_count, "total_amount": total}
+
+
+@router.get("/export")
+async def export_settlements(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    requester_id: str = Query(...),
+    kind: Optional[str] = Query(None, description="payout | audit_topup | (all)"),
+    format: str = Query("excel", description="excel | json"),
+):
+    """Portal-wide 'who got paid this month' report — every settlement record for
+    the month (individual payouts, store lumps, audit top-ups) with amounts,
+    who marked them and when. Management only."""
+    await _actor(requester_id)  # enforces SETTLE_ROLES / admin
+
+    q: Dict[str, Any] = {"year": year, "month": month}
+    if kind in VALID_KINDS:
+        q["kind"] = kind
+    rows = await db[COL].find(q, {"_id": 0}).sort([("branch_norm", 1), ("settled_at", -1)]).to_list(None)
+
+    _MONTHS = ["", "January", "February", "March", "April", "May", "June", "July",
+               "August", "September", "October", "November", "December"]
+    period = f"{_MONTHS[month]} {year}"
+
+    def _scope(d):
+        k = d.get("settle_key") or ""
+        if k.startswith("branch:"):
+            return "Store"
+        if k.startswith("emp:"):
+            return "Individual"
+        return "Ad-hoc name"
+
+    def _kind_label(d):
+        return {"payout": "Monthly payout", "audit_topup": "Audit top-up"}.get(d.get("kind"), d.get("kind") or "")
+
+    def _dt(v):
+        if not v:
+            return ""
+        try:
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00")).strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            return str(v)[:16]
+
+    records = []
+    for d in rows:
+        records.append({
+            "scope": _scope(d),
+            "kind": _kind_label(d),
+            "employee_id": d.get("employee_id") or "",
+            "name": d.get("name") or "",
+            "branch": d.get("branch") or "",
+            "amount": round(float(d.get("amount") or 0), 2),
+            "status": "PAID" if d.get("active") else "Undone",
+            "settled_by": d.get("settled_by_name") or d.get("settled_by") or "",
+            "settled_at": _dt(d.get("settled_at")),
+            "unsettled_by": d.get("unsettled_by_name") or "",
+            "unsettled_at": _dt(d.get("unsettled_at")),
+        })
+
+    total_paid = round(sum(r["amount"] for r in records if r["status"] == "PAID"), 2)
+
+    if format == "json":
+        return {"year": year, "month": month, "period_label": period,
+                "count": len(records), "total_paid": total_paid, "records": records}
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from io import BytesIO
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Settlements"
+    headers = ["Type", "Payout kind", "Emp ID", "Employee / Store", "Branch",
+               "Amount (AED)", "Status", "Marked PAID by", "Marked on", "Undone by", "Undone on"]
+    hfill = PatternFill("solid", fgColor="C04365")
+    hfont = Font(bold=True, color="FFFFFF")
+    ws.append([f"Settlements — {period}"])
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    ws.cell(row=1, column=1).font = Font(bold=True, size=13, color="C04365")
+    ws.append(headers)
+    for c in range(1, len(headers) + 1):
+        cell = ws.cell(row=2, column=c)
+        cell.fill = hfill
+        cell.font = hfont
+        cell.alignment = Alignment(horizontal="center")
+    for r in records:
+        ws.append([r["scope"], r["kind"], r["employee_id"], r["name"], r["branch"],
+                   r["amount"], r["status"], r["settled_by"], r["settled_at"],
+                   r["unsettled_by"], r["unsettled_at"]])
+    ws.append([])
+    ws.append(["", "", "", "", "TOTAL PAID", total_paid])
+    ws.cell(row=ws.max_row, column=5).font = Font(bold=True)
+    ws.cell(row=ws.max_row, column=6).font = Font(bold=True)
+    widths = [14, 15, 8, 34, 14, 14, 10, 22, 17, 18, 17]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[ws.cell(row=2, column=i).column_letter].width = w
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"settlements_{year}-{month:02d}.xlsx"
+    return Response(
+        content=buf.read(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @router.get("/employee-history")

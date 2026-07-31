@@ -523,6 +523,7 @@ async function previewPayoutSheet() {
       + '<button class="btn btn-outline btn-sm" data-testid="payout-reconcile-payments-btn" onclick="payoutReconcilePayments()">Reconcile Payments</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-attribution-review-btn" onclick="payoutAttributionReview()">Attribution Review</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-export-settlements-btn" onclick="exportSettlements()">⬇ Export settlements</button>'
       + (canSettle ? '<button class="btn btn-success btn-sm" data-testid="payout-settle-month" onclick="payoutSettleMonth()">Mark month PAID</button>' : '')
       + '</div>';
     h += '<div id="payout-reconcile" style="margin-bottom:12px"></div>';
@@ -746,6 +747,13 @@ async function payoutUnsettle(settleKey) {
   }
 }
 
+function exportSettlements() {
+  const { y, m } = _payoutPeriod();
+  const url = API + '/incentive-settlements/export?year=' + y + '&month=' + m
+    + '&requester_id=' + encodeURIComponent(currentUser.employee_id) + '&format=excel';
+  window.open(url, '_blank');
+}
+
 async function payoutHistory() {
   try {
     const res = await fetch(API + '/incentive-settlements/history?kind=payout&year=' + _payoutCtx.y + '&month=' + _payoutCtx.m);
@@ -909,7 +917,7 @@ async function linkSalespersonNow(salesName, empId, empName, rowIdx) {
   try {
     const res = await fetch(API + '/salesperson-aliases', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sales_name: salesName, employee_id: empId }),
+      body: JSON.stringify({ sales_name: salesName, employee_id: empId, requester_id: currentUser.employee_id }),
     });
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
@@ -925,7 +933,7 @@ async function payoutAutoLinkHighConfidence() {
   const el = document.getElementById('attr-unlinked');
   try {
     const res = await fetch(API + '/salesperson-aliases/auto-link', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requester_id: currentUser.employee_id }),
     });
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));

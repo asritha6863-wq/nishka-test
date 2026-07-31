@@ -18,6 +18,7 @@ async function renderSalespersonLinking(c) {
     if (!res.ok) throw new Error(data.detail || 'Failed to load');
     window._spLinkData = data;
     c.innerHTML = spLinkingHTML(data);
+    _renderSpAutoLinkLog();
   } catch (e) {
     c.innerHTML = '<div class="card"><h2>Salesperson Linking</h2>'
       + '<p style="color:#c0392b">Could not load: ' + _spEsc(e.message || e) + '</p></div>';
@@ -122,7 +123,47 @@ function spLinkingHTML(data) {
     + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
     + '      <th style="padding:8px">Branch</th><th style="padding:8px"></th></tr></thead>'
     + '    <tbody>' + combinedRows + '</tbody></table></div>'
+    + '</div>'
+    + '<div class="card" style="margin-top:16px"><h3 style="margin:0 0 4px">Auto-link history</h3>'
+    + '<p style="color:#666;font-size:12px;margin:0 0 10px">Every auto/manual link and unlink — who did it and when — so a wrong link can be traced and undone (use the Unlink button in Existing links).</p>'
+    + '<div id="sp-autolink-log" data-testid="sp-autolink-log" style="font-size:12px;color:#666">Loading history…</div>'
     + '</div>';
+}
+
+async function _renderSpAutoLinkLog() {
+  const el = document.getElementById('sp-autolink-log');
+  if (!el) return;
+  try {
+    const res = await fetch(API + '/salesperson-aliases/auto-link-log?limit=100');
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Failed');
+    const ev = d.events || [];
+    if (!ev.length) { el.innerHTML = '<span style="color:#999">No link activity recorded yet.</span>'; return; }
+    const actIcon = { auto_link: '⚡ Auto-linked', link: '🔗 Linked', unlink: '↩ Unlinked' };
+    let h = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">'
+      + '<thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
+      + '<th style="padding:8px">Action</th><th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
+      + '<th style="padding:8px">By</th><th style="padding:8px">When</th><th style="padding:8px">Now</th></tr></thead><tbody>';
+    ev.forEach(function (e) {
+      const when = e.at ? new Date(e.at).toLocaleString('en-GB') : '';
+      const linkedTag = e.action === 'unlink'
+        ? '<span style="color:#999;font-size:11px">removed</span>'
+        : (e.still_linked
+            ? '<span style="background:#DCFCE7;border:1px solid #86EFAC;color:#166534;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px">active</span>'
+            : '<span style="background:#F3F4F6;border:1px solid #D1D5DB;color:#6B7280;font-size:11px;border-radius:999px;padding:1px 8px">unlinked</span>');
+      h += '<tr style="border-bottom:1px solid #f2f2f2">'
+        + '<td style="padding:8px;font-weight:600">' + (actIcon[e.action] || e.action) + (e.confidence ? ' <span style="color:#999;font-weight:400">(' + e.confidence + ')</span>' : '') + '</td>'
+        + '<td style="padding:8px;font-weight:600">' + _spEsc(e.sales_name || '') + '</td>'
+        + '<td style="padding:8px">' + _spEsc((e.employee_id || '') + (e.employee_name ? ' — ' + e.employee_name : '')) + '</td>'
+        + '<td style="padding:8px">' + _spEsc(e.actor_name || e.actor || '—') + '</td>'
+        + '<td style="padding:8px;color:#666">' + when + '</td>'
+        + '<td style="padding:8px">' + linkedTag + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    el.innerHTML = h;
+  } catch (e) {
+    el.innerHTML = '<span style="color:#c0392b">Could not load history: ' + _spEsc(e.message || e) + '</span>';
+  }
 }
 
 async function autoLinkSpAliases() {
@@ -133,7 +174,8 @@ async function autoLinkSpAliases() {
   if (!confirm('Auto-link these ' + high.length + ' name(s)?\n\n' + preview + '\n\nYou can Unlink any of them afterwards.')) return;
   try {
     const res = await fetch(API + '/salesperson-aliases/auto-link', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requester_id: (window.currentUser || {}).employee_id }),
     });
     const r = await res.json();
     if (!res.ok) { alert(r.detail || 'Auto-link failed'); return; }
@@ -154,7 +196,7 @@ async function saveSpAlias(i, forcedEid) {
     const res = await fetch(API + '/salesperson-aliases', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sales_name: u.sales_name, employee_id: eid }),
+      body: JSON.stringify({ sales_name: u.sales_name, employee_id: eid, requester_id: (window.currentUser || {}).employee_id }),
     });
     const r = await res.json();
     if (!res.ok) { alert(r.detail || 'Failed to link'); return; }
@@ -178,7 +220,7 @@ async function deleteSpAlias(i, src) {
   if (!a) return;
   if (!confirm('Unlink "' + a.sales_name + '"?')) return;
   try {
-    const res = await fetch(API + '/salesperson-aliases?sales_name=' + encodeURIComponent(a.sales_name), { method: 'DELETE' });
+    const res = await fetch(API + '/salesperson-aliases?sales_name=' + encodeURIComponent(a.sales_name) + '&requester_id=' + encodeURIComponent((window.currentUser || {}).employee_id || ''), { method: 'DELETE' });
     const r = await res.json();
     if (!res.ok) { alert(r.detail || 'Failed to unlink'); return; }
     renderSalespersonLinking(document.getElementById('content'));
