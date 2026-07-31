@@ -143,3 +143,30 @@ async def check_device(payload: dict = Body(...)):
         return {"trusted": False, "reason": "revoked"}
     await db[COL].update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": _now_iso()}})
     return {"trusted": True, "reason": "active"}
+
+
+@router.get("/admin-list")
+async def admin_list_devices(employee_id: str = Query(...), requester_id: str = Query(...)):
+    """HR / SuperAdmin: view any staff member's trusted devices for offboarding.
+    Revoke uses the existing POST /revoke (which already allows admin cross-user)."""
+    eid = (employee_id or "").strip()
+    rid = (requester_id or "").strip()
+    if not eid or not rid:
+        raise HTTPException(400, "employee_id and requester_id are required")
+    u = await db.users.find_one({"employee_id": rid}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not u or not (u.get("is_admin") or (u.get("role") in ADMIN_ROLES)):
+        raise HTTPException(403, "Access denied. HR / SuperAdmin role required.")
+    target = await db.users.find_one(
+        {"employee_id": eid},
+        {"_id": 0, "name": 1, "employee_id": 1, "role": 1, "branch": 1, "active": 1},
+    )
+    active, revoked = [], []
+    async for d in db[COL].find({"employee_id": eid}).sort("last_used_at", -1):
+        (active if d.get("active") else revoked).append(_clean(d))
+    return {
+        "employee": target,
+        "devices": active,
+        "revoked": revoked,
+        "active_count": len(active),
+        "revoked_count": len(revoked),
+    }
