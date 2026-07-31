@@ -2,6 +2,15 @@
 // sheet, dry-run preview, then apply to back-fill / correct sales categories.
 let _crJob = null;
 
+function crEnsureSpinnerStyle() {
+  if (document.getElementById('nk-spinner-style')) return;
+  const s = document.createElement('style');
+  s.id = 'nk-spinner-style';
+  s.textContent = '@keyframes nkspin{to{transform:rotate(360deg)}} .nk-spinner{display:inline-block;width:13px;height:13px;border:2px solid #e5e7eb;border-top-color:#2563eb;border-radius:50%;animation:nkspin .7s linear infinite;vertical-align:-2px;margin-right:6px}';
+  document.head.appendChild(s);
+}
+const CR_LOADING = '<span class="nk-spinner"></span> Loading…';
+
 function renderCategoryRemap(c) {
   c.innerHTML = `
   <div class="card" style="max-width:920px">
@@ -27,12 +36,13 @@ function renderCategoryRemap(c) {
   <div class="card" style="max-width:920px;margin-top:20px">
     <h3 style="margin-top:0">Saved templates</h3>
     <p style="color:#888;font-size:12px;margin-top:0">Re-run a saved Barcode/Product → Category mapping without re-uploading. “Use” runs a fresh dry-run you can then apply.</p>
-    <div id="cr-templates" style="font-size:13px;color:#666" data-testid="cr-templates">Loading…</div>
+    <div id="cr-templates" style="font-size:13px;color:#666" data-testid="cr-templates">${CR_LOADING}</div>
   </div>
   <div class="card" style="max-width:920px;margin-top:20px">
     <h3 style="margin-top:0">Re-map history</h3>
-    <div id="cr-history" style="font-size:13px;color:#666" data-testid="cr-history">Loading…</div>
+    <div id="cr-history" style="font-size:13px;color:#666" data-testid="cr-history">${CR_LOADING}</div>
   </div>`;
+  crEnsureSpinnerStyle();
   crLoadTemplates();
   crLoadHistory();
 }
@@ -40,13 +50,16 @@ function renderCategoryRemap(c) {
 async function crLoadTemplates() {
   const el = document.getElementById('cr-templates');
   if (!el) return;
+  // Instant render from cache (if any), then refresh in the background.
+  if (window._crTemplates) el.innerHTML = crRenderTemplates(window._crTemplates);
+  else el.innerHTML = CR_LOADING;
   try {
     const r = await fetch(API + '/category-remap/templates?requester_id=' + encodeURIComponent(currentUser.employee_id));
     const d = await r.json();
-    if (!r.ok) { el.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Failed to load templates') + '</span>'; return; }
+    if (!r.ok) { if (!window._crTemplates) el.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Failed to load templates') + '</span>'; return; }
     window._crTemplates = d.templates || [];
     el.innerHTML = crRenderTemplates(window._crTemplates);
-  } catch (e) { el.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>'; }
+  } catch (e) { if (!window._crTemplates) el.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>'; }
 }
 
 function crRenderTemplates(tpls) {
@@ -123,13 +136,15 @@ async function crDeleteTemplate(i) {
 async function crLoadHistory() {
   const el = document.getElementById('cr-history');
   if (!el) return;
+  if (window._crHistory) el.innerHTML = crRenderHistory(window._crHistory);
+  else el.innerHTML = CR_LOADING;
   try {
     const r = await fetch(API + '/category-remap/history?requester_id=' + encodeURIComponent(currentUser.employee_id));
     const d = await r.json();
-    if (!r.ok) { el.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Failed to load history') + '</span>'; return; }
+    if (!r.ok) { if (!window._crHistory) el.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Failed to load history') + '</span>'; return; }
     window._crHistory = d.jobs || [];
     el.innerHTML = crRenderHistory(window._crHistory);
-  } catch (e) { el.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>'; }
+  } catch (e) { if (!window._crHistory) el.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>'; }
 }
 
 function crRenderHistory(jobs) {

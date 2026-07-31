@@ -990,8 +990,9 @@ async def _build_settlement_reconciliation(year: int, month: int) -> dict:
     exact figure the 'Mark as PAID' flow settles) against what has ACTUALLY
     been marked PAID this month, so Accounts can confirm they released exactly
     the sheet before/after payment. HO pool is reported separately (it is
-    distributed via the HO process, not the store settlement flow)."""
-    payout = await _build_payout_data(year, month)
+    distributed via the HO process, not the store settlement flow).
+    Uses the 60s-cached payout build so the sidebar badge stays snappy."""
+    payout = await _build_payout_data_cached(year, month)
 
     expected: Dict[str, dict] = {}   # branch_norm -> {branch, expected}
     for st in payout.get("stores", []):

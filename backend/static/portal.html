@@ -554,6 +554,12 @@ function showBuildStatusDetail() {
 async function refreshPoolOutstandingBadge() {
   const badge = document.getElementById('pool-outstanding-badge');
   if (!badge || !currentUser || !currentUser.employee_id) return;
+  // Show the last known count instantly (no blank badge while it recomputes).
+  const ckey = 'pool_outstanding_' + currentUser.employee_id;
+  try {
+    const cached = sessionStorage.getItem(ckey);
+    if (cached !== null && +cached > 0) { badge.textContent = cached; badge.title = cached + ' store payout(s) not yet marked PAID'; badge.style.display = 'inline-block'; }
+  } catch (e) {}
   // UAE timezone (UTC+4): shift now, then read UTC parts to get UAE wall-clock.
   const uae = new Date(Date.now() + 4 * 3600 * 1000);
   const cy = uae.getUTCFullYear(), cm = uae.getUTCMonth() + 1;
@@ -566,10 +572,11 @@ async function refreshPoolOutstandingBadge() {
     let total = 0;
     for (const p of periods) {
       const r = await fetch(API + '/incentive-pool/settlement-reconciliation?year=' + p.year + '&month=' + p.month + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
-      if (!r.ok) { if (r.status === 403) { badge.style.display = 'none'; return; } continue; }
+      if (!r.ok) { if (r.status === 403) { badge.style.display = 'none'; try { sessionStorage.removeItem(ckey); } catch (e) {} return; } continue; }
       const d = await r.json();
       total += (d.outstanding_count || 0);
     }
+    try { sessionStorage.setItem(ckey, String(total)); } catch (e) {}
     if (total > 0) {
       badge.textContent = total;
       badge.title = total + ' store payout(s) not yet marked PAID (this month + last month)';
@@ -577,7 +584,7 @@ async function refreshPoolOutstandingBadge() {
     } else {
       badge.style.display = 'none';
     }
-  } catch (e) { badge.style.display = 'none'; }
+  } catch (e) { /* keep the cached count showing on a transient error */ }
 }
 
 // Filter sidebar items based on search query
