@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 JOBS_COL = "category_remap_jobs"
 UNDO_COL = "category_remap_undo"
+TEMPLATES_COL = "category_remap_templates"
 SALES_COL = "sales_invoices"
 ADMIN_ROLES = {"superadmin", "hr"}
 
@@ -171,22 +172,17 @@ async def _compute(barcode_map: dict, product_map: dict, overwrite: bool, apply:
     return out
 
 
-@router.post("/preview")
-async def preview(
-    file: UploadFile = File(...),
-    requester_id: str = Form(...),
-    overwrite: bool = Form(False),
-):
-    await _require_admin(requester_id)
-    content = await file.read()
-    barcode_map, product_map, rows_read = _parse_mapping(content, file.filename or "")
+async def _store_and_preview(barcode_map, product_map, rows_read, overwrite,
+                             file_name, requester_id, source="upload"):
+    """Run a dry run, persist the mapping as a job, and return the response dict.
+    Shared by the file-upload preview and the 'use template' flow."""
     result = await _compute(barcode_map, product_map, overwrite, apply=False)
-
     job_id = str(uuid.uuid4())
     await db[JOBS_COL].insert_one({
         "job_id": job_id,
-        "file_name": file.filename,
+        "file_name": file_name,
         "requester_id": requester_id,
+        "source": source,
         # Stored as pairs (not dicts) so barcode/product values with '.' or '$'
         # can never break Mongo field-name rules.
         "barcode_pairs": [[k, v] for k, v in barcode_map.items()],
@@ -200,13 +196,106 @@ async def preview(
     return {
         "success": True,
         "job_id": job_id,
-        "file_name": file.filename,
+        "file_name": file_name,
         "mapping_rows": rows_read,
         "barcode_keys": len(barcode_map),
         "product_keys": len(product_map),
         "overwrite": overwrite,
         **result,
     }
+
+
+@router.post("/preview")
+async def preview(
+    file: UploadFile = File(...),
+    requester_id: str = Form(...),
+    overwrite: bool = Form(False),
+):
+    await _require_admin(requester_id)
+    content = await file.read()
+    barcode_map, product_map, rows_read = _parse_mapping(content, file.filename or "")
+    return await _store_and_preview(barcode_map, product_map, rows_read, overwrite,
+                                    file.filename, requester_id, source="upload")
+
+
+@router.post("/templates/save")
+async def save_template(payload: dict = Body(...)):
+    """Save a previewed mapping (by job_id) as a reusable named template."""
+    requester_id = payload.get("requester_id")
+    await _require_admin(requester_id)
+    name = (payload.get("name") or "").strip()
+    job_id = (payload.get("job_id") or "").strip()
+    if not name:
+        raise HTTPException(400, "A template name is required.")
+    job = await db[JOBS_COL].find_one({"job_id": job_id})
+    if not job:
+        raise HTTPException(404, "Preview not found — run a preview first, then save it as a template.")
+    barcode_pairs = job.get("barcode_pairs", [])
+    product_pairs = job.get("product_pairs", [])
+    now = _now_iso()
+    existing = await db[TEMPLATES_COL].find_one({"name_lower": name.lower()})
+    doc = {
+        "name": name,
+        "name_lower": name.lower(),
+        "barcode_pairs": barcode_pairs,
+        "product_pairs": product_pairs,
+        "barcode_keys": len(barcode_pairs),
+        "product_keys": len(product_pairs),
+        "source_file": job.get("file_name"),
+        "updated_at": now,
+        "updated_by": requester_id,
+    }
+    if existing:
+        await db[TEMPLATES_COL].update_one({"_id": existing["_id"]}, {"$set": doc})
+        return {"success": True, "updated": True, "template_id": existing["template_id"], "name": name}
+    template_id = str(uuid.uuid4())
+    doc.update({"template_id": template_id, "created_at": now, "created_by": requester_id,
+                "last_used_at": None, "use_count": 0})
+    await db[TEMPLATES_COL].insert_one(dict(doc))
+    return {"success": True, "updated": False, "template_id": template_id, "name": name}
+
+
+@router.get("/templates")
+async def list_templates(requester_id: str = Query(...)):
+    await _require_admin(requester_id)
+    rows = []
+    async for t in db[TEMPLATES_COL].find(
+        {}, {"_id": 0, "barcode_pairs": 0, "product_pairs": 0}
+    ).sort("updated_at", -1):
+        rows.append(t)
+    return {"templates": rows, "count": len(rows)}
+
+
+@router.post("/templates/use")
+async def use_template(payload: dict = Body(...)):
+    """Load a saved template and run a fresh dry-run preview (returns a job_id
+    the caller then Applies) — so recurring fixes need no re-upload."""
+    requester_id = payload.get("requester_id")
+    await _require_admin(requester_id)
+    template_id = (payload.get("template_id") or "").strip()
+    overwrite = bool(payload.get("overwrite", False))
+    t = await db[TEMPLATES_COL].find_one({"template_id": template_id})
+    if not t:
+        raise HTTPException(404, "Template not found.")
+    barcode_map = {k: v for k, v in t.get("barcode_pairs", [])}
+    product_map = {k: v for k, v in t.get("product_pairs", [])}
+    await db[TEMPLATES_COL].update_one({"template_id": template_id}, {
+        "$set": {"last_used_at": _now_iso()},
+        "$inc": {"use_count": 1},
+    })
+    return await _store_and_preview(barcode_map, product_map, -1, overwrite,
+                                    "Template: " + (t.get("name") or ""), requester_id,
+                                    source="template:" + template_id)
+
+
+@router.post("/templates/delete")
+async def delete_template(payload: dict = Body(...)):
+    requester_id = payload.get("requester_id")
+    await _require_admin(requester_id)
+    template_id = (payload.get("template_id") or "").strip()
+    res = await db[TEMPLATES_COL].delete_one({"template_id": template_id})
+    return {"success": True, "deleted": res.deleted_count}
+
 
 
 @router.post("/apply")
