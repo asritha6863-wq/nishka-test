@@ -641,7 +641,15 @@ async def aggregate_salespeople_performance(
             "total_true_profit": 0,
             "total_gross_wt": 0, "total_bills": 0, "total_pieces": 0,
             "gold_gjw_wt": 0, "diamond_making": 0,
-            "precious_making": 0, "uncut_making": 0, "categories": {},
+            "precious_making": 0, "uncut_making": 0,
+            # v213.245 — per-category GROSS PROFIT surfaced at the root so
+            # calc_incentive() (which pays gold as a % of gold_gp under the
+            # 08/05/2026 policy) receives the right profit fields. Mirrors the
+            # Incentive Audit's per-salesperson roll-up (GJW+GCGB→gold_gp,
+            # DJW+PTJW→diamond_gp, PRJW→precious_gp, UDJW→uncut_gp). Without
+            # these the payout sheet computed a near-zero gold incentive.
+            "gold_gp": 0, "diamond_gp": 0, "precious_gp": 0, "uncut_gp": 0,
+            "categories": {},
         }
 
     def _add_metrics(dst, cat, r_bills, r):
@@ -654,12 +662,18 @@ async def aggregate_salespeople_performance(
         dst.setdefault("_inv", set()).update(r.get("invoices") or [])
         if cat in ("GJW", "GCGB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
+            dst["gold_gp"] += r["profit"]
         elif cat == "DJW":
             dst["diamond_making"] += r["collected_making"]
+            dst["diamond_gp"] += r["profit"]
+        elif cat == "PTJW":
+            dst["diamond_gp"] += r["profit"]
         elif cat == "PRJW":
             dst["precious_making"] += r["collected_making"]
+            dst["precious_gp"] += r["profit"]
         elif cat == "UDJW":
             dst["uncut_making"] += r["collected_making"]
+            dst["uncut_gp"] += r["profit"]
 
     def _add_cat(dst, cat, r_bills, r):
         _cat = dst["categories"].get(cat)
@@ -722,7 +736,8 @@ async def aggregate_salespeople_performance(
         for br, s in per_b.items():
             for fld in ("total_sales", "total_net", "total_profit", "total_true_profit",
                         "total_gross_wt", "total_bills", "total_pieces", "gold_gjw_wt", "diamond_making",
-                        "precious_making", "uncut_making"):
+                        "precious_making", "uncut_making",
+                        "gold_gp", "diamond_gp", "precious_gp", "uncut_gp"):
                 merged[fld] += s[fld]
             for cat, c in s["categories"].items():
                 mc = merged["categories"].get(cat)
