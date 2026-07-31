@@ -443,14 +443,47 @@ async def my_pool_payout(employee_id: str, year: int = Query(...),
     data = await _build_payout_data_cached(year, month)
     store_recv = 0.0
     ho_recv = 0.0
+    source_branches: set = set()   # store(s) this person's pool share came from
     for st in data.get("stores", []):
         for r in st.get("recipients", []):
             if str(r.get("employee_id")) == str(employee_id):
                 store_recv += float(r.get("amount") or 0)
+                if st.get("branch"):
+                    source_branches.add(st["branch"])
     for r in (data.get("ho_pool") or {}).get("recipients", []):
         if str(r.get("employee_id")) == str(employee_id):
             ho_recv += float(r.get("amount") or 0)
     total = round(store_recv + ho_recv, 2)
+
+    # Finalisation: has an admin marked this month's payout PAID for the
+    # store(s) this recipient's share came from (or this employee directly)?
+    # A store-level "Mark as PAID" writes an active incentive_settlements doc
+    # keyed settle_key="branch:<BRANCH>" (kind=payout). An HO-pool-only
+    # recipient (no store) is treated as finalised once the month's payout run
+    # has begun being settled (HO pool is company-wide).
+    finalised = False
+    finalised_at = None
+    finalised_by_name = None
+    if total > 0:
+        branch_norms = {normalize_branch(b) for b in source_branches if b}
+        settle_or = [{"settle_key": f"emp:{str(employee_id)}"}]
+        if branch_norms:
+            settle_or.append({"branch_norm": {"$in": list(branch_norms)}})
+        srec = await db["incentive_settlements"].find_one(
+            {"kind": "payout", "year": year, "month": month, "active": True,
+             "$or": settle_or},
+            sort=[("settled_at", -1)],
+        )
+        if not srec and ho_recv > 0:
+            srec = await db["incentive_settlements"].find_one(
+                {"kind": "payout", "year": year, "month": month, "active": True},
+                sort=[("settled_at", -1)],
+            )
+        if srec:
+            finalised = True
+            finalised_at = srec.get("settled_at")
+            finalised_by_name = srec.get("settled_by_name")
+
     return {
         "employee_id": employee_id,
         "year": year,
@@ -460,6 +493,9 @@ async def my_pool_payout(employee_id: str, year: int = Query(...),
         "ho_pool_received": round(ho_recv, 2),
         "total_pool_received": total,
         "is_recipient": total > 0,
+        "finalised": finalised,
+        "finalised_at": finalised_at,
+        "finalised_by_name": finalised_by_name,
     }
 
 
@@ -867,7 +903,95 @@ async def payout_sheet(
     return data
 
 
-@router.post("/payout-sheet/email")
+# ── Payout ↔ Audit reconciliation safety-check ─────────────────────────────
+async def _build_reconciliation(year: int, month: int) -> dict:
+    """Independently recompute each salesperson's DIRECT (75%) incentive via
+    the Incentive-Audit code path and compare it to the Payout Sheet. The two
+    use SEPARATE aggregations (audit = own per-salesperson roll-up; payout =
+    shared aggregate_salespeople_performance), so this catches any future
+    divergence between the two — a self-audit before Accounts release payments.
+
+    Matched by employee_id (aliased spellings summed to the same person), so
+    only employees present on BOTH sheets are compared; directors / HO staff
+    who appear on one side only are skipped rather than flagged."""
+    from routes.sales_dashboard.incentive import incentive_audit
+
+    payout = await _build_payout_data(year, month)
+    # Payout side: direct (75%) keyed by employee_id.
+    payout_by_id: Dict[str, dict] = {}
+    for e in payout.get("employees", []):
+        eid = e.get("employee_id")
+        if not eid:
+            continue
+        payout_by_id[str(eid)] = {
+            "name": e.get("name"), "branch": e.get("branch"),
+            "direct": round(float(e.get("direct") or 0), 2),
+        }
+
+    # Audit side: sum direct_now by employee_id (collapses aliased spellings).
+    audit = await incentive_audit(year=year, month=month, branch=None,
+                                  min_topup_aed=0.0, employee_id=None)
+    audit_by_id: Dict[str, float] = {}
+    for s in audit.get("salespeople", []):
+        eid = s.get("employee_id")
+        if not eid:
+            continue
+        audit_by_id[str(eid)] = round(audit_by_id.get(str(eid), 0.0) + float(s.get("direct_now") or 0), 2)
+
+    TOL = 1.0  # AED — absorbs per-row rounding when aliased spellings are summed
+    mismatches: List[dict] = []
+    checked = 0
+    payout_matched_total = 0.0
+    audit_matched_total = 0.0
+    for eid, prow in payout_by_id.items():
+        if eid not in audit_by_id:
+            continue  # not on the audit sheet (e.g. no target / no sales row)
+        checked += 1
+        pdir = prow["direct"]
+        adir = audit_by_id[eid]
+        payout_matched_total += pdir
+        audit_matched_total += adir
+        diff = round(pdir - adir, 2)
+        if abs(diff) > TOL:
+            mismatches.append({
+                "employee_id": eid, "name": prow["name"], "branch": prow["branch"],
+                "payout_direct": pdir, "audit_direct": adir, "diff": diff,
+            })
+    mismatches.sort(key=lambda x: -abs(x["diff"]))
+
+    return {
+        "year": year,
+        "month": month,
+        "period_label": payout.get("period_label"),
+        "reconciled": len(mismatches) == 0,
+        "checked_count": checked,
+        "mismatch_count": len(mismatches),
+        "tolerance_aed": TOL,
+        "payout_matched_direct_total": round(payout_matched_total, 2),
+        "audit_matched_direct_total": round(audit_matched_total, 2),
+        "matched_total_diff": round(payout_matched_total - audit_matched_total, 2),
+        "payout_employees": len(payout.get("employees", [])),
+        "audit_salespeople": len(audit.get("salespeople", [])),
+        "mismatches": mismatches,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/reconciliation")
+async def reconciliation(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    employee_id: str = Query(...),
+):
+    """Payout Sheet vs independent Incentive-Audit recompute — a safety-net for
+    Accounts. Returns reconciled=True with an empty mismatch list when the two
+    code paths agree (they should, to within AED 1)."""
+    u = await db.users.find_one({"employee_id": employee_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
+        raise HTTPException(403, "Access denied. Executive / HR role required.")
+    return await _build_reconciliation(year, month)
 async def email_payout_sheet(
     employee_id: str = Query(...),
     payload: Dict = Body(...),

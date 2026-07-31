@@ -12,6 +12,13 @@ import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+// DD/MM/YYYY (UAE convention) from an ISO datetime string.
+const fmtDMY = (iso?: string) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+};
 
 interface IncentiveSummary {
   employee_id: string;
@@ -345,6 +352,15 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             {notEligible && direct === 0 && (
               <Text style={personalStyles.poolNote} testID="my-pool-not-eligible-note">
                 You didn't reach the 30% direct target this month — but you still earned this from the store common pool.
+              </Text>
+            )}
+            {poolPayout.finalised ? (
+              <Text style={personalStyles.poolFinalised} testID="pool-finalised-note">
+                ✓ Finalised &amp; paid{poolPayout.finalised_at ? ` on ${fmtDMY(poolPayout.finalised_at)}` : ''}
+              </Text>
+            ) : (
+              <Text style={personalStyles.poolPending} testID="pool-pending-note">
+                Awaiting finalisation by Accounts
               </Text>
             )}
             <View style={personalStyles.poolTotalRow} testID="my-total-takehome">
@@ -839,6 +855,8 @@ const personalStyles = StyleSheet.create({
   },
   poolTotalLbl: { fontSize: 11, fontWeight: '800', color: '#166534' },
   poolNote: { fontSize: 10.5, color: '#166534', fontWeight: '600', marginTop: 8, lineHeight: 15, backgroundColor: '#DCFCE7', padding: 8, borderRadius: 8 },
+  poolFinalised: { fontSize: 10.5, color: '#166534', fontWeight: '700', marginTop: 8, lineHeight: 15, backgroundColor: '#DCFCE7', padding: 8, borderRadius: 8 },
+  poolPending: { fontSize: 10.5, color: '#92400E', fontWeight: '600', marginTop: 8, lineHeight: 15, backgroundColor: '#FEF3C7', padding: 8, borderRadius: 8 },
   // Branch leaderboard
   lbCard: {
     marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
