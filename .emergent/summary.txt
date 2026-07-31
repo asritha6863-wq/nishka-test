@@ -1,119 +1,120 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools, generating monthly Payout Sheet exports, adding an AI-driven search module (Ask Nishka), and refining the Sales Dashboard and admin portal reporting. Specifically, building out a Zero-Making Exemptions module.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools, generating monthly Payout Sheet exports, adding an AI-driven search module, and refining the Sales Dashboard and admin portal reporting. Specifically, building out a Zero-Making Exemptions module, Salesperson Linking, and a Mark as Paid/Settlements module. 
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Zero-Making Exemptions module to protect salesman incentive GP, a Salesperson Linking module, and Admin Data Hygiene tools.
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Admin Data Hygiene tools, Mark as Paid/Settlements module, and employee portals displaying incentive slips and branch leaderboards.
 
-**Last working item**:
-- Last item agent was working: The agent implemented a pairing gap banner warning on the Sales Dashboard. If Gold sales data is uploaded but Diamond data for the same business date is missing (or vice versa), it displays an amber warning banner. 
-- Status: USER VERIFICATION PENDING
-- Agent Testing Done: Y
-- Which testing method agent to use?: manual testing by python -c / bash script (Agent simulated seeded uploads and verified gap detection logic end-to-end).
-- User Testing Done: N
+**Last working item**: 
+    - Last item agent was working: Debugging a bug where the Admin Pool Distribution Payout Sheet shows all zeros for employee incentives, while the Incentive Audit shows correct values. The agent found the root cause: the  helper used by the payout sheet does not surface  and  to the root of the dictionary (). Consequently, the  function calculates gold incentive as 0, which makes the gross 0, resulting in 0 Eligible employees.
+    - Status: IN PROGRESS
+    - Agent Testing Done: N
+    - Which testing method agent to use?: backend testing agent or curl (to verify the payout JSON response)
+    - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-None
+  - Issue 1: Pool Distribution Payout Sheet shows zeros for incentives and eligibility (P0)
+     - Attempted fixes: Agent tracked down the data shape divergence between the Incentive Audit and the Payout Sheet calculations. No code modifications were made yet.
+     - Next debug checklist: Modify  in  to extract , , , and  from the  loop and surface them directly at the root of the salesperson dictionary (). This will ensure  receives the correct profit fields to evaluate eligibility and gold incentives accurately. Test the  or  via curl to verify it returns non-zero values.
+     - Why fix this issue and what will be achieved with the fix?: Restores the core functionality of the Admin Pool Distribution payout sheet, which currently incorrectly shows 0 for all sales and pool eligibility.
+     - Status: IN PROGRESS
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix?: backend
+     - Blocked on other issue: None
 
 **In progress Task List**:
-None
+  None
 
 **Upcoming and Future Tasks**
-- Task 1: Add Chart it and Share to WhatsApp action buttons under Ask Nishka AI answers (P2).
-- Task 2: Add a month-end send all slips one-tap email dispatcher for incentive slips (P2).
-- Task 3: Add of which 24K sub-figure under the Coins / Bars line on the Sales Dashboard to split 24K vs 22K coins for leadership (P3).
-- Task 4: Production Password Policy (P3).
-- Task 5: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
-- Task 6: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
+  - Task 1: Add a month-end send all slips one-tap email dispatcher for incentive slips (P2).
+  - Task 2: Implement a Re-map Category cleanup tool in the portal to back-fill missing categories on 23K historical rows using a Barcode/Product→Category mapping sheet (P2 - suggested by agent to resolve legacy upload data issues).
+  - Task 3: Production Password Policy (P3).
+  - Task 4: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
+  - Task 5: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
 
 **Completed work in this session**
-- KPI GP vs Branch-wise Performance GP reconciliation (DONE)
-- Repeated Period + Branch header on every PDF page (DONE)
-- Handled Render SPA Refresh Bug via user instructions for Render Dashboard (DONE)
-- Gross Weight addition to Promotion Expense in mobile modal & PDF report (DONE)
-- % of GP column with red flags added to PDF Promotion Expense table (DONE)
-- Fixed Admin Portal Edit Employee modal backdrop closing issue (DONE)
-- Fixed numeric Metal Color bug in dashboard aggregation (DONE)
-- Built Admin Data Hygiene tools: metal color cleanup, post-upload column health, and history/trends (DONE)
-- Fixed Diamond - never banner issue ( mapping) (DONE)
-- Added pairing gap alert for Gold/Diamond uploads (DONE)
+- Added live access updated auto-poll toast in  (DONE)
+- Implemented RBAC caller-check security gating on  (DONE)
+- Applied RBAC caller-checks to portal reference GETs: , ,  (DONE)
+- Added compliance audit trail ( entry) for admin cross-reads of portal access (DONE)
+- Created employee-facing Common Pool Payout visibility and Branch Leaderboard (Rank, Name, %, gross weight) in React Native frontend (DONE)
+- Added rank movement indicators (▲/▼) and Not eligible clarifying notes on the employee Incentives UI (DONE)
+- Added Pool recipients below target warning summary card to the Admin Pool Distribution preview (DONE)
+- Injected Below Target sections into Payout Sheet Excel and PDF exports (DONE)
+- Fixed Sales Dashboard 22K Products drill-down bug where group rows (like 'YELLOW') were unclickable (DONE)
+- Fixed Excel upload to surface warnings for blank metal colour/categories (DONE)
+- Fixed category deduplication logic in Excel uploads to use stable barcode keys, enabling category data refreshes (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None
 
 **Known issue recurrence from previous fork**
-- Issue recurrence in previous fork:  stripping in React Native Web causing E2E tests to fail. 
-- Recurrence count: 4
-- Status: RESOLVED
-Note: ALWAYS use  on React Native elements instead of .
+  - Issue recurrence in previous fork:  silently fails on React Native Web.
+  - Recurrence count: 1
+  - Status: RESOLVED
+  - Note: Use the cross-platform shim at  instead of raw .
 
 **Code Architecture**
--  - FastAPI backend, MongoDB routing.  is the entry point. 
+-  - FastAPI backend, MongoDB routing.
 -  - React Native Expo frontend using .
 -  - Vanilla JS/HTML wrapper for the Admin portal ().
 
 **Key Technical Concepts**
--  env var: Prevents mutating production state (DELETE requests and bulk edits are blocked).
-- Expo CI Mode: Edits to frontend code require expo: ERROR (not running)
-expo: started to rebuild and take effect.
-- : The single source of truth for true store GP calculation (in ).
-- Invoices can span multiple categories (e.g., Gold + Diamond in one bill). Invoice counting must always use *distinct* bills rather than summing category bills.
-- Sales Dashboard uses NET turnover (VAT excluded), whereas raw upload Excel Sales Amount is GROSS (VAT included).
+- Nishka One is **token-less**. It relies entirely on RBAC caller-checks via the  helper; do not implement JWT auth.
+-  env var: Prevents mutating production state (DELETE requests and bulk POST  edits are blocked).
 
 **key DB schema**
 - : Core employee data.
 - : Raw sales data.
-- : Holds configuration.
-- : Tracks upload history, metrics, and column-health hygiene snapshots.
-- : Stores manual mapping configurations.
+- : Tracks upload history.
+- : Stores manual mapping configurations to resolve mismatched names in Excel.
+- : Tracks top-up credits and payout sheets.
+- : Stores module-based roles.
 
 **changes in tech stack**
 - None
 
 **All files of reference**
--  (Fixed GP guarded logic).
-- ,  (Added repeating PDF headers and Promotion Expenses section).
-- ,  (Fixed Edit Employee modal backdrop).
-- , ,  (Added column-health hygiene tracking, timeline chart, and file type corrections).
--  (Fixed metal color numeric bug).
-- ,  (Added Gross weight to UI).
+-  (Location of  for the current bug)
+-  (Incentive logic)
+-  (Pool payout calculations and API exports)
+-  (Employee frontend view)
+-  (Upload validation & dedup logic)
+-  (Admin portal view)
+-  (Testing agent report)
 
 **Areas that need refactoring**
-- None flagged in this session.
+None flagged.
 
 **key api endpoints**
--  - Core endpoint for Director performance reviews.
--  - Returns last N uploads' column health snapshots for UI timeline charting.
--  - Fetches the latest uploaded Gold/Diamond files and computes data gap pairing.
+- 
+-  (Failing due to eligibility logic bug)
+- 
+- 
+-  (Excel Pre-flight)
 
 **Critical Info for New Agent**
-- You MUST use  instead of  in all React Native code.
-- Admin portal is accessed at .
+- In the preview environment, the  environment variable is active, meaning destructive endpoints and the main Excel  will 403. You must use  for pre-flight testing or manually bypass the middleware for local verifications.
 - Deep-linking 404s (e.g.,  on refresh) are a Render static hosting config constraint, not an application codebase bug. Use the rewrite rule  in Render Dashboard.
--  inherently blocks admin Data Hygiene cleanup actions in the preview pod. Do not waste time debugging why a data cleanup returned a 403 on the preview server.
 
 **documents and test reports created in this job**
 - 
 - 
 - 
-- 
-- 
-- 
 
 **Last 10 User Messages and any pending HUMAN messages**
-- why in KPI there is difference in gp % and gp amount and branch wise performance in hamdan for july month (Bug fix - Done)
-- can you bring date and branch in every page so i dont have scroll the pdf till page 1 (UI Enhancement - Done)
-- why if i click any module and if i click refresh page goes blank , what is the solution (Hosting clarification provided - Done)
-- please include gross weight of zero making in promo expenses (UI Enhancement - Done)
-- Potential improvement: yes (Add Gross Wt to PDF - Done)
-- Potential improvement: yes (Flag % of GP in PDF - Done)
-- the window keeps closing while i am editing , why its a bug (Bug fix - Done)
-- WHEN I CLICK ON METAL COLOUR WHY ITS COMING AS NUMBER (Bug fix - Done)
-- Potential improvement: YES (Data hygiene checks - Done)
-- IN SALES ANALYSIS DATA IS UPLOADED ON 24 TH FOR DIAMOND BUT IN SALES DASHBOARD SAYS ONLY GOLD UPLOADED AND DIAMOND IS NOT WHY (Bug fix - Done)
-- Potential improvement: yes (Add pairing gap banner - Done)
+1. in the backend API, if I have set some of the employees as a common pool incentive , how do I get that percentage?... (Pending Bug - P0)
+2. i find lot of items still unknown why , if the heading is right please inform while uploading... (Completed)
+3. Potential improvement: yes (Completed - added below target export sections)
+4. Potential improvement: yes (Completed - added below target admin review UI)
+5. Potential improvement: yes one more major concern is: suppose we are giving some common pool percentage... That common pool should be... show in their portal (Completed)
+6. show how much sale he has done gross weight dont share how much value sale and his take b and d (Completed)
+7. I push the pool distribution, the 25% share, from the backend to the frontend in the incentive audit report. How do employees see it?... (Completed)
+8. Potential improvement: yes (Completed - Audit trail for reads)
+9. Potential improvement: yes (Completed - Security sweep on portal reads)
+10. b (Completed - Approved RBAC caller-check instead of JWT)
 
 **Project Health Check:**
-- Broken: None
+- Broken:  return structure is causing downstream incentive calculators to fail.
 - Mocked: None
 
 **3rd Party Integrations**
@@ -124,12 +125,13 @@ expo: started to rebuild and take effect.
 **Testing status**
 - Testing agent used after significant changes: YES
 - Troubleshoot agent used after agent stuck in loop: NO
-- Test files created: [/app/test_reports/iteration_257.json, /app/test_reports/iteration_258.json, /app/test_reports/iteration_259.json, /app/test_reports/iteration_260.json]
+- Test files created: 
 - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  / 
+- Arjun Das (Test user):  / 
 
 **What agent forgot to execute**
-- Nothing. The agent perfectly tested and executed all user requests and suggested optimizations. Next agent should continue from the user response/task list.</analysis>
+- The agent successfully diagnosed why the Pool Distribution Payout Sheet returns 0 amounts and 0 eligible employees (missing  parameter in 's ) but the session ended before writing and testing the fix.</analysis>
