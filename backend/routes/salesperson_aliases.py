@@ -176,14 +176,12 @@ async def list_salesperson_aliases():
     }
 
 
-@router.post("/salesperson-aliases/auto-link")
-async def auto_link_salespeople(payload: dict = Body(default={})):
-    """One-click: create manual links for every HIGH-confidence unmatched sales
-    name (unique match, same first name, ≥2 shared name parts). Returns exactly
-    what was linked so the admin can review/undo. Idempotent — re-running links
-    only names that are still unmatched. Every link is written to the audit log."""
-    requester_id = (payload.get("requester_id") or "").strip()
-    actor_name = await _actor_name(requester_id)
+async def run_auto_link(requester_id: str = None, actor_name: str = None):
+    """Core high-confidence auto-linker (used by the endpoint AND the sales-upload
+    hook). Links every still-unmatched sales name whose best match is UNIQUE, same
+    first name and ≥2 shared name parts. Idempotent. Writes an audit event per link."""
+    if actor_name is None:
+        actor_name = await _actor_name(requester_id or "")
     emp_dir, emp_tokens, active_ids, sales_names, resolved = await _load_link_context()
     linked = []
     now = datetime.now(timezone.utc).isoformat()
@@ -212,6 +210,13 @@ async def auto_link_salespeople(payload: dict = Body(default={})):
                                requester_id, actor_name, confidence=conf)
         linked.append({"sales_name": sp, "employee_id": best["employee_id"], "employee_name": best["name"]})
     return {"success": True, "linked_count": len(linked), "linked": linked}
+
+
+@router.post("/salesperson-aliases/auto-link")
+async def auto_link_salespeople(payload: dict = Body(default={})):
+    """One-click: create manual links for every HIGH-confidence unmatched sales
+    name. Returns exactly what was linked so the admin can review/undo."""
+    return await run_auto_link((payload.get("requester_id") or "").strip())
 
 
 @router.get("/salesperson-aliases/auto-link-log")

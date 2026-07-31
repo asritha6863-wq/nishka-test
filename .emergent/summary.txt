@@ -1,57 +1,68 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools, generating monthly Payout Sheet exports, adding an AI-driven search module, and refining the Sales Dashboard and admin portal reporting. Specifically, building out a Zero-Making Exemptions module, Salesperson Linking, and a Mark as Paid/Settlements module. 
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools, generating monthly Payout Sheet exports, adding an AI-driven search module, refining the Sales Dashboard and admin portal reporting, building out a Zero-Making Exemptions module, Salesperson Linking, and a Mark as Paid/Settlements module.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Admin Data Hygiene tools, Mark as Paid/Settlements module, and employee portals displaying incentive slips and branch leaderboards.
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Admin Data Hygiene tools, Mark as Paid/Settlements module, employee portals displaying incentive slips, Reconciled Incentive Audit/Payout system, and Auto-linking for Salespeople.
 
-**Last working item**: 
-    - Last item agent was working: Debugging a bug where the Admin Pool Distribution Payout Sheet shows all zeros for employee incentives, while the Incentive Audit shows correct values. The agent found the root cause: the  helper used by the payout sheet does not surface  and  to the root of the dictionary (). Consequently, the  function calculates gold incentive as 0, which makes the gross 0, resulting in 0 Eligible employees.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N
-    - Which testing method agent to use?: backend testing agent or curl (to verify the payout JSON response)
-    - User Testing Done: N
+**Last working item**:
+- Last item agent was working: Implementing three concurrent feature requests from the user: 1) **Undo From Log** (Add an Unlink button inside the Auto-link history row), 2) **Auto-Link On Upload** (Run high-confidence auto-link automatically after a sales upload finishes), and 3) **Outstanding-payouts sidebar badge** (Add a red count badge on the Pool Distribution sidebar item). The agent just successfully injected the  function hook into  but ran out of turns before writing the frontend Javascript for the Undo button and the Sidebar badge.
+- Status: IN PROGRESS
+- Agent Testing Done: N
+- Which testing method agent to use?: backend testing agent and screenshot tool for UI updates
+- User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  - Issue 1: Pool Distribution Payout Sheet shows zeros for incentives and eligibility (P0)
-     - Attempted fixes: Agent tracked down the data shape divergence between the Incentive Audit and the Payout Sheet calculations. No code modifications were made yet.
-     - Next debug checklist: Modify  in  to extract , , , and  from the  loop and surface them directly at the root of the salesperson dictionary (). This will ensure  receives the correct profit fields to evaluate eligibility and gold incentives accurately. Test the  or  via curl to verify it returns non-zero values.
-     - Why fix this issue and what will be achieved with the fix?: Restores the core functionality of the Admin Pool Distribution payout sheet, which currently incorrectly shows 0 for all sales and pool eligibility.
-     - Status: IN PROGRESS
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix?: backend
-     - Blocked on other issue: None
+No pending bugs. The application is completely reconciled across target resolutions.
 
 **In progress Task List**:
-  None
+Task 1: Complete Undo From Log (P0)
+- Where to resume: Modify  to add an Unlink button to the Auto-link audit log rows. Wire it to the existing alias deletion endpoint.
+- What will be achieved with this?: Admins can undo incorrect auto-links in one click directly from the audit log.
+- Status: NOT STARTED
+- Should Test frontend/backend/both after fix?: Frontend
+- Blocked on something: None
+
+Task 2: Complete Outstanding-payouts sidebar badge (P0)
+- Where to resume: Modify  (and/or ) to fetch the outstanding settlements count and render a red numeric badge on the Incentive Pool sidebar nav item.
+- What will be achieved with this?: Provides an at-a-glance warning to Accounts that some staff have not been marked PAID.
+- Status: NOT STARTED
+- Should Test frontend/backend/both after fix?: Frontend
+- Blocked on something: None
+
+Task 3: Verify Auto-Link On Upload (P0)
+- Where to resume: The backend hook was added to , but it needs to be tested to ensure the file uploads and auto-links correctly without blocking the upload response or breaking due to .
+- What will be achieved with this?: Salesperson aliases are resolved instantly upon data ingestion.
+- Status: TESTING PENDING
+- Should Test frontend/backend/both after fix?: Backend
+- Blocked on something: None
 
 **Upcoming and Future Tasks**
-  - Task 1: Add a month-end send all slips one-tap email dispatcher for incentive slips (P2).
-  - Task 2: Implement a Re-map Category cleanup tool in the portal to back-fill missing categories on 23K historical rows using a Barcode/Product→Category mapping sheet (P2 - suggested by agent to resolve legacy upload data issues).
-  - Task 3: Production Password Policy (P3).
-  - Task 4: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
-  - Task 5: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
+- Task 1: Implement a Re-map Category cleanup tool in the portal to back-fill missing categories on 23K historical rows using a Barcode/Product→Category mapping sheet (P2).
+- Task 2: Production Password Policy (P3).
+- Task 3: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
+- Task 4: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
 
 **Completed work in this session**
-- Added live access updated auto-poll toast in  (DONE)
-- Implemented RBAC caller-check security gating on  (DONE)
-- Applied RBAC caller-checks to portal reference GETs: , ,  (DONE)
-- Added compliance audit trail ( entry) for admin cross-reads of portal access (DONE)
-- Created employee-facing Common Pool Payout visibility and Branch Leaderboard (Rank, Name, %, gross weight) in React Native frontend (DONE)
-- Added rank movement indicators (▲/▼) and Not eligible clarifying notes on the employee Incentives UI (DONE)
-- Added Pool recipients below target warning summary card to the Admin Pool Distribution preview (DONE)
-- Injected Below Target sections into Payout Sheet Excel and PDF exports (DONE)
-- Fixed Sales Dashboard 22K Products drill-down bug where group rows (like 'YELLOW') were unclickable (DONE)
-- Fixed Excel upload to surface warnings for blank metal colour/categories (DONE)
-- Fixed category deduplication logic in Excel uploads to use stable barcode keys, enabling category data refreshes (DONE)
+- Fixed P0 bug where Pool Distribution Payout Sheet showed zero for incentives by adding missing  fields to  (DONE).
+- Added Pool Payout Push Alert (pending vs finalised note) in the mobile employee UI (DONE).
+- Fixed Salesperson Attribution across Payout, Set-Targets, and Performance Review by aligning target resolution to use  (DONE).
+- Added Reconcile Alert banner on the Pool Distribution admin UI (DONE).
+- Implemented Send All Slips month-end email dispatcher (DONE).
+- Implemented Per-Employee (not just store-wide) settlements Mark as Paid (DONE).
+- Added Link now buttons in the Attribution Review UI (DONE).
+- Added Auto-Link Suggestions endpoint and UI to apply high-confidence links in one click (DONE).
+- Added Employee Settle History modal/endpoint (DONE).
+- Added Bulk Settle History month-wide Excel export (DONE).
+- Added Auto-Link Audit log capturing actor, date, and confidence (DONE).
 
 **Earlier issues found/mentioned but not fixed**
-None
+None flagged.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork:  silently fails on React Native Web.
-  - Recurrence count: 1
-  - Status: RESOLVED
-  - Note: Use the cross-platform shim at  instead of raw .
+- Issue recurrence in previous fork:  silently fails on React Native Web.
+- Recurrence count: 1
+- Status: RESOLVED
+- Note: Use the cross-platform shim at  instead of raw .
 
 **Code Architecture**
 -  - FastAPI backend, MongoDB routing.
@@ -66,7 +77,8 @@ None
 - : Core employee data.
 - : Raw sales data.
 - : Tracks upload history.
-- : Stores manual mapping configurations to resolve mismatched names in Excel.
+- : Stores manual mapping configurations.
+- : Audit trail for aliasing actions (auto-link/manual-link/unlink).
 - : Tracks top-up credits and payout sheets.
 - : Stores module-based roles.
 
@@ -74,47 +86,40 @@ None
 - None
 
 **All files of reference**
--  (Location of  for the current bug)
--  (Incentive logic)
--  (Pool payout calculations and API exports)
--  (Employee frontend view)
--  (Upload validation & dedup logic)
--  (Admin portal view)
--  (Testing agent report)
+-  (Modified last to include auto-link hook)
+-  (Target for Undo From Log)
+-  (Target for Sidebar badge)
+-  (Houses alias logic and logging)
+-  (Houses payout data logic)
 
 **Areas that need refactoring**
 None flagged.
 
 **key api endpoints**
 - 
--  (Failing due to eligibility logic bug)
 - 
 - 
--  (Excel Pre-flight)
+- 
 
 **Critical Info for New Agent**
-- In the preview environment, the  environment variable is active, meaning destructive endpoints and the main Excel  will 403. You must use  for pre-flight testing or manually bypass the middleware for local verifications.
-- Deep-linking 404s (e.g.,  on refresh) are a Render static hosting config constraint, not an application codebase bug. Use the rewrite rule  in Render Dashboard.
+- In the preview environment, the  environment variable is active, meaning destructive endpoints (like alias deletions or direct excel uploads) will return 403s. To test deletions/unlinks, you might need to bypass middleware locally or mock data safely.
+- Do not perform unnecessary code formatting. Target only the specific Javascript blocks needing updates.
 
 **documents and test reports created in this job**
-- 
+-  to 
 - 
 - 
 
 **Last 10 User Messages and any pending HUMAN messages**
-1. in the backend API, if I have set some of the employees as a common pool incentive , how do I get that percentage?... (Pending Bug - P0)
-2. i find lot of items still unknown why , if the heading is right please inform while uploading... (Completed)
-3. Potential improvement: yes (Completed - added below target export sections)
-4. Potential improvement: yes (Completed - added below target admin review UI)
-5. Potential improvement: yes one more major concern is: suppose we are giving some common pool percentage... That common pool should be... show in their portal (Completed)
-6. show how much sale he has done gross weight dont share how much value sale and his take b and d (Completed)
-7. I push the pool distribution, the 25% share, from the backend to the frontend in the incentive audit report. How do employees see it?... (Completed)
-8. Potential improvement: yes (Completed - Audit trail for reads)
-9. Potential improvement: yes (Completed - Security sweep on portal reads)
-10. b (Completed - Approved RBAC caller-check instead of JWT)
+1. User requests: Undo From Log, Auto-Link On Upload, and Outstanding-payouts sidebar badge (IN PROGRESS)
+2. User requests: Bulk Settle History and Auto-Link Audit (DONE)
+3. User requests: Auto-Link Suggestions and Employee Settle History (DONE)
+4. User requests: Fix Attribution, Reconcile Alert, Send All Slips, and Payout Employee Settlements (DONE)
+5. User agrees to add Pool Payout Push Alert and Reconcile check (DONE)
+6. User approves fixing the Payout Sheet zeros bug (DONE)
 
 **Project Health Check:**
-- Broken:  return structure is causing downstream incentive calculators to fail.
+- Broken: None
 - Mocked: None
 
 **3rd Party Integrations**
@@ -125,7 +130,7 @@ None flagged.
 **Testing status**
 - Testing agent used after significant changes: YES
 - Troubleshoot agent used after agent stuck in loop: NO
-- Test files created: 
+- Test files created:  through 
 - Known regressions: None
 
 **Credentials to test flow:**
@@ -134,4 +139,14 @@ None flagged.
 - Arjun Das (Test user):  / 
 
 **What agent forgot to execute**
-- The agent successfully diagnosed why the Pool Distribution Payout Sheet returns 0 amounts and 0 eligible employees (missing  parameter in 's ) but the session ended before writing and testing the fix.</analysis>
+- Agent successfully wrote the backend Python logic for Auto-Link on Upload but timed out before writing the frontend Javascript for Undo From Log (the Unlink button inside the Auto-Link history row) and the Outstanding-payouts sidebar badge in the Admin portal.
+
+**Debugging checklist for current issue**
+    Issue: Frontend missing for Undo from Log and Sidebar badge.
+
+    Frontend files to check: 
+     - Inject HTML for Unlink button in the audit log render loop, and write  function.
+     - Inject a  with an ID next to the Incentive Pool sidebar item to hold the outstanding badge count. Fetch the count dynamically.
+  
+    Backend files to check: 
+     - Verify  runs correctly in the background without causing 500/403 errors during file processing.</analysis>
