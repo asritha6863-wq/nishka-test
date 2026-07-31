@@ -605,6 +605,10 @@ async def incentive_audit(
         # missing for ad-hoc names with no confident match).
         emp_id = (_codes.get(sp_name) or {}).get("code")
 
+        # Target this seller was measured against (sales target if set, else GP).
+        _target_amt = sales_t if sales_t > 0 else gp_t
+        _target_metric = "sales" if sales_t > 0 else ("gp" if gp_t > 0 else "none")
+
         sd_input = {
             k: b[k] for k in (
                 "gold_gjw_wt", "diamond_making", "precious_making", "uncut_making",
@@ -658,6 +662,9 @@ async def incentive_audit(
             "direct_before_fix": round(direct_before, 2),
             "topup_owed": topup,
             "pool_topup_owed": 0.0,  # filled by the distribution pass below
+            "target_amount": round(_target_amt, 2),
+            "target_metric": _target_metric,
+            "full_pool_share": 0.0,  # full MONTHLY pool share (from Payout Sheet); filled below
         })
 
     # Distribute each pool's top-up to its configured recipients.
@@ -684,13 +691,34 @@ async def incentive_audit(
     if _allowed_branches is None:
         _distribute_pool(_ho_cfg, ho_pool_topup_total)
 
-    # Attach the RECEIVED pool top-up to each seller row.
+    # Full MONTHLY pool share per recipient (from the Payout Sheet distribution) —
+    # so the audit/export can show the retroactive TOP-UP alongside each
+    # recipient's FULL monthly pool share in one document. Company-wide compute
+    # (60s-cached); mapped by employee_id.
+    full_pool_by_id: dict[str, float] = {}
+    try:
+        from routes.incentive_pool import _build_payout_data_cached
+        _pd = await _build_payout_data_cached(year, month)
+        for _st in (_pd.get("stores") or []):
+            for _r in (_st.get("recipients") or []):
+                _rid = str(_r.get("employee_id") or "").strip()
+                if _rid:
+                    full_pool_by_id[_rid] = round(full_pool_by_id.get(_rid, 0.0) + float(_r.get("amount") or 0), 2)
+        for _r in ((_pd.get("ho_pool") or {}).get("recipients") or []):
+            _rid = str(_r.get("employee_id") or "").strip()
+            if _rid:
+                full_pool_by_id[_rid] = round(full_pool_by_id.get(_rid, 0.0) + float(_r.get("amount") or 0), 2)
+    except Exception:
+        full_pool_by_id = {}
+
+    # Attach the RECEIVED pool top-up + FULL monthly pool share to each seller row.
     _present_ids: set = set()
     for row in raw_rows:
         eid = str(row["employee_id"]) if row.get("employee_id") else None
         if eid:
             _present_ids.add(eid)
             row["pool_topup_owed"] = round(pool_received_by_id.get(eid, 0.0), 2)
+            row["full_pool_share"] = round(full_pool_by_id.get(eid, 0.0), 2)
 
     # Add configured recipients who received a pool share but have NO direct
     # sales row this month (e.g. cashiers / managers) so their share is visible.
@@ -716,6 +744,9 @@ async def incentive_audit(
                 "direct_before_fix": 0.0,
                 "topup_owed": 0.0,
                 "pool_topup_owed": round(pool_received_by_id.get(_eid, 0.0), 2),
+                "target_amount": 0.0,
+                "target_metric": "none",
+                "full_pool_share": round(full_pool_by_id.get(_eid, 0.0), 2),
             })
 
     # Keep rows with a direct top-up at/above the threshold OR a pool share.

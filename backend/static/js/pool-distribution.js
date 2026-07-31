@@ -84,6 +84,19 @@ function _renderPoolUI(c) {
   html += '<div id="payout-preview" data-testid="payout-preview" style="margin-top:14px"></div>';
   html += '</div>';
 
+  // ---- Pool Recipient Lookup ----
+  html += '<div class="card" data-testid="pool-recipient-search-card" style="border-left:4px solid #6D28D9">';
+  html += '<h3 style="margin:0 0 4px;color:#6D28D9">Pool Recipient Lookup</h3>';
+  html += '<p style="margin:0 0 10px;color:#666;font-size:12px">Type a staff name or employee ID to see which store / Head-Office pools they draw from and their '
+        + '<b>total monthly pool share</b> — for the <b>Month/Year selected above</b>.</p>';
+  html += '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">';
+  html += '<div class="form-group" style="flex:1;min-width:240px"><label>Staff name or employee ID</label>'
+        + '<input type="text" id="pool-recipient-search" data-testid="pool-recipient-search-input" placeholder="e.g. Lakshmanan or 133" oninput="poolRecipientSearch(false)" style="text-transform:none"></div>';
+  html += '<button class="btn btn-outline btn-sm" onclick="poolRecipientSearch(true)" data-testid="pool-recipient-search-btn">Search</button>';
+  html += '</div>';
+  html += '<div id="pool-recipient-results" data-testid="pool-recipient-results" style="margin-top:12px"></div>';
+  html += '</div>';
+
   // ---- Per-staff incentive slips card ----
   html += '<div class="card" data-testid="pool-slips-card" style="border-left:4px solid #C04365">';
   html += '<h3 style="margin:0 0 4px;color:#C04365">Per-Staff Incentive Slips</h3>';
@@ -351,6 +364,7 @@ async function savePoolConfig() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     show('Pool distribution saved successfully.', true);
+    _poolSearchCache = {};  // recipients changed → invalidate the lookup cache
     // refresh so saved state + last-saved timestamp reflect immediately
     await renderPoolDistribution(document.getElementById('content'));
   } catch (e) {
@@ -364,6 +378,80 @@ function _payoutPeriod() {
     y: document.getElementById('payout-year').value,
     m: document.getElementById('payout-month').value,
   };
+}
+
+// ---- Pool Recipient Lookup: which pools does a person draw from + total share ----
+let _poolSearchCache = {};   // key "y-m" -> payout-sheet JSON
+let _poolSearchTimer = null;
+
+async function poolRecipientSearch(immediate) {
+  const input = document.getElementById('pool-recipient-search');
+  const results = document.getElementById('pool-recipient-results');
+  if (!input || !results) return;
+  const raw = (input.value || '').trim();
+  const q = raw.toLowerCase();
+  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const run = async () => {
+    if (q.length < 2) { results.innerHTML = '<p style="color:#999;font-size:12px">Type at least 2 characters…</p>'; return; }
+    const { y, m } = _payoutPeriod();
+    const key = y + '-' + m;
+    results.innerHTML = '<p style="color:#666;font-size:12px">Searching ' + key + '…</p>';
+    try {
+      if (!_poolSearchCache[key]) {
+        const res = await fetch(API + '/incentive-pool/payout-sheet?year=' + y + '&month=' + m
+          + '&employee_id=' + encodeURIComponent(currentUser.employee_id) + '&format=json');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        _poolSearchCache[key] = await res.json();
+      }
+      const d = _poolSearchCache[key];
+      const byId = {};
+      const add = (r, poolLabel) => {
+        const id = String(r.employee_id || '');
+        if (!id) return;
+        if (!byId[id]) byId[id] = { id, name: r.name || id, designation: r.designation || '', memberships: [], total: 0 };
+        byId[id].memberships.push({ pool: poolLabel, pct: r.pct, amount: r.amount || 0 });
+        byId[id].total += (r.amount || 0);
+      };
+      (d.stores || []).forEach(s => (s.recipients || []).forEach(r => add(r, s.branch + ' store pool')));
+      ((d.ho_pool || {}).recipients || []).forEach(r => add(r, 'Head-Office pool'));
+
+      const matches = Object.values(byId).filter(p =>
+        p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q) || (p.designation || '').toLowerCase().includes(q));
+      if (!matches.length) {
+        results.innerHTML = '<p style="color:#C62828;font-size:13px">No pool recipient matches "<b>' + _poolAttr(raw)
+          + '</b>" for ' + key + '. They may not be a configured pool recipient for this month.</p>';
+        return;
+      }
+      matches.sort((a, b) => b.total - a.total);
+      let h = '';
+      matches.forEach(m2 => {
+        h += '<div data-testid="pool-recipient-result-' + m2.id + '" style="border:1px solid #E4D4F0;border-radius:8px;margin-bottom:10px;overflow:hidden">';
+        h += '<div style="background:#F3ECFB;padding:7px 10px;font-weight:700;color:#5B21B6;font-size:13px">' + m2.name
+           + ' <span style="color:#999;font-weight:500">(' + m2.id + ')</span>'
+           + (m2.designation ? ' — <span style="font-weight:500;color:#666">' + m2.designation + '</span>' : '') + '</div>';
+        h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+        h += '<tr style="background:#FBFBFB"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Pool</th>'
+           + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Share %</th>'
+           + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Amount</th></tr>';
+        m2.memberships.forEach(x => {
+          h += '<tr><td style="padding:6px 8px;border:1px solid #eee">' + x.pool + '</td>'
+             + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + x.pct + '%</td>'
+             + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:600">' + aed(x.amount) + '</td></tr>';
+        });
+        h += '<tr style="background:#F3ECFB;font-weight:800"><td colspan="2" style="padding:6px 8px;border:1px solid #eee">Total monthly pool share</td>'
+           + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f">' + aed(m2.total) + '</td></tr>';
+        h += '</table></div>';
+      });
+      results.innerHTML = h;
+    } catch (e) {
+      results.innerHTML = '<p style="color:#C62828;font-size:12px">Error: ' + e.message + '</p>';
+    }
+  };
+
+  if (_poolSearchTimer) clearTimeout(_poolSearchTimer);
+  if (immediate) run();
+  else _poolSearchTimer = setTimeout(run, 350);
 }
 
 async function downloadPayoutSheet(fmt) {

@@ -34,6 +34,9 @@ type AuditRow = {
   direct_before_fix: number;
   topup_owed: number;
   pool_topup_owed: number;
+  target_amount?: number;
+  target_metric?: string;
+  full_pool_share?: number;
 };
 
 /**
@@ -206,22 +209,29 @@ export default function IncentiveAuditPage() {
   const exportCSV = () => {
     if (!data?.salespeople?.length) return;
     const header = [
-      'Employee ID','Name','Branch','Sales (AED)','GP (AED)','Achievement %',
+      'Employee ID','Name','Branch','Target (AED)','Sales (AED)','GP (AED)','Achievement %',
       'Pieces','Bills','Pieces Incentive (AED)',
-      'Total Incentive (AED)',
-      'Direct (corrected)','Direct (buggy)','Top-up Owed (AED)',
+      'Direct (corrected)','Direct (buggy)','Direct Top-up Owed (AED)',
+      'Pool Top-up (AED)','FULL Monthly Pool Share (AED)','Grand Total Owed (AED)',
     ];
+    // One document for Accounts — include everyone the audit surfaces (sellers
+    // with a direct top-up AND pool recipients, incl. those with no direct sales).
     const rows = data.salespeople
-      .filter(p => (p.topup_owed || 0) > 0)
-      .map(p => [
-        p.employee_id || '',
-        `"${p.name.replace(/"/g, '""')}"`,
-        p.branch || '',
-        p.total_sales, p.total_gp, p.achievement_pct,
-        p.total_pieces, p.total_bills, p.pieces_incentive,
-        p.direct_now,
-        p.direct_now, p.direct_before_fix, p.topup_owed,
-      ]);
+      .map(p => {
+        const topup = p.topup_owed || 0;
+        const poolTopup = p.pool_topup_owed || 0;
+        return [
+          p.employee_id || '',
+          `"${p.name.replace(/"/g, '""')}"`,
+          p.branch || '',
+          p.target_amount || 0,
+          p.total_sales, p.total_gp, p.achievement_pct,
+          p.total_pieces, p.total_bills, p.pieces_incentive,
+          p.direct_now, p.direct_before_fix, topup,
+          poolTopup, p.full_pool_share || 0,
+          Number((topup + poolTopup).toFixed(2)),
+        ];
+      });
     const csv = [header, ...rows].map(r => r.join(',')).join('\n');
     if (Platform.OS === 'web') {
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

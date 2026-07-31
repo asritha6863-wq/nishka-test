@@ -1730,19 +1730,16 @@ async def incentive_audit_pdf(
     )
     summary = data.get("summary") or {}
     salespeople = data.get("salespeople") or []
-    # The payroll top-up PDF is about the DIRECT top-up — drop pool-only
-    # recipient rows (direct top-up 0) the audit now surfaces on-screen.
-    salespeople = [p for p in salespeople if float(p.get("topup_owed") or 0) > 0]
     label = datetime(year, month, 1).strftime("%B %Y")
 
     kpis = [
-        ("Underpaid Salespeople", f"{summary.get('count', 0)}"),
-        ("Total Top-up Owed (AED)", f"{(summary.get('total_topup_aed') or 0):,.2f}"),
-        ("Total Pieces", f"{summary.get('total_pieces', 0)}"),
-        ("Pool Share %", f"{data.get('pool_pct', 25)}%"),
+        ("Salespeople / Recipients", f"{summary.get('salespeople_count', 0)}"),
+        ("Total Direct Top-up (AED)", f"{(summary.get('total_topup_owed') or 0):,.2f}"),
+        ("Total Pool Top-up (AED)", f"{(summary.get('total_pool_topup_owed') or 0):,.2f}"),
+        ("Total Pieces", f"{summary.get('total_pieces_credited', 0)}"),
     ]
-    columns = ["#", "Employee", "ID", "Branch", "Sales", "GP",
-               "Ach %", "Pieces", "Direct (buggy)", "Direct (correct)", "Top-up"]
+    columns = ["#", "Employee", "ID", "Branch", "Target", "Sales", "GP",
+               "Ach%", "Pcs", "Direct", "Top-up", "Pool T/up", "Full Pool"]
     from reportlab.platypus import Paragraph as _RLPara
     from reportlab.lib.styles import ParagraphStyle as _RLStyle
     _name_style = _RLStyle("wf_name_aud", fontName="Helvetica", fontSize=8, leading=9, textColor="#111827")
@@ -1757,27 +1754,31 @@ async def incentive_audit_pdf(
             _name_cell,
             p.get("employee_id") or "—",
             (p.get("branch") or "")[:8],
+            float(p.get("target_amount") or 0),
             float(p.get("total_sales") or 0),
             float(p.get("total_gp") or 0),
             f"{p.get('achievement_pct') or 0:.0f}%",
             int(p.get("total_pieces") or 0),
-            float(p.get("direct_before_fix") or 0),
             float(p.get("direct_now") or 0),
             float(p.get("topup_owed") or 0),
+            float(p.get("pool_topup_owed") or 0),
+            float(p.get("full_pool_share") or 0),
         ])
     pdf_bytes = await asyncio.to_thread(
         generate_table_pdf,
-        title="Incentive Audit — Retroactive Top-up Owed",
+        title="Incentive Audit — Top-up Owed + Full Monthly Pool Share",
         columns=columns,
         rows=rows,
         period_label=f"{label}" + (f" · {branch}" if branch else ""),
         summary_kpis=kpis,
-        col_widths=[8, 45, 15, 16, 22, 20, 13, 14, 22, 22, 20],
+        col_widths=[7, 38, 13, 14, 21, 22, 20, 11, 11, 20, 20, 22, 24],
         landscape_mode=True,
         note=(
-            "Sorted by top-up desc. Pass this CSV/PDF to HR for payroll. "
-            "Top-up = difference between pre-fix and post-fix direct take after "
-            "the pcs/pieces aggregation bug was patched on 08/05/2026."
+            "One sheet for Accounts. Top-up = pre-fix vs post-fix DIRECT take after the "
+            "pcs/pieces bug was patched on 08/05/2026. Pool T/up = the retroactive pool "
+            "portion of that same correction (distributed to configured recipients). "
+            "Full Pool = each recipient's FULL monthly pool share from the Payout Sheet. "
+            "Pool recipients with no direct sales appear with a 0 direct top-up."
         ),
     )
     fname = f"incentive_audit_{year}-{month:02d}.pdf"
