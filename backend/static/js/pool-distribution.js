@@ -568,7 +568,39 @@ async function previewPayoutSheet() {
        + '<td style="padding:6px 8px;border:1px solid #eee"></td><td style="padding:6px 8px;border:1px solid #eee"></td></tr>';
     h += '</table>';
 
-    // ---- Employee-wise payments (mark INDIVIDUALS paid — e.g. a leaver / correction) ----
+    // ---- Store Pool Recipients (per store) — full per-person breakdown ----
+    // Mirrors the Head-Office Pool section below so each store's pool is shown
+    // split among its configured recipients (name / designation / share % /
+    // FULL monthly amount they receive from the store pool).
+    h += '<div style="font-size:13px;font-weight:700;color:#C04365;margin:16px 0 4px" data-testid="payout-store-recipients-title">Store Pool Recipients (per store)</div>';
+    h += '<p style="font-size:11px;color:#666;margin:0 0 8px">Each store\'s pool is split among its configured recipients below — this is the <b>full amount</b> each person receives from the store pool for the month.</p>';
+    const _storesWithPool = d.stores.filter(s => (s.store_pool || 0) > 0 || (s.recipients || []).length);
+    if (!_storesWithPool.length) {
+      h += '<p style="font-size:12px;color:#999">No store recipients configured.</p>';
+    } else {
+      _storesWithPool.forEach(s => {
+        h += '<div data-testid="payout-store-recipients-' + s.branch + '" style="margin-bottom:10px;border:1px solid #F0D4DB;border-radius:8px;overflow:hidden">';
+        h += '<div style="background:#F8E8EC;padding:6px 10px;font-weight:700;color:#8a2c47;font-size:12px">' + s.branch
+           + ' — Store Pool ' + aed(s.store_pool) + ' · ' + (s.recipients || []).length + ' recipient(s)</div>';
+        if ((s.recipients || []).length) {
+          h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+          h += '<tr style="background:#FBFBFB"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Recipient</th>'
+             + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Designation</th>'
+             + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Share %</th>'
+             + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Amount</th></tr>';
+          s.recipients.forEach(r => {
+            h += '<tr><td style="padding:6px 8px;border:1px solid #eee">' + r.name + ' <span style="color:#999">(' + r.employee_id + ')</span></td>'
+               + '<td style="padding:6px 8px;border:1px solid #eee;color:#666">' + (r.designation || '') + '</td>'
+               + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + r.pct + '%</td>'
+               + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:600;color:#2d6a4f">' + aed(r.amount) + '</td></tr>';
+          });
+          h += '</table>';
+        } else {
+          h += '<p style="font-size:12px;color:#C62828;padding:6px 10px;margin:0">⚠ No recipients configured — this pool is unallocated.</p>';
+        }
+        h += '</div>';
+      });
+    }
     const _emps = (d.employees || []).filter(e => e.employee_id && (e.direct || 0) > 0.5)
       .slice().sort((a, b) => (b.direct || 0) - (a.direct || 0));
     if (_emps.length) {

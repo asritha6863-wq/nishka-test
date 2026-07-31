@@ -424,10 +424,10 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.poolNoteText}>
-                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> of this correction is distributed to the <Text style={{ fontWeight: '700' }}>configured pool recipients</Text> (your Pool Distribution setup) — shown as each recipient&apos;s <Text style={{ fontWeight: '700' }}>&quot;pool share&quot;</Text> below. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
+                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction; each recipient&apos;s <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> is on the Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
                   </Text>
                   <Text style={styles.grandTotalText} testID="audit-grand-total">
-                    = Grand total this month (Direct top-up + Pool distributed): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
+                    = Grand total this month (Direct top-up + Pool top-up): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
                   </Text>
                 </View>
               </View>
@@ -546,7 +546,7 @@ export default function IncentiveAuditPage() {
                             <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
                           ) : null}
                           {p.pool_topup_owed > 0 ? (
-                            <Text style={styles.poolHint}>pool share <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
+                            <Text style={styles.poolHint}>+ pool top-up <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
                           ) : null}
                           {p.topup_owed > 0 ? (
                             canSettle ? (
