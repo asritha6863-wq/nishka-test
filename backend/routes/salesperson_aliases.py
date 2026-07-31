@@ -14,6 +14,7 @@ from database import db
 from helpers.salesperson_match import (
     resolve_salesperson_codes,
     normalize_person_name,
+    clear_salesperson_match_cache,
     ALIAS_COL,
 )
 
@@ -182,6 +183,10 @@ async def run_auto_link(requester_id: str = None, actor_name: str = None):
     first name and ≥2 shared name parts. Idempotent. Writes an audit event per link."""
     if actor_name is None:
         actor_name = await _actor_name(requester_id or "")
+    # Ensure we resolve against the FRESHEST aliases (the match index is cached
+    # 60s). Without this, two uploads inside the cache window would both see the
+    # same name as "unmatched" and re-link/re-log it — breaking idempotency.
+    clear_salesperson_match_cache()
     emp_dir, emp_tokens, active_ids, sales_names, resolved = await _load_link_context()
     linked = []
     now = datetime.now(timezone.utc).isoformat()
@@ -209,6 +214,10 @@ async def run_auto_link(requester_id: str = None, actor_name: str = None):
         await _log_alias_event("auto_link", sp, best["employee_id"], best["name"],
                                requester_id, actor_name, confidence=conf)
         linked.append({"sales_name": sp, "employee_id": best["employee_id"], "employee_name": best["name"]})
+    # New links change the resolution map — drop the cache so every downstream
+    # report (payout, performance review, audit) sees them immediately.
+    if linked:
+        clear_salesperson_match_cache()
     return {"success": True, "linked_count": len(linked), "linked": linked}
 
 

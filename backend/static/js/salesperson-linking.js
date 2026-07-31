@@ -138,26 +138,31 @@ async function _renderSpAutoLinkLog() {
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || 'Failed');
     const ev = d.events || [];
+    window._spLogEvents = ev;
     if (!ev.length) { el.innerHTML = '<span style="color:#999">No link activity recorded yet.</span>'; return; }
     const actIcon = { auto_link: '⚡ Auto-linked', link: '🔗 Linked', unlink: '↩ Unlinked' };
     let h = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">'
       + '<thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
       + '<th style="padding:8px">Action</th><th style="padding:8px">Sales name</th><th style="padding:8px">Employee</th>'
       + '<th style="padding:8px">By</th><th style="padding:8px">When</th><th style="padding:8px">Now</th></tr></thead><tbody>';
-    ev.forEach(function (e) {
+    ev.forEach(function (e, idx) {
       const when = e.at ? new Date(e.at).toLocaleString('en-GB') : '';
       const linkedTag = e.action === 'unlink'
         ? '<span style="color:#999;font-size:11px">removed</span>'
         : (e.still_linked
             ? '<span style="background:#DCFCE7;border:1px solid #86EFAC;color:#166534;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px">active</span>'
             : '<span style="background:#F3F4F6;border:1px solid #D1D5DB;color:#6B7280;font-size:11px;border-radius:999px;padding:1px 8px">unlinked</span>');
+      // Undo From Log (pt.65): one-click Unlink directly on any still-active row.
+      const undoBtn = (e.still_linked && e.action !== 'unlink')
+        ? ' <button class="btn" style="padding:3px 9px;font-size:11px;color:#c0392b;margin-left:6px" onclick="undoAutoLink(' + idx + ')" data-testid="sp-log-unlink-' + idx + '">↩ Unlink</button>'
+        : '';
       h += '<tr style="border-bottom:1px solid #f2f2f2">'
         + '<td style="padding:8px;font-weight:600">' + (actIcon[e.action] || e.action) + (e.confidence ? ' <span style="color:#999;font-weight:400">(' + e.confidence + ')</span>' : '') + '</td>'
         + '<td style="padding:8px;font-weight:600">' + _spEsc(e.sales_name || '') + '</td>'
         + '<td style="padding:8px">' + _spEsc((e.employee_id || '') + (e.employee_name ? ' — ' + e.employee_name : '')) + '</td>'
         + '<td style="padding:8px">' + _spEsc(e.actor_name || e.actor || '—') + '</td>'
         + '<td style="padding:8px;color:#666">' + when + '</td>'
-        + '<td style="padding:8px">' + linkedTag + '</td></tr>';
+        + '<td style="padding:8px;white-space:nowrap">' + linkedTag + undoBtn + '</td></tr>';
     });
     h += '</tbody></table></div>';
     el.innerHTML = h;
@@ -183,6 +188,20 @@ async function autoLinkSpAliases() {
     renderSalespersonLinking(document.getElementById('content'));
   } catch (e) {
     alert('Auto-link failed: ' + e);
+  }
+}
+
+async function undoAutoLink(idx) {
+  const ev = (window._spLogEvents || [])[idx];
+  if (!ev || !ev.sales_name) return;
+  if (!confirm('Unlink "' + ev.sales_name + '"' + (ev.employee_name ? '  →  ' + ev.employee_name + ' (' + (ev.employee_id || '') + ')' : '') + '?\n\nThis removes the salesperson → employee link. You can re-link it anytime.')) return;
+  try {
+    const res = await fetch(API + '/salesperson-aliases?sales_name=' + encodeURIComponent(ev.sales_name) + '&requester_id=' + encodeURIComponent((window.currentUser || {}).employee_id || ''), { method: 'DELETE' });
+    const r = await res.json();
+    if (!res.ok) { alert(r.detail || 'Failed to unlink'); return; }
+    renderSalespersonLinking(document.getElementById('content'));
+  } catch (e) {
+    alert('Failed to unlink: ' + e);
   }
 }
 

@@ -1048,6 +1048,20 @@ async def upload_and_save(
         except Exception as _ne:
             logger.warning(f"Failed to send sales-upload notification: {_ne}")
 
+        # pt.65 — Auto-link high-confidence salesperson names right after
+        # ingestion so aliases resolve instantly everywhere. Runs INTERNALLY
+        # (bypasses the HTTP SAFETY_MODE middleware) and is fully wrapped so a
+        # linking hiccup can never block or fail the upload response.
+        auto_linked_names = []
+        try:
+            from routes.salesperson_aliases import run_auto_link
+            _al = await run_auto_link(requester_id=created_by)
+            auto_linked_names = _al.get("linked", []) or []
+            if auto_linked_names:
+                logger.info(f"Auto-linked {len(auto_linked_names)} salesperson name(s) after upload (batch {batch_id})")
+        except Exception as _ale:
+            logger.warning(f"Auto-link on upload failed (non-blocking): {_ale}")
+
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
@@ -1063,6 +1077,10 @@ async def upload_and_save(
             # sub_category, sub_brand, collection, gender, metal_color,
             # supplier, product, barcode) refreshed in-place.
             "metadata_refreshed": refreshed_count,
+            # pt.65 — high-confidence salesperson names auto-linked to employees
+            # as part of this upload (so the admin sees instant confirmation).
+            "auto_linked": auto_linked_names,
+            "auto_linked_count": len(auto_linked_names),
             "null_date_rows": null_date_count,
             "warnings": warnings,
             "column_health": column_health,

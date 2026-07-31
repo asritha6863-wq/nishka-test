@@ -453,7 +453,7 @@ function renderSidebar() {
     ]);
     _add('settings', 'System Settings');
     _add('incentive-settings', 'Incentive Settings');
-    _add('incentive-pool', 'Pool Distribution', {style: 'font-weight:600;color:#2d6a4f'});
+    _add('incentive-pool', 'Pool Distribution <span id="pool-outstanding-badge" data-testid="pool-outstanding-badge" style="display:none;background:#DC2626;color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-left:6px"></span>', {style: 'font-weight:600;color:#2d6a4f'});
     _add('incentive-calculator', 'Incentive Calculator', {style: 'font-weight:600;color:#2d6a4f'});
     _add('incentive-exemptions', 'Zero-Making Exemptions', {style: 'font-weight:600;color:#2d6a4f'});
     _add('sales-analysis', 'Sales Analysis', {style: 'font-weight:600;color:#D4A017'});
@@ -495,6 +495,8 @@ function renderSidebar() {
   document.getElementById('sidebar-items').innerHTML = html;
   // v213.23: load the build-status pill once the sidebar is rendered.
   if (typeof loadBuildStatus === 'function') { try { loadBuildStatus(); } catch (e) {} }
+  // pt.65: red "outstanding payouts" count badge on the Pool Distribution item.
+  if (typeof refreshPoolOutstandingBadge === 'function') { try { refreshPoolOutstandingBadge(); } catch (e) {} }
 }
 
 // v213.23: Build-Status pill — fetches /api/system/build-status and
@@ -541,6 +543,39 @@ function showBuildStatusDetail() {
     + `Status: ${d.all_green ? 'ALL GREEN' : 'FAILING'}\n`
     + `${'─'.repeat(40)}\n${lines}`
   );
+}
+
+// pt.65 — red count badge on the Pool Distribution sidebar item showing how
+// many stores still aren't marked PAID (current + previous month combined),
+// so Accounts get an at-a-glance nudge. Silently hidden for non-payout users
+// (the reconciliation endpoint is executive-only → 403) and when nothing is due.
+async function refreshPoolOutstandingBadge() {
+  const badge = document.getElementById('pool-outstanding-badge');
+  if (!badge || !currentUser || !currentUser.employee_id) return;
+  // UAE timezone (UTC+4): shift now, then read UTC parts to get UAE wall-clock.
+  const uae = new Date(Date.now() + 4 * 3600 * 1000);
+  const cy = uae.getUTCFullYear(), cm = uae.getUTCMonth() + 1;
+  const prev = new Date(Date.UTC(cy, cm - 2, 1));  // previous calendar month
+  const periods = [
+    { year: cy, month: cm },
+    { year: prev.getUTCFullYear(), month: prev.getUTCMonth() + 1 },
+  ];
+  try {
+    let total = 0;
+    for (const p of periods) {
+      const r = await fetch(API + '/incentive-pool/settlement-reconciliation?year=' + p.year + '&month=' + p.month + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
+      if (!r.ok) { if (r.status === 403) { badge.style.display = 'none'; return; } continue; }
+      const d = await r.json();
+      total += (d.outstanding_count || 0);
+    }
+    if (total > 0) {
+      badge.textContent = total;
+      badge.title = total + ' store payout(s) not yet marked PAID (this month + last month)';
+      badge.style.display = 'inline-block';
+    } else {
+      badge.style.display = 'none';
+    }
+  } catch (e) { badge.style.display = 'none'; }
 }
 
 // Filter sidebar items based on search query
