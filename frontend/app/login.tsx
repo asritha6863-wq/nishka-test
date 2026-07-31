@@ -22,6 +22,7 @@ import {
   isBiometricSupported, isBiometricEnabled, getBiometryLabel,
   enableBiometric, disableBiometric, authenticateBiometric,
 } from '../services/biometric';
+import { registerTrustedDevice, checkTrustedDevice } from '../services/device';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -178,7 +179,7 @@ export default function Login() {
           `Sign in faster next time using ${label} on this device.`,
           [
             { text: 'Not now', style: 'cancel', onPress: () => resolve() },
-            { text: 'Enable', onPress: async () => { try { await enableBiometric(employeeId); } catch {} resolve(); } },
+            { text: 'Enable', onPress: async () => { try { const ok = await enableBiometric(employeeId); if (ok) await registerTrustedDevice(employeeId); } catch {} resolve(); } },
           ],
           { cancelable: true, onDismiss: () => resolve() }
         );
@@ -254,6 +255,15 @@ export default function Login() {
     setErrorMessage('');
     const r = await authenticateBiometric();
     if (!r.success || !r.employeeId) return;
+    // Enforce remote revoke: if this device was revoked from another device
+    // (Profile → Trusted Devices), turn off local biometric and require password.
+    const trusted = await checkTrustedDevice(r.employeeId);
+    if (!trusted) {
+      await disableBiometric();
+      setBioEnabled(false);
+      setErrorMessage('Quick sign-in was turned off for this device. Please sign in with your password.');
+      return;
+    }
     setLoading(true);
     try {
       resetLogoutFlag();

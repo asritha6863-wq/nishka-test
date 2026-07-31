@@ -299,6 +299,16 @@ export default function Profile() {
               <Text style={styles.menuItemText}>Security Settings</Text>
               <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.menuItem}
+              onPress={() => router.push('/trusted-devices')}
+              data-testid="trusted-devices-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>#</Text></View>
+              <Text style={styles.menuItemText}>Trusted Devices</Text>
+              <Text style={styles.chevron}>{'>'}</Text>
+            </TouchableOpacity>
             
             <TouchableOpacity 
               style={[styles.menuItem, { borderBottomWidth: 0 }]}
