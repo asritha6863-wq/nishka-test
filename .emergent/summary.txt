@@ -2,58 +2,48 @@
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Admin Data Hygiene tools, Mark as Paid/Settlements module, employee portals displaying incentive slips, Reconciled Incentive Audit/Payout system, and Auto-linking for Salespeople.
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Mobile OTP + Biometric login, Admin Data Hygiene tools, Mark as Paid/Settlements module, employee portals displaying incentive slips, Reconciled Incentive Audit/Payout system, Salesperson Auto-linking, Trusted Devices management (with Admin view/Bulk Offboarding), and a Category Re-map tool with Templates & History.
 
 **Last working item**:
-- Last item agent was working: Implementing three concurrent feature requests from the user: 1) **Undo From Log** (Add an Unlink button inside the Auto-link history row), 2) **Auto-Link On Upload** (Run high-confidence auto-link automatically after a sales upload finishes), and 3) **Outstanding-payouts sidebar badge** (Add a red count badge on the Pool Distribution sidebar item). The agent just successfully injected the  function hook into  but ran out of turns before writing the frontend Javascript for the Undo button and the Sidebar badge.
+- Last item agent was working: Investigating a bug reported by the user: The Incentive Audit frontend is showing pool distribution to *all* employees, ignoring the backend configuration () which restricts the pool distribution to only specific, selected employees.
 - Status: IN PROGRESS
 - Agent Testing Done: N
-- Which testing method agent to use?: backend testing agent and screenshot tool for UI updates
+- Which testing method agent to use?: testing_agent (MANDATORY: System reminder explicitly requires calling the testing_agent subagent to verify the fix for this reported bug).
 - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-No pending bugs. The application is completely reconciled across target resolutions.
+  - Issue 1: Incentive Pool distributed to non-eligible employees in Audit (P0)
+     - Attempted fixes: The agent just started investigating. They pulled the config for MUSAFFAH branch from  and verified the backend data correctly maps specific percentages to specific employees. The flaw must be in the top-up calculation logic.
+     - Next debug checklist: 
+       Check  (specifically ). 
+       Check . 
+       Ensure that when the pool is split, the  rules strictly apply so that employees not explicitly granted a percentage receive 0 pool top-up.
+     - Why fix this issue and what will be achieved with the fix?: Corrects a critical compensation calculation error where ineligible staff are seeing/receiving pool funds.
+     - Status: IN PROGRESS
+     - Is recurring issue?: N
+     - Should Test frontend/backend/both after fix?: Both (MUST use testing_agent)
+     - Blocked on other issue: None
 
-**In progress Task List**:
-Task 1: Complete Undo From Log (P0)
-- Where to resume: Modify  to add an Unlink button to the Auto-link audit log rows. Wire it to the existing alias deletion endpoint.
-- What will be achieved with this?: Admins can undo incorrect auto-links in one click directly from the audit log.
-- Status: NOT STARTED
-- Should Test frontend/backend/both after fix?: Frontend
-- Blocked on something: None
-
-Task 2: Complete Outstanding-payouts sidebar badge (P0)
-- Where to resume: Modify  (and/or ) to fetch the outstanding settlements count and render a red numeric badge on the Incentive Pool sidebar nav item.
-- What will be achieved with this?: Provides an at-a-glance warning to Accounts that some staff have not been marked PAID.
-- Status: NOT STARTED
-- Should Test frontend/backend/both after fix?: Frontend
-- Blocked on something: None
-
-Task 3: Verify Auto-Link On Upload (P0)
-- Where to resume: The backend hook was added to , but it needs to be tested to ensure the file uploads and auto-links correctly without blocking the upload response or breaking due to .
-- What will be achieved with this?: Salesperson aliases are resolved instantly upon data ingestion.
-- Status: TESTING PENDING
-- Should Test frontend/backend/both after fix?: Backend
-- Blocked on something: None
+**In progress Task List**: 
+None
 
 **Upcoming and Future Tasks**
-- Task 1: Implement a Re-map Category cleanup tool in the portal to back-fill missing categories on 23K historical rows using a Barcode/Product→Category mapping sheet (P2).
-- Task 2: Production Password Policy (P3).
-- Task 3: Build a trusted devices screen in Profile for staff to see/revoke their biometric-enabled devices (P3).
-- Task 4: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3).
+- Task 1: Production Password Policy (P3)
+- Task 2: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3)
+- Task 3: Background silent refresh timer for portal cards and Pool badge to keep numbers current without spinners (P3 - Proposed by agent)
+- Task 4: Add a Trusted Devices shortcut straight onto each employee's card in Employee Management (P3 - Proposed by agent)
 
 **Completed work in this session**
-- Fixed P0 bug where Pool Distribution Payout Sheet showed zero for incentives by adding missing  fields to  (DONE).
-- Added Pool Payout Push Alert (pending vs finalised note) in the mobile employee UI (DONE).
-- Fixed Salesperson Attribution across Payout, Set-Targets, and Performance Review by aligning target resolution to use  (DONE).
-- Added Reconcile Alert banner on the Pool Distribution admin UI (DONE).
-- Implemented Send All Slips month-end email dispatcher (DONE).
-- Implemented Per-Employee (not just store-wide) settlements Mark as Paid (DONE).
-- Added Link now buttons in the Attribution Review UI (DONE).
-- Added Auto-Link Suggestions endpoint and UI to apply high-confidence links in one click (DONE).
-- Added Employee Settle History modal/endpoint (DONE).
-- Added Bulk Settle History month-wide Excel export (DONE).
-- Added Auto-Link Audit log capturing actor, date, and confidence (DONE).
+- Undo From Log in Salesperson Linking (DONE)
+- Auto-Link On Upload backend hook (DONE)
+- Outstanding-payouts sidebar badge with caching & spinners (DONE)
+- Trusted Devices: Employee profile screen to see/revoke biometric devices (DONE)
+- Category Re-map: Admin tool to back-fill missing categories (DONE)
+- Admin Device View: HR/IT can see/revoke staff devices (DONE)
+- Remap History + one-click Undo (DONE)
+- Bulk Offboarding: Revoke all devices for a leaver (DONE)
+- Remap Templates: Save mapping sheet as reusable template (DONE)
+- Perf Polish: Added spinner, client cache, and cached reconciliation to stop UI blocking (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None flagged.
@@ -76,21 +66,26 @@ None flagged.
 **key DB schema**
 - : Core employee data.
 - : Raw sales data.
-- : Tracks upload history.
-- : Stores manual mapping configurations.
-- : Audit trail for aliasing actions (auto-link/manual-link/unlink).
+- : Audit trail for aliasing actions.
 - : Tracks top-up credits and payout sheets.
-- : Stores module-based roles.
+- : Tracks biometric device UUIDs per employee.
+- : Snapshots old categories for undo functionality.
+- : Saved templates for recurring mappings.
+- : Maps the monthly pool distribution percentages per employee.
 
 **changes in tech stack**
 - None
 
 **All files of reference**
--  (Modified last to include auto-link hook)
--  (Target for Undo From Log)
--  (Target for Sidebar badge)
--  (Houses alias logic and logging)
--  (Houses payout data logic)
+-  (Current focus for bug fix)
+-  (Current focus for bug fix)
+-  (Frontend affected by the bug)
+-  (Created in session)
+-  (Created in session)
+-  (Created in session)
+-  (Created in session)
+-  (Created in session)
+-  (Created in session)
 
 **Areas that need refactoring**
 None flagged.
@@ -102,21 +97,22 @@ None flagged.
 - 
 
 **Critical Info for New Agent**
-- In the preview environment, the  environment variable is active, meaning destructive endpoints (like alias deletions or direct excel uploads) will return 403s. To test deletions/unlinks, you might need to bypass middleware locally or mock data safely.
-- Do not perform unnecessary code formatting. Target only the specific Javascript blocks needing updates.
+- **MANDATORY TESTING REQUIREMENT**: A system prompt was explicitly triggered stating you MUST use the  subagent to verify the current Incentive Pool Distribution bug after applying the fix. Do not finish the task using only manual curls or self-verification.
+- In the preview environment, the  environment variable is active, meaning destructive endpoints will return 403s.
 
 **documents and test reports created in this job**
--  to 
+-  through 
 - 
 - 
 
 **Last 10 User Messages and any pending HUMAN messages**
-1. User requests: Undo From Log, Auto-Link On Upload, and Outstanding-payouts sidebar badge (IN PROGRESS)
-2. User requests: Bulk Settle History and Auto-Link Audit (DONE)
-3. User requests: Auto-Link Suggestions and Employee Settle History (DONE)
-4. User requests: Fix Attribution, Reconcile Alert, Send All Slips, and Payout Employee Settlements (DONE)
-5. User agrees to add Pool Payout Push Alert and Reconcile check (DONE)
-6. User approves fixing the Payout Sheet zeros bug (DONE)
+1. User reported bug: Incentive pool distribution is shown/given to all employees in the frontend audit, ignoring the backend config that restricts it to specific employees. (IN PROGRESS)
+2. User approved potential improvement (spinner/cache). (DONE)
+3. User requested Remap Templates. (DONE)
+4. User requested Remap History and Bulk Offboarding. (DONE)
+5. User agreed to Category Re-map and Admin Device View. (DONE)
+6. User requested Trusted Devices screen. (DONE)
+7. User selected option C for outstanding-payouts badge. (DONE)
 
 **Project Health Check:**
 - Broken: None
@@ -128,25 +124,22 @@ None flagged.
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-- Testing agent used after significant changes: YES
+- Testing agent used after significant changes: NO (MUST use for the current bug)
 - Troubleshoot agent used after agent stuck in loop: NO
-- Test files created:  through 
+- Test files created: None newly created in this immediate run context yet.
 - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  / 
-- Arjun Das (Test user):  / 
+- Test user (Arjun Das):  / 
 
 **What agent forgot to execute**
-- Agent successfully wrote the backend Python logic for Auto-Link on Upload but timed out before writing the frontend Javascript for Undo From Log (the Unlink button inside the Auto-Link history row) and the Outstanding-payouts sidebar badge in the Admin portal.
+- The agent started but did not finish debugging the Incentive Pool distribution bug in . 
 
 **Debugging checklist for current issue**
-    Issue: Frontend missing for Undo from Log and Sidebar badge.
+    Issue: Incentive Pool is being distributed to non-eligible employees in the Incentive Audit.
 
-    Frontend files to check: 
-     - Inject HTML for Unlink button in the audit log render loop, and write  function.
-     - Inject a  with an ID next to the Incentive Pool sidebar item to hold the outstanding badge count. Fetch the count dynamically.
-  
     Backend files to check: 
-     - Verify  runs correctly in the background without causing 500/403 errors during file processing.</analysis>
+     - Look at the  method. Check how  is distributed among . Ensure it checks the  config before allocating pool amounts to an individual.
+     - Cross-reference how the payout logic reads and applies the distribution percentages.</analysis>
