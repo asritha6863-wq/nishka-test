@@ -15,7 +15,7 @@ fallback for rows the barcode didn't match. Fill-only-missing by default; an
 Admin-only (SuperAdmin / HR). POST endpoints (never DELETE) so SAFETY_MODE
 never blocks them.
 """
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body, Query
 from datetime import datetime, timezone
 import io
 import uuid
@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/category-remap", tags=["Category Remap"])
 logger = logging.getLogger(__name__)
 
 JOBS_COL = "category_remap_jobs"
+UNDO_COL = "category_remap_undo"
 SALES_COL = "sales_invoices"
 ADMIN_ROLES = {"superadmin", "hr"}
 
@@ -117,6 +118,7 @@ async def _compute(barcode_map: dict, product_map: dict, overwrite: bool, apply:
     by_category: dict = {}
     sample = []
     ops = []
+    undo_map: dict = {}  # raw old category value -> [row _ids] (for one-click undo)
 
     async for row in db[SALES_COL].find({}, proj):
         b = _norm(row.get("barcode"))
@@ -148,13 +150,14 @@ async def _compute(barcode_map: dict, product_map: dict, overwrite: bool, apply:
             })
         if apply:
             ops.append(UpdateOne({"_id": row["_id"]}, {"$set": {"category": new_cat}}))
+            undo_map.setdefault(row.get("category"), []).append(row["_id"])
             if len(ops) >= 1000:
                 await db[SALES_COL].bulk_write(ops, ordered=False)
                 ops = []
     if apply and ops:
         await db[SALES_COL].bulk_write(ops, ordered=False)
 
-    return {
+    out = {
         "matched_rows": matched,
         "total": fill_missing + overwrite_n,
         "fill_missing": fill_missing,
@@ -163,6 +166,9 @@ async def _compute(barcode_map: dict, product_map: dict, overwrite: bool, apply:
         "by_category": by_category,
         "sample": sample,
     }
+    if apply:
+        out["_undo_groups"] = [{"old": k, "ids": v} for k, v in undo_map.items()]
+    return out
 
 
 @router.post("/preview")
@@ -218,13 +224,87 @@ async def apply(payload: dict = Body(...)):
     barcode_map = {k: v for k, v in job.get("barcode_pairs", [])}
     product_map = {k: v for k, v in job.get("product_pairs", [])}
     result = await _compute(barcode_map, product_map, overwrite, apply=True)
-
+    undo_groups = result.pop("_undo_groups", [])
+    # Store the before-state separately so a large change set never bloats the
+    # job doc and can never be accidentally returned to the client.
+    await db[UNDO_COL].update_one(
+        {"job_id": job_id},
+        {"$set": {"job_id": job_id, "groups": undo_groups, "created_at": _now_iso()}},
+        upsert=True,
+    )
     await db[JOBS_COL].update_one({"job_id": job_id}, {"$set": {
         "applied": True,
         "applied_at": _now_iso(),
         "applied_by": requester_id,
         "applied_overwrite": overwrite,
         "result": result,
+        "undone": False,
     }})
     logger.info(f"Category remap {job_id} applied by {requester_id}: {result['total']} rows changed")
     return {"success": True, "job_id": job_id, "overwrite": overwrite, **result}
+
+
+@router.get("/history")
+async def history(requester_id: str = Query(...), limit: int = 50):
+    """List applied re-maps (newest first). Only the newest not-yet-undone run
+    is flagged can_undo (undo runs in reverse to stay safe)."""
+    await _require_admin(requester_id)
+    jobs = []
+    async for j in db[JOBS_COL].find(
+        {"applied": True},
+        {"_id": 0, "barcode_pairs": 0, "product_pairs": 0, "preview": 0},
+    ).sort("applied_at", -1).limit(min(max(limit, 1), 200)):
+        jobs.append(j)
+    latest_undoable = next((j["job_id"] for j in jobs if not j.get("undone")), None)
+    for j in jobs:
+        r = j.get("result") or {}
+        j["rows_changed"] = r.get("total", 0)
+        j["can_undo"] = (j["job_id"] == latest_undoable)
+    return {"jobs": jobs, "count": len(jobs)}
+
+
+@router.post("/undo")
+async def undo(payload: dict = Body(...)):
+    """One-click undo: restore every row a re-map changed to its previous
+    category. Only the most recent non-undone run may be undone."""
+    requester_id = payload.get("requester_id")
+    await _require_admin(requester_id)
+    job_id = (payload.get("job_id") or "").strip()
+    job = await db[JOBS_COL].find_one({"job_id": job_id})
+    if not job or not job.get("applied"):
+        raise HTTPException(404, "Applied re-map job not found.")
+    if job.get("undone"):
+        raise HTTPException(400, "This re-map has already been undone.")
+    newest = await db[JOBS_COL].find_one(
+        {"applied": True, "undone": {"$ne": True}},
+        sort=[("applied_at", -1)],
+        projection={"_id": 0, "job_id": 1},
+    )
+    if not newest or newest.get("job_id") != job_id:
+        raise HTTPException(400, "Undo runs in reverse — please undo the most recent re-map first.")
+    undo_doc = await db[UNDO_COL].find_one({"job_id": job_id})
+    if not undo_doc:
+        raise HTTPException(404, "No undo data stored for this re-map (it predates undo support).")
+
+    from pymongo import UpdateOne
+    restored = 0
+    ops = []
+    for g in undo_doc.get("groups", []):
+        old = g.get("old")
+        for rid in g.get("ids", []):
+            ops.append(UpdateOne({"_id": rid}, {"$set": {"category": old}}))
+            restored += 1
+            if len(ops) >= 1000:
+                await db[SALES_COL].bulk_write(ops, ordered=False)
+                ops = []
+    if ops:
+        await db[SALES_COL].bulk_write(ops, ordered=False)
+
+    await db[JOBS_COL].update_one({"job_id": job_id}, {"$set": {
+        "undone": True,
+        "undone_at": _now_iso(),
+        "undone_by": requester_id,
+        "undone_rows": restored,
+    }})
+    logger.info(f"Category remap {job_id} UNDONE by {requester_id}: {restored} rows restored")
+    return {"success": True, "job_id": job_id, "restored": restored}

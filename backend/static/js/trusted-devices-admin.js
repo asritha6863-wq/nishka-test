@@ -58,12 +58,28 @@ function tdaRenderDevices(d) {
   if (!d.devices.length) {
     html += '<p style="color:#666;margin-top:12px" data-testid="tda-empty">No active trusted devices for this employee.</p>';
   } else {
-    html += '<div style="margin-top:12px">' + d.devices.map((x, i) => tdaCard(x, i, false)).join('') + '</div>';
+    html += '<div style="margin:12px 0 6px"><button class="btn" style="background:#DC2626;color:#fff;font-weight:600" onclick="tdaRevokeAll()" data-testid="tda-revoke-all-btn">Revoke ALL ' + d.devices.length + ' device' + (d.devices.length === 1 ? '' : 's') + ' (offboarding)</button></div>';
+    html += '<div>' + d.devices.map((x, i) => tdaCard(x, i, false)).join('') + '</div>';
   }
   if (d.revoked && d.revoked.length) {
     html += '<h4 style="margin:18px 0 6px;color:#888">Previously revoked</h4>' + d.revoked.map((x, i) => tdaCard(x, i, true)).join('');
   }
   return html;
+}
+
+async function tdaRevokeAll() {
+  if (!_tdaCurrentEid || !_tdaDevices.length) return;
+  if (!confirm('Revoke ALL ' + _tdaDevices.length + ' trusted device(s) for this employee?\n\nUse this when offboarding a leaver — each device will be asked for a password next time it tries to sign in.')) return;
+  try {
+    const r = await fetch(API + '/trusted-devices/revoke-all', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: _tdaCurrentEid, requester_id: currentUser.employee_id }),
+    });
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Failed to revoke all'); return; }
+    alert('Revoked ' + d.revoked + ' device(s).');
+    tdaLoad();
+  } catch (e) { alert('Error: ' + e); }
 }
 
 function tdaCard(x, i, revoked) {

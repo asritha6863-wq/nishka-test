@@ -170,3 +170,21 @@ async def admin_list_devices(employee_id: str = Query(...), requester_id: str = 
         "active_count": len(active),
         "revoked_count": len(revoked),
     }
+
+
+@router.post("/revoke-all")
+async def revoke_all(payload: dict = Body(...)):
+    """HR / SuperAdmin: revoke ALL of an employee's active devices in one click
+    (offboarding). Cross-user bulk action, so admin-only."""
+    employee_id = (payload.get("employee_id") or "").strip()
+    requester_id = (payload.get("requester_id") or "").strip()
+    if not employee_id or not requester_id:
+        raise HTTPException(400, "employee_id and requester_id are required")
+    u = await db.users.find_one({"employee_id": requester_id}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not u or not (u.get("is_admin") or (u.get("role") in ADMIN_ROLES)):
+        raise HTTPException(403, "Access denied. HR / SuperAdmin role required.")
+    res = await db[COL].update_many(
+        {"employee_id": employee_id, "active": True},
+        {"$set": {"active": False, "revoked_at": _now_iso(), "revoked_by": requester_id}},
+    )
+    return {"success": True, "revoked": res.modified_count}

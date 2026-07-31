@@ -23,7 +23,60 @@ function renderCategoryRemap(c) {
     </div>
     <div id="cr-status" style="font-size:13px;color:#666;min-height:18px"></div>
     <div id="cr-result"></div>
+  </div>
+  <div class="card" style="max-width:920px;margin-top:20px">
+    <h3 style="margin-top:0">Re-map history</h3>
+    <div id="cr-history" style="font-size:13px;color:#666" data-testid="cr-history">Loading…</div>
   </div>`;
+  crLoadHistory();
+}
+
+async function crLoadHistory() {
+  const el = document.getElementById('cr-history');
+  if (!el) return;
+  try {
+    const r = await fetch(API + '/category-remap/history?requester_id=' + encodeURIComponent(currentUser.employee_id));
+    const d = await r.json();
+    if (!r.ok) { el.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Failed to load history') + '</span>'; return; }
+    window._crHistory = d.jobs || [];
+    el.innerHTML = crRenderHistory(window._crHistory);
+  } catch (e) { el.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>'; }
+}
+
+function crRenderHistory(jobs) {
+  if (!jobs.length) return '<span style="color:#999">No category re-maps applied yet.</span>';
+  const rows = jobs.map(function (j, i) {
+    const when = j.applied_at ? new Date(j.applied_at).toLocaleString('en-GB') : '';
+    const status = j.undone
+      ? '<span style="color:#999">↩ Undone</span>'
+      : (j.can_undo
+          ? '<button class="btn" style="padding:3px 10px;font-size:12px;color:#c0392b;border:1px solid #f0b4ae" onclick="crUndo(' + i + ')" data-testid="cr-undo-btn">↩ Undo</button>'
+          : '<span style="color:#166534">Applied</span>');
+    return '<tr style="border-bottom:1px solid #f2f2f2">'
+      + '<td style="padding:6px 10px">' + _crEsc(j.file_name || '') + '</td>'
+      + '<td style="padding:6px 10px">' + _crEsc(j.applied_by || '') + '</td>'
+      + '<td style="padding:6px 10px;color:#666">' + when + '</td>'
+      + '<td style="padding:6px 10px;text-align:right;font-weight:600">' + (j.rows_changed || 0) + '</td>'
+      + '<td style="padding:6px 10px">' + (j.applied_overwrite ? 'overwrite' : 'fill') + '</td>'
+      + '<td style="padding:6px 10px">' + status + '</td></tr>';
+  }).join('');
+  return '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:2px solid #eee;color:#666"><th style="padding:6px 10px">File</th><th style="padding:6px 10px">By</th><th style="padding:6px 10px">When</th><th style="padding:6px 10px;text-align:right">Rows</th><th style="padding:6px 10px">Mode</th><th style="padding:6px 10px">Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+async function crUndo(i) {
+  const j = (window._crHistory || [])[i];
+  if (!j) return;
+  if (!confirm('Undo this re-map (' + (j.file_name || '') + ')?\n\nEvery row it changed will be set back to its previous category.')) return;
+  try {
+    const r = await fetch(API + '/category-remap/undo', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: j.job_id, requester_id: currentUser.employee_id }),
+    });
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Undo failed'); return; }
+    alert('Undo complete — ' + d.restored + ' row(s) restored to their previous category.');
+    crLoadHistory();
+  } catch (e) { alert('Undo error: ' + e); }
 }
 
 async function crPreview() {
@@ -105,6 +158,7 @@ async function crApply() {
     _crJob = null;
     status.innerHTML = '<span style="color:#166534">Done.</span>';
     out.innerHTML = crRenderResult(d, true);
+    crLoadHistory();
   } catch (e) {
     status.innerHTML = '<span style="color:#DC2626">Error: ' + e + '</span>';
   }
