@@ -35,9 +35,11 @@ export const PdfDownloadButton: React.FC<Props> = ({
     if (busy) return;
     setBusy(true);
     try {
+      // api.defaults.baseURL is already `${BACKEND_URL}/api` — use it as-is.
+      // Only the raw EXPO_PUBLIC_BACKEND_URL fallback needs `/api` appended.
       const baseUrl = (typeof window !== 'undefined' && window.location?.hostname === 'nishka-frontend.onrender.com')
         ? 'https://nishka-backend.onrender.com/api'
-        : (((api.defaults as any).baseURL) || process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '') + '/api';
+        : (((api.defaults as any).baseURL) || (((process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '')) + '/api')).replace(/\/$/, '');
 
       const qs = Object.entries(params)
         .filter(([_, v]) => v !== undefined && v !== null && v !== '')
