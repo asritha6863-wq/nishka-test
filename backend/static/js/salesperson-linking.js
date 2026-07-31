@@ -33,12 +33,17 @@ function spLinkingHTML(data) {
 
   // Unmatched names that still need linking
   const unmatched = data.unmatched || [];
+  const _confBadge = function (c) {
+    if (c === 'high') return '<span style="display:inline-block;background:#DCFCE7;border:1px solid #86EFAC;color:#166534;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px">high confidence</span>';
+    if (c === 'low') return '<span style="display:inline-block;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;margin-left:6px">review</span>';
+    return '';
+  };
   let unmatchedRows = unmatched.map(function (u, i) {
     const sug = u.suggestion;
     const sel = '<select id="sp-sel-' + i + '" style="padding:7px;border:1px solid #d1d5db;border-radius:6px;min-width:240px">'
       + '<option value="">— pick employee —</option>' + empOptions + '</select>';
     const sugCell = sug
-      ? _spEsc(sug.employee_id + ' — ' + sug.name)
+      ? _spEsc(sug.employee_id + ' — ' + sug.name) + _confBadge(u.confidence)
       : '<span style="color:#999">no close match</span>';
     const useSugBtn = sug
       ? ' <button class="btn" style="padding:6px 10px" onclick="saveSpAlias(' + i + ',' + JSON.stringify(sug.employee_id) + ')" data-testid="sp-use-suggestion-' + i + '">Use suggestion</button>'
@@ -96,7 +101,12 @@ function spLinkingHTML(data) {
     + '  </div>'
     + '</div>'
     + '<div class="card" style="margin-bottom:16px">'
-    + '  <h3 style="margin:0 0 10px">Unmatched names</h3>'
+    + '  <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">Unmatched names'
+    + ((s.high_confidence || 0) > 0
+        ? '<button class="btn btn-primary" style="padding:5px 12px;font-size:12px" onclick="autoLinkSpAliases()" data-testid="sp-auto-link-btn">⚡ Auto-link ' + s.high_confidence + ' high-confidence</button>'
+        : '')
+    + '  </h3>'
+    + ((s.high_confidence || 0) > 0 ? '<p style="color:#666;font-size:12px;margin:0 0 10px">One click links every <b>high-confidence</b> name (unique match, same first name, ≥2 matching name parts). Review the rest manually.</p>' : '')
     + '  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-unmatched-table">'
     + '    <thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666">'
     + '      <th style="padding:8px">Sales name</th><th style="padding:8px">Suggested employee</th>'
@@ -113,6 +123,25 @@ function spLinkingHTML(data) {
     + '      <th style="padding:8px">Branch</th><th style="padding:8px"></th></tr></thead>'
     + '    <tbody>' + combinedRows + '</tbody></table></div>'
     + '</div>';
+}
+
+async function autoLinkSpAliases() {
+  const data = window._spLinkData || {};
+  const high = (data.unmatched || []).filter(function (u) { return u.confidence === 'high' && u.suggestion; });
+  if (!high.length) { alert('No high-confidence suggestions to auto-link.'); return; }
+  const preview = high.map(function (u) { return '• ' + u.sales_name + '  →  ' + u.suggestion.name + ' (' + u.suggestion.employee_id + ')'; }).join('\n');
+  if (!confirm('Auto-link these ' + high.length + ' name(s)?\n\n' + preview + '\n\nYou can Unlink any of them afterwards.')) return;
+  try {
+    const res = await fetch(API + '/salesperson-aliases/auto-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+    });
+    const r = await res.json();
+    if (!res.ok) { alert(r.detail || 'Auto-link failed'); return; }
+    alert('Linked ' + r.linked_count + ' name(s). They now resolve everywhere.');
+    renderSalespersonLinking(document.getElementById('content'));
+  } catch (e) {
+    alert('Auto-link failed: ' + e);
+  }
 }
 
 async function saveSpAlias(i, forcedEid) {

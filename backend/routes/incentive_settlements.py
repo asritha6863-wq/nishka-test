@@ -242,6 +242,63 @@ async def unsettle(body: Dict[str, Any] = Body(...)):
     return {"ok": True, "unsettled_count": res.modified_count, "total_amount": total}
 
 
+@router.get("/employee-history")
+async def employee_settlement_history(
+    employee_id: str = Query(..., description="Whose payment history to fetch"),
+    requester_id: str = Query(..., description="Caller — management sees anyone; staff see only themselves"),
+):
+    """Per-employee payment timeline: every settlement recorded against this
+    person (individual 'Mark PAID' payouts + audit top-ups), newest first, so an
+    admin can see who was paid individually and when."""
+    req = await db.users.find_one(
+        {"employee_id": str(requester_id).strip()},
+        {"_id": 0, "role": 1, "is_admin": 1},
+    )
+    if not req:
+        raise HTTPException(404, "Requester not found")
+    is_mgmt = (req.get("role") or "").strip().lower() in SETTLE_ROLES or req.get("is_admin")
+    if not is_mgmt and str(requester_id).strip() != str(employee_id).strip():
+        raise HTTPException(403, "You can only view your own payment history.")
+
+    target = await db.users.find_one(
+        {"employee_id": str(employee_id).strip()},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
+    )
+
+    _MONTHS = ["", "January", "February", "March", "April", "May", "June",
+               "July", "August", "September", "October", "November", "December"]
+    records = []
+    total_paid = 0.0
+    cur = db[COL].find({"employee_id": str(employee_id).strip()}, {"_id": 0}).sort(
+        [("year", -1), ("month", -1), ("settled_at", -1)]
+    )
+    async for d in cur:
+        yr, mo = d.get("year"), d.get("month")
+        amt = round(float(d.get("amount") or 0), 2)
+        if d.get("active"):
+            total_paid += amt
+        records.append({
+            "kind": d.get("kind"),
+            "year": yr, "month": mo,
+            "period_label": (f"{_MONTHS[mo]} {yr}" if mo and 1 <= mo <= 12 else f"{mo}/{yr}"),
+            "amount": amt,
+            "active": bool(d.get("active")),
+            "settled_at": d.get("settled_at"),
+            "settled_by_name": d.get("settled_by_name"),
+            "unsettled_at": d.get("unsettled_at"),
+            "unsettled_by_name": d.get("unsettled_by_name"),
+        })
+
+    return {
+        "employee_id": str(employee_id).strip(),
+        "name": (target or {}).get("name"),
+        "branch": (target or {}).get("branch_id"),
+        "records": records,
+        "count": len(records),
+        "total_paid": round(total_paid, 2),
+    }
+
+
 @router.get("/history")
 async def settlement_history(
     kind: str = Query(...),

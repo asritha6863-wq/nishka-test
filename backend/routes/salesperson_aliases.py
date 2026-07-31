@@ -24,6 +24,59 @@ def _tokens(s: str) -> set:
     return set(normalize_person_name(s).split())
 
 
+def _first_token(s: str) -> str:
+    parts = normalize_person_name(s).split()
+    return parts[0] if parts else ""
+
+
+def _best_suggestion(sp_name: str, emp_tokens: list):
+    """Return (suggestion, confidence) for an unmatched sales name.
+    HIGH confidence = a UNIQUE best match sharing the first name AND ≥2 name
+    parts (safe to auto-apply, e.g. 'PRADEEP KUMAR UDYAVARA' → 'PRADEEP KUMAR
+    UDYANVARA'). Otherwise 'low' (needs a human) or 'none'."""
+    sp_t = _tokens(sp_name)
+    if not sp_t:
+        return None, "none"
+    scored = []
+    for eid, nm, toks in emp_tokens:
+        ov = len(sp_t & toks)
+        if ov > 0:
+            scored.append((ov, eid, nm))
+    if not scored:
+        return None, "none"
+    scored.sort(key=lambda x: -x[0])
+    top_ov = scored[0][0]
+    tied = [s for s in scored if s[0] == top_ov]
+    best = {"employee_id": tied[0][1], "name": tied[0][2]}
+    conf = "low"
+    if len(tied) == 1 and top_ov >= 2 and _first_token(sp_name) == _first_token(tied[0][2]):
+        conf = "high"
+    return best, conf
+
+
+async def _load_link_context():
+    """Shared loader: active employees (+tokens), distinct sales names, resolved
+    codes. Used by both the listing and the auto-link endpoints."""
+    emp_tokens = []
+    active_ids = set()
+    emp_dir = []
+    async for u in db["users"].find(
+        {"name": {"$ne": None}, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
+    ):
+        eid, nm = u.get("employee_id"), u.get("name")
+        if not eid or not nm:
+            continue
+        active_ids.add(str(eid))
+        emp_dir.append({"employee_id": eid, "name": nm, "branch_id": u.get("branch_id")})
+        emp_tokens.append((eid, nm, _tokens(nm)))
+    emp_dir.sort(key=lambda e: str(e["name"]))
+    raw_names = await db["sales_invoices"].distinct("sales_person")
+    sales_names = sorted({str(n).strip() for n in raw_names if n and str(n).strip()})
+    resolved = await resolve_salesperson_codes(db, sales_names)
+    return emp_dir, emp_tokens, active_ids, sales_names, resolved
+
+
 @router.get("/salesperson-aliases")
 async def list_salesperson_aliases():
     """Return existing aliases, the still-unmatched sales names (with a best
@@ -68,18 +121,17 @@ async def list_salesperson_aliases():
     aliases.sort(key=lambda a: str(a.get("sales_name", "")))
     hidden_resigned.sort(key=lambda a: str(a.get("sales_name", "")))
 
-    # Unmatched = sales names with no confident resolution. Add a suggestion.
+    # Unmatched = sales names with no confident resolution. Add a suggestion +
+    # a confidence flag so the UI can offer one-click auto-linking of the safe ones.
     unmatched = []
+    high_conf = 0
     for sp in sales_names:
         if sp in resolved and resolved[sp].get("code"):
             continue
-        sp_t = _tokens(sp)
-        best, best_ov = None, 0
-        for eid, nm, toks in emp_tokens:
-            ov = len(sp_t & toks)
-            if ov > best_ov:
-                best_ov, best = ov, {"employee_id": eid, "name": nm}
-        unmatched.append({"sales_name": sp, "suggestion": best if best_ov > 0 else None})
+        best, conf = _best_suggestion(sp, emp_tokens)
+        if conf == "high":
+            high_conf += 1
+        unmatched.append({"sales_name": sp, "suggestion": best, "confidence": conf})
 
     return {
         "aliases": aliases,
@@ -92,8 +144,40 @@ async def list_salesperson_aliases():
             "unmatched": len(unmatched),
             "manual_aliases": len(aliases),
             "hidden_resigned": len(hidden_resigned),
+            "high_confidence": high_conf,
         },
     }
+
+
+@router.post("/salesperson-aliases/auto-link")
+async def auto_link_salespeople(payload: dict = Body(default={})):
+    """One-click: create manual links for every HIGH-confidence unmatched sales
+    name (unique match, same first name, ≥2 shared name parts). Returns exactly
+    what was linked so the admin can review/undo. Idempotent — re-running links
+    only names that are still unmatched."""
+    emp_dir, emp_tokens, active_ids, sales_names, resolved = await _load_link_context()
+    linked = []
+    now = datetime.now(timezone.utc).isoformat()
+    for sp in sales_names:
+        if sp in resolved and resolved[sp].get("code"):
+            continue
+        best, conf = _best_suggestion(sp, emp_tokens)
+        if conf != "high" or not best:
+            continue
+        key = normalize_person_name(sp)
+        emp = next((e for e in emp_dir if str(e["employee_id"]) == str(best["employee_id"])), None)
+        doc = {
+            "sales_name": sp,
+            "sales_name_norm": key,
+            "employee_id": best["employee_id"],
+            "employee_name": best["name"],
+            "branch_id": (emp or {}).get("branch_id"),
+            "updated_at": now,
+            "auto_linked": True,
+        }
+        await db[ALIAS_COL].update_one({"sales_name_norm": key}, {"$set": doc}, upsert=True)
+        linked.append({"sales_name": sp, "employee_id": best["employee_id"], "employee_name": best["name"]})
+    return {"success": True, "linked_count": len(linked), "linked": linked}
 
 
 @router.post("/salesperson-aliases")

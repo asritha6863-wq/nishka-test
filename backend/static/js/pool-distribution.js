@@ -593,6 +593,7 @@ async function previewPayoutSheet() {
         } else {
           cell = '<span style="color:#999;font-size:11px">—</span>';
         }
+        cell += ' <a href="#" data-testid="payout-employee-history-link" style="font-size:10px;color:#C04365;margin-left:6px" onclick="payoutEmployeeHistory(\'' + _poolAttr(e.employee_id) + '\');return false;">📋 history</a>';
         h += '<tr' + (est ? ' style="background:#F0FDF4"' : '') + '><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + e.name
            + ' <span style="color:#999">(' + e.employee_id + ')</span></td>'
            + '<td style="padding:6px 8px;border:1px solid #eee;color:#666">' + (e.branch || '') + '</td>'
@@ -864,21 +865,29 @@ async function _renderUnlinkedSalespeople() {
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
     const unmatched = (d.unmatched || []).filter(u => u.suggestion);
     const noSug = (d.unmatched || []).filter(u => !u.suggestion).length;
+    const highCount = (d.summary || {}).high_confidence || 0;
     if (!unmatched.length && !noSug) {
       el.innerHTML = '<div style="color:#065F46;font-weight:700">✓ Every sales name is linked to an employee.</div>';
       return;
     }
     let h = '<div style="border-top:1px dashed #BFDBFE;padding-top:10px">';
-    h += '<div style="font-size:13px;font-weight:800;color:#1E40AF;margin-bottom:2px">🔗 Unlinked sales names — link to fix attribution (' + (unmatched.length + noSug) + ')</div>';
-    h += '<p style="margin:0 0 8px;font-size:11px;color:#666">These POS names don\'t resolve to any employee, so their sales/incentive can\'t be attributed. Tap <b>Link</b> to accept the suggested employee, or open <b>Salesperson Linking</b> for the rest.</p>';
+    h += '<div style="font-size:13px;font-weight:800;color:#1E40AF;margin-bottom:2px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">🔗 Unlinked sales names — link to fix attribution (' + (unmatched.length + noSug) + ')'
+      + (highCount > 0 ? '<button class="btn btn-success btn-sm" data-testid="payout-auto-link-btn" style="padding:2px 10px;font-size:11px" onclick="payoutAutoLinkHighConfidence()">⚡ Auto-link ' + highCount + ' high-confidence</button>' : '')
+      + '</div>';
+    h += '<p style="margin:0 0 8px;font-size:11px;color:#666">These POS names don\'t resolve to any employee, so their sales/incentive can\'t be attributed. '
+      + (highCount > 0 ? 'Tap <b>Auto-link</b> for the safe high-confidence ones, or ' : 'Tap ')
+      + '<b>Link</b> per row, or open <b>Salesperson Linking</b> for the rest.</p>';
     if (unmatched.length) {
       h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
       h += '<tr style="background:#DBEAFE"><th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Sales name</th>'
          + '<th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Suggested employee</th>'
          + '<th style="padding:6px 8px;text-align:center;border:1px solid #BFDBFE">Action</th></tr>';
       unmatched.slice(0, 30).forEach((u, i) => {
+        const badge = u.confidence === 'high'
+          ? ' <span style="background:#DCFCE7;border:1px solid #86EFAC;color:#166534;font-size:10px;font-weight:700;border-radius:999px;padding:1px 6px">high</span>'
+          : ' <span style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;font-size:10px;font-weight:600;border-radius:999px;padding:1px 6px">review</span>';
         h += '<tr id="unlinked-row-' + i + '"><td style="padding:6px 8px;border:1px solid #BFDBFE;font-weight:600">' + u.sales_name + '</td>'
-          + '<td style="padding:6px 8px;border:1px solid #BFDBFE">' + u.suggestion.name + ' <span style="color:#999">(' + u.suggestion.employee_id + ')</span></td>'
+          + '<td style="padding:6px 8px;border:1px solid #BFDBFE">' + u.suggestion.name + ' <span style="color:#999">(' + u.suggestion.employee_id + ')</span>' + badge + '</td>'
           + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:center">'
           + '<button class="btn btn-success btn-sm" data-testid="link-now-' + i + '" style="padding:2px 10px;font-size:11px" '
           + 'onclick="linkSalespersonNow(\'' + _poolAttr(u.sales_name) + '\',\'' + _poolAttr(u.suggestion.employee_id) + '\',\'' + _poolAttr(u.suggestion.name) + '\',' + i + ')">Link</button></td></tr>';
@@ -908,5 +917,67 @@ async function linkSalespersonNow(salesName, empId, empName, rowIdx) {
     if (row) row.innerHTML = '<td colspan="3" style="padding:6px 8px;border:1px solid #BFDBFE;color:#065F46;font-weight:700">✓ Linked "' + salesName + '" → ' + empName + '. Re-run Attribution Review to refresh.</td>';
   } catch (e) {
     alert('Could not link: ' + e.message);
+  }
+}
+
+async function payoutAutoLinkHighConfidence() {
+  if (!confirm('Auto-link all HIGH-confidence sales names (unique match, same first name, ≥2 matching parts)? You can Unlink any afterwards in Salesperson Linking.')) return;
+  const el = document.getElementById('attr-unlinked');
+  try {
+    const res = await fetch(API + '/salesperson-aliases/auto-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (el) el.innerHTML = '<div style="color:#065F46;font-weight:700;font-size:13px">✓ Auto-linked ' + d.linked_count + ' name(s): '
+      + (d.linked || []).map(x => x.sales_name + ' → ' + x.employee_name).join('; ')
+      + '. Re-run Attribution Review to refresh.</div>';
+  } catch (e) {
+    if (el) el.innerHTML = '<div style="color:#C62828;font-size:12px">Auto-link failed: ' + e.message + '</div>';
+  }
+}
+
+async function payoutEmployeeHistory(empId) {
+  const e = (_payoutCtx.employees || []).find(x => String(x.employee_id) === String(empId));
+  const box = document.getElementById('payout-reconcile');
+  if (!box) return;
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  box.innerHTML = '<div style="font-size:12px;color:#666">Loading payment history…</div>';
+  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  try {
+    const res = await fetch(API + '/incentive-settlements/employee-history?employee_id=' + encodeURIComponent(empId)
+      + '&requester_id=' + encodeURIComponent(currentUser.employee_id));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    let h = '<div data-testid="payout-employee-history" style="border:1px solid #E2C9D2;background:#FFF7FA;border-radius:8px;padding:12px">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:13px;font-weight:800;color:#C04365">📋 Payment history — ' + (d.name || empId) + ' <span style="color:#999">(' + empId + ')</span></div>'
+      + '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px" onclick="previewPayoutSheet()">✕ Close</button></div>';
+    if (!d.records || !d.records.length) {
+      h += '<p style="margin:8px 0 0;font-size:12px;color:#666">No individual payments recorded yet for this employee. When you mark them PAID (individually) it will appear here.</p></div>';
+      box.innerHTML = h; return;
+    }
+    h += '<p style="margin:6px 0 10px;font-size:11px;color:#666">Total settled (active): <b>' + aed(d.total_paid) + '</b> across ' + d.count + ' record(s).</p>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+    h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Period</th>'
+       + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Type</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Amount</th>'
+       + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Marked by</th>'
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Status</th></tr>';
+    d.records.forEach(r => {
+      const when = r.settled_at ? new Date(r.settled_at).toLocaleDateString('en-GB') : '';
+      const kindLabel = r.kind === 'payout' ? 'Monthly payout' : (r.kind === 'audit_topup' ? 'Audit top-up' : r.kind);
+      const status = r.active
+        ? '<span style="background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ PAID</span>'
+        : '<span style="background:#F3F4F6;border:1px solid #D1D5DB;color:#6B7280;font-weight:700;border-radius:999px;padding:2px 8px;font-size:11px">↩ Undone</span>';
+      h += '<tr' + (r.active ? '' : ' style="opacity:.6"') + '><td style="padding:6px 8px;border:1px solid #eee;font-weight:600">' + r.period_label + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee">' + kindLabel + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(r.amount) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;color:#666">' + (r.settled_by_name || '') + (when ? ' · ' + when : '') + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">' + status + '</td></tr>';
+    });
+    h += '</table></div>';
+    box.innerHTML = h;
+  } catch (e) {
+    box.innerHTML = '<div style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
   }
 }
