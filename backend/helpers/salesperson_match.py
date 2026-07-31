@@ -109,3 +109,50 @@ async def resolve_salesperson_codes(db, sales_names: Iterable[str]) -> Dict[str,
         if hit:
             result[sp] = {"code": hit[0], "name": hit[1], "branch_id": hit[2]}
     return result
+
+
+
+async def build_target_maps(db, target_rows):
+    """Build (sales_target, gp_target) dicts keyed by the employee's CANONICAL
+    name — resolved via manual alias → exact → safe token-subset (the same
+    resolver the sales aggregation uses) — deduped to the most-recently-updated
+    row per employee.
+
+    Single source of truth for attaching monthly targets to salespeople so that
+    Set-Targets, Performance Review, the Payout Sheet and the Incentive Audit all
+    agree even when a target is stored under a POS spelling (e.g. a target saved
+    as 'NITHYALAKSHMI M' attaches to 'NITHYALAKSHMI MUPPIDATHI'). Callers whose
+    roster keys are canonical employee names (i.e. anything using
+    aggregate_salespeople_performance) look targets up directly by that key.
+    """
+    names = list({(t.get("employee_name") or "").strip()
+                  for t in target_rows if (t.get("employee_name") or "").strip()})
+    codes = await resolve_salesperson_codes(db, names)
+
+    def _canon_key(nm):
+        info = codes.get((nm or "").strip())
+        if info and info.get("name"):
+            return info["name"].strip().upper()
+        return (nm or "").strip().upper()
+
+    def _ua(t):
+        return str(t.get("updated_at") or "").replace(" ", "T")[:26]
+
+    best = {}
+    for t in target_rows:
+        raw = (t.get("employee_name") or "").strip()
+        if not raw:
+            continue
+        k = _canon_key(raw)
+        if k not in best or _ua(t) >= _ua(best[k]):
+            best[k] = t
+
+    sales_t, gp_t = {}, {}
+    for k, t in best.items():
+        st = float(t.get("target_amount") or 0)
+        gt = float(t.get("gp_target_amount") or 0)
+        if st:
+            sales_t[k] = st
+        if gt:
+            gp_t[k] = gt
+    return sales_t, gp_t, best

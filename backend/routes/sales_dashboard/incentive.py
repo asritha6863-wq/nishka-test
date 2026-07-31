@@ -530,28 +530,50 @@ async def incentive_audit(
 
     # PERF: batch-load targets + user employee_ids ONCE (was 2 awaited DB
     # round-trips PER salesperson → hundreds of sequential queries → ~22s load).
+    # v213.246 — attach targets by EMPLOYEE CODE (resolve each target's
+    # employee_name via the shared resolver) and keep the most-recently-updated
+    # row per employee — the SAME rule the Payout Sheet uses. This makes the
+    # Incentive Audit and the Payout Sheet agree even when a target is stored
+    # under a POS spelling that drifts month-to-month (e.g. 'NITHYALAKSHMI M'
+    # vs the canonical 'NITHYALAKSHMI MUPPIDATHI'). Falls back to raw-name match.
+    from helpers.salesperson_match import resolve_salesperson_codes
     _tgt_rows = await db[EMP_TARGETS_COL].find(
         {"year": year, "month": month},
-        {"_id": 0, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1},
+        {"_id": 0, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1, "updated_at": 1},
     ).to_list(None)
+
+    def _ua_cmp(t):
+        return str(t.get("updated_at") or "").replace(" ", "T")[:26]
+
+    _tgt_name_codes = await resolve_salesperson_codes(
+        db, list({(_t.get("employee_name") or "").strip() for _t in _tgt_rows if (_t.get("employee_name") or "").strip()})
+    )
     _target_by_name: dict[str, dict] = {}
+    _target_by_code: dict[str, dict] = {}
     for _t in _tgt_rows:
-        _nm = _t.get("employee_name")
-        if _nm and _nm not in _target_by_name:
+        _nm = (_t.get("employee_name") or "").strip()
+        if not _nm:
+            continue
+        if _nm not in _target_by_name or _ua_cmp(_t) >= _ua_cmp(_target_by_name[_nm]):
             _target_by_name[_nm] = _t
+        _info = _tgt_name_codes.get(_nm)
+        _code = _info.get("code") if _info else None
+        if _code and (_code not in _target_by_code or _ua_cmp(_t) >= _ua_cmp(_target_by_code[_code])):
+            _target_by_code[_code] = _t
     # Resolve salesperson → employee code via the shared resolver (manual alias
     # → exact name → safe token-subset). Fixes "—" codes for short/typo invoice
     # names like "ABIN" → 119 or "BELCHMAN JR ONGAYO GUNDAYA" → 156. Batched +
     # 60s-cached, so no per-row DB round-trips.
-    from helpers.salesperson_match import resolve_salesperson_codes
     _codes = await resolve_salesperson_codes(db, list(per_sp.keys()))
 
     salespeople: list[dict] = []
     total_topup = 0.0
     total_pool_topup = 0.0
     for sp_name, b in per_sp.items():
-        # Lookup target to get achievement % (batched above).
-        tdoc = _target_by_name.get(sp_name)
+        # Lookup target to get achievement % — by employee code first (robust to
+        # POS spelling drift), then raw-name fallback (batched above).
+        _sp_code = (_codes.get(sp_name) or {}).get("code")
+        tdoc = (_target_by_code.get(_sp_code) if _sp_code else None) or _target_by_name.get(sp_name)
         sales_t = float((tdoc or {}).get("target_amount") or 0)
         gp_t = float((tdoc or {}).get("gp_target_amount") or 0)
         if sales_t <= 0 and gp_t <= 0:

@@ -70,28 +70,13 @@ async def get_performance_dashboard(
     # even though the un-filtered view + the mobile app resolve them correctly.
     target_query = {"month": month, "year": year}
 
-    emp_targets = {}      # sales target
-    emp_gp_targets = {}   # gp target
-    # v213.147 — Collapse duplicate (name, branch) rows for the SAME month so
-    # a stale branch row left over from a branch change isn't summed on top of
-    # the current target (which inflated the GP target on the dashboard +
-    # branch cards). Keep the most-recently-updated row per salesperson.
-    _perf_best: Dict[str, dict] = {}
-    async for t in db[EMP_TARGETS_COL].find(target_query, {"_id": 0}):
-        key = (t.get("employee_name") or "").strip().upper()
-        if not key:
-            continue
-        ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
-        prev = _perf_best.get(key)
-        if prev is None or ua_cmp >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
-            _perf_best[key] = t
-    for key, t in _perf_best.items():
-        st = float(t.get("target_amount") or 0)
-        gt = float(t.get("gp_target_amount") or 0)
-        if st:
-            emp_targets[key] = st
-        if gt:
-            emp_gp_targets[key] = gt
+    # v213.246 — attach targets by CANONICAL employee name (shared resolver +
+    # most-recent dedup) so a target saved under a POS spelling (e.g.
+    # 'NITHYALAKSHMI M') is no longer shown as "Not set". Keeps Set-Targets in
+    # lockstep with Performance Review / Payout Sheet / Incentive Audit.
+    from helpers.salesperson_match import build_target_maps
+    _perf_target_rows = await db[EMP_TARGETS_COL].find(target_query, {"_id": 0}).to_list(None)
+    emp_targets, emp_gp_targets, _ = await build_target_maps(db, _perf_target_rows)
 
     branch_targets = {}
     btq = {"month": month, "year": year}

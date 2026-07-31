@@ -628,7 +628,20 @@ async def aggregate_salespeople_performance(
     # v213.170 — apply Salesperson-Linking aliases: a linked POS sales spelling
     # (e.g. 'ABIN', 'SANNA  HUSSAIN') is re-bucketed under the employee's canonical
     # name so the grid shows ONE person, not a duplicate sales row + roster row.
-    alias_to_name = await build_alias_name_map(db)
+    # v213.246 — resolve POS names to employees the SAME way the Incentive Audit
+    # does (manual alias → exact name → safe token-subset auto-match) via the
+    # shared resolver, so the Payout Sheet / Set-Targets / Performance Review
+    # attribute every seller identically and the Payout↔Audit reconciliation
+    # reads clean. (Was manual `salesperson_aliases` ONLY, so auto-matchable
+    # spellings like 'NITHYALAKSHMI MUPPIDATHI' stayed unattributed.)
+    from helpers.salesperson_match import resolve_salesperson_codes
+    _distinct_sp = list({(r["_id"]["sp"] or "").strip() for r in rows if (r["_id"]["sp"] or "").strip()})
+    _resolved_codes = await resolve_salesperson_codes(db, _distinct_sp)
+    alias_to_name = {}
+    for _sn, _info in _resolved_codes.items():
+        _cn = (_info.get("name") or "").strip().upper()
+        if _cn:
+            alias_to_name[" ".join(_sn.upper().split())] = _cn
 
     # v213.176 — build per-(salesperson, SALE-LOCATION branch) breakdown FIRST,
     # then derive per-person merged totals + a per-branch GP/sales split. The bill

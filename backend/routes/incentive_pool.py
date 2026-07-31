@@ -216,25 +216,15 @@ async def _build_payout_data(year: int, month: int) -> dict:
     # Company-wide (unscoped) roster + per-person totals.
     sp_map, blocked_names = await aggregate_salespeople_performance(year, month, employee_id=None)
 
-    # Targets keyed by name, deduped to the most-recently-updated row per person.
-    emp_sales_t: Dict[str, float] = {}
-    emp_gp_t: Dict[str, float] = {}
-    _best: Dict[str, dict] = {}
-    async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
-        key = (t.get("employee_name") or "").strip().upper()
-        if not key:
-            continue
-        ua = str(t.get("updated_at") or "").replace(" ", "T")[:26]
-        prev = _best.get(key)
-        if prev is None or ua >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
-            _best[key] = t
-    for key, t in _best.items():
-        st = float(t.get("target_amount") or 0)
-        gt = float(t.get("gp_target_amount") or 0)
-        if st:
-            emp_sales_t[key] = st
-        if gt:
-            emp_gp_t[key] = gt
+    # Targets keyed by CANONICAL employee name (resolved the SAME way the
+    # aggregation resolves POS names), deduped to the most-recently-updated row.
+    # v213.246 — a target stored under a POS spelling (e.g. 'NITHYALAKSHMI M')
+    # now keys to the employee's canonical sp_map name, so spelling-keyed targets
+    # are no longer missed (which had zeroed those sellers' eligibility). Shared
+    # with Set-Targets / Performance Review / Incentive Audit so all reports agree.
+    from helpers.salesperson_match import build_target_maps
+    _raw_targets = await db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}).to_list(None)
+    emp_sales_t, emp_gp_t, _ = await build_target_maps(db, _raw_targets)
 
     setting = await get_incentive_setting()
     split = {
@@ -1177,24 +1167,9 @@ async def _compute_slips(year: int, month: int, only_employee_id: str = None,
     )
     sp_map, blocked_names = await aggregate_salespeople_performance(year, month, employee_id=None)
 
-    emp_sales_t: Dict[str, float] = {}
-    emp_gp_t: Dict[str, float] = {}
-    _best: Dict[str, dict] = {}
-    async for t in db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}):
-        key = (t.get("employee_name") or "").strip().upper()
-        if not key:
-            continue
-        ua = str(t.get("updated_at") or "").replace(" ", "T")[:26]
-        prev = _best.get(key)
-        if prev is None or ua >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
-            _best[key] = t
-    for key, t in _best.items():
-        st = float(t.get("target_amount") or 0)
-        gt = float(t.get("gp_target_amount") or 0)
-        if st:
-            emp_sales_t[key] = st
-        if gt:
-            emp_gp_t[key] = gt
+    from helpers.salesperson_match import build_target_maps
+    _slip_targets = await db[EMP_TARGETS_COL].find({"month": month, "year": year}, {"_id": 0}).to_list(None)
+    emp_sales_t, emp_gp_t, _ = await build_target_maps(db, _slip_targets)
 
     setting = await get_incentive_setting()
     split = {
@@ -1502,3 +1477,103 @@ async def incentive_slips_bulk(year: int = Query(...), month: int = Query(..., g
     fname = f"incentive_slips_{tag}_{year}-{month:02d}.pdf".replace(" ", "_")
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.post("/incentive-slips/email-all")
+async def email_all_slips(
+    requester_id: str = Query(...),
+    payload: Dict = Body(...),
+):
+    """Month-end one-tap dispatcher: email EACH salesperson their OWN private
+    incentive slip (single-page PDF) to their address on file. Skips staff with
+    no email. In preview (Safety Mode) sends are suppressed but the eligible
+    count is reported so the flow can be validated end-to-end."""
+    req = await db.users.find_one({"employee_id": str(requester_id)})
+    if not req:
+        raise HTTPException(404, "Requester not found")
+    if req.get("role") not in PAYOUT_ROLES and not req.get("is_admin"):
+        raise HTTPException(403, "Access denied. Executive / HR role required.")
+
+    year = int(payload.get("year"))
+    month = int(payload.get("month"))
+    branch = (payload.get("branch") or "").strip() or None
+
+    slips, _split = await _compute_slips(year, month, branch=branch)
+    if not slips:
+        raise HTTPException(404, "No incentive records for this period.")
+
+    # Employee → email (prefer work → personal → generic `email`).
+    email_by_id: Dict[str, str] = {}
+    async for u in db.users.find(
+        {}, {"_id": 0, "employee_id": 1, "email": 1, "work_email": 1, "personal_email": 1}
+    ):
+        eid = str(u.get("employee_id") or "")
+        em = (u.get("work_email") or u.get("email") or u.get("personal_email") or "").strip()
+        if eid and "@" in em:
+            email_by_id[eid] = em
+
+    from routes.email_service import send_email_with_attachments
+
+    sent = 0
+    skipped_no_email = 0
+    failed = 0
+    suppressed = False
+    failures: List[str] = []
+    for slip in slips:
+        eid = str(slip.get("employee_id") or "")
+        em = email_by_id.get(eid)
+        if not em:
+            skipped_no_email += 1
+            continue
+        pdf = await asyncio.to_thread(_build_slip_pdf, slip)
+        comp = slip.get("components", {})
+        html = (
+            f"<div style='font-family:Arial,sans-serif;color:#1A1A1A'>"
+            f"<h2 style='color:#C04365;margin:0 0 6px'>Your Incentive Slip — {slip['period_label']}</h2>"
+            f"<p style='margin:0 0 10px;color:#555'>Hi {slip.get('name','')}, here is your private incentive statement "
+            f"for <b>{slip['period_label']}</b>. This shows ONLY your own figures.</p>"
+            f"<table style='border-collapse:collapse;font-size:14px'>"
+            f"<tr><td style='padding:4px 12px'>Achievement</td><td style='padding:4px 12px;font-weight:700'>{slip.get('achievement_pct',0):.0f}%</td></tr>"
+            f"<tr><td style='padding:4px 12px'>Gross incentive</td><td style='padding:4px 12px;font-weight:700'>AED {slip.get('gross',0):,.2f}</td></tr>"
+            f"<tr><td style='padding:4px 12px'><b>Your take-home (direct)</b></td><td style='padding:4px 12px;font-weight:800;color:#065F46'>AED {slip.get('total_payout',0):,.2f}</td></tr>"
+            f"</table>"
+            f"<p style='margin:12px 0 0;color:#777;font-size:12px'>Your one-page slip is attached (PDF). "
+            f"Automated message — please do not reply.</p></div>"
+        )
+        fname = f"incentive_slip_{eid}_{year}-{month:02d}.pdf"
+        result = await send_email_with_attachments(
+            to_emails=[em],
+            subject=f"Your Nishka Incentive Slip — {slip['period_label']}",
+            html_body=html,
+            attachments=[(fname, pdf, "application/pdf")],
+        )
+        if result.get("suppressed"):
+            suppressed = True
+            sent += 1
+        elif result.get("success"):
+            sent += 1
+        else:
+            failed += 1
+            if len(failures) < 10:
+                failures.append(f"{slip.get('name','')} ({eid}): {result.get('error') or 'send failed'}")
+
+    msg = (
+        f"Preview (Safety Mode): {sent} slip email(s) prepared but NOT sent. Sends for real on production. "
+        if suppressed else
+        f"Sent {sent} incentive slip(s)."
+    )
+    if skipped_no_email:
+        msg += f" {skipped_no_email} skipped (no email on file)."
+    if failed:
+        msg += f" {failed} failed."
+    return {
+        "success": failed == 0,
+        "suppressed": suppressed,
+        "total_slips": len(slips),
+        "sent": sent,
+        "skipped_no_email": skipped_no_email,
+        "failed": failed,
+        "failures": failures,
+        "period_label": slips[0]["period_label"],
+        "message": msg,
+    }

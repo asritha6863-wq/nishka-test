@@ -1921,21 +1921,16 @@ async def get_performance_review(
     # with Set-Targets. Dedup duplicate (name) rows for the same month — keep
     # the most-recently-updated row — so a stale post-branch-change target row
     # isn't picked arbitrarily (identical rule to get_performance_dashboard).
-    _tgt_best: dict = {}
-    async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
-        nm = (t.get("employee_name") or "").upper().strip()
-        if not nm:
-            continue
-        gp_t = t.get("gp_target_amount")
-        if gp_t is None or gp_t <= 0:
-            continue
-        ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
-        prev = _tgt_best.get(nm)
-        if prev is None or ua_cmp >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
-            _tgt_best[nm] = t
-    target_by_name: dict = {
-        nm: float(t.get("gp_target_amount") or 0) for nm, t in _tgt_best.items()
-    }
+    # v213.246 — Attach GP targets by CANONICAL employee name via the shared
+    # resolver (manual alias → exact → safe token-subset) + most-recent dedup —
+    # the SAME single source of truth used by Set-Targets, the Payout Sheet and
+    # the Incentive Audit, so all four agree even when a target is stored under a
+    # POS spelling. (Replaces the earlier exact-UPPER-only match, which showed
+    # "Not set"/0 for spelling-keyed targets and disagreed with the Payout Sheet.)
+    from helpers.salesperson_match import build_target_maps
+    _pr_target_rows = await db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}).to_list(None)
+    _pr_sales_t, _pr_gp_t, _pr_best_docs = await build_target_maps(db, _pr_target_rows)
+    target_by_name: dict = dict(_pr_gp_t)
 
     # v213.240 — Per-salesperson INCENTIVE, computed identically to /performance
     # (Set-Targets, the source of truth): sales-target-preferred achievement else
@@ -1943,24 +1938,10 @@ async def get_performance_review(
     # 75/20/5 split fire). Surfaced so directors see each person's 75% take-home
     # and a branch total; HR/global roles additionally see the 20%/5% pool split.
     _inc_setting = await get_incentive_setting()
-    _inc_best: dict = {}
-    async for t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}):
-        nm = (t.get("employee_name") or "").upper().strip()
-        if not nm:
-            continue
-        ua = str(t.get("updated_at") or "").replace(" ", "T")[:26]
-        prev = _inc_best.get(nm)
-        if prev is None or ua >= str(prev.get("updated_at") or "").replace(" ", "T")[:26]:
-            _inc_best[nm] = t
-    _inc_sales_t: dict = {}
-    _inc_gp_t: dict = {}
-    for nm, t in _inc_best.items():
-        st = float(t.get("target_amount") or 0)
-        gt = float(t.get("gp_target_amount") or 0)
-        if st:
-            _inc_sales_t[nm] = st
-        if gt:
-            _inc_gp_t[nm] = gt
+    # Reuse the shared canonical target maps built above (identical to the Payout
+    # Sheet / Set-Targets), so Performance Review's per-person incentive matches.
+    _inc_sales_t: dict = dict(_pr_sales_t)
+    _inc_gp_t: dict = dict(_pr_gp_t)
 
     # Branch scope
     allowed_branches: Optional[set] = None
@@ -2087,8 +2068,10 @@ async def get_performance_review(
     # to the viewer's allowed branches so directors don't see other branches'.
     sales_names = {(s.get("sales_person") or k).upper().strip() for k, s in sp_map.items()}
     unmatched_targets = []
-    for nm, t in _tgt_best.items():
+    for nm, t in _pr_best_docs.items():
         if nm in sales_names:
+            continue
+        if float(t.get("gp_target_amount") or 0) <= 0:
             continue
         t_branch = normalize_branch(t.get("branch") or "")
         if allowed_branches is not None and (not t_branch or t_branch not in allowed_branches):
