@@ -1959,13 +1959,16 @@ async def get_performance_review(
             continue  # HO / director / non-sales — hidden from target grids (matches /performance)
         gp = s["total_profit"]
         sales = s["total_sales"]
+        net_sales = s.get("total_net", 0) or 0
         # v213.177 — ONE row per person under their CURRENT store. GP is their TOTAL
         # across every till (achievement & incentive use the total), matched to their
         # single per-person target. `per_branch` carries the sale-location split so a
         # recently-transferred seller's pre-transfer GP is still visible per branch.
         target = target_by_name.get(name_up, 0.0)
         ach_pct = round((gp / target) * 100, 1) if target else None
-        gp_pct = round((gp / sales) * 100, 2) if sales else 0.0
+        # v213.247 — overall GP% divides by NET (before VAT), consistent with the
+        # per-category GP% below (2026-06 user request, option A).
+        gp_pct = round((gp / net_sales) * 100, 2) if net_sales else 0.0
 
         if target == 0:
             status = "no_target"
