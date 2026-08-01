@@ -12,6 +12,19 @@ from database import db
 
 router = APIRouter(prefix="/api", tags=["Branches"])
 
+import time as _time
+# Short-TTL cache for the /branches list (masters-backed, hit on nearly every
+# portal/app screen for pickers/dropdowns). Repeat/concurrent reads return from
+# memory so they never queue behind CPU-bound aggregations under load. Any
+# branch write calls _bump_branches_cache() so create/edit/toggle/delete show at
+# once; the TTL self-heals any missed invalidation.
+_BRANCHES_CACHE = {}   # include_inactive(bool) -> (ts, data)
+_BRANCHES_TTL = 60.0
+
+
+def _bump_branches_cache():
+    _BRANCHES_CACHE.clear()
+
 
 class BranchCreate(BaseModel):
     branch_id: str
@@ -54,8 +67,15 @@ async def get_branches(include_inactive: bool = False):
     query: Dict = {"master_type": "branch"}
     if not include_inactive:
         query["metadata.is_active"] = {"$ne": False}
+    ck = bool(include_inactive)
+    now = _time.time()
+    hit = _BRANCHES_CACHE.get(ck)
+    if hit and (now - hit[0]) < _BRANCHES_TTL:
+        return hit[1]
     items = await db.masters.find(query, {"_id": 0}).sort("value", 1).to_list(1000)
-    return [_master_to_branch(m) for m in items]
+    data = [_master_to_branch(m) for m in items]
+    _BRANCHES_CACHE[ck] = (now, data)
+    return data
 
 
 @router.post("/branches")
@@ -89,6 +109,7 @@ async def create_branch(branch_data: BranchCreate):
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.masters.insert_one(doc)
+    _bump_branches_cache()
     doc.pop("_id", None)
     return _master_to_branch(doc)
 
@@ -266,6 +287,14 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
 
     updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
     out = _master_to_branch(updated)
+    _bump_branches_cache()
+    # An update can rename the branch code / cascade manager+director onto staff,
+    # so the /users list may have changed too.
+    try:
+        from routes.users import _bump_users_cache
+        _bump_users_cache()
+    except Exception:
+        pass
     if cascade:
         out["cascade"] = cascade_summary
     if new_code:
@@ -279,6 +308,7 @@ async def delete_branch(branch_id: str):
     result = await db.masters.delete_one({"master_type": "branch", "metadata.branch_id": branch_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Branch not found")
+    _bump_branches_cache()
     return {"message": "Branch deleted successfully"}
 
 

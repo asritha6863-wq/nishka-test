@@ -17,6 +17,22 @@ from helpers.branch_scope import normalize_branch
 
 router = APIRouter(prefix="/api", tags=["Users"])
 
+import time as _time
+# Short-TTL in-memory cache for the /users list. The full employee list (up to
+# ~1000 docs, ~270KB) is re-fetched + re-serialized on every call; under
+# concurrent preview load these reads queued behind CPU-bound aggregations and
+# occasionally hit the ingress timeout. Repeat/concurrent identical reads now
+# return instantly from memory. Any employee WRITE calls _bump_users_cache() so
+# edits are reflected at once; the TTL self-heals any missed invalidation.
+_USERS_CACHE: Dict[tuple, tuple] = {}
+_USERS_TTL = 20.0
+
+
+def _bump_users_cache():
+    _USERS_CACHE.clear()
+
+
+
 # Phone validation - UAE 9 digits, India 10, etc.
 PHONE_RULES = {
     '+971': {'name': 'UAE', 'digits': 9},
@@ -496,6 +512,7 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
     user_dict["created_at"] = datetime.utcnow()
 
     result = await db.users.insert_one(user_dict)
+    _bump_users_cache()
     user_dict["id"] = str(result.inserted_id)
     user_dict.pop("_id", None)
     user_dict.pop("password")
@@ -641,6 +658,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     employee_dict["document_expiry_alerts"] = expiry_alerts
     
     result = await db.users.insert_one(employee_dict)
+    _bump_users_cache()
     
     # Return response without sensitive data
     employee_dict["id"] = str(result.inserted_id)
@@ -1068,6 +1086,7 @@ async def update_employee_full(employee_id: str, update_data: dict):
         {"employee_id": employee_id},
         {"$set": update_data}
     )
+    _bump_users_cache()
     
     return {"success": True, "message": "Employee updated successfully"}
 
@@ -1128,6 +1147,11 @@ async def get_expiring_documents_list(days: int = None):
 
 @router.get("/users")
 async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False):
+    _ck = (role, branch_id, department, bool(include_inactive))
+    _now = _time.time()
+    _hit = _USERS_CACHE.get(_ck)
+    if _hit and (_now - _hit[0]) < _USERS_TTL:
+        return _hit[1]
     query = {}
     if not include_inactive:
         # Resigned / inactive employees are hidden everywhere by default.
@@ -1156,6 +1180,7 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
             u["is_admin"] = False
         if u.get("is_active") is None:
             u["is_active"] = True
+    _USERS_CACHE[_ck] = (_now, users)
     return users
 
 @router.get("/users/team-assignments")
@@ -1214,6 +1239,7 @@ async def bulk_assign_reporting(req: BulkAssignRequest):
         {"employee_id": {"$in": req.employee_ids}},
         {"$set": {req.field: req.value, "updated_at": datetime.utcnow().isoformat()}}
     )
+    _bump_users_cache()
     
     return {"message": f"Updated {result.modified_count} employees", "modified_count": result.modified_count}
 
@@ -1228,6 +1254,7 @@ async def clear_assign_reporting(req: BulkAssignRequest):
         {"employee_id": {"$in": req.employee_ids}},
         {"$set": {req.field: "", "updated_at": datetime.utcnow().isoformat()}}
     )
+    _bump_users_cache()
     
     return {"message": f"Cleared {req.field} for {result.modified_count} employees", "modified_count": result.modified_count}
 
@@ -1450,6 +1477,8 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest):
             )
             applied["manager_modified"] += r.modified_count
 
+    if req.commit and (director_updates or manager_updates):
+        _bump_users_cache()
     return {
         "committed": req.commit,
         "applied": applied,
@@ -1529,6 +1558,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
 
+    _bump_users_cache()
     updated = await db.users.find_one({"employee_id": employee_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
@@ -1561,6 +1591,7 @@ async def upload_profile_picture(employee_id: str, file: UploadFile = File(...))
         {"employee_id": employee_id},
         {"$set": {"profile_picture": data_uri, "updated_at": datetime.utcnow()}}
     )
+    _bump_users_cache()
     
     return {"success": True, "profile_picture": data_uri}
 
@@ -1580,6 +1611,7 @@ async def update_display_name(employee_id: str, body: DisplayNameUpdate):
         {"employee_id": employee_id},
         {"$set": {"display_name": body.display_name.strip(), "updated_at": datetime.utcnow()}}
     )
+    _bump_users_cache()
     
     # Audit log
     from routes.audit import log_audit
@@ -1631,6 +1663,7 @@ async def direct_profile_update(employee_id: str, changes: dict):
     
     safe_changes["updated_at"] = datetime.utcnow()
     await db.users.update_one({"employee_id": employee_id}, {"$set": safe_changes})
+    _bump_users_cache()
     return {"success": True, "message": "Profile updated successfully"}
 
 
@@ -1648,6 +1681,7 @@ async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    _bump_users_cache()
     # Cascade: shed current/future GP targets so the user disappears from
     # Target vs Actual and target-setting screens (past months kept for history).
     from helpers.target_cleanup import remove_current_future_targets
@@ -1667,6 +1701,7 @@ async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    _bump_users_cache()
 
 
 @router.put("/users/{employee_id}/toggle-admin")
@@ -1680,6 +1715,7 @@ async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    _bump_users_cache()
     
     # Log to audit trail
     from helpers.audit import log_audit
@@ -1830,6 +1866,7 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    _bump_users_cache()
 
     from helpers.audit import log_audit
     ip = request.client.host if request and request.client else ""
