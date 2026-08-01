@@ -537,7 +537,7 @@ export default function PerformanceReview() {
                           <View style={styles.promoBadge} testID={`pr-promo-${r.salesperson}-${r.branch}`} data-testid={`pr-promo-${r.salesperson}-${r.branch}`}>
                             <Ionicons name="pricetag" size={9} color="#0F766E" />
                             <Text style={styles.promoText} numberOfLines={1}>
-                              +AED {fmt(r.promo_adjustment || 0)} promo added back · true GP {fmt(r.true_gp || 0)}
+                              +AED {(r.promo_adjustment || 0).toFixed(2)} promo added back · true GP {fmt(r.true_gp || 0)}
                             </Text>
                           </View>
                         )}
