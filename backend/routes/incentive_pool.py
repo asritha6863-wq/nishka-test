@@ -416,6 +416,51 @@ def clear_payout_cache():
     _PAYOUT_CACHE.clear()
 
 
+@router.get("/pool-recipients")
+async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, le=12),
+                          employee_id: str = Query(...)):
+    """Read-only 'who receives a pool share this month' — each recipient's % and
+    AED amount, plus the store pool total — SCOPED to the caller's branch(es):
+    a branch director sees only their store(s); HQ (allowed=None) also sees the
+    company-wide HO pool. Powers the Incentive Audit 'Pool recipients' panel and
+    per-person payout breakdown. The %s are configured in Admin → Pool
+    Distribution (this endpoint is view-only)."""
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)  # None => all (HQ)
+    allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
+    data = await _build_payout_data_cached(year, month)
+
+    stores = []
+    for st in data.get("stores", []):
+        brn = normalize_branch(st.get("branch") or "")
+        if allowed_norm is not None and brn not in allowed_norm:
+            continue
+        recips = st.get("recipients") or []
+        if not recips:
+            continue
+        stores.append({
+            "branch": st.get("branch"),
+            "pool_total": round(float(st.get("store_pool") or 0), 2),
+            "recipients": recips,
+        })
+    stores.sort(key=lambda x: (x.get("branch") or ""))
+
+    ho = None
+    if allowed_norm is None:  # HO pool + its recipients are HQ-only
+        hob = data.get("ho_pool") or {}
+        if hob.get("recipients"):
+            ho = {"pool_total": round(float(hob.get("amount") or 0), 2),
+                  "recipients": hob.get("recipients") or []}
+
+    return {
+        "period_label": data.get("period_label"),
+        "split": data.get("split"),
+        "scoped": allowed_norm is not None,
+        "stores": stores,
+        "ho": ho,
+    }
+
+
 async def _slip_self_or_mgmt(requester_id: str, employee_id: str):
     """Self-serve gate: an employee may read their OWN pool figures; HR /
     executive roles may read anyone's. Mirrors the incentive-slip endpoint."""

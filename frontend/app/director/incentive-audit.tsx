@@ -91,6 +91,13 @@ export default function IncentiveAuditPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<any[]>([]);
 
+  // Pool recipients (who gets a pool share + their % / AED this month), scoped
+  // to the viewer's branches. Powers the "Pool recipients" panel and the
+  // per-person payout breakdown modal.
+  const [poolRecips, setPoolRecips] = useState<any | null>(null);
+  const [poolPanelOpen, setPoolPanelOpen] = useState(false);
+  const [breakdownRow, setBreakdownRow] = useState<AuditRow | null>(null);
+
   const settleKey = (employee_id?: string | null, name?: string) =>
     employee_id ? `emp:${String(employee_id).trim()}` : 'name:' + (name || '').trim().toUpperCase().split(/\s+/).join(' ');
 
@@ -194,9 +201,37 @@ export default function IncentiveAuditPage() {
     }
   }, [year, month]);
 
+  const loadPoolRecips = useCallback(async () => {
+    try {
+      const r = await api.get('/incentive-pool/pool-recipients', {
+        params: { year, month, employee_id: user?.employee_id },
+      });
+      setPoolRecips(r.data);
+    } catch (e) {
+      setPoolRecips(null);
+    }
+  }, [year, month, user?.employee_id]);
+
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadNotifStatus(); }, [loadNotifStatus]);
   useEffect(() => { loadSettled(); }, [loadSettled]);
+  useEffect(() => { loadPoolRecips(); }, [loadPoolRecips]);
+
+  // employee_id -> { pct, amount, branch, pool_total } for quick lookup in the
+  // per-person payout breakdown modal.
+  const recipMap = useMemo(() => {
+    const m: Record<string, { pct: number; amount: number; branch: string; pool_total: number }> = {};
+    for (const st of poolRecips?.stores || []) {
+      for (const r of st.recipients || []) {
+        m[String(r.employee_id)] = { pct: r.pct || 0, amount: r.amount || 0, branch: st.branch, pool_total: st.pool_total || 0 };
+      }
+    }
+    for (const r of poolRecips?.ho?.recipients || []) {
+      const k = String(r.employee_id);
+      m[k] = { ...(m[k] || { pct: 0, amount: 0, branch: '', pool_total: 0 }) };
+    }
+    return m;
+  }, [poolRecips]);
 
   const adjustMonth = (delta: number) => {
     let m = month + delta;
@@ -471,6 +506,10 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="time-outline" size={14} color={Colors.textPrimary} />
                 <Text style={styles.settleGhostText}>History</Text>
               </TouchableOpacity>
+              <TouchableOpacity onPress={() => setPoolPanelOpen(true)} style={styles.settleGhostBtn} testID="audit-pool-recipients-btn">
+                <Ionicons name="people-outline" size={14} color={Colors.textPrimary} />
+                <Text style={styles.settleGhostText}>Pool recipients</Text>
+              </TouchableOpacity>
               {canSettle && (
                 <TouchableOpacity
                   onPress={() => confirmSettle(unsettledScoped, 'company')}
@@ -525,12 +564,12 @@ export default function IncentiveAuditPage() {
                   const st = settled[sk];
                   return (
                   <View key={`${p.name}-${idx}`} style={[styles.row, st && styles.rowSettled]} testID={`audit-row-${idx}`}>
-                    <View style={{ flex: 1.6 }}>
-                      <Text style={styles.rowName} numberOfLines={1}>{p.name}</Text>
+                    <TouchableOpacity style={{ flex: 1.6 }} activeOpacity={0.6} onPress={() => setBreakdownRow(p)} testID={`audit-breakdown-open-${idx}`}>
+                      <Text style={styles.rowName} numberOfLines={1}>{p.name} <Ionicons name="chevron-forward-circle-outline" size={11} color={Colors.primary} /></Text>
                       <Text style={styles.rowMeta}>
                         {p.employee_id || '—'} · {p.branch} · {p.achievement_pct}%
                       </Text>
-                    </View>
+                    </TouchableOpacity>
                     <Text style={[styles.cell, { width: 50, textAlign: 'right' }]}>{p.total_pieces}</Text>
                     <View style={{ flex: 1, alignItems: 'flex-end' }}>
                       <Aed amount={p.direct_now} size={11} color={Colors.textPrimary} bold />
@@ -675,6 +714,111 @@ export default function IncentiveAuditPage() {
             </ScrollView>
             <View style={styles.modalActions}>
               <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setHistoryOpen(false)} testID="audit-history-close">
+                <Text style={styles.modalBtnGhostText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Per-person PAYOUT BREAKDOWN modal (tap a row) */}
+      <Modal visible={!!breakdownRow} transparent animationType="fade" onRequestClose={() => setBreakdownRow(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-breakdown-modal">
+            {breakdownRow ? (() => {
+              const bd = breakdownRow;
+              const rec = recipMap[String(bd.employee_id)];
+              const pool = bd.full_pool_share || 0;
+              const direct = bd.direct_now || 0;
+              const total = direct + pool;
+              return (
+                <>
+                  <View style={styles.modalHeader}>
+                    <Ionicons name="receipt-outline" size={20} color={Colors.primary} />
+                    <Text style={styles.modalTitle} numberOfLines={1}>{bd.name} · payout</Text>
+                  </View>
+                  <Text style={styles.bdMeta}>{bd.branch} · {MONTHS[month - 1]} {year} · achieved {bd.achievement_pct}% of target</Text>
+                  <ScrollView style={{ maxHeight: 340 }}>
+                    <View style={styles.bdRow}>
+                      <Text style={styles.bdLabel}>Direct incentive (75% take-home)</Text>
+                      <Text style={styles.bdVal}>AED {direct.toFixed(2)}</Text>
+                    </View>
+                    {direct <= 0 ? (
+                      <Text style={styles.bdNote}>Not eligible for a direct incentive — achieved {bd.achievement_pct}% (below the target threshold), so earns nothing from own sales.</Text>
+                    ) : null}
+                    <View style={styles.bdRow}>
+                      <Text style={styles.bdLabel}>Pool share</Text>
+                      <Text style={styles.bdVal}>AED {pool.toFixed(2)}</Text>
+                    </View>
+                    {pool > 0 ? (
+                      <Text style={styles.bdNote}>
+                        {rec ? `= ${rec.pct}% of the ${rec.branch || bd.branch} store pool (≈ AED ${(rec.pool_total || 0).toFixed(2)})` : 'from the store pool'}
+                        {(bd.pool_topup_owed || 0) > 0 ? ` · incl. AED ${Math.round(bd.pool_topup_owed)} pieces-fix back-pay (already counted)` : ''}
+                      </Text>
+                    ) : (
+                      <Text style={styles.bdNote}>Not a configured pool recipient this month.</Text>
+                    )}
+                    <View style={[styles.bdRow, styles.bdTotalRow]}>
+                      <Text style={styles.bdTotalLabel}>Total payable</Text>
+                      <Text style={styles.bdTotalVal} testID="audit-breakdown-total">AED {total.toFixed(2)}</Text>
+                    </View>
+                    <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: AED {(bd.total_gp || 0).toFixed(0)}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
+                  </ScrollView>
+                  <View style={styles.modalActions}>
+                    <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setBreakdownRow(null)} testID="audit-breakdown-close">
+                      <Text style={styles.modalBtnGhostText}>Close</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              );
+            })() : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* POOL RECIPIENTS panel — who gets a pool share + their % / AED */}
+      <Modal visible={poolPanelOpen} transparent animationType="fade" onRequestClose={() => setPoolPanelOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-pool-panel">
+            <View style={styles.modalHeader}>
+              <Ionicons name="people" size={20} color={Colors.primary} />
+              <Text style={styles.modalTitle}>Pool recipients — {poolRecips?.period_label || `${MONTHS[month - 1]} ${year}`}</Text>
+            </View>
+            <Text style={styles.bdMeta}>
+              Who receives a share of the store/HO pool this month and their %.
+              {poolRecips?.scoped ? ' Showing your branch(es) only.' : ''} Edit these in Admin → Pool Distribution.
+            </Text>
+            <ScrollView style={{ maxHeight: 360 }}>
+              {(poolRecips?.stores || []).length === 0 && !poolRecips?.ho ? (
+                <Text style={styles.modalBody}>No pool recipients configured for your branch(es).</Text>
+              ) : null}
+              {(poolRecips?.stores || []).map((st: any) => (
+                <View key={st.branch} style={styles.poolStoreCard} testID={`audit-pool-store-${st.branch}`}>
+                  <Text style={styles.poolStoreTitle}>{st.branch} · pool AED {(st.pool_total || 0).toFixed(2)}</Text>
+                  {(st.recipients || []).map((r: any) => (
+                    <View key={r.employee_id} style={styles.poolRecipRow}>
+                      <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
+                      <Text style={styles.poolRecipPct}>{r.pct}%</Text>
+                      <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+                    </View>
+                  ))}
+                </View>
+              ))}
+              {poolRecips?.ho ? (
+                <View style={styles.poolStoreCard} testID="audit-pool-store-HO">
+                  <Text style={styles.poolStoreTitle}>Head Office pool · AED {(poolRecips.ho.pool_total || 0).toFixed(2)}</Text>
+                  {(poolRecips.ho.recipients || []).map((r: any) => (
+                    <View key={r.employee_id} style={styles.poolRecipRow}>
+                      <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
+                      <Text style={styles.poolRecipPct}>{r.pct}%</Text>
+                      <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </ScrollView>
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setPoolPanelOpen(false)} testID="audit-pool-panel-close">
                 <Text style={styles.modalBtnGhostText}>Close</Text>
               </TouchableOpacity>
             </View>
@@ -843,5 +987,20 @@ const styles = StyleSheet.create({
   poolHint: { fontSize: 9.5, color: '#7C3AED', fontWeight: '700', marginTop: 1 },
   poolShareVal: { fontSize: 12.5, color: '#0F766E', fontWeight: '800', marginTop: 1 },
   poolInclNote: { fontSize: 8.5, color: Colors.textSecondary, fontWeight: '500', fontStyle: 'italic', marginTop: 1 },
+  bdMeta: { fontSize: 11, color: Colors.textSecondary, marginBottom: 8, marginTop: 2 },
+  bdRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  bdLabel: { fontSize: 13, color: Colors.textPrimary, flex: 1 },
+  bdVal: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary },
+  bdNote: { fontSize: 11, color: Colors.textSecondary, fontStyle: 'italic', paddingVertical: 4 },
+  bdTotalRow: { borderBottomWidth: 0, borderTopWidth: 2, borderTopColor: '#0F766E', marginTop: 6, paddingTop: 10 },
+  bdTotalLabel: { fontSize: 14, fontWeight: '800', color: '#0F766E' },
+  bdTotalVal: { fontSize: 18, fontWeight: '900', color: '#0F766E' },
+  bdFoot: { fontSize: 10.5, color: Colors.textSecondary, marginTop: 10, lineHeight: 15 },
+  poolStoreCard: { backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  poolStoreTitle: { fontSize: 12.5, fontWeight: '800', color: '#0F766E', marginBottom: 6 },
+  poolRecipRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 3 },
+  poolRecipName: { flex: 1, fontSize: 12, color: Colors.textPrimary },
+  poolRecipPct: { width: 52, textAlign: 'right', fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  poolRecipAmt: { width: 96, textAlign: 'right', fontSize: 12, fontWeight: '800', color: Colors.textPrimary },
   poolRecipientLbl: { fontSize: 9, color: '#7C3AED', fontWeight: '600', marginTop: 2, fontStyle: 'italic' },
 });
