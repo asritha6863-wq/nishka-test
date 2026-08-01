@@ -1895,6 +1895,13 @@ _PR_CACHE: Dict[str, tuple] = {}
 _PR_TTL = 60.0
 
 
+def clear_performance_review_cache():
+    """Invalidate the Performance Review payload cache immediately — called
+    when incentive-exempt barcodes / zero-making threshold change so the
+    protected incentive GP is reflected on the next load (no 60s wait)."""
+    _PR_CACHE.clear()
+
+
 @router.get("/targets/performance-review")
 async def get_performance_review(
     year: int = Query(...),
@@ -1928,6 +1935,23 @@ async def get_performance_review(
     sp_map, blocked_names, store_cards = await aggregate_salespeople_performance(
         year, month, employee_id, with_store_cards=True,
     )
+
+    # v213.248 — Month-over-month trend. Aggregate the PREVIOUS month with the
+    # SAME viewer scope so each row can show net bills + GP% vs last month.
+    # Same shared helper → identical net-bill + net-GP% semantics. (Whole payload
+    # is cached together, so this extra aggregation is paid once per 60s.)
+    _py, _pm = (year - 1, 12) if month == 1 else (year, month - 1)
+    _prev_map, _ = await aggregate_salespeople_performance(_py, _pm, employee_id)
+    prev_by_name: dict = {}
+    for _pk, _ps in _prev_map.items():
+        _pn = (_ps.get("sales_person") or _pk).strip().upper()
+        _pnet = _ps.get("total_net", 0) or 0
+        prev_by_name[_pn] = {
+            "bill_count": int(_ps.get("total_bills", 0)),
+            "return_count": int(_ps.get("return_bills", 0)),
+            "gp": round(_ps.get("total_profit", 0), 2),
+            "gp_pct": round(_ps["total_profit"] / _pnet * 100, 2) if _pnet else 0.0,
+        }
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
@@ -2059,6 +2083,11 @@ async def get_performance_review(
             "bill_count": s["total_bills"],
             "return_count": int(s.get("return_bills", 0)),
             "sale_bill_count": int(s.get("sale_bills", s["total_bills"])),
+            "prev_month": {"year": _py, "month": _pm},
+            "prev_bill_count": (prev_by_name.get(name_up) or {}).get("bill_count"),
+            "prev_return_count": (prev_by_name.get(name_up) or {}).get("return_count"),
+            "prev_gp_pct": (prev_by_name.get(name_up) or {}).get("gp_pct"),
+            "prev_gp": (prev_by_name.get(name_up) or {}).get("gp"),
             "status": status,
             "categories": cats,
             "incentive": {

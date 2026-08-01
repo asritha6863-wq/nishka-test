@@ -36,6 +36,23 @@ logger = logging.getLogger(__name__)
 SALES_COL = "sales_invoices"
 
 
+def _bump_incentive_caches():
+    """Invalidate the exempt-barcode cache AND the downstream incentive-view
+    caches (Performance Review + Payout Sheet) so an exemption / threshold
+    change is reflected on the very next load, not after the TTL."""
+    bump_exempt_cache()
+    try:
+        from routes.sales_dashboard.targets import clear_performance_review_cache
+        clear_performance_review_cache()
+    except Exception:
+        pass
+    try:
+        from routes.incentive_pool import clear_payout_cache
+        clear_payout_cache()
+    except Exception:
+        pass
+
+
 async def _verify(employee_id: str, action: str = "view"):
     u = await db.users.find_one({"employee_id": str(employee_id)})
     if not u:
@@ -87,7 +104,7 @@ async def add_barcodes(employee_id: str = Query(...), payload: Dict = Body(...))
             upsert=True,
         )
         added.append(code)
-    bump_exempt_cache()
+    _bump_incentive_caches()
     return {"success": True, "added": added, "skipped_already_present": skipped,
             "total_active": len(await get_exempt_barcodes(force=True))}
 
@@ -98,7 +115,7 @@ async def remove_barcode(barcode: str, employee_id: str = Query(...)):
     await _verify(employee_id, "delete")
     code = _norm(barcode)
     res = await db[EXEMPT_COLLECTION].delete_one({"barcode": code})
-    bump_exempt_cache()
+    _bump_incentive_caches()
     if res.deleted_count == 0:
         raise HTTPException(404, f"Barcode {code} not found in the exempt list.")
     return {"success": True, "removed": code}
@@ -226,6 +243,7 @@ async def update_config(employee_id: str = Query(...), payload: Dict = Body(...)
     if not (0 <= pct <= 100):
         raise HTTPException(400, "zero_making_threshold_pct must be between 0 and 100.")
     saved = await set_zero_making_threshold(pct, by=str(employee_id))
+    _bump_incentive_caches()
     return {"success": True, "zero_making_threshold_pct": saved}
 
 

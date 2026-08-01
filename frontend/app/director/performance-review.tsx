@@ -38,6 +38,11 @@ interface ReviewRow {
   bill_count: number;
   return_count?: number;
   sale_bill_count?: number;
+  prev_month?: { year: number; month: number };
+  prev_bill_count?: number | null;
+  prev_return_count?: number | null;
+  prev_gp_pct?: number | null;
+  prev_gp?: number | null;
   status: 'hit' | 'nearly' | 'missed' | 'no_target';
   categories: CatRow[];
   incentive?: {
@@ -82,6 +87,23 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 type StatusFilter = 'all' | 'hit' | 'nearly' | 'missed' | 'no_target';
+
+// Small month-over-month trend chip: ▲ up (green) / ▼ down (red) / – flat (grey).
+// `higherIsBetter=false` flips the colour meaning (used for returns).
+const TrendDelta = ({ cur, prev, decimals = 0, suffix = '', higherIsBetter = true }:
+  { cur: number; prev: number | null | undefined; decimals?: number; suffix?: string; higherIsBetter?: boolean }) => {
+  if (prev === null || prev === undefined) {
+    return <Text style={styles.trendNew}>new</Text>;
+  }
+  const d = cur - prev;
+  const flat = Math.abs(d) < (decimals ? Math.pow(10, -decimals) / 2 : 0.5);
+  const up = d > 0;
+  const good = flat ? null : (higherIsBetter ? up : !up);
+  const color = good === null ? '#9CA3AF' : good ? '#16A34A' : '#DC2626';
+  const sym = flat ? '–' : up ? '▲' : '▼';
+  const val = flat ? '' : ` ${Math.abs(d).toFixed(decimals)}${suffix}`;
+  return <Text style={[styles.trendDelta, { color }]}>{sym}{val}</Text>;
+};
 
 export default function PerformanceReview() {
   const user = useAuthStore(s => s.user);
@@ -540,6 +562,9 @@ export default function PerformanceReview() {
                         )}
                         <Text style={[styles.gpInline, { color: gpBad ? '#DC2626' : '#16A34A' }]}>
                           GP% {r.gp_pct}% <Text style={styles.gpNetTag}>net</Text>
+                          {r.prev_gp_pct !== null && r.prev_gp_pct !== undefined && (
+                            <Text> <TrendDelta cur={r.gp_pct} prev={r.prev_gp_pct} decimals={1} suffix="%" /></Text>
+                          )}
                         </Text>
                       </View>
                       <Ionicons
@@ -562,6 +587,23 @@ export default function PerformanceReview() {
                         <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
+                      {(r.prev_bill_count !== null && r.prev_bill_count !== undefined) || (r.prev_gp_pct !== null && r.prev_gp_pct !== undefined) ? (
+                        <View style={styles.trendBox} testID={`pr-trend-${r.salesperson}-${r.branch}`} data-testid={`pr-trend-${r.salesperson}-${r.branch}`}>
+                          <Text style={styles.trendHead}>
+                            📊 vs {r.prev_month ? `${MONTHS[(r.prev_month.month - 1 + 12) % 12]} ${r.prev_month.year}` : 'last month'}
+                          </Text>
+                          <View style={styles.trendRow}>
+                            <Text style={styles.trendItem}>
+                              Net bills: <Text style={styles.trendCur}>{r.bill_count}</Text>
+                              <Text style={styles.trendPrev}> (was {r.prev_bill_count ?? '—'})</Text> <TrendDelta cur={r.bill_count} prev={r.prev_bill_count} />
+                            </Text>
+                            <Text style={styles.trendItem}>
+                              GP%: <Text style={styles.trendCur}>{r.gp_pct}%</Text>
+                              <Text style={styles.trendPrev}> (was {r.prev_gp_pct ?? '—'}%)</Text> <TrendDelta cur={r.gp_pct} prev={r.prev_gp_pct} decimals={1} suffix="%" />
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
                       {r.incentive && (
                         <View style={styles.incDetail} data-testid={`pr-inc-detail-${r.salesperson}-${r.branch}`}>
                           <Text style={styles.detailHead}>Incentive</Text>
@@ -776,6 +818,14 @@ const styles = StyleSheet.create({
   achPct: { fontSize: 14, fontWeight: '800' },
   gpInline: { fontSize: 9, fontWeight: '700', marginTop: 1 },
   gpNetTag: { fontSize: 7.5, fontWeight: '700', color: '#9CA3AF', textTransform: 'uppercase' },
+  trendDelta: { fontSize: 8.5, fontWeight: '800' },
+  trendNew: { fontSize: 8, fontWeight: '800', color: '#2563EB' },
+  trendBox: { marginTop: 6, backgroundColor: '#F1F5F9', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderLeftWidth: 3, borderLeftColor: '#64748B' },
+  trendHead: { fontSize: 10.5, fontWeight: '800', color: '#334155', marginBottom: 3 },
+  trendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  trendItem: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  trendCur: { fontWeight: '800', color: '#0F172A' },
+  trendPrev: { fontSize: 10, color: '#94A3B8', fontWeight: '600' },
   progBg: { height: 4, backgroundColor: '#F3F4F6', borderRadius: 2, marginTop: 6, overflow: 'hidden' },
   progFill: { height: 4 },
 

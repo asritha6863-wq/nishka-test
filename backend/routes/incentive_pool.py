@@ -409,6 +409,13 @@ async def _build_payout_data_cached(year: int, month: int) -> dict:
     return data
 
 
+def clear_payout_cache():
+    """Invalidate the payout-sheet cache immediately — called when incentive-
+    exempt barcodes / threshold change so pool payouts reflect the protected
+    incentive GP without waiting for the TTL."""
+    _PAYOUT_CACHE.clear()
+
+
 async def _slip_self_or_mgmt(requester_id: str, employee_id: str):
     """Self-serve gate: an employee may read their OWN pool figures; HR /
     executive roles may read anyone's. Mirrors the incentive-slip endpoint."""
