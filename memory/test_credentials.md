@@ -10,7 +10,7 @@
 | COO | 006 | 01061985 | HO | VIBIN — DOB 01/06/1985 |
 | COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
 | Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
-| Director | 098 | 01061994 | MEENA BAZAR | DOB 01/06/1994 (branch now MEENA BAZAR per HR sheet) |
+| Director | 098 | 01061994 | SAFARI MALL | MIRSHID YASIN — role=director. Branch moved MEENA BAZAR→SAFARI MALL (2026-08); now scopes to SAFARI MALL (in addition to existing director 043). DOB 01/06/1994 |
 | HR | 110 | 27101994 | HO | JIJI SAJITHA — role=hr, active. Reset to DOB default `27101994` on 2026-06-14 via `POST /api/admin-reset-to-default` (was the no-DOB fallback `1`; lockout cleared). Verified login 200. |
 | Director | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, posted/directs **KARAMA** (branch_id=KARAMA). NOTE: earlier docs wrongly said BARSHA. Performance-Review privacy scopes him to KARAMA only. DOB 08/12/1981 |
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
