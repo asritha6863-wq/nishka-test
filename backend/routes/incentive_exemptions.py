@@ -344,9 +344,13 @@ async def promotion_expenses(
     branch_set = {normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None
 
     # ---- CONFIRMED (manual exempt list) ----
+    # Sales lines only — sales-RETURN lines of an exempt piece are excluded so
+    # the list shows the pieces actually given at zero-making (gross give-away,
+    # not net-of-returns). Returns share the barcode but are reversals, not
+    # give-aways. (Auto-DETECTED below already excludes returns too.)
     conf_tot, conf_bb, conf_sp, conf_detail = _summarize([], None, None)
     if exempt:
-        cmatch: Dict = {"barcode": {"$in": exempt}}
+        cmatch: Dict = {"barcode": {"$in": exempt}, "is_return": {"$ne": True}}
         if date_filter:
             cmatch["date"] = date_filter
         cdocs = await db[SALES_COL].find(cmatch, _PROMO_PROJ).to_list(None)

@@ -227,7 +227,8 @@ function _renderExReport(out, d){
   html += '<div style="margin-bottom:8px;color:#555;font-size:13px">Period: <b>'+_exEsc(d.period_label)+'</b> · '+ (d.exempt_barcode_count||0) +' exempt barcode(s) configured · auto-detect threshold <b>'+_exNum(thr)+'%</b></div>';
 
   // ===== CONFIRMED (manual exempt list — protects incentive GP) =====
-  html += '<h5 style="margin:10px 0 6px;color:#2d6a4f">Confirmed exempt (protects incentive GP)</h5>';
+  html += '<h5 style="margin:10px 0 2px;color:#2d6a4f">Confirmed exempt (protects incentive GP)</h5>';
+  html += '<p style="margin:0 0 8px;color:#888;font-size:12px">Sale lines only — sales-return lines are excluded (a return shares the piece\'s barcode but is a reversal, not a give-away). Totals are the gross give-away.</p>';
   const kpis = [
     ['Promotion Expense (AED)', _exMoney(t.promotion_expense), '#C04365'],
     ['Products (lines)', _exNum(t.lines), '#2d6a4f'],
