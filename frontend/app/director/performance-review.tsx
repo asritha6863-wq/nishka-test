@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Platform,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -117,6 +118,29 @@ const MiniBars = ({ values, color }: { values: number[]; color: string }) => {
   );
 };
 
+// Bigger bar chart for the 6-month history modal (tap a sparkline).
+const HistoryChart = ({ data, field, color, suffix = '' }:
+  { data: { year: number; month: number; bills: number; gp_pct: number }[]; field: 'bills' | 'gp_pct'; color: string; suffix?: string }) => {
+  const vals = data.map(d => d[field]);
+  const max = Math.max(...vals.map(v => Math.abs(v)), 1);
+  return (
+    <View style={styles.histChart}>
+      {data.map((d, i) => {
+        const v = d[field];
+        const h = Math.max(4, Math.round((Math.abs(v) / max) * 92));
+        const isLast = i === data.length - 1;
+        return (
+          <View key={i} style={styles.histCol}>
+            <Text style={styles.histVal}>{v}{suffix}</Text>
+            <View style={[styles.histBar, { height: h, backgroundColor: v < 0 ? '#DC2626' : color, opacity: isLast ? 1 : 0.5 }]} />
+            <Text style={[styles.histMonth, isLast && { color: '#0F172A', fontWeight: '800' }]}>{MONTHS[(d.month - 1 + 12) % 12]}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
 const TrendDelta = ({ cur, prev, decimals = 0, suffix = '', higherIsBetter = true }:
   { cur: number; prev: number | null | undefined; decimals?: number; suffix?: string; higherIsBetter?: boolean }) => {
   if (prev === null || prev === undefined) {
@@ -157,6 +181,39 @@ export default function PerformanceReview() {
   const [showUnmatched, setShowUnmatched] = useState(false);
   const [storeCards, setStoreCards] = useState<Record<string, { gp: number; sales: number; bills: number }>>({});
   const [whyKey, setWhyKey] = useState<string | null>(null);
+  const [promoByBranch, setPromoByBranch] = useState<{ branch: string; promo: number; count: number }[]>([]);
+  const [returnsModal, setReturnsModal] = useState<{ sp: string; branch: string } | null>(null);
+  const [returnsData, setReturnsData] = useState<any>(null);
+  const [returnsLoading, setReturnsLoading] = useState(false);
+  const [historyModal, setHistoryModal] = useState<{ sp: string } | null>(null);
+  const [historyData, setHistoryData] = useState<any>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const dmy = (d?: string) => {
+    if (!d) return '';
+    const [y, m, dd] = d.slice(0, 10).split('-');
+    return dd && m && y ? `${dd}/${m}/${y}` : d;
+  };
+
+  const openReturns = async (r: ReviewRow) => {
+    setReturnsModal({ sp: r.salesperson, branch: r.branch }); setReturnsData(null); setReturnsLoading(true);
+    try {
+      const eid = user?.employee_id || '';
+      const res = await api.get(`/sales-dashboard/targets/returns?year=${year}&month=${month}&salesperson=${encodeURIComponent(r.salesperson)}&employee_id=${eid}`);
+      setReturnsData(res.data);
+    } catch (e) { setReturnsData({ error: true }); }
+    finally { setReturnsLoading(false); }
+  };
+
+  const openHistory = async (r: ReviewRow) => {
+    setHistoryModal({ sp: r.salesperson }); setHistoryData(null); setHistoryLoading(true);
+    try {
+      const eid = user?.employee_id || '';
+      const res = await api.get(`/sales-dashboard/targets/salesperson-history?year=${year}&month=${month}&salesperson=${encodeURIComponent(r.salesperson)}&months=6&employee_id=${eid}`);
+      setHistoryData(res.data);
+    } catch (e) { setHistoryData({ error: true }); }
+    finally { setHistoryLoading(false); }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -166,6 +223,7 @@ export default function PerformanceReview() {
       setSummary(res.data?.summary || null);
       setStoreCards(res.data?.store_cards || {});
       setUnmatchedTargets(res.data?.unmatched_targets || []);
+      setPromoByBranch(res.data?.promo_by_branch || []);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -439,6 +497,22 @@ export default function PerformanceReview() {
           {/* (v213.176) Branch Transfer Insight removed — sale-location split now
               lists each seller under every branch they sold at (see per-row chip). */}
 
+          {/* Promo Cost by Store — leadership rollup of incentive give-away per store */}
+          {promoByBranch.length > 0 && (isGlobalView || promoByBranch.length > 1) && (
+            <View style={styles.promoRollupCard} testID="pr-promo-by-store" data-testid="pr-promo-by-store">
+              <Text style={styles.promoRollupHead}>💸 Promo added back by store — biggest give-away first</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promoRollupRow}>
+                {promoByBranch.map((p, i) => (
+                  <View key={p.branch} style={[styles.promoStoreCard, i === 0 && styles.promoStoreCardTop]} testID={`pr-promo-store-${p.branch}`} data-testid={`pr-promo-store-${p.branch}`}>
+                    <Text style={styles.promoStoreName} numberOfLines={1}>{p.branch}</Text>
+                    <Text style={[styles.promoStoreVal, i === 0 && { color: '#B45309' }]}>AED {fmt(p.promo)}</Text>
+                    <Text style={styles.promoStoreMeta}>{p.count} piece{p.count === 1 ? '' : 's'}</Text>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
           {/* Unmatched GP targets — name-spelling mismatches (fix via Salesperson Linking) */}
           {unmatchedTargets.length > 0 && (
             <View style={styles.unmatchedBox} testID="pr-unmatched-box" data-testid="pr-unmatched-box">
@@ -595,12 +669,19 @@ export default function PerformanceReview() {
                           </View>
                         )}
                         {(r.return_count || 0) > 0 && (
-                          <View style={styles.returnBadge} testID={`pr-returns-${r.salesperson}-${r.branch}`} data-testid={`pr-returns-${r.salesperson}-${r.branch}`}>
+                          <TouchableOpacity
+                            style={styles.returnBadge}
+                            onPress={() => openReturns(r)}
+                            testID={`pr-returns-${r.salesperson}-${r.branch}`}
+                            data-testid={`pr-returns-${r.salesperson}-${r.branch}`}
+                            activeOpacity={0.7}
+                          >
                             <Ionicons name="arrow-undo" size={9} color="#B91C1C" />
                             <Text style={styles.returnText} numberOfLines={1}>
                               {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''} · net {r.bill_count} bills
                             </Text>
-                          </View>
+                            <Ionicons name="chevron-forward" size={9} color="#B91C1C" />
+                          </TouchableOpacity>
                         )}
                       </View>
                       <View style={styles.numCol}>
@@ -641,10 +722,19 @@ export default function PerformanceReview() {
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
                       {(r.history && r.history.length >= 2) ? (
-                        <View style={styles.trendBox} testID={`pr-trend-${r.salesperson}-${r.branch}`} data-testid={`pr-trend-${r.salesperson}-${r.branch}`}>
-                          <Text style={styles.trendHead}>
-                            📊 3-month trend {r.prev_month ? `(vs ${MONTHS[(r.prev_month.month - 1 + 12) % 12]} ${r.prev_month.year})` : ''}
-                          </Text>
+                        <TouchableOpacity
+                          style={styles.trendBox}
+                          onPress={() => openHistory(r)}
+                          activeOpacity={0.7}
+                          testID={`pr-trend-${r.salesperson}-${r.branch}`}
+                          data-testid={`pr-trend-${r.salesperson}-${r.branch}`}
+                        >
+                          <View style={styles.trendHeadRow}>
+                            <Text style={styles.trendHead}>
+                              📊 3-month trend {r.prev_month ? `(vs ${MONTHS[(r.prev_month.month - 1 + 12) % 12]} ${r.prev_month.year})` : ''}
+                            </Text>
+                            <Text style={styles.trendTapHint}>tap · 6-mo ›</Text>
+                          </View>
                           <View style={styles.sparkGrid}>
                             <View style={styles.sparkCell}>
                               <Text style={styles.sparkLabel}>Net bills</Text>
@@ -667,7 +757,7 @@ export default function PerformanceReview() {
                               </Text>
                             </View>
                           </View>
-                        </View>
+                        </TouchableOpacity>
                       ) : null}
                       {r.incentive && (
                         <View style={styles.incDetail} data-testid={`pr-inc-detail-${r.salesperson}-${r.branch}`}>
@@ -771,6 +861,76 @@ export default function PerformanceReview() {
           )}
         </ScrollView>
       )}
+
+      {/* Returns Reason Peek modal */}
+      <Modal visible={!!returnsModal} transparent animationType="fade" onRequestClose={() => setReturnsModal(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle} numberOfLines={1}>↩ Returns · {returnsModal?.sp}</Text>
+              <TouchableOpacity onPress={() => setReturnsModal(null)} testID="pr-returns-modal-close" data-testid="pr-returns-modal-close">
+                <Ionicons name="close" size={22} color="#334155" />
+              </TouchableOpacity>
+            </View>
+            {returnsLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ margin: 28 }} />
+            ) : returnsData?.error ? (
+              <Text style={styles.modalErr}>Couldn&apos;t load returns. Please try again.</Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 440 }}>
+                <Text style={styles.modalSub}>
+                  {returnsData?.return_count || 0} returned bill{(returnsData?.return_count || 0) === 1 ? '' : 's'} · AED {fmt(Math.abs(returnsData?.total_amount || 0))} · {MONTHS_FULL[month - 1]} {year}
+                </Text>
+                {(returnsData?.returns || []).map((rt: any, i: number) => (
+                  <View key={i} style={styles.retCard} testID={`pr-return-bill-${i}`} data-testid={`pr-return-bill-${i}`}>
+                    <View style={styles.retHead}>
+                      <Text style={styles.retInv} numberOfLines={1}>{rt.invoice_no}</Text>
+                      <Text style={styles.retAmt}>AED {fmt(Math.abs(rt.amount))}</Text>
+                    </View>
+                    <Text style={styles.retMeta}>{dmy(rt.date)} · {rt.branch} · {Math.abs(rt.pieces)} pc</Text>
+                    {(rt.items || []).map((it: any, j: number) => (
+                      <Text key={j} style={styles.retItem}>
+                        • {it.product || it.article_type} <Text style={{ color: '#94A3B8' }}>({it.article_type})</Text> — AED {fmt(Math.abs(it.amount))}
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+                {(!returnsData?.returns || returnsData.returns.length === 0) && (
+                  <Text style={styles.modalSub}>No returns found for this month.</Text>
+                )}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* 6-month history modal (tap a sparkline) */}
+      <Modal visible={!!historyModal} transparent animationType="fade" onRequestClose={() => setHistoryModal(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle} numberOfLines={1}>📈 6-month trend · {historyModal?.sp}</Text>
+              <TouchableOpacity onPress={() => setHistoryModal(null)} testID="pr-history-modal-close" data-testid="pr-history-modal-close">
+                <Ionicons name="close" size={22} color="#334155" />
+              </TouchableOpacity>
+            </View>
+            {historyLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ margin: 28 }} />
+            ) : historyData?.error ? (
+              <Text style={styles.modalErr}>Couldn&apos;t load history. Please try again.</Text>
+            ) : (historyData?.history?.length ? (
+              <ScrollView style={{ maxHeight: 480 }}>
+                <Text style={styles.modalSub}>Net bills (distinct sale − return) per month</Text>
+                <HistoryChart data={historyData.history} field="bills" color="#2563EB" />
+                <Text style={[styles.modalSub, { marginTop: 16 }]}>GP% (net, before VAT) per month</Text>
+                <HistoryChart data={historyData.history} field="gp_pct" color="#16A34A" suffix="%" />
+              </ScrollView>
+            ) : (
+              <Text style={styles.modalSub}>No history available.</Text>
+            ))}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -887,6 +1047,8 @@ const styles = StyleSheet.create({
   trendDelta: { fontSize: 8.5, fontWeight: '800' },
   trendNew: { fontSize: 8, fontWeight: '800', color: '#2563EB' },
   trendBox: { marginTop: 6, backgroundColor: '#F1F5F9', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, borderLeftWidth: 3, borderLeftColor: '#64748B' },
+  trendHeadRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  trendTapHint: { fontSize: 9, fontWeight: '800', color: '#2563EB' },
   trendHead: { fontSize: 10.5, fontWeight: '800', color: '#334155', marginBottom: 6 },
   trendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   sparkGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 20 },
@@ -944,4 +1106,33 @@ const styles = StyleSheet.create({
   incDetailMain: { fontSize: 12, color: Colors.textPrimary, fontWeight: '600' },
   incDetailSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   incIneligible: { fontSize: 10, color: '#B45309', fontWeight: '600' },
+
+  // Promo Cost by Store rollup
+  promoRollupCard: { backgroundColor: '#FFFBEB', borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#FDE68A' },
+  promoRollupHead: { fontSize: 11.5, fontWeight: '800', color: '#92400E', marginBottom: 8 },
+  promoRollupRow: { gap: 10, paddingRight: 4 },
+  promoStoreCard: { backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, minWidth: 120, borderWidth: 1, borderColor: '#FCD34D' },
+  promoStoreCardTop: { borderColor: '#D97706', borderWidth: 2, backgroundColor: '#FEF3C7' },
+  promoStoreName: { fontSize: 11, fontWeight: '800', color: '#334155' },
+  promoStoreVal: { fontSize: 15, fontWeight: '800', color: '#334155', marginTop: 3 },
+  promoStoreMeta: { fontSize: 9.5, fontWeight: '600', color: '#94A3B8', marginTop: 1 },
+
+  // Modals (returns peek + 6-month history)
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', alignItems: 'center', padding: 18 },
+  modalCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, width: '100%', maxWidth: 560 },
+  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  modalTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A', flex: 1, marginRight: 10 },
+  modalSub: { fontSize: 12, fontWeight: '700', color: '#64748B', marginBottom: 8 },
+  modalErr: { fontSize: 13, color: '#DC2626', fontWeight: '600', margin: 20, textAlign: 'center' },
+  retCard: { backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, marginBottom: 8, borderLeftWidth: 3, borderLeftColor: '#DC2626' },
+  retHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  retInv: { fontSize: 12.5, fontWeight: '800', color: '#0F172A', flex: 1 },
+  retAmt: { fontSize: 13, fontWeight: '800', color: '#DC2626' },
+  retMeta: { fontSize: 10.5, color: '#94A3B8', fontWeight: '600', marginTop: 2, marginBottom: 4 },
+  retItem: { fontSize: 12, color: '#475569', marginTop: 2 },
+  histChart: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around', height: 128, backgroundColor: '#F8FAFC', borderRadius: 10, paddingTop: 8, paddingBottom: 4, paddingHorizontal: 6 },
+  histCol: { alignItems: 'center', flex: 1 },
+  histVal: { fontSize: 10, fontWeight: '800', color: '#334155', marginBottom: 3 },
+  histBar: { width: 22, borderRadius: 3 },
+  histMonth: { fontSize: 9.5, color: '#94A3B8', fontWeight: '700', marginTop: 4 },
 });

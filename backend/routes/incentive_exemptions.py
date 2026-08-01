@@ -34,6 +34,28 @@ router = APIRouter(prefix="/api/incentive-exemptions", tags=["Incentive Exemptio
 logger = logging.getLogger(__name__)
 
 SALES_COL = "sales_invoices"
+EXEMPT_LOG = "incentive_exempt_log"
+
+
+async def _log_exempt_event(barcode: str, action: str, user: dict, employee_id: str,
+                            note: str = "", extra: dict = None):
+    """Append an immutable audit entry for an exemption ADD / REMOVE so the
+    portal can show who changed what and when (survives a hard-delete of the
+    barcode doc)."""
+    entry = {
+        "barcode": barcode,
+        "action": action,  # "added" | "removed"
+        "by": str(employee_id),
+        "by_name": (user or {}).get("name") or "",
+        "at": datetime.now(timezone.utc).isoformat(),
+        "note": note or "",
+    }
+    if extra:
+        entry.update(extra)
+    try:
+        await db[EXEMPT_LOG].insert_one(entry)
+    except Exception:
+        pass
 
 
 def _bump_incentive_caches():
@@ -104,6 +126,7 @@ async def add_barcodes(employee_id: str = Query(...), payload: Dict = Body(...))
             upsert=True,
         )
         added.append(code)
+        await _log_exempt_event(code, "added", u, employee_id, note=note)
     _bump_incentive_caches()
     return {"success": True, "added": added, "skipped_already_present": skipped,
             "total_active": len(await get_exempt_barcodes(force=True))}
@@ -111,14 +134,47 @@ async def add_barcodes(employee_id: str = Query(...), payload: Dict = Body(...))
 
 @router.delete("/barcodes/{barcode}")
 async def remove_barcode(barcode: str, employee_id: str = Query(...)):
-    """Remove a barcode from the exempt list (its GP is penalised again)."""
-    await _verify(employee_id, "delete")
+    """Remove a barcode from the exempt list (its GP is penalised again).
+    Records a removal entry in the audit log first."""
+    u = await _verify(employee_id, "delete")
     code = _norm(barcode)
+    prior = await db[EXEMPT_COLLECTION].find_one({"barcode": code}, {"_id": 0})
     res = await db[EXEMPT_COLLECTION].delete_one({"barcode": code})
-    _bump_incentive_caches()
     if res.deleted_count == 0:
         raise HTTPException(404, f"Barcode {code} not found in the exempt list.")
+    await _log_exempt_event(
+        code, "removed", u, employee_id,
+        note=(prior or {}).get("note") or "",
+        extra={"originally_added_by_name": (prior or {}).get("added_by_name") or "",
+               "originally_added_at": (prior or {}).get("created_at") or ""},
+    )
+    _bump_incentive_caches()
     return {"success": True, "removed": code}
+
+
+@router.get("/log")
+async def exemption_log(employee_id: str = Query(...), limit: int = Query(100)):
+    """Recent exemption change history (add / remove) — newest first. Existing
+    exempt barcodes (added before logging existed, or auto-detected) are surfaced
+    as synthetic 'added' events from their stored added_by/created_at so the log
+    is complete."""
+    await _verify(employee_id, "view")
+    rows = await db[EXEMPT_LOG].find({}, {"_id": 0}).sort("at", -1).to_list(None)
+    logged_added = {r["barcode"] for r in rows if r.get("action") == "added"}
+    # synthesise 'added' events for current barcodes not represented in the log
+    current = await db[EXEMPT_COLLECTION].find({}, {"_id": 0}).to_list(None)
+    for b in current:
+        bc = b.get("barcode")
+        if not bc or bc in logged_added:
+            continue
+        rows.append({
+            "barcode": bc, "action": "added",
+            "by": b.get("added_by") or "", "by_name": b.get("added_by_name") or "",
+            "at": b.get("created_at") or "", "note": b.get("note") or "",
+            "synthetic": True,
+        })
+    rows.sort(key=lambda r: r.get("at") or "", reverse=True)
+    return {"count": len(rows), "log": rows[:max(1, min(limit, 500))]}
 
 
 _PROMO_PROJ = {"_id": 0, "barcode": 1, "product": 1, "article_type": 1, "branch": 1,

@@ -7,6 +7,7 @@
 let _exBarcodes = [];
 let _exReport = null;
 let _exThreshold = 90;
+let _exLog = [];
 
 function _exMoney(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
@@ -25,6 +26,10 @@ async function renderIncentiveExemptions(c){
     try {
       const cRes = await fetch(API + '/incentive-exemptions/config?employee_id=' + encodeURIComponent(currentUser.employee_id));
       if(cRes.ok){ const cData = await cRes.json(); if(cData.zero_making_threshold_pct != null) _exThreshold = cData.zero_making_threshold_pct; }
+    } catch(_){}
+    try {
+      const lRes = await fetch(API + '/incentive-exemptions/log?employee_id=' + encodeURIComponent(currentUser.employee_id) + '&limit=100');
+      if(lRes.ok){ const lData = await lRes.json(); _exLog = lData.log || []; }
     } catch(_){}
     _renderExUI(c);
   } catch(e){
@@ -99,7 +104,32 @@ function _renderExUI(c){
   }
   html += '</div>';
 
-  // ---- Promotion Expense report ----
+  // ---- Change log (who added / removed & when) ----
+  html += '<div class="card" data-testid="ex-log-card">';
+  html += '<h4 style="margin:0 0 4px;color:#334155">Exemption change log</h4>';
+  html += '<p style="margin:0 0 10px;color:#666;font-size:13px">Full audit trail of every barcode added to or removed from the exempt list &mdash; who did it and when.</p>';
+  if(!_exLog.length){
+    html += '<p style="color:#888;font-size:13px" data-testid="ex-log-empty">No changes recorded yet.</p>';
+  } else {
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-log-table">';
+    html += '<thead><tr style="background:#f6f6f6;text-align:left">'
+          + '<th style="padding:8px">When</th><th style="padding:8px">Action</th>'
+          + '<th style="padding:8px">Barcode</th><th style="padding:8px">By</th><th style="padding:8px">Note</th></tr></thead><tbody>';
+    _exLog.forEach(l => {
+      const removed = l.action === 'removed';
+      const badge = '<span style="display:inline-block;background:'+(removed?'#FEE2E2':'#DCFCE7')+';color:'+(removed?'#B91C1C':'#166534')+';font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px">'
+        + (removed?'Removed':'Added') + '</span>';
+      html += '<tr style="border-top:1px solid #eee" data-testid="ex-log-row-'+_exEsc(l.barcode)+'-'+_exEsc(l.action)+'">'
+        + '<td style="padding:8px;color:#888;white-space:nowrap">'+(l.at?_exEsc(fmtDate(l.at)):'—')+'</td>'
+        + '<td style="padding:8px">'+badge+'</td>'
+        + '<td style="padding:8px;font-family:monospace;font-weight:600">'+_exEsc(l.barcode)+'</td>'
+        + '<td style="padding:8px;color:#555">'+_exEsc(l.by_name||l.by||'—')+'</td>'
+        + '<td style="padding:8px;color:#888">'+_exEsc(l.note||'—')+'</td>'
+        + '</tr>';
+    });
+    html += '</tbody></table>';
+  }
+  html += '</div>';
   html += '<div class="card" data-testid="ex-report-card">';
   html += '<h4 style="margin:0 0 4px;color:#C04365">Promotion Expenses (zero-making products)</h4>';
   html += '<p style="margin:0 0 12px;color:#666;font-size:13px">Total GP the company absorbed on exempt pieces = &Sigma; (making cost + stone cost). Shows how many products were given at zero-making and the detail per product.</p>';

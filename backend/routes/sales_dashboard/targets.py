@@ -2150,16 +2150,31 @@ async def get_performance_review(
     branch_incentives: dict = {}
     for r in results:
         bi = branch_incentives.setdefault(
-            r["branch"], {"total_incentive": 0.0, "store_pool": 0.0, "ho_pool": 0.0, "gross": 0.0, "count": 0}
+            r["branch"], {"total_incentive": 0.0, "store_pool": 0.0, "ho_pool": 0.0, "gross": 0.0, "promo": 0.0, "count": 0}
         )
         bi["total_incentive"] += r["incentive"]["total_incentive"]
         bi["store_pool"] += r["incentive"]["store_pool_contribution"]
         bi["ho_pool"] += r["incentive"]["ho_pool_contribution"]
         bi["gross"] += r["incentive"]["gross_incentive"]
+        bi["promo"] += r.get("promo_adjustment") or 0
         bi["count"] += 1
     for b in branch_incentives.values():
-        for k in ("total_incentive", "store_pool", "ho_pool", "gross"):
+        for k in ("total_incentive", "store_pool", "ho_pool", "gross", "promo"):
             b[k] = round(b[k], 2)
+
+    # Feature: Promo Cost by Store — leadership rollup of promo added-back per
+    # store, biggest give-away first, with how many pieces drove it.
+    _promo_by_branch: dict = {}
+    for r in results:
+        p = r.get("promo_adjustment") or 0
+        if p <= 0:
+            continue
+        cell = _promo_by_branch.setdefault(r["branch"] or "—", {"branch": r["branch"] or "—", "promo": 0.0, "count": 0})
+        cell["promo"] += p
+        cell["count"] += 1
+    promo_by_branch = sorted(_promo_by_branch.values(), key=lambda x: x["promo"], reverse=True)
+    for c in promo_by_branch:
+        c["promo"] = round(c["promo"], 2)
 
     _payload = {
         "year": year,
@@ -2186,10 +2201,89 @@ async def get_performance_review(
         "rows": results,
         "store_cards": store_cards,
         "branch_incentives": branch_incentives,
+        "promo_by_branch": promo_by_branch,
         "unmatched_targets": unmatched_targets,
     }
     _PR_CACHE[_ck] = (_now, _payload)
     return _payload
+
+
+@router.get("/targets/returns")
+async def get_salesperson_returns(
+    year: int = Query(...),
+    month: int = Query(...),
+    salesperson: str = Query(...),
+    employee_id: Optional[str] = Query(None),
+):
+    """Feature: Returns Reason Peek — the exact sales-return bills for one
+    salesperson in the month, grouped by invoice (newest first), so a director
+    can tap the returns badge and see precisely what was returned."""
+    from helpers.salesperson_match import resolve_salesperson_codes
+    from_date = f"{year:04d}-{month:02d}-01"
+    to_date = f"{year:04d}-{month:02d}-31"
+    target = " ".join((salesperson or "").strip().upper().split())
+
+    rows = await db[SALES_COL].find(
+        {"date": {"$gte": from_date, "$lte": to_date}, "is_return": True},
+        {"_id": 0, "sales_person": 1, "invoice_no": 1, "date": 1, "net_amount": 1,
+         "sales_amount": 1, "article_type": 1, "product": 1, "pcs": 1, "branch": 1},
+    ).to_list(None)
+
+    distinct_sp = list({(r.get("sales_person") or "").strip() for r in rows if (r.get("sales_person") or "").strip()})
+    resolved = await resolve_salesperson_codes(db, distinct_sp) if distinct_sp else {}
+    alias_to_name = {}
+    for _sn, _info in resolved.items():
+        _cn = (_info.get("name") or "").strip().upper()
+        if _cn:
+            alias_to_name[" ".join(_sn.upper().split())] = _cn
+
+    by_invoice: dict = {}
+    for r in rows:
+        sp = (r.get("sales_person") or "").strip()
+        canon = " ".join((alias_to_name.get(" ".join(sp.upper().split())) or sp.upper()).split())
+        if canon != target:
+            continue
+        inv = r.get("invoice_no") or "—"
+        cell = by_invoice.setdefault(inv, {
+            "invoice_no": inv, "date": r.get("date") or "", "branch": r.get("branch") or "",
+            "amount": 0.0, "pieces": 0, "items": [],
+        })
+        amt = float(r.get("net_amount") or 0)
+        cell["amount"] += amt
+        cell["pieces"] += int(r.get("pcs") or 0)
+        cell["items"].append({
+            "article_type": r.get("article_type") or "",
+            "product": r.get("product") or "",
+            "amount": round(amt, 2),
+            "pcs": int(r.get("pcs") or 0),
+        })
+    out = sorted(by_invoice.values(), key=lambda x: x["date"], reverse=True)
+    for c in out:
+        c["amount"] = round(c["amount"], 2)
+    return {
+        "salesperson": salesperson,
+        "year": year, "month": month,
+        "return_count": len(out),
+        "total_amount": round(sum(c["amount"] for c in out), 2),
+        "returns": out,
+    }
+
+
+@router.get("/targets/salesperson-history")
+async def get_salesperson_history(
+    year: int = Query(...),
+    month: int = Query(...),
+    salesperson: str = Query(...),
+    months: int = Query(6),
+    employee_id: Optional[str] = Query(None),
+):
+    """Feature: Trend on Sparkline Tap — fuller N-month (default 6) net-bills +
+    net-GP% history for one salesperson."""
+    months = max(2, min(months, 12))
+    hist_map, _ = await aggregate_month_history(year, month, months_back=months)
+    key = (salesperson or "").strip().upper()
+    hist = hist_map.get(key) or hist_map.get(" ".join(key.split())) or []
+    return {"salesperson": salesperson, "year": year, "month": month, "months": months, "history": hist}
 
 
 # ============ INCENTIVE CALCULATION ============
