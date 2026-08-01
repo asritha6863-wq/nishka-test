@@ -607,6 +607,10 @@ async def aggregate_salespeople_performance(
     _group = {
         "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},
         "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
+        # v213.247 — track DISTINCT return invoices too so the person-level
+        # bill count can be reported NET (sale bills − return bills) per the
+        # 2026-06 user request (e.g. SUTHEESH KUMAR 38 sale − 1 return = 37).
+        "return_invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$invoice_no", "$$REMOVE"]}},
         "gross_wt": {"$sum": "$gross_wt"},
         "net_wt": {"$sum": "$net_wt"},
         "pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
@@ -674,6 +678,7 @@ async def aggregate_salespeople_performance(
         dst["total_gross_wt"] += r["gross_wt"]
         dst["total_pieces"] += int(r.get("pcs") or 0)
         dst.setdefault("_inv", set()).update(r.get("invoices") or [])
+        dst.setdefault("_ret", set()).update(r.get("return_invoices") or [])
         if cat in ("GJW", "GCGB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
             dst["gold_gp"] += r["profit"]
@@ -730,13 +735,16 @@ async def aggregate_salespeople_performance(
         _add_metrics(s, cat, bills, r)
         _add_cat(s, cat, bills, r)
 
-    # total_bills = DISTINCT invoices across ALL categories per (person, branch).
-    # An invoice spanning gold + diamond is ONE bill — summing per-category counts
-    # double-counted multi-category bills (showed "47" when the source has 44).
-    # Returns already excluded via the $$REMOVE addToSet. Mirrors incentive.py.
+    # total_bills = NET distinct invoices per (person, branch) = distinct SALE
+    # invoices minus distinct RETURN invoices (2026-06 user request). An invoice
+    # spanning gold + diamond is ONE bill (distinct set); a sales return is its
+    # own credit-note bill that reduces the net count. Floored at 0. Mirrors the
+    # net-bill intent everywhere this helper feeds (Performance Review, Set-Targets).
     for _pb in raw_pb.values():
         for _s in _pb.values():
-            _s["total_bills"] = len(_s.pop("_inv", set()))
+            _sale_inv = _s.pop("_inv", set())
+            _ret_inv = _s.pop("_ret", set())
+            _s["total_bills"] = max(0, len(_sale_inv) - len(_ret_inv))
 
     # Per-person merged totals + per-branch GP/sales split (primary = highest GP;
     # ties broken by sales then branch name for determinism).

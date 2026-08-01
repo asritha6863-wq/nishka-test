@@ -1980,8 +1980,8 @@ async def get_performance_review(
         # Surface BOTH the NET amount (VAT-excluded — the "Turnover NET" the Sales
         # Dashboard reports) as the primary figure AND the GROSS sales_amount
         # (VAT-inclusive) as a secondary line, plus per-category bill counts and
-        # gross weight (gold/coins). GP% stays computed on the GROSS base so the
-        # historical GP% values are unchanged.
+        # gross weight (gold/coins). GP% is computed on the NET base (before VAT)
+        # per the 2026-06 user request, so it reflects the true margin on net sales.
         by_cat: dict = {}
         for at, c in (s.get("categories") or {}).items():
             ck = _CAT_MAP.get((at or "").upper(), "other")
@@ -2003,7 +2003,7 @@ async def get_performance_review(
                 "sales": round(c["net"], 2),        # primary = NET (kept as `sales` for back-compat)
                 "gross": round(c["gross"], 2),      # VAT-inclusive
                 "gp": round(c["gp"], 2),
-                "gp_pct": round((c["gp"] / c["gross"]) * 100, 2) if c["gross"] else 0.0,
+                "gp_pct": round((c["gp"] / c["net"]) * 100, 2) if c["net"] else 0.0,
                 "bills": int(c["bills"]),
                 "pieces": int(c["pcs"]),
                 "gross_wt": round(c["gross_wt"], 3) if ck in ("gold", "coins") else 0.0,
