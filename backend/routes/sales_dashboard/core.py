@@ -13,6 +13,7 @@ import uuid
 import asyncio
 import logging
 import io
+from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 from io import StringIO
 from typing import Optional, List, Dict
@@ -557,10 +558,16 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
 
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
+        # Roll up to per (salesperson, month, invoice) so the bill count can use
+        # the 2026-06 NET definition: a bill counts if it has a SALE line AND a
+        # POSITIVE net (a partial return that leaves items on the bill still
+        # counts; only a FULLY-returned bill, net<=0, is dropped). Matches the
+        # POS "bills sold" count. gp/net are summed per invoice then re-summed.
         {"$group": {
-            "_id": {"sp": "$sales_person", "ym": {"$substr": ["$date", 0, 7]}},
-            "sale_inv": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
-            "ret_inv": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$invoice_no", "$$REMOVE"]}},
+            "_id": {"sp": "$sales_person", "ym": {"$substr": ["$date", 0, 7]}, "inv": "$invoice_no"},
+            "inv_net": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+            "has_sale": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 0, 1]}},
+            "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
             "gp": {"$sum": _inc_gp},
             "net": {"$sum": "$net_amount"},
         }},
@@ -575,6 +582,8 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
         if _cn:
             alias_to_name[" ".join(_sn.upper().split())] = _cn
 
+    # Merge per (canonical person, month), keeping a per-invoice net so aliased
+    # spellings on the SAME invoice are netted together (counted once).
     acc: Dict[str, Dict[str, dict]] = {}
     for r in rows:
         sp = (r["_id"]["sp"] or "").strip()
@@ -582,11 +591,15 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
             continue
         key = alias_to_name.get(" ".join(sp.upper().split())) or sp.upper()
         ymk = r["_id"]["ym"]
-        cell = acc.setdefault(key, {}).setdefault(ymk, {"sale": set(), "ret": set(), "gp": 0.0, "net": 0.0})
-        cell["sale"].update(r.get("sale_inv") or [])
-        cell["ret"].update(r.get("ret_inv") or [])
+        inv = r["_id"]["inv"]
+        cell = acc.setdefault(key, {}).setdefault(ymk, {"invs": {}, "gp": 0.0, "net": 0.0})
         cell["gp"] += r.get("gp") or 0.0
         cell["net"] += r.get("net") or 0.0
+        if inv:
+            iv = cell["invs"].setdefault(inv, {"net": 0.0, "has_sale": 0, "has_ret": 0})
+            iv["net"] += float(r.get("inv_net") or 0)
+            iv["has_sale"] = max(iv["has_sale"], int(r.get("has_sale") or 0))
+            iv["has_ret"] = max(iv["has_ret"], int(r.get("has_ret") or 0))
 
     out: Dict[str, list] = {}
     for key, months_map in acc.items():
@@ -594,8 +607,8 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
         for (yy, mm) in ym_list:
             c = months_map.get(f"{yy:04d}-{mm:02d}")
             if c:
-                bills = max(0, len(c["sale"]) - len(c["ret"]))
-                returns = len(c["ret"])
+                bills = sum(1 for iv in c["invs"].values() if iv["has_sale"] and iv["net"] > 0.001)
+                returns = sum(1 for iv in c["invs"].values() if iv["has_ret"])
                 gp_pct = round(c["gp"] / c["net"] * 100, 2) if c["net"] else 0.0
             else:
                 bills, returns, gp_pct = 0, 0, 0.0
@@ -726,6 +739,49 @@ async def aggregate_salespeople_performance(
         if _cn:
             alias_to_name[" ".join(_sn.upper().split())] = _cn
 
+    # ---- NET bill count (2026-06 policy) ----------------------------------
+    # "Bills sold" = distinct invoices with a SALE line AND a POSITIVE net.
+    # A PARTIAL return (items still left on the bill → net>0) still counts as a
+    # bill; only a FULLY-returned bill (net<=0) is dropped. Standalone credit
+    # notes (return-only, no sale line) are neither counted nor subtracted.
+    # This matches the POS "bills" count (was: sale invoices − EVERY return,
+    # which wrongly dropped partial-return bills). Computed via a dedicated per-
+    # (salesperson, branch, invoice) net roll-up, then merged to the canonical
+    # person so aliased spellings on the same invoice net together.
+    _bill_pipeline = [
+        {"$match": match_filter},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "branch": "$branch", "inv": "$invoice_no"},
+            "net": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+            "has_sale": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 0, 1]}},
+            "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
+        }},
+    ]
+    _bill_rows = await db[SALES_COL].aggregate(_bill_pipeline).to_list(None)
+    _inv_net: dict = {}   # (canonKey, branch, invoice) -> {net, has_sale, has_ret}
+    for _br in _bill_rows:
+        _sp = (_br["_id"]["sp"] or "").strip()
+        _inv = _br["_id"]["inv"]
+        if not _sp or not _inv:
+            continue
+        _canon = alias_to_name.get(" ".join(_sp.upper().split())) or _sp.upper()
+        _brn = (_br["_id"]["branch"] or "").strip()
+        _iv = _inv_net.setdefault((_canon, _brn, _inv), {"net": 0.0, "has_sale": 0, "has_ret": 0})
+        _iv["net"] += float(_br.get("net") or 0)
+        _iv["has_sale"] = max(_iv["has_sale"], int(_br.get("has_sale") or 0))
+        _iv["has_ret"] = max(_iv["has_ret"], int(_br.get("has_ret") or 0))
+    _bill_by_nb: dict = {}   # (canonKey, branch) -> counts
+    for (_canon, _brn, _inv), _iv in _inv_net.items():
+        _b = _bill_by_nb.setdefault((_canon, _brn), {"net_bills": 0, "sale_bills": 0, "full_return_bills": 0, "return_bills": 0})
+        if _iv["has_sale"]:
+            _b["sale_bills"] += 1
+            if _iv["net"] > 0.001:
+                _b["net_bills"] += 1
+            else:
+                _b["full_return_bills"] += 1
+        if _iv["has_ret"]:
+            _b["return_bills"] += 1
+
     # v213.176 — build per-(salesperson, SALE-LOCATION branch) breakdown FIRST,
     # then derive per-person merged totals + a per-branch GP/sales split. The bill
     # is attributed to the till where it was rung (sale location), so every branch
@@ -738,7 +794,9 @@ async def aggregate_salespeople_performance(
             "total_gross_wt": 0, "total_bills": 0, "total_pieces": 0,
             # v213.247 — net bills = sale_bills − return_bills. Surface the raw
             # counts too so directors can see who has high returns at a glance.
-            "sale_bills": 0, "return_bills": 0,
+            # v213.x (2026-06) — total_bills is NET-of-FULL-returns only (partial
+            # returns keep the bill); full_return_bills = bills fully returned.
+            "sale_bills": 0, "return_bills": 0, "full_return_bills": 0,
             "gold_gjw_wt": 0, "diamond_making": 0,
             "precious_making": 0, "uncut_making": 0,
             # v213.245 — per-category GROSS PROFIT surfaced at the root so
@@ -816,18 +874,19 @@ async def aggregate_salespeople_performance(
         _add_metrics(s, cat, bills, r)
         _add_cat(s, cat, bills, r)
 
-    # total_bills = NET distinct invoices per (person, branch) = distinct SALE
-    # invoices minus distinct RETURN invoices (2026-06 user request). An invoice
-    # spanning gold + diamond is ONE bill (distinct set); a sales return is its
-    # own credit-note bill that reduces the net count. Floored at 0. Mirrors the
-    # net-bill intent everywhere this helper feeds (Performance Review, Set-Targets).
-    for _pb in raw_pb.values():
-        for _s in _pb.values():
-            _sale_inv = _s.pop("_inv", set())
-            _ret_inv = _s.pop("_ret", set())
-            _s["sale_bills"] = len(_sale_inv)
-            _s["return_bills"] = len(_ret_inv)
-            _s["total_bills"] = max(0, len(_sale_inv) - len(_ret_inv))
+    # total_bills = NET-of-FULL-returns distinct invoices per (person, branch),
+    # from the dedicated per-invoice net roll-up (_bill_by_nb) computed above.
+    # An invoice spanning gold + diamond is ONE bill; a PARTIAL return keeps the
+    # bill (net still >0); only a FULLY-returned bill is dropped. Matches POS.
+    for _key, _pb in raw_pb.items():
+        for _brn, _s in _pb.items():
+            _s.pop("_inv", None)
+            _s.pop("_ret", None)
+            _b = _bill_by_nb.get((_key, _brn), {})
+            _s["sale_bills"] = int(_b.get("sale_bills", 0))
+            _s["return_bills"] = int(_b.get("return_bills", 0))
+            _s["full_return_bills"] = int(_b.get("full_return_bills", 0))
+            _s["total_bills"] = int(_b.get("net_bills", 0))
 
     # Per-person merged totals + per-branch GP/sales split (primary = highest GP;
     # ties broken by sales then branch name for determinism).
@@ -841,7 +900,7 @@ async def aggregate_salespeople_performance(
         for br, s in per_b.items():
             for fld in ("total_sales", "total_net", "total_profit", "total_true_profit",
                         "total_gross_wt", "total_bills", "total_pieces", "sale_bills",
-                        "return_bills", "gold_gjw_wt", "diamond_making",
+                        "return_bills", "full_return_bills", "gold_gjw_wt", "diamond_making",
                         "precious_making", "uncut_making",
                         "gold_gp", "diamond_gp", "precious_gp", "uncut_gp"):
                 merged[fld] += s[fld]

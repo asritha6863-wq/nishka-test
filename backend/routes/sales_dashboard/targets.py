@@ -1082,7 +1082,7 @@ async def export_gp_reconciliation(
     ]
     proj = {
         "_id": 0, "date": 1, "invoice_no": 1, "branch": 1, "sales_person": 1,
-        "article_type": 1, "category": 1, "net_amount": 1,
+        "article_type": 1, "category": 1, "net_amount": 1, "is_return": 1,
         "collected_making": 1, "making_cost": 1,
         "stone_collected": 1, "stone_cost": 1, "discount": 1, "profit": 1,
     }
@@ -1153,7 +1153,11 @@ async def export_gp_reconciliation(
             "invoices": set(),
         })
         total_sales = total_gp = 0.0
-        invoice_set: set = set()
+        # Per (salesperson, invoice) net roll-up → NET bill count (2026-06):
+        # a bill counts if it has a SALE line AND positive net (partial returns
+        # keep the bill; only FULLY-returned bills are dropped). Matches the
+        # frontend Performance Review + the POS "bills sold" count.
+        inv_net: Dict = {}   # (sp, invoice) -> {"net": float, "has_sale": int}
 
         row_idx = 2
         cursor = db[SALES_COL].find(match, proj).sort([("date", 1), ("invoice_no", 1)])
@@ -1184,7 +1188,10 @@ async def export_gp_reconciliation(
             agg["gp"] += gp
             inv = r.get("invoice_no") or ""
             if inv:
-                invoice_set.add((sp, inv))
+                _iv = inv_net.setdefault((sp, inv), {"net": 0.0, "has_sale": 0})
+                _iv["net"] += net
+                if not r.get("is_return"):
+                    _iv["has_sale"] = 1
             if gp < 0: agg["neg_rows"] += 1
             elif net > 0 and gp_pct < 3: agg["low_margin_rows"] += 1
             elif gp_pct > 8: agg["high_margin_rows"] += 1
@@ -1235,10 +1242,11 @@ async def export_gp_reconciliation(
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        # Count distinct invoices per salesperson
+        # NET bills per salesperson = distinct invoices with a sale line & net>0.
         bills_by_sp: Dict[str, int] = defaultdict(int)
-        for sp, _inv in invoice_set:
-            bills_by_sp[sp] += 1
+        for (sp, _inv), _iv in inv_net.items():
+            if _iv["has_sale"] and _iv["net"] > 0.001:
+                bills_by_sp[sp] += 1
 
         # Sort salespeople by GP descending so leaders are at top
         sorted_sp = sorted(sp_agg.items(), key=lambda x: -x[1]["gp"])
@@ -2081,6 +2089,7 @@ async def get_performance_review(
             "bill_count": s["total_bills"],
             "return_count": int(s.get("return_bills", 0)),
             "sale_bill_count": int(s.get("sale_bills", s["total_bills"])),
+            "full_return_count": int(s.get("full_return_bills", 0)),
             "prev_month": {"year": _prev["year"], "month": _prev["month"]} if _prev else {"year": _py, "month": _pm},
             "prev_bill_count": _prev["bills"] if _prev else None,
             "prev_gp_pct": _prev["gp_pct"] if _prev else None,

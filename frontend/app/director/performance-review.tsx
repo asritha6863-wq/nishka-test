@@ -39,6 +39,7 @@ interface ReviewRow {
   bill_count: number;
   return_count?: number;
   sale_bill_count?: number;
+  full_return_count?: number;
   prev_month?: { year: number; month: number };
   prev_bill_count?: number | null;
   prev_return_count?: number | null;
@@ -366,7 +367,7 @@ export default function PerformanceReview() {
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP % (net)', 'Net Bills', 'Returns', 'Pieces', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP % (net)', 'Sale Bills', 'Full Returns', 'Net Bills', 'Returns', 'Pieces', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
       ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
     const rowsCsv = filtered.map(r => {
       const base = [
@@ -380,6 +381,8 @@ export default function PerformanceReview() {
         r.gap.toFixed(2),
         r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
         r.gp_pct.toFixed(2),
+        r.sale_bill_count ?? r.bill_count,
+        r.full_return_count ?? 0,
         r.bill_count,
         r.return_count ?? 0,
         r.pieces ?? 0,
@@ -740,7 +743,7 @@ export default function PerformanceReview() {
                           >
                             <Ionicons name="arrow-undo" size={9} color="#B91C1C" />
                             <Text style={styles.returnText} numberOfLines={1}>
-                              {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''} · net {r.bill_count} bills
+                              {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''}{(r.full_return_count || 0) > 0 ? ` (${r.full_return_count} full)` : ''} · {r.sale_bill_count ?? r.bill_count} sold − {r.full_return_count || 0} = net {r.bill_count} bills
                             </Text>
                             <Ionicons name="chevron-forward" size={9} color="#B91C1C" />
                           </TouchableOpacity>
