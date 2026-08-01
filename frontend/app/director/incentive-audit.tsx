@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Platform, Alert, Modal,
+  ActivityIndicator, RefreshControl, Platform, Alert, Modal, TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -232,6 +232,50 @@ export default function IncentiveAuditPage() {
     }
     return m;
   }, [poolRecips]);
+
+  // Pool % editing (HQ only) + full-store payout modal.
+  const [editStore, setEditStore] = useState<string | null>(null);
+  const [editPcts, setEditPcts] = useState<Record<string, string>>({});
+  const [savingPool, setSavingPool] = useState(false);
+  const [storePayout, setStorePayout] = useState<string | null>(null);
+
+  const canEditPool = !poolRecips?.scoped && (
+    ['superadmin', 'hr', 'admin'].includes(String(user?.role || '').toLowerCase()) || !!(user as any)?.is_admin
+  );
+
+  const startEditStore = (st: any) => {
+    const pcts: Record<string, string> = {};
+    for (const r of st.recipients || []) pcts[String(r.employee_id)] = String(r.pct ?? '');
+    setEditPcts(pcts);
+    setEditStore(st.branch);
+  };
+
+  const savePoolPcts = async (st: any) => {
+    const recipients = (st.recipients || []).map((r: any) => {
+      const raw = editPcts[String(r.employee_id)];
+      const num = raw === '' || raw == null ? null : Number(raw);
+      return { employee_id: String(r.employee_id), pct: num == null || isNaN(num) ? null : num };
+    });
+    setSavingPool(true);
+    try {
+      const res = await api.put('/incentive-pool/store-recipients', { branch: st.branch, recipients }, {
+        params: { employee_id: user?.employee_id },
+      });
+      setEditStore(null);
+      await loadPoolRecips();
+      await load();
+      const w = res.data?.warning;
+      Alert.alert('Saved', w ? w : `${st.branch} pool %s updated.`);
+    } catch (e: any) {
+      Alert.alert('Could not save', e?.response?.data?.detail || 'Please check the values and try again.');
+    } finally {
+      setSavingPool(false);
+    }
+  };
+
+  const editTotal = useMemo(() => {
+    return Object.values(editPcts).reduce((s, v) => s + (v === '' || v == null ? 0 : (Number(v) || 0)), 0);
+  }, [editPcts]);
 
   const adjustMonth = (delta: number) => {
     let m = month + delta;
@@ -765,6 +809,9 @@ export default function IncentiveAuditPage() {
                     <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: AED {(bd.total_gp || 0).toFixed(0)}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
                   </ScrollView>
                   <View style={styles.modalActions}>
+                    <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => { const b = bd.branch; setBreakdownRow(null); setStorePayout(b || null); }} testID="audit-breakdown-store">
+                      <Text style={styles.modalBtnGhostText}>Full store payout</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setBreakdownRow(null)} testID="audit-breakdown-close">
                       <Text style={styles.modalBtnGhostText}>Close</Text>
                     </TouchableOpacity>
@@ -792,18 +839,58 @@ export default function IncentiveAuditPage() {
               {(poolRecips?.stores || []).length === 0 && !poolRecips?.ho ? (
                 <Text style={styles.modalBody}>No pool recipients configured for your branch(es).</Text>
               ) : null}
-              {(poolRecips?.stores || []).map((st: any) => (
-                <View key={st.branch} style={styles.poolStoreCard} testID={`audit-pool-store-${st.branch}`}>
-                  <Text style={styles.poolStoreTitle}>{st.branch} · pool AED {(st.pool_total || 0).toFixed(2)}</Text>
-                  {(st.recipients || []).map((r: any) => (
-                    <View key={r.employee_id} style={styles.poolRecipRow}>
-                      <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
-                      <Text style={styles.poolRecipPct}>{r.pct}%</Text>
-                      <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+              {(poolRecips?.stores || []).map((st: any) => {
+                const editing = editStore === st.branch;
+                return (
+                  <View key={st.branch} style={styles.poolStoreCard} testID={`audit-pool-store-${st.branch}`}>
+                    <View style={styles.poolStoreHead}>
+                      <Text style={styles.poolStoreTitle} numberOfLines={1}>{st.branch} · pool AED {(st.pool_total || 0).toFixed(2)}</Text>
+                      {canEditPool && !editing ? (
+                        <TouchableOpacity onPress={() => startEditStore(st)} testID={`audit-pool-edit-${st.branch}`} style={styles.poolEditBtn}>
+                          <Ionicons name="create-outline" size={13} color={Colors.primary} />
+                          <Text style={styles.poolEditText}>Edit %</Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
-                  ))}
-                </View>
-              ))}
+                    {(st.recipients || []).map((r: any) => (
+                      <View key={r.employee_id} style={styles.poolRecipRow}>
+                        <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
+                        {editing ? (
+                          <View style={styles.poolPctEditWrap}>
+                            <TextInput
+                              style={styles.poolPctInput}
+                              keyboardType="numeric"
+                              value={editPcts[String(r.employee_id)] ?? ''}
+                              onChangeText={(t) => setEditPcts(p => ({ ...p, [String(r.employee_id)]: t.replace(/[^0-9.]/g, '') }))}
+                              testID={`audit-pool-pct-input-${st.branch}-${r.employee_id}`}
+                              placeholder="—"
+                            />
+                            <Text style={styles.poolPctPct}>%</Text>
+                          </View>
+                        ) : (
+                          <Text style={styles.poolRecipPct}>{r.pct}%</Text>
+                        )}
+                        <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+                      </View>
+                    ))}
+                    {editing ? (
+                      <View style={styles.poolEditFoot}>
+                        <Text style={[styles.poolEditTotal, editTotal > 100.001 ? styles.poolEditTotalBad : (Math.abs(editTotal - 100) < 0.01 ? styles.poolEditTotalOk : styles.poolEditTotalWarn)]} testID="audit-pool-edit-total">
+                          Total {editTotal.toFixed(2)}%{editTotal > 100.001 ? ' — over 100%!' : (Math.abs(editTotal - 100) < 0.01 ? '' : ' (leftover unallocated)')}
+                        </Text>
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <TouchableOpacity onPress={() => setEditStore(null)} style={[styles.modalBtn, styles.modalBtnGhost]} disabled={savingPool}>
+                            <Text style={styles.modalBtnGhostText}>Cancel</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => savePoolPcts(st)} style={[styles.modalBtn, styles.modalBtnPrimary, (savingPool || editTotal > 100.001) && { opacity: 0.5 }]} disabled={savingPool || editTotal > 100.001} testID={`audit-pool-save-${st.branch}`}>
+                            <Text style={styles.modalBtnPrimaryText}>{savingPool ? 'Saving…' : 'Save'}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
               {poolRecips?.ho ? (
                 <View style={styles.poolStoreCard} testID="audit-pool-store-HO">
                   <Text style={styles.poolStoreTitle}>Head Office pool · AED {(poolRecips.ho.pool_total || 0).toFixed(2)}</Text>
@@ -822,6 +909,60 @@ export default function IncentiveAuditPage() {
                 <Text style={styles.modalBtnGhostText}>Close</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* FULL STORE PAYOUT modal — everyone in the branch: Direct + Pool + Total */}
+      <Modal visible={!!storePayout} transparent animationType="fade" onRequestClose={() => setStorePayout(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-store-payout-modal">
+            {storePayout ? (() => {
+              const rowsSp = (data?.salespeople || []).filter((p: any) => (p.branch || '') === storePayout);
+              const withPay = rowsSp
+                .map((p: any) => ({ name: p.name, eid: p.employee_id, direct: p.direct_now || 0, pool: p.full_pool_share || 0, total: (p.direct_now || 0) + (p.full_pool_share || 0) }))
+                .filter((x: any) => x.total > 0.001)
+                .sort((a: any, b: any) => b.total - a.total);
+              const tDirect = withPay.reduce((s: number, x: any) => s + x.direct, 0);
+              const tPool = withPay.reduce((s: number, x: any) => s + x.pool, 0);
+              return (
+                <>
+                  <View style={styles.modalHeader}>
+                    <Ionicons name="storefront-outline" size={20} color={Colors.primary} />
+                    <Text style={styles.modalTitle} numberOfLines={1}>{storePayout} · payout</Text>
+                  </View>
+                  <Text style={styles.bdMeta}>{MONTHS[month - 1]} {year} · {withPay.length} people paid</Text>
+                  <View style={styles.spHeadRow}>
+                    <Text style={[styles.spName, styles.spHeadTxt]}>Name</Text>
+                    <Text style={[styles.spCol, styles.spHeadTxt]}>Direct</Text>
+                    <Text style={[styles.spCol, styles.spHeadTxt]}>Pool</Text>
+                    <Text style={[styles.spCol, styles.spHeadTxt]}>Total</Text>
+                  </View>
+                  <ScrollView style={{ maxHeight: 320 }}>
+                    {withPay.map((x: any) => (
+                      <View key={x.eid || x.name} style={styles.spRow}>
+                        <Text style={styles.spName} numberOfLines={1}>{x.name}</Text>
+                        <Text style={styles.spCol}>{x.direct.toFixed(0)}</Text>
+                        <Text style={styles.spCol}>{x.pool.toFixed(0)}</Text>
+                        <Text style={[styles.spCol, styles.spTotalCol]}>{x.total.toFixed(0)}</Text>
+                      </View>
+                    ))}
+                  </ScrollView>
+                  <View style={[styles.spRow, styles.spTotalRow]}>
+                    <Text style={[styles.spName, { fontWeight: '900' }]}>Branch total</Text>
+                    <Text style={[styles.spCol, { fontWeight: '900' }]}>{tDirect.toFixed(0)}</Text>
+                    <Text style={[styles.spCol, { fontWeight: '900' }]}>{tPool.toFixed(0)}</Text>
+                    <Text style={[styles.spCol, styles.spTotalCol, { fontSize: 14 }]} testID="audit-store-payout-total">{(tDirect + tPool).toFixed(0)}</Text>
+                  </View>
+                  <Text style={styles.bdFoot}>Direct = 75% take-home from own sales · Pool = share of the store pool. Amounts in AED.</Text>
+                  <View style={styles.modalActions}>
+                    <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setStorePayout(null)} testID="audit-store-payout-close">
+                      <Text style={styles.modalBtnGhostText}>Close</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              );
+            })() : null}
           </View>
         </View>
       </Modal>
@@ -1002,5 +1143,23 @@ const styles = StyleSheet.create({
   poolRecipName: { flex: 1, fontSize: 12, color: Colors.textPrimary },
   poolRecipPct: { width: 52, textAlign: 'right', fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
   poolRecipAmt: { width: 96, textAlign: 'right', fontSize: 12, fontWeight: '800', color: Colors.textPrimary },
+  poolStoreHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  poolEditBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, borderWidth: 1, borderColor: Colors.primary },
+  poolEditText: { fontSize: 11, fontWeight: '700', color: Colors.primary },
+  poolPctEditWrap: { width: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  poolPctInput: { width: 40, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 6, paddingVertical: 3, paddingHorizontal: 5, fontSize: 12, textAlign: 'right', color: Colors.textPrimary, backgroundColor: '#FFF' },
+  poolPctPct: { fontSize: 12, color: Colors.textSecondary, marginLeft: 2 },
+  poolEditFoot: { marginTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
+  poolEditTotal: { fontSize: 11.5, fontWeight: '800' },
+  poolEditTotalOk: { color: '#0F766E' },
+  poolEditTotalWarn: { color: '#B45309' },
+  poolEditTotalBad: { color: '#B91C1C' },
+  spHeadRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, borderBottomWidth: 2, borderBottomColor: '#0F766E' },
+  spHeadTxt: { fontWeight: '800', color: Colors.textSecondary, fontSize: 11 },
+  spRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  spName: { flex: 1, fontSize: 12.5, color: Colors.textPrimary },
+  spCol: { width: 62, textAlign: 'right', fontSize: 12.5, color: Colors.textPrimary },
+  spTotalCol: { fontWeight: '900', color: '#0F766E' },
+  spTotalRow: { borderBottomWidth: 0, borderTopWidth: 2, borderTopColor: '#0F766E', marginTop: 2 },
   poolRecipientLbl: { fontSize: 9, color: '#7C3AED', fontWeight: '600', marginTop: 2, fontStyle: 'italic' },
 });

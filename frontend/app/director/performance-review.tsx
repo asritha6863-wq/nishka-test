@@ -733,6 +733,14 @@ export default function PerformanceReview() {
                             </Text>
                           </View>
                         )}
+                        <View style={styles.billNoteRow} testID={`pr-bills-${r.salesperson}-${r.branch}`} data-testid={`pr-bills-${r.salesperson}-${r.branch}`}>
+                          <Ionicons name="receipt-outline" size={9} color="#64748B" />
+                          <Text style={styles.billNote} numberOfLines={1}>
+                            {(r.full_return_count || 0) > 0
+                              ? `${r.sale_bill_count ?? r.bill_count} sold − ${r.full_return_count} fully returned = ${r.bill_count} net bills`
+                              : `${r.bill_count} bill${r.bill_count === 1 ? '' : 's'}`}
+                          </Text>
+                        </View>
                         {(r.return_count || 0) > 0 && (
                           <TouchableOpacity
                             style={styles.returnBadge}
@@ -743,7 +751,7 @@ export default function PerformanceReview() {
                           >
                             <Ionicons name="arrow-undo" size={9} color="#B91C1C" />
                             <Text style={styles.returnText} numberOfLines={1}>
-                              {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''}{(r.full_return_count || 0) > 0 ? ` (${r.full_return_count} full)` : ''} · {r.sale_bill_count ?? r.bill_count} sold − {r.full_return_count || 0} = net {r.bill_count} bills
+                              {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''}{(r.full_return_count || 0) > 0 ? ` (${r.full_return_count} full)` : ' (partial)'} · tap for detail
                             </Text>
                             <Ionicons name="chevron-forward" size={9} color="#B91C1C" />
                           </TouchableOpacity>
@@ -1154,6 +1162,8 @@ const styles = StyleSheet.create({
   promoText: { fontSize: 9.5, fontWeight: '700', color: '#0F766E' },
   returnBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEE2E2', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
   returnText: { fontSize: 9.5, fontWeight: '700', color: '#B91C1C' },
+  billNoteRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, alignSelf: 'flex-start' },
+  billNote: { fontSize: 9.5, fontWeight: '600', color: '#64748B' },
   retAlertBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#DC2626', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 2, marginTop: 3, alignSelf: 'flex-start' },
   retAlertText: { fontSize: 9.5, fontWeight: '800', color: '#fff' },
 

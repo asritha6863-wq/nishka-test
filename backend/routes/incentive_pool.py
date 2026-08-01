@@ -461,6 +461,57 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
     }
 
 
+@router.put("/store-recipients")
+async def update_store_recipients(employee_id: str = Query(...), payload: Dict = Body(...)):
+    """HQ-only (SuperAdmin / HR / admin): set the pool-share %s for ONE store's
+    recipients, edited inline from the Incentive Audit 'Pool recipients' panel.
+    Explicit %s are written for the listed recipients; a blank/None % means that
+    person shares the remainder equally (existing behaviour). Store total must be
+    <= 100 (leftover pool stays unallocated). Clears the payout cache so the
+    change reflects immediately across the audit / payout sheet."""
+    await _verify(employee_id)
+    branch = (payload.get("branch") or "").strip()
+    if not branch:
+        raise HTTPException(400, "branch is required")
+    if "." in branch:
+        raise HTTPException(400, "Unsupported branch name")
+    recips_in = payload.get("recipients") or []
+    clean: List[dict] = []
+    total = 0.0
+    for r in recips_in:
+        eid = str(r.get("employee_id") or "").strip()
+        if not eid:
+            continue
+        pct = r.get("pct")
+        if pct is None or pct == "":
+            clean.append({"employee_id": eid})   # blank => shares remainder equally
+            continue
+        try:
+            pv = round(float(pct), 4)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"Invalid % for {eid}")
+        if pv < 0 or pv > 100:
+            raise HTTPException(400, f"% for {eid} must be between 0 and 100")
+        clean.append({"employee_id": eid, "pct": pv})
+        total += pv
+    total = round(total, 2)
+    if total > 100.0001:
+        raise HTTPException(400, f"Store {branch} recipients total {total}% — cannot exceed 100%")
+    now = datetime.now(timezone.utc).isoformat()
+    await db[DIST_COLLECTION].update_one(
+        {"_id": DIST_ID},
+        {"$set": {f"store_recipients.{branch}": clean, "updated_at": now, "updated_by": employee_id}},
+        upsert=True,
+    )
+    clear_payout_cache()
+    return {
+        "success": True,
+        "branch": branch,
+        "total_pct": total,
+        "warning": None if abs(total - 100.0) < 0.01 else f"Store total is {total}% (not 100%); the leftover pool stays unallocated.",
+    }
+
+
 async def _slip_self_or_mgmt(requester_id: str, employee_id: str):
     """Self-serve gate: an employee may read their OWN pool figures; HR /
     executive roles may read anyone's. Mirrors the incentive-slip endpoint."""
