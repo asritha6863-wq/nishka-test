@@ -528,6 +528,81 @@ async def get_inactive_branch_aliases() -> set:
 # are guaranteed identical. Set-Targets is the source of truth, so this is a
 # verbatim extraction of get_performance_dashboard's aggregation block.
 # ---------------------------------------------------------------------------
+async def aggregate_month_history(year: int, month: int, months_back: int = 3):
+    """Lightweight per-salesperson net-bills + net-GP% history for the last
+    `months_back` months (incl. the given month) — powers the 3-month sparkline
+    on the Performance Review. ONE aggregation over the whole window (grouped by
+    salesperson + YYYY-MM), using the SAME incentive-GP expression and net-bill
+    (distinct sale − distinct return) logic as the main grid, then bucketed to
+    canonical employee names via the shared alias resolver. Unscoped: a person's
+    totals match the grid's per-person totals regardless of branch.
+    Returns (history_map{NAME_UP: [{year, month, bills, gp_pct}, ... oldest→newest]}, ym_list)."""
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold
+    from helpers.salesperson_match import resolve_salesperson_codes
+
+    ym_list = []
+    y, m = year, month
+    for _ in range(max(1, months_back)):
+        ym_list.append((y, m))
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    ym_list.reverse()  # oldest → newest
+    from_y, from_m = ym_list[0]
+    from_date = f"{from_y:04d}-{from_m:02d}-01"
+    to_date = f"{year:04d}-{month:02d}-31"  # string upper-bound, safe for YYYY-MM-DD
+
+    _exempt_bc = await get_exempt_barcodes()
+    _zm = await get_zero_making_threshold()
+    _inc_gp = build_incentive_gp_expr(_exempt_bc, _zm)
+
+    pipeline = [
+        {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
+        {"$group": {
+            "_id": {"sp": "$sales_person", "ym": {"$substr": ["$date", 0, 7]}},
+            "sale_inv": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
+            "ret_inv": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$invoice_no", "$$REMOVE"]}},
+            "gp": {"$sum": _inc_gp},
+            "net": {"$sum": "$net_amount"},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    _distinct_sp = list({(r["_id"]["sp"] or "").strip() for r in rows if (r["_id"]["sp"] or "").strip()})
+    _resolved = await resolve_salesperson_codes(db, _distinct_sp)
+    alias_to_name = {}
+    for _sn, _info in _resolved.items():
+        _cn = (_info.get("name") or "").strip().upper()
+        if _cn:
+            alias_to_name[" ".join(_sn.upper().split())] = _cn
+
+    acc: Dict[str, Dict[str, dict]] = {}
+    for r in rows:
+        sp = (r["_id"]["sp"] or "").strip()
+        if not sp:
+            continue
+        key = alias_to_name.get(" ".join(sp.upper().split())) or sp.upper()
+        ymk = r["_id"]["ym"]
+        cell = acc.setdefault(key, {}).setdefault(ymk, {"sale": set(), "ret": set(), "gp": 0.0, "net": 0.0})
+        cell["sale"].update(r.get("sale_inv") or [])
+        cell["ret"].update(r.get("ret_inv") or [])
+        cell["gp"] += r.get("gp") or 0.0
+        cell["net"] += r.get("net") or 0.0
+
+    out: Dict[str, list] = {}
+    for key, months_map in acc.items():
+        hist = []
+        for (yy, mm) in ym_list:
+            c = months_map.get(f"{yy:04d}-{mm:02d}")
+            if c:
+                bills = max(0, len(c["sale"]) - len(c["ret"]))
+                gp_pct = round(c["gp"] / c["net"] * 100, 2) if c["net"] else 0.0
+            else:
+                bills, gp_pct = 0, 0.0
+            hist.append({"year": yy, "month": mm, "bills": bills, "gp_pct": gp_pct})
+        out[key] = hist
+    return out, ym_list
+
+
+
 async def aggregate_salespeople_performance(
     year: int,
     month: int,

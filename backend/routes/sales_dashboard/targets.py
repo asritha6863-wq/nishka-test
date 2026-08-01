@@ -1936,22 +1936,12 @@ async def get_performance_review(
         year, month, employee_id, with_store_cards=True,
     )
 
-    # v213.248 — Month-over-month trend. Aggregate the PREVIOUS month with the
-    # SAME viewer scope so each row can show net bills + GP% vs last month.
-    # Same shared helper → identical net-bill + net-GP% semantics. (Whole payload
-    # is cached together, so this extra aggregation is paid once per 60s.)
+    # v213.249 — Month-over-month trend + 3-month sparkline in ONE lightweight
+    # history aggregation (net bills + net GP% per canonical seller for the last
+    # 3 months), replacing the heavier prev-month full re-run: cheaper AND the
+    # sparkline / "vs last month" delta both read from the same source.
+    history_map, _ym_list = await aggregate_month_history(year, month, months_back=3)
     _py, _pm = (year - 1, 12) if month == 1 else (year, month - 1)
-    _prev_map, _ = await aggregate_salespeople_performance(_py, _pm, employee_id)
-    prev_by_name: dict = {}
-    for _pk, _ps in _prev_map.items():
-        _pn = (_ps.get("sales_person") or _pk).strip().upper()
-        _pnet = _ps.get("total_net", 0) or 0
-        prev_by_name[_pn] = {
-            "bill_count": int(_ps.get("total_bills", 0)),
-            "return_count": int(_ps.get("return_bills", 0)),
-            "gp": round(_ps.get("total_profit", 0), 2),
-            "gp_pct": round(_ps["total_profit"] / _pnet * 100, 2) if _pnet else 0.0,
-        }
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,
     # because sales ≠ GP and would silently misreport achievement %).
@@ -2012,6 +2002,14 @@ async def get_performance_review(
         # v213.247 — overall GP% divides by NET (before VAT), consistent with the
         # per-category GP% below (2026-06 user request, option A).
         gp_pct = round((gp / net_sales) * 100, 2) if net_sales else 0.0
+
+        # 3-month sparkline + prev-month delta from the shared history map. The
+        # newest point mirrors THIS row's headline figures exactly; the earlier
+        # points show the trend. `_prev` = the month before this one.
+        _hist = list(history_map.get(name_up) or [])
+        if _hist:
+            _hist[-1] = {**_hist[-1], "bills": s["total_bills"], "gp_pct": gp_pct}
+        _prev = _hist[-2] if len(_hist) >= 2 else None
 
         if target == 0:
             status = "no_target"
@@ -2083,11 +2081,10 @@ async def get_performance_review(
             "bill_count": s["total_bills"],
             "return_count": int(s.get("return_bills", 0)),
             "sale_bill_count": int(s.get("sale_bills", s["total_bills"])),
-            "prev_month": {"year": _py, "month": _pm},
-            "prev_bill_count": (prev_by_name.get(name_up) or {}).get("bill_count"),
-            "prev_return_count": (prev_by_name.get(name_up) or {}).get("return_count"),
-            "prev_gp_pct": (prev_by_name.get(name_up) or {}).get("gp_pct"),
-            "prev_gp": (prev_by_name.get(name_up) or {}).get("gp"),
+            "prev_month": {"year": _prev["year"], "month": _prev["month"]} if _prev else {"year": _py, "month": _pm},
+            "prev_bill_count": _prev["bills"] if _prev else None,
+            "prev_gp_pct": _prev["gp_pct"] if _prev else None,
+            "history": _hist,
             "status": status,
             "categories": cats,
             "incentive": {
@@ -2184,6 +2181,7 @@ async def get_performance_review(
             "total_store_pool": total_store_pool,
             "total_ho_pool": total_ho_pool,
             "total_gross_incentive": total_gross_incentive,
+            "total_promo_added_back": round(sum((r.get("promo_adjustment") or 0) for r in results), 2),
         },
         "rows": results,
         "store_cards": store_cards,

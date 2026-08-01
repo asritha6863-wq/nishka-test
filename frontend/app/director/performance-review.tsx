@@ -43,6 +43,7 @@ interface ReviewRow {
   prev_return_count?: number | null;
   prev_gp_pct?: number | null;
   prev_gp?: number | null;
+  history?: { year: number; month: number; bills: number; gp_pct: number }[];
   status: 'hit' | 'nearly' | 'missed' | 'no_target';
   categories: CatRow[];
   incentive?: {
@@ -90,6 +91,32 @@ type StatusFilter = 'all' | 'hit' | 'nearly' | 'missed' | 'no_target';
 
 // Small month-over-month trend chip: ▲ up (green) / ▼ down (red) / – flat (grey).
 // `higherIsBetter=false` flips the colour meaning (used for returns).
+// Tiny 3-bar sparkline (net bills / GP%). Bars normalised to the window max;
+// the newest month is solid, earlier months are faded. Negative values (a
+// loss-making GP%) render as a small red stub so the shape still reads.
+const MiniBars = ({ values, color }: { values: number[]; color: string }) => {
+  const max = Math.max(...values.map(v => Math.abs(v)), 1);
+  return (
+    <View style={styles.sparkBars}>
+      {values.map((v, i) => {
+        const h = Math.max(3, Math.round((Math.abs(v) / max) * 24));
+        const isLast = i === values.length - 1;
+        const neg = v < 0;
+        return (
+          <View
+            key={i}
+            style={[styles.sparkBar, {
+              height: h,
+              backgroundColor: neg ? '#DC2626' : color,
+              opacity: isLast ? 1 : 0.4,
+            }]}
+          />
+        );
+      })}
+    </View>
+  );
+};
+
 const TrendDelta = ({ cur, prev, decimals = 0, suffix = '', higherIsBetter = true }:
   { cur: number; prev: number | null | undefined; decimals?: number; suffix?: string; higherIsBetter?: boolean }) => {
   if (prev === null || prev === undefined) {
@@ -213,9 +240,18 @@ export default function PerformanceReview() {
       a.store += i.store_pool_contribution || 0;
       a.ho += i.ho_pool_contribution || 0;
       a.gross += i.gross_incentive || 0;
+      a.promo += r.promo_adjustment || 0;
       return a;
-    }, { take: 0, store: 0, ho: 0, gross: 0 });
+    }, { take: 0, store: 0, ho: 0, gross: 0, promo: 0 });
   }, [filtered]);
+
+  // Feature: High-Returns sort — bring salespeople with the most sales returns
+  // to the top so directors jump straight to them. Pure reorder (totals unchanged).
+  const [returnsFirst, setReturnsFirst] = useState(false);
+  const displayed = React.useMemo(() => {
+    if (!returnsFirst) return filtered;
+    return [...filtered].sort((a, b) => (b.return_count || 0) - (a.return_count || 0));
+  }, [filtered, returnsFirst]);
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
@@ -390,6 +426,12 @@ export default function PerformanceReview() {
                     </View>
                   </>
                 )}
+                {incTotals.promo > 0 && (
+                  <View style={[styles.incPill, { borderLeftColor: '#D97706', backgroundColor: '#FFFBEB' }]} testID="pr-promo-rollup" data-testid="pr-promo-rollup">
+                    <Text style={styles.incPillLabel}>Promo added back</Text>
+                    <Text style={[styles.incPillVal, { color: '#B45309' }]} data-testid="pr-promo-rollup-val">AED {incTotals.promo.toFixed(2)}</Text>
+                  </View>
+                )}
               </View>
             </View>
           )}
@@ -445,6 +487,17 @@ export default function PerformanceReview() {
                 </Text>
               </TouchableOpacity>
             ))}
+            <TouchableOpacity
+              style={[styles.filterPill, returnsFirst && styles.returnsPillActive]}
+              onPress={() => setReturnsFirst(v => !v)}
+              testID="pr-sort-returns"
+              data-testid="pr-sort-returns"
+            >
+              <Ionicons name="arrow-undo" size={11} color={returnsFirst ? '#fff' : '#B91C1C'} />
+              <Text style={[styles.filterText, { marginLeft: 4, color: returnsFirst ? '#fff' : '#B91C1C' }]}>
+                Most returns
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* Branch filter chips + Export */}
@@ -498,13 +551,13 @@ export default function PerformanceReview() {
           </View>
 
           {/* Rows */}
-          {filtered.length === 0 ? (
+          {displayed.length === 0 ? (
             <View style={styles.emptyBox}>
               <Ionicons name="bar-chart-outline" size={40} color={Colors.textDisabled} />
               <Text style={styles.emptyText}>No salespeople match this filter for {MONTHS_FULL[month-1]} {year}.</Text>
             </View>
           ) : (
-            filtered.map(r => {
+            displayed.map(r => {
               const rowKey = `${r.salesperson}|${r.branch}`;
               const isOpen = openSp === rowKey || openSp === r.salesperson;
               const ach = r.achievement_pct;
@@ -587,20 +640,32 @@ export default function PerformanceReview() {
                         <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
-                      {(r.prev_bill_count !== null && r.prev_bill_count !== undefined) || (r.prev_gp_pct !== null && r.prev_gp_pct !== undefined) ? (
+                      {(r.history && r.history.length >= 2) ? (
                         <View style={styles.trendBox} testID={`pr-trend-${r.salesperson}-${r.branch}`} data-testid={`pr-trend-${r.salesperson}-${r.branch}`}>
                           <Text style={styles.trendHead}>
-                            📊 vs {r.prev_month ? `${MONTHS[(r.prev_month.month - 1 + 12) % 12]} ${r.prev_month.year}` : 'last month'}
+                            📊 3-month trend {r.prev_month ? `(vs ${MONTHS[(r.prev_month.month - 1 + 12) % 12]} ${r.prev_month.year})` : ''}
                           </Text>
-                          <View style={styles.trendRow}>
-                            <Text style={styles.trendItem}>
-                              Net bills: <Text style={styles.trendCur}>{r.bill_count}</Text>
-                              <Text style={styles.trendPrev}> (was {r.prev_bill_count ?? '—'})</Text> <TrendDelta cur={r.bill_count} prev={r.prev_bill_count} />
-                            </Text>
-                            <Text style={styles.trendItem}>
-                              GP%: <Text style={styles.trendCur}>{r.gp_pct}%</Text>
-                              <Text style={styles.trendPrev}> (was {r.prev_gp_pct ?? '—'}%)</Text> <TrendDelta cur={r.gp_pct} prev={r.prev_gp_pct} decimals={1} suffix="%" />
-                            </Text>
+                          <View style={styles.sparkGrid}>
+                            <View style={styles.sparkCell}>
+                              <Text style={styles.sparkLabel}>Net bills</Text>
+                              <MiniBars values={r.history.map(h => h.bills)} color="#2563EB" />
+                              <Text style={styles.sparkMonths}>{r.history.map(h => MONTHS[(h.month - 1 + 12) % 12]).join(' · ')}</Text>
+                              <Text style={styles.sparkVal}>
+                                <Text style={styles.trendCur}>{r.bill_count}</Text>
+                                <Text style={styles.trendPrev}> (was {r.prev_bill_count ?? '—'}) </Text>
+                                <TrendDelta cur={r.bill_count} prev={r.prev_bill_count} />
+                              </Text>
+                            </View>
+                            <View style={styles.sparkCell}>
+                              <Text style={styles.sparkLabel}>GP% (net)</Text>
+                              <MiniBars values={r.history.map(h => h.gp_pct)} color="#16A34A" />
+                              <Text style={styles.sparkMonths}>{r.history.map(h => MONTHS[(h.month - 1 + 12) % 12]).join(' · ')}</Text>
+                              <Text style={styles.sparkVal}>
+                                <Text style={styles.trendCur}>{r.gp_pct}%</Text>
+                                <Text style={styles.trendPrev}> (was {r.prev_gp_pct ?? '—'}%) </Text>
+                                <TrendDelta cur={r.gp_pct} prev={r.prev_gp_pct} decimals={1} suffix="%" />
+                              </Text>
+                            </View>
                           </View>
                         </View>
                       ) : null}
@@ -757,8 +822,9 @@ const styles = StyleSheet.create({
 
 
   filterRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 8 },
-  filterPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
+  filterPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border, flexDirection: 'row', alignItems: 'center' },
   filterPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  returnsPillActive: { backgroundColor: '#B91C1C', borderColor: '#B91C1C' },
   filterText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
   filterTextActive: { color: '#fff' },
 
@@ -820,9 +886,16 @@ const styles = StyleSheet.create({
   gpNetTag: { fontSize: 7.5, fontWeight: '700', color: '#9CA3AF', textTransform: 'uppercase' },
   trendDelta: { fontSize: 8.5, fontWeight: '800' },
   trendNew: { fontSize: 8, fontWeight: '800', color: '#2563EB' },
-  trendBox: { marginTop: 6, backgroundColor: '#F1F5F9', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderLeftWidth: 3, borderLeftColor: '#64748B' },
-  trendHead: { fontSize: 10.5, fontWeight: '800', color: '#334155', marginBottom: 3 },
+  trendBox: { marginTop: 6, backgroundColor: '#F1F5F9', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, borderLeftWidth: 3, borderLeftColor: '#64748B' },
+  trendHead: { fontSize: 10.5, fontWeight: '800', color: '#334155', marginBottom: 6 },
   trendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  sparkGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 20 },
+  sparkCell: { minWidth: 130 },
+  sparkLabel: { fontSize: 9.5, fontWeight: '800', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 4 },
+  sparkBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 28 },
+  sparkBar: { width: 14, borderRadius: 2 },
+  sparkMonths: { fontSize: 8.5, color: '#94A3B8', fontWeight: '600', marginTop: 3, letterSpacing: 2 },
+  sparkVal: { fontSize: 11, fontWeight: '600', color: '#475569', marginTop: 3 },
   trendItem: { fontSize: 11, fontWeight: '600', color: '#475569' },
   trendCur: { fontWeight: '800', color: '#0F172A' },
   trendPrev: { fontSize: 10, color: '#94A3B8', fontWeight: '600' },
