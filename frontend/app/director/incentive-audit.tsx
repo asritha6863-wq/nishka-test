@@ -240,7 +240,7 @@ export default function IncentiveAuditPage() {
   const [storePayout, setStorePayout] = useState<string | null>(null);
 
   const canEditPool = !poolRecips?.scoped && (
-    ['superadmin', 'hr', 'admin'].includes(String(user?.role || '').toLowerCase()) || !!(user as any)?.is_admin
+    ['superadmin', 'hr'].includes(String(user?.role || '').toLowerCase()) || !!(user as any)?.is_admin
   );
 
   const startEditStore = (st: any) => {
