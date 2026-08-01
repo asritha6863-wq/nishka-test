@@ -434,7 +434,7 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.poolNoteText}>
-                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction; each recipient&apos;s <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> is on the Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
+                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction — each recipient row below now shows their <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> (Pool AED …), with this top-up <Text style={{ fontWeight: '700' }}>already included</Text> (don&apos;t pay it on top). Full shares also live on Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
                   </Text>
                   <Text style={styles.grandTotalText} testID="audit-grand-total">
                     = Grand total this month (Direct top-up + Pool top-up): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
@@ -555,9 +555,16 @@ export default function IncentiveAuditPage() {
                           {p.topup_owed > 0 ? (
                             <Aed amount={p.topup_owed} size={13} color="#B91C1C" bold />
                           ) : null}
-                          {p.pool_topup_owed > 0 ? (
+                          {(p.full_pool_share || 0) > 0 ? (
+                            <>
+                              <Text style={styles.poolShareVal} testID={`audit-pool-share-${idx}`}>Pool <DirhamSymbol size={10} /> {(p.full_pool_share || 0).toFixed(2)}</Text>
+                              {(p.pool_topup_owed || 0) > 0 ? (
+                                <Text style={styles.poolInclNote}>incl. <DirhamSymbol size={8} /> {Math.round(p.pool_topup_owed)} pieces-fix · already in pool</Text>
+                              ) : null}
+                            </>
+                          ) : ((p.pool_topup_owed || 0) > 0 ? (
                             <Text style={styles.poolHint}>+ pool top-up <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
-                          ) : null}
+                          ) : null)}
                           {p.topup_owed > 0 ? (
                             canSettle ? (
                               <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
@@ -834,5 +841,7 @@ const styles = StyleSheet.create({
   poolNoteText: { flex: 1, fontSize: 11.5, color: '#5B21B6', lineHeight: 16 },
   grandTotalText: { fontSize: 12, color: '#4C1D95', marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#DDD6FE' },
   poolHint: { fontSize: 9.5, color: '#7C3AED', fontWeight: '700', marginTop: 1 },
+  poolShareVal: { fontSize: 12.5, color: '#0F766E', fontWeight: '800', marginTop: 1 },
+  poolInclNote: { fontSize: 8.5, color: Colors.textSecondary, fontWeight: '500', fontStyle: 'italic', marginTop: 1 },
   poolRecipientLbl: { fontSize: 9, color: '#7C3AED', fontWeight: '600', marginTop: 2, fontStyle: 'italic' },
 });
