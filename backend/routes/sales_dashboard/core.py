@@ -658,6 +658,9 @@ async def aggregate_salespeople_performance(
             "total_sales": 0, "total_net": 0, "total_profit": 0,
             "total_true_profit": 0,
             "total_gross_wt": 0, "total_bills": 0, "total_pieces": 0,
+            # v213.247 — net bills = sale_bills − return_bills. Surface the raw
+            # counts too so directors can see who has high returns at a glance.
+            "sale_bills": 0, "return_bills": 0,
             "gold_gjw_wt": 0, "diamond_making": 0,
             "precious_making": 0, "uncut_making": 0,
             # v213.245 — per-category GROSS PROFIT surfaced at the root so
@@ -744,6 +747,8 @@ async def aggregate_salespeople_performance(
         for _s in _pb.values():
             _sale_inv = _s.pop("_inv", set())
             _ret_inv = _s.pop("_ret", set())
+            _s["sale_bills"] = len(_sale_inv)
+            _s["return_bills"] = len(_ret_inv)
             _s["total_bills"] = max(0, len(_sale_inv) - len(_ret_inv))
 
     # Per-person merged totals + per-branch GP/sales split (primary = highest GP;
@@ -757,7 +762,8 @@ async def aggregate_salespeople_performance(
         split = []
         for br, s in per_b.items():
             for fld in ("total_sales", "total_net", "total_profit", "total_true_profit",
-                        "total_gross_wt", "total_bills", "total_pieces", "gold_gjw_wt", "diamond_making",
+                        "total_gross_wt", "total_bills", "total_pieces", "sale_bills",
+                        "return_bills", "gold_gjw_wt", "diamond_making",
                         "precious_making", "uncut_making",
                         "gold_gp", "diamond_gp", "precious_gp", "uncut_gp"):
                 merged[fld] += s[fld]

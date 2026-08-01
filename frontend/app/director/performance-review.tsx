@@ -17,7 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 
-interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; gross_wt?: number; }
+interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; pieces?: number; gross_wt?: number; }
 interface ReviewRow {
   salesperson: string;
   branch: string;
@@ -36,6 +36,8 @@ interface ReviewRow {
   promo_adjustment?: number;
   true_gp?: number;
   bill_count: number;
+  return_count?: number;
+  sale_bill_count?: number;
   status: 'hit' | 'nearly' | 'missed' | 'no_target';
   categories: CatRow[];
   incentive?: {
@@ -195,7 +197,7 @@ export default function PerformanceReview() {
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP %', 'Bills', 'Pieces', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
+    const headers = ['Salesperson', 'Branch', 'Status', 'GP Actual (AED)', 'Promo Added Back (AED)', 'True GP (AED)', 'GP Target (AED)', 'GP Gap (AED)', 'Achievement %', 'GP % (net)', 'Net Bills', 'Returns', 'Pieces', 'Sales incl VAT (AED)', 'Net Sales (AED)', 'Incentive Take-home 75% (AED)',
       ...(isGlobalView ? ['Store Pool 20% (AED)', 'HO Pool 5% (AED)', 'Gross Incentive (AED)'] : [])];
     const rowsCsv = filtered.map(r => {
       const base = [
@@ -210,6 +212,7 @@ export default function PerformanceReview() {
         r.achievement_pct === null ? '' : r.achievement_pct.toFixed(1),
         r.gp_pct.toFixed(2),
         r.bill_count,
+        r.return_count ?? 0,
         r.pieces ?? 0,
         r.sales.toFixed(2),
         (r.net_sales ?? r.sales).toFixed(2),
@@ -516,6 +519,14 @@ export default function PerformanceReview() {
                             </Text>
                           </View>
                         )}
+                        {(r.return_count || 0) > 0 && (
+                          <View style={styles.returnBadge} testID={`pr-returns-${r.salesperson}-${r.branch}`} data-testid={`pr-returns-${r.salesperson}-${r.branch}`}>
+                            <Ionicons name="arrow-undo" size={9} color="#B91C1C" />
+                            <Text style={styles.returnText} numberOfLines={1}>
+                              {r.return_count} return{(r.return_count || 0) > 1 ? 's' : ''} · net {r.bill_count} bills
+                            </Text>
+                          </View>
+                        )}
                       </View>
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>GP {fmt(r.gp)}</Text>
@@ -528,7 +539,7 @@ export default function PerformanceReview() {
                           <Text style={[styles.achPct, { color: '#6B7280', fontSize: 11 }]}>no target</Text>
                         )}
                         <Text style={[styles.gpInline, { color: gpBad ? '#DC2626' : '#16A34A' }]}>
-                          GP% {r.gp_pct}%
+                          GP% {r.gp_pct}% <Text style={styles.gpNetTag}>net</Text>
                         </Text>
                       </View>
                       <Ionicons
@@ -547,7 +558,7 @@ export default function PerformanceReview() {
                   {isOpen && (
                     <View style={styles.detail}>
                       <View style={styles.detailMeta}>
-                        <Text style={styles.detailMetaItem}>📑 {r.bill_count} bills · {fmt(r.pieces ?? 0)} pcs</Text>
+                        <Text style={styles.detailMetaItem}>📑 {r.bill_count} net bills{(r.return_count || 0) > 0 ? ` (${r.sale_bill_count ?? r.bill_count} sale − ${r.return_count} return)` : ''} · {fmt(r.pieces ?? 0)} pcs</Text>
                         <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
                         <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
                       </View>
@@ -640,7 +651,7 @@ export default function PerformanceReview() {
                             )}
                           </View>
                           <Text style={[styles.catGp, { color: c.gp_pct < 0 ? '#DC2626' : c.gp_pct < 3 ? '#F59E0B' : '#16A34A' }]}>
-                            GP {c.gp_pct}%
+                            GP {c.gp_pct}% <Text style={styles.gpNetTag}>net</Text>
                           </Text>
                         </View>
                         );
@@ -743,6 +754,8 @@ const styles = StyleSheet.create({
   mismatchText: { fontSize: 9, fontWeight: '700', color: '#1D4ED8', textTransform: 'uppercase' },
   promoBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#CCFBF1', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
   promoText: { fontSize: 9.5, fontWeight: '700', color: '#0F766E' },
+  returnBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEE2E2', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
+  returnText: { fontSize: 9.5, fontWeight: '700', color: '#B91C1C' },
 
   transferBox: { backgroundColor: '#EFF6FF', borderRadius: 8, borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 10, overflow: 'hidden' },
   transferHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
@@ -762,6 +775,7 @@ const styles = StyleSheet.create({
   achCol: { width: 60, alignItems: 'flex-end' },
   achPct: { fontSize: 14, fontWeight: '800' },
   gpInline: { fontSize: 9, fontWeight: '700', marginTop: 1 },
+  gpNetTag: { fontSize: 7.5, fontWeight: '700', color: '#9CA3AF', textTransform: 'uppercase' },
   progBg: { height: 4, backgroundColor: '#F3F4F6', borderRadius: 2, marginTop: 6, overflow: 'hidden' },
   progFill: { height: 4 },
 

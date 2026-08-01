@@ -1883,6 +1883,18 @@ async def get_growth_projection(
 
 
 
+import time as _pr_time
+# ── Lightweight TTL cache for the Performance Review payload ───────────────
+# The all-branches view aggregates the whole month + every salesperson's
+# incentive, so a cold compute is a few seconds and, under concurrent preview
+# traffic, the CPU-bound roll-up can queue behind other requests on the async
+# event loop and occasionally hit the ingress timeout. The result is identical
+# for a given (year, month, viewer-scope), so we cache it briefly. 60s keeps a
+# live director view fresh while making repeat loads instant.
+_PR_CACHE: Dict[str, tuple] = {}
+_PR_TTL = 60.0
+
+
 @router.get("/targets/performance-review")
 async def get_performance_review(
     year: int = Query(...),
@@ -1898,6 +1910,13 @@ async def get_performance_review(
     Server-side branch-scoping via `employee_id`. Directors see only their
     assigned branches; superadmin/coo/md/chairman see all.
     """
+    # TTL cache — return a recent identical payload instantly (see _PR_TTL note).
+    _ck = f"{year}-{month}-{employee_id or 'ALL'}"
+    _now = _pr_time.time()
+    _hit = _PR_CACHE.get(_ck)
+    if _hit and (_now - _hit[0]) < _PR_TTL:
+        return _hit[1]
+
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch
 
     # v213.159 — Aggregate via the SHARED helper so Performance Review's Sales,
@@ -2038,6 +2057,8 @@ async def get_performance_review(
             "promo_adjustment": round(s.get("promo_adjustment", 0), 2),
             "gp_pct": gp_pct,
             "bill_count": s["total_bills"],
+            "return_count": int(s.get("return_bills", 0)),
+            "sale_bill_count": int(s.get("sale_bills", s["total_bills"])),
             "status": status,
             "categories": cats,
             "incentive": {
@@ -2114,7 +2135,7 @@ async def get_performance_review(
         for k in ("total_incentive", "store_pool", "ho_pool", "gross"):
             b[k] = round(b[k], 2)
 
-    return {
+    _payload = {
         "year": year,
         "month": month,
         "metric": "gp",  # achievement is now driven by GP, not sales
@@ -2140,6 +2161,8 @@ async def get_performance_review(
         "branch_incentives": branch_incentives,
         "unmatched_targets": unmatched_targets,
     }
+    _PR_CACHE[_ck] = (_now, _payload)
+    return _payload
 
 
 # ============ INCENTIVE CALCULATION ============
