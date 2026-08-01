@@ -215,6 +215,36 @@ export default function PerformanceReview() {
     finally { setHistoryLoading(false); }
   };
 
+  const [promoDrill, setPromoDrill] = useState<{ branch: string } | null>(null);
+  const [promoDrillData, setPromoDrillData] = useState<any>(null);
+  const [promoDrillLoading, setPromoDrillLoading] = useState(false);
+  const openPromoDrill = async (branch: string) => {
+    setPromoDrill({ branch }); setPromoDrillData(null); setPromoDrillLoading(true);
+    try {
+      const eid = user?.employee_id || '';
+      const res = await api.get(`/sales-dashboard/targets/promo-pieces?year=${year}&month=${month}&branch=${encodeURIComponent(branch)}&employee_id=${eid}`);
+      setPromoDrillData(res.data);
+    } catch (e) { setPromoDrillData({ error: true }); }
+    finally { setPromoDrillLoading(false); }
+  };
+
+  const exportHistoryCsv = () => {
+    if (!historyData?.history?.length || !historyModal) return;
+    const headers = ['Month', 'Net Bills', 'Returns', 'GP % (net)'];
+    const rowsCsv = historyData.history.map((h: any) =>
+      [`${MONTHS[(h.month - 1 + 12) % 12]}-${h.year}`, h.bills, h.returns ?? '', h.gp_pct].join(','));
+    const csv = [headers.join(','), ...rowsCsv].join('\n');
+    const filename = `trend_${historyModal.sp.replace(/\s+/g, '-')}_${historyData.months}mo.csv`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.setAttribute('download', filename);
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }
+  };
+
   const load = useCallback(async () => {
     try {
       const eid = user?.employee_id || '';
@@ -503,11 +533,18 @@ export default function PerformanceReview() {
               <Text style={styles.promoRollupHead}>💸 Promo added back by store — biggest give-away first</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promoRollupRow}>
                 {promoByBranch.map((p, i) => (
-                  <View key={p.branch} style={[styles.promoStoreCard, i === 0 && styles.promoStoreCardTop]} testID={`pr-promo-store-${p.branch}`} data-testid={`pr-promo-store-${p.branch}`}>
+                  <TouchableOpacity
+                    key={p.branch}
+                    style={[styles.promoStoreCard, i === 0 && styles.promoStoreCardTop]}
+                    onPress={() => openPromoDrill(p.branch)}
+                    activeOpacity={0.7}
+                    testID={`pr-promo-store-${p.branch}`}
+                    data-testid={`pr-promo-store-${p.branch}`}
+                  >
                     <Text style={styles.promoStoreName} numberOfLines={1}>{p.branch}</Text>
                     <Text style={[styles.promoStoreVal, i === 0 && { color: '#B45309' }]}>AED {fmt(p.promo)}</Text>
-                    <Text style={styles.promoStoreMeta}>{p.count} piece{p.count === 1 ? '' : 's'}</Text>
-                  </View>
+                    <Text style={styles.promoStoreMeta}>{p.count} piece{p.count === 1 ? '' : 's'} · tap ›</Text>
+                  </TouchableOpacity>
                 ))}
               </ScrollView>
             </View>
@@ -637,6 +674,8 @@ export default function PerformanceReview() {
               const ach = r.achievement_pct;
               const tone = ach === null ? '#6B7280' : ach >= 95 ? '#16A34A' : ach >= 70 ? '#F59E0B' : '#DC2626';
               const gpBad = r.gp_pct < 3;
+              const retJump = (r.return_count || 0) - (r.prev_return_count || 0);
+              const returnsAlert = (r.prev_return_count !== null && r.prev_return_count !== undefined) && retJump >= 2 && (r.return_count || 0) >= 2;
               return (
                 <View key={rowKey} style={styles.row} testID={`pr-row-${r.salesperson}-${r.branch}`} data-testid={`pr-row-${r.salesperson}-${r.branch}`}>
                   <TouchableOpacity onPress={() => setOpenSp(isOpen ? null : rowKey)} activeOpacity={0.7}>
@@ -682,6 +721,14 @@ export default function PerformanceReview() {
                             </Text>
                             <Ionicons name="chevron-forward" size={9} color="#B91C1C" />
                           </TouchableOpacity>
+                        )}
+                        {returnsAlert && (
+                          <View style={styles.retAlertBadge} testID={`pr-returns-alert-${r.salesperson}-${r.branch}`} data-testid={`pr-returns-alert-${r.salesperson}-${r.branch}`}>
+                            <Ionicons name="warning" size={9} color="#fff" />
+                            <Text style={styles.retAlertText} numberOfLines={1}>
+                              Returns up +{retJump} vs {r.prev_month ? MONTHS[(r.prev_month.month - 1 + 12) % 12] : 'last mo'} ({r.prev_return_count}→{r.return_count})
+                            </Text>
+                          </View>
                         )}
                       </View>
                       <View style={styles.numCol}>
@@ -910,9 +957,17 @@ export default function PerformanceReview() {
           <View style={styles.modalCard}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle} numberOfLines={1}>📈 6-month trend · {historyModal?.sp}</Text>
-              <TouchableOpacity onPress={() => setHistoryModal(null)} testID="pr-history-modal-close" data-testid="pr-history-modal-close">
-                <Ionicons name="close" size={22} color="#334155" />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                {Platform.OS === 'web' && historyData?.history?.length ? (
+                  <TouchableOpacity onPress={exportHistoryCsv} testID="pr-history-export" data-testid="pr-history-export" style={styles.historyExportBtn}>
+                    <Ionicons name="download-outline" size={13} color="#fff" />
+                    <Text style={styles.historyExportText}>CSV</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity onPress={() => setHistoryModal(null)} testID="pr-history-modal-close" data-testid="pr-history-modal-close">
+                  <Ionicons name="close" size={22} color="#334155" />
+                </TouchableOpacity>
+              </View>
             </View>
             {historyLoading ? (
               <ActivityIndicator color={Colors.primary} style={{ margin: 28 }} />
@@ -928,6 +983,47 @@ export default function PerformanceReview() {
             ) : (
               <Text style={styles.modalSub}>No history available.</Text>
             ))}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Promo Store Drilldown modal */}
+      <Modal visible={!!promoDrill} transparent animationType="fade" onRequestClose={() => setPromoDrill(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle} numberOfLines={1}>💸 Promo given · {promoDrill?.branch}</Text>
+              <TouchableOpacity onPress={() => setPromoDrill(null)} testID="pr-promo-drill-close" data-testid="pr-promo-drill-close">
+                <Ionicons name="close" size={22} color="#334155" />
+              </TouchableOpacity>
+            </View>
+            {promoDrillLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ margin: 28 }} />
+            ) : promoDrillData?.error ? (
+              <Text style={styles.modalErr}>Couldn&apos;t load pieces. Please try again.</Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 460 }}>
+                <Text style={styles.modalSub}>
+                  {promoDrillData?.count || 0} zero-making piece{(promoDrillData?.count || 0) === 1 ? '' : 's'} · AED {fmt(promoDrillData?.total_promo || 0)} added back · {MONTHS_FULL[month - 1]} {year}
+                </Text>
+                {(promoDrillData?.pieces || []).map((pc: any, i: number) => (
+                  <View key={i} style={styles.promoPieceCard} testID={`pr-promo-piece-${i}`} data-testid={`pr-promo-piece-${i}`}>
+                    <View style={styles.retHead}>
+                      <Text style={styles.retInv} numberOfLines={1}>{pc.product || pc.article_type} <Text style={{ color: '#94A3B8', fontWeight: '600' }}>({pc.article_type})</Text></Text>
+                      <Text style={styles.promoPieceAmt}>+AED {fmt(pc.promo)}</Text>
+                    </View>
+                    <Text style={styles.retMeta}>
+                      {pc.barcode} · {pc.sales_person} · {dmy(pc.date)}
+                      {pc.making_discount_pct != null ? ` · ${pc.making_discount_pct}% making disc` : ''}
+                      {pc.source === 'auto' ? ' · auto ≥90%' : ' · manual'}
+                    </Text>
+                  </View>
+                ))}
+                {(!promoDrillData?.pieces || promoDrillData.pieces.length === 0) && (
+                  <Text style={styles.modalSub}>No zero-making pieces found.</Text>
+                )}
+              </ScrollView>
+            )}
           </View>
         </View>
       </Modal>
@@ -1024,6 +1120,8 @@ const styles = StyleSheet.create({
   promoText: { fontSize: 9.5, fontWeight: '700', color: '#0F766E' },
   returnBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEE2E2', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginTop: 3, alignSelf: 'flex-start' },
   returnText: { fontSize: 9.5, fontWeight: '700', color: '#B91C1C' },
+  retAlertBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#DC2626', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 2, marginTop: 3, alignSelf: 'flex-start' },
+  retAlertText: { fontSize: 9.5, fontWeight: '800', color: '#fff' },
 
   transferBox: { backgroundColor: '#EFF6FF', borderRadius: 8, borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 10, overflow: 'hidden' },
   transferHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
@@ -1135,4 +1233,8 @@ const styles = StyleSheet.create({
   histVal: { fontSize: 10, fontWeight: '800', color: '#334155', marginBottom: 3 },
   histBar: { width: 22, borderRadius: 3 },
   histMonth: { fontSize: 9.5, color: '#94A3B8', fontWeight: '700', marginTop: 4 },
+  historyExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  historyExportText: { fontSize: 11, fontWeight: '800', color: '#fff' },
+  promoPieceCard: { backgroundColor: '#FFFBEB', borderRadius: 10, padding: 10, marginBottom: 8, borderLeftWidth: 3, borderLeftColor: '#D97706' },
+  promoPieceAmt: { fontSize: 13, fontWeight: '800', color: '#B45309' },
 });

@@ -111,20 +111,27 @@ function _renderExUI(c){
   if(!_exLog.length){
     html += '<p style="color:#888;font-size:13px" data-testid="ex-log-empty">No changes recorded yet.</p>';
   } else {
+    const _activeSet = new Set((_exBarcodes||[]).map(b => (b.barcode||'')));
     html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="ex-log-table">';
     html += '<thead><tr style="background:#f6f6f6;text-align:left">'
           + '<th style="padding:8px">When</th><th style="padding:8px">Action</th>'
-          + '<th style="padding:8px">Barcode</th><th style="padding:8px">By</th><th style="padding:8px">Note</th></tr></thead><tbody>';
+          + '<th style="padding:8px">Barcode</th><th style="padding:8px">By</th><th style="padding:8px">Note</th><th style="padding:8px">Undo</th></tr></thead><tbody>';
     _exLog.forEach(l => {
       const removed = l.action === 'removed';
       const badge = '<span style="display:inline-block;background:'+(removed?'#FEE2E2':'#DCFCE7')+';color:'+(removed?'#B91C1C':'#166534')+';font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px">'
         + (removed?'Removed':'Added') + '</span>';
+      const canRestore = removed && !_activeSet.has(l.barcode);
+      const undoCell = canRestore
+        ? '<button class="btn" style="background:#166534;color:#fff;padding:3px 10px;font-size:12px;border:none;border-radius:6px;cursor:pointer" '
+          + 'data-testid="ex-restore-'+_exEsc(l.barcode)+'" onclick="_exRestore(\''+_exEsc(l.barcode)+'\')">Restore</button>'
+        : (removed ? '<span style="color:#94A3B8;font-size:11px">re-added</span>' : '—');
       html += '<tr style="border-top:1px solid #eee" data-testid="ex-log-row-'+_exEsc(l.barcode)+'-'+_exEsc(l.action)+'">'
         + '<td style="padding:8px;color:#888;white-space:nowrap">'+(l.at?_exEsc(fmtDate(l.at)):'—')+'</td>'
         + '<td style="padding:8px">'+badge+'</td>'
         + '<td style="padding:8px;font-family:monospace;font-weight:600">'+_exEsc(l.barcode)+'</td>'
         + '<td style="padding:8px;color:#555">'+_exEsc(l.by_name||l.by||'—')+'</td>'
         + '<td style="padding:8px;color:#888">'+_exEsc(l.note||'—')+'</td>'
+        + '<td style="padding:8px">'+undoCell+'</td>'
         + '</tr>';
     });
     html += '</tbody></table>';
@@ -177,6 +184,19 @@ async function _exRemove(bc){
     if(!res.ok) throw new Error(data.detail || ('HTTP '+res.status));
     await renderIncentiveExemptions(document.getElementById('content'));
   } catch(e){ alert('Remove failed: '+e.message); }
+}
+
+async function _exRestore(bc){
+  if(!confirm('Restore '+bc+' to the exempt list? Its making/stone cost will be protected (added back to the salesman GP) again.')) return;
+  try {
+    const res = await fetch(API + '/incentive-exemptions/barcodes?employee_id=' + encodeURIComponent(currentUser.employee_id), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ barcodes: bc, note: 'Restored from change log' })
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail || ('HTTP '+res.status));
+    await renderIncentiveExemptions(document.getElementById('content'));
+  } catch(e){ alert('Restore failed: '+e.message); }
 }
 
 async function _exLoadReport(allTime){

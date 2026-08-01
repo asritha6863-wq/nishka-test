@@ -594,10 +594,11 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
             c = months_map.get(f"{yy:04d}-{mm:02d}")
             if c:
                 bills = max(0, len(c["sale"]) - len(c["ret"]))
+                returns = len(c["ret"])
                 gp_pct = round(c["gp"] / c["net"] * 100, 2) if c["net"] else 0.0
             else:
-                bills, gp_pct = 0, 0.0
-            hist.append({"year": yy, "month": mm, "bills": bills, "gp_pct": gp_pct})
+                bills, returns, gp_pct = 0, 0, 0.0
+            hist.append({"year": yy, "month": mm, "bills": bills, "returns": returns, "gp_pct": gp_pct})
         out[key] = hist
     return out, ym_list
 

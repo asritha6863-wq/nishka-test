@@ -1892,7 +1892,7 @@ import time as _pr_time
 # for a given (year, month, viewer-scope), so we cache it briefly. 60s keeps a
 # live director view fresh while making repeat loads instant.
 _PR_CACHE: Dict[str, tuple] = {}
-_PR_TTL = 60.0
+_PR_TTL = 180.0
 
 
 def clear_performance_review_cache():
@@ -2008,7 +2008,7 @@ async def get_performance_review(
         # points show the trend. `_prev` = the month before this one.
         _hist = list(history_map.get(name_up) or [])
         if _hist:
-            _hist[-1] = {**_hist[-1], "bills": s["total_bills"], "gp_pct": gp_pct}
+            _hist[-1] = {**_hist[-1], "bills": s["total_bills"], "gp_pct": gp_pct, "returns": int(s.get("return_bills", 0))}
         _prev = _hist[-2] if len(_hist) >= 2 else None
 
         if target == 0:
@@ -2084,6 +2084,7 @@ async def get_performance_review(
             "prev_month": {"year": _prev["year"], "month": _prev["month"]} if _prev else {"year": _py, "month": _pm},
             "prev_bill_count": _prev["bills"] if _prev else None,
             "prev_gp_pct": _prev["gp_pct"] if _prev else None,
+            "prev_return_count": _prev.get("returns") if _prev else None,
             "history": _hist,
             "status": status,
             "categories": cats,
@@ -2162,19 +2163,27 @@ async def get_performance_review(
         for k in ("total_incentive", "store_pool", "ho_pool", "gross", "promo"):
             b[k] = round(b[k], 2)
 
-    # Feature: Promo Cost by Store — leadership rollup of promo added-back per
-    # store, biggest give-away first, with how many pieces drove it.
-    _promo_by_branch: dict = {}
-    for r in results:
-        p = r.get("promo_adjustment") or 0
-        if p <= 0:
-            continue
-        cell = _promo_by_branch.setdefault(r["branch"] or "—", {"branch": r["branch"] or "—", "promo": 0.0, "count": 0})
-        cell["promo"] += p
-        cell["count"] += 1
-    promo_by_branch = sorted(_promo_by_branch.values(), key=lambda x: x["promo"], reverse=True)
-    for c in promo_by_branch:
-        c["promo"] = round(c["promo"], 2)
+    # Feature: Promo Cost by Store — per SALE-LOCATION branch via the SAME
+    # per-line delta (incentive GP − true store GP) as /targets/promo-pieces, so
+    # tapping a store total reveals the exact pieces that sum to it. Grand total
+    # equals summary.total_promo_added_back.
+    from helpers.incentive_exempt import get_exempt_barcodes as _geb, get_zero_making_threshold as _gzt
+    _pf = f"{year:04d}-{month:02d}-01"
+    _pt = f"{year:04d}-{month:02d}-31"
+    _pmatch: dict = {"date": {"$gte": _pf, "$lte": _pt}}
+    _allowed_pb = await get_user_allowed_branches(db, employee_id) if employee_id else None
+    if _allowed_pb is not None:
+        _pmatch["branch"] = {"$in": list(_allowed_pb)}
+    _promo_pipeline = [
+        {"$match": _pmatch},
+        {"$addFields": {"_promo": {"$subtract": [build_incentive_gp_expr(await _geb(), await _gzt()), SAFE_GP_EXPR]}}},
+        {"$match": {"_promo": {"$gt": 0.01}}},
+        {"$group": {"_id": "$branch", "promo": {"$sum": "$_promo"}, "count": {"$sum": 1}}},
+        {"$sort": {"promo": -1}},
+    ]
+    promo_by_branch = []
+    async for _pr in db[SALES_COL].aggregate(_promo_pipeline):
+        promo_by_branch.append({"branch": _pr["_id"] or "—", "promo": round(_pr["promo"], 2), "count": _pr["count"]})
 
     _payload = {
         "year": year,
@@ -2206,6 +2215,50 @@ async def get_performance_review(
     }
     _PR_CACHE[_ck] = (_now, _payload)
     return _payload
+
+
+@router.get("/targets/promo-pieces")
+async def get_promo_pieces(
+    year: int = Query(...),
+    month: int = Query(...),
+    branch: str = Query(...),
+    employee_id: Optional[str] = Query(None),
+):
+    """Feature: Promo Store Drilldown — the exact pieces at a store whose making/
+    stone cost was added back into incentive GP (zero-making promo). Computed as
+    the per-line delta (incentive GP − true store GP), so it decomposes exactly
+    into the store's `promo_by_branch` total."""
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold
+    exempt = await get_exempt_barcodes()
+    thr = await get_zero_making_threshold()
+    inc_expr = build_incentive_gp_expr(exempt, thr)
+    from_date = f"{year:04d}-{month:02d}-01"
+    to_date = f"{year:04d}-{month:02d}-31"
+    pipeline = [
+        {"$match": {"date": {"$gte": from_date, "$lte": to_date}, "branch": branch}},
+        {"$addFields": {"_promo": {"$subtract": [inc_expr, SAFE_GP_EXPR]}}},
+        {"$match": {"_promo": {"$gt": 0.01}}},
+        {"$project": {
+            "_id": 0, "barcode": 1, "product": 1, "article_type": 1, "sales_person": 1,
+            "date": 1, "net_amount": 1, "making_cost": 1, "stone_cost": 1,
+            "making_amount": 1, "collected_making": 1, "pcs": 1, "promo": "$_promo",
+        }},
+        {"$sort": {"promo": -1}},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    exempt_set = set(exempt or [])
+    for r in rows:
+        r["promo"] = round(float(r.get("promo") or 0), 2)
+        ma = float(r.get("making_amount") or 0)
+        cm = float(r.get("collected_making") or 0)
+        r["making_discount_pct"] = round((ma - cm) / ma * 100, 1) if ma else None
+        r["source"] = "manual" if (r.get("barcode") or "").strip() in exempt_set else "auto"
+    return {
+        "branch": branch, "year": year, "month": month,
+        "count": len(rows),
+        "total_promo": round(sum(r["promo"] for r in rows), 2),
+        "pieces": rows,
+    }
 
 
 @router.get("/targets/returns")
