@@ -429,6 +429,8 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
     allowed = await get_user_allowed_branches(db, employee_id)  # None => all (HQ)
     allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
     data = await _build_payout_data_cached(year, month)
+    dist = await db[DIST_COLLECTION].find_one({"_id": DIST_ID}) or {}
+    meta_all = dist.get("store_recipients_meta") or {}
 
     stores = []
     for st in data.get("stores", []):
@@ -438,10 +440,12 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
         recips = st.get("recipients") or []
         if not recips:
             continue
+        m = meta_all.get(st.get("branch") or "")
         stores.append({
             "branch": st.get("branch"),
             "pool_total": round(float(st.get("store_pool") or 0), 2),
             "recipients": recips,
+            "last_edited": ({"by_name": m.get("by_name"), "at": m.get("at")} if (m and allowed_norm is None) else None),
         })
     stores.sort(key=lambda x: (x.get("branch") or ""))
 
@@ -469,7 +473,7 @@ async def update_store_recipients(employee_id: str = Query(...), payload: Dict =
     person shares the remainder equally (existing behaviour). Store total must be
     <= 100 (leftover pool stays unallocated). Clears the payout cache so the
     change reflects immediately across the audit / payout sheet."""
-    await _verify(employee_id)
+    actor = await _verify(employee_id)
     branch = (payload.get("branch") or "").strip()
     if not branch:
         raise HTTPException(400, "branch is required")
@@ -477,39 +481,99 @@ async def update_store_recipients(employee_id: str = Query(...), payload: Dict =
         raise HTTPException(400, "Unsupported branch name")
     recips_in = payload.get("recipients") or []
     clean: List[dict] = []
+    snapshot: List[dict] = []   # full after-state (name + new pct) for the audit log
+    changes: List[dict] = []    # only the recipients whose % actually changed
     total = 0.0
+
+    def _norm_pct(v):
+        if v is None or v == "":
+            return None
+        try:
+            return round(float(v), 4)
+        except (TypeError, ValueError):
+            return None
+
     for r in recips_in:
         eid = str(r.get("employee_id") or "").strip()
         if not eid:
             continue
+        name = str(r.get("name") or "").strip() or eid
+        old_pct = _norm_pct(r.get("old_pct"))
         pct = r.get("pct")
         if pct is None or pct == "":
             clean.append({"employee_id": eid})   # blank => shares remainder equally
-            continue
-        try:
-            pv = round(float(pct), 4)
-        except (TypeError, ValueError):
-            raise HTTPException(400, f"Invalid % for {eid}")
-        if pv < 0 or pv > 100:
-            raise HTTPException(400, f"% for {eid} must be between 0 and 100")
-        clean.append({"employee_id": eid, "pct": pv})
-        total += pv
+            new_pct = None
+        else:
+            try:
+                pv = round(float(pct), 4)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"Invalid % for {eid}")
+            if pv < 0 or pv > 100:
+                raise HTTPException(400, f"% for {eid} must be between 0 and 100")
+            clean.append({"employee_id": eid, "pct": pv})
+            total += pv
+            new_pct = pv
+        snapshot.append({"employee_id": eid, "name": name, "pct": new_pct})
+        # A "change" = the displayed old % differs from the new % (tolerance 0.01).
+        if abs((old_pct or 0.0) - (new_pct or 0.0)) > 0.01:
+            changes.append({"employee_id": eid, "name": name, "old_pct": old_pct, "new_pct": new_pct})
+
     total = round(total, 2)
     if total > 100.0001:
         raise HTTPException(400, f"Store {branch} recipients total {total}% — cannot exceed 100%")
+
     now = datetime.now(timezone.utc).isoformat()
+    editor_name = (actor.get("name") or actor.get("full_name")
+                   or actor.get("display_name") or employee_id)
     await db[DIST_COLLECTION].update_one(
         {"_id": DIST_ID},
-        {"$set": {f"store_recipients.{branch}": clean, "updated_at": now, "updated_by": employee_id}},
+        {"$set": {
+            f"store_recipients.{branch}": clean,
+            # Per-store "last edited" stamp (for the quick caption on the panel).
+            f"store_recipients_meta.{branch}": {"by": employee_id, "by_name": editor_name, "at": now},
+            "updated_at": now, "updated_by": employee_id,
+        }},
         upsert=True,
     )
+    # Append to the immutable audit trail so HR can trace every distribution edit.
+    try:
+        await db["incentive_pool_audit"].insert_one({
+            "branch": branch,
+            "changed_by": employee_id,
+            "changed_by_name": editor_name,
+            "changed_at": now,
+            "total_pct": total,
+            "changes": changes,          # before -> after diff (only what moved)
+            "recipients_after": snapshot,  # full after-state
+        })
+    except Exception as e:   # never fail the save because the log write hiccuped
+        logger.warning("pool-audit log write failed for %s: %s", branch, e)
+
     clear_payout_cache()
     return {
         "success": True,
         "branch": branch,
         "total_pct": total,
+        "changed_count": len(changes),
         "warning": None if abs(total - 100.0) < 0.01 else f"Store total is {total}% (not 100%); the leftover pool stays unallocated.",
     }
+
+
+@router.get("/store-recipients/history")
+async def store_recipients_history(branch: str = Query(...), employee_id: str = Query(...),
+                                   limit: int = Query(50, ge=1, le=200)):
+    """HQ-only (SuperAdmin / HR / admin): the full edit trace for ONE store's
+    pool %s — every save recorded by `PUT /store-recipients`, newest first,
+    each with who/when + the before→after diff. Powers the 'View history'
+    link under each store card on the Incentive Audit Pool Recipients panel."""
+    await _verify(employee_id)
+    if "." in (branch or ""):
+        raise HTTPException(400, "Unsupported branch name")
+    cur = db["incentive_pool_audit"].find(
+        {"branch": branch}, {"_id": 0}
+    ).sort("changed_at", -1).limit(limit)
+    events = await cur.to_list(length=limit)
+    return {"branch": branch, "count": len(events), "events": events}
 
 
 async def _slip_self_or_mgmt(requester_id: str, employee_id: str):

@@ -20,6 +20,22 @@ const MONTHS = [
   'July','August','September','October','November','December',
 ];
 
+// DD/MM/YYYY HH:mm in UAE time (Asia/Dubai) for the pool audit trail.
+const fmtDubai = (iso?: string | null): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(d).reduce((a: any, p) => { a[p.type] = p.value; return a; }, {});
+    return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
+  } catch {
+    return d.toLocaleString('en-GB');
+  }
+};
+
 type AuditRow = {
   employee_id: string | null;
   name: string;
@@ -239,6 +255,27 @@ export default function IncentiveAuditPage() {
   const [savingPool, setSavingPool] = useState(false);
   const [storePayout, setStorePayout] = useState<string | null>(null);
 
+  // Pool audit trail (HQ only) — full edit history for one store's pool %s.
+  const [poolHistBranch, setPoolHistBranch] = useState<string | null>(null);
+  const [poolHist, setPoolHist] = useState<any[]>([]);
+  const [poolHistLoading, setPoolHistLoading] = useState(false);
+
+  const openPoolHistory = useCallback(async (branch: string) => {
+    setPoolHistBranch(branch);
+    setPoolHist([]);
+    setPoolHistLoading(true);
+    try {
+      const r = await api.get('/incentive-pool/store-recipients/history', {
+        params: { branch, employee_id: user?.employee_id },
+      });
+      setPoolHist(r.data?.events || []);
+    } catch (e: any) {
+      setPoolHist([]);
+    } finally {
+      setPoolHistLoading(false);
+    }
+  }, [user?.employee_id]);
+
   const canEditPool = !poolRecips?.scoped && (
     ['superadmin', 'hr'].includes(String(user?.role || '').toLowerCase()) || !!(user as any)?.is_admin
   );
@@ -254,7 +291,12 @@ export default function IncentiveAuditPage() {
     const recipients = (st.recipients || []).map((r: any) => {
       const raw = editPcts[String(r.employee_id)];
       const num = raw === '' || raw == null ? null : Number(raw);
-      return { employee_id: String(r.employee_id), pct: num == null || isNaN(num) ? null : num };
+      return {
+        employee_id: String(r.employee_id),
+        name: r.name,
+        old_pct: r.pct == null ? null : Number(r.pct),
+        pct: num == null || isNaN(num) ? null : num,
+      };
     });
     setSavingPool(true);
     try {
@@ -888,6 +930,19 @@ export default function IncentiveAuditPage() {
                         </View>
                       </View>
                     ) : null}
+                    {canEditPool && !editing ? (
+                      <View style={styles.poolAuditRow} testID={`audit-pool-lastedit-${st.branch}`}>
+                        <Ionicons name="time-outline" size={11} color="#94A3B8" />
+                        <Text style={styles.poolAuditText} numberOfLines={1}>
+                          {st.last_edited?.at
+                            ? `Last edited by ${st.last_edited.by_name || '—'} on ${fmtDubai(st.last_edited.at)}`
+                            : 'No edits recorded yet'}
+                        </Text>
+                        <TouchableOpacity onPress={() => openPoolHistory(st.branch)} testID={`audit-pool-history-btn-${st.branch}`} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                          <Text style={styles.poolAuditLink}>View history ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}
@@ -906,6 +961,53 @@ export default function IncentiveAuditPage() {
             </ScrollView>
             <View style={styles.modalActions}>
               <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setPoolPanelOpen(false)} testID="audit-pool-panel-close">
+                <Text style={styles.modalBtnGhostText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* POOL AUDIT TRAIL modal — full edit history (who/when + before→after) */}
+      <Modal visible={!!poolHistBranch} transparent animationType="fade" onRequestClose={() => setPoolHistBranch(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="audit-pool-history-modal">
+            <View style={styles.modalHeader}>
+              <Ionicons name="time" size={20} color={Colors.primary} />
+              <Text style={styles.modalTitle}>Pool edit history — {poolHistBranch}</Text>
+            </View>
+            <Text style={styles.bdMeta}>Every change to this store&apos;s pool %s, newest first — who, when and what moved.</Text>
+            {poolHistLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 20 }} />
+            ) : (
+              <ScrollView style={{ maxHeight: 380 }}>
+                {poolHist.length === 0 ? (
+                  <Text style={styles.modalBody} testID="audit-pool-history-empty">No edits recorded yet for {poolHistBranch}. Changes will appear here after the next save.</Text>
+                ) : poolHist.map((ev: any, i: number) => (
+                  <View key={i} style={styles.poolHistCard} testID={`audit-pool-history-row-${i}`}>
+                    <View style={styles.poolHistHead}>
+                      <Ionicons name="person-circle-outline" size={14} color={Colors.primary} />
+                      <Text style={styles.poolHistWho} numberOfLines={1}>{ev.changed_by_name || ev.changed_by}</Text>
+                      <Text style={styles.poolHistWhen}>{fmtDubai(ev.changed_at)}</Text>
+                    </View>
+                    {(ev.changes || []).length === 0 ? (
+                      <Text style={styles.poolHistNoChange}>Saved with no % changes (total {Number(ev.total_pct || 0).toFixed(2)}%)</Text>
+                    ) : (ev.changes || []).map((c: any, j: number) => (
+                      <View key={j} style={styles.poolHistDiffRow}>
+                        <Text style={styles.poolHistName} numberOfLines={1}>{c.name || c.employee_id}</Text>
+                        <Text style={styles.poolHistDiff}>
+                          <Text style={styles.poolHistOld}>{c.old_pct == null ? 'auto' : `${c.old_pct}%`}</Text>
+                          <Text style={styles.poolHistArrow}>  →  </Text>
+                          <Text style={styles.poolHistNew}>{c.new_pct == null ? 'auto' : `${c.new_pct}%`}</Text>
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setPoolHistBranch(null)} testID="audit-pool-history-close">
                 <Text style={styles.modalBtnGhostText}>Close</Text>
               </TouchableOpacity>
             </View>
@@ -1154,6 +1256,20 @@ const styles = StyleSheet.create({
   poolEditTotalOk: { color: '#0F766E' },
   poolEditTotalWarn: { color: '#B45309' },
   poolEditTotalBad: { color: '#B91C1C' },
+  poolAuditRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, borderTopWidth: 1, borderTopColor: '#EEF2F6', paddingTop: 7 },
+  poolAuditText: { flex: 1, fontSize: 10.5, color: '#94A3B8', fontStyle: 'italic' },
+  poolAuditLink: { fontSize: 11, fontWeight: '800', color: Colors.primary },
+  poolHistCard: { backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  poolHistHead: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 6 },
+  poolHistWho: { flex: 1, fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary },
+  poolHistWhen: { fontSize: 10.5, color: Colors.textSecondary },
+  poolHistNoChange: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic' },
+  poolHistDiffRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 3 },
+  poolHistName: { flex: 1, fontSize: 12, color: Colors.textPrimary },
+  poolHistDiff: { fontSize: 12, fontWeight: '700' },
+  poolHistOld: { color: '#B91C1C', textDecorationLine: 'line-through' },
+  poolHistArrow: { color: '#94A3B8' },
+  poolHistNew: { color: '#0F766E' },
   spHeadRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, borderBottomWidth: 2, borderBottomColor: '#0F766E' },
   spHeadTxt: { fontWeight: '800', color: Colors.textSecondary, fontSize: 11 },
   spRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
