@@ -143,23 +143,50 @@ GUARDED_RAW_GP_EXPR = {
 # ============================================================================
 
 
-def _exempt_cost_expr(field: str, exempt_barcodes):
+def _exempt_cost_expr(field: str, exempt_barcodes, zero_making_threshold_pct=None):
     """Aggregation expr for a cost field (making_cost / stone_cost) forced to 0
-    for incentive-EXEMPT barcodes; otherwise the stored cost passes through.
-    Empty list -> exactly `{"$ifNull": ["$<field>", 0]}` (no behaviour change)."""
+    for incentive-EXEMPT items; otherwise the stored cost passes through.
+
+    An item is exempt when EITHER:
+      • its barcode is on the MANUAL exempt list, OR
+      • (AUTO, v213.253) it is a GOLD piece (GJW/GCGB) whose MAKING discount is
+        >= `zero_making_threshold_pct` (default 90%) — i.e. the making charge was
+        effectively given away, so its below-cost loss must NOT drag down the
+        salesman's incentive GP earned from other products. The TRUE store GP
+        (Sales Dashboard, SAFE_GP_EXPR / GUARDED_RAW_GP_EXPR) is unaffected.
+
+    Empty list + no/zero threshold -> exactly `{"$ifNull": ["$<field>", 0]}`
+    (byte-identical to SAFE_GP_EXPR, no behaviour change)."""
     base = {"$ifNull": ["$" + field, 0]}
+    conds = []
     bc = list(exempt_barcodes or [])
-    if not bc:
+    if bc:
+        conds.append({"$in": ["$barcode", bc]})
+    if zero_making_threshold_pct and float(zero_making_threshold_pct) > 0:
+        frac = float(zero_making_threshold_pct) / 100.0
+        # gold piece whose making discount >= threshold, i.e.
+        #   collected_making <= making_amount * (1 - frac)   [making_amount > 0]
+        conds.append({"$and": [
+            {"$in": ["$article_type", ["GJW", "GCGB"]]},
+            {"$gt": [{"$ifNull": ["$making_amount", 0]}, 0]},
+            {"$lte": [
+                {"$ifNull": ["$collected_making", 0]},
+                {"$multiply": [{"$ifNull": ["$making_amount", 0]}, (1.0 - frac)]},
+            ]},
+        ]})
+    if not conds:
         return base
-    return {"$cond": [{"$in": ["$barcode", bc]}, 0, base]}
+    cond = conds[0] if len(conds) == 1 else {"$or": conds}
+    return {"$cond": [cond, 0, base]}
 
 
-def build_incentive_gp_expr(exempt_barcodes=None):
+def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None):
     """SAFE_GP_EXPR variant used ONLY for salesman-incentive GP. Making & stone
-    cost are 0 for exempt barcodes. Identical to SAFE_GP_EXPR when the list is
-    empty."""
-    mc = _exempt_cost_expr("making_cost", exempt_barcodes)
-    sc = _exempt_cost_expr("stone_cost", exempt_barcodes)
+    cost are 0 for exempt items (manual barcode list OR gold pieces whose making
+    discount >= `zero_making_threshold_pct`). Identical to SAFE_GP_EXPR when the
+    list is empty AND no threshold is given."""
+    mc = _exempt_cost_expr("making_cost", exempt_barcodes, zero_making_threshold_pct)
+    sc = _exempt_cost_expr("stone_cost", exempt_barcodes, zero_making_threshold_pct)
     return {
         "$let": {
             "vars": {

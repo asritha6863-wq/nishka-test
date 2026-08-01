@@ -48,6 +48,7 @@ _BRANCH_ALIAS_MAP = {
     "SAFARI MALL SHARJAH": "SAFARI MALL",
     "SAFARI": "SAFARI MALL",
     "HEAD OFFICE": "HO",
+    "HEADOFFICE": "HO",
     "HO": "HO",
 }
 
@@ -105,7 +106,13 @@ async def get_director_branch_codes(db, employee_id: Optional[str]) -> List[str]
     if not employee_id:
         return []
     out: List[str] = []
-    async for b in db.branches.find({"director_id": employee_id}, {"_id": 0, "branch_id": 1}):
+    # Skip INACTIVE branches — a stale directorship of a closed branch (e.g. an
+    # inactive MEENA BAZAR) must never trap a director's scope to a dead branch
+    # with zero data (which made their dashboards show nothing).
+    async for b in db.branches.find(
+        {"director_id": employee_id, "status": {"$ne": "inactive"}},
+        {"_id": 0, "branch_id": 1},
+    ):
         bid = b.get("branch_id")
         if bid:
             out.append(normalize_branch(bid))

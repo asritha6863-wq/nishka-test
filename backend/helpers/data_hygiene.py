@@ -28,6 +28,14 @@ MERGE_DEPARTMENTS = {
     "SALES": "RETAIL SALES",
 }
 
+# Near-duplicate BRANCH spellings to merge: legacy → canonical. Employees are
+# reassigned, any directorship/managership is migrated onto the canonical branch
+# (only when it lacks one), then the duplicate branch + master rows are removed.
+MERGE_BRANCHES = {
+    "HEADOFFICE": "HO",
+    "HEAD OFFICE": "HO",
+}
+
 
 def _branch_completeness(doc: dict) -> tuple:
     """Sort key: higher = keep. Prefer entries with director, manager, a
@@ -44,7 +52,7 @@ def _branch_completeness(doc: dict) -> tuple:
 async def run_data_hygiene(db) -> dict:
     """Run all hygiene passes. Returns a summary dict."""
     summary = {"junk_targets_deleted": 0, "duplicate_branches_deleted": 0,
-               "departments_added": 0, "departments_merged": 0}
+               "departments_added": 0, "departments_merged": 0, "branches_merged": 0}
 
     # --- 1. Junk salesperson target rows ---
     try:
@@ -81,6 +89,12 @@ async def run_data_hygiene(db) -> dict:
     except Exception as e:
         logger.warning(f"[data-hygiene] branch-dedupe failed: {e}")
 
+    # --- 2b. Merge duplicate head-office branches (HEADOFFICE → HO) ---
+    try:
+        summary["branches_merged"] = await merge_branches(db)
+    except Exception as e:
+        logger.warning(f"[data-hygiene] branch merge failed: {e}")
+
     # --- 3. Department master reconciliation ---
     try:
         dept_summary = await reconcile_departments(db)
@@ -90,6 +104,57 @@ async def run_data_hygiene(db) -> dict:
         logger.warning(f"[data-hygiene] department reconciliation failed: {e}")
 
     return summary
+
+
+async def merge_branches(db) -> int:
+    """Fold legacy/duplicate branch spellings into the canonical branch
+    (e.g. 'HEADOFFICE' / 'HEAD OFFICE' → 'HO'): reassign employees, migrate any
+    directorship/managership onto the canonical branch when it lacks one, and
+    remove the duplicate branch + master rows. Idempotent (no-op once clean)."""
+    total = 0
+    for legacy, canonical in MERGE_BRANCHES.items():
+        legacy_u, canonical_u = legacy.upper(), canonical.upper()
+        rx = {"$regex": f"^{legacy_u}$", "$options": "i"}
+
+        # 1. Move employees stationed at the legacy branch → canonical.
+        moved = await db.users.update_many({"branch_id": rx}, {"$set": {"branch_id": canonical_u}})
+        if moved.modified_count:
+            total += moved.modified_count
+            logger.info(f"[data-hygiene] moved {moved.modified_count} employee(s) branch {legacy_u!r}->{canonical_u!r}")
+
+        # 2. Fold assigned_branches arrays that reference the legacy branch.
+        async for u in db.users.find({"assigned_branches": rx}, {"_id": 1, "assigned_branches": 1}):
+            ab = [canonical_u if str(b).strip().upper() == legacy_u else b for b in (u.get("assigned_branches") or [])]
+            ab = list(dict.fromkeys(ab))
+            await db.users.update_one({"_id": u["_id"]}, {"$set": {"assigned_branches": ab}})
+
+        # 3. Branch MASTER is the single source of truth — db.branches is a
+        #    read-only VIEW on it. Migrate any directorship the legacy master
+        #    holds onto the canonical master (only when it lacks one), then
+        #    remove the legacy master; the branches view drops the duplicate.
+        legacy_master = await db.masters.find_one({"master_type": "branch", "value": rx})
+        if legacy_master:
+            canon_master = await db.masters.find_one({"master_type": "branch", "value": {"$regex": f"^{canonical_u}$", "$options": "i"}})
+            lmeta = legacy_master.get("metadata") or {}
+            if canon_master:
+                cmeta = canon_master.get("metadata") or {}
+                mset = {}
+                if not cmeta.get("director_id") and lmeta.get("director_id"):
+                    mset["metadata.director_id"] = lmeta["director_id"]
+                if not cmeta.get("manager_id") and lmeta.get("manager_id"):
+                    mset["metadata.manager_id"] = lmeta["manager_id"]
+                if mset:
+                    await db.masters.update_one({"_id": canon_master["_id"]}, {"$set": mset})
+                await db.masters.delete_many({"master_type": "branch", "value": rx})
+                logger.info(f"[data-hygiene] merged branch master {legacy_u!r}->{canonical_u!r} (removed duplicate)")
+            else:
+                await db.masters.update_many(
+                    {"master_type": "branch", "value": rx},
+                    {"$set": {"value": canonical_u, "metadata.branch_id": canonical_u}},
+                )
+                logger.info(f"[data-hygiene] renamed branch master {legacy_u!r}->{canonical_u!r}")
+    return total
+
 
 
 async def reconcile_departments(db) -> dict:

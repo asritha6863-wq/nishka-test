@@ -680,8 +680,10 @@ async def get_dashboard_v2(
     # for zero-making EXEMPT barcodes so a promo offer doesn't penalise HIS
     # incentive; the STORE totals (by_branch / gold_weight) stay TRUE.
     _exempt_bc = await get_exempt_barcodes()
-    _exempt_mc = _exempt_cost_expr("making_cost", _exempt_bc)
-    _exempt_sc = _exempt_cost_expr("stone_cost", _exempt_bc)
+    from helpers.incentive_exempt import get_zero_making_threshold as _get_zm_thr
+    _zm_threshold = await _get_zm_thr()
+    _exempt_mc = _exempt_cost_expr("making_cost", _exempt_bc, _zm_threshold)
+    _exempt_sc = _exempt_cost_expr("stone_cost", _exempt_bc, _zm_threshold)
     pipeline = [
         {"$match": match_filter},
         {"$facet": {
@@ -1378,7 +1380,7 @@ async def get_dashboard_v2(
         my_match = {**match_filter, "sales_person": my_data["sales_person"]}
         art_rows = await db[SALES_COL].aggregate([
             {"$match": my_match},
-            {"$addFields": {"_row_gp": build_incentive_gp_expr(_exempt_bc)}},
+            {"$addFields": {"_row_gp": build_incentive_gp_expr(_exempt_bc, _zm_threshold)}},
             {"$group": {
                 "_id": "$article_type",
                 "gross_wt": {"$sum": "$gross_wt"},

@@ -2172,9 +2172,11 @@ async def branch_targets_comprehensive(
     # actuals and the Sales Dashboard (/v2/dashboard) stay TRUE. Empty exempt
     # list => byte-identical to SAFE_GP_EXPR.
     from helpers.incentive_exempt import get_exempt_barcodes as _get_exempt_bc
+    from helpers.incentive_exempt import get_zero_making_threshold as _get_zm_thr
     from helpers.gp_expr import build_incentive_gp_expr as _build_inc_gp
     _exempt_comp = await _get_exempt_bc()
-    _inc_gp_expr_comp = _build_inc_gp(_exempt_comp)
+    _zm_threshold_comp = await _get_zm_thr()
+    _inc_gp_expr_comp = _build_inc_gp(_exempt_comp, _zm_threshold_comp)
 
     # Normalize day filter
     day_filter = (day_filter or "all").lower()
