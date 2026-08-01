@@ -311,6 +311,7 @@ async def promotion_expenses(
     branch: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    net_of_returns: bool = Query(False),
 ):
     """How much GP the company absorbed via zero-making offers.
 
@@ -344,13 +345,15 @@ async def promotion_expenses(
     branch_set = {normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None
 
     # ---- CONFIRMED (manual exempt list) ----
-    # Sales lines only — sales-RETURN lines of an exempt piece are excluded so
-    # the list shows the pieces actually given at zero-making (gross give-away,
-    # not net-of-returns). Returns share the barcode but are reversals, not
-    # give-aways. (Auto-DETECTED below already excludes returns too.)
+    # GROSS (default): sale lines only — the give-away actually made.
+    # NET-of-returns (net_of_returns=True): also include the exempt piece's
+    # sales-RETURN lines (negative making/stone cost) so a returned promo piece
+    # subtracts its give-away back out — the true company cost after returns.
     conf_tot, conf_bb, conf_sp, conf_detail = _summarize([], None, None)
     if exempt:
-        cmatch: Dict = {"barcode": {"$in": exempt}, "is_return": {"$ne": True}}
+        cmatch: Dict = {"barcode": {"$in": exempt}}
+        if not net_of_returns:
+            cmatch["is_return"] = {"$ne": True}
         if date_filter:
             cmatch["date"] = date_filter
         cdocs = await db[SALES_COL].find(cmatch, _PROMO_PROJ).to_list(None)
@@ -406,6 +409,7 @@ async def promotion_expenses(
         "period_label": period_label,
         "threshold_pct": threshold_pct,
         "exempt_barcode_count": len(exempt),
+        "net_of_returns": net_of_returns,
         # CONFIRMED (top-level, backward-compatible)
         "totals": conf_tot,
         "by_branch": _with_gp(conf_bb.values()),

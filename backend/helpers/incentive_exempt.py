@@ -66,6 +66,24 @@ async def get_zero_making_threshold(force: bool = False) -> float:
     return pct
 
 
+SALES_COLLECTION = "sales_invoices"
+
+
+async def get_returned_barcodes(from_date: str, to_date: str):
+    """Distinct barcodes that have a sales-RETURN line within [from_date, to_date]
+    (inclusive, YYYY-MM-DD strings). Zero-making incentive protection is stripped
+    for these barcodes so a returned promo piece nets to its TRUE economic GP
+    (2026-06 user policy). Returns the RAW stored barcode values (already
+    uppercase in this dataset) so they match `$barcode` exactly in aggregations.
+    Returns are rare (~150/month) so the resulting `$in` list stays small."""
+    if not (from_date and to_date):
+        return []
+    bcs = await db[SALES_COLLECTION].distinct(
+        "barcode", {"is_return": True, "date": {"$gte": from_date, "$lte": to_date}}
+    )
+    return [b for b in bcs if b]
+
+
 async def set_zero_making_threshold(pct: float, by: str = "") -> float:
     pct = max(0.0, min(100.0, float(pct)))
     await db[CONFIG_COLLECTION].update_one(

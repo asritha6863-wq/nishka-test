@@ -537,7 +537,7 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
     canonical employee names via the shared alias resolver. Unscoped: a person's
     totals match the grid's per-person totals regardless of branch.
     Returns (history_map{NAME_UP: [{year, month, bills, gp_pct}, ... oldest→newest]}, ym_list)."""
-    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
     from helpers.salesperson_match import resolve_salesperson_codes
 
     ym_list = []
@@ -552,7 +552,8 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
 
     _exempt_bc = await get_exempt_barcodes()
     _zm = await get_zero_making_threshold()
-    _inc_gp = build_incentive_gp_expr(_exempt_bc, _zm)
+    _ret_bc = await get_returned_barcodes(from_date, to_date)
+    _inc_gp = build_incentive_gp_expr(_exempt_bc, _zm, _ret_bc)
 
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
@@ -675,10 +676,11 @@ async def aggregate_salespeople_performance(
 
     # v213.243 — salesman-incentive GP treats making_cost/stone_cost as 0 for
     # zero-making EXEMPT barcodes. Empty list -> identical to SAFE_GP_EXPR.
-    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
     _exempt_bc = await get_exempt_barcodes()
     _zm_threshold = await get_zero_making_threshold()
-    _inc_gp_expr = build_incentive_gp_expr(_exempt_bc, _zm_threshold)
+    _ret_bc = await get_returned_barcodes(from_date, to_date)
+    _inc_gp_expr = build_incentive_gp_expr(_exempt_bc, _zm_threshold, _ret_bc)
 
     _group = {
         "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},

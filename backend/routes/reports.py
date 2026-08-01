@@ -2173,10 +2173,10 @@ async def branch_targets_comprehensive(
     # list => byte-identical to SAFE_GP_EXPR.
     from helpers.incentive_exempt import get_exempt_barcodes as _get_exempt_bc
     from helpers.incentive_exempt import get_zero_making_threshold as _get_zm_thr
+    from helpers.incentive_exempt import get_returned_barcodes as _get_ret_bc_comp
     from helpers.gp_expr import build_incentive_gp_expr as _build_inc_gp
     _exempt_comp = await _get_exempt_bc()
     _zm_threshold_comp = await _get_zm_thr()
-    _inc_gp_expr_comp = _build_inc_gp(_exempt_comp, _zm_threshold_comp)
 
     # Normalize day filter
     day_filter = (day_filter or "all").lower()
@@ -2273,7 +2273,14 @@ async def branch_targets_comprehensive(
         v213.168 — branch is the salesperson's HOME (Employee-Management) branch, so a
         transferred/cross-branch seller's revenue counts under their current store.
         """
-        amount_expr = "$net_amount" if metric == "sales" else _inc_gp_expr_comp
+        if metric == "sales":
+            amount_expr = "$net_amount"
+        else:
+            # GP actuals use the incentive-adjusted expr, with zero-making
+            # protection stripped for pieces RETURNED within THIS window (2026-06
+            # policy) so a returned promo piece nets to its true GP.
+            _ret_win = await _get_ret_bc_comp(date_from, date_to)
+            amount_expr = _build_inc_gp(_exempt_comp, _zm_threshold_comp, _ret_win)
         match_stage: Dict = {"date": {"$gte": date_from, "$lte": date_to}}
         pipeline: List[Dict] = [{"$match": match_stage}]
         pipeline += _branch_attr_stages  # rewrite $branch -> home branch

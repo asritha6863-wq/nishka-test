@@ -143,7 +143,8 @@ GUARDED_RAW_GP_EXPR = {
 # ============================================================================
 
 
-def _exempt_cost_expr(field: str, exempt_barcodes, zero_making_threshold_pct=None):
+def _exempt_cost_expr(field: str, exempt_barcodes, zero_making_threshold_pct=None,
+                      returned_barcodes=None):
     """Aggregation expr for a cost field (making_cost / stone_cost) forced to 0
     for incentive-EXEMPT items; otherwise the stored cost passes through.
 
@@ -154,6 +155,12 @@ def _exempt_cost_expr(field: str, exempt_barcodes, zero_making_threshold_pct=Non
         effectively given away, so its below-cost loss must NOT drag down the
         salesman's incentive GP earned from other products. The TRUE store GP
         (Sales Dashboard, SAFE_GP_EXPR / GUARDED_RAW_GP_EXPR) is unaffected.
+
+    RETURNS (2026-06 policy): if the barcode is in `returned_barcodes` (a piece
+    that has a sales-RETURN line within the period being computed), the
+    zero-making protection is REMOVED for BOTH its sale and return lines so the
+    piece nets to its TRUE economic GP for the salesman's incentive — the seller
+    no longer keeps unearned protection for a piece that was returned.
 
     Empty list + no/zero threshold -> exactly `{"$ifNull": ["$<field>", 0]}`
     (byte-identical to SAFE_GP_EXPR, no behaviour change)."""
@@ -177,16 +184,26 @@ def _exempt_cost_expr(field: str, exempt_barcodes, zero_making_threshold_pct=Non
     if not conds:
         return base
     cond = conds[0] if len(conds) == 1 else {"$or": conds}
+    ret = list(returned_barcodes or [])
+    if ret:
+        # Protection applies ONLY when exempt AND the piece was NOT returned in
+        # the period → a returned piece keeps its true (below-cost) making/stone.
+        cond = {"$and": [cond, {"$not": [{"$in": ["$barcode", ret]}]}]}
     return {"$cond": [cond, 0, base]}
 
 
-def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None):
+def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None,
+                            returned_barcodes=None):
     """SAFE_GP_EXPR variant used ONLY for salesman-incentive GP. Making & stone
     cost are 0 for exempt items (manual barcode list OR gold pieces whose making
-    discount >= `zero_making_threshold_pct`). Identical to SAFE_GP_EXPR when the
-    list is empty AND no threshold is given."""
-    mc = _exempt_cost_expr("making_cost", exempt_barcodes, zero_making_threshold_pct)
-    sc = _exempt_cost_expr("stone_cost", exempt_barcodes, zero_making_threshold_pct)
+    discount >= `zero_making_threshold_pct`), EXCEPT for pieces in
+    `returned_barcodes` (returned within the period) whose protection is removed
+    so they net to true GP. Identical to SAFE_GP_EXPR when the list is empty AND
+    no threshold is given."""
+    mc = _exempt_cost_expr("making_cost", exempt_barcodes, zero_making_threshold_pct,
+                           returned_barcodes)
+    sc = _exempt_cost_expr("stone_cost", exempt_barcodes, zero_making_threshold_pct,
+                           returned_barcodes)
     return {
         "$let": {
             "vars": {

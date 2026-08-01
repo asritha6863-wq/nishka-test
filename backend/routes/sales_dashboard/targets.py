@@ -2167,16 +2167,17 @@ async def get_performance_review(
     # per-line delta (incentive GP − true store GP) as /targets/promo-pieces, so
     # tapping a store total reveals the exact pieces that sum to it. Grand total
     # equals summary.total_promo_added_back.
-    from helpers.incentive_exempt import get_exempt_barcodes as _geb, get_zero_making_threshold as _gzt
+    from helpers.incentive_exempt import get_exempt_barcodes as _geb, get_zero_making_threshold as _gzt, get_returned_barcodes as _grb
     _pf = f"{year:04d}-{month:02d}-01"
     _pt = f"{year:04d}-{month:02d}-31"
+    _ret_pb = await _grb(_pf, _pt)
     _pmatch: dict = {"date": {"$gte": _pf, "$lte": _pt}}
     _allowed_pb = await get_user_allowed_branches(db, employee_id) if employee_id else None
     if _allowed_pb is not None:
         _pmatch["branch"] = {"$in": list(_allowed_pb)}
     _promo_pipeline = [
         {"$match": _pmatch},
-        {"$addFields": {"_promo": {"$subtract": [build_incentive_gp_expr(await _geb(), await _gzt()), SAFE_GP_EXPR]}}},
+        {"$addFields": {"_promo": {"$subtract": [build_incentive_gp_expr(await _geb(), await _gzt(), _ret_pb), SAFE_GP_EXPR]}}},
         {"$match": {"_promo": {"$gt": 0.01}}},
         {"$group": {"_id": "$branch", "promo": {"$sum": "$_promo"}, "count": {"$sum": 1}}},
         {"$sort": {"promo": -1}},
@@ -2228,12 +2229,13 @@ async def get_promo_pieces(
     stone cost was added back into incentive GP (zero-making promo). Computed as
     the per-line delta (incentive GP − true store GP), so it decomposes exactly
     into the store's `promo_by_branch` total."""
-    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
     exempt = await get_exempt_barcodes()
     thr = await get_zero_making_threshold()
-    inc_expr = build_incentive_gp_expr(exempt, thr)
     from_date = f"{year:04d}-{month:02d}-01"
     to_date = f"{year:04d}-{month:02d}-31"
+    ret_bc = await get_returned_barcodes(from_date, to_date)
+    inc_expr = build_incentive_gp_expr(exempt, thr, ret_bc)
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}, "branch": branch}},
         {"$addFields": {"_promo": {"$subtract": [inc_expr, SAFE_GP_EXPR]}}},

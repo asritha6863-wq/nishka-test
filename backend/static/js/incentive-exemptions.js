@@ -8,6 +8,7 @@ let _exBarcodes = [];
 let _exReport = null;
 let _exThreshold = 90;
 let _exLog = [];
+let _exLastAllTime = false;
 
 function _exMoney(v){ return (Number(v)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function _exNum(v){ return (Number(v)||0).toLocaleString('en-AE'); }
@@ -147,6 +148,9 @@ function _renderExUI(c){
         + '<select id="ex-rep-year" data-testid="ex-rep-year" style="padding:7px;border:1px solid #ddd;border-radius:6px">'+yearOpts+'</select></div>';
   html += '<div><label style="font-size:12px;color:#555;display:block">Branch (optional)</label>'
         + '<input id="ex-rep-branch" data-testid="ex-rep-branch" type="text" placeholder="All branches" style="padding:7px;border:1px solid #ddd;border-radius:6px"></div>';
+  html += '<label title="Include exempt pieces\' sales-return lines so a returned promo piece subtracts its give-away back out" '
+        + 'style="font-size:12px;color:#555;display:flex;align-items:center;gap:6px;padding-bottom:8px;cursor:pointer">'
+        + '<input id="ex-rep-net" data-testid="ex-rep-net" type="checkbox" onchange="_exLoadReport(_exLastAllTime)"> Net of returns</label>';
   html += '<button class="btn btn-primary" data-testid="ex-rep-load" onclick="_exLoadReport()">Load report</button>';
   html += '<button class="btn" data-testid="ex-rep-alltime" onclick="_exLoadReport(true)" style="background:#eee">All-time</button>';
   html += '</div>';
@@ -200,6 +204,7 @@ async function _exRestore(bc){
 }
 
 async function _exLoadReport(allTime){
+  _exLastAllTime = !!allTime;
   const out = document.getElementById('ex-report-out');
   out.innerHTML = '<p style="color:#888">Loading…</p>';
   let url = API + '/incentive-exemptions/promotion-expenses?employee_id=' + encodeURIComponent(currentUser.employee_id);
@@ -210,6 +215,8 @@ async function _exLoadReport(allTime){
   }
   const br = (document.getElementById('ex-rep-branch').value||'').trim();
   if(br) url += '&branch=' + encodeURIComponent(br);
+  const netEl = document.getElementById('ex-rep-net');
+  if(netEl && netEl.checked) url += '&net_of_returns=true';
   try {
     const res = await fetch(url);
     const data = await res.json();
@@ -228,7 +235,11 @@ function _renderExReport(out, d){
 
   // ===== CONFIRMED (manual exempt list — protects incentive GP) =====
   html += '<h5 style="margin:10px 0 2px;color:#2d6a4f">Confirmed exempt (protects incentive GP)</h5>';
-  html += '<p style="margin:0 0 8px;color:#888;font-size:12px">Sale lines only — sales-return lines are excluded (a return shares the piece\'s barcode but is a reversal, not a give-away). Totals are the gross give-away.</p>';
+  if(d.net_of_returns){
+    html += '<p style="margin:0 0 8px;color:#B45309;font-size:12px"><b>Net of returns</b> — exempt pieces&rsquo; sales-return lines are <b>included</b>, so a returned promo piece subtracts its give-away back out. Totals are the <b>net-of-returns</b> company cost.</p>';
+  } else {
+    html += '<p style="margin:0 0 8px;color:#888;font-size:12px"><b>Gross give-away</b> — sale lines only; sales-return lines are excluded. Tick <b>&ldquo;Net of returns&rdquo;</b> above to subtract returned promo pieces.</p>';
+  }
   const kpis = [
     ['Promotion Expense (AED)', _exMoney(t.promotion_expense), '#C04365'],
     ['Products (lines)', _exNum(t.lines), '#2d6a4f'],

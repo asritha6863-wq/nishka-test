@@ -245,6 +245,29 @@ export default function PerformanceReview() {
     }
   };
 
+  const exportPromoCsv = () => {
+    const pieces = promoDrillData?.pieces || [];
+    if (!pieces.length || !promoDrill) return;
+    const q = (v: any) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    const headers = ['Barcode', 'Product', 'Article Type', 'Salesperson', 'Date',
+      'Making Disc %', 'Source', 'Net Amount', 'Making Cost', 'Stone Cost', 'Pieces', 'Promo Added Back (AED)'];
+    const rowsCsv = pieces.map((pc: any) => [
+      q(pc.barcode), q(pc.product || pc.article_type), q(pc.article_type), q(pc.sales_person),
+      q(pc.date), pc.making_discount_pct ?? '', pc.source === 'auto' ? 'auto' : 'manual',
+      pc.net_amount ?? '', pc.making_cost ?? '', pc.stone_cost ?? '', pc.pcs ?? '', pc.promo ?? 0,
+    ].join(','));
+    const csv = [headers.join(','), ...rowsCsv].join('\n');
+    const filename = `promo_pieces_${promoDrill.branch.replace(/\s+/g, '-')}_${year}-${String(month).padStart(2, '0')}.csv`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.setAttribute('download', filename);
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }
+  };
+
   const load = useCallback(async () => {
     try {
       const eid = user?.employee_id || '';
@@ -993,9 +1016,17 @@ export default function PerformanceReview() {
           <View style={styles.modalCard}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle} numberOfLines={1}>💸 Promo given · {promoDrill?.branch}</Text>
-              <TouchableOpacity onPress={() => setPromoDrill(null)} testID="pr-promo-drill-close" data-testid="pr-promo-drill-close">
-                <Ionicons name="close" size={22} color="#334155" />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                {Platform.OS === 'web' && (promoDrillData?.pieces || []).length > 0 ? (
+                  <TouchableOpacity onPress={exportPromoCsv} testID="pr-promo-drill-export" data-testid="pr-promo-drill-export" style={styles.historyExportBtn}>
+                    <Ionicons name="download-outline" size={13} color="#fff" />
+                    <Text style={styles.historyExportText}>CSV</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity onPress={() => setPromoDrill(null)} testID="pr-promo-drill-close" data-testid="pr-promo-drill-close">
+                  <Ionicons name="close" size={22} color="#334155" />
+                </TouchableOpacity>
+              </View>
             </View>
             {promoDrillLoading ? (
               <ActivityIndicator color={Colors.primary} style={{ margin: 28 }} />
