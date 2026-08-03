@@ -1032,10 +1032,13 @@ async def assign_director_to_salespeople(
 async def get_my_team(
     employee_id: str = Query(..., description="Caller's employee_id (the director)"),
     of: Optional[str] = Query(None, description="HQ only: view another director's team"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
 ):
-    """The ACTIVE staff a director owns (users.director_id == the director).
-    Powers the 'My Team' card on the director home. HQ roles may pass `of` to
-    inspect any director's team."""
+    """The ACTIVE staff a director owns (users.director_id == the director), each
+    with a current-month snapshot (net sales + GP vs GP-target + achievement %,
+    identical to Performance Review) so directors see who's behind at a glance.
+    Powers the 'My Team' card. HQ roles may pass `of` to inspect any director."""
     caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
     if not caller:
         raise HTTPException(404, "User not found")
@@ -1050,11 +1053,16 @@ async def get_my_team(
         target_id = of
         target_name = tgt.get("name")
 
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+
     members = []
     async for u in db.users.find(
         {"director_id": target_id, "is_active": {"$ne": False}},
         {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1,
-         "branch_id": 1, "branch": 1, "department": 1, "section": 1},
+         "branch_id": 1, "branch": 1},
     ):
         members.append({
             "employee_id": u.get("employee_id") or "",
@@ -1063,14 +1071,72 @@ async def get_my_team(
             "role": u.get("role") or "",
             "branch": u.get("branch_id") or u.get("branch") or "",
             "sales_eligible": _is_sales_target_eligible(u),
+            "net_sales": 0.0, "gp": 0.0, "gp_target": 0.0,
+            "sales_target": 0.0, "achievement_pct": None, "has_target": False,
         })
     members.sort(key=lambda m: (m.get("branch") or "", m.get("name") or ""))
+
+    # Current-month snapshot — same source & maths as Performance Review so the
+    # numbers reconcile exactly (achievement = GP / GP-target).
+    try:
+        sp_map, _blocked = await aggregate_salespeople_performance(yr, mo, employee_id=target_id)
+        from helpers.salesperson_match import build_target_maps
+        _rows = await db[EMP_TARGETS_COL].find({"year": yr, "month": mo}, {"_id": 0}).to_list(None)
+        _sales_t, _gp_t, _best = await build_target_maps(db, _rows)
+        for m in members:
+            key = (m["name"] or "").upper()
+            sp = sp_map.get(key) or {}
+            net = round(float(sp.get("total_net", 0) or 0), 2)
+            gp = round(float(sp.get("total_profit", 0) or 0), 2)
+            gp_target = round(float(_gp_t.get(key, 0) or 0), 2)
+            sales_target = round(float(_sales_t.get(key, 0) or 0), 2)
+            m["net_sales"] = net
+            m["gp"] = gp
+            m["gp_target"] = gp_target
+            m["sales_target"] = sales_target
+            m["achievement_pct"] = round(gp / gp_target * 100, 1) if gp_target > 0 else None
+            m["has_target"] = gp_target > 0 or sales_target > 0
+    except Exception as e:
+        logger.warning("my-team snapshot failed: %s", e)
+
     return {
         "director_employee_id": target_id,
         "director_name": target_name,
         "count": len(members),
+        "period": {"year": yr, "month": mo},
         "members": members,
     }
+
+
+@router.get("/targets/directors-list")
+async def directors_list(employee_id: str = Query(..., description="Caller (HQ only)")):
+    """HQ-only picker source for 'View Any Team': every active director with a
+    live count of the staff they own, so HQ can jump into any director's team."""
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    if (caller.get("role") or "").lower() not in {"superadmin", "coo", "md", "chairman", "hr"}:
+        raise HTTPException(403, "HQ roles only.")
+    counts: Dict[str, int] = {}
+    async for r in db.users.aggregate([
+        {"$match": {"is_active": {"$ne": False}, "director_id": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$director_id", "n": {"$sum": 1}}},
+    ]):
+        counts[r["_id"]] = r["n"]
+    directors = []
+    async for u in db.users.find(
+        {"role": "director", "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "branch": 1},
+    ):
+        eid = u.get("employee_id")
+        directors.append({
+            "employee_id": eid,
+            "name": u.get("name") or "",
+            "branch": u.get("branch_id") or u.get("branch") or "",
+            "team_count": counts.get(eid, 0),
+        })
+    directors.sort(key=lambda d: d["name"] or "")
+    return {"count": len(directors), "directors": directors}
 
 
 @router.get("/targets/unassigned-report")

@@ -36,6 +36,7 @@ export default function UnassignedStaffPage() {
   const [scope, setScope] = useState<string>('branch');
   const [canAssign, setCanAssign] = useState(false);
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [assigningAll, setAssigningAll] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!eid) return;
@@ -85,6 +86,30 @@ export default function UnassignedStaffPage() {
     }
   }, [eid, load]);
 
+  const assignAll = useCallback(async (g: BranchGroup) => {
+    if (!g.director_id || g.members.length === 0) return;
+    const ok = await confirmDialog(
+      `Assign all ${g.count}?`,
+      `Assign all ${g.count} unassigned ${g.branch} salespeople to ${g.director_name}? They'll all appear on that director's target grid.`
+    );
+    if (!ok) return;
+    setAssigningAll(g.branch);
+    try {
+      const res = await api.post(
+        '/sales-dashboard/targets/assign-director',
+        { employee_ids: g.members.map(m => m.employee_id), director_employee_id: g.director_id },
+        { params: { assigned_by: eid } },
+      );
+      const n = res.data?.modified ?? res.data?.matched ?? 0;
+      showAlert('Branch cleared', `${n} ${g.branch} ${n === 1 ? 'person is' : 'people are'} now on ${g.director_name}'s team.`);
+      await load();
+    } catch (e: any) {
+      showAlert('Could not assign', e?.response?.data?.detail || 'Please try again, or set it in Employee Management.');
+    } finally {
+      setAssigningAll(null);
+    }
+  }, [eid, load]);
+
   return (
     <SafeAreaView style={styles.container} testID="unassigned-screen">
       <View style={styles.header}>
@@ -118,6 +143,18 @@ export default function UnassignedStaffPage() {
               <View style={styles.branchHead}>
                 <Text style={styles.branchTitle}>{g.branch}</Text>
                 <View style={styles.branchCountBadge}><Text style={styles.branchCountText}>{g.count}</Text></View>
+                <View style={{ flex: 1 }} />
+                {canAssign && g.director_id && g.count > 1 ? (
+                  <TouchableOpacity
+                    style={[styles.assignAllBtn, assigningAll === g.branch && { opacity: 0.5 }]}
+                    disabled={assigningAll === g.branch}
+                    onPress={() => assignAll(g)}
+                    testID={`unassigned-assign-all-${g.branch}`}
+                  >
+                    <Ionicons name="people-outline" size={13} color={Colors.primary} />
+                    <Text style={styles.assignAllText}>{assigningAll === g.branch ? 'Assigning…' : `Assign all ${g.count}`}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
               <Text style={styles.dirLine}>
                 {g.director_id
@@ -169,6 +206,8 @@ const styles = StyleSheet.create({
   branchTitle: { fontSize: 14.5, fontWeight: '800', color: Colors.textPrimary },
   branchCountBadge: { backgroundColor: '#FEE2E2', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
   branchCountText: { fontSize: 11, fontWeight: '800', color: '#B91C1C' },
+  assignAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#EFF6FF', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: '#BFDBFE' },
+  assignAllText: { fontSize: 11.5, fontWeight: '800', color: Colors.primary },
   dirLine: { fontSize: 11.5, color: Colors.textSecondary, marginBottom: 8 },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   memberName: { fontSize: 13.5, fontWeight: '700', color: Colors.textPrimary },

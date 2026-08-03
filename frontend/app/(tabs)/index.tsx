@@ -97,9 +97,9 @@ const PLATFORM_MODULES = [
   },
   {
     key: 'my-team', icon: 'people-outline', title: 'My Team',
-    description: 'Everyone you own — view & quick actions',
+    description: 'Everyone you own — sales vs target at a glance',
     color: '#0EA5E9', route: '/director/my-team',
-    roles: ['director', 'cluster_director', 'zonal_director'], priority: 6.53
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.53
   },
   {
     key: 'unassigned-staff', icon: 'person-add-outline', title: 'Unassigned Staff',
