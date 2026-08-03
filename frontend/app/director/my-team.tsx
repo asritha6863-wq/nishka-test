@@ -70,6 +70,12 @@ export default function MyTeamPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // A non-HQ director may render before the auth store hydrates eid — set their
+  // own team once eid resolves so they never get stuck on the pick prompt.
+  useEffect(() => {
+    if (!isHQ && eid && !viewingId) setViewingId(eid);
+  }, [isHQ, eid, viewingId]);
+
   useEffect(() => {
     if (!isHQ || !eid) return;
     api.get('/sales-dashboard/targets/directors-list', { params: { employee_id: eid } })
