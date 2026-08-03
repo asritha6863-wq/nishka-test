@@ -260,7 +260,7 @@ Verified: `/api/branches` default=6 active / `?include_inactive=true`=8; `/walk-
 ## 2026-06-18 (fork, part 3) — Broken PDF link in WhatsApp/email notifications (P0 config)
 
 **Reported:** the WhatsApp "Nishka Daily Sales" notification's PDF link pointed to a DEAD emergent
-preview pod (`https://nishka-one-preview-3.preview.emergentagent.com/api/sales-report/file/...`) → PDF
+preview pod (`https://nishka-roster-hub.preview.emergentagent.com/api/sales-report/file/...`) → PDF
 wouldn't open. User wants links served from their branded production domain, and the "nishka-hr-portal"
 name gone.
 
@@ -559,7 +559,7 @@ backend pytest PASS + frontend 100% (tab placement, list, chips, RBAC). Test dat
 
 Also fixed a STALE `frontend/.env` — `EXPO_PUBLIC_BACKEND_URL` pointed to a dead pod
 (`employee-reviews-hub`, which served old code); corrected all URLs to this pod's authoritative
-`preview_endpoint` = `https://nishka-one-preview-3.preview.emergentagent.com`.
+`preview_endpoint` = `https://nishka-roster-hub.preview.emergentagent.com`.
 
 
 ## 2026-06-17 (fork) — Daily Sales Brief now reports YESTERDAY + fires only when data is uploaded (user choice 2b)
@@ -2444,7 +2444,7 @@ Resumed the in-progress P0 item. The scheduler backend (`routes/sales_report_sch
 - Final live config: `sales_report` enabled, **weekly/all-days** (daily) @ 08:30 UAE, Email+WhatsApp, recipient 007. User can adjust frequency/recipients in the portal.
 
 ### ⚠️ Env note for next agent
-`frontend/.env` `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7…`) is STALE and 404s on `/api/*`. The **live backend** is `EXPO_PUBLIC_BACKEND_URL` = `https://nishka-one-preview-3.preview.emergentagent.com` (serves `/api/*` and `/api/portal`). Use that host for curl/screenshots in this pod.
+`frontend/.env` `REACT_APP_BACKEND_URL` (`nishka-perf-mgmt-7…`) is STALE and 404s on `/api/*`. The **live backend** is `EXPO_PUBLIC_BACKEND_URL` = `https://nishka-roster-hub.preview.emergentagent.com` (serves `/api/*` and `/api/portal`). Use that host for curl/screenshots in this pod.
 
 
 ## 2026-06-06 (fork) — Walk-In Tracker blank-screen fix + document-expiry badges
@@ -2847,12 +2847,12 @@ User request (last working item): "I don't see filtration of salespersons accord
 - The Branch/Person toggle and the chips/group headers use `testID` (RN-Web strips raw `data-testid` — per v213.90 learning) so they reliably expose DOM `data-testid`. The "Branch" view is unchanged (flat ranked list).
 - Backend `/v2/targets` already attaches `branch` to each salesperson item (`sales_dashboard.py` L4394) — no backend change needed this iteration.
 
-### Verified (live preview https://nishka-one-preview-3.preview.emergentagent.com, superadmin/1)
+### Verified (live preview https://nishka-roster-hub.preview.emergentagent.com, superadmin/1)
 - `check:undef` passes (no undefined-var/syntax issues).
 - `/api/sales-dashboard/v2/targets` returns 79 salespeople across 5 branches (KARAMA 22, MUSAFFAH 20, HAMDAN 19, BARSHA 12, MEENA BAZAR 6).
 - E2E screenshots: chip row + collapsible KARAMA group render; clicking HAMDAN chip filters to only HAMDAN (KARAMA/MUSAFFAH groups removed); clicking a group header toggles its cards.
 - ⚠️ Code change → requires REDEPLOY for production.
-- ENV NOTE (this fork): LIVE preview = `EXPO_PUBLIC_BACKEND_URL` = `https://nishka-one-preview-3.preview.emergentagent.com`. `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE/404. Metro runs in CI mode → frontend changes need `sudo supervisorctl restart expo`.
+- ENV NOTE (this fork): LIVE preview = `EXPO_PUBLIC_BACKEND_URL` = `https://nishka-roster-hub.preview.emergentagent.com`. `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE/404. Metro runs in CI mode → frontend changes need `sudo supervisorctl restart expo`.
 
 
 ## 2026-06-01 — Sales screen defaults to the latest full MONTH with data (v213.100)
@@ -2931,7 +2931,7 @@ Two user-reported "major bugs" on the WEB app (screen recording supplied), both 
 ### Tests / files
 - `backend/tests/test_v213_96_targets_save_and_unassigned.py` (2 tests pass): bulk-save persistence + "no director-assigned branch leaks into unassigned" invariant.
 - Files: `frontend/app/director/employee-sales-targets.tsx`, `backend/routes/sales_dashboard.py`.
-- **ENV CAVEAT (this fork)**: Metro runs in CI mode (hot-reload OFF). Frontend code changes require `sudo supervisorctl restart expo` to appear on the preview URL. Live preview = `https://nishka-one-preview-3.preview.emergentagent.com` (`REACT_APP_BACKEND_URL`/nishka-perf-mgmt-7 is stale/404).
+- **ENV CAVEAT (this fork)**: Metro runs in CI mode (hot-reload OFF). Frontend code changes require `sudo supervisorctl restart expo` to appear on the preview URL. Live preview = `https://nishka-roster-hub.preview.emergentagent.com` (`REACT_APP_BACKEND_URL`/nishka-perf-mgmt-7 is stale/404).
 
 
 ## 2026-05-30 — Implausible-GP guard on /v2/dashboard + sales-target eligibility note (v213.95)

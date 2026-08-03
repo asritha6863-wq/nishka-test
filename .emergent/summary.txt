@@ -1,140 +1,133 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building an editable backend configuration for distributing incentive pools, generating monthly Payout Sheet exports, adding an AI-driven search module, refining the Sales Dashboard and admin portal reporting, building out a Zero-Making Exemptions module, Salesperson Linking, and a Mark as Paid/Settlements module.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve Team Roster snapshot enhancements, permission matrix wiring, and Target Audit UI.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Features include Workflow Builder, automated WhatsApp/Email notifications, Sales Dashboard with heatmaps, Target Uploaders, Sales Incentive calculator, AI Assistant, Admin Data Hygiene tools, Mark as Paid/Settlements module, Reconciled Incentive Audit/Payout system, Salesperson Auto-linking, Trusted Devices management, Category Re-map tool, Zero-Making Exemptions (auto-protect ≥90% discount and manual), and a Pool Recipient Search tool. 
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Core features include Workflow Builder, Target Uploaders, Sales Incentive calculator, AI Assistant, and Admin Data Hygiene tools. Freshly updated with: Pool Audit Trail (history of edits), My Team roster with Net/GP/Target snapshot metrics, Unassigned Staff Gap Alerts, functional Reports RBAC wiring, and re-granted employee-level Incentives and SOP tab visibility.
 
 **Last working item**:
-- Last item agent was working: Fixing two metrics on the Performance Review screen: (1) The bill count incorrectly includes sales returns; it needs to be net bills (total sale bills minus return bills). (2) The category GP% is incorrectly calculated using the gross (VAT-inclusive) amount as the denominator instead of the net (before VAT) amount.
-- Status: IN PROGRESS
-- Agent Testing Done: N
-- Which testing method agent to use?: testing_agent (MANDATORY for verifying bug fixes)
-- User Testing Done: N
+    - Last item agent was working: Investigating a bug where the user claimed director Shinoj set August 2026 sales targets but they aren't visible, coupled with a request to show exactly *who* set a target and *when* on the UI. The agent checked the database and verified that Shinoj (012) actually set targets for *July 2026*, not August. 
+    - Status: IN PROGRESS
+    - Agent Testing Done: N
+    - Which testing method agent to use?: testing_agent (after adding the target audit trail UI)
+    - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  - Issue 1: Performance Review Bill Count and GP% Formula are incorrect (P0)
-     - Attempted fixes: Agent traced the issues to  and . Confirmed from live data that bill counts need to equal  per salesperson, and GP% needs to use  instead of . Currently analyzing  in .
+  - Issue 1: Target Visibility Confusion & Target Audit Trail (P0)
+     - Attempted fixes: Agent queried the DB to find what Shinoj set. Discovered Shinoj set 15 targets for 2026-07 (July) but 0 for 2026-08 (August). The user's screenshot was looking at August.
      - Next debug checklist: 
-       - Backend files to check:  (specifically  where GP% calculates  instead of ) and  (specifically  for tallying distinct non-return bills minus return bills).
-     - Why fix this issue and what will be achieved with the fix?: Ensures accurate employee performance metrics and builds trust in the dashboard's analytics.
+        - Inform the user that Shinoj set July targets, not August.
+        - Check  or  to surface the  (who) and  (when) fields so users can see the audit trail of target settings.
+        - Add logic to display setter name and timestamp (in UAE timezone).
+     - Why fix this issue and what will be achieved with the fix?: Will eliminate user confusion over missing targets and provide transparency for target modifications.
      - Status: IN PROGRESS
      - Is recurring issue?: N
-     - Should Test frontend/backend/both after fix?: Both (Use testing_agent)
-     - Blocked on other issue: None
+     - Should Test frontend/backend/both after fix?: Both
 
 **In progress Task List**: None
 
-**Upcoming and Future Tasks**
-- Task 1: Production Password Policy (P3)
-- Task 2: Add delivery-rate trend on Sales Dashboard for leadership WhatsApp delivery (P3)
-- Task 3: Background silent refresh timer for portal cards and Pool badge to keep numbers current without spinners (P3)
-- Task 4: Add a Trusted Devices shortcut straight onto each employee's card in Employee Management (P3)
-- Task 5: Performance fix: public  and employee-list endpoints are slow (>30s). Consider caching or pagination (P3)
+**Upcoming and Future Tasks**:
+  - Task 1: Enable My Incentives for all staff: Turn on the My Incentives tab for directors and all eligible roles. Explicitly exclude MD, COO, Chairman, and HO employees who are not eligible for the pool distribution. (P1)
+  - Task 2: Permission Presets: Add a one-click sensible defaults button per role in the Permission Center to speed up setup. (P1)
+  - Task 3: Team Export Email: Allow a director to email their team's Excel snapshot straight from the My Team screen. (P1)
+  - Task 4: Production Password Policy. (P2)
+  - Task 5: Add a Trusted Devices shortcut on employee cards. (P2)
 
-**Completed work in this session**
-- Fixed Incentive Audit bug: Pool distributions are now correctly mapped to eligible employees instead of showing for everyone (DONE)
-- Added Target amount and FULL monthly pool share to the Incentive Audit CSV and PDF (DONE)
-- Built a Pool Recipient Search module in the Admin Portal Pool Distribution page (DONE)
-- Clarified UI text: added Pool Share clarification to Audit UI and Payout Sheet UI to avoid confusion with retro top-ups (DONE)
-- Fixed pre-existing bug where PDF-download buttons constructed an invalid double  URL (DONE)
-- Updated Zero-Making Exemptions: ≥90% making discount now automatically protects GP without needing manual barcode entry (DONE)
-- Branch Merge: Merged duplicate HEADOFFICE branch into HO via startup data hygiene script, migrating all 53 users securely (DONE)
-- Fixed Director Scoping: Excluded inactive branches from director scoping logic so directors (like MIRSHID) default correctly to their active station (DONE)
+**Completed work in this session**:
+- Pool Audit Trail (who/when history of pool % edits) (DONE)
+- Diagnostic on why AFREEDY couldn't set targets (verified working as intended, missing staff were resigned) (DONE)
+- Team Roster (My Team) with snapshot (Net, GP, Target, % achievement) & XLSX Export (DONE)
+- Unassigned Staff Alert / Gap Reminder (DONE)
+- HQ View Any Team picker (DONE)
+- Fixed Employee role missing the My Incentives and SOPs tabs due to DB overrides (DONE)
+- Wired Reports & Analytics matrix toggle to properly control module visibility via  RBAC (DONE)
 
-**Earlier issues found/mentioned but not fixed**
-None explicitly outside of the listed upcoming tasks.
+**Earlier issues found/mentioned but not fixed**: None
 
-**Known issue recurrence from previous fork**
-- Issue recurrence in previous fork:  silently fails on React Native Web.
-- Recurrence count: 1
-- Status: RESOLVED
-- Note: Use cross-platform shim at .
+**Known issue recurrence from previous fork**:
+  - Issue recurrence in previous fork: The  collection in MongoDB is a derived VIEW. Do not perform DB writes directly on . Perform them on the  collection with , and the view will auto-update.
+  - Recurrence count: 0 in this session.
+  - Status: RESOLVED
 
-**Code Architecture**
+**Code Architecture**:
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal.
 
-**Key Technical Concepts**
+**Key Technical Concepts**:
 - Token-less app relies strictly on RBAC  caller-checks.
--  env var active in preview environments prevents destructive actions (like DB drops).
-- The  collection in MongoDB is a derived VIEW. Do not perform DB writes directly on . Perform them on the  collection with , and the view will auto-update.
+- Uses TTL caching heavily for public endpoints.
+- Timezone operations must use the UAE timezone helper ().
 
-**key DB schema**
+**key DB schema**:
 - : Core employee data.
-- : Raw sales data.
-- : Maps the monthly pool distribution percentages per employee.
-- : Source of truth for branches.
-- : Read-only view synced from .
+- : Target details containing , , .
+- : Holds DB-level permission overrides that supersede code defaults.
 
-**changes in tech stack**
-- None
+**changes in tech stack**: None
 
-**All files of reference**
--  (Current focus for bug fix)
--  (Current focus for bug fix)
--  (Updated to handle branch merges)
--  (Updated with Pool Recipient Search)
--  (Updated for ≥90% GP auto-protect logic)
--  (Aggregations for GP calculations)
+**All files of reference**:
+-  (Added endpoints for my-team, export, unassigned-report)
+-  (Fixed rbac mappings for reports & incentives)
+-  (Tab visibility control)
+-  (New team snapshot screen)
+-  (New gap alert screen)
+-  (Needs updating for the target audit trail)
 
-**Areas that need refactoring**
-None flagged.
+**Areas that need refactoring**:
+-  has pre-existing TypeScript UI style errors (, ) which can be safely ignored but might be candidates for cleanup.
 
-**key api endpoints**
--  (Currently debugging)
-- 
-- 
-
-**Critical Info for New Agent**
-- **Testing Agent Mandate:** You MUST use the  subagent to verify the current Performance Review calculation bug after applying the fix. Do not rely solely on  or screenshots.
-- Never write to the  collection directly; write to .
-
-**documents and test reports created in this job**
-- 
-- 
+**key api endpoints**:
 - 
 - 
 - 
 - 
 
-**Last 10 User Messages and any pending HUMAN messages**
-1. User: SUTHEESH KUMAR bill count is 38, should be 37 (subtracts 1 return). AJNAS is 78, should be 76. GP% for gold divides by gross, should divide by net. (IN PROGRESS)
-2. User: Requested Zero-making >=90% auto-protect GP, merge duplicate HO/Headoffice branch, fix MIRSHID showing blank dashboard. (DONE)
-3. User: FOR NEGATIVE GP WHAT IS CALCUTION OF INCENTIVE -> Agent clarified logic. (DONE)
-4. User: WHAT ITS SHOWING IN BACKEND PORTAL IS RIGHT (Clarification). (DONE)
-5. User: IN BACKEND FOR LAKSHMAN ITS SAYING 521 AED... -> Agent clarified it is NOT a bug but a display metric breakdown. (DONE)
-6. User: Requested Target Amount + FULL monthly pool share in CSV/PDF, Excel Breakdown, and Pool Recipient Search. (DONE)
-7. User: Complained LAKSHMAN's pool share on frontend was 56 instead of full 521. (DONE)
-8. User: A YES -> Approved Option A for pool distribution routing. (DONE)
-9. User: Provided handoff summary. (DONE)
+**Critical Info for New Agent**:
+- **Testing Agent Mandate:** You MUST use the  subagent to verify the frontend and backend after you complete batches of features. Do not rely solely on  or screenshots.
+- **Target Bug Context:** The user is complaining about missing targets for August 2026. The backend log explicitly shows Shinoj set 15 targets for **July 2026**, not August. Communicate this clearly to the user while implementing the  and  visibility.
+- **Role Eligibility:** When turning on My Incentives for all staff, ensure you check their eligibility rules (e.g., HO employees, MD, COO, Chairman are excluded from the pool).
+
+**documents and test reports created in this job**:
+-  to 
+- 
+
+**Last 10 User Messages and any pending HUMAN messages**:
+1. (User) WHY AFREEDI USER CANT SET BARSHA SALES TARGET FOR STAFF... (DONE)
+2. (Assistant) Clarified via  and found AFREEDY sees his active staff; missing ones were inactive. User confirmed Option A (do nothing).
+3. (User) Team Roster View... Unassigned Staff Alert... (DONE)
+4. (Assistant) Built Team Roster, HQ view, Unassigned Alert, verified testing.
+5. (User) Fix All Gaps: Add a Assign all in this branch... Team Snapshot... View Any Team... (DONE)
+6. (Assistant) Built Assign All, Team Snapshot (Net/GP), Export, tested fully.
+7. (User) IN PERMISION CENTER WHICH MODULE FUNCTION I SHOULD GIVE TICK FOR EMPLOYEES TO SEE THIER INCENTIVE... (DONE)
+8. (Assistant) Restored Employee Incentives/SOP tab via DB override reset and wired Reports RBAC.
+9. (User) Enable For All Staff: Turn on My Incentives for directors... Permission Presets... Team Export Email... shinoj is saying he has set sales target i cant see in my module who have set on which time (IN PROGRESS)
 
 **Project Health Check:**
 - Broken: None
 - Mocked: None
 
-**3rd Party Integrations**
+**3rd Party Integrations**:
 - Engati WhatsApp API / ConnectPanels (Active) — requires User Credentials
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
-**Testing status**
-- Testing agent used after significant changes: YES
+**Testing status**:
+- Testing agent used after significant changes: YES (Extensively for prior features, passed 100%)
 - Troubleshoot agent used after agent stuck in loop: NO
-- Test files created: Handled internally via testing reports.
+- Test files created: Iterations 290-294
 - Known regressions: None
 
-**Credentials to test flow:**
-- SuperAdmin:  /  (Updated format: DDMMYYYY)
+**Credentials to test flow**:
+- SuperAdmin (Global):  /  (Updated format: DDMMYYYY)
 - Manager:  / 
-- MIRSHID (Director):  / 
+- Director (Scoped to Branch):  / 
+- Employee: ASLAM  / 
 
-**What agent forgot to execute**
-- The agent started but did not finish debugging the bill count (subtracting sales returns) and the correct denominator (net vs gross) for GP% on the  endpoint.
+**What agent forgot to execute**:
+The agent checked the DB for the target bug (discovering Shinoj set July targets, not August) but did not yet inform the user of this discovery, nor did they implement the UI feature to show the target setter () and time () on the frontend modules as requested. This should be your immediate next step.
 
 **Debugging checklist for current issue**
-    Issue: Performance Review Bill Count and GP% Formula are incorrect.
-    
+    Issue: Add Target Audit Trail (Who set targets and when) and fix user confusion on August targets.
+    Frontend files to check:  or 
     Backend files to check: 
-    - : Line ~2006. Change the GP% calculation denominator from gross to net (e.g. ).
-    - : In , update the query/aggregation logic to ensure that  calculates  minus  instead of just counting total non-return bills.</analysis>
+    employee_sales_targetsassigned_byupdated_at</analysis>
