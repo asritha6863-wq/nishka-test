@@ -95,6 +95,18 @@ const PLATFORM_MODULES = [
     color: '#F59E0B', route: '/director/top-salespeople',
     roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.52
   },
+  {
+    key: 'my-team', icon: 'people-outline', title: 'My Team',
+    description: 'Everyone you own — view & quick actions',
+    color: '#0EA5E9', route: '/director/my-team',
+    roles: ['director', 'cluster_director', 'zonal_director'], priority: 6.53
+  },
+  {
+    key: 'unassigned-staff', icon: 'person-add-outline', title: 'Unassigned Staff',
+    description: 'Salespeople with no director — fix before targets',
+    color: '#DC2626', route: '/director/unassigned-staff',
+    roles: ['director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.54
+  },
   { 
     key: 'sales-targets', icon: 'flag-outline', title: 'Set Sales Targets', 
     description: 'Salesperson Sales & GP targets',

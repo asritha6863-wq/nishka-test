@@ -971,7 +971,10 @@ async def assign_director_to_salespeople(
     if not actor:
         raise HTTPException(status_code=404, detail=f"Caller {assigned_by} not found")
     actor_role = (actor.get("role") or "").lower()
-    allowed_roles = {"director", "coo", "md", "chairman", "superadmin"}
+    # HR added (per user, 2026-08) so they can close Reporting-Hierarchy gaps
+    # from the Unassigned Staff alert. HR may assign to ANY director (they don't
+    # hit the director-self restriction below).
+    allowed_roles = {"director", "coo", "md", "chairman", "superadmin", "hr"}
     if actor_role not in allowed_roles:
         raise HTTPException(
             status_code=403,
@@ -1022,6 +1025,127 @@ async def assign_director_to_salespeople(
         "modified": res.modified_count,
         "director_employee_id": target_director,
         "director_name": director_doc.get("name"),
+    }
+
+
+@router.get("/targets/my-team")
+async def get_my_team(
+    employee_id: str = Query(..., description="Caller's employee_id (the director)"),
+    of: Optional[str] = Query(None, description="HQ only: view another director's team"),
+):
+    """The ACTIVE staff a director owns (users.director_id == the director).
+    Powers the 'My Team' card on the director home. HQ roles may pass `of` to
+    inspect any director's team."""
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id = employee_id
+    target_name = caller.get("name")
+    if of and of != employee_id:
+        if (caller.get("role") or "").lower() not in {"superadmin", "coo", "md", "chairman", "hr"}:
+            raise HTTPException(403, "Only HQ roles can view another director's team.")
+        tgt = await db.users.find_one({"employee_id": of}, {"_id": 0, "name": 1})
+        if not tgt:
+            raise HTTPException(404, f"Director {of} not found")
+        target_id = of
+        target_name = tgt.get("name")
+
+    members = []
+    async for u in db.users.find(
+        {"director_id": target_id, "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1,
+         "branch_id": 1, "branch": 1, "department": 1, "section": 1},
+    ):
+        members.append({
+            "employee_id": u.get("employee_id") or "",
+            "name": u.get("name") or "",
+            "designation": u.get("designation") or "",
+            "role": u.get("role") or "",
+            "branch": u.get("branch_id") or u.get("branch") or "",
+            "sales_eligible": _is_sales_target_eligible(u),
+        })
+    members.sort(key=lambda m: (m.get("branch") or "", m.get("name") or ""))
+    return {
+        "director_employee_id": target_id,
+        "director_name": target_name,
+        "count": len(members),
+        "members": members,
+    }
+
+
+@router.get("/targets/unassigned-report")
+async def get_unassigned_report(
+    employee_id: str = Query(..., description="Caller's employee_id for scoping"),
+):
+    """Active, sales-eligible staff with NO director assigned — the real
+    Reporting-Hierarchy gaps that hide a person from the target grids. HR / HQ
+    see every branch; a director sees only their own branch(es). Grouped by
+    branch, each with that branch's configured director so the gap can be closed
+    in one tap (POST /targets/assign-director)."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    actor_role = (caller.get("role") or "").lower()
+    allowed = await get_user_allowed_branches(db, employee_id)  # None => global (HQ)
+    allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
+
+    # branch -> configured director (from the Branches master)
+    branch_dir: Dict[str, Optional[str]] = {}
+    async for b in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = b.get("metadata") or {}
+        canon = normalize_branch(b.get("value") or meta.get("branch_id") or "")
+        if canon:
+            did = str(meta.get("director_id") or "").strip() or None
+            branch_dir[canon] = did
+    dir_ids = {d for d in branch_dir.values() if d}
+    dir_names: Dict[str, str] = {}
+    if dir_ids:
+        async for du in db.users.find({"employee_id": {"$in": list(dir_ids)}}, {"_id": 0, "employee_id": 1, "name": 1}):
+            dir_names[du.get("employee_id")] = du.get("name")
+
+    groups: Dict[str, list] = {}
+    async for u in db.users.find(
+        {"is_active": {"$ne": False},
+         "$or": [{"director_id": {"$exists": False}}, {"director_id": None}, {"director_id": ""}]},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1,
+         "branch_id": 1, "branch": 1, "assigned_branches": 1, "department": 1,
+         "section": 1, "is_active": 1, "always_include_in_targets": 1},
+    ):
+        if not _is_sales_target_eligible(u):
+            continue
+        station = u.get("branch_id") or u.get("branch") or ((u.get("assigned_branches") or [""]) or [""])[0]
+        canon = normalize_branch(station or "")
+        if not canon:
+            continue
+        if allowed_norm is not None and canon not in allowed_norm:
+            continue
+        groups.setdefault(canon, []).append({
+            "employee_id": u.get("employee_id") or "",
+            "name": u.get("name") or "",
+            "designation": u.get("designation") or "",
+        })
+
+    branches_out = []
+    for canon in sorted(groups):
+        did = branch_dir.get(canon)
+        members = sorted(groups[canon], key=lambda m: m.get("name") or "")
+        branches_out.append({
+            "branch": canon,
+            "director_id": did,
+            "director_name": dir_names.get(did) if did else None,
+            "members": members,
+            "count": len(members),
+        })
+    total = sum(b["count"] for b in branches_out)
+    can_assign = actor_role in {"superadmin", "coo", "md", "chairman", "director", "hr"}
+    return {
+        "total": total,
+        "scope": "global" if allowed_norm is None else "branch",
+        "can_assign": can_assign,
+        "actor_role": actor_role,
+        "branches": branches_out,
     }
 
 
