@@ -1,12 +1,15 @@
 /**
- * My Team — active staff a director owns (users.director_id == director), each
- * with a current-month snapshot (net sales + GP vs target + achievement %).
- * HQ roles get a director picker (View Any Team) via the backend `of` param.
+ * My Team — active staff a director owns, with a current-month snapshot
+ * (net sales + GP vs target + achievement %). Features:
+ *  - Behind Alerts: default sort floats anyone under 80% of target to the top.
+ *  - Period toggle: this month vs last completed month.
+ *  - Excel export of the team snapshot.
+ *  - View Any Team: HQ picker (backend `of` param).
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Modal, TextInput,
+  ActivityIndicator, RefreshControl, Modal, TextInput, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -33,13 +36,26 @@ const fmtAED = (n: number) => {
   return String(v);
 };
 
+// Current + previous month in UAE time (client-side, matches backend uae_now).
+const uaePeriods = () => {
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Dubai' }));
+  const y = d.getFullYear(), m = d.getMonth() + 1;
+  const prev = m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 };
+  return { thisP: { year: y, month: m }, lastP: prev };
+};
+
+const isBehind = (m: Member) => m.has_target && m.achievement_pct != null && m.achievement_pct < 80;
+
 export default function MyTeamPage() {
   const router = useRouter();
   const user = useAuthStore(s => s.user);
   const eid = user?.employee_id;
   const isHQ = HQ_ROLES.includes(String(user?.role || '').toLowerCase());
+  const { thisP, lastP } = useMemo(uaePeriods, []);
 
   const [viewingId, setViewingId] = useState<string | null>(isHQ ? null : (eid || null));
+  const [periodMode, setPeriodMode] = useState<'this' | 'last'>('this');
+  const [sortMode, setSortMode] = useState<'behind' | 'branch'>('behind');
   const [loading, setLoading] = useState(!isHQ);
   const [refreshing, setRefreshing] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
@@ -50,11 +66,13 @@ export default function MyTeamPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
 
+  const activePeriod = periodMode === 'this' ? thisP : lastP;
+
   const load = useCallback(async () => {
     if (!eid || !viewingId) { setLoading(false); return; }
     setLoading(true);
     try {
-      const params: any = { employee_id: eid };
+      const params: any = { employee_id: eid, year: activePeriod.year, month: activePeriod.month };
       if (viewingId !== eid) params.of = viewingId;
       const r = await api.get('/sales-dashboard/targets/my-team', { params });
       setMembers(r.data?.members || []);
@@ -66,15 +84,10 @@ export default function MyTeamPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [eid, viewingId]);
+  }, [eid, viewingId, activePeriod.year, activePeriod.month]);
 
   useEffect(() => { load(); }, [load]);
-
-  // A non-HQ director may render before the auth store hydrates eid — set their
-  // own team once eid resolves so they never get stuck on the pick prompt.
-  useEffect(() => {
-    if (!isHQ && eid && !viewingId) setViewingId(eid);
-  }, [isHQ, eid, viewingId]);
+  useEffect(() => { if (!isHQ && eid && !viewingId) setViewingId(eid); }, [isHQ, eid, viewingId]);
 
   useEffect(() => {
     if (!isHQ || !eid) return;
@@ -84,7 +97,6 @@ export default function MyTeamPage() {
   }, [isHQ, eid]);
 
   const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-
   const achStyle = (pct: number | null) => {
     if (pct == null) return { bg: '#F1F5F9', fg: '#64748B' };
     if (pct >= 100) return { bg: '#DCFCE7', fg: '#15803D' };
@@ -92,31 +104,94 @@ export default function MyTeamPage() {
     return { bg: '#FEE2E2', fg: '#B91C1C' };
   };
 
+  const behindCount = members.filter(isBehind).length;
+
+  const exportExcel = () => {
+    if (!viewingId) return;
+    let url = `${api.defaults.baseURL}/sales-dashboard/targets/my-team/export?employee_id=${eid}&year=${activePeriod.year}&month=${activePeriod.month}`;
+    if (viewingId !== eid) url += `&of=${viewingId}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
+    else import('expo-linking').then(L => L.openURL(url)).catch(() => {});
+  };
+
+  // Behind-first: most-behind on top, no-target at the bottom.
+  const flatSorted = useMemo(() => {
+    const key = (m: Member) => (m.has_target && m.achievement_pct != null ? m.achievement_pct : 100001);
+    return [...members].sort((a, b) => key(a) - key(b) || (a.name || '').localeCompare(b.name || ''));
+  }, [members]);
+
   const byBranch: Record<string, Member[]> = {};
   for (const m of members) { const b = m.branch || 'Unassigned'; (byBranch[b] = byBranch[b] || []).push(m); }
   const branches = Object.keys(byBranch).sort();
   const periodLabel = period ? `${MONTHS[period.month - 1]} ${period.year}` : '';
+  const filteredDirs = directors.filter(d => !pickerSearch || d.name.toLowerCase().includes(pickerSearch.toLowerCase()) || (d.branch || '').toLowerCase().includes(pickerSearch.toLowerCase()));
 
-  const filteredDirs = directors.filter(d =>
-    !pickerSearch || d.name.toLowerCase().includes(pickerSearch.toLowerCase()) || (d.branch || '').toLowerCase().includes(pickerSearch.toLowerCase()));
+  const renderMember = (m: Member, showBranch: boolean) => {
+    const a = achStyle(m.achievement_pct);
+    const behind = isBehind(m);
+    return (
+      <View key={m.employee_id} style={[styles.memberCard, behind && styles.memberCardBehind]} testID={`my-team-member-${m.employee_id}`}>
+        <View style={styles.memberTop}>
+          <View style={styles.avatar}><Text style={styles.avatarText}>{initials(m.name)}</Text></View>
+          <View style={{ flex: 1 }}>
+            <View style={styles.nameRow}>
+              <Text style={styles.memberName} numberOfLines={1}>{m.name}</Text>
+              {behind ? <View style={styles.behindTag} testID={`my-team-behind-${m.employee_id}`}><Text style={styles.behindTagText}>BEHIND</Text></View> : null}
+            </View>
+            <Text style={styles.memberMeta} numberOfLines={1}>
+              {showBranch ? `${m.branch} · ` : ''}{m.designation || m.role || '—'}{m.employee_id ? ` · #${m.employee_id}` : ''}
+            </Text>
+          </View>
+          {m.has_target ? (
+            <View style={[styles.achPill, { backgroundColor: a.bg }]} testID={`my-team-ach-${m.employee_id}`}>
+              <Text style={[styles.achPillText, { color: a.fg }]}>{m.achievement_pct != null ? `${m.achievement_pct}%` : '—'}</Text>
+            </View>
+          ) : (
+            <View style={styles.noTargetTag}><Text style={styles.noTargetText}>no target</Text></View>
+          )}
+        </View>
+
+        <View style={styles.snapRow} testID={`my-team-snapshot-${m.employee_id}`}>
+          <View style={styles.snapCol}><Text style={styles.snapLabel}>Net sales</Text><Text style={styles.snapVal}>AED {fmtAED(m.net_sales)}</Text></View>
+          <View style={styles.snapCol}><Text style={styles.snapLabel}>GP</Text><Text style={styles.snapVal}>AED {fmtAED(m.gp)}</Text></View>
+          <View style={styles.snapCol}><Text style={styles.snapLabel}>GP target</Text><Text style={styles.snapVal}>{m.gp_target > 0 ? `AED ${fmtAED(m.gp_target)}` : '—'}</Text></View>
+        </View>
+        {m.has_target && m.achievement_pct != null ? (
+          <View style={styles.barTrack}><View style={[styles.barFill, { width: `${Math.min(100, m.achievement_pct)}%`, backgroundColor: a.fg }]} /></View>
+        ) : null}
+
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: '/director/performance-review', params: { focus_sp: m.name } })} testID={`my-team-perf-${m.employee_id}`}>
+            <Ionicons name="speedometer-outline" size={13} color={Colors.primary} />
+            <Text style={styles.actionText}>Performance</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: '/director/employee-sales-targets', params: { focus: m.name } })} testID={`my-team-target-${m.employee_id}`}>
+            <Ionicons name="flag-outline" size={13} color="#C04365" />
+            <Text style={[styles.actionText, { color: '#C04365' }]}>Set target</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container} testID="my-team-screen">
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle} testID="my-team-title">My Team</Text>
-        <View style={styles.countPill} testID="my-team-count">
-          <Ionicons name="people" size={13} color="#fff" />
-          <Text style={styles.countPillText}>{members.length}</Text>
-        </View>
+        {members.length > 0 ? (
+          <TouchableOpacity style={styles.exportBtn} onPress={exportExcel} testID="my-team-export-btn">
+            <Ionicons name="download-outline" size={14} color="#fff" />
+            <Text style={styles.exportBtnText}>Excel</Text>
+          </TouchableOpacity>
+        ) : null}
+        <View style={styles.countPill} testID="my-team-count"><Ionicons name="people" size={13} color="#fff" /><Text style={styles.countPillText}>{members.length}</Text></View>
       </View>
 
       {isHQ ? (
         <TouchableOpacity style={styles.pickerBar} onPress={() => setPickerOpen(true)} testID="my-team-director-picker">
           <Ionicons name="swap-horizontal" size={15} color={Colors.primary} />
-          <Text style={styles.pickerBarText} numberOfLines={1}>
-            {viewingId ? `Viewing: ${dirName || '…'}` : 'Select a director to view their team'}
-          </Text>
+          <Text style={styles.pickerBarText} numberOfLines={1}>{viewingId ? `Viewing: ${dirName || '…'}` : 'Select a director to view their team'}</Text>
           <Ionicons name="chevron-down" size={15} color={Colors.textSecondary} />
         </TouchableOpacity>
       ) : null}
@@ -132,13 +207,27 @@ export default function MyTeamPage() {
           </View>
         </View>
       ) : (
-        <ScrollView
-          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
-        >
-          <Text style={styles.subtle}>
-            {dirName ? `${dirName} — ` : ''}{members.length} active {members.length === 1 ? 'person' : 'people'}{periodLabel ? ` · ${periodLabel}` : ''}. Tap a name for quick actions.
-          </Text>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
+          {/* Toolbar: period + sort toggles + behind badge */}
+          <View style={styles.toolbar}>
+            <View style={styles.segment}>
+              <TouchableOpacity style={[styles.segBtn, periodMode === 'this' && styles.segBtnActive]} onPress={() => setPeriodMode('this')} testID="my-team-period-this"><Text style={[styles.segText, periodMode === 'this' && styles.segTextActive]}>This month</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.segBtn, periodMode === 'last' && styles.segBtnActive]} onPress={() => setPeriodMode('last')} testID="my-team-period-last"><Text style={[styles.segText, periodMode === 'last' && styles.segTextActive]}>Last month</Text></TouchableOpacity>
+            </View>
+            <View style={styles.segment}>
+              <TouchableOpacity style={[styles.segBtn, sortMode === 'behind' && styles.segBtnActive]} onPress={() => setSortMode('behind')} testID="my-team-sort-behind"><Text style={[styles.segText, sortMode === 'behind' && styles.segTextActive]}>Behind first</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.segBtn, sortMode === 'branch' && styles.segBtnActive]} onPress={() => setSortMode('branch')} testID="my-team-sort-branch"><Text style={[styles.segText, sortMode === 'branch' && styles.segTextActive]}>By branch</Text></TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.metaRow}>
+            <Text style={styles.subtle}>{dirName ? `${dirName} · ` : ''}{members.length} {members.length === 1 ? 'person' : 'people'}{periodLabel ? ` · ${periodLabel}` : ''}</Text>
+            {behindCount > 0 ? (
+              <View style={styles.behindBadge} testID="my-team-behind-badge"><Ionicons name="alert-circle" size={13} color="#B91C1C" /><Text style={styles.behindBadgeText}>{behindCount} behind target</Text></View>
+            ) : members.length > 0 ? (
+              <View style={styles.onTrackBadge}><Ionicons name="checkmark-circle" size={13} color="#15803D" /><Text style={styles.onTrackText}>All on track</Text></View>
+            ) : null}
+          </View>
 
           {members.length === 0 ? (
             <View style={styles.emptyCard} testID="my-team-empty">
@@ -146,61 +235,12 @@ export default function MyTeamPage() {
               <Text style={styles.emptyTitle}>No team members yet</Text>
               <Text style={styles.emptySub}>Nobody is assigned here in the Reporting Hierarchy. Link salespeople from the Unassigned Staff screen.</Text>
             </View>
+          ) : sortMode === 'behind' ? (
+            flatSorted.map(m => renderMember(m, true))
           ) : branches.map(branch => (
             <View key={branch} style={styles.branchBlock}>
               <Text style={styles.branchLabel} testID={`my-team-branch-${branch}`}>{branch} · {byBranch[branch].length}</Text>
-              {byBranch[branch].map(m => {
-                const a = achStyle(m.achievement_pct);
-                return (
-                  <View key={m.employee_id} style={styles.memberCard} testID={`my-team-member-${m.employee_id}`}>
-                    <View style={styles.memberTop}>
-                      <View style={styles.avatar}><Text style={styles.avatarText}>{initials(m.name)}</Text></View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.memberName} numberOfLines={1}>{m.name}</Text>
-                        <Text style={styles.memberMeta} numberOfLines={1}>{m.designation || m.role || '—'}{m.employee_id ? ` · #${m.employee_id}` : ''}</Text>
-                      </View>
-                      {m.has_target ? (
-                        <View style={[styles.achPill, { backgroundColor: a.bg }]} testID={`my-team-ach-${m.employee_id}`}>
-                          <Text style={[styles.achPillText, { color: a.fg }]}>{m.achievement_pct != null ? `${m.achievement_pct}%` : '—'}</Text>
-                        </View>
-                      ) : (
-                        <View style={styles.noTargetTag}><Text style={styles.noTargetText}>no target</Text></View>
-                      )}
-                    </View>
-
-                    <View style={styles.snapRow} testID={`my-team-snapshot-${m.employee_id}`}>
-                      <View style={styles.snapCol}>
-                        <Text style={styles.snapLabel}>Net sales</Text>
-                        <Text style={styles.snapVal}>AED {fmtAED(m.net_sales)}</Text>
-                      </View>
-                      <View style={styles.snapCol}>
-                        <Text style={styles.snapLabel}>GP</Text>
-                        <Text style={styles.snapVal}>AED {fmtAED(m.gp)}</Text>
-                      </View>
-                      <View style={styles.snapCol}>
-                        <Text style={styles.snapLabel}>GP target</Text>
-                        <Text style={styles.snapVal}>{m.gp_target > 0 ? `AED ${fmtAED(m.gp_target)}` : '—'}</Text>
-                      </View>
-                    </View>
-                    {m.has_target && m.achievement_pct != null ? (
-                      <View style={styles.barTrack}>
-                        <View style={[styles.barFill, { width: `${Math.min(100, m.achievement_pct)}%`, backgroundColor: a.fg }]} />
-                      </View>
-                    ) : null}
-
-                    <View style={styles.actionRow}>
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: '/director/performance-review', params: { focus_sp: m.name } })} testID={`my-team-perf-${m.employee_id}`}>
-                        <Ionicons name="speedometer-outline" size={13} color={Colors.primary} />
-                        <Text style={styles.actionText}>Performance</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: '/director/employee-sales-targets', params: { focus: m.name } })} testID={`my-team-target-${m.employee_id}`}>
-                        <Ionicons name="flag-outline" size={13} color="#C04365" />
-                        <Text style={[styles.actionText, { color: '#C04365' }]}>Set target</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })}
+              {byBranch[branch].map(m => renderMember(m, false))}
             </View>
           ))}
         </ScrollView>
@@ -214,26 +254,11 @@ export default function MyTeamPage() {
               <Text style={styles.sheetTitle}>Choose a director</Text>
               <TouchableOpacity onPress={() => setPickerOpen(false)} testID="my-team-picker-close"><Ionicons name="close" size={22} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search director or branch…"
-              placeholderTextColor={Colors.textDisabled}
-              value={pickerSearch}
-              onChangeText={setPickerSearch}
-              testID="my-team-picker-search"
-            />
+            <TextInput style={styles.searchInput} placeholder="Search director or branch…" placeholderTextColor={Colors.textDisabled} value={pickerSearch} onChangeText={setPickerSearch} testID="my-team-picker-search" />
             <ScrollView style={{ maxHeight: 420 }}>
               {filteredDirs.map(d => (
-                <TouchableOpacity
-                  key={d.employee_id}
-                  style={[styles.dirRow, viewingId === d.employee_id && styles.dirRowActive]}
-                  onPress={() => { setViewingId(d.employee_id); setPickerOpen(false); setPickerSearch(''); }}
-                  testID={`my-team-picker-dir-${d.employee_id}`}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.dirName}>{d.name}</Text>
-                    <Text style={styles.dirMeta}>{d.branch || '—'} · #{d.employee_id}</Text>
-                  </View>
+                <TouchableOpacity key={d.employee_id} style={[styles.dirRow, viewingId === d.employee_id && styles.dirRowActive]} onPress={() => { setViewingId(d.employee_id); setPickerOpen(false); setPickerSearch(''); }} testID={`my-team-picker-dir-${d.employee_id}`}>
+                  <View style={{ flex: 1 }}><Text style={styles.dirName}>{d.name}</Text><Text style={styles.dirMeta}>{d.branch || '—'} · #{d.employee_id}</Text></View>
                   <View style={styles.dirCountBadge}><Text style={styles.dirCountText}>{d.team_count}</Text></View>
                 </TouchableOpacity>
               ))}
@@ -248,21 +273,38 @@ export default function MyTeamPage() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
+  exportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#16A34A', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  exportBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   countPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0EA5E9', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
   countPillText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   pickerBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#EFF6FF', borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE' },
   pickerBarText: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  subtle: { fontSize: 12.5, color: Colors.textSecondary, marginBottom: 14, lineHeight: 18 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  segment: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 9, padding: 3 },
+  segBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 7 },
+  segBtnActive: { backgroundColor: Colors.cardBackground, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } },
+  segText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  segTextActive: { color: Colors.primary },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, gap: 8 },
+  subtle: { flex: 1, fontSize: 12.5, color: Colors.textSecondary, lineHeight: 18 },
+  behindBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEE2E2', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
+  behindBadgeText: { fontSize: 11.5, fontWeight: '800', color: '#B91C1C' },
+  onTrackBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#DCFCE7', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
+  onTrackText: { fontSize: 11.5, fontWeight: '800', color: '#15803D' },
   branchBlock: { marginBottom: 16 },
   branchLabel: { fontSize: 12, fontWeight: '800', color: '#0EA5E9', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
   memberCard: { backgroundColor: Colors.cardBackground, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: Colors.border },
+  memberCardBehind: { borderLeftWidth: 4, borderLeftColor: '#DC2626' },
   memberTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#E0F2FE', alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#0369A1', fontWeight: '800', fontSize: 13 },
-  memberName: { fontSize: 14.5, fontWeight: '700', color: Colors.textPrimary },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  memberName: { fontSize: 14.5, fontWeight: '700', color: Colors.textPrimary, flexShrink: 1 },
+  behindTag: { backgroundColor: '#DC2626', borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
+  behindTagText: { fontSize: 8.5, fontWeight: '900', color: '#fff', letterSpacing: 0.5 },
   memberMeta: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 1 },
   achPill: { borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4, minWidth: 46, alignItems: 'center' },
   achPillText: { fontSize: 13, fontWeight: '800' },

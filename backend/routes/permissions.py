@@ -507,6 +507,11 @@ async def get_my_modules(employee_id: str):
         "sales_targets":      "sales-targets",
         "performance_review": "performance-review",
         "incentive_audit":    "incentive-audit",
+        # 2026-08 — make the existing "Reports & Analytics" permission row
+        # actually gate the Reports & Analytics tile (previously the tick did
+        # nothing). Defaults mirror prior visibility so nothing changes until an
+        # admin edits it in the Permission Center.
+        "sales_reports":      "reports",
     }
     
     # Layer 1: Role RBAC defaults from code

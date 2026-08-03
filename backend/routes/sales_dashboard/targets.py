@@ -1028,20 +1028,8 @@ async def assign_director_to_salespeople(
     }
 
 
-@router.get("/targets/my-team")
-async def get_my_team(
-    employee_id: str = Query(..., description="Caller's employee_id (the director)"),
-    of: Optional[str] = Query(None, description="HQ only: view another director's team"),
-    year: Optional[int] = Query(None),
-    month: Optional[int] = Query(None),
-):
-    """The ACTIVE staff a director owns (users.director_id == the director), each
-    with a current-month snapshot (net sales + GP vs GP-target + achievement %,
-    identical to Performance Review) so directors see who's behind at a glance.
-    Powers the 'My Team' card. HQ roles may pass `of` to inspect any director."""
-    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
-    if not caller:
-        raise HTTPException(404, "User not found")
+async def _resolve_team_target(caller: dict, employee_id: str, of: Optional[str]):
+    """(target_id, target_name) — HQ auth gate for viewing another director via `of`."""
     target_id = employee_id
     target_name = caller.get("name")
     if of and of != employee_id:
@@ -1052,12 +1040,12 @@ async def get_my_team(
             raise HTTPException(404, f"Director {of} not found")
         target_id = of
         target_name = tgt.get("name")
+    return target_id, target_name
 
-    from helpers.uae_date import uae_now
-    now = uae_now()
-    yr = year or now.year
-    mo = month or now.month
 
+async def _build_team_members(target_id: str, yr: int, mo: int):
+    """Active directees of `target_id` + a current-month snapshot (net sales, GP,
+    GP-target, achievement = GP/GP-target) — identical maths to Performance Review."""
     members = []
     async for u in db.users.find(
         {"director_id": target_id, "is_active": {"$ne": False}},
@@ -1075,9 +1063,6 @@ async def get_my_team(
             "sales_target": 0.0, "achievement_pct": None, "has_target": False,
         })
     members.sort(key=lambda m: (m.get("branch") or "", m.get("name") or ""))
-
-    # Current-month snapshot — same source & maths as Performance Review so the
-    # numbers reconcile exactly (achievement = GP / GP-target).
     try:
         sp_map, _blocked = await aggregate_salespeople_performance(yr, mo, employee_id=target_id)
         from helpers.salesperson_match import build_target_maps
@@ -1086,19 +1071,39 @@ async def get_my_team(
         for m in members:
             key = (m["name"] or "").upper()
             sp = sp_map.get(key) or {}
-            net = round(float(sp.get("total_net", 0) or 0), 2)
             gp = round(float(sp.get("total_profit", 0) or 0), 2)
             gp_target = round(float(_gp_t.get(key, 0) or 0), 2)
-            sales_target = round(float(_sales_t.get(key, 0) or 0), 2)
-            m["net_sales"] = net
+            m["net_sales"] = round(float(sp.get("total_net", 0) or 0), 2)
             m["gp"] = gp
             m["gp_target"] = gp_target
-            m["sales_target"] = sales_target
+            m["sales_target"] = round(float(_sales_t.get(key, 0) or 0), 2)
             m["achievement_pct"] = round(gp / gp_target * 100, 1) if gp_target > 0 else None
-            m["has_target"] = gp_target > 0 or sales_target > 0
+            m["has_target"] = gp_target > 0 or m["sales_target"] > 0
     except Exception as e:
         logger.warning("my-team snapshot failed: %s", e)
+    return members
 
+
+@router.get("/targets/my-team")
+async def get_my_team(
+    employee_id: str = Query(..., description="Caller's employee_id (the director)"),
+    of: Optional[str] = Query(None, description="HQ only: view another director's team"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+):
+    """The ACTIVE staff a director owns (users.director_id == the director), each
+    with a current-month snapshot (net sales + GP vs GP-target + achievement %,
+    identical to Performance Review) so directors see who's behind at a glance.
+    Powers the 'My Team' card. HQ roles may pass `of` to inspect any director."""
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id, target_name = await _resolve_team_target(caller, employee_id, of)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    members = await _build_team_members(target_id, yr, mo)
     return {
         "director_employee_id": target_id,
         "director_name": target_name,
@@ -1137,6 +1142,78 @@ async def directors_list(employee_id: str = Query(..., description="Caller (HQ o
         })
     directors.sort(key=lambda d: d["name"] or "")
     return {"count": len(directors), "directors": directors}
+
+
+@router.get("/targets/my-team/export")
+async def export_my_team(
+    employee_id: str = Query(...),
+    of: Optional[str] = Query(None),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+):
+    """Excel (.xlsx) export of a director's team month snapshot — Name, ID,
+    Branch, Designation, Net Sales, GP, GP Target, Achievement % — for review
+    meetings. Same data as the My Team screen."""
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    import io as _io
+
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id, target_name = await _resolve_team_target(caller, employee_id, of)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    members = await _build_team_members(target_id, yr, mo)
+
+    months = ["January", "February", "March", "April", "May", "June", "July",
+              "August", "September", "October", "November", "December"]
+    period_label = f"{months[mo - 1]} {yr}"
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Team Snapshot"
+    ws.append([f"Team Snapshot — {target_name or target_id} — {period_label}"])
+    ws["A1"].font = Font(bold=True, size=13)
+    ws.append([])
+    headers = ["Name", "Employee ID", "Branch", "Designation",
+               "Net Sales (AED)", "GP (AED)", "GP Target (AED)", "Achievement %"]
+    ws.append(headers)
+    hdr_fill = PatternFill("solid", fgColor="0EA5E9")
+    for c in ws[3]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = hdr_fill
+        c.alignment = Alignment(horizontal="center")
+    red = PatternFill("solid", fgColor="FEE2E2")
+    amber = PatternFill("solid", fgColor="FEF9C3")
+    green = PatternFill("solid", fgColor="DCFCE7")
+    for m in members:
+        pct = m.get("achievement_pct")
+        ws.append([
+            m["name"], m["employee_id"], m["branch"], m["designation"],
+            m["net_sales"], m["gp"], m["gp_target"],
+            (pct if pct is not None else "no target"),
+        ])
+        cell = ws.cell(row=ws.max_row, column=8)
+        if pct is not None:
+            cell.fill = green if pct >= 100 else (amber if pct >= 80 else red)
+    widths = [30, 13, 16, 22, 16, 14, 16, 14]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[chr(64 + i)].width = w
+
+    out = _io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    safe = (target_name or target_id).replace(" ", "_")[:24]
+    fname = f"team-snapshot_{safe}_{mo:02d}-{yr}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @router.get("/targets/unassigned-report")

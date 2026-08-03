@@ -10,7 +10,7 @@ const UPC_MODULES = [
   {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap',route:'/hr/departments'},
   {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch',route:'/branches'},
   {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list',route:'/(tabs)/sops'},
-  {key:'incentives',label:'Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins',route:'/(tabs)/incentives'},
+  {key:'incentives',label:'My Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins',route:'/(tabs)/incentives'},
   {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock',route:'/attendance'},
   {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'tasks',route:'/tasks'},
   {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'headset',route:'/tickets'},

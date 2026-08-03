@@ -32,6 +32,7 @@ SUB_MODULE_MAP = {
 
 # Display labels for sub-modules
 SUB_MODULE_LABELS = {
+    "incentives": "My Incentives",
     "sop_library": "SOP Library",
     "sop_daily": "Daily SOP Checklist",
     "sop_generate": "Generate / Create SOP",
