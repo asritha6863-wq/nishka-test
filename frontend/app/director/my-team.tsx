@@ -110,7 +110,7 @@ export default function MyTeamPage() {
                   <View style={styles.actionRow}>
                     <TouchableOpacity
                       style={styles.actionBtn}
-                      onPress={() => router.push('/director/performance-review')}
+                      onPress={() => router.push({ pathname: '/director/performance-review', params: { focus_sp: m.name } })}
                       testID={`my-team-perf-${m.employee_id}`}
                     >
                       <Ionicons name="speedometer-outline" size={13} color={Colors.primary} />
@@ -118,7 +118,7 @@ export default function MyTeamPage() {
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.actionBtn}
-                      onPress={() => router.push('/director/employee-sales-targets')}
+                      onPress={() => router.push({ pathname: '/director/employee-sales-targets', params: { focus: m.name } })}
                       testID={`my-team-target-${m.employee_id}`}
                     >
                       <Ionicons name="flag-outline" size={13} color="#C04365" />

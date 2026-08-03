@@ -110,7 +110,7 @@ export default function UnassignedStaffPage() {
           {total === 0 ? (
             <View style={styles.emptyCard} testID="unassigned-empty">
               <Ionicons name="checkmark-done-circle-outline" size={44} color="#16A34A" />
-              <Text style={styles.emptyTitle}>All clear 🎉</Text>
+              <Text style={styles.emptyTitle}>All clear</Text>
               <Text style={styles.emptySub}>Every active salesperson {scope === 'branch' ? 'in your branch(es) ' : ''}has a director assigned. Nothing to fix before target season.</Text>
             </View>
           ) : groups.map(g => (

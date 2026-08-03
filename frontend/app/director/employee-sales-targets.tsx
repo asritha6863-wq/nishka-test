@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
@@ -132,7 +132,8 @@ export default function EmployeeSalesTargets() {
   const [existingGpTargets, setExistingGpTargets] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [gpEdits, setGpEdits] = useState<Record<string, string>>({});
-  const [search, setSearch] = useState('');
+  const focusParams = useLocalSearchParams<{ focus?: string }>();
+  const [search, setSearch] = useState(focusParams.focus ? String(focusParams.focus) : '');
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   // v213.163 — tappable "N pending" → show only staff missing a GP target.
   // Snapshot the pending names when enabled so rows don't vanish mid-edit as
