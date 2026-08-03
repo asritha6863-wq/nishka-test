@@ -19,7 +19,19 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
+
+// Human-friendly role label for the "Set by X (Role)" audit caption.
+const roleLabel = (r?: string): string => {
+  if (!r) return '';
+  const map: Record<string, string> = {
+    director: 'Director', manager: 'Manager', hr: 'HR', coo: 'COO', md: 'MD',
+    chairman: 'Chairman', superadmin: 'SuperAdmin', hod: 'HOD',
+    cluster_director: 'Cluster Director', zonal_director: 'Zonal Director',
+    employee: 'Employee',
+  };
+  return map[r.toLowerCase()] || r.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+};
 
 interface Salesperson {
   sales_person: string;
@@ -154,6 +166,8 @@ export default function EmployeeSalesTargets() {
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
+  // v-2026-06 — recent-months target coverage for the "no targets set yet" banner.
+  const [coverageSummary, setCoverageSummary] = useState<{ recent_with_targets?: Array<{ year: number; month: number; count: number }> }>({});
   // v213.56 — Branch-curve modal state (HR / SuperAdmin / COO / MD / Chairman).
   // Lets HQ users project the per-rank GP-target curve from one branch
   // onto another in a single click.
@@ -193,13 +207,14 @@ export default function EmployeeSalesTargets() {
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
         api.get(`/branch-targets/comprehensive?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { branches: [] } })),
         api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
         api.get(`/sales-dashboard/targets/last-edited?year=${year}&month=${month}`).catch(() => ({ data: { rows: {} } })),
+        api.get(`/sales-dashboard/targets/coverage-summary?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: {} })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
@@ -241,6 +256,7 @@ export default function EmployeeSalesTargets() {
       setSelectedClaim(new Set(unsList.map((s: any) => s.employee_id || s.name)));
       setCanSelfAssign(!!unassignedRes.data?.can_assign);
       setLastEdited(lastEditedRes.data?.rows || {});
+      setCoverageSummary(coverageRes.data || {});
       // v213.62 — Do NOT wipe `edits`/`gpEdits` here. `load()` re-fires on
       // Zustand auth refreshes and growth-slider ticks, which used to
       // silently discard the user's Auto-fill input before they could save.
@@ -593,6 +609,32 @@ export default function EmployeeSalesTargets() {
                       targetsCoverage.set >= targetsCoverage.total && styles.coverageBarFull,
                     ]}
                   />
+                </View>
+              </View>
+            )}
+
+            {/* No-targets-yet banner — directly answers "who set targets & when"
+                confusion by showing that the SELECTED month has none, plus the
+                most recent months that DO have targets (e.g. "July 2026 — 15"). */}
+            {targetsCoverage.total > 0 && targetsCoverage.set === 0 && (
+              <View style={styles.noTargetsBanner} data-testid="est-no-targets-banner">
+                <Ionicons name="alert-circle" size={17} color="#B45309" style={{ marginTop: 1 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.noTargetsTitle}>
+                    No GP targets set for {MONTHS_FULL[month - 1]} {year} yet
+                  </Text>
+                  {coverageSummary.recent_with_targets && coverageSummary.recent_with_targets.length > 0 ? (
+                    <Text style={styles.noTargetsSub} data-testid="est-no-targets-recent">
+                      Most recent:{' '}
+                      {coverageSummary.recent_with_targets
+                        .map(r => `${MONTHS_FULL[r.month - 1]} ${r.year} (${r.count} staff)`)
+                        .join('  ·  ')}
+                    </Text>
+                  ) : (
+                    <Text style={styles.noTargetsSub}>
+                      Enter a GP target on any row below, or use Smart Suggest to auto-fill.
+                    </Text>
+                  )}
                 </View>
               </View>
             )}
@@ -1192,17 +1234,23 @@ export default function EmployeeSalesTargets() {
                           <Text style={[styles.progBarPct, { color: tone }]}>{pct}%</Text>
                         </View>
                       )}
-                      {/* Last-edited caption — most recent audit entry. Helps
-                          directors immediately spot HQ-set vs self-set targets. */}
+                      {/* Last-edited caption — most recent audit entry. Shows
+                          the FULL setter name + role + exact UAE date/time so
+                          directors can trace exactly who set a target and when. */}
                       {lastEdited[sp.sales_person]?.by_name && (
                         <View style={styles.lastEditedRow} data-testid={`est-lastedit-${sp.sales_person}`}>
-                          <Ionicons name="person-circle-outline" size={11} color="#6B7280" />
-                          <Text style={styles.lastEditedText} numberOfLines={1}>
-                            Updated by{' '}
+                          <Ionicons name="person-circle-outline" size={12} color="#6B7280" style={{ marginTop: 1 }} />
+                          <Text style={styles.lastEditedText} numberOfLines={2}>
+                            Set by{' '}
                             <Text style={styles.lastEditedStrong}>
-                              {(lastEdited[sp.sales_person]!.by_name || '').split(' ')[0]}
+                              {lastEdited[sp.sales_person]!.by_name}
                             </Text>
-                            {' · '}{timeAgo(lastEdited[sp.sales_person]!.at)}
+                            {lastEdited[sp.sales_person]!.by_role
+                              ? ` (${roleLabel(lastEdited[sp.sales_person]!.by_role)})`
+                              : ''}
+                            {lastEdited[sp.sales_person]!.at
+                              ? ` on ${formatDateTimeDDMMYYYY(lastEdited[sp.sales_person]!.at)}`
+                              : ''}
                           </Text>
                         </View>
                       )}
@@ -1896,6 +1944,19 @@ const styles = StyleSheet.create({
   coverageBarTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1F5F9', overflow: 'hidden' },
   coverageBarFill: { height: 6, borderRadius: 3, backgroundColor: Colors.primary },
   coverageBarFull: { backgroundColor: Colors.success || '#16A34A' },
+  noTargetsBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    marginBottom: 12,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 10,
+  },
+  noTargetsTitle: { fontSize: 13, fontWeight: '800', color: '#92400E' },
+  noTargetsSub: { fontSize: 11.5, color: '#B45309', marginTop: 3, lineHeight: 16 },
   rowReadOnly: { backgroundColor: '#F9FAFB', borderColor: '#E5E7EB' },
   viewOnlyPill: {
     flexDirection: 'row',

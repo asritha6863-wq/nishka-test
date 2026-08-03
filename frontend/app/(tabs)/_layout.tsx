@@ -52,15 +52,15 @@ const getTabsForRole = (role: string) => {
       tabs: ['index', 'assessments', 'sops', 'incentives', 'profile'],
       labels: { index: 'Home', assessments: 'Assessments', sops: 'SOPs', incentives: 'Incentives', profile: 'Profile' }
     },
-    // MD: Home, Sales, Team, Admin, Profile
+    // MD: Home, Sales, Team, Admin, Profile (excluded from My Incentives per policy)
     md: {
       tabs: ['index', 'sales', 'team', 'hr', 'profile'],
       labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
-    // Manager: Home, Sales, SOPs, Team, Profile
+    // Manager: Home, Sales, My Incentives, SOPs, Team, Profile
     manager: {
-      tabs: ['index', 'sales', 'sops', 'team', 'profile'],
-      labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
+      tabs: ['index', 'sales', 'incentives', 'sops', 'team', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', incentives: 'My Incentives', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
     // Director: Home, Sales, SOPs, Team, Profile
     director: {
@@ -77,12 +77,12 @@ const getTabsForRole = (role: string) => {
       tabs: ['index', 'sales', 'sops', 'team', 'profile'],
       labels: { index: 'Home', sales: 'Sales', sops: 'SOPs', team: 'Team', profile: 'Profile' }
     },
-    // HR/Admin: Home, Team, Admin, Sales, Profile
+    // HR/Admin: Home, Team, Admin, Sales, My Incentives, Profile
     hr: {
-      tabs: ['index', 'team', 'hr', 'sales', 'profile'],
-      labels: { index: 'Home', team: 'Team', hr: 'Admin', sales: 'Sales', profile: 'Profile' }
+      tabs: ['index', 'team', 'hr', 'sales', 'incentives', 'profile'],
+      labels: { index: 'Home', team: 'Team', hr: 'Admin', sales: 'Sales', incentives: 'My Incentives', profile: 'Profile' }
     },
-    // COO/Chairman/HOD: Home, Sales, Team, Admin, Profile
+    // COO/Chairman: Home, Sales, Team, Admin, Profile (excluded from My Incentives per policy)
     coo: {
       tabs: ['index', 'sales', 'team', 'hr', 'profile'],
       labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
@@ -92,13 +92,13 @@ const getTabsForRole = (role: string) => {
       labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
     hod: {
-      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'incentives', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', incentives: 'My Incentives', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
     // Super Admin: Full access
     superadmin: {
-      tabs: ['index', 'sales', 'team', 'hr', 'profile'],
-      labels: { index: 'Home', sales: 'Sales', team: 'Team', hr: 'Admin', profile: 'Profile' }
+      tabs: ['index', 'sales', 'incentives', 'team', 'hr', 'profile'],
+      labels: { index: 'Home', sales: 'Sales', incentives: 'My Incentives', team: 'Team', hr: 'Admin', profile: 'Profile' }
     },
   };
 

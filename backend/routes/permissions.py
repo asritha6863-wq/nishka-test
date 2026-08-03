@@ -9,7 +9,7 @@ import logging
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS, get_canonical_rbac_modules, rbac_module_label
+from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS, get_canonical_rbac_modules, rbac_module_label, get_recommended_preset
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -1209,6 +1209,31 @@ async def reset_role_permissions(role: str, reset_by: str = "system"):
         "role": role,
         "permissions": default_perms
     }
+
+
+@router.get("/permissions/preset/{role}")
+async def get_role_preset(role: str):
+    """Preview the recommended permission preset for a role (no write)."""
+    return {"role": role, "permissions": get_recommended_preset(role)}
+
+
+@router.post("/permissions/apply-preset/{role}")
+async def apply_role_preset(role: str, applied_by: str = "system"):
+    """Apply the recommended 'sensible defaults' permission preset for a role.
+
+    One-click setup: writes the curated recommended RBAC bundle for the role
+    (and syncs module visibility via the shared write-path), so an admin can
+    stand up a role's access without ticking each box. Fine-tuning individual
+    ticks afterwards still works.
+    """
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
+    preset = get_recommended_preset(role)
+    if not preset:
+        raise HTTPException(status_code=404, detail=f"No preset defined for role '{role}'")
+    result = await update_role_permissions(role, preset, changed_by=applied_by)
+    return {"message": f"Recommended preset applied for role: {role}", "role": role,
+            "permissions": preset, "detail": result}
 
 @router.get("/check-permission/{employee_id}/{module}/{action}")
 async def check_permission(employee_id: str, module: str, action: str):

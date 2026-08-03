@@ -286,6 +286,7 @@ function _renderRoleMatrix() {
     html += '<div style="display:flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid #E5E7EB;border-radius:6px;font-size:11px">';
     html += '<span style="color:'+color+';font-weight:600;text-transform:uppercase;min-width:60px">'+role+'</span>';
     html += '<button data-testid="qa-full-'+role+'" onclick="_upcGrantAll(\''+role+'\')" style="padding:2px 8px;border:1px solid #22c55e;border-radius:4px;background:#f0fdf4;color:#22c55e;font-size:10px;cursor:pointer;font-weight:600" title="Grant all permissions to '+role+'">Full</button>';
+    html += '<button data-testid="qa-preset-'+role+'" onclick="_upcApplyPreset(\''+role+'\')" style="padding:2px 8px;border:1px solid #C04365;border-radius:4px;background:#FDF2F4;color:#C04365;font-size:10px;cursor:pointer;font-weight:600" title="Apply the recommended sensible defaults for '+role+'">★ Recommended</button>';
     html += '<button data-testid="qa-view-'+role+'" onclick="_upcViewOnly(\''+role+'\')" style="padding:2px 8px;border:1px solid #f59e0b;border-radius:4px;background:#fffbeb;color:#f59e0b;font-size:10px;cursor:pointer;font-weight:600" title="Set view-only for '+role+'">View</button>';
     html += '<button data-testid="qa-reset-'+role+'" onclick="_upcResetRole(\''+role+'\')" style="padding:2px 8px;border:1px solid #9CA3AF;border-radius:4px;background:#F9FAFB;color:#6B7280;font-size:10px;cursor:pointer;font-weight:600" title="Reset to defaults for '+role+'">Reset</button>';
     html += '</div>';
@@ -412,6 +413,19 @@ async function _upcResetRole(role) {
   if (!confirm('Reset ' + role.toUpperCase() + ' to default permissions? This cannot be undone.')) return;
   try {
     await fetch(API+'/permissions/reset/'+role+'?reset_by='+(currentUser?.employee_id||'system'), {method:'POST'});
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcApplyPreset(role) {
+  if (role === 'superadmin') { alert('SuperAdmin already has full access.'); return; }
+  if (!confirm('Apply the RECOMMENDED permission preset for ' + role.toUpperCase() + '?\n\nThis sets the sensible day-to-day access for this role in one tap. You can still fine-tune individual ticks afterwards.')) return;
+  try {
+    const res = await fetch(API+'/permissions/apply-preset/'+role+'?applied_by='+(currentUser?.employee_id||'system'), {method:'POST'});
+    if (!res.ok) { const e = await res.json().catch(()=>({})); throw new Error(e.detail || ('HTTP '+res.status)); }
     const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
     _upcModMap = await mr.json();
     _upcRbacMap = await rr.json();

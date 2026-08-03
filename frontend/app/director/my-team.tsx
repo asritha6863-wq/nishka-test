@@ -46,6 +46,16 @@ const uaePeriods = () => {
 
 const isBehind = (m: Member) => m.has_target && m.achievement_pct != null && m.achievement_pct < 80;
 
+// Web-aware alert (Alert.alert no-ops on react-native-web).
+const notify = (title: string, message?: string) => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.alert) window.alert(message ? `${title}\n\n${message}` : title);
+    return;
+  }
+  const { Alert } = require('react-native');
+  Alert.alert(title, message);
+};
+
 export default function MyTeamPage() {
   const router = useRouter();
   const user = useAuthStore(s => s.user);
@@ -65,6 +75,10 @@ export default function MyTeamPage() {
   const [directors, setDirectors] = useState<Director[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
+
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
 
   const activePeriod = periodMode === 'this' ? thisP : lastP;
 
@@ -112,6 +126,33 @@ export default function MyTeamPage() {
     if (viewingId !== eid) url += `&of=${viewingId}`;
     if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
     else import('expo-linking').then(L => L.openURL(url)).catch(() => {});
+  };
+
+  const openEmail = () => {
+    setEmailTo(user?.work_email || user?.email || '');
+    setEmailOpen(true);
+  };
+
+  const sendEmail = async () => {
+    const recipients = emailTo.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+    const valid = recipients.filter(r => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r));
+    if (valid.length === 0) { notify('Invalid email', 'Enter at least one valid recipient email address.'); return; }
+    setEmailBusy(true);
+    try {
+      let url = `/sales-dashboard/targets/my-team/email?employee_id=${eid}&year=${activePeriod.year}&month=${activePeriod.month}`;
+      if (viewingId && viewingId !== eid) url += `&of=${viewingId}`;
+      const r = await api.post(url, { recipients: valid });
+      setEmailOpen(false);
+      if (r.data?.suppressed) {
+        notify('Preview mode', r.data?.message || 'Email will deliver on the live app.');
+      } else {
+        notify('Sent', r.data?.message || `Team snapshot emailed to ${valid.length} recipient(s).`);
+      }
+    } catch (e: any) {
+      notify('Error', e?.response?.data?.detail || e?.message || 'Failed to send email.');
+    } finally {
+      setEmailBusy(false);
+    }
   };
 
   // Behind-first: most-behind on top, no-target at the bottom.
@@ -179,6 +220,12 @@ export default function MyTeamPage() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle} testID="my-team-title">My Team</Text>
+        {members.length > 0 ? (
+          <TouchableOpacity style={styles.emailBtn} onPress={openEmail} testID="my-team-email-btn">
+            <Ionicons name="mail-outline" size={14} color="#fff" />
+            <Text style={styles.exportBtnText}>Email</Text>
+          </TouchableOpacity>
+        ) : null}
         {members.length > 0 ? (
           <TouchableOpacity style={styles.exportBtn} onPress={exportExcel} testID="my-team-export-btn">
             <Ionicons name="download-outline" size={14} color="#fff" />
@@ -267,6 +314,45 @@ export default function MyTeamPage() {
           </View>
         </View>
       </Modal>
+
+      {/* Email team snapshot */}
+      <Modal visible={emailOpen} transparent animationType="fade" onRequestClose={() => setEmailOpen(false)}>
+        <View style={styles.modalBackdropCenter}>
+          <View style={styles.emailCard} testID="my-team-email-modal">
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>Email team snapshot</Text>
+              <TouchableOpacity onPress={() => setEmailOpen(false)} testID="my-team-email-close"><Ionicons name="close" size={22} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={styles.emailHelp}>
+              Sends the {periodLabel || 'current month'} Excel snapshot{dirName ? ` for ${dirName}` : ''} as an attachment.
+              Separate multiple emails with a comma.
+            </Text>
+            <TextInput
+              style={styles.searchInput}
+              placeholder="recipient@nishkajewellery.com"
+              placeholderTextColor={Colors.textDisabled}
+              value={emailTo}
+              onChangeText={setEmailTo}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              testID="my-team-email-input"
+            />
+            <TouchableOpacity
+              style={[styles.emailSendBtn, emailBusy && { opacity: 0.6 }]}
+              onPress={sendEmail}
+              disabled={emailBusy}
+              testID="my-team-email-send"
+            >
+              {emailBusy ? <ActivityIndicator size="small" color="#fff" /> : (
+                <>
+                  <Ionicons name="send" size={15} color="#fff" />
+                  <Text style={styles.emailSendText}>Send</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -276,6 +362,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
   exportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#16A34A', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  emailBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0EA5E9', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   exportBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   countPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0EA5E9', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
   countPillText: { color: '#fff', fontWeight: '800', fontSize: 13 },
@@ -334,4 +421,9 @@ const styles = StyleSheet.create({
   dirCountBadge: { backgroundColor: '#E0F2FE', borderRadius: 12, paddingHorizontal: 9, paddingVertical: 3 },
   dirCountText: { fontSize: 12, fontWeight: '800', color: '#0369A1' },
   dirEmpty: { fontSize: 12.5, color: Colors.textSecondary, textAlign: 'center', padding: 20 },
+  modalBackdropCenter: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  emailCard: { width: '100%', maxWidth: 420, backgroundColor: Colors.cardBackground, borderRadius: 16, padding: 18 },
+  emailHelp: { fontSize: 12.5, color: Colors.textSecondary, lineHeight: 18, marginBottom: 12 },
+  emailSendBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: Colors.primary, borderRadius: 10, paddingVertical: 12, marginTop: 4 },
+  emailSendText: { color: '#fff', fontWeight: '800', fontSize: 14 },
 });

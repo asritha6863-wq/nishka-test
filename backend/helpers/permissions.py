@@ -664,6 +664,27 @@ def get_role_default_rbac(role: str) -> Dict[str, List[str]]:
     return DEFAULT_RBAC_PERMISSIONS.get(role, {})
 
 
+# ── Recommended per-role permission presets ("sensible defaults" button) ──────
+# Applied in one click from the Permission Center → per-role quick-actions. The
+# base is the curated code default for the role; the My-Incentives visibility
+# policy is then applied on top (2026-06): managers, HR, HOD and employees can
+# see their own "My Incentives" tab; directors, cluster/zonal directors, MD,
+# COO and chairman are excluded (leadership don't draw a personal pool share).
+INCENTIVE_TAB_ROLES = {"employee", "manager", "hr", "hod", "superadmin"}
+
+
+def get_recommended_preset(role: str) -> Dict[str, List[str]]:
+    """The recommended RBAC permission set for a role — a complete, opinionated
+    'sensible defaults' bundle the admin can apply with one tap."""
+    rkey = (role or "").strip().lower()
+    base = {k: list(v) for k, v in DEFAULT_RBAC_PERMISSIONS.get(rkey, {}).items()}
+    if rkey in INCENTIVE_TAB_ROLES:
+        base["incentives"] = base.get("incentives") or ["view"]
+    else:
+        base["incentives"] = []
+    return base
+
+
 # ── Owner allowlist ──────────────────────────────────────────────────────────
 # Employee IDs hard-locked to SuperAdmin-EQUIVALENT permissions regardless of
 # their stored role/overrides/is_admin flag. Their `role` is intentionally left

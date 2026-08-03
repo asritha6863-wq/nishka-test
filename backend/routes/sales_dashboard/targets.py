@@ -495,6 +495,63 @@ async def get_target_last_edited(
     return {"year": int(year), "month": int(month), "rows": out}
 
 
+@router.get("/targets/coverage-summary")
+async def get_target_coverage_summary(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    employee_id: Optional[str] = Query(None, description="Caller's employee_id for branch scoping"),
+    months_back: int = Query(3, ge=1, le=6),
+):
+    """Powers the Set-Targets "no targets set yet" banner.
+
+    Returns how many staff have a GP target for the selected month PLUS the
+    same count for the previous `months_back` months (scoped to the viewer's
+    branches). Lets a director who opens August (0 targets) immediately see
+    "most recent: July (15)" instead of thinking targets vanished.
+    """
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    allowed = None
+    if employee_id:
+        allowed = await get_user_allowed_branches(db, employee_id)  # None => all (HQ)
+    allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
+
+    # Build current + previous months_back periods (newest first).
+    periods: List[tuple] = []
+    y, m = int(year), int(month)
+    for _ in range(months_back + 1):
+        periods.append((y, m))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+
+    def _count(rows) -> int:
+        n = 0
+        for r in rows:
+            if float(r.get("gp_target_amount") or 0) <= 0:
+                continue
+            if allowed_norm is not None and normalize_branch(r.get("branch") or "") not in allowed_norm:
+                continue
+            n += 1
+        return n
+
+    months_out = []
+    for (py, pm) in periods:
+        rows = await db[EMP_TARGETS_COL].find(
+            {"year": py, "month": pm},
+            {"_id": 0, "gp_target_amount": 1, "branch": 1},
+        ).to_list(None)
+        months_out.append({"year": py, "month": pm, "count": _count(rows)})
+
+    return {
+        "period": {"year": int(year), "month": int(month)},
+        "current_count": months_out[0]["count"],
+        "months": months_out,
+        "recent_with_targets": [p for p in months_out[1:] if p["count"] > 0],
+        "scope": "global" if allowed_norm is None else "branch",
+    }
+
+
 # ============ Salesperson Sales/GP Target — Excel Template & Bulk Upload ============
 # Allows web admins to download a populated Excel template (1 row per
 # salesperson currently in `employee_sales_targets` for the selected
@@ -1169,6 +1226,22 @@ async def export_my_team(
     mo = month or now.month
     members = await _build_team_members(target_id, yr, mo)
 
+    xlsx_bytes, fname, _period_label = _build_team_snapshot_xlsx(target_name, target_id, yr, mo, members)
+    return StreamingResponse(
+        _io.BytesIO(xlsx_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+def _build_team_snapshot_xlsx(target_name, target_id, yr, mo, members):
+    """Return (xlsx_bytes, filename, period_label) for a team month snapshot.
+    Shared by the download export (`/my-team/export`) and the email flow
+    (`/my-team/email`) so both produce an identical, colour-coded workbook."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    import io as _io
+
     months = ["January", "February", "March", "April", "May", "June", "July",
               "August", "September", "October", "November", "December"]
     period_label = f"{months[mo - 1]} {yr}"
@@ -1209,11 +1282,79 @@ async def export_my_team(
     out.seek(0)
     safe = (target_name or target_id).replace(" ", "_")[:24]
     fname = f"team-snapshot_{safe}_{mo:02d}-{yr}.xlsx"
-    return StreamingResponse(
-        out,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    return out.getvalue(), fname, period_label
+
+
+@router.post("/targets/my-team/email")
+async def email_my_team(
+    data: Dict,
+    employee_id: str = Query(..., description="Caller's employee_id (the director)"),
+    of: Optional[str] = Query(None, description="HQ only: email another director's team"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+):
+    """Email the team month-snapshot Excel to one or more recipients.
+
+    Body: {"recipients": ["a@x.com", "b@y.com"]}. Reuses the same colour-coded
+    workbook as the download export and the M365 SMTP sender. Directors can
+    email their own team; HQ roles may pass `of` to email any director's team.
+    """
+    import re as _re
+
+    recipients_raw = data.get("recipients") or data.get("to") or []
+    if isinstance(recipients_raw, str):
+        recipients_raw = _re.split(r"[,;\s]+", recipients_raw)
+    email_re = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    recipients = [r.strip() for r in recipients_raw if r and email_re.match(r.strip())]
+    if not recipients:
+        raise HTTPException(400, "Provide at least one valid recipient email address.")
+
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id, target_name = await _resolve_team_target(caller, employee_id, of)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    members = await _build_team_members(target_id, yr, mo)
+    xlsx_bytes, fname, period_label = _build_team_snapshot_xlsx(target_name, target_id, yr, mo, members)
+
+    behind = [m for m in members if m.get("has_target") and m.get("achievement_pct") is not None and m["achievement_pct"] < 80]
+    subject = f"Team Snapshot — {target_name or target_id} — {period_label}"
+    html = f"""
+    <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto">
+      <div style="background:#C04365;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0">
+        <h2 style="margin:0;font-size:18px">Nishka One — Team Snapshot</h2>
+        <p style="margin:4px 0 0;opacity:.9;font-size:13px">{target_name or target_id} · {period_label}</p>
+      </div>
+      <div style="background:#fff;padding:22px;border:1px solid #eee;border-top:none;border-radius:0 0 10px 10px">
+        <p style="font-size:14px;color:#111">Attached is the team performance snapshot for <strong>{period_label}</strong>.</p>
+        <p style="font-size:14px;color:#111">Team size: <strong>{len(members)}</strong> ·
+        Behind target (&lt;80%): <strong style="color:{'#B91C1C' if behind else '#15803D'}">{len(behind)}</strong></p>
+        <p style="font-size:12px;color:#888;margin-top:18px">Sent from Nishka One · My Team.</p>
+      </div>
+    </div>"""
+
+    from routes.email_service import send_email_with_attachment
+    result = await send_email_with_attachment(
+        to_emails=recipients,
+        subject=subject,
+        html_body=html,
+        attachment_bytes=xlsx_bytes,
+        attachment_filename=fname,
+        attachment_mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+    if result.get("suppressed"):
+        return {
+            "success": False, "suppressed": True,
+            "message": "Preview mode suppresses real email sends. This will deliver on the live app.",
+            "recipients": recipients, "filename": fname,
+        }
+    if not result.get("success"):
+        raise HTTPException(400, result.get("error") or "Failed to send email.")
+    return {"success": True, "message": f"Team snapshot emailed to {len(recipients)} recipient(s).",
+            "recipients": recipients, "filename": fname}
 
 
 @router.get("/targets/unassigned-report")
