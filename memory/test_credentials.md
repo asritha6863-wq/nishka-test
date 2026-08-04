@@ -22,6 +22,7 @@
 | Director / Finance HOD | 107 | 31051988 | HO | THARIQUE PONNAMBATH MADOLIL — role=director, department=FINANCE & ACCOUNTS, **HOD of Finance** (masters.metadata.hod_id). Sees ALL Finance-routed helpdesk tickets cross-branch. DOB 31/05/1988 |
 | Employee / IT HOD | 113 | 02061998 | HO | SHANBACKER CHONDRATH KANDY — role=employee, department=IT, **HOD of IT**. Sees ALL IT-routed helpdesk tickets. DOB 02/06/1998 |
 | Director (KARAMA) | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, leads KARAMA. Target Audit Log scopes to KARAMA only. DOB 08/12/1981 |
+| Director (HAMDAN) | 152 | 28011991 | HAMDAN | SUNAND THUNDIKANDY PEETAKANDY — role=director, leads HAMDAN (assigned_branches=[HAMDAN]). Used to verify Sales-Dashboard drill-down branch scoping (24K products, gold-weight breakdown). DOB 28/01/1991 |
 
 > **Default-password scheme (P3):** Default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`). Employees with **no DOB default to `1`**. As of 2026-06-08 all 122 active employees (DOB on record) were bulk-reset to their DOB password; the 38 resigned/not-in-file accounts are unchanged. `must_change_password=False` (DOB IS the working password, no forced change).
 

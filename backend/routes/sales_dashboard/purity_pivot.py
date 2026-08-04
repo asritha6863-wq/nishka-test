@@ -5,6 +5,35 @@ shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 
 
+async def _scoped_branch_filter(employee_id: str, branch):
+    """Resolve the branch clause for a drill-down, honouring the caller's
+    role-based branch scope (director/manager → only their branches) and any
+    explicit `branch` query param on top.
+
+    Returns a Mongo `{"$in": [...variants...]}` clause, or None when the caller
+    is management with no explicit branch (i.e. all branches). Raises 403 if the
+    requested branch falls outside the caller's allowed scope. This mirrors the
+    privacy logic already used by /v2/stock-detail so drill-downs can never leak
+    another branch's data (bug 04/08/2026: a HAMDAN director's 24K product drill
+    was returning every store's totals)."""
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)
+    allowed_upper = {(b or "").strip().upper() for b in (allowed or [])}
+    requested_upper = None
+    if branch:
+        requested_upper = {b.strip().upper() for b in branch.split(",") if b.strip()}
+        if allowed_upper and not requested_upper.issubset(allowed_upper):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=403, detail="Requested branches outside your scope.")
+    final_branches = (requested_upper or allowed_upper)
+    if not final_branches:
+        return None
+    expanded = set()
+    for cn in final_branches:
+        expanded.update(get_all_variants(cn))
+    return {"$in": list(expanded)} if expanded else None
+
+
 @router.get("/v2/studded-purity")
 async def get_studded_purity(
     employee_id: str = Query(...),
@@ -38,13 +67,9 @@ async def get_studded_purity(
         "date": {"$gte": date_from, "$lte": date_to},
         "article_type": at,
     }
-    if branch:
-        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
-        expanded = set()
-        for cn in selected:
-            expanded.update(get_all_variants(cn))
-        if expanded:
-            match_filter["branch"] = {"$in": list(expanded)}
+    _scoped_bf = await _scoped_branch_filter(employee_id, branch)
+    if _scoped_bf is not None:
+        match_filter["branch"] = _scoped_bf
 
     _home = await home_branch_stages_from_match(db, match_filter)
     pipeline = [
@@ -158,13 +183,9 @@ async def get_purity_products(
         "article_type": {"$in": at_list},
         "purity": purity.upper(),
     }
-    if branch:
-        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
-        expanded = set()
-        for cn in selected:
-            expanded.update(get_all_variants(cn))
-        if expanded:
-            match_filter["branch"] = {"$in": list(expanded)}
+    _scoped_bf = await _scoped_branch_filter(employee_id, branch)
+    if _scoped_bf is not None:
+        match_filter["branch"] = _scoped_bf
 
     # v213.15: resolve the group key. Whitelist for safety.
     GROUP_FIELDS = {
@@ -252,13 +273,9 @@ async def dashboard_pivot(
         at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
         if at_list:
             match_filter["article_type"] = {"$in": at_list}
-    if branch:
-        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
-        expanded = set()
-        for cn in selected:
-            expanded.update(get_all_variants(cn))
-        if expanded:
-            match_filter["branch"] = {"$in": list(expanded)}
+    _scoped_bf = await _scoped_branch_filter(employee_id, branch)
+    if _scoped_bf is not None:
+        match_filter["branch"] = _scoped_bf
 
     DIM_FIELDS = {
         "product":       "$product",
@@ -842,13 +859,9 @@ async def get_product_categories(
         "purity": purity.upper(),
         "product": product,
     }
-    if branch:
-        selected = [b.strip().upper() for b in branch.split(",") if b.strip()]
-        expanded = set()
-        for cn in selected:
-            expanded.update(get_all_variants(cn))
-        if expanded:
-            match_filter["branch"] = {"$in": list(expanded)}
+    _scoped_bf = await _scoped_branch_filter(employee_id, branch)
+    if _scoped_bf is not None:
+        match_filter["branch"] = _scoped_bf
 
     # NOTE (v213.119): the drill-down "Category" level groups by the real
     # Excel sub-category (CASTING / MACHINE MADE / HAND MADE / HOLLOW / …).
