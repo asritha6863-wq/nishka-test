@@ -12,17 +12,23 @@ import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 
 type ProductRow = {
-  product: string; sales_wt: number; sales_pcs: number;
+  product: string; purity: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number;
   proposal_stock_wt: number; proposal_stock_pcs: number;
   annualized_wt: number; annualized_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
 };
-type CategoryRow = {
-  category: string; sales_wt: number; sales_pcs: number;
-  avg_stock_wt: number; proposal_stock_wt: number;
+type PurityRow = {
+  purity: string; sales_wt: number; sales_pcs: number;
+  avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
   product_count: number; products: ProductRow[];
+};
+type CategoryRow = {
+  category: string; sales_wt: number; sales_pcs: number;
+  avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
+  stock_turn_wt: number | null; stock_turn_pcs: number | null;
+  product_count: number; purity_count: number; purities: PurityRow[];
 };
 type BranchRow = {
   branch: string; sales_wt: number; sales_pcs: number;
@@ -53,6 +59,7 @@ const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
 
 type Flag = 'dead' | 'slow' | 'overstock';
 const SLOW_OPTS = [1, 2, 3];
+const OVER_OPTS = [0, 10, 25, 50];
 const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
   slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
@@ -60,8 +67,9 @@ const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
 };
 
 // Flag a product for the active unit: DEAD = has stock but no sales;
-// SLOW = turn below the chosen threshold; OVERSTOCK = holding more than proposed.
-function productFlags(p: ProductRow, unit: 'wt' | 'pcs', slow: number): Flag[] {
+// SLOW = turn below the chosen threshold; OVERSTOCK = holding more than
+// proposal by more than `overMargin` (%).
+function productFlags(p: ProductRow, unit: 'wt' | 'pcs', slow: number, overMargin: number): Flag[] {
   const avg = unit === 'wt' ? p.avg_stock_wt : p.avg_stock_pcs;
   const sold = unit === 'wt' ? p.sales_wt : p.sales_pcs;
   const turn = unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs;
@@ -71,7 +79,7 @@ function productFlags(p: ProductRow, unit: 'wt' | 'pcs', slow: number): Flag[] {
     if (sold <= 0) flags.push('dead');
     else if (turn != null && turn < slow) flags.push('slow');
   }
-  if (prop > 0 && avg > prop) flags.push('overstock');
+  if (prop > 0 && avg > prop * (1 + overMargin / 100)) flags.push('overstock');
   return flags;
 }
 
@@ -87,6 +95,8 @@ export default function StockTurnPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [alertsMode, setAlertsMode] = useState(false);
   const [slowThreshold, setSlowThreshold] = useState(2);
+  const [overMargin, setOverMargin] = useState(0);
+  const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,11 +137,11 @@ export default function StockTurnPage() {
 
   // Flagged products (dead / slow / overstock) across the shown branches.
   const flagged = useMemo(() => {
-    const rows: { branch: string; category: string; p: ProductRow; flags: Flag[] }[] = [];
-    shownBranches.forEach((b) => b.categories.forEach((c) => c.products.forEach((p) => {
-      const fl = productFlags(p, unit, slowThreshold);
-      if (fl.length) rows.push({ branch: b.branch, category: c.category, p, flags: fl });
-    })));
+    const rows: { branch: string; category: string; purity: string; p: ProductRow; flags: Flag[] }[] = [];
+    shownBranches.forEach((b) => b.categories.forEach((c) => (c.purities || []).forEach((pu) => pu.products.forEach((p) => {
+      const fl = productFlags(p, unit, slowThreshold, overMargin);
+      if (fl.length) rows.push({ branch: b.branch, category: c.category, purity: pu.purity, p, flags: fl });
+    }))));
     const rank = (f: Flag[]) => (f.includes('dead') ? 0 : f.includes('slow') ? 1 : 2);
     rows.sort((a, z) => {
       const r = rank(a.flags) - rank(z.flags);
@@ -141,7 +151,7 @@ export default function StockTurnPage() {
       return (at ?? 0) - (zt ?? 0);
     });
     return rows;
-  }, [shownBranches, unit, slowThreshold]);
+  }, [shownBranches, unit, slowThreshold, overMargin]);
 
   const alertCounts = useMemo(() => {
     let dead = 0, slow = 0, over = 0;
@@ -325,6 +335,17 @@ export default function StockTurnPage() {
                     <Text style={[styles.slowChipTxt, slowThreshold === s && styles.slowChipTxtActive]}>{s}×</Text>
                   </TouchableOpacity>
                 ))}
+                <Text style={[styles.slowLabel, { marginLeft: 8 }]}>Overstock &gt;</Text>
+                {OVER_OPTS.map((o) => (
+                  <TouchableOpacity
+                    key={o}
+                    style={[styles.slowChip, overMargin === o && styles.slowChipActive]}
+                    onPress={() => setOverMargin(o)}
+                    testID={`st-over-${o}`}
+                  >
+                    <Text style={[styles.slowChipTxt, overMargin === o && styles.slowChipTxtActive]}>{o === 0 ? 'any' : `+${o}%`}</Text>
+                  </TouchableOpacity>
+                ))}
               </View>
             )}
           </View>
@@ -378,7 +399,7 @@ export default function StockTurnPage() {
                             ))}
                           </View>
                           <Text style={styles.alertProd} numberOfLines={2}>{r.p.product}</Text>
-                          <Text style={styles.alertSub}>{r.branch} · {r.category} · sold {sold} · avg {avg}</Text>
+                          <Text style={styles.alertSub}>{r.branch} · {r.category} · {r.purity} · sold {sold} · avg {avg}</Text>
                         </View>
                         <Text style={[styles.alertTurn, { color: turnColor(turn).fg }]}>{fmtTurn(turn)}</Text>
                       </View>
@@ -408,36 +429,54 @@ export default function StockTurnPage() {
                         <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color="#64748B" />
                         <View style={{ flex: 1 }}>
                           <Text style={styles.catName}>{c.category}</Text>
-                          <Text style={styles.catSub}>{unit === 'wt' ? fmtWt(c.sales_wt) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.product_count} products</Text>
+                          <Text style={styles.catSub}>{unit === 'wt' ? fmtWt(c.sales_wt) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
                         </View>
                         <View style={[styles.turnPillSm, { backgroundColor: tc.bg }]}>
                           <Text style={[styles.turnPillTxtSm, { color: tc.fg }]}>{fmtTurn(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs)}</Text>
                         </View>
                       </TouchableOpacity>
 
-                      {open && (
-                        <View style={styles.prodWrap}>
-                          <View style={styles.prodHeadRow}>
-                            <Text style={[styles.prodH, { flex: 2 }]}>PRODUCT</Text>
-                            <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? 'SOLD (g)' : 'SOLD (pcs)'}</Text>
-                            <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
-                            <Text style={[styles.prodH, styles.rt]}>TURN</Text>
-                          </View>
-                          {c.products.map((p, i) => {
-                            const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs);
-                            const sold = unit === 'wt' ? fmtWt(p.sales_wt) : `${p.sales_pcs.toLocaleString()}`;
-                            const avg = unit === 'wt' ? fmtWt(p.avg_stock_wt) : `${p.avg_stock_pcs.toLocaleString()}`;
-                            return (
-                              <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${i}`}>
-                                <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
-                                <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
-                                <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
-                                <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
+                      {open && (c.purities || []).map((pu) => {
+                        const pkey = `${b.branch}::${c.category}::${pu.purity}`;
+                        const popen = !!expandedPurity[pkey];
+                        const putc = turnColor(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs);
+                        return (
+                          <View key={pkey} style={styles.purCard}>
+                            <TouchableOpacity style={styles.purHead} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
+                              <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color="#94A3B8" />
+                              <Text style={styles.purName}>{pu.purity}</Text>
+                              <Text style={styles.purSub}>{unit === 'wt' ? fmtWt(pu.sales_wt) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products</Text>
+                              <View style={{ flex: 1 }} />
+                              <View style={[styles.turnPillSm, { backgroundColor: putc.bg }]}>
+                                <Text style={[styles.turnPillTxtSm, { color: putc.fg }]}>{fmtTurn(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs)}</Text>
                               </View>
-                            );
-                          })}
-                        </View>
-                      )}
+                            </TouchableOpacity>
+                            {popen && (
+                              <View style={styles.prodWrap}>
+                                <View style={styles.prodHeadRow}>
+                                  <Text style={[styles.prodH, { flex: 2 }]}>PRODUCT</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? 'SOLD (g)' : 'SOLD (pcs)'}</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>TURN</Text>
+                                </View>
+                                {pu.products.map((p, i) => {
+                                  const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs);
+                                  const sold = unit === 'wt' ? fmtWt(p.sales_wt) : `${p.sales_pcs.toLocaleString()}`;
+                                  const avg = unit === 'wt' ? fmtWt(p.avg_stock_wt) : `${p.avg_stock_pcs.toLocaleString()}`;
+                                  return (
+                                    <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
+                                      <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
+                                      <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
+                                      <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
+                                      <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                            )}
+                          </View>
+                        );
+                      })}
                     </View>
                   );
                 })}
@@ -517,6 +556,10 @@ const styles = StyleSheet.create({
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
   catSub: { fontSize: 10, color: '#94A3B8', marginTop: 1 },
+  purCard: { borderTopWidth: 1, borderTopColor: '#F4EEF0', backgroundColor: '#fff' },
+  purHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: '#FDFAFB' },
+  purName: { fontSize: 12, fontWeight: '800', color: '#7A2B45', minWidth: 44 },
+  purSub: { fontSize: 10, color: '#94A3B8' },
   prodWrap: { paddingHorizontal: 10, paddingBottom: 8, backgroundColor: '#fff' },
   prodHeadRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   prodH: { flex: 1, fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.3 },

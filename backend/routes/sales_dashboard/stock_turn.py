@@ -119,23 +119,23 @@ async def get_stock_turn_report(
     pipeline = [
         {"$match": match},
         {"$group": {
-            "_id": {"branch": "$branch", "category": "$category", "product": "$product"},
+            "_id": {"branch": "$branch", "category": "$category", "purity": "$purity", "product": "$product"},
             "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
     ]
 
-    # key = (branch_canon, CATEGORY_UPPER, PRODUCT_UPPER) → aggregate
+    # key = (branch_canon, CATEGORY_UPPER, PURITY_UPPER, PRODUCT_UPPER) → aggregate
     sales_map: Dict[tuple, dict] = {}
     async for r in db.sales_invoices.aggregate(pipeline):
         _id = r["_id"]
         b = normalize_branch(_id.get("branch") or "")
         cat = (_id.get("category") or "").strip().upper()
+        pur = (_id.get("purity") or "").strip().upper() or "—"
         prod = (_id.get("product") or "").strip().upper()
         if not b or not prod:
             continue
-        sales_map[(b, cat, prod)] = {
-            "branch": b, "category": cat, "product": prod,
+        sales_map[(b, cat, pur, prod)] = {
             "sales_wt": round(r.get("sales_wt") or 0, 3),
             "sales_pcs": int(r.get("sales_pcs") or 0),
         }
@@ -148,17 +148,18 @@ async def get_stock_turn_report(
         inv_q["category"] = category.strip().upper()
     inv_map: Dict[tuple, dict] = {}
     async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
-        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(), (d.get("product") or "").strip().upper())
+        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(),
+               (d.get("purity") or "").strip().upper() or "—", (d.get("product") or "").strip().upper())
         inv_map[key] = d
 
     # Merge sales + inventory keys (a product with stock but no sales = dead
     # stock, turn 0; a product with sales but no stock = turn unknown/None).
     all_keys = set(sales_map.keys()) | set(inv_map.keys())
 
-    # branch -> category -> list[product rows]
-    grouped: Dict[str, Dict[str, list]] = {}
+    # branch -> category -> purity -> list[product rows]
+    grouped: Dict[str, Dict[str, Dict[str, list]]] = {}
     for key in all_keys:
-        b, cat, prod = key
+        b, cat, pur, prod = key
         s = sales_map.get(key) or {}
         inv = inv_map.get(key) or {}
         sales_wt = float(s.get("sales_wt") or 0)
@@ -169,6 +170,7 @@ async def get_stock_turn_report(
         prop_pcs = float(inv.get("proposal_stock_pcs") or 0)
         row = {
             "product": prod,
+            "purity": pur,
             "sales_wt": round(sales_wt, 3),
             "sales_pcs": sales_pcs,
             "avg_stock_wt": round(avg_wt, 3),
@@ -180,53 +182,56 @@ async def get_stock_turn_report(
             "stock_turn_wt": _turn(sales_wt, days, avg_wt),
             "stock_turn_pcs": _turn(sales_pcs, days, avg_pcs),
         }
-        grouped.setdefault(b, {}).setdefault(cat, []).append(row)
+        grouped.setdefault(b, {}).setdefault(cat, {}).setdefault(pur, []).append(row)
+
+    def _agg(rows):
+        return {
+            "sales_wt": sum(r["sales_wt"] for r in rows),
+            "sales_pcs": sum(r["sales_pcs"] for r in rows),
+            "avg_stock_wt": sum(r["avg_stock_wt"] for r in rows),
+            "avg_stock_pcs": sum(r["avg_stock_pcs"] for r in rows),
+            "proposal_stock_wt": sum(r["proposal_stock_wt"] for r in rows),
+            "proposal_stock_pcs": sum(r["proposal_stock_pcs"] for r in rows),
+        }
+
+    def _metrics(a):
+        return {
+            "sales_wt": round(a["sales_wt"], 3),
+            "sales_pcs": int(a["sales_pcs"]),
+            "avg_stock_wt": round(a["avg_stock_wt"], 3),
+            "avg_stock_pcs": round(a["avg_stock_pcs"], 2),
+            "proposal_stock_wt": round(a["proposal_stock_wt"], 3),
+            "proposal_stock_pcs": round(a["proposal_stock_pcs"], 2),
+            "annualized_wt": _annualized(a["sales_wt"], days),
+            "annualized_pcs": _annualized(a["sales_pcs"], days),
+            "stock_turn_wt": _turn(a["sales_wt"], days, a["avg_stock_wt"]),
+            "stock_turn_pcs": _turn(a["sales_pcs"], days, a["avg_stock_pcs"]),
+        }
 
     branches_out = []
     for b in sorted(grouped.keys()):
         cats_out = []
-        b_sales_wt = b_sales_pcs = b_avg_wt = b_avg_pcs = b_prop_wt = b_prop_pcs = 0.0
-        for cat in sorted(grouped[b].keys()):
-            prods = grouped[b][cat]
-            prods.sort(key=lambda p: p["sales_wt"], reverse=True)
-            c_sales_wt = sum(p["sales_wt"] for p in prods)
-            c_sales_pcs = sum(p["sales_pcs"] for p in prods)
-            c_avg_wt = sum(p["avg_stock_wt"] for p in prods)
-            c_avg_pcs = sum(p["avg_stock_pcs"] for p in prods)
-            c_prop_wt = sum(p["proposal_stock_wt"] for p in prods)
-            c_prop_pcs = sum(p["proposal_stock_pcs"] for p in prods)
-            cats_out.append({
-                "category": cat,
-                "sales_wt": round(c_sales_wt, 3),
-                "sales_pcs": int(c_sales_pcs),
-                "avg_stock_wt": round(c_avg_wt, 3),
-                "avg_stock_pcs": round(c_avg_pcs, 2),
-                "proposal_stock_wt": round(c_prop_wt, 3),
-                "proposal_stock_pcs": round(c_prop_pcs, 2),
-                "annualized_wt": _annualized(c_sales_wt, days),
-                "annualized_pcs": _annualized(c_sales_pcs, days),
-                "stock_turn_wt": _turn(c_sales_wt, days, c_avg_wt),
-                "stock_turn_pcs": _turn(c_sales_pcs, days, c_avg_pcs),
-                "product_count": len(prods),
-                "products": prods,
-            })
-            b_sales_wt += c_sales_wt; b_sales_pcs += c_sales_pcs
-            b_avg_wt += c_avg_wt; b_avg_pcs += c_avg_pcs
-            b_prop_wt += c_prop_wt; b_prop_pcs += c_prop_pcs
+        b_rows: list = []
+        for cat in grouped[b]:
+            purities_out = []
+            cat_rows: list = []
+            for pur in grouped[b][cat]:
+                prods = grouped[b][cat][pur]
+                prods.sort(key=lambda p: p["sales_wt"], reverse=True)
+                cat_rows.extend(prods)
+                pm = _metrics(_agg(prods))
+                pm.update({"purity": pur, "product_count": len(prods), "products": prods})
+                purities_out.append(pm)
+            purities_out.sort(key=lambda x: x["sales_wt"], reverse=True)
+            cm = _metrics(_agg(cat_rows))
+            cm.update({"category": cat, "product_count": len(cat_rows),
+                       "purity_count": len(purities_out), "purities": purities_out})
+            cats_out.append(cm)
+            b_rows.extend(cat_rows)
         cats_out.sort(key=lambda c: c["sales_wt"], reverse=True)
-        branches_out.append({
-            "branch": b,
-            "sales_wt": round(b_sales_wt, 3),
-            "sales_pcs": int(b_sales_pcs),
-            "avg_stock_wt": round(b_avg_wt, 3),
-            "avg_stock_pcs": round(b_avg_pcs, 2),
-            "proposal_stock_wt": round(b_prop_wt, 3),
-            "proposal_stock_pcs": round(b_prop_pcs, 2),
-            "annualized_wt": _annualized(b_sales_wt, days),
-            "stock_turn_wt": _turn(b_sales_wt, days, b_avg_wt),
-            "stock_turn_pcs": _turn(b_sales_pcs, days, b_avg_pcs),
-            "categories": cats_out,
-        })
+        bm = _metrics(_agg(b_rows))
+        bm.update({"branch": b, "categories": cats_out})
+        branches_out.append(bm)
 
     _payload = {
         "from_date": d_from,
@@ -243,7 +248,7 @@ async def get_stock_turn_report(
 # TEMPLATE — download an Excel to fill in Average + Proposal stock.
 # ---------------------------------------------------------------------------
 _TEMPLATE_HEADERS = [
-    "branch", "category", "product",
+    "branch", "category", "purity", "product",
     "avg_stock_wt_g", "avg_stock_pcs",
     "proposal_stock_wt_g", "proposal_stock_pcs",
 ]
@@ -275,7 +280,7 @@ async def download_stock_turn_template(
     pipeline = [
         {"$match": match},
         {"$group": {
-            "_id": {"branch": "$branch", "category": "$category", "product": "$product"},
+            "_id": {"branch": "$branch", "category": "$category", "purity": "$purity", "product": "$product"},
             "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
@@ -285,11 +290,11 @@ async def download_stock_turn_template(
         _id = r["_id"]
         b = normalize_branch(_id.get("branch") or "")
         cat = (_id.get("category") or "").strip().upper()
+        pur = (_id.get("purity") or "").strip().upper() or "—"
         prod = (_id.get("product") or "").strip().upper()
         if not b or not prod:
             continue
-        rows[(b, cat, prod)] = {
-            "branch": b, "category": cat, "product": prod,
+        rows[(b, cat, pur, prod)] = {
             "sales_wt": round(r.get("sales_wt") or 0, 3),
             "sales_pcs": int(r.get("sales_pcs") or 0),
         }
@@ -300,10 +305,11 @@ async def download_stock_turn_template(
         inv_q["branch"] = {"$in": [normalize_branch(b) for b in final]}
     inv_map: Dict[tuple, dict] = {}
     async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
-        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(), (d.get("product") or "").strip().upper())
+        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(),
+               (d.get("purity") or "").strip().upper() or "—", (d.get("product") or "").strip().upper())
         inv_map[key] = d
         if key not in rows:
-            rows[key] = {"branch": key[0], "category": key[1], "product": key[2], "sales_wt": 0, "sales_pcs": 0}
+            rows[key] = {"sales_wt": 0, "sales_pcs": 0}
 
     wb = Workbook()
     ws = wb.active
@@ -321,11 +327,11 @@ async def download_stock_turn_template(
         c.alignment = Alignment(horizontal="center", vertical="center")
 
     for key in sorted(rows.keys()):
-        b, cat, prod = key
+        b, cat, pur, prod = key
         inv = inv_map.get(key) or {}
         r = rows[key]
         line = [
-            b, cat, prod,
+            b, cat, pur, prod,
             float(inv.get("avg_stock_wt") or 0),
             float(inv.get("avg_stock_pcs") or 0),
             float(inv.get("proposal_stock_wt") or 0),
@@ -336,7 +342,7 @@ async def download_stock_turn_template(
         ws.append(line)
 
     ws.freeze_panes = "A2"
-    widths = {"A": 16, "B": 22, "C": 34, "D": 16, "E": 14, "F": 18, "G": 18, "H": 16, "I": 14}
+    widths = {"A": 16, "B": 22, "C": 9, "D": 34, "E": 16, "F": 14, "G": 18, "H": 18, "I": 16, "J": 14}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
@@ -350,8 +356,8 @@ async def download_stock_turn_template(
         ["   • proposal_stock_wt_g  — proposed / recommended stock, GRAMS"],
         ["   • proposal_stock_pcs   — proposed / recommended stock, PIECES"],
         [""],
-        ["2. branch + category + product form the unique key — re-uploading overwrites."],
-        ["3. Do NOT rename the header row (row 1)."],
+        ["2. branch + category + purity + product form the unique key — re-uploading overwrites."],
+        ["3. Do NOT rename or reorder the header row."],
         ["4. Stock Turn = ((sales_qty / days) * 365) / average_stock, computed by the app."],
         ["   Weight turn uses avg_stock_wt_g; pieces turn uses avg_stock_pcs."],
     ]
@@ -437,6 +443,7 @@ async def upload_stock_turn_excel(
         try:
             b = normalize_branch(str(row[col["branch"]] or "").strip())
             cat = str(row[col["category"]] or "").strip().upper()
+            pur = (str(row[col["purity"]] or "").strip().upper() if "purity" in col else "") or "—"
             prod = str(row[col["product"]] or "").strip().upper()
         except Exception as e:
             errors.append(f"Row {row_idx}: parse error — {e}")
@@ -447,7 +454,7 @@ async def upload_stock_turn_excel(
             skipped_scope += 1
             continue
 
-        key = {"branch": b, "category": cat, "product": prod}
+        key = {"branch": b, "category": cat, "purity": pur, "product": prod}
         prev = await db[STOCK_INV_COL].find_one(key, {"_id": 1})
         await db[STOCK_INV_COL].update_one(
             key,
@@ -504,18 +511,25 @@ async def export_stock_turn_report(
 
     ws1 = wb.active
     ws1.title = "Products"
-    phead = ["Branch", "Category", "Product", "Sales Wt (g)", "Sales Pcs",
+    phead = ["Branch", "Category", "Purity", "Product", "Sales Wt (g)", "Sales Pcs",
              "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
              "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)"]
     ws1.append(phead)
     _style_header(ws1)
 
     ws2 = wb.create_sheet("Categories")
-    chead = ["Branch", "Category", "Products", "Sales Wt (g)", "Sales Pcs",
+    chead = ["Branch", "Category", "Purities", "Products", "Sales Wt (g)", "Sales Pcs",
              "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
              "Stock Turn (Wt)", "Stock Turn (Pcs)"]
     ws2.append(chead)
     _style_header(ws2)
+
+    ws3 = wb.create_sheet("Purities")
+    puhead = ["Branch", "Category", "Purity", "Products", "Sales Wt (g)", "Sales Pcs",
+              "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+              "Stock Turn (Wt)", "Stock Turn (Pcs)"]
+    ws3.append(puhead)
+    _style_header(ws3)
 
     def _v(x):
         return "" if x is None else x
@@ -523,19 +537,26 @@ async def export_stock_turn_report(
     for b in data.get("branches", []):
         for c in b.get("categories", []):
             ws2.append([
-                b["branch"], c["category"], c["product_count"], c["sales_wt"], c["sales_pcs"],
+                b["branch"], c["category"], c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
                 c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
                 _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]),
             ])
-            for p in c.get("products", []):
-                ws1.append([
-                    b["branch"], c["category"], p["product"], p["sales_wt"], p["sales_pcs"],
-                    p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
-                    _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]),
+            for pu in c.get("purities", []):
+                ws3.append([
+                    b["branch"], c["category"], pu["purity"], pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
+                    pu["avg_stock_wt"], pu["proposal_stock_wt"], pu["annualized_wt"],
+                    _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]),
                 ])
+                for p in pu.get("products", []):
+                    ws1.append([
+                        b["branch"], c["category"], pu["purity"], p["product"], p["sales_wt"], p["sales_pcs"],
+                        p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
+                        _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]),
+                    ])
 
-    for ws, widths in ((ws1, [16, 22, 34, 14, 10, 14, 16, 16, 14, 14, 14]),
-                       (ws2, [16, 22, 10, 14, 10, 14, 16, 16, 14, 14])):
+    for ws, widths in ((ws1, [16, 22, 9, 34, 14, 10, 14, 16, 16, 14, 14, 14]),
+                       (ws2, [16, 22, 10, 10, 14, 10, 14, 16, 16, 14, 14]),
+                       (ws3, [16, 22, 9, 10, 14, 10, 14, 16, 16, 14, 14])):
         ws.freeze_panes = "A2"
         for i, w in enumerate(widths, start=1):
             from openpyxl.utils import get_column_letter

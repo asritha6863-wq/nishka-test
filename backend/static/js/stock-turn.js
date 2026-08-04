@@ -12,6 +12,7 @@ let _st_to = '';
 let _st_open = {};             // branch::category -> bool
 let _st_alerts = false;        // alerts-only view
 let _st_slow = 2;              // slow if turn < this
+let _st_over = 0;              // overstock if avg > proposal by this %
 
 const _ST_FLAG_META = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
@@ -21,7 +22,7 @@ const _ST_FLAG_META = {
 
 // Flag a product for the active unit: DEAD = stock but no sales; SLOW = turn
 // below threshold; OVERSTOCK = holding more than the proposed stock.
-function _stFlags(p, wt, slow) {
+function _stFlags(p, wt, slow, overMargin) {
   const avg = wt ? p.avg_stock_wt : p.avg_stock_pcs;
   const sold = wt ? p.sales_wt : p.sales_pcs;
   const turn = wt ? p.stock_turn_wt : p.stock_turn_pcs;
@@ -31,7 +32,7 @@ function _stFlags(p, wt, slow) {
     if (sold <= 0) flags.push('dead');
     else if (turn !== null && turn !== undefined && turn < slow) flags.push('slow');
   }
-  if (prop > 0 && avg > prop) flags.push('overstock');
+  if (prop > 0 && avg > prop * (1 + (overMargin || 0) / 100)) flags.push('overstock');
   return flags;
 }
 
@@ -143,10 +144,10 @@ function _stRender() {
 
   // Flag products (dead / slow / overstock) across the shown branches.
   const flaggedRows = [];
-  branches.forEach(b => (b.categories || []).forEach(cat => (cat.products || []).forEach(p => {
-    const fl = _stFlags(p, wt, _st_slow);
-    if (fl.length) flaggedRows.push({ branch: b.branch, category: cat.category, p, flags: fl });
-  })));
+  branches.forEach(b => (b.categories || []).forEach(cat => (cat.purities || []).forEach(pu => (pu.products || []).forEach(p => {
+    const fl = _stFlags(p, wt, _st_slow, _st_over);
+    if (fl.length) flaggedRows.push({ branch: b.branch, category: cat.category, purity: pu.purity, p, flags: fl });
+  }))));
   const _rank = f => (f.includes('dead') ? 0 : f.includes('slow') ? 1 : 2);
   flaggedRows.sort((a, z) => { const r = _rank(a.flags) - _rank(z.flags); if (r) return r; const at = (wt ? a.p.stock_turn_wt : a.p.stock_turn_pcs) || 0; const zt = (wt ? z.p.stock_turn_wt : z.p.stock_turn_pcs) || 0; return at - zt; });
   let cDead = 0, cSlow = 0, cOver = 0;
@@ -167,7 +168,9 @@ function _stRender() {
       _abadge(cDead, 'dead', _ST_FLAG_META.dead) + _abadge(cSlow, 'slow', _ST_FLAG_META.slow) + _abadge(cOver, 'overstocked', _ST_FLAG_META.overstock);
     if (_st_alerts) {
       alertBar += '<span style="font-size:10px;color:#94A3B8;margin-left:6px">Slow if turn &lt;</span>' +
-        [1, 2, 3].map(s => `<button onclick="_st_slow=${s};_stRender()" data-testid="st-slow-${s}" style="padding:3px 9px;border-radius:999px;border:1px solid ${_st_slow === s ? '#C04365' : '#D1D5DB'};background:${_st_slow === s ? '#C04365' : '#fff'};color:${_st_slow === s ? '#fff' : '#64748B'};font-size:11px;font-weight:700;cursor:pointer">${s}×</button>`).join('');
+        [1, 2, 3].map(s => `<button onclick="_st_slow=${s};_stRender()" data-testid="st-slow-${s}" style="padding:3px 9px;border-radius:999px;border:1px solid ${_st_slow === s ? '#C04365' : '#D1D5DB'};background:${_st_slow === s ? '#C04365' : '#fff'};color:${_st_slow === s ? '#fff' : '#64748B'};font-size:11px;font-weight:700;cursor:pointer">${s}×</button>`).join('') +
+        '<span style="font-size:10px;color:#94A3B8;margin-left:8px">Overstock &gt;</span>' +
+        [0, 10, 25, 50].map(o => `<button onclick="_st_over=${o};_stRender()" data-testid="st-over-${o}" style="padding:3px 9px;border-radius:999px;border:1px solid ${_st_over === o ? '#C04365' : '#D1D5DB'};background:${_st_over === o ? '#C04365' : '#fff'};color:${_st_over === o ? '#fff' : '#64748B'};font-size:11px;font-weight:700;cursor:pointer">${o === 0 ? 'any' : '+' + o + '%'}</button>`).join('');
     }
     alertBar += '</div>';
   }
@@ -184,7 +187,7 @@ function _stRender() {
       const badges = r.flags.map(f => `<span style="background:${_ST_FLAG_META[f].bg};color:${_ST_FLAG_META[f].fg};font-weight:800;font-size:9px;border-radius:999px;padding:2px 7px;margin-right:4px">${_ST_FLAG_META[f].label}</span>`).join('');
       const tc = _stTurnColor(turn);
       return `<tr data-testid="st-alert-${i}" style="border-bottom:1px solid #F1F5F9">
-        <td style="padding:9px 12px"><div style="margin-bottom:3px">${badges}</div><div style="font-size:13px;font-weight:700;color:#1A1A2E">${r.p.product}</div><div style="font-size:10px;color:#94A3B8">${r.branch} · ${r.category} · sold ${sold} · avg ${avg}</div></td>
+        <td style="padding:9px 12px"><div style="margin-bottom:3px">${badges}</div><div style="font-size:13px;font-weight:700;color:#1A1A2E">${r.p.product}</div><div style="font-size:10px;color:#94A3B8">${r.branch} · ${r.category} · ${r.purity} · sold ${sold} · avg ${avg}</div></td>
         <td style="padding:9px 12px;text-align:right;font-size:15px;font-weight:800;color:${tc.fg};white-space:nowrap">${_stFmtTurn(turn)}</td>
       </tr>`;
     }).join('');
@@ -214,34 +217,49 @@ function _stRender() {
         <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
           <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}</div>
-          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.product_count} products · avg stock ${wt ? _stFmtWt(cat.avg_stock_wt) : ''}</div></div>
+          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
         </div>`;
       if (open) {
-        const rows = cat.products.map((p, i) => {
-          const ptc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs);
-          const sold = wt ? _stFmtWt(p.sales_wt) : p.sales_pcs.toLocaleString();
-          const avg = wt ? _stFmtWt(p.avg_stock_wt) : p.avg_stock_pcs.toLocaleString();
-          const prop = wt ? _stFmtWt(p.proposal_stock_wt) : p.proposal_stock_pcs.toLocaleString();
-          const ann = wt ? _stFmtWt(p.annualized_wt) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
-          return `<tr data-testid="st-prod-${b.branch}-${cat.category}-${i}" style="border-bottom:1px solid #F8FAFC">
-            <td style="padding:8px 10px;font-size:12px;color:#475569">${p.product}</td>
-            <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
-            <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${avg}</td>
-            <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${prop}</td>
-            <td style="padding:8px 10px;font-size:12px;color:#94A3B8;text-align:right;white-space:nowrap">${ann}</td>
-            <td style="padding:8px 10px;font-size:13px;font-weight:800;color:${ptc.fg};text-align:right;white-space:nowrap">${_stFmtTurn(wt ? p.stock_turn_wt : p.stock_turn_pcs)}</td>
-          </tr>`;
-        }).join('');
-        html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px">
-          <thead><tr style="text-align:left">
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? 'SOLD (g)' : 'SOLD (pcs)'}</th>
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">AVG STOCK</th>
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>
-            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">TURN</th>
-          </tr></thead><tbody>${rows}</tbody></table></div>`;
+        (cat.purities || []).forEach(pu => {
+          const pkey = b.branch + '::' + cat.category + '::' + pu.purity;
+          const popen = !!_st_open[pkey];
+          const ptc = _stTurnColor(wt ? pu.stock_turn_wt : pu.stock_turn_pcs);
+          html += `<div style="border-top:1px solid #F4EEF0">
+            <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 26px;background:#FDFAFB;cursor:pointer">
+              <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="color:#B08;font-size:11px;width:11px;color:#94A3B8"></i>
+              <span style="font-size:12px;font-weight:800;color:#7A2B45;min-width:42px">${pu.purity}</span>
+              <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtWt(pu.sales_wt) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products</span>
+              <span style="background:${ptc.bg};color:${ptc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? pu.stock_turn_wt : pu.stock_turn_pcs)}</span>
+            </div>`;
+          if (popen) {
+            const rows = pu.products.map((p, i) => {
+              const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs);
+              const sold = wt ? _stFmtWt(p.sales_wt) : p.sales_pcs.toLocaleString();
+              const avg = wt ? _stFmtWt(p.avg_stock_wt) : p.avg_stock_pcs.toLocaleString();
+              const prop = wt ? _stFmtWt(p.proposal_stock_wt) : p.proposal_stock_pcs.toLocaleString();
+              const ann = wt ? _stFmtWt(p.annualized_wt) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
+              return `<tr data-testid="st-prod-${b.branch}-${cat.category}-${pu.purity}-${i}" style="border-bottom:1px solid #F8FAFC">
+                <td style="padding:8px 10px 8px 34px;font-size:12px;color:#475569">${p.product}</td>
+                <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
+                <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${avg}</td>
+                <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${prop}</td>
+                <td style="padding:8px 10px;font-size:12px;color:#94A3B8;text-align:right;white-space:nowrap">${ann}</td>
+                <td style="padding:8px 10px;font-size:13px;font-weight:800;color:${prtc.fg};text-align:right;white-space:nowrap">${_stFmtTurn(wt ? p.stock_turn_wt : p.stock_turn_pcs)}</td>
+              </tr>`;
+            }).join('');
+            html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px">
+              <thead><tr style="text-align:left">
+                <th style="padding:8px 10px 8px 34px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? 'SOLD (g)' : 'SOLD (pcs)'}</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">AVG STOCK</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">TURN</th>
+              </tr></thead><tbody>${rows}</tbody></table></div>`;
+          }
+          html += `</div>`;
+        });
       }
       html += `</div>`;
     });
