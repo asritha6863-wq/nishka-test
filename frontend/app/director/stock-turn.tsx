@@ -140,7 +140,7 @@ export default function StockTurnPage() {
       <View style={styles.topbar}>
         <BackButton />
         <View style={{ flex: 1 }}>
-          <Text style={styles.title} data-testid="stock-turn-title">Stock Turn</Text>
+          <Text style={styles.title} testID="stock-turn-title">Stock Turn</Text>
           <Text style={styles.subtitle}>Inventory velocity by category & product</Text>
         </View>
       </View>
@@ -156,7 +156,7 @@ export default function StockTurnPage() {
               key={p.key}
               style={[styles.chip, activePreset === p.key && styles.chipActive]}
               onPress={() => applyPreset(p)}
-              data-testid={`st-preset-${p.key}`}
+              testID={`st-preset-${p.key}`}
             >
               <Text style={[styles.chipTxt, activePreset === p.key && styles.chipTxtActive]}>{p.label}</Text>
             </TouchableOpacity>
@@ -173,7 +173,7 @@ export default function StockTurnPage() {
               onChangeText={setFromISO}
               placeholder="YYYY-MM-DD"
               autoCapitalize="none"
-              data-testid="st-from-input"
+              testID="st-from-input"
             />
           </View>
           <View style={styles.rangeField}>
@@ -184,10 +184,10 @@ export default function StockTurnPage() {
               onChangeText={setToISO}
               placeholder="YYYY-MM-DD"
               autoCapitalize="none"
-              data-testid="st-to-input"
+              testID="st-to-input"
             />
           </View>
-          <TouchableOpacity style={styles.applyBtn} onPress={() => { setActivePreset(''); load(); }} data-testid="st-apply-range">
+          <TouchableOpacity style={styles.applyBtn} onPress={() => { setActivePreset(''); load(); }} testID="st-apply-range">
             <Ionicons name="search" size={16} color="#fff" />
             <Text style={styles.applyTxt}>Apply</Text>
           </TouchableOpacity>
@@ -198,7 +198,7 @@ export default function StockTurnPage() {
           <View style={styles.summaryRow}>
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>PERIOD</Text>
-              <Text style={styles.sumVal} data-testid="st-days">{isoToDisplayDate(data && fromISO)} → {isoToDisplayDate(toISO)}</Text>
+              <Text style={styles.sumVal} testID="st-days">{isoToDisplayDate(data && fromISO)} → {isoToDisplayDate(toISO)}</Text>
               <Text style={styles.sumSub}>{data.days} days</Text>
             </View>
             <View style={styles.sumChip}>
@@ -217,39 +217,39 @@ export default function StockTurnPage() {
         {/* Unit toggle + actions */}
         <View style={styles.actionsRow}>
           <View style={styles.unitToggle}>
-            <TouchableOpacity style={[styles.unitBtn, unit === 'wt' && styles.unitBtnActive]} onPress={() => setUnit('wt')} data-testid="st-unit-wt">
+            <TouchableOpacity style={[styles.unitBtn, unit === 'wt' && styles.unitBtnActive]} onPress={() => setUnit('wt')} testID="st-unit-wt">
               <Text style={[styles.unitTxt, unit === 'wt' && styles.unitTxtActive]}>Weight (g)</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.unitBtn, unit === 'pcs' && styles.unitBtnActive]} onPress={() => setUnit('pcs')} data-testid="st-unit-pcs">
+            <TouchableOpacity style={[styles.unitBtn, unit === 'pcs' && styles.unitBtnActive]} onPress={() => setUnit('pcs')} testID="st-unit-pcs">
               <Text style={[styles.unitTxt, unit === 'pcs' && styles.unitTxtActive]}>Pieces</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('template'))} data-testid="st-download-template">
+          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('template'))} testID="st-download-template">
             <Ionicons name="download-outline" size={15} color={Colors.primary} />
             <Text style={styles.ghostTxt}>Template</Text>
           </TouchableOpacity>
           {Platform.OS === 'web' && (
-            <TouchableOpacity style={styles.ghostBtn} onPress={doUpload} data-testid="st-upload">
+            <TouchableOpacity style={styles.ghostBtn} onPress={doUpload} testID="st-upload">
               <Ionicons name="cloud-upload-outline" size={15} color={Colors.primary} />
               <Text style={styles.ghostTxt}>Upload</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export'))} data-testid="st-export">
+          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export'))} testID="st-export">
             <Ionicons name="grid-outline" size={15} color={Colors.primary} />
             <Text style={styles.ghostTxt}>Export</Text>
           </TouchableOpacity>
         </View>
 
-        {uploadMsg ? <Text style={styles.uploadMsg} data-testid="st-upload-msg">{uploadMsg}</Text> : null}
+        {uploadMsg ? <Text style={styles.uploadMsg} testID="st-upload-msg">{uploadMsg}</Text> : null}
 
         {/* Branch filter */}
         {branches.length > 1 && (
           <View style={styles.chipRow}>
-            <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} data-testid="st-branch-all">
+            <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} testID="st-branch-all">
               <Text style={[styles.bchipTxt, branchFilter === 'all' && styles.bchipTxtActive]}>All Branches</Text>
             </TouchableOpacity>
             {branches.map((b) => (
-              <TouchableOpacity key={b.branch} style={[styles.bchip, branchFilter === b.branch && styles.bchipActive]} onPress={() => setBranchFilter(b.branch)} data-testid={`st-branch-${b.branch}`}>
+              <TouchableOpacity key={b.branch} style={[styles.bchip, branchFilter === b.branch && styles.bchipActive]} onPress={() => setBranchFilter(b.branch)} testID={`st-branch-${b.branch}`}>
                 <Text style={[styles.bchipTxt, branchFilter === b.branch && styles.bchipTxtActive]}>{b.branch}</Text>
               </TouchableOpacity>
             ))}
@@ -259,17 +259,17 @@ export default function StockTurnPage() {
         {loading ? (
           <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
         ) : !data || branches.length === 0 ? (
-          <View style={styles.center}><Text style={styles.empty} data-testid="st-empty">No sales data in this range for your branches.</Text></View>
+          <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
         ) : (
           <>
             {!data.has_inventory && (
-              <View style={styles.banner} data-testid="st-no-stock-banner">
+              <View style={styles.banner} testID="st-no-stock-banner">
                 <Ionicons name="information-circle-outline" size={18} color="#A16207" />
                 <Text style={styles.bannerTxt}>No Average Stock uploaded yet — stock-turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</Text>
               </View>
             )}
             {shownBranches.map((b) => (
-              <View key={b.branch} style={styles.branchCard} data-testid={`st-branch-card-${b.branch}`}>
+              <View key={b.branch} style={styles.branchCard} testID={`st-branch-card-${b.branch}`}>
                 <View style={styles.branchHead}>
                   <Text style={styles.branchName}>{b.branch}</Text>
                   <View style={[styles.turnPill, { backgroundColor: turnColor(unit === 'wt' ? b.stock_turn_wt : b.stock_turn_pcs).bg }]}>
@@ -286,7 +286,7 @@ export default function StockTurnPage() {
                   const tc = turnColor(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs);
                   return (
                     <View key={key} style={styles.catCard}>
-                      <TouchableOpacity style={styles.catHead} onPress={() => setExpanded((p) => ({ ...p, [key]: !open }))} data-testid={`st-cat-${b.branch}-${c.category}`}>
+                      <TouchableOpacity style={styles.catHead} onPress={() => setExpanded((p) => ({ ...p, [key]: !open }))} testID={`st-cat-${b.branch}-${c.category}`}>
                         <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color="#64748B" />
                         <View style={{ flex: 1 }}>
                           <Text style={styles.catName}>{c.category}</Text>
@@ -310,7 +310,7 @@ export default function StockTurnPage() {
                             const sold = unit === 'wt' ? fmtWt(p.sales_wt) : `${p.sales_pcs.toLocaleString()}`;
                             const avg = unit === 'wt' ? fmtWt(p.avg_stock_wt) : `${p.avg_stock_pcs.toLocaleString()}`;
                             return (
-                              <View key={p.product + i} style={styles.prodRow} data-testid={`st-prod-${b.branch}-${c.category}-${i}`}>
+                              <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${i}`}>
                                 <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
                                 <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
                                 <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>

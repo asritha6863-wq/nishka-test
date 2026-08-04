@@ -21,6 +21,18 @@ from .core import *  # noqa: F401,F403
 
 STOCK_INV_COL = "stock_turn_inventory"
 
+# Report TTL cache — the all-branches roll-up is a CPU-bound aggregation that
+# can cold-start slowly and 502 at the ingress under load. Mirrors the
+# /v2/targets cache. Invalidated immediately on upload so a freshly-saved stock
+# reflects on the next load.
+import time as _st_time  # noqa: E402
+_ST_REPORT_CACHE: Dict[str, tuple] = {}
+_ST_REPORT_TTL = 120.0
+
+
+def _clear_stock_turn_cache():
+    _ST_REPORT_CACHE.clear()
+
 
 # ---------------------------------------------------------------------------
 # Scope helper — mirrors purity_pivot._scoped_branch_filter.
@@ -92,6 +104,11 @@ async def get_stock_turn_report(
 ):
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
+
+    _ck = f"{employee_id}|{d_from}|{d_to}|{branch}|{category}"
+    _hit = _ST_REPORT_CACHE.get(_ck)
+    if _hit and (_st_time.time() - _hit[0]) < _ST_REPORT_TTL:
+        return _hit[1]
 
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
@@ -211,7 +228,7 @@ async def get_stock_turn_report(
             "categories": cats_out,
         })
 
-    return {
+    _payload = {
         "from_date": d_from,
         "to_date": d_to,
         "days": days,
@@ -219,7 +236,8 @@ async def get_stock_turn_report(
         "has_inventory": bool(inv_map),
         "branches": branches_out,
     }
-
+    _ST_REPORT_CACHE[_ck] = (_st_time.time(), _payload)
+    return _payload
 
 # ---------------------------------------------------------------------------
 # TEMPLATE — download an Excel to fill in Average + Proposal stock.
@@ -449,6 +467,7 @@ async def upload_stock_turn_excel(
         else:
             inserted += 1
 
+    _clear_stock_turn_cache()  # reflect new stock on the next report load
     return {
         "success": True,
         "rows_processed": updated + inserted,
@@ -457,7 +476,6 @@ async def upload_stock_turn_excel(
         "skipped_out_of_scope": skipped_scope,
         "errors": errors,
     }
-
 
 # ---------------------------------------------------------------------------
 # EXPORT — the computed report as Excel (Products + Categories sheets).
