@@ -1303,6 +1303,10 @@ async def get_dashboard_v2(
     # names with no employee/alias record.
     _sp_home_map = await build_branch_override_map(db)
     _sp_home_norm = {" ".join(k.split()): v for k, v in _sp_home_map.items()}
+    # v-2026-08-04 — clamp each row's displayed branch to the caller's scope so a
+    # director/manager never sees a (transferred) seller relabelled under another
+    # store's name on the leaderboard.
+    _allowed_norm_dash = {normalize_branch(b) for b in allowed_branches} if allowed_branches is not None else None
     for sp in salespeople:
         _raw_nm = (sp.get("sales_person") or "").strip().upper()
         _hb = _sp_home_map.get(_raw_nm) or _sp_home_norm.get(" ".join(_raw_nm.split()))
@@ -1323,6 +1327,9 @@ async def get_dashboard_v2(
             sp["cross_branch"] = _cross
         else:
             sp["cross_branch"] = []
+        if _allowed_norm_dash is not None and normalize_branch(sp.get("branch") or "") not in _allowed_norm_dash:
+            _in = next((b for b in _bb.keys() if normalize_branch(b) in _allowed_norm_dash), None)
+            sp["branch"] = normalize_branch(_in) if _in else (sorted(_allowed_norm_dash)[0] if _allowed_norm_dash else sp.get("branch"))
 
     # Find current user's data
     my_data = None
@@ -2206,6 +2213,13 @@ async def get_targets_vs_actuals(
         sp_invoice_branch[_spn] = max(_brmap.items(), key=lambda kv: kv[1])[0]
 
     sp_rows = []
+    # v-2026-08-04 — Scoped callers (director/manager) must NEVER see a person
+    # surfaced under a branch OUTSIDE their scope. A staffer who held an in-scope
+    # target (or billed in-scope) but has since TRANSFERRED to another store would
+    # otherwise appear under their NEW home branch, making a HAMDAN director think
+    # he can see SAFARI MALL / MUSAFFAH / KARAMA people. Clamp the displayed branch
+    # to the allowed set (the data itself was already scoped by allowed_branches).
+    _allowed_norm = {_nb(b) for b in allowed_branches} if allowed_branches is not None else None
     for sp in all_sps:
         if not sp:
             continue
@@ -2237,11 +2251,17 @@ async def get_targets_vs_actuals(
         # the UI can render "Calculated from: May 2026" tooltips.
         sales_months_list = sorted(emp_sales_target_months.get(sp, set()))
         gp_months_list = sorted(emp_gp_target_months.get(sp, set()))
+        _branch_label = (_nb(_home_override.get(sp.strip().upper()) or name_to_branch.get(sp) or emp_branch.get(sp) or sp_invoice_branch.get(sp) or "") or "Unassigned")
+        if _allowed_norm is not None and _nb(_branch_label) not in _allowed_norm:
+            # Fall back to the in-scope branch we DO have for them (their in-scope
+            # target row or the store where they billed within scope).
+            _inscope = _nb(emp_branch.get(sp) or sp_invoice_branch.get(sp) or "")
+            _branch_label = _inscope if _inscope in _allowed_norm else (sorted(_allowed_norm)[0] if _allowed_norm else _branch_label)
         sp_rows.append({
             "type": "salesperson",
             "name": sp,
             "employee_code": name_to_code.get(sp, ""),
-            "branch": (_nb(_home_override.get(sp.strip().upper()) or name_to_branch.get(sp) or emp_branch.get(sp) or sp_invoice_branch.get(sp) or "") or "Unassigned"),
+            "branch": _branch_label,
             "target": target,
             "gp_target": gp_target,
             # v212.8 (18/05/2026): full-month un-prorated targets so mobile
