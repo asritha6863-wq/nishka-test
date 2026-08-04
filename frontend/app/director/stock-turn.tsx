@@ -51,6 +51,30 @@ const turnColor = (t: number | null) => {
 const fmtWt = (n: number) => `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g`;
 const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
 
+type Flag = 'dead' | 'slow' | 'overstock';
+const SLOW_OPTS = [1, 2, 3];
+const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
+  dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
+  slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
+  overstock: { label: 'OVERSTOCK', bg: '#E0E7FF', fg: '#4338CA' },
+};
+
+// Flag a product for the active unit: DEAD = has stock but no sales;
+// SLOW = turn below the chosen threshold; OVERSTOCK = holding more than proposed.
+function productFlags(p: ProductRow, unit: 'wt' | 'pcs', slow: number): Flag[] {
+  const avg = unit === 'wt' ? p.avg_stock_wt : p.avg_stock_pcs;
+  const sold = unit === 'wt' ? p.sales_wt : p.sales_pcs;
+  const turn = unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs;
+  const prop = unit === 'wt' ? p.proposal_stock_wt : p.proposal_stock_pcs;
+  const flags: Flag[] = [];
+  if (avg > 0) {
+    if (sold <= 0) flags.push('dead');
+    else if (turn != null && turn < slow) flags.push('slow');
+  }
+  if (prop > 0 && avg > prop) flags.push('overstock');
+  return flags;
+}
+
 export default function StockTurnPage() {
   const user = useAuthStore((s) => s.user);
   const eid = user?.employee_id;
@@ -61,6 +85,8 @@ export default function StockTurnPage() {
   const [unit, setUnit] = useState<'wt' | 'pcs'>('wt');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [alertsMode, setAlertsMode] = useState(false);
+  const [slowThreshold, setSlowThreshold] = useState(2);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -98,6 +124,30 @@ export default function StockTurnPage() {
     branches.forEach((b) => { sw += b.sales_wt; sp += b.sales_pcs; aw += b.avg_stock_wt; });
     return { sales_wt: sw, sales_pcs: sp, avg_wt: aw };
   }, [branches]);
+
+  // Flagged products (dead / slow / overstock) across the shown branches.
+  const flagged = useMemo(() => {
+    const rows: { branch: string; category: string; p: ProductRow; flags: Flag[] }[] = [];
+    shownBranches.forEach((b) => b.categories.forEach((c) => c.products.forEach((p) => {
+      const fl = productFlags(p, unit, slowThreshold);
+      if (fl.length) rows.push({ branch: b.branch, category: c.category, p, flags: fl });
+    })));
+    const rank = (f: Flag[]) => (f.includes('dead') ? 0 : f.includes('slow') ? 1 : 2);
+    rows.sort((a, z) => {
+      const r = rank(a.flags) - rank(z.flags);
+      if (r !== 0) return r;
+      const at = unit === 'wt' ? a.p.stock_turn_wt : a.p.stock_turn_pcs;
+      const zt = unit === 'wt' ? z.p.stock_turn_wt : z.p.stock_turn_pcs;
+      return (at ?? 0) - (zt ?? 0);
+    });
+    return rows;
+  }, [shownBranches, unit, slowThreshold]);
+
+  const alertCounts = useMemo(() => {
+    let dead = 0, slow = 0, over = 0;
+    flagged.forEach((r) => { if (r.flags.includes('dead')) dead++; if (r.flags.includes('slow')) slow++; if (r.flags.includes('overstock')) over++; });
+    return { dead, slow, over, total: flagged.length };
+  }, [flagged]);
 
   const dlUrl = (path: string) =>
     `${api.defaults.baseURL}/sales-dashboard/stock-turn/${path}?employee_id=${encodeURIComponent(eid || '')}&from_date=${fromISO}&to_date=${toISO}`;
@@ -238,7 +288,47 @@ export default function StockTurnPage() {
             <Ionicons name="grid-outline" size={15} color={Colors.primary} />
             <Text style={styles.ghostTxt}>Export</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.alertBtn, alertsMode && styles.alertBtnActive]}
+            onPress={() => setAlertsMode((v) => !v)}
+            testID="st-alerts-toggle"
+          >
+            <Ionicons name="warning-outline" size={15} color={alertsMode ? '#fff' : '#B45309'} />
+            <Text style={[styles.alertBtnTxt, alertsMode && styles.alertBtnTxtActive]}>
+              Alerts{alertCounts.total ? ` (${alertCounts.total})` : ''}
+            </Text>
+          </TouchableOpacity>
         </View>
+
+        {/* Alert summary — dead / slow / overstock counts (once stock is uploaded) */}
+        {data?.has_inventory && (
+          <View style={styles.alertSummary} testID="st-alert-summary">
+            <View style={[styles.alertCount, { backgroundColor: FLAG_META.dead.bg }]}>
+              <Text style={[styles.alertCountTxt, { color: FLAG_META.dead.fg }]}>{alertCounts.dead} dead</Text>
+            </View>
+            <View style={[styles.alertCount, { backgroundColor: FLAG_META.slow.bg }]}>
+              <Text style={[styles.alertCountTxt, { color: FLAG_META.slow.fg }]}>{alertCounts.slow} slow</Text>
+            </View>
+            <View style={[styles.alertCount, { backgroundColor: FLAG_META.overstock.bg }]}>
+              <Text style={[styles.alertCountTxt, { color: FLAG_META.overstock.fg }]}>{alertCounts.over} overstocked</Text>
+            </View>
+            {alertsMode && (
+              <View style={styles.slowChips}>
+                <Text style={styles.slowLabel}>Slow if turn &lt;</Text>
+                {SLOW_OPTS.map((s) => (
+                  <TouchableOpacity
+                    key={s}
+                    style={[styles.slowChip, slowThreshold === s && styles.slowChipActive]}
+                    onPress={() => setSlowThreshold(s)}
+                    testID={`st-slow-${s}`}
+                  >
+                    <Text style={[styles.slowChipTxt, slowThreshold === s && styles.slowChipTxtActive]}>{s}×</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
         {uploadMsg ? <Text style={styles.uploadMsg} testID="st-upload-msg">{uploadMsg}</Text> : null}
 
@@ -268,7 +358,35 @@ export default function StockTurnPage() {
                 <Text style={styles.bannerTxt}>No Average Stock uploaded yet — stock-turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</Text>
               </View>
             )}
-            {shownBranches.map((b) => (
+            {alertsMode ? (
+              flagged.length === 0 ? (
+                <View style={styles.center}><Text style={styles.empty} testID="st-alerts-empty">No stock alerts — nothing dead, slow, or overstocked in range. Upload Average Stock to enable alerts.</Text></View>
+              ) : (
+                <View style={styles.alertsWrap}>
+                  {flagged.map((r, i) => {
+                    const sold = unit === 'wt' ? fmtWt(r.p.sales_wt) : `${r.p.sales_pcs.toLocaleString()} pcs`;
+                    const avg = unit === 'wt' ? fmtWt(r.p.avg_stock_wt) : `${r.p.avg_stock_pcs.toLocaleString()} pcs`;
+                    const turn = unit === 'wt' ? r.p.stock_turn_wt : r.p.stock_turn_pcs;
+                    return (
+                      <View key={r.branch + r.category + r.p.product + i} style={styles.alertRow} testID={`st-alert-${i}`}>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.alertBadges}>
+                            {r.flags.map((f) => (
+                              <View key={f} style={[styles.flagBadge, { backgroundColor: FLAG_META[f].bg }]}>
+                                <Text style={[styles.flagBadgeTxt, { color: FLAG_META[f].fg }]}>{FLAG_META[f].label}</Text>
+                              </View>
+                            ))}
+                          </View>
+                          <Text style={styles.alertProd} numberOfLines={2}>{r.p.product}</Text>
+                          <Text style={styles.alertSub}>{r.branch} · {r.category} · sold {sold} · avg {avg}</Text>
+                        </View>
+                        <Text style={[styles.alertTurn, { color: turnColor(turn).fg }]}>{fmtTurn(turn)}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              )
+            ) : shownBranches.map((b) => (
               <View key={b.branch} style={styles.branchCard} testID={`st-branch-card-${b.branch}`}>
                 <View style={styles.branchHead}>
                   <Text style={styles.branchName}>{b.branch}</Text>
@@ -363,6 +481,27 @@ const styles = StyleSheet.create({
   unitTxtActive: { color: Colors.primary },
   ghostBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12 },
   ghostTxt: { fontSize: 12, fontWeight: '700', color: Colors.primary },
+  alertBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12 },
+  alertBtnActive: { backgroundColor: '#B45309', borderColor: '#B45309' },
+  alertBtnTxt: { fontSize: 12, fontWeight: '700', color: '#B45309' },
+  alertBtnTxtActive: { color: '#fff' },
+  alertSummary: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
+  alertCount: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999 },
+  alertCountTxt: { fontSize: 11, fontWeight: '800' },
+  slowChips: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 4 },
+  slowLabel: { fontSize: 10, fontWeight: '700', color: '#94A3B8' },
+  slowChip: { paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
+  slowChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  slowChipTxt: { fontSize: 11, fontWeight: '700', color: '#64748B' },
+  slowChipTxtActive: { color: '#fff' },
+  alertsWrap: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: Colors.border, overflow: 'hidden' },
+  alertRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  alertBadges: { flexDirection: 'row', gap: 4, marginBottom: 3 },
+  flagBadge: { paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999 },
+  flagBadgeTxt: { fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
+  alertProd: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  alertSub: { fontSize: 10.5, color: '#94A3B8', marginTop: 1 },
+  alertTurn: { fontSize: 15, fontWeight: '800' },
   uploadMsg: { fontSize: 12, color: '#15803D', backgroundColor: '#DCFCE7', borderRadius: 8, padding: 8, marginBottom: 10 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FEF9C3', borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#FDE68A' },
   bannerTxt: { flex: 1, fontSize: 12, color: '#854D0E', lineHeight: 17 },

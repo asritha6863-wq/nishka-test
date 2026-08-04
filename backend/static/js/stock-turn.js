@@ -10,6 +10,30 @@ let _st_branch = 'all';
 let _st_from = '';
 let _st_to = '';
 let _st_open = {};             // branch::category -> bool
+let _st_alerts = false;        // alerts-only view
+let _st_slow = 2;              // slow if turn < this
+
+const _ST_FLAG_META = {
+  dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
+  slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
+  overstock: { label: 'OVERSTOCK', bg: '#E0E7FF', fg: '#4338CA' },
+};
+
+// Flag a product for the active unit: DEAD = stock but no sales; SLOW = turn
+// below threshold; OVERSTOCK = holding more than the proposed stock.
+function _stFlags(p, wt, slow) {
+  const avg = wt ? p.avg_stock_wt : p.avg_stock_pcs;
+  const sold = wt ? p.sales_wt : p.sales_pcs;
+  const turn = wt ? p.stock_turn_wt : p.stock_turn_pcs;
+  const prop = wt ? p.proposal_stock_wt : p.proposal_stock_pcs;
+  const flags = [];
+  if (avg > 0) {
+    if (sold <= 0) flags.push('dead');
+    else if (turn !== null && turn !== undefined && turn < slow) flags.push('slow');
+  }
+  if (prop > 0 && avg > prop) flags.push('overstock');
+  return flags;
+}
 
 function _stEid() {
   return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) ? currentUser.employee_id : '';
@@ -54,6 +78,7 @@ async function renderStockTurn(c) {
         <button onclick="_stTemplate()" data-testid="st-template" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Template</button>
         <button onclick="_stUploadPick()" data-testid="st-upload-btn" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload</button>
         <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
+        <button onclick="_st_alerts=!_st_alerts;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
 
@@ -116,7 +141,58 @@ function _stRender() {
     return;
   }
 
-  let html = '';
+  // Flag products (dead / slow / overstock) across the shown branches.
+  const flaggedRows = [];
+  branches.forEach(b => (b.categories || []).forEach(cat => (cat.products || []).forEach(p => {
+    const fl = _stFlags(p, wt, _st_slow);
+    if (fl.length) flaggedRows.push({ branch: b.branch, category: cat.category, p, flags: fl });
+  })));
+  const _rank = f => (f.includes('dead') ? 0 : f.includes('slow') ? 1 : 2);
+  flaggedRows.sort((a, z) => { const r = _rank(a.flags) - _rank(z.flags); if (r) return r; const at = (wt ? a.p.stock_turn_wt : a.p.stock_turn_pcs) || 0; const zt = (wt ? z.p.stock_turn_wt : z.p.stock_turn_pcs) || 0; return at - zt; });
+  let cDead = 0, cSlow = 0, cOver = 0;
+  flaggedRows.forEach(r => { if (r.flags.includes('dead')) cDead++; if (r.flags.includes('slow')) cSlow++; if (r.flags.includes('overstock')) cOver++; });
+
+  const abtn = document.getElementById('st-alerts-toggle');
+  if (abtn) {
+    abtn.innerHTML = '<i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts' + (flaggedRows.length ? ' (' + flaggedRows.length + ')' : '');
+    abtn.style.background = _st_alerts ? '#B45309' : '#FEF3C7';
+    abtn.style.color = _st_alerts ? '#fff' : '#B45309';
+    abtn.style.borderColor = _st_alerts ? '#B45309' : '#FDE68A';
+  }
+
+  const _abadge = (n, label, m) => `<span style="background:${m.bg};color:${m.fg};font-weight:800;font-size:11px;border-radius:999px;padding:4px 10px">${n} ${label}</span>`;
+  let alertBar = '';
+  if (d.has_inventory) {
+    alertBar = '<div data-testid="st-alert-summary" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' +
+      _abadge(cDead, 'dead', _ST_FLAG_META.dead) + _abadge(cSlow, 'slow', _ST_FLAG_META.slow) + _abadge(cOver, 'overstocked', _ST_FLAG_META.overstock);
+    if (_st_alerts) {
+      alertBar += '<span style="font-size:10px;color:#94A3B8;margin-left:6px">Slow if turn &lt;</span>' +
+        [1, 2, 3].map(s => `<button onclick="_st_slow=${s};_stRender()" data-testid="st-slow-${s}" style="padding:3px 9px;border-radius:999px;border:1px solid ${_st_slow === s ? '#C04365' : '#D1D5DB'};background:${_st_slow === s ? '#C04365' : '#fff'};color:${_st_slow === s ? '#fff' : '#64748B'};font-size:11px;font-weight:700;cursor:pointer">${s}×</button>`).join('');
+    }
+    alertBar += '</div>';
+  }
+
+  if (_st_alerts) {
+    if (!flaggedRows.length) {
+      body.innerHTML = alertBar + '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-alerts-empty">No stock alerts — nothing dead, slow, or overstocked in range. Upload Average Stock to enable alerts.</div>';
+      return;
+    }
+    const arows = flaggedRows.map((r, i) => {
+      const sold = wt ? _stFmtWt(r.p.sales_wt) : r.p.sales_pcs.toLocaleString() + ' pcs';
+      const avg = wt ? _stFmtWt(r.p.avg_stock_wt) : r.p.avg_stock_pcs.toLocaleString() + ' pcs';
+      const turn = wt ? r.p.stock_turn_wt : r.p.stock_turn_pcs;
+      const badges = r.flags.map(f => `<span style="background:${_ST_FLAG_META[f].bg};color:${_ST_FLAG_META[f].fg};font-weight:800;font-size:9px;border-radius:999px;padding:2px 7px;margin-right:4px">${_ST_FLAG_META[f].label}</span>`).join('');
+      const tc = _stTurnColor(turn);
+      return `<tr data-testid="st-alert-${i}" style="border-bottom:1px solid #F1F5F9">
+        <td style="padding:9px 12px"><div style="margin-bottom:3px">${badges}</div><div style="font-size:13px;font-weight:700;color:#1A1A2E">${r.p.product}</div><div style="font-size:10px;color:#94A3B8">${r.branch} · ${r.category} · sold ${sold} · avg ${avg}</div></td>
+        <td style="padding:9px 12px;text-align:right;font-size:15px;font-weight:800;color:${tc.fg};white-space:nowrap">${_stFmtTurn(turn)}</td>
+      </tr>`;
+    }).join('');
+    body.innerHTML = alertBar + `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden"><table style="width:100%;border-collapse:collapse">${arows}</table></div>`;
+    return;
+  }
+
+  let html = alertBar;
   if (!d.has_inventory) {
     html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No Average Stock uploaded yet — Stock Turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</div>';
   }

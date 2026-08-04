@@ -156,6 +156,7 @@ export default function EmployeeSalesTargets() {
   const [suggestions, setSuggestions] = useState<Record<string, Suggestion>>({});
   const [growthPct, setGrowthPct] = useState(10);
   const [copyingPrev, setCopyingPrev] = useState(false);
+  const [copyOverwrite, setCopyOverwrite] = useState(false);
   const [scopeMode, setScopeMode] = useState<string>('global');
   const [branchSummary, setBranchSummary] = useState<BranchSummary[]>([]);
   const [auditModalFor, setAuditModalFor] = useState<string | null>(null);
@@ -507,13 +508,15 @@ export default function EmployeeSalesTargets() {
     const ok = (typeof window !== 'undefined' && window.confirm)
       ? window.confirm(`Copy ${String(pm).padStart(2, '0')}/${py} targets into ${String(month).padStart(2, '0')}/${year}` +
           (growthPct ? ` with +${growthPct}% growth` : '') +
-          `?\n\nOnly staff who don't have a ${MONTHS_FULL[month - 1]} target yet will be filled — existing targets are left untouched.`)
+          (copyOverwrite
+            ? `?\n\n⚠️ OVERWRITE is ON — every staff member's ${MONTHS_FULL[month - 1]} target will be REPLACED with last month's value.`
+            : `?\n\nOnly staff who don't have a ${MONTHS_FULL[month - 1]} target yet will be filled — existing targets are left untouched.`))
       : true;
     if (!ok) return;
     setCopyingPrev(true);
     try {
       const r = await api.post(
-        `/sales-dashboard/targets/copy-previous?employee_id=${user?.employee_id || ''}&year=${year}&month=${month}&growth_pct=${growthPct}&overwrite=false`
+        `/sales-dashboard/targets/copy-previous?employee_id=${user?.employee_id || ''}&year=${year}&month=${month}&growth_pct=${growthPct}&overwrite=${copyOverwrite}`
       );
       await load();
       notify('Copied', r.data?.message || `Copied ${r.data?.copied || 0} target(s).`);
@@ -522,7 +525,7 @@ export default function EmployeeSalesTargets() {
     } finally {
       setCopyingPrev(false);
     }
-  }, [month, year, growthPct, user?.employee_id, load]);
+  }, [month, year, growthPct, copyOverwrite, user?.employee_id, load]);
 
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
@@ -767,6 +770,19 @@ export default function EmployeeSalesTargets() {
                     <Text style={[styles.growthText, growthPct === g && styles.growthTextActive]}>+{g}%</Text>
                   </TouchableOpacity>
                 ))}
+                <TouchableOpacity
+                  style={[styles.overwritePill, copyOverwrite && styles.overwritePillActive]}
+                  onPress={() => setCopyOverwrite(v => !v)}
+                  testID="est-copy-overwrite-toggle"
+                  data-testid="est-copy-overwrite-toggle"
+                >
+                  <Ionicons
+                    name={copyOverwrite ? 'checkbox' : 'square-outline'}
+                    size={12}
+                    color={copyOverwrite ? '#B91C1C' : Colors.textSecondary}
+                  />
+                  <Text style={[styles.overwriteText, copyOverwrite && styles.overwriteTextActive]}>Overwrite existing</Text>
+                </TouchableOpacity>
               </View>
             </View>
 
@@ -2137,6 +2153,14 @@ const styles = StyleSheet.create({
   },
   growthPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   growthText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
+  overwritePill: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999,
+    borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff', marginLeft: 4,
+  },
+  overwritePillActive: { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' },
+  overwriteText: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary },
+  overwriteTextActive: { color: '#B91C1C' },
   growthTextActive: { color: '#fff' },
   applyAllBtn: {
     backgroundColor: Colors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
