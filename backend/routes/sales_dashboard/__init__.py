@@ -28,6 +28,7 @@ from . import periodicity  # noqa: F401,E402
 from . import dashboard  # noqa: F401,E402
 from . import purity_pivot  # noqa: F401,E402
 from . import targets  # noqa: F401,E402
+from . import stock_turn  # noqa: F401,E402
 from . import incentive  # noqa: F401,E402
 from . import velocity  # noqa: F401,E402
 from . import exports  # noqa: F401,E402

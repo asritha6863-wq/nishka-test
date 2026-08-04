@@ -7,6 +7,22 @@ from .core import _build_gold_making_discount, _is_sales_target_eligible  # noqa
 from helpers.incentive_exempt import get_exempt_barcodes  # noqa: E402
 from helpers.gp_expr import build_incentive_gp_expr, _exempt_cost_expr  # noqa: E402
 
+# --- /v2/targets (Target vs Actual) TTL cache -----------------------------
+# The YTD (month=0) roll-up for a broad scope is a heavy CPU-bound aggregation
+# that could cold-start >60s and 502 at the ingress under concurrent load.
+# A short in-memory cache keyed on the exact request params serves repeat /
+# concurrent loads instantly. TTL-only (no write-invalidation) — a freshly set
+# target reflects within _TVA_TTL seconds, acceptable for this read view.
+import time as _tva_time  # noqa: E402
+_TVA_CACHE: Dict[str, tuple] = {}
+_TVA_TTL = 120.0
+
+
+def clear_targets_vs_actuals_cache():
+    """Invalidate the Target-vs-Actual cache (call after bulk target writes if
+    an immediate refresh is ever required)."""
+    _TVA_CACHE.clear()
+
 
 @router.get("/performance")
 async def get_performance_dashboard(
@@ -1759,6 +1775,13 @@ async def get_targets_vs_actuals(
     import calendar
     from datetime import date as _date
 
+    # TTL cache — serve identical repeat/concurrent requests instantly.
+    _ck = f"{employee_id}|{year}|{month}|{branch}|{period}|{from_date}|{to_date}"
+    _now = _tva_time.time()
+    _hit = _TVA_CACHE.get(_ck)
+    if _hit and (_now - _hit[0]) < _TVA_TTL:
+        return _hit[1]
+
     user = await db["users"].find_one(
         {"employee_id": employee_id},
         {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
@@ -2284,12 +2307,14 @@ async def get_targets_vs_actuals(
         r.pop("_pct", None)
         items.append(r)
 
-    return {
+    _payload = {
         "items": items,
         "date_from": date_from,
         "date_to": date_to,
         "target_proration": round(target_proration, 4),
     }
+    _TVA_CACHE[_ck] = (_tva_time.time(), _payload)
+    return _payload
 
 
 

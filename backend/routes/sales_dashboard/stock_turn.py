@@ -1,0 +1,542 @@
+# ruff: noqa: F403, F405
+"""Stock Turn — product- and category-level stock-turn (inventory velocity)
+for jewellery, computed branch-wise from live sales weight/pieces against an
+admin-uploaded "Average Stock" and "Proposal Stock" (grams + pieces).
+
+Formula (per user):
+    stock_turn = ((sales_qty / days_in_range) * 365) / average_stock
+
+Applied on WEIGHT (grams, `gross_wt`) — matching the user's worked example —
+and on PIECES (`pcs`). Sales are NET of returns (return lines carry negative
+gross_wt / pcs so a plain $sum yields the net figure).
+
+The "Average Stock" and "Proposal Stock" are uploaded via an Excel template at
+the branch + category + product level (collection `stock_turn_inventory`).
+Category-level figures are a roll-up of that branch/category's products.
+
+Branch scope: a director sees only the branch(es) they lead; HQ/SuperAdmin see
+all — enforced via `get_user_allowed_branches` exactly like the drill-downs.
+"""
+from .core import *  # noqa: F401,F403
+
+STOCK_INV_COL = "stock_turn_inventory"
+
+
+# ---------------------------------------------------------------------------
+# Scope helper — mirrors purity_pivot._scoped_branch_filter.
+# ---------------------------------------------------------------------------
+async def _stock_scope(employee_id: Optional[str], branch: Optional[str]):
+    """Resolve the caller's allowed branch set + a Mongo clause for
+    `sales_invoices.branch`.
+
+    Returns (final_canon:set|None, mongo_clause:dict|None):
+      • final_canon = None → all branches (HQ/management)
+      • final_canon = {"KARAMA", ...} → only these
+      • mongo_clause = {"$in": [...spelling variants...]} or None (all)
+    Raises 403 if `branch` requests something outside scope.
+    """
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)
+    allowed_norm = {normalize_branch(b) for b in allowed} if allowed is not None else None
+
+    requested = None
+    if branch:
+        requested = {normalize_branch(b) for b in branch.split(",") if b.strip()}
+        if allowed_norm is not None and not requested.issubset(allowed_norm):
+            raise HTTPException(status_code=403, detail="Requested branches outside your scope.")
+
+    final = requested if requested is not None else allowed_norm
+    if final is None:
+        return None, None
+    expanded = set()
+    for cn in final:
+        expanded.update(get_all_variants(cn))
+    return final, ({"$in": list(expanded)} if expanded else {"$in": ["__none__"]})
+
+
+def _parse_range(from_date: str, to_date: str):
+    from datetime import date as _date
+    try:
+        d1 = _date.fromisoformat(str(from_date)[:10])
+        d2 = _date.fromisoformat(str(to_date)[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid from_date / to_date. Expected YYYY-MM-DD.")
+    if d2 < d1:
+        d1, d2 = d2, d1
+    days = (d2 - d1).days + 1
+    return d1.isoformat(), d2.isoformat(), days
+
+
+def _turn(sales_qty: float, days: int, avg_stock: float):
+    """((sales/days)*365)/avg_stock — None when avg_stock not set (>0)."""
+    if not avg_stock or avg_stock <= 0:
+        return None
+    annualized = (sales_qty / days) * 365 if days else 0.0
+    return round(annualized / avg_stock, 2)
+
+
+def _annualized(sales_qty: float, days: int):
+    return round((sales_qty / days) * 365, 3) if days else 0.0
+
+
+# ---------------------------------------------------------------------------
+# REPORT — the computed stock-turn view (product + category, branch-wise).
+# ---------------------------------------------------------------------------
+@router.get("/stock-turn/report")
+async def get_stock_turn_report(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    from_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
+    to_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
+    branch: Optional[str] = Query(None, description="Optional CSV of branches on top of role scope"),
+    category: Optional[str] = Query(None, description="Optional exact category filter"),
+):
+    final, clause = await _stock_scope(employee_id, branch)
+    d_from, d_to, days = _parse_range(from_date, to_date)
+
+    match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
+    if clause:
+        match["branch"] = clause
+    if category:
+        match["category"] = category.strip().upper()
+
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": {"branch": "$branch", "category": "$category", "product": "$product"},
+            "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
+        }},
+    ]
+
+    # key = (branch_canon, CATEGORY_UPPER, PRODUCT_UPPER) → aggregate
+    sales_map: Dict[tuple, dict] = {}
+    async for r in db.sales_invoices.aggregate(pipeline):
+        _id = r["_id"]
+        b = normalize_branch(_id.get("branch") or "")
+        cat = (_id.get("category") or "").strip().upper()
+        prod = (_id.get("product") or "").strip().upper()
+        if not b or not prod:
+            continue
+        sales_map[(b, cat, prod)] = {
+            "branch": b, "category": cat, "product": prod,
+            "sales_wt": round(r.get("sales_wt") or 0, 3),
+            "sales_pcs": int(r.get("sales_pcs") or 0),
+        }
+
+    # Inventory (avg + proposal stock) in scope.
+    inv_q: Dict = {}
+    if final is not None:
+        inv_q["branch"] = {"$in": [normalize_branch(b) for b in final]}
+    if category:
+        inv_q["category"] = category.strip().upper()
+    inv_map: Dict[tuple, dict] = {}
+    async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
+        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(), (d.get("product") or "").strip().upper())
+        inv_map[key] = d
+
+    # Merge sales + inventory keys (a product with stock but no sales = dead
+    # stock, turn 0; a product with sales but no stock = turn unknown/None).
+    all_keys = set(sales_map.keys()) | set(inv_map.keys())
+
+    # branch -> category -> list[product rows]
+    grouped: Dict[str, Dict[str, list]] = {}
+    for key in all_keys:
+        b, cat, prod = key
+        s = sales_map.get(key) or {}
+        inv = inv_map.get(key) or {}
+        sales_wt = float(s.get("sales_wt") or 0)
+        sales_pcs = int(s.get("sales_pcs") or 0)
+        avg_wt = float(inv.get("avg_stock_wt") or 0)
+        avg_pcs = float(inv.get("avg_stock_pcs") or 0)
+        prop_wt = float(inv.get("proposal_stock_wt") or 0)
+        prop_pcs = float(inv.get("proposal_stock_pcs") or 0)
+        row = {
+            "product": prod,
+            "sales_wt": round(sales_wt, 3),
+            "sales_pcs": sales_pcs,
+            "avg_stock_wt": round(avg_wt, 3),
+            "avg_stock_pcs": round(avg_pcs, 2),
+            "proposal_stock_wt": round(prop_wt, 3),
+            "proposal_stock_pcs": round(prop_pcs, 2),
+            "annualized_wt": _annualized(sales_wt, days),
+            "annualized_pcs": _annualized(sales_pcs, days),
+            "stock_turn_wt": _turn(sales_wt, days, avg_wt),
+            "stock_turn_pcs": _turn(sales_pcs, days, avg_pcs),
+        }
+        grouped.setdefault(b, {}).setdefault(cat, []).append(row)
+
+    branches_out = []
+    for b in sorted(grouped.keys()):
+        cats_out = []
+        b_sales_wt = b_sales_pcs = b_avg_wt = b_avg_pcs = b_prop_wt = b_prop_pcs = 0.0
+        for cat in sorted(grouped[b].keys()):
+            prods = grouped[b][cat]
+            prods.sort(key=lambda p: p["sales_wt"], reverse=True)
+            c_sales_wt = sum(p["sales_wt"] for p in prods)
+            c_sales_pcs = sum(p["sales_pcs"] for p in prods)
+            c_avg_wt = sum(p["avg_stock_wt"] for p in prods)
+            c_avg_pcs = sum(p["avg_stock_pcs"] for p in prods)
+            c_prop_wt = sum(p["proposal_stock_wt"] for p in prods)
+            c_prop_pcs = sum(p["proposal_stock_pcs"] for p in prods)
+            cats_out.append({
+                "category": cat,
+                "sales_wt": round(c_sales_wt, 3),
+                "sales_pcs": int(c_sales_pcs),
+                "avg_stock_wt": round(c_avg_wt, 3),
+                "avg_stock_pcs": round(c_avg_pcs, 2),
+                "proposal_stock_wt": round(c_prop_wt, 3),
+                "proposal_stock_pcs": round(c_prop_pcs, 2),
+                "annualized_wt": _annualized(c_sales_wt, days),
+                "annualized_pcs": _annualized(c_sales_pcs, days),
+                "stock_turn_wt": _turn(c_sales_wt, days, c_avg_wt),
+                "stock_turn_pcs": _turn(c_sales_pcs, days, c_avg_pcs),
+                "product_count": len(prods),
+                "products": prods,
+            })
+            b_sales_wt += c_sales_wt; b_sales_pcs += c_sales_pcs
+            b_avg_wt += c_avg_wt; b_avg_pcs += c_avg_pcs
+            b_prop_wt += c_prop_wt; b_prop_pcs += c_prop_pcs
+        cats_out.sort(key=lambda c: c["sales_wt"], reverse=True)
+        branches_out.append({
+            "branch": b,
+            "sales_wt": round(b_sales_wt, 3),
+            "sales_pcs": int(b_sales_pcs),
+            "avg_stock_wt": round(b_avg_wt, 3),
+            "avg_stock_pcs": round(b_avg_pcs, 2),
+            "proposal_stock_wt": round(b_prop_wt, 3),
+            "proposal_stock_pcs": round(b_prop_pcs, 2),
+            "annualized_wt": _annualized(b_sales_wt, days),
+            "stock_turn_wt": _turn(b_sales_wt, days, b_avg_wt),
+            "stock_turn_pcs": _turn(b_sales_pcs, days, b_avg_pcs),
+            "categories": cats_out,
+        })
+
+    return {
+        "from_date": d_from,
+        "to_date": d_to,
+        "days": days,
+        "scope_branches": (sorted(final) if final is not None else None),
+        "has_inventory": bool(inv_map),
+        "branches": branches_out,
+    }
+
+
+# ---------------------------------------------------------------------------
+# TEMPLATE — download an Excel to fill in Average + Proposal stock.
+# ---------------------------------------------------------------------------
+_TEMPLATE_HEADERS = [
+    "branch", "category", "product",
+    "avg_stock_wt_g", "avg_stock_pcs",
+    "proposal_stock_wt_g", "proposal_stock_pcs",
+]
+
+
+@router.get("/stock-turn/template")
+async def download_stock_turn_template(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    branch: Optional[str] = Query(None),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD — seeds a reference 'sales' column for the range"),
+    to_date: Optional[str] = Query(None),
+):
+    """Excel template listing every branch+category+product that has sold (in
+    scope), pre-filled with any already-saved Average/Proposal stock. Edit the
+    stock columns and re-upload via `/stock-turn/upload`."""
+    final, clause = await _stock_scope(employee_id, branch)
+
+    d_from = d_to = None
+    days = 0
+    if from_date and to_date:
+        d_from, d_to, days = _parse_range(from_date, to_date)
+
+    match: Dict = {"sales_person": {"$ne": None}}
+    if clause:
+        match["branch"] = clause
+    if d_from:
+        match["date"] = {"$gte": d_from, "$lte": d_to}
+
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": {"branch": "$branch", "category": "$category", "product": "$product"},
+            "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
+        }},
+    ]
+    rows: Dict[tuple, dict] = {}
+    async for r in db.sales_invoices.aggregate(pipeline):
+        _id = r["_id"]
+        b = normalize_branch(_id.get("branch") or "")
+        cat = (_id.get("category") or "").strip().upper()
+        prod = (_id.get("product") or "").strip().upper()
+        if not b or not prod:
+            continue
+        rows[(b, cat, prod)] = {
+            "branch": b, "category": cat, "product": prod,
+            "sales_wt": round(r.get("sales_wt") or 0, 3),
+            "sales_pcs": int(r.get("sales_pcs") or 0),
+        }
+
+    # Existing saved inventory (so admins don't lose prior values on re-download).
+    inv_q: Dict = {}
+    if final is not None:
+        inv_q["branch"] = {"$in": [normalize_branch(b) for b in final]}
+    inv_map: Dict[tuple, dict] = {}
+    async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
+        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(), (d.get("product") or "").strip().upper())
+        inv_map[key] = d
+        if key not in rows:
+            rows[key] = {"branch": key[0], "category": key[1], "product": key[2], "sales_wt": 0, "sales_pcs": 0}
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Stock Turn"
+    ref = bool(d_from)
+    headers = list(_TEMPLATE_HEADERS)
+    if ref:
+        headers += ["sales_wt_g_ref", "sales_pcs_ref"]
+    ws.append(headers)
+    hf = Font(bold=True, color="FFFFFF", size=11)
+    hfill = PatternFill("solid", fgColor="C04365")
+    for c in ws[1]:
+        c.font = hf
+        c.fill = hfill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+
+    for key in sorted(rows.keys()):
+        b, cat, prod = key
+        inv = inv_map.get(key) or {}
+        r = rows[key]
+        line = [
+            b, cat, prod,
+            float(inv.get("avg_stock_wt") or 0),
+            float(inv.get("avg_stock_pcs") or 0),
+            float(inv.get("proposal_stock_wt") or 0),
+            float(inv.get("proposal_stock_pcs") or 0),
+        ]
+        if ref:
+            line += [r.get("sales_wt", 0), r.get("sales_pcs", 0)]
+        ws.append(line)
+
+    ws.freeze_panes = "A2"
+    widths = {"A": 16, "B": 22, "C": 34, "D": 16, "E": 14, "F": 18, "G": 18, "H": 16, "I": 14}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    ins = wb.create_sheet("README")
+    notes = [
+        ["How to use the Stock Turn template"],
+        [""],
+        ["1. Fill in these four columns per product row:"],
+        ["   • avg_stock_wt_g       — average stock held, in GRAMS"],
+        ["   • avg_stock_pcs        — average stock held, in PIECES"],
+        ["   • proposal_stock_wt_g  — proposed / recommended stock, GRAMS"],
+        ["   • proposal_stock_pcs   — proposed / recommended stock, PIECES"],
+        [""],
+        ["2. branch + category + product form the unique key — re-uploading overwrites."],
+        ["3. Do NOT rename the header row (row 1)."],
+        ["4. Stock Turn = ((sales_qty / days) * 365) / average_stock, computed by the app."],
+        ["   Weight turn uses avg_stock_wt_g; pieces turn uses avg_stock_pcs."],
+    ]
+    if ref:
+        notes.append([f"5. sales_wt_g_ref / sales_pcs_ref show NET sales for {d_from} → {d_to} ({days} days) — reference only, not re-uploaded."])
+    for r in notes:
+        ins.append(r)
+    ins.column_dimensions["A"].width = 92
+
+    try:
+        from helpers.excel_branding import brand_workbook
+        subtitle = f"Branch: {branch or 'ALL IN SCOPE'}"
+        if ref:
+            subtitle += f"  ·  Sales ref {d_from}→{d_to}"
+        brand_workbook(wb, title="Stock Turn Template", subtitle=subtitle, span_cols=len(headers))
+    except Exception:
+        pass
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    bname = (branch or "all-branches").upper().replace(" ", "-")
+    filename = f"stock-turn-template_{bname}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# UPLOAD — parse the filled template, upsert Average + Proposal stock.
+# ---------------------------------------------------------------------------
+@router.post("/stock-turn/upload")
+async def upload_stock_turn_excel(
+    file: UploadFile = File(...),
+    employee_id: Optional[str] = Form(None),
+):
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
+
+    # Locate header row.
+    raw_headers = []
+    header_row_idx = 1
+    for r_idx in range(1, min(15, ws.max_row + 1)):
+        vals = [str(c.value or "").strip().lower() for c in ws[r_idx]]
+        if "branch" in vals and "category" in vals and "product" in vals:
+            raw_headers = vals
+            header_row_idx = r_idx
+            break
+    if not raw_headers:
+        raw_headers = [str(c.value or "").strip().lower() for c in ws[1]]
+    required = {"branch", "category", "product"}
+    missing = required - set(raw_headers)
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
+    col = {h: i for i, h in enumerate(raw_headers)}
+
+    # Scope guard — a scoped caller can only write their own branches.
+    final = None
+    if employee_id:
+        final, _ = await _stock_scope(employee_id, None)
+
+    def _num(row, name):
+        i = col.get(name)
+        if i is None or i >= len(row):
+            return 0.0
+        v = row[i]
+        try:
+            return float(v) if v not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    updated = inserted = skipped_scope = 0
+    errors: List[str] = []
+    now = datetime.now(timezone.utc)
+
+    for row_idx, row in enumerate(ws.iter_rows(min_row=header_row_idx + 1, values_only=True), start=header_row_idx + 1):
+        try:
+            b = normalize_branch(str(row[col["branch"]] or "").strip())
+            cat = str(row[col["category"]] or "").strip().upper()
+            prod = str(row[col["product"]] or "").strip().upper()
+        except Exception as e:
+            errors.append(f"Row {row_idx}: parse error — {e}")
+            continue
+        if not b or not prod:
+            continue
+        if final is not None and b not in final:
+            skipped_scope += 1
+            continue
+
+        key = {"branch": b, "category": cat, "product": prod}
+        prev = await db[STOCK_INV_COL].find_one(key, {"_id": 1})
+        await db[STOCK_INV_COL].update_one(
+            key,
+            {"$set": {
+                **key,
+                "avg_stock_wt": _num(row, "avg_stock_wt_g"),
+                "avg_stock_pcs": _num(row, "avg_stock_pcs"),
+                "proposal_stock_wt": _num(row, "proposal_stock_wt_g"),
+                "proposal_stock_pcs": _num(row, "proposal_stock_pcs"),
+                "updated_at": now,
+                "updated_by": employee_id or "excel-upload",
+            }, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+        if prev:
+            updated += 1
+        else:
+            inserted += 1
+
+    return {
+        "success": True,
+        "rows_processed": updated + inserted,
+        "inserted": inserted,
+        "updated": updated,
+        "skipped_out_of_scope": skipped_scope,
+        "errors": errors,
+    }
+
+
+# ---------------------------------------------------------------------------
+# EXPORT — the computed report as Excel (Products + Categories sheets).
+# ---------------------------------------------------------------------------
+@router.get("/stock-turn/report/export")
+async def export_stock_turn_report(
+    employee_id: str = Query(...),
+    from_date: str = Query(...),
+    to_date: str = Query(...),
+    branch: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+):
+    data = await get_stock_turn_report(
+        employee_id=employee_id, from_date=from_date, to_date=to_date,
+        branch=branch, category=category,
+    )
+    wb = Workbook()
+    hf = Font(bold=True, color="FFFFFF", size=11)
+    hfill = PatternFill("solid", fgColor="C04365")
+
+    def _style_header(ws):
+        for c in ws[1]:
+            c.font = hf
+            c.fill = hfill
+            c.alignment = Alignment(horizontal="center", vertical="center")
+
+    ws1 = wb.active
+    ws1.title = "Products"
+    phead = ["Branch", "Category", "Product", "Sales Wt (g)", "Sales Pcs",
+             "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+             "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)"]
+    ws1.append(phead)
+    _style_header(ws1)
+
+    ws2 = wb.create_sheet("Categories")
+    chead = ["Branch", "Category", "Products", "Sales Wt (g)", "Sales Pcs",
+             "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+             "Stock Turn (Wt)", "Stock Turn (Pcs)"]
+    ws2.append(chead)
+    _style_header(ws2)
+
+    def _v(x):
+        return "" if x is None else x
+
+    for b in data.get("branches", []):
+        for c in b.get("categories", []):
+            ws2.append([
+                b["branch"], c["category"], c["product_count"], c["sales_wt"], c["sales_pcs"],
+                c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
+                _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]),
+            ])
+            for p in c.get("products", []):
+                ws1.append([
+                    b["branch"], c["category"], p["product"], p["sales_wt"], p["sales_pcs"],
+                    p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
+                    _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]),
+                ])
+
+    for ws, widths in ((ws1, [16, 22, 34, 14, 10, 14, 16, 16, 14, 14, 14]),
+                       (ws2, [16, 22, 10, 14, 10, 14, 16, 16, 14, 14])):
+        ws.freeze_panes = "A2"
+        for i, w in enumerate(widths, start=1):
+            from openpyxl.utils import get_column_letter
+            ws.column_dimensions[get_column_letter(i)].width = w
+
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title="Stock Turn Report",
+                       subtitle=f"{data['from_date']} → {data['to_date']}  ·  {data['days']} days",
+                       span_cols=len(phead))
+    except Exception:
+        pass
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    filename = f"stock-turn_{data['from_date']}_to_{data['to_date']}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

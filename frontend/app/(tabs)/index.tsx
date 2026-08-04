@@ -126,6 +126,12 @@ const PLATFORM_MODULES = [
     roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.7
   },
   { 
+    key: 'stock-turn', icon: 'cube-outline', title: 'Stock Turn', 
+    description: 'Inventory velocity by category & product',
+    color: '#0D9488', route: '/director/stock-turn', 
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.75
+  },
+  { 
     key: 'incentive-audit', icon: 'shield-checkmark-outline', title: 'Incentive Audit', 
     description: 'Retroactive top-up owed (pieces fix)',
     color: '#B45309', route: '/director/incentive-audit', 

@@ -1,0 +1,209 @@
+// ============ STOCK TURN ============
+// Product- and category-level stock turn (inventory velocity), branch-wise.
+// Stock Turn = ((net sales qty / days) * 365) / average stock, on WEIGHT (g)
+// and PIECES. Average / Proposal stock are uploaded via an Excel template.
+// Scope: server-side via currentUser.employee_id (directors see own branch).
+
+let _st_data = null;
+let _st_unit = 'wt';           // 'wt' | 'pcs'
+let _st_branch = 'all';
+let _st_from = '';
+let _st_to = '';
+let _st_open = {};             // branch::category -> bool
+
+function _stEid() {
+  return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) ? currentUser.employee_id : '';
+}
+function _stPad(n) { return String(n).padStart(2, '0'); }
+function _stISO(d) { return d.getFullYear() + '-' + _stPad(d.getMonth() + 1) + '-' + _stPad(d.getDate()); }
+function _stDisplay(iso) { if (!iso || iso.length < 10) return iso || ''; const p = iso.substring(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+function _stFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
+function _stFmtTurn(t) { return (t === null || t === undefined) ? '—' : Number(t).toFixed(2) + '×'; }
+function _stTurnColor(t) {
+  if (t === null || t === undefined) return { bg: '#F1F5F9', fg: '#64748B' };
+  if (t >= 4) return { bg: '#DCFCE7', fg: '#15803D' };
+  if (t >= 2) return { bg: '#FEF9C3', fg: '#A16207' };
+  return { bg: '#FEE2E2', fg: '#B91C1C' };
+}
+
+async function renderStockTurn(c) {
+  if (!_st_from || !_st_to) {
+    const n = new Date();
+    const s = new Date(n.getFullYear(), n.getMonth() - 1, 1);
+    const e = new Date(n.getFullYear(), n.getMonth(), 0);
+    _st_from = _stISO(s); _st_to = _stISO(e);
+  }
+  c.innerHTML = `
+    <div style="padding:22px;max-width:1320px;margin:0 auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
+        <div>
+          <h2 style="margin:0;color:#1A1A2E;font-size:22px">Stock Turn</h2>
+          <p style="color:#64748B;margin:4px 0 0;font-size:12px">Inventory velocity by category &amp; product. Stock Turn = ((net sales ÷ days) × 365) ÷ average stock — on weight (g) and pieces. Directors see their own branch(es).</p>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px">
+        <label style="font-size:11px;font-weight:700;color:#475569">From
+          <input type="date" data-testid="st-from" value="${_st_from}" onchange="_st_from=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+        </label>
+        <label style="font-size:11px;font-weight:700;color:#475569">To
+          <input type="date" data-testid="st-to" value="${_st_to}" onchange="_st_to=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+        </label>
+        <button onclick="_stLoad()" data-testid="st-apply" style="padding:8px 16px;border:none;border-radius:6px;background:#C04365;color:#fff;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-search" style="margin-right:5px"></i>Apply</button>
+        <div style="flex:1"></div>
+        <button onclick="_stTemplate()" data-testid="st-template" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Template</button>
+        <button onclick="_stUploadPick()" data-testid="st-upload-btn" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload</button>
+        <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
+        <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <div style="display:inline-flex;background:#EEE3E7;border-radius:999px;padding:3px">
+          <button onclick="_st_unit='wt';_stRender()" data-testid="st-unit-wt" id="st-unit-wt" style="padding:6px 14px;border:none;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;background:${_st_unit === 'wt' ? '#fff' : 'transparent'};color:${_st_unit === 'wt' ? '#C04365' : '#8A6B75'}">Weight (g)</button>
+          <button onclick="_st_unit='pcs';_stRender()" data-testid="st-unit-pcs" id="st-unit-pcs" style="padding:6px 14px;border:none;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;background:${_st_unit === 'pcs' ? '#fff' : 'transparent'};color:${_st_unit === 'pcs' ? '#C04365' : '#8A6B75'}">Pieces</button>
+        </div>
+        <select data-testid="st-branch" onchange="_st_branch=this.value;_stRender()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px"><option value="all">All Branches</option></select>
+        <span id="st-upload-msg" data-testid="st-upload-msg" style="font-size:12px;color:#15803D"></span>
+      </div>
+
+      <div id="st-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
+      <div id="st-body" data-testid="st-body"><div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div></div>
+    </div>
+  `;
+  _stLoad();
+}
+
+async function _stLoad() {
+  const body = document.getElementById('st-body');
+  if (body) body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div>';
+  try {
+    const params = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/report?' + params.toString());
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _st_data = await res.json();
+    const sel = document.querySelector('[data-testid="st-branch"]');
+    if (sel) {
+      const branches = (_st_data.branches || []).map(b => b.branch);
+      sel.innerHTML = '<option value="all">All Branches</option>' + branches.map(b => `<option value="${b}" ${b === _st_branch ? 'selected' : ''}>${b}</option>`).join('');
+    }
+    _stRender();
+  } catch (e) {
+    if (body) body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load stock turn: ' + e.message + '</div>';
+  }
+}
+
+function _stRender() {
+  const body = document.getElementById('st-body');
+  if (!body || !_st_data) return;
+  const d = _st_data;
+  const wt = _st_unit === 'wt';
+
+  // Summary chips
+  let sw = 0, sp = 0, aw = 0;
+  (d.branches || []).forEach(b => { sw += b.sales_wt; sp += b.sales_pcs; aw += b.avg_stock_wt; });
+  const chip = (label, val, sub, color) => `<div style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid ${color};border-radius:10px;padding:10px 16px;min-width:150px"><div style="font-size:10px;color:#94A3B8;font-weight:700;letter-spacing:.5px">${label}</div><div style="font-size:16px;font-weight:800;color:#1A1A2E;margin-top:2px">${val}</div><div style="font-size:10px;color:#94A3B8;margin-top:1px">${sub}</div></div>`;
+  const sum = document.getElementById('st-summary');
+  if (sum) sum.innerHTML =
+    chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488') +
+    chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs', '#4361ee') +
+    chip('AVG STOCK', _stFmtWt(aw), d.has_inventory ? 'uploaded' : 'not set', '#D4A017');
+
+  let branches = d.branches || [];
+  if (_st_branch !== 'all') branches = branches.filter(b => b.branch === _st_branch);
+
+  if (!branches.length) {
+    body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-empty">No sales data in this range for your branches.</div>';
+    return;
+  }
+
+  let html = '';
+  if (!d.has_inventory) {
+    html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No Average Stock uploaded yet — Stock Turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</div>';
+  }
+
+  branches.forEach(b => {
+    const btc = _stTurnColor(wt ? b.stock_turn_wt : b.stock_turn_pcs);
+    html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:14px;margin-bottom:14px" data-testid="st-branch-card-${b.branch}">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div><span style="font-size:17px;font-weight:800;color:#1A1A2E">${b.branch}</span>
+        <span style="font-size:11px;color:#94A3B8;margin-left:8px">${wt ? _stFmtWt(b.sales_wt) : b.sales_pcs.toLocaleString() + ' pcs'} sold · ${b.categories.length} categories</span></div>
+        <span style="background:${btc.bg};color:${btc.fg};font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px">Turn ${_stFmtTurn(wt ? b.stock_turn_wt : b.stock_turn_pcs)}</span>
+      </div>`;
+
+    b.categories.forEach(cat => {
+      const key = b.branch + '::' + cat.category;
+      const open = !!_st_open[key];
+      const ctc = _stTurnColor(wt ? cat.stock_turn_wt : cat.stock_turn_pcs);
+      html += `<div style="border:1px solid #F1E7EB;border-radius:10px;margin-bottom:8px;overflow:hidden">
+        <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
+          <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
+          <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}</div>
+          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.product_count} products · avg stock ${wt ? _stFmtWt(cat.avg_stock_wt) : ''}</div></div>
+          <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
+        </div>`;
+      if (open) {
+        const rows = cat.products.map((p, i) => {
+          const ptc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs);
+          const sold = wt ? _stFmtWt(p.sales_wt) : p.sales_pcs.toLocaleString();
+          const avg = wt ? _stFmtWt(p.avg_stock_wt) : p.avg_stock_pcs.toLocaleString();
+          const prop = wt ? _stFmtWt(p.proposal_stock_wt) : p.proposal_stock_pcs.toLocaleString();
+          const ann = wt ? _stFmtWt(p.annualized_wt) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
+          return `<tr data-testid="st-prod-${b.branch}-${cat.category}-${i}" style="border-bottom:1px solid #F8FAFC">
+            <td style="padding:8px 10px;font-size:12px;color:#475569">${p.product}</td>
+            <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
+            <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${avg}</td>
+            <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${prop}</td>
+            <td style="padding:8px 10px;font-size:12px;color:#94A3B8;text-align:right;white-space:nowrap">${ann}</td>
+            <td style="padding:8px 10px;font-size:13px;font-weight:800;color:${ptc.fg};text-align:right;white-space:nowrap">${_stFmtTurn(wt ? p.stock_turn_wt : p.stock_turn_pcs)}</td>
+          </tr>`;
+        }).join('');
+        html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px">
+          <thead><tr style="text-align:left">
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? 'SOLD (g)' : 'SOLD (pcs)'}</th>
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">AVG STOCK</th>
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>
+            <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">TURN</th>
+          </tr></thead><tbody>${rows}</tbody></table></div>`;
+      }
+      html += `</div>`;
+    });
+    html += `</div>`;
+  });
+  body.innerHTML = html;
+}
+
+function _stToggle(key) { _st_open[key] = !_st_open[key]; _stRender(); }
+
+function _stTemplate() {
+  const url = API + '/sales-dashboard/stock-turn/template?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;
+  window.open(url, '_blank');
+}
+function _stExport() {
+  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;
+  window.open(url, '_blank');
+}
+function _stUploadPick() { const f = document.getElementById('st-file'); if (f) f.click(); }
+async function _stUpload(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const msg = document.getElementById('st-upload-msg');
+  if (msg) { msg.style.color = '#B45309'; msg.textContent = 'Uploading…'; }
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (_stEid()) fd.append('employee_id', _stEid());
+    const r = await fetch(API + '/sales-dashboard/stock-turn/upload', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (r.ok) {
+      if (msg) { msg.style.color = '#15803D'; msg.textContent = `Saved ${j.rows_processed} rows (${j.inserted} new, ${j.updated} updated)` + (j.skipped_out_of_scope ? `, ${j.skipped_out_of_scope} skipped (out of scope)` : '') + '.'; }
+      _stLoad();
+    } else {
+      if (msg) { msg.style.color = '#B91C1C'; msg.textContent = 'Upload failed: ' + (j.detail || r.status); }
+    }
+  } catch (e) {
+    if (msg) { msg.style.color = '#B91C1C'; msg.textContent = 'Upload error: ' + e.message; }
+  }
+  input.value = '';
+}
