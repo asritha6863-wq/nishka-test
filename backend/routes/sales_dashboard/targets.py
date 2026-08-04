@@ -1170,6 +1170,325 @@ async def get_my_team(
     }
 
 
+# ═══════════════ Target Reminder — gaps, reasons & resigned-in-roster ═══════════════
+REMINDER_REASONS = {"needs_target", "on_annual_leave", "new_joiner", "resigned", "other"}
+REMINDER_REASON_LABELS = {
+    "needs_target": "Needs target",
+    "on_annual_leave": "On annual leave",
+    "new_joiner": "New joiner",
+    "resigned": "Resigned",
+    "other": "Other",
+}
+
+
+async def _compute_target_reminder(target_id: str, target_name: str, yr: int, mo: int) -> Dict:
+    """Untargeted (sales-eligible) directees of `target_id` for the period, each
+    enriched with a reason (manual tag, else 'needs_target'), plus the resigned
+    accounts still assigned to this director so HR can be flagged to remove them."""
+    members = await _build_team_members(target_id, yr, mo)
+    reasons_by_id: Dict[str, dict] = {}
+    reasons_by_name: Dict[str, dict] = {}
+    async for r in db.staff_target_reasons.find({"year": yr, "month": mo}, {"_id": 0}):
+        if r.get("employee_id"):
+            reasons_by_id[r["employee_id"]] = r
+        if r.get("sales_person_name"):
+            reasons_by_name[(r["sales_person_name"] or "").upper()] = r
+
+    needs: List[dict] = []
+    with_target = 0
+    for m in members:
+        if not m.get("sales_eligible"):
+            continue
+        if m.get("has_target"):
+            with_target += 1
+            continue
+        rz = reasons_by_id.get(m["employee_id"]) or reasons_by_name.get((m["name"] or "").upper()) or {}
+        reason = rz.get("reason") or "needs_target"
+        needs.append({
+            "employee_id": m["employee_id"],
+            "name": m["name"],
+            "branch": m["branch"],
+            "designation": m.get("designation") or "",
+            "net_sales": m.get("net_sales") or 0,
+            "gp": m.get("gp") or 0,
+            "reason": reason,
+            "reason_label": REMINDER_REASON_LABELS.get(reason, reason),
+            "reason_note": rz.get("note") or "",
+            "tagged_by_name": rz.get("tagged_by_name") or "",
+            "tagged_at": rz.get("updated_at") or "",
+        })
+
+    # Resigned accounts still assigned to this director → flag HR to remove.
+    resigned: List[dict] = []
+    async for u in db.users.find(
+        {"director_id": target_id, "is_active": False},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "branch": 1},
+    ):
+        trow = await db[EMP_TARGETS_COL].find_one(
+            {"$or": [{"employee_id": u.get("employee_id")},
+                     {"employee_name": (u.get("name") or "").upper()}],
+             "year": yr, "month": mo},
+            {"_id": 0, "gp_target_amount": 1})
+        resigned.append({
+            "employee_id": u.get("employee_id") or "",
+            "name": u.get("name") or "",
+            "branch": u.get("branch_id") or u.get("branch") or "",
+            "designation": u.get("designation") or "",
+            "still_has_target": bool(trow),
+        })
+
+    summary = {k: 0 for k in REMINDER_REASONS}
+    for n in needs:
+        summary[n["reason"]] = summary.get(n["reason"], 0) + 1
+    summary["resigned_accounts"] = len(resigned)
+
+    return {
+        "period": {"year": yr, "month": mo},
+        "director_employee_id": target_id,
+        "director_name": target_name,
+        "total_active": len(members),
+        "with_target": with_target,
+        "without_target": len(needs),
+        "needs": needs,
+        "resigned": resigned,
+        "summary": summary,
+    }
+
+
+@router.get("/targets/reminder")
+async def get_target_reminder(
+    employee_id: str = Query(..., description="Caller's employee_id (director/HQ)"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+    of: Optional[str] = Query(None, description="HQ only: another director's team"),
+):
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id, target_name = await _resolve_team_target(caller, employee_id, of)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    return await _compute_target_reminder(target_id, target_name, yr, mo)
+
+
+@router.post("/targets/reminder/tag-reason")
+async def tag_target_reason(data: Dict, tagged_by: str = Query("system")):
+    """Tag WHY a staffer has no target this month (on leave / new joiner /
+    resigned / other). 'needs_target' clears the tag. Stored per (staff, period)."""
+    emp_id = str(data.get("employee_id") or "").strip()
+    name = str(data.get("sales_person_name") or data.get("name") or "").strip().upper()
+    reason = str(data.get("reason") or "").strip().lower()
+    note = str(data.get("note") or "").strip()
+    if reason not in REMINDER_REASONS:
+        raise HTTPException(400, f"reason must be one of {sorted(REMINDER_REASONS)}")
+    if not emp_id and not name:
+        raise HTTPException(400, "employee_id or sales_person_name is required")
+    try:
+        yr = int(data.get("year")); mo = int(data.get("month"))
+    except Exception:
+        raise HTTPException(400, "year and month are required")
+    key = ({"employee_id": emp_id, "year": yr, "month": mo}
+           if emp_id else {"sales_person_name": name, "year": yr, "month": mo})
+    if reason == "needs_target":
+        await db.staff_target_reasons.delete_one(key)
+        return {"success": True, "cleared": True}
+    actor = await db.users.find_one({"employee_id": tagged_by}, {"_id": 0, "name": 1})
+    doc = {**key, "employee_id": emp_id, "sales_person_name": name, "reason": reason, "note": note,
+           "tagged_by": tagged_by, "tagged_by_name": (actor or {}).get("name", ""),
+           "updated_at": datetime.now(timezone.utc).isoformat()}
+    await db.staff_target_reasons.update_one(key, {"$set": doc}, upsert=True)
+    return {"success": True, "reason": reason, "reason_label": REMINDER_REASON_LABELS[reason]}
+
+
+@router.get("/targets/resigned-in-roster")
+async def resigned_in_roster(
+    employee_id: str = Query(..., description="Caller (HQ/HR only)"),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+):
+    """HR/HQ view: resigned (inactive) staff still sitting in the sales roster
+    (assigned to a director and/or still holding a target this month) so HR can
+    action removal."""
+    caller = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    if (caller.get("role") or "").lower() not in {"superadmin", "coo", "md", "chairman", "hr", "hod"}:
+        raise HTTPException(403, "HR / HQ roles only.")
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    dir_names: Dict[str, str] = {}
+    async for d in db.users.find({"role": "director"}, {"_id": 0, "employee_id": 1, "name": 1}):
+        dir_names[d.get("employee_id")] = d.get("name") or ""
+    items: List[dict] = []
+    async for u in db.users.find(
+        {"is_active": False},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "branch": 1, "director_id": 1},
+    ):
+        assigned = bool(u.get("director_id"))
+        trow = await db[EMP_TARGETS_COL].find_one(
+            {"$or": [{"employee_id": u.get("employee_id")},
+                     {"employee_name": (u.get("name") or "").upper()}],
+             "year": yr, "month": mo},
+            {"_id": 0})
+        if not assigned and not trow:
+            continue
+        items.append({
+            "employee_id": u.get("employee_id") or "",
+            "name": u.get("name") or "",
+            "branch": u.get("branch_id") or u.get("branch") or "",
+            "designation": u.get("designation") or "",
+            "director_id": u.get("director_id") or "",
+            "director_name": dir_names.get(u.get("director_id"), ""),
+            "still_assigned": assigned,
+            "has_target": bool(trow),
+        })
+    items.sort(key=lambda x: (x["branch"], x["name"]))
+    return {"count": len(items), "period": {"year": yr, "month": mo}, "items": items}
+
+
+@router.post("/targets/reminder/email")
+async def email_target_reminder(
+    employee_id: str = Query(..., description="Caller/director"),
+    of: Optional[str] = Query(None),
+    year: Optional[int] = Query(None),
+    month: Optional[int] = Query(None),
+    payload: Optional[Dict] = Body(default=None),
+):
+    """Email the current target-gap reminder to the director (or a typed
+    recipient). Real sends are suppressed on the preview pod."""
+    caller = await db.users.find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "role": 1, "name": 1, "email": 1, "work_email": 1, "personal_email": 1})
+    if not caller:
+        raise HTTPException(404, "User not found")
+    target_id, target_name = await _resolve_team_target(caller, employee_id, of)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    yr = year or now.year
+    mo = month or now.month
+    rem = await _compute_target_reminder(target_id, target_name, yr, mo)
+
+    recipient = ((payload or {}).get("recipient") or "").strip() or \
+        caller.get("work_email") or caller.get("email") or caller.get("personal_email") or ""
+    import re as _re
+    if not recipient or not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", recipient):
+        raise HTTPException(400, "No valid recipient email available. Provide 'recipient'.")
+
+    months = ["January", "February", "March", "April", "May", "June", "July",
+              "August", "September", "October", "November", "December"]
+    period_label = f"{months[mo - 1]} {yr}"
+    rows = "".join(
+        f'<tr><td style="padding:6px 10px;border-bottom:1px solid #eee">{n["name"]}</td>'
+        f'<td style="padding:6px 10px;border-bottom:1px solid #eee">{n["branch"]}</td>'
+        f'<td style="padding:6px 10px;border-bottom:1px solid #eee">{n["reason_label"]}</td></tr>'
+        for n in rem["needs"]
+    ) or '<tr><td colspan="3" style="padding:10px;color:#15803D">All staff have a target set. 🎉</td></tr>'
+    resigned_html = ""
+    if rem["resigned"]:
+        rlist = ", ".join(r["name"] for r in rem["resigned"])
+        resigned_html = (f'<p style="font-size:13px;color:#B91C1C;margin-top:14px"><strong>Resigned staff still in your roster '
+                         f'({len(rem["resigned"])}):</strong> {rlist}. Please ask HR to remove them.</p>')
+    html = f"""
+    <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto">
+      <div style="background:#C04365;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0">
+        <h2 style="margin:0;font-size:18px">Nishka One — Target Reminder</h2>
+        <p style="margin:4px 0 0;opacity:.9;font-size:13px">{target_name or target_id} · {period_label}</p>
+      </div>
+      <div style="background:#fff;padding:22px;border:1px solid #eee;border-top:none;border-radius:0 0 10px 10px">
+        <p style="font-size:14px;color:#111"><strong>{rem['without_target']}</strong> of your sales-eligible staff still have no GP target for <strong>{period_label}</strong>.</p>
+        <table style="border-collapse:collapse;width:100%;font-size:13px;margin-top:10px">
+          <tr style="background:#f8fafc"><th style="text-align:left;padding:6px 10px">Name</th><th style="text-align:left;padding:6px 10px">Branch</th><th style="text-align:left;padding:6px 10px">Reason</th></tr>
+          {rows}
+        </table>
+        {resigned_html}
+        <p style="font-size:12px;color:#888;margin-top:18px">Sent from Nishka One · Target Reminder.</p>
+      </div>
+    </div>"""
+    from routes.email_service import send_email
+    result = await send_email(
+        to_emails=[recipient], subject=f"Target Reminder — {target_name or target_id} — {period_label}",
+        html_body=html)
+    if result.get("suppressed"):
+        return {"success": False, "suppressed": True,
+                "message": "Preview mode suppresses real email sends. This will deliver on the live app.",
+                "recipient": recipient, "without_target": rem["without_target"]}
+    if not result.get("success"):
+        raise HTTPException(400, result.get("error") or "Failed to send email.")
+    return {"success": True, "message": f"Target reminder emailed to {recipient}.",
+            "recipient": recipient, "without_target": rem["without_target"]}
+
+
+@router.post("/targets/copy-previous")
+async def copy_previous_month_targets(
+    employee_id: str = Query(..., description="Caller's employee_id (the setter)"),
+    year: int = Query(..., description="Destination year"),
+    month: int = Query(..., ge=1, le=12, description="Destination month"),
+    growth_pct: float = Query(0.0, ge=-50, le=500),
+    overwrite: bool = Query(False, description="Overwrite staff who already have a target"),
+):
+    """One-tap: copy the PREVIOUS month's Sales + GP targets into the selected
+    month (optionally grown by growth_pct%). Non-destructive by default (skips
+    staff who already have a target). Reuses the audited bulk-write path, so the
+    director branch-lock and audit trail apply."""
+    py, pm = (year, month - 1) if month > 1 else (year - 1, 12)
+
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)  # None => all (HQ)
+    allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
+
+    prev_rows = await db[EMP_TARGETS_COL].find({"year": py, "month": pm}, {"_id": 0}).to_list(None)
+    dest_rows = await db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}).to_list(None)
+    dest_have = set()
+    for d in dest_rows:
+        if float(d.get("gp_target_amount") or 0) > 0 or float(d.get("target_amount") or 0) > 0:
+            dest_have.add((d.get("employee_name") or "").upper())
+
+    factor = 1.0 + (growth_pct / 100.0)
+    data: List[Dict] = []
+    skipped_existing = 0
+    for r in prev_rows:
+        gp = float(r.get("gp_target_amount") or 0)
+        st = float(r.get("target_amount") or 0)
+        if gp <= 0 and st <= 0:
+            continue
+        br = r.get("branch") or ""
+        if allowed_norm is not None and normalize_branch(br) not in allowed_norm:
+            continue
+        name = (r.get("employee_name") or "").upper()
+        if not name:
+            continue
+        if name in dest_have and not overwrite:
+            skipped_existing += 1
+            continue
+        data.append({
+            "employee_name": name, "branch": br, "year": year, "month": month,
+            "target_amount": round(st * factor), "gp_target_amount": round(gp * factor),
+        })
+
+    if not data:
+        return {"success": True, "copied": 0, "skipped_existing": skipped_existing,
+                "from_period": {"year": py, "month": pm}, "to_period": {"year": year, "month": month},
+                "message": f"Nothing to copy from {pm:02d}/{py} (or all already set)."}
+
+    result = await set_employee_targets_bulk(data, assigned_by=employee_id)
+    return {
+        "success": True,
+        "copied": result.get("updated", 0),
+        "skipped_existing": skipped_existing,
+        "skipped_locked": result.get("skipped_locked", []),
+        "growth_pct": growth_pct,
+        "from_period": {"year": py, "month": pm},
+        "to_period": {"year": year, "month": month},
+        "message": f"Copied {result.get('updated', 0)} target(s) from {pm:02d}/{py} into {month:02d}/{year}"
+                   + (f" (+{growth_pct:g}%)" if growth_pct else "")
+                   + (f", skipped {skipped_existing} already set" if skipped_existing else "") + ".",
+    }
+
+
 @router.get("/targets/directors-list")
 async def directors_list(employee_id: str = Query(..., description="Caller (HQ only)")):
     """HQ-only picker source for 'View Any Team': every active director with a

@@ -178,6 +178,46 @@ async def check_sla_breaches() -> dict:
     return {"tickets_checked": len(tickets), "alerts_sent": alerts_sent}
 
 
+async def check_target_gaps() -> dict:
+    """Nudge each active director who still has sales-eligible staff with NO GP
+    target this month, or resigned accounts lingering in their roster. Creates a
+    deduped in-app notification (also visible on the live app's bell)."""
+    from routes.sales_dashboard.targets import _compute_target_reminder
+    now = _now_uae()
+    yr, mo = now.year, now.month
+    checked = 0
+    alerts_sent = 0
+    async for d in db.users.find(
+        {"role": "director", "is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1},
+    ):
+        did = d.get("employee_id")
+        if not did:
+            continue
+        checked += 1
+        try:
+            rem = await _compute_target_reminder(did, d.get("name") or "", yr, mo)
+        except Exception as e:
+            logger.warning("target-gap check failed for %s: %s", did, e)
+            continue
+        needs_setting = sum(1 for n in rem.get("needs", []) if n.get("reason") == "needs_target")
+        resigned_ct = len(rem.get("resigned", []))
+        if needs_setting <= 0 and resigned_ct <= 0:
+            continue
+        ref = f"target-gap-{did}-{yr}-{mo:02d}"
+        if await _already_notified(ref, "target_gap", 20):
+            continue
+        parts = []
+        if needs_setting:
+            parts.append(f"{needs_setting} staff still need a {mo:02d}/{yr} GP target")
+        if resigned_ct:
+            parts.append(f"{resigned_ct} resigned account(s) still in your roster — ask HR to remove")
+        await _send_alert(did, "Sales targets pending", ". ".join(parts) + ".",
+                          "target_gap", "target_reminder", ref, "high")
+        alerts_sent += 1
+    return {"directors_checked": checked, "alerts_sent": alerts_sent}
+
+
 # ── Background Loop ──────────────────────────────────
 async def _alert_loop():
     global _alert_enabled
@@ -190,13 +230,15 @@ async def _alert_loop():
                 if 7 <= uae_now.hour <= 22:
                     task_result = await check_overdue_tasks()
                     sla_result = await check_sla_breaches()
+                    gap_result = await check_target_gaps()
                     # Log the run
                     await db.alert_scheduler_log.insert_one({
                         "run_at": _now_utc(),
                         "task_result": task_result,
                         "sla_result": sla_result,
+                        "target_gap_result": gap_result,
                     })
-                    logger.info(f"Alert Scheduler: tasks={task_result}, sla={sla_result}")
+                    logger.info(f"Alert Scheduler: tasks={task_result}, sla={sla_result}, target_gaps={gap_result}")
         except Exception as e:
             logger.error(f"Alert Scheduler error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_HOURS * 3600)
@@ -227,13 +269,26 @@ async def run_alerts_now():
     """Manually trigger alert checks."""
     task_result = await check_overdue_tasks()
     sla_result = await check_sla_breaches()
+    gap_result = await check_target_gaps()
     await db.alert_scheduler_log.insert_one({
         "run_at": _now_utc(),
         "task_result": task_result,
         "sla_result": sla_result,
+        "target_gap_result": gap_result,
         "manual": True,
     })
-    return {"task_alerts": task_result, "sla_alerts": sla_result}
+    return {"task_alerts": task_result, "sla_alerts": sla_result, "target_gap_alerts": gap_result}
+
+
+@router.post("/run-target-gaps-now")
+async def run_target_gaps_now():
+    """Manually trigger only the director target-gap nudge (usable on preview
+    where the background loop is disabled)."""
+    result = await check_target_gaps()
+    await db.alert_scheduler_log.insert_one({
+        "run_at": _now_utc(), "target_gap_result": result, "manual": True,
+    })
+    return {"target_gap_alerts": result}
 
 
 @router.post("/toggle")

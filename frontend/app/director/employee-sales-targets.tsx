@@ -155,6 +155,7 @@ export default function EmployeeSalesTargets() {
   const [pendingSnapshot, setPendingSnapshot] = useState<Set<string>>(new Set());
   const [suggestions, setSuggestions] = useState<Record<string, Suggestion>>({});
   const [growthPct, setGrowthPct] = useState(10);
+  const [copyingPrev, setCopyingPrev] = useState(false);
   const [scopeMode, setScopeMode] = useState<string>('global');
   const [branchSummary, setBranchSummary] = useState<BranchSummary[]>([]);
   const [auditModalFor, setAuditModalFor] = useState<string | null>(null);
@@ -497,6 +498,32 @@ export default function EmployeeSalesTargets() {
     return canonBranch(branch) === primaryBranchKey;
   }, [canSaveTargets, bypassLock, primaryBranchKey]);
 
+  // One-tap copy of the PREVIOUS month's targets into the selected month, grown
+  // by the currently-selected Smart-Suggest growth %. Non-destructive (skips
+  // staff who already have a target). Persists server-side then reloads.
+  const copyPreviousMonth = useCallback(async () => {
+    const pm = month > 1 ? month - 1 : 12;
+    const py = month > 1 ? year : year - 1;
+    const ok = (typeof window !== 'undefined' && window.confirm)
+      ? window.confirm(`Copy ${String(pm).padStart(2, '0')}/${py} targets into ${String(month).padStart(2, '0')}/${year}` +
+          (growthPct ? ` with +${growthPct}% growth` : '') +
+          `?\n\nOnly staff who don't have a ${MONTHS_FULL[month - 1]} target yet will be filled — existing targets are left untouched.`)
+      : true;
+    if (!ok) return;
+    setCopyingPrev(true);
+    try {
+      const r = await api.post(
+        `/sales-dashboard/targets/copy-previous?employee_id=${user?.employee_id || ''}&year=${year}&month=${month}&growth_pct=${growthPct}&overwrite=false`
+      );
+      await load();
+      notify('Copied', r.data?.message || `Copied ${r.data?.copied || 0} target(s).`);
+    } catch (e: any) {
+      notify('Error', e?.response?.data?.detail || e?.message || 'Could not copy targets.');
+    } finally {
+      setCopyingPrev(false);
+    }
+  }, [month, year, growthPct, user?.employee_id, load]);
+
   const fmt = (n: number) =>
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
@@ -536,6 +563,15 @@ export default function EmployeeSalesTargets() {
           <Text style={styles.headerTitle}>Set Salesperson Targets</Text>
           <Text style={styles.headerSub}>Sales & GP visible · Tap input → enter AED → Save</Text>
         </View>
+        <TouchableOpacity
+          style={styles.auditLogBtn}
+          onPress={() => router.push('/director/target-reminder')}
+          testID="open-target-reminder-btn"
+          data-testid="open-target-reminder-btn"
+        >
+          <Ionicons name="notifications-outline" size={16} color={Colors.primary} />
+          <Text style={styles.auditLogBtnText}>Reminder</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.auditLogBtn}
           onPress={() => router.push('/director/target-audit-log')}
@@ -676,6 +712,17 @@ export default function EmployeeSalesTargets() {
                   <Text style={styles.sugLabel}>SMART SUGGEST</Text>
                   <Text style={styles.sugHelper}>Avg of last 3 months × {growthPct}% growth</Text>
                 </View>
+                <TouchableOpacity
+                  style={styles.copyLastBtn}
+                  onPress={copyPreviousMonth}
+                  disabled={copyingPrev}
+                  testID="est-copy-last-month-btn"
+                  data-testid="est-copy-last-month-btn"
+                >
+                  {copyingPrev
+                    ? <ActivityIndicator size="small" color={Colors.primary} />
+                    : <><Ionicons name="copy-outline" size={13} color={Colors.primary} /><Text style={styles.copyLastText}>Copy last mo.</Text></>}
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.applyAllBtn}
                   onPress={() => {
@@ -2095,6 +2142,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
   },
   applyAllText: { fontSize: 11, fontWeight: '700', color: '#fff' },
+  copyLastBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: Colors.primary,
+    backgroundColor: Colors.primary + '12', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
+  },
+  copyLastText: { fontSize: 11, fontWeight: '700', color: Colors.primary },
 
   inputRow: { flexDirection: 'column', alignItems: 'stretch', gap: 3 },
   suggestBtn: {

@@ -797,6 +797,8 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
 }
 
 const personalStyles = StyleSheet.create({
+  poolNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 12, padding: 11, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 12 },
+  poolNoteText: { flex: 1, fontSize: 12, color: '#1E40AF', lineHeight: 17 },
   card: {
     marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
     borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border,
@@ -1130,6 +1132,16 @@ export default function IncentivesTab() {
           <Text style={styles.headerTitle}>My Incentives</Text>
           <Text style={styles.headerSubtitle}>Track your earnings & rewards</Text>
         </View>
+
+        {/* Non-pool roles (HR / HOD) — clarify zeros are expected, not a bug. */}
+        {['hr', 'hod'].includes(String(user?.role || '').toLowerCase()) && (
+          <View style={personalStyles.poolNote} data-testid="incentive-not-in-pool-note">
+            <Ionicons name="information-circle" size={16} color="#2563EB" />
+            <Text style={personalStyles.poolNoteText}>
+              Your role isn't part of the sales incentive pool, so figures here stay at 0 — this is expected, not a bug.
+            </Text>
+          </View>
+        )}
 
         {/* Month navigator — capped to 3 months back per policy */}
         <View style={personalStyles.monthNav} data-testid="month-navigator">
