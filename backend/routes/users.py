@@ -519,6 +519,48 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
 
     return user_dict
 
+
+# ── Branch-director inheritance (pt.104) ─────────────────────────────────────
+# Every retail staff member should sit under their branch's configured director
+# (Branch Management → Store Director) WITHOUT anyone hand-assigning them one by
+# one. These helpers resolve a branch's director from the branch master and are
+# wired into employee create + update so a new hire / transfer auto-inherits it.
+_NON_INHERIT_DIRECTOR_ROLES = {
+    "director", "cluster_director", "zonal_director",
+    "coo", "md", "chairman", "hr", "superadmin", "hod",
+}
+
+
+async def resolve_branch_director(branch_id: str) -> Optional[str]:
+    """employee_id of the director configured on this branch's master
+    (metadata.director_id), or None. Matches any branch spelling variant."""
+    if not branch_id:
+        return None
+    want = normalize_branch(branch_id)
+    if not want:
+        return None
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = m.get("metadata") or {}
+        cand = normalize_branch(meta.get("branch_id") or m.get("value") or "")
+        if cand and cand == want:
+            did = str(meta.get("director_id") or "").strip()
+            return did or None
+    return None
+
+
+async def auto_fill_branch_director(doc: dict) -> None:
+    """When `doc` is a retail staff member (non-senior role) with no explicit
+    director_id, stamp the branch's configured director in-place."""
+    role = (doc.get("role") or "").lower()
+    if role in _NON_INHERIT_DIRECTOR_ROLES:
+        return
+    if str(doc.get("director_id") or "").strip():
+        return  # an explicit assignment always wins
+    did = await resolve_branch_director(doc.get("branch_id") or "")
+    if did and did != doc.get("employee_id"):
+        doc["director_id"] = did
+
+
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
@@ -656,6 +698,10 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
     check_expiry(employee_data.insurance_card_expiry, "Medical Insurance", "insurance")
     
     employee_dict["document_expiry_alerts"] = expiry_alerts
+    
+    # pt.104 — auto-inherit the branch's configured director for retail staff
+    # so a new hire lands on that director's Set-Targets grid automatically.
+    await auto_fill_branch_director(employee_dict)
     
     result = await db.users.insert_one(employee_dict)
     _bump_users_cache()
@@ -1079,6 +1125,15 @@ async def update_employee_full(employee_id: str, update_data: dict):
                 _seen.add(n)
                 _normed.append(n)
         update_data["assigned_branches"] = _normed
+    
+    # pt.104 — a branch change re-inherits that branch's configured director
+    # (unless the caller explicitly set director_id in this same update).
+    if "branch_id" in update_data and "director_id" not in update_data:
+        _role = (update_data.get("role") or existing.get("role") or "").lower()
+        if _role not in _NON_INHERIT_DIRECTOR_ROLES:
+            _did = await resolve_branch_director(update_data.get("branch_id") or "")
+            if _did and _did != employee_id:
+                update_data["director_id"] = _did
     
     update_data["updated_at"] = datetime.utcnow().isoformat()
     

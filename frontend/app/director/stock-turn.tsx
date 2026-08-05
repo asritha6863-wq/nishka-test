@@ -75,6 +75,25 @@ const purRank = (p: string) => (p in PUR_ORDER ? PUR_ORDER[p] : 90);
 // Gold Coins & Bars is intentionally IN Stock Turn (bullion velocity) — flag it
 // so directors see at a glance it's counted alongside jewellery.
 const BULLION_CAT = 'GOLD COINS & BARS';
+// Bullion (coins & bars) turns faster than jewellery, so it gets a higher bar.
+const BULLION_FAST = 6, BULLION_OK = 3;
+const bullionNote = (c: CategoryRow, unit: 'wt' | 'pcs'): { text: string; color: string } | null => {
+  const turn = unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs;
+  if (turn == null) return null;
+  const avg = unit === 'wt' ? c.avg_stock_wt : c.avg_stock_pcs;
+  const prop = unit === 'wt' ? c.proposal_stock_wt : c.proposal_stock_pcs;
+  let verdict: string, color: string;
+  if (turn >= BULLION_FAST) { verdict = 'moving fast'; color = '#15803D'; }
+  else if (turn >= BULLION_OK) { verdict = 'turning steadily'; color = '#A16207'; }
+  else { verdict = 'moving slowly'; color = '#B91C1C'; }
+  let stock = '';
+  if (prop > 0) {
+    if (avg > prop * 1.1) stock = ' · overstocked, ease orders';
+    else if (avg < prop * 0.9) stock = ' · understocked, top up';
+    else stock = ' · stock level healthy';
+  }
+  return { text: `Coins ${verdict} — ${turn.toFixed(2)}× turn${stock}`, color };
+};
 const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
   slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
@@ -550,6 +569,7 @@ export default function StockTurnPage() {
                   const tc = turnColor(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs);
                   const pv = prevTurn[key];
                   const ti = trendInfo(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs, pv ? (unit === 'wt' ? pv.wt : pv.pcs) : null);
+                  const bnote = c.category === BULLION_CAT ? bullionNote(c, unit) : null;
                   return (
                     <View key={key} style={styles.catCard}>
                       <TouchableOpacity style={styles.catHead} onPress={() => setExpanded((p) => ({ ...p, [key]: !open }))} testID={`st-cat-${b.branch}-${c.category}`}>
@@ -576,6 +596,13 @@ export default function StockTurnPage() {
                           <Text style={[styles.turnPillTxtSm, { color: tc.fg }]}>{fmtTurn(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs)}</Text>
                         </View>
                       </TouchableOpacity>
+
+                      {bnote && (
+                        <View style={[styles.bullionNote, { borderLeftColor: bnote.color }]} testID={`st-bullion-note-${b.branch}`}>
+                          <Ionicons name="sparkles-outline" size={12} color={bnote.color} />
+                          <Text style={[styles.bullionNoteTxt, { color: bnote.color }]}>{bnote.text}</Text>
+                        </View>
+                      )}
 
                       {open && (c.purities || []).map((pu) => {
                         const pkey = `${b.branch}::${c.category}::${pu.purity}`;
@@ -723,6 +750,8 @@ const styles = StyleSheet.create({
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
   bullionTag: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FBBF24', borderRadius: 999, paddingVertical: 1, paddingHorizontal: 6 },
   bullionTagTxt: { fontSize: 8.5, fontWeight: '800', color: '#92400E', letterSpacing: 0.3 },
+  bullionNote: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#FFFBEB', borderLeftWidth: 3 },
+  bullionNoteTxt: { flex: 1, fontSize: 11, fontWeight: '700' },
   catSub: { fontSize: 10, color: '#94A3B8', marginTop: 1 },
   purCard: { borderTopWidth: 1, borderTopColor: '#F4EEF0', backgroundColor: '#fff' },
   purHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: '#FDFAFB' },

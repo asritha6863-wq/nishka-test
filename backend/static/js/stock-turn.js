@@ -69,6 +69,25 @@ function _stBullionTag(cat) {
     ? `<span data-testid="st-bullion-${cat}" style="display:inline-flex;align-items:center;gap:3px;background:#FEF3C7;border:1px solid #FBBF24;color:#92400E;font-size:9px;font-weight:800;letter-spacing:.3px;border-radius:999px;padding:1px 7px;margin-left:8px;vertical-align:middle"><i class="fas fa-coins"></i>BULLION</span>`
     : '';
 }
+// Bullion turns faster than jewellery — one-line velocity + stock-level insight.
+function _stBullionNote(cat, wt) {
+  if (cat.category !== 'GOLD COINS & BARS') return '';
+  const turn = wt ? cat.stock_turn_wt : cat.stock_turn_pcs;
+  if (turn === null || turn === undefined) return '';
+  const avg = wt ? cat.avg_stock_wt : cat.avg_stock_pcs;
+  const prop = wt ? cat.proposal_stock_wt : cat.proposal_stock_pcs;
+  let verdict, color;
+  if (turn >= 6) { verdict = 'moving fast'; color = '#15803D'; }
+  else if (turn >= 3) { verdict = 'turning steadily'; color = '#A16207'; }
+  else { verdict = 'moving slowly'; color = '#B91C1C'; }
+  let stock = '';
+  if (prop > 0) {
+    if (avg > prop * 1.1) stock = ' · overstocked, ease orders';
+    else if (avg < prop * 0.9) stock = ' · understocked, top up';
+    else stock = ' · stock level healthy';
+  }
+  return `<div data-testid="st-bullion-note-${cat.category}" style="display:flex;align-items:center;gap:5px;padding:6px 12px;background:#FFFBEB;border-left:3px solid ${color};font-size:11px;font-weight:700;color:${color}"><i class="fas fa-coins"></i>Coins ${verdict} — ${Number(turn).toFixed(2)}× turn${stock}</div>`;
+}
 
 async function renderStockTurn(c) {
   if (!_st_from || !_st_to) {
@@ -265,6 +284,7 @@ function _stRender() {
           ${_stTrend(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, (_st_prev[key] || {})[wt ? 'wt' : 'pcs'])}
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
         </div>`;
+      html += _stBullionNote(cat, wt);
       if (open) {
         (cat.purities || []).forEach(pu => {
           const pkey = b.branch + '::' + cat.category + '::' + pu.purity;

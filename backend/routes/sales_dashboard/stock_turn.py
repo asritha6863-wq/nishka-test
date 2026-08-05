@@ -356,16 +356,31 @@ async def download_stock_turn_template(
         c.fill = hfill
         c.alignment = Alignment(horizontal="center", vertical="center")
 
+    _TARGET_TURN = 4.0            # a healthy jewellery inventory turns ~4×/yr
+    _BULLION_TARGET_TURN = 6.0    # coins & bars move faster — aim higher
     for key in sorted(rows.keys()):
         b, cat, pur, prod = key
         inv = inv_map.get(key) or {}
         r = rows[key]
+        prop_wt = float(inv.get("proposal_stock_wt") or 0)
+        prop_pcs = float(inv.get("proposal_stock_pcs") or 0)
+        # pt.104 — Proposal Prefill: when no proposal has been saved yet, seed a
+        # SUGGESTION from recent sales = annualised sales ÷ target turn (a healthy
+        # stock level), so branches like Safari Mall aren't left blank. Editable.
+        if ref and days and prop_wt == 0 and prop_pcs == 0:
+            _tt = _BULLION_TARGET_TURN if cat == "GOLD COINS & BARS" else _TARGET_TURN
+            _ann_wt = (float(r.get("sales_wt", 0)) / days) * 365
+            _ann_pcs = (float(r.get("sales_pcs", 0)) / days) * 365
+            if _ann_wt > 0:
+                prop_wt = round(_ann_wt / _tt, 2)
+            if _ann_pcs > 0:
+                prop_pcs = round(_ann_pcs / _tt)
         line = [
             b, cat, pur, prod,
             float(inv.get("avg_stock_wt") or 0),
             float(inv.get("avg_stock_pcs") or 0),
-            float(inv.get("proposal_stock_wt") or 0),
-            float(inv.get("proposal_stock_pcs") or 0),
+            prop_wt,
+            prop_pcs,
         ]
         if ref:
             line += [r.get("sales_wt", 0), r.get("sales_pcs", 0)]
@@ -393,6 +408,7 @@ async def download_stock_turn_template(
     ]
     if ref:
         notes.append([f"5. sales_wt_g_ref / sales_pcs_ref show NET sales for {_iso_to_ddmmyyyy(d_from)} → {_iso_to_ddmmyyyy(d_to)} ({days} days) — reference only, not re-uploaded."])
+        notes.append(["6. Blank proposal cells are pre-seeded with a SUGGESTED level = annualised sales ÷ target turn (jewellery 4×, coins & bars 6×) so no row is left blank. Overwrite with your own figure any time."])
     for r in notes:
         ins.append(r)
     ins.column_dimensions["A"].width = 92
