@@ -72,6 +72,9 @@ const SLOW_OPTS = [1, 2, 3];
 const OVER_OPTS = [0, 10, 25, 50];
 const PUR_ORDER: Record<string, number> = { '24K': 0, '22K': 1, '18K': 2, '14K': 3 };
 const purRank = (p: string) => (p in PUR_ORDER ? PUR_ORDER[p] : 90);
+// Gold Coins & Bars is intentionally IN Stock Turn (bullion velocity) — flag it
+// so directors see at a glance it's counted alongside jewellery.
+const BULLION_CAT = 'GOLD COINS & BARS';
 const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
   slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
@@ -552,7 +555,15 @@ export default function StockTurnPage() {
                       <TouchableOpacity style={styles.catHead} onPress={() => setExpanded((p) => ({ ...p, [key]: !open }))} testID={`st-cat-${b.branch}-${c.category}`}>
                         <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color="#64748B" />
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.catName}>{c.category}</Text>
+                          <View style={styles.catNameRow}>
+                            <Text style={styles.catName}>{c.category}</Text>
+                            {c.category === BULLION_CAT && (
+                              <View style={styles.bullionTag} testID={`st-bullion-${b.branch}-${c.category}`}>
+                                <Ionicons name="ellipse" size={7} color="#92400E" />
+                                <Text style={styles.bullionTagTxt}>BULLION</Text>
+                              </View>
+                            )}
+                          </View>
                           <Text style={styles.catSub}>{unit === 'wt' ? fmtWt(c.sales_wt) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
                         </View>
                         {ti && (
@@ -708,7 +719,10 @@ const styles = StyleSheet.create({
   turnPillTxtSm: { fontSize: 12, fontWeight: '800' },
   catCard: { borderWidth: 1, borderColor: '#F1E7EB', borderRadius: 10, marginBottom: 8, overflow: 'hidden' },
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
+  catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  bullionTag: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FBBF24', borderRadius: 999, paddingVertical: 1, paddingHorizontal: 6 },
+  bullionTagTxt: { fontSize: 8.5, fontWeight: '800', color: '#92400E', letterSpacing: 0.3 },
   catSub: { fontSize: 10, color: '#94A3B8', marginTop: 1 },
   purCard: { borderTopWidth: 1, borderTopColor: '#F4EEF0', backgroundColor: '#fff' },
   purHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: '#FDFAFB' },

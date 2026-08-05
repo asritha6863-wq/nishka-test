@@ -62,6 +62,13 @@ function _stTurnColor(t) {
   if (t >= 2) return { bg: '#FEF9C3', fg: '#A16207' };
   return { bg: '#FEE2E2', fg: '#B91C1C' };
 }
+// Gold Coins & Bars is intentionally IN Stock Turn (bullion velocity) — flag it
+// so directors see at a glance it's counted alongside jewellery.
+function _stBullionTag(cat) {
+  return cat === 'GOLD COINS & BARS'
+    ? `<span data-testid="st-bullion-${cat}" style="display:inline-flex;align-items:center;gap:3px;background:#FEF3C7;border:1px solid #FBBF24;color:#92400E;font-size:9px;font-weight:800;letter-spacing:.3px;border-radius:999px;padding:1px 7px;margin-left:8px;vertical-align:middle"><i class="fas fa-coins"></i>BULLION</span>`
+    : '';
+}
 
 async function renderStockTurn(c) {
   if (!_st_from || !_st_to) {
@@ -253,7 +260,7 @@ function _stRender() {
       html += `<div style="border:1px solid #F1E7EB;border-radius:10px;margin-bottom:8px;overflow:hidden">
         <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
-          <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}</div>
+          <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}${_stBullionTag(cat.category)}</div>
           <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
           ${_stTrend(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, (_st_prev[key] || {})[wt ? 'wt' : 'pcs'])}
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
