@@ -55,6 +55,9 @@ function _stPad(n) { return String(n).padStart(2, '0'); }
 function _stISO(d) { return d.getFullYear() + '-' + _stPad(d.getMonth() + 1) + '-' + _stPad(d.getDate()); }
 function _stDisplay(iso) { if (!iso || iso.length < 10) return iso || ''; const p = iso.substring(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
 function _stFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
+// Diamond Jewellery is measured in carats (ct); everything else in grams (g).
+function _stFmtW(n, u) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + (u === 'ct' ? 'ct' : 'g'); }
+function _stCatUnit(cat) { return String(cat || '').toUpperCase() === 'DIAMOND JEWELLERY' ? 'ct' : 'g'; }
 function _stFmtTurn(t) { return (t === null || t === undefined) ? '—' : Number(t).toFixed(2) + '×'; }
 function _stTurnColor(t) {
   if (t === null || t === undefined) return { bg: '#F1F5F9', fg: '#64748B' };
@@ -180,14 +183,14 @@ function _stRender() {
   const wt = _st_unit === 'wt';
 
   // Summary chips
-  let sw = 0, sp = 0, aw = 0;
-  (d.branches || []).forEach(b => { sw += b.sales_wt; sp += b.sales_pcs; aw += b.avg_stock_wt; });
+  let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0;
+  (d.branches || []).forEach(b => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); });
   const chip = (label, val, sub, color) => `<div style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid ${color};border-radius:10px;padding:10px 16px;min-width:150px"><div style="font-size:10px;color:#94A3B8;font-weight:700;letter-spacing:.5px">${label}</div><div style="font-size:16px;font-weight:800;color:#1A1A2E;margin-top:2px">${val}</div><div style="font-size:10px;color:#94A3B8;margin-top:1px">${sub}</div></div>`;
   const sum = document.getElementById('st-summary');
   if (sum) sum.innerHTML =
     chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488') +
-    chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs', '#4361ee') +
-    chip('AVG STOCK', _stFmtWt(aw), d.has_inventory ? 'uploaded' : 'not set', '#D4A017');
+    chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs' + (swS > 0 ? ' · ' + swS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), '#4361ee') +
+    chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), d.has_inventory ? 'uploaded' : 'not set', '#D4A017');
 
   let branches = d.branches || [];
   if (_st_branch !== 'all') branches = branches.filter(b => b.branch === _st_branch);
@@ -244,8 +247,9 @@ function _stRender() {
       return;
     }
     const arows = flaggedRows.map((r, i) => {
-      const sold = wt ? _stFmtWt(r.p.sales_wt) : r.p.sales_pcs.toLocaleString() + ' pcs';
-      const avg = wt ? _stFmtWt(r.p.avg_stock_wt) : r.p.avg_stock_pcs.toLocaleString() + ' pcs';
+      const u = _stCatUnit(r.category);
+      const sold = wt ? _stFmtW(r.p.sales_wt, u) : r.p.sales_pcs.toLocaleString() + ' pcs';
+      const avg = wt ? _stFmtW(r.p.avg_stock_wt, u) : r.p.avg_stock_pcs.toLocaleString() + ' pcs';
       const turn = wt ? r.p.stock_turn_wt : r.p.stock_turn_pcs;
       const badges = r.flags.map(f => `<span style="background:${_ST_FLAG_META[f].bg};color:${_ST_FLAG_META[f].fg};font-weight:800;font-size:9px;border-radius:999px;padding:2px 7px;margin-right:4px">${_ST_FLAG_META[f].label}</span>`).join('');
       const tc = _stTurnColor(turn);
@@ -264,12 +268,22 @@ function _stRender() {
   }
 
   branches.forEach(b => {
-    const btc = _stTurnColor(wt ? b.stock_turn_wt : b.stock_turn_pcs);
+    const _gPill = (t) => { const c = _stTurnColor(t); return `<span style="background:${c.bg};color:${c.fg};font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px">`; };
+    let bPills;
+    if (wt) {
+      bPills = _gPill(b.stock_turn_wt) + 'g ' + _stFmtTurn(b.stock_turn_wt) + '</span>' +
+        (b.has_stone ? (_gPill(b.stock_turn_wt_stone) + 'ct ' + _stFmtTurn(b.stock_turn_wt_stone) + '</span>') : '');
+    } else {
+      bPills = _gPill(b.stock_turn_pcs) + 'Turn ' + _stFmtTurn(b.stock_turn_pcs) + '</span>';
+    }
+    const bSub = wt
+      ? (_stFmtWt(b.sales_wt) + (b.has_stone ? ' · ' + Number(b.sales_wt_stone || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''))
+      : b.sales_pcs.toLocaleString() + ' pcs';
     html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:14px;margin-bottom:14px" data-testid="st-branch-card-${b.branch}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div><span style="font-size:17px;font-weight:800;color:#1A1A2E">${b.branch}</span>
-        <span style="font-size:11px;color:#94A3B8;margin-left:8px">${wt ? _stFmtWt(b.sales_wt) : b.sales_pcs.toLocaleString() + ' pcs'} sold · ${b.categories.length} categories</span></div>
-        <span style="background:${btc.bg};color:${btc.fg};font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px">Turn ${_stFmtTurn(wt ? b.stock_turn_wt : b.stock_turn_pcs)}</span>
+        <span style="font-size:11px;color:#94A3B8;margin-left:8px">${bSub} sold · ${b.categories.length} categories</span></div>
+        <div style="display:flex;gap:6px">${bPills}</div>
       </div>`;
 
     b.categories.forEach(cat => {
@@ -280,7 +294,7 @@ function _stRender() {
         <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
           <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}${_stBullionTag(cat.category)}</div>
-          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
+          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtW(cat.sales_wt, cat.unit) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
           ${_stTrend(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, (_st_prev[key] || {})[wt ? 'wt' : 'pcs'])}
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
         </div>`;
@@ -294,16 +308,16 @@ function _stRender() {
             <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 22px;background:${ptc.bg};border-left:4px solid ${ptc.fg};cursor:pointer">
               <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="font-size:11px;width:11px;color:${ptc.fg}"></i>
               <span style="font-size:12px;font-weight:800;color:${ptc.fg};min-width:42px">${pu.purity}</span>
-              <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtWt(pu.sales_wt) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products</span>
+              <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtW(pu.sales_wt, cat.unit) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products</span>
               <span style="background:${ptc.bg};color:${ptc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? pu.stock_turn_wt : pu.stock_turn_pcs)}</span>
             </div>`;
           if (popen) {
             const rows = pu.products.map((p, i) => {
               const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs);
-              const sold = wt ? _stFmtWt(p.sales_wt) : p.sales_pcs.toLocaleString();
-              const avg = wt ? _stFmtWt(p.avg_stock_wt) : p.avg_stock_pcs.toLocaleString();
-              const prop = wt ? _stFmtWt(p.proposal_stock_wt) : p.proposal_stock_pcs.toLocaleString();
-              const ann = wt ? _stFmtWt(p.annualized_wt) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
+              const sold = wt ? _stFmtW(p.sales_wt, cat.unit) : p.sales_pcs.toLocaleString();
+              const avg = wt ? _stFmtW(p.avg_stock_wt, cat.unit) : p.avg_stock_pcs.toLocaleString();
+              const prop = wt ? _stFmtW(p.proposal_stock_wt, cat.unit) : p.proposal_stock_pcs.toLocaleString();
+              const ann = wt ? _stFmtW(p.annualized_wt, cat.unit) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
               return `<tr data-testid="st-prod-${b.branch}-${cat.category}-${pu.purity}-${i}" style="border-bottom:1px solid #F8FAFC">
                 <td style="padding:8px 10px 8px 34px;font-size:12px;color:#475569">${p.product}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
@@ -316,7 +330,7 @@ function _stRender() {
             html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px">
               <thead><tr style="text-align:left">
                 <th style="padding:8px 10px 8px 34px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
-                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? 'SOLD (g)' : 'SOLD (pcs)'}</th>
+                <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? ('SOLD (' + (cat.unit === 'ct' ? 'ct' : 'g') + ')') : 'SOLD (pcs)'}</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">AVG STOCK</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>

@@ -49,15 +49,22 @@ async function _brRefresh() {
   await _brLoadUsersOnce();
   const r = await fetch(API + '/branches?include_inactive=true');
   const branches = await r.json();
+  let _unassigned = {};
+  try { const ur = await fetch(API + '/branches/unassigned-counts'); if (ur.ok) _unassigned = await ur.json(); } catch (e) { /* badge is best-effort */ }
+  const _brCanon = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
   let h = '';
   branches.forEach(b => {
     const mgr = _brFindUser(b.manager_id);
     const dir = _brFindUser(b.director_id);
+    const un = _unassigned[_brCanon(b.branch_id)] || 0;
+    const unBadge = un > 0
+      ? `<span data-testid="br-unassigned-${b.branch_id}" title="${un} active staff in this branch have no director assigned — they won't appear on that director's Set-Targets grid. Set a director here (staff auto-inherit) or fix in Employee Management." style="display:inline-flex;align-items:center;gap:4px;background:#FEF3C7;border:1px solid #FBBF24;color:#92400E;font-size:10px;font-weight:800;border-radius:999px;padding:2px 8px;margin-left:8px"><i class="fas fa-user-slash"></i>${un} unassigned</span>`
+      : '';
     h += `
       <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
         <div style="flex:1;min-width:0">
-          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${b.name || b.branch_id}</div>
+          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${b.name || b.branch_id}${unBadge}</div>
           <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}</div>
           <div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap">
             <div style="font-size:12px;color:#4B5563">

@@ -14,7 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
-import { branchAPI, userAPI } from '../../services/api';
+import { api, branchAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
@@ -144,6 +144,7 @@ export default function BranchesScreen() {
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [managers, setManagers] = useState<User[]>([]);
   const [directors, setDirectors] = useState<User[]>([]);
+  const [unassigned, setUnassigned] = useState<Record<string, number>>({});
   
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
@@ -178,6 +179,10 @@ export default function BranchesScreen() {
       const activeUsers = (usersRes.data || []).filter((u: User) => u.is_active !== false);
       setManagers(activeUsers);
       setDirectors(activeUsers);
+      try {
+        const uc = await api.get('/branches/unassigned-counts');
+        setUnassigned(uc.data || {});
+      } catch (e) { /* badge is best-effort */ }
     } catch (error) {
       console.error('Error loading branches:', error);
       Alert.alert('Error', 'Failed to load branches');
@@ -357,6 +362,15 @@ export default function BranchesScreen() {
                 <View style={styles.branchInfo}>
                   <Text style={styles.branchName}>{branch.name}</Text>
                   <Text style={styles.branchId}>{branch.branch_id} • {branch.location}</Text>
+                  {(() => {
+                    const un = unassigned[(branch.branch_id || '').toUpperCase().replace(/[^A-Z0-9]/g, '')] || 0;
+                    return un > 0 ? (
+                      <View style={styles.unassignedBadge} testID={`br-unassigned-${branch.branch_id}`}>
+                        <Ionicons name="person-remove-outline" size={11} color="#92400E" />
+                        <Text style={styles.unassignedBadgeTxt}>{un} unassigned</Text>
+                      </View>
+                    ) : null;
+                  })()}
                 </View>
                 {canEdit && (
                   <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(branch)}>
@@ -624,6 +638,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.textSecondary,
     marginTop: 2,
+  },
+  unassignedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FBBF24',
+    borderRadius: 999,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+  },
+  unassignedBadgeTxt: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#92400E',
   },
   editBtn: {
     width: 36,

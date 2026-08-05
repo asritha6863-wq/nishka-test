@@ -12,27 +12,29 @@ import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 
 type ProductRow = {
-  product: string; purity: string; sales_wt: number; sales_pcs: number;
+  product: string; purity: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number;
   proposal_stock_wt: number; proposal_stock_pcs: number;
   annualized_wt: number; annualized_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
 };
 type PurityRow = {
-  purity: string; sales_wt: number; sales_pcs: number;
+  purity: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
   product_count: number; products: ProductRow[];
 };
 type CategoryRow = {
-  category: string; sales_wt: number; sales_pcs: number;
+  category: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
   product_count: number; purity_count: number; purities: PurityRow[];
 };
 type BranchRow = {
-  branch: string; sales_wt: number; sales_pcs: number;
-  avg_stock_wt: number; stock_turn_wt: number | null; stock_turn_pcs: number | null;
+  branch: string; sales_wt: number; sales_wt_stone?: number; sales_pcs: number;
+  avg_stock_wt: number; avg_stock_wt_stone?: number;
+  stock_turn_wt: number | null; stock_turn_wt_stone?: number | null; stock_turn_pcs: number | null;
+  has_stone?: boolean; has_metal?: boolean;
   categories: CategoryRow[];
 };
 
@@ -55,6 +57,10 @@ const turnColor = (t: number | null) => {
 };
 
 const fmtWt = (n: number) => `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g`;
+// Unit-aware weight formatter — Diamond Jewellery is in carats (ct), rest grams.
+const fmtW = (n: number, u?: string) => `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${u === 'ct' ? 'ct' : 'g'}`;
+const CARAT_CATS = new Set(['DIAMOND JEWELLERY']);
+const catUnit = (cat: string) => (CARAT_CATS.has((cat || '').toUpperCase()) ? 'ct' : 'g');
 const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
 
 // Trend arrow comparing this period's turn vs the previous equal window.
@@ -187,9 +193,9 @@ export default function StockTurnPage() {
   const shownBranches = branchFilter === 'all' ? branches : branches.filter((b) => b.branch === branchFilter);
 
   const totals = useMemo(() => {
-    let sw = 0, sp = 0, aw = 0;
-    branches.forEach((b) => { sw += b.sales_wt; sp += b.sales_pcs; aw += b.avg_stock_wt; });
-    return { sales_wt: sw, sales_pcs: sp, avg_wt: aw };
+    let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0;
+    branches.forEach((b) => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); });
+    return { sales_wt: sw, sales_wt_stone: swS, sales_pcs: sp, avg_wt: aw, avg_wt_stone: awS };
   }, [branches]);
 
   // Flagged products (dead / slow / overstock) across the shown branches.
@@ -342,11 +348,11 @@ export default function StockTurnPage() {
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>NET SALES</Text>
               <Text style={styles.sumVal}>{fmtWt(totals.sales_wt)}</Text>
-              <Text style={styles.sumSub}>{totals.sales_pcs.toLocaleString()} pcs</Text>
+              <Text style={styles.sumSub}>{totals.sales_pcs.toLocaleString()} pcs{totals.sales_wt_stone > 0 ? ` · ${totals.sales_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}</Text>
             </View>
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>AVG STOCK</Text>
-              <Text style={styles.sumVal}>{fmtWt(totals.avg_wt)}</Text>
+              <Text style={styles.sumVal}>{fmtWt(totals.avg_wt)}{totals.avg_wt_stone > 0 ? ` · ${totals.avg_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}</Text>
               <Text style={styles.sumSub}>{data.has_inventory ? 'uploaded' : 'not set'}</Text>
             </View>
           </View>
@@ -529,8 +535,9 @@ export default function StockTurnPage() {
               ) : (
                 <View style={styles.alertsWrap}>
                   {flagged.map((r, i) => {
-                    const sold = unit === 'wt' ? fmtWt(r.p.sales_wt) : `${r.p.sales_pcs.toLocaleString()} pcs`;
-                    const avg = unit === 'wt' ? fmtWt(r.p.avg_stock_wt) : `${r.p.avg_stock_pcs.toLocaleString()} pcs`;
+                    const u = catUnit(r.category);
+                    const sold = unit === 'wt' ? fmtW(r.p.sales_wt, u) : `${r.p.sales_pcs.toLocaleString()} pcs`;
+                    const avg = unit === 'wt' ? fmtW(r.p.avg_stock_wt, u) : `${r.p.avg_stock_pcs.toLocaleString()} pcs`;
                     const turn = unit === 'wt' ? r.p.stock_turn_wt : r.p.stock_turn_pcs;
                     return (
                       <View key={r.branch + r.category + r.p.product + i} style={styles.alertRow} testID={`st-alert-${i}`}>
@@ -555,13 +562,24 @@ export default function StockTurnPage() {
               <View key={b.branch} style={styles.branchCard} testID={`st-branch-card-${b.branch}`}>
                 <View style={styles.branchHead}>
                   <Text style={styles.branchName}>{b.branch}</Text>
-                  <View style={[styles.turnPill, { backgroundColor: turnColor(unit === 'wt' ? b.stock_turn_wt : b.stock_turn_pcs).bg }]}>
-                    <Text style={[styles.turnPillTxt, { color: turnColor(unit === 'wt' ? b.stock_turn_wt : b.stock_turn_pcs).fg }]}>
-                      Turn {fmtTurn(unit === 'wt' ? b.stock_turn_wt : b.stock_turn_pcs)}
-                    </Text>
-                  </View>
+                  {unit === 'wt' ? (
+                    <View style={styles.branchPills}>
+                      <View style={[styles.turnPill, { backgroundColor: turnColor(b.stock_turn_wt).bg }]}>
+                        <Text style={[styles.turnPillTxt, { color: turnColor(b.stock_turn_wt).fg }]}>g {fmtTurn(b.stock_turn_wt)}</Text>
+                      </View>
+                      {b.has_stone && (
+                        <View style={[styles.turnPill, { backgroundColor: turnColor(b.stock_turn_wt_stone ?? null).bg }]}>
+                          <Text style={[styles.turnPillTxt, { color: turnColor(b.stock_turn_wt_stone ?? null).fg }]}>ct {fmtTurn(b.stock_turn_wt_stone ?? null)}</Text>
+                        </View>
+                      )}
+                    </View>
+                  ) : (
+                    <View style={[styles.turnPill, { backgroundColor: turnColor(b.stock_turn_pcs).bg }]}>
+                      <Text style={[styles.turnPillTxt, { color: turnColor(b.stock_turn_pcs).fg }]}>Turn {fmtTurn(b.stock_turn_pcs)}</Text>
+                    </View>
+                  )}
                 </View>
-                <Text style={styles.branchSub}>{unit === 'wt' ? fmtWt(b.sales_wt) : `${b.sales_pcs.toLocaleString()} pcs`} sold · {b.categories.length} categories</Text>
+                <Text style={styles.branchSub}>{unit === 'wt' ? `${fmtWt(b.sales_wt)}${b.has_stone ? ` · ${(b.sales_wt_stone || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}` : `${b.sales_pcs.toLocaleString()} pcs`} sold · {b.categories.length} categories</Text>
 
                 {b.categories.map((c) => {
                   const key = `${b.branch}::${c.category}`;
@@ -584,7 +602,7 @@ export default function StockTurnPage() {
                               </View>
                             )}
                           </View>
-                          <Text style={styles.catSub}>{unit === 'wt' ? fmtWt(c.sales_wt) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
+                          <Text style={styles.catSub}>{unit === 'wt' ? fmtW(c.sales_wt, c.unit) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
                         </View>
                         {ti && (
                           <View style={styles.trendChip} testID={`st-trend-${b.branch}-${c.category}`}>
@@ -613,7 +631,7 @@ export default function StockTurnPage() {
                             <TouchableOpacity style={[styles.purHead, { backgroundColor: putc.bg, borderLeftWidth: 4, borderLeftColor: putc.fg }]} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
                               <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color={putc.fg} />
                               <Text style={[styles.purName, { color: putc.fg }]}>{pu.purity}</Text>
-                              <Text style={styles.purSub}>{unit === 'wt' ? fmtWt(pu.sales_wt) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products</Text>
+                              <Text style={styles.purSub}>{unit === 'wt' ? fmtW(pu.sales_wt, c.unit) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products</Text>
                               <View style={{ flex: 1 }} />
                               <View style={[styles.turnPillSm, { backgroundColor: putc.bg }]}>
                                 <Text style={[styles.turnPillTxtSm, { color: putc.fg }]}>{fmtTurn(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs)}</Text>
@@ -623,16 +641,16 @@ export default function StockTurnPage() {
                               <View style={styles.prodWrap}>
                                 <View style={styles.prodHeadRow}>
                                   <Text style={[styles.prodH, { flex: 2 }]}>PRODUCT</Text>
-                                  <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? 'SOLD (g)' : 'SOLD (pcs)'}</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? `SOLD (${c.unit === 'ct' ? 'ct' : 'g'})` : 'SOLD (pcs)'}</Text>
                                   <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
                                   <Text style={[styles.prodH, styles.rt]}>PROPOSAL</Text>
                                   <Text style={[styles.prodH, styles.rt]}>TURN</Text>
                                 </View>
                                 {pu.products.map((p, i) => {
                                   const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs);
-                                  const sold = unit === 'wt' ? fmtWt(p.sales_wt) : `${p.sales_pcs.toLocaleString()}`;
-                                  const avg = unit === 'wt' ? fmtWt(p.avg_stock_wt) : `${p.avg_stock_pcs.toLocaleString()}`;
-                                  const prop = unit === 'wt' ? fmtWt(p.proposal_stock_wt) : `${p.proposal_stock_pcs.toLocaleString()}`;
+                                  const sold = unit === 'wt' ? fmtW(p.sales_wt, c.unit) : `${p.sales_pcs.toLocaleString()}`;
+                                  const avg = unit === 'wt' ? fmtW(p.avg_stock_wt, c.unit) : `${p.avg_stock_pcs.toLocaleString()}`;
+                                  const prop = unit === 'wt' ? fmtW(p.proposal_stock_wt, c.unit) : `${p.proposal_stock_pcs.toLocaleString()}`;
                                   return (
                                     <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
                                       <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
@@ -739,6 +757,7 @@ const styles = StyleSheet.create({
   branchCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, marginBottom: 12 },
   branchHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   branchName: { fontSize: 16, fontWeight: '800', color: Colors.primaryDark },
+  branchPills: { flexDirection: 'row', gap: 6 },
   branchSub: { fontSize: 11, color: '#94A3B8', marginTop: 2, marginBottom: 8 },
   turnPill: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999 },
   turnPillTxt: { fontSize: 12, fontWeight: '800' },

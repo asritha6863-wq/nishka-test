@@ -78,6 +78,49 @@ async def get_branches(include_inactive: bool = False):
     return data
 
 
+@router.get("/branches/unassigned-counts")
+async def branches_unassigned_counts():
+    """Per-branch count of ACTIVE non-senior staff who have NO director assigned,
+    limited to branches that HAVE a director-tier Store Director configured (so
+    head-office / branches without a director don't create permanent noise).
+    Powers the 'unassigned staff' badge in Branch Management so hierarchy gaps
+    (a salesperson missing from a director's grid) surface before anyone
+    complains. Keyed by a canonical alnum-uppercase branch code."""
+    def _canon(s) -> str:
+        return "".join(ch for ch in str(s or "").upper() if ch.isalnum())
+
+    dir_tier = {"director", "cluster_director", "zonal_director"}
+    # branches whose configured director is an active director-tier user
+    eligible: Dict[str, bool] = {}
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = m.get("metadata") or {}
+        if meta.get("is_active") is False:
+            continue
+        did = str(meta.get("director_id") or "").strip()
+        if not did:
+            continue
+        d = await db.users.find_one({"employee_id": did}, {"_id": 0, "role": 1, "is_active": 1})
+        if not d or (d.get("role") or "").lower() not in dir_tier or d.get("is_active") is False:
+            continue
+        key = _canon(meta.get("branch_id") or m.get("value"))
+        if key:
+            eligible[key] = True
+
+    senior = ["director", "cluster_director", "zonal_director", "coo", "md",
+              "chairman", "hr", "superadmin", "hod"]
+    pipe = [
+        {"$match": {"is_active": {"$ne": False}, "role": {"$nin": senior},
+                    "$or": [{"director_id": {"$exists": False}}, {"director_id": None}, {"director_id": ""}]}},
+        {"$group": {"_id": "$branch_id", "n": {"$sum": 1}}},
+    ]
+    out: Dict[str, int] = {}
+    async for r in db.users.aggregate(pipe):
+        key = _canon(r.get("_id"))
+        if key and key in eligible:
+            out[key] = out.get(key, 0) + r["n"]
+    return out
+
+
 @router.post("/branches")
 async def create_branch(branch_data: BranchCreate):
     upper_name = branch_data.name.strip().upper()

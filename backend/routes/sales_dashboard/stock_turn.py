@@ -43,6 +43,27 @@ def _cat_label(article_type: Optional[str]) -> str:
     return (ARTICLE_LABELS.get(at) or at or "OTHER").upper()
 
 
+# pt.105 — Diamond Jewellery is measured in CARATS (stone weight), not grams.
+# Only Diamond Jewellery (DJW) switches unit; every other line stays in grams.
+# The carat weight counted is `diamond_carat` (diamonds only, per user).
+CARAT_CATEGORIES = {"DIAMOND JEWELLERY"}
+CARAT_ARTICLE_TYPES = {"DJW"}
+
+
+def _cat_unit(cat: Optional[str]) -> str:
+    return "ct" if (cat or "").strip().upper() in CARAT_CATEGORIES else "g"
+
+
+# Per-row weight expression for aggregations: DJW contributes diamond carats,
+# everything else contributes gross grams. Sums stay NET of returns (return
+# lines carry negative values).
+_SALES_WT_EXPR = {"$sum": {"$cond": [
+    {"$eq": ["$article_type", "DJW"]},
+    {"$ifNull": ["$diamond_carat", 0]},
+    {"$ifNull": ["$gross_wt", 0]},
+]}}
+
+
 def _iso_to_ddmmyyyy(iso: str) -> str:
     try:
         y, m, d = str(iso)[:10].split("-")
@@ -136,7 +157,7 @@ async def get_stock_turn_report(
         {"$match": match},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "product": "$product"},
-            "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "sales_wt": _SALES_WT_EXPR,
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
     ]
@@ -195,6 +216,7 @@ async def get_stock_turn_report(
         row = {
             "product": prod,
             "purity": pur,
+            "unit": _cat_unit(cat),
             "sales_wt": round(sales_wt, 3),
             "sales_pcs": sales_pcs,
             "avg_stock_wt": round(avg_wt, 3),
@@ -244,17 +266,45 @@ async def get_stock_turn_report(
                 prods.sort(key=lambda p: p["sales_wt"], reverse=True)
                 cat_rows.extend(prods)
                 pm = _metrics(_agg(prods))
-                pm.update({"purity": pur, "product_count": len(prods), "products": prods})
+                pm.update({"purity": pur, "unit": _cat_unit(cat), "product_count": len(prods), "products": prods})
                 purities_out.append(pm)
             purities_out.sort(key=lambda x: x["sales_wt"], reverse=True)
             cm = _metrics(_agg(cat_rows))
-            cm.update({"category": cat, "product_count": len(cat_rows),
+            cm.update({"category": cat, "unit": _cat_unit(cat), "product_count": len(cat_rows),
                        "purity_count": len(purities_out), "purities": purities_out})
             cats_out.append(cm)
             b_rows.extend(cat_rows)
         cats_out.sort(key=lambda c: c["sales_wt"], reverse=True)
-        bm = _metrics(_agg(b_rows))
-        bm.update({"branch": b, "categories": cats_out})
+        # pt.105 — branch weight totals can't mix grams (metal) with carats
+        # (diamonds), so split them; pieces are unit-agnostic. Turn is shown
+        # per unit-group (metal vs stone), never as one mixed branch number.
+        metal_cats = [c for c in cats_out if c["unit"] == "g"]
+        stone_cats = [c for c in cats_out if c["unit"] == "ct"]
+        sw_metal = sum(c["sales_wt"] for c in metal_cats)
+        sw_stone = sum(c["sales_wt"] for c in stone_cats)
+        aw_metal = sum(c["avg_stock_wt"] for c in metal_cats)
+        aw_stone = sum(c["avg_stock_wt"] for c in stone_cats)
+        pw_metal = sum(c["proposal_stock_wt"] for c in metal_cats)
+        pw_stone = sum(c["proposal_stock_wt"] for c in stone_cats)
+        tot_pcs = sum(c["sales_pcs"] for c in cats_out)
+        tot_avg_pcs = sum(c["avg_stock_pcs"] for c in cats_out)
+        bm = {
+            "branch": b,
+            "categories": cats_out,
+            "sales_wt": round(sw_metal, 3),
+            "sales_wt_stone": round(sw_stone, 3),
+            "sales_pcs": int(tot_pcs),
+            "avg_stock_wt": round(aw_metal, 3),
+            "avg_stock_wt_stone": round(aw_stone, 3),
+            "proposal_stock_wt": round(pw_metal, 3),
+            "proposal_stock_wt_stone": round(pw_stone, 3),
+            "annualized_wt": _annualized(sw_metal, days),
+            "stock_turn_wt": _turn(sw_metal, days, aw_metal),
+            "stock_turn_wt_stone": _turn(sw_stone, days, aw_stone),
+            "stock_turn_pcs": _turn(tot_pcs, days, tot_avg_pcs),
+            "has_metal": bool(metal_cats),
+            "has_stone": bool(stone_cats),
+        }
         branches_out.append(bm)
 
     _payload = {
@@ -272,9 +322,9 @@ async def get_stock_turn_report(
 # TEMPLATE — download an Excel to fill in Average + Proposal stock.
 # ---------------------------------------------------------------------------
 _TEMPLATE_HEADERS = [
-    "branch", "category", "purity", "product",
-    "avg_stock_wt_g", "avg_stock_pcs",
-    "proposal_stock_wt_g", "proposal_stock_pcs",
+    "branch", "category", "purity", "product", "unit",
+    "avg_stock_wt", "avg_stock_pcs",
+    "proposal_stock_wt", "proposal_stock_pcs",
 ]
 
 
@@ -305,7 +355,7 @@ async def download_stock_turn_template(
         {"$match": match},
         {"$group": {
             "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "product": "$product"},
-            "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "sales_wt": _SALES_WT_EXPR,
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
     ]
@@ -347,7 +397,7 @@ async def download_stock_turn_template(
     ref = bool(d_from)
     headers = list(_TEMPLATE_HEADERS)
     if ref:
-        headers += ["sales_wt_g_ref", "sales_pcs_ref"]
+        headers += ["sales_wt_ref", "sales_pcs_ref"]
     ws.append(headers)
     hf = Font(bold=True, color="FFFFFF", size=11)
     hfill = PatternFill("solid", fgColor="C04365")
@@ -376,7 +426,7 @@ async def download_stock_turn_template(
             if _ann_pcs > 0:
                 prop_pcs = round(_ann_pcs / _tt)
         line = [
-            b, cat, pur, prod,
+            b, cat, pur, prod, _cat_unit(cat),
             float(inv.get("avg_stock_wt") or 0),
             float(inv.get("avg_stock_pcs") or 0),
             prop_wt,
@@ -387,7 +437,7 @@ async def download_stock_turn_template(
         ws.append(line)
 
     ws.freeze_panes = "A2"
-    widths = {"A": 16, "B": 22, "C": 9, "D": 34, "E": 16, "F": 14, "G": 18, "H": 18, "I": 16, "J": 14}
+    widths = {"A": 16, "B": 22, "C": 9, "D": 34, "E": 7, "F": 16, "G": 14, "H": 18, "I": 18, "J": 16, "K": 14}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
@@ -396,18 +446,22 @@ async def download_stock_turn_template(
         ["How to use the Stock Turn template"],
         [""],
         ["1. Fill in these four columns per product row:"],
-        ["   • avg_stock_wt_g       — average stock held, in GRAMS"],
-        ["   • avg_stock_pcs        — average stock held, in PIECES"],
-        ["   • proposal_stock_wt_g  — proposed / recommended stock, GRAMS"],
-        ["   • proposal_stock_pcs   — proposed / recommended stock, PIECES"],
+        ["   • avg_stock_wt        — average stock held, in the row's UNIT (see 'unit' column)"],
+        ["   • avg_stock_pcs       — average stock held, in PIECES"],
+        ["   • proposal_stock_wt   — proposed / recommended stock, same UNIT"],
+        ["   • proposal_stock_pcs  — proposed / recommended stock, PIECES"],
+        [""],
+        ["   UNIT column: 'g' = grams (Gold, Coins & Bars, Platinum, etc.);"],
+        ["   'ct' = CARATS. Diamond Jewellery is measured in CARATS (diamond stone weight),"],
+        ["   so enter its avg/proposal stock in carats — NOT grams."],
         [""],
         ["2. branch + category + purity + product form the unique key — re-uploading overwrites."],
         ["3. Do NOT rename or reorder the header row."],
         ["4. Stock Turn = ((sales_qty / days) * 365) / average_stock, computed by the app."],
-        ["   Weight turn uses avg_stock_wt_g; pieces turn uses avg_stock_pcs."],
+        ["   Weight turn uses avg_stock_wt (in the row's unit); pieces turn uses avg_stock_pcs."],
     ]
     if ref:
-        notes.append([f"5. sales_wt_g_ref / sales_pcs_ref show NET sales for {_iso_to_ddmmyyyy(d_from)} → {_iso_to_ddmmyyyy(d_to)} ({days} days) — reference only, not re-uploaded."])
+        notes.append([f"5. sales_wt_ref / sales_pcs_ref show NET sales for {_iso_to_ddmmyyyy(d_from)} → {_iso_to_ddmmyyyy(d_to)} ({days} days) — reference only, not re-uploaded. Diamond Jewellery is in carats."])
         notes.append(["6. Blank proposal cells are pre-seeded with a SUGGESTED level = annualised sales ÷ target turn (jewellery 4×, coins & bars 6×) so no row is left blank. Overwrite with your own figure any time."])
     for r in notes:
         ins.append(r)
@@ -471,15 +525,19 @@ async def upload_stock_turn_excel(
     if employee_id:
         final, _ = await _stock_scope(employee_id, None)
 
-    def _num(row, name):
-        i = col.get(name)
-        if i is None or i >= len(row):
-            return 0.0
-        v = row[i]
-        try:
-            return float(v) if v not in (None, "") else 0.0
-        except (TypeError, ValueError):
-            return 0.0
+    def _num(row, *names):
+        for name in names:
+            i = col.get(name)
+            if i is None or i >= len(row):
+                continue
+            v = row[i]
+            if v in (None, ""):
+                continue
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                continue
+        return 0.0
 
     updated = inserted = skipped_scope = 0
     errors: List[str] = []
@@ -506,9 +564,9 @@ async def upload_stock_turn_excel(
             key,
             {"$set": {
                 **key,
-                "avg_stock_wt": _num(row, "avg_stock_wt_g"),
+                "avg_stock_wt": _num(row, "avg_stock_wt", "avg_stock_wt_g"),
                 "avg_stock_pcs": _num(row, "avg_stock_pcs"),
-                "proposal_stock_wt": _num(row, "proposal_stock_wt_g"),
+                "proposal_stock_wt": _num(row, "proposal_stock_wt", "proposal_stock_wt_g"),
                 "proposal_stock_pcs": _num(row, "proposal_stock_pcs"),
                 "updated_at": now,
                 "updated_by": employee_id or "excel-upload",
@@ -557,22 +615,22 @@ async def export_stock_turn_report(
 
     ws1 = wb.active
     ws1.title = "Products"
-    phead = ["Branch", "Category", "Purity", "Product", "Sales Wt (g)", "Sales Pcs",
-             "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+    phead = ["Branch", "Category", "Purity", "Product", "Unit", "Sales Wt", "Sales Pcs",
+             "Avg Stock", "Proposal Stock", "Annualized Wt",
              "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)"]
     ws1.append(phead)
     _style_header(ws1)
 
     ws2 = wb.create_sheet("Categories")
-    chead = ["Branch", "Category", "Purities", "Products", "Sales Wt (g)", "Sales Pcs",
-             "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+    chead = ["Branch", "Category", "Unit", "Purities", "Products", "Sales Wt", "Sales Pcs",
+             "Avg Stock", "Proposal Stock", "Annualized Wt",
              "Stock Turn (Wt)", "Stock Turn (Pcs)"]
     ws2.append(chead)
     _style_header(ws2)
 
     ws3 = wb.create_sheet("Purities")
-    puhead = ["Branch", "Category", "Purity", "Products", "Sales Wt (g)", "Sales Pcs",
-              "Avg Stock (g)", "Proposal Stock (g)", "Annualized Wt (g)",
+    puhead = ["Branch", "Category", "Purity", "Unit", "Products", "Sales Wt", "Sales Pcs",
+              "Avg Stock", "Proposal Stock", "Annualized Wt",
               "Stock Turn (Wt)", "Stock Turn (Pcs)"]
     ws3.append(puhead)
     _style_header(ws3)
@@ -583,26 +641,26 @@ async def export_stock_turn_report(
     for b in data.get("branches", []):
         for c in b.get("categories", []):
             ws2.append([
-                b["branch"], c["category"], c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
+                b["branch"], c["category"], c.get("unit", "g"), c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
                 c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
                 _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]),
             ])
             for pu in c.get("purities", []):
                 ws3.append([
-                    b["branch"], c["category"], pu["purity"], pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
+                    b["branch"], c["category"], pu["purity"], pu.get("unit", "g"), pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
                     pu["avg_stock_wt"], pu["proposal_stock_wt"], pu["annualized_wt"],
                     _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]),
                 ])
                 for p in pu.get("products", []):
                     ws1.append([
-                        b["branch"], c["category"], pu["purity"], p["product"], p["sales_wt"], p["sales_pcs"],
+                        b["branch"], c["category"], pu["purity"], p["product"], p.get("unit", "g"), p["sales_wt"], p["sales_pcs"],
                         p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
                         _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]),
                     ])
 
-    for ws, widths in ((ws1, [16, 22, 9, 34, 14, 10, 14, 16, 16, 14, 14, 14]),
-                       (ws2, [16, 22, 10, 10, 14, 10, 14, 16, 16, 14, 14]),
-                       (ws3, [16, 22, 9, 10, 14, 10, 14, 16, 16, 14, 14])):
+    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14]),
+                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14]),
+                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14])):
         ws.freeze_panes = "A2"
         for i, w in enumerate(widths, start=1):
             from openpyxl.utils import get_column_letter
@@ -701,7 +759,7 @@ async def export_stock_turn_compare(
     try:
         from helpers.excel_branding import brand_workbook
         brand_workbook(wb, title=f"Branch Compare — {active}",
-                       subtitle=f"Stock Turn ({'weight' if wt else 'pieces'})  ·  {_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days",
+                       subtitle=f"Stock Turn ({'weight (' + _cat_unit(active) + ')' if wt else 'pieces'})  ·  {_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days",
                        span_cols=len(purities) + 2)
     except Exception:
         pass
