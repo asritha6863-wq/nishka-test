@@ -9,7 +9,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { isoToDisplayDate } from '../../utils/dateFormat';
+import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 
 type ProductRow = {
   product: string; purity: string; sales_wt: number; sales_pcs: number;
@@ -57,6 +57,16 @@ const turnColor = (t: number | null) => {
 const fmtWt = (n: number) => `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g`;
 const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
 
+// Trend arrow comparing this period's turn vs the previous equal window.
+const trendInfo = (cur: number | null, prev: number | null) => {
+  if (cur == null || prev == null) return null;
+  const d = cur - prev;
+  if (Math.abs(d) < 0.05) return { icon: 'remove-outline' as const, color: '#94A3B8', text: 'flat' };
+  return d > 0
+    ? { icon: 'arrow-up' as const, color: '#15803D', text: `+${d.toFixed(2)}×` }
+    : { icon: 'arrow-down' as const, color: '#B91C1C', text: `${d.toFixed(2)}×` };
+};
+
 type Flag = 'dead' | 'slow' | 'overstock';
 const SLOW_OPTS = [1, 2, 3];
 const OVER_OPTS = [0, 10, 25, 50];
@@ -91,6 +101,8 @@ export default function StockTurnPage() {
 
   const [fromISO, setFromISO] = useState(PRESETS[1].range()[0]);
   const [toISO, setToISO] = useState(PRESETS[1].range()[1]);
+  const [fromText, setFromText] = useState(isoToDisplayDate(PRESETS[1].range()[0]));
+  const [toText, setToText] = useState(isoToDisplayDate(PRESETS[1].range()[1]));
   const [activePreset, setActivePreset] = useState('last-month');
   const [unit, setUnit] = useState<'wt' | 'pcs'>('wt');
   const [branchFilter, setBranchFilter] = useState<string>('all');
@@ -101,6 +113,7 @@ export default function StockTurnPage() {
   const [slowThreshold, setSlowThreshold] = useState(2);
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
+  const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,11 +123,22 @@ export default function StockTurnPage() {
   const load = useCallback(async () => {
     if (!eid) return;
     setLoading(true);
+    // Previous equal-length window immediately before `from` — for the trend arrow.
+    const d1 = new Date(fromISO), d2 = new Date(toISO);
+    const len = Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1;
+    const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
+    const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
     try {
-      const r = await api.get('/sales-dashboard/stock-turn/report', {
-        params: { employee_id: eid, from_date: fromISO, to_date: toISO },
-      });
+      const [r, pr] = await Promise.all([
+        api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }),
+        api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) } }).catch(() => null),
+      ]);
       setData(r.data);
+      const pmap: Record<string, { wt: number | null; pcs: number | null }> = {};
+      (pr?.data?.branches || []).forEach((b: BranchRow) => b.categories.forEach((c) => {
+        pmap[`${b.branch}::${c.category}`] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
+      }));
+      setPrevTurn(pmap);
     } catch {
       setData(null);
     } finally {
@@ -127,7 +151,14 @@ export default function StockTurnPage() {
 
   const applyPreset = (p: typeof PRESETS[number]) => {
     const [f, t] = p.range();
-    setFromISO(f); setToISO(t); setActivePreset(p.key);
+    setFromISO(f); setToISO(t); setFromText(isoToDisplayDate(f)); setToText(isoToDisplayDate(t)); setActivePreset(p.key);
+  };
+
+  const applyRange = () => {
+    const f = ddmmyyyyToISO(fromText); const t = ddmmyyyyToISO(toText);
+    if (f) setFromISO(f);
+    if (t) setToISO(t);
+    setActivePreset('');
   };
 
   const branches = data?.branches || [];
@@ -254,9 +285,9 @@ export default function StockTurnPage() {
             <Text style={styles.rangeLabel}>From</Text>
             <TextInput
               style={styles.rangeInput}
-              value={fromISO}
-              onChangeText={setFromISO}
-              placeholder="YYYY-MM-DD"
+              value={fromText}
+              onChangeText={setFromText}
+              placeholder="DD/MM/YYYY"
               autoCapitalize="none"
               testID="st-from-input"
             />
@@ -265,14 +296,14 @@ export default function StockTurnPage() {
             <Text style={styles.rangeLabel}>To</Text>
             <TextInput
               style={styles.rangeInput}
-              value={toISO}
-              onChangeText={setToISO}
-              placeholder="YYYY-MM-DD"
+              value={toText}
+              onChangeText={setToText}
+              placeholder="DD/MM/YYYY"
               autoCapitalize="none"
               testID="st-to-input"
             />
           </View>
-          <TouchableOpacity style={styles.applyBtn} onPress={() => { setActivePreset(''); load(); }} testID="st-apply-range">
+          <TouchableOpacity style={styles.applyBtn} onPress={applyRange} testID="st-apply-range">
             <Ionicons name="search" size={16} color="#fff" />
             <Text style={styles.applyTxt}>Apply</Text>
           </TouchableOpacity>
@@ -283,7 +314,7 @@ export default function StockTurnPage() {
           <View style={styles.summaryRow}>
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>PERIOD</Text>
-              <Text style={styles.sumVal} testID="st-days">{isoToDisplayDate(data && fromISO)} → {isoToDisplayDate(toISO)}</Text>
+              <Text style={styles.sumVal} testID="st-days">{isoToDisplayDate((data as any).from_date || fromISO)} → {isoToDisplayDate((data as any).to_date || toISO)}</Text>
               <Text style={styles.sumSub}>{data.days} days</Text>
             </View>
             <View style={styles.sumChip}>
@@ -429,7 +460,17 @@ export default function StockTurnPage() {
                       </TouchableOpacity>
                     ))}
                   </View>
-                  <Text style={styles.cmpHint}>Turn of {compareData.activeCat} across your branches — spot where stock is mis-allocated.</Text>
+                  <View style={styles.cmpTopRow}>
+                    <Text style={styles.cmpHint}>Turn of {compareData.activeCat} across your branches — spot where stock is mis-allocated.</Text>
+                    <TouchableOpacity
+                      style={styles.ghostBtn}
+                      onPress={() => openUrl(`${dlUrl('compare/export')}&category=${encodeURIComponent(compareData.activeCat)}&unit=${unit}`)}
+                      testID="st-compare-export"
+                    >
+                      <Ionicons name="grid-outline" size={15} color={Colors.primary} />
+                      <Text style={styles.ghostTxt}>Export</Text>
+                    </TouchableOpacity>
+                  </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator style={styles.cmpWrap} testID="st-compare-table">
                     <View>
                       <View style={styles.cmpHeadRow}>
@@ -504,6 +545,8 @@ export default function StockTurnPage() {
                   const key = `${b.branch}::${c.category}`;
                   const open = !!expanded[key];
                   const tc = turnColor(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs);
+                  const pv = prevTurn[key];
+                  const ti = trendInfo(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs, pv ? (unit === 'wt' ? pv.wt : pv.pcs) : null);
                   return (
                     <View key={key} style={styles.catCard}>
                       <TouchableOpacity style={styles.catHead} onPress={() => setExpanded((p) => ({ ...p, [key]: !open }))} testID={`st-cat-${b.branch}-${c.category}`}>
@@ -512,6 +555,12 @@ export default function StockTurnPage() {
                           <Text style={styles.catName}>{c.category}</Text>
                           <Text style={styles.catSub}>{unit === 'wt' ? fmtWt(c.sales_wt) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
                         </View>
+                        {ti && (
+                          <View style={styles.trendChip} testID={`st-trend-${b.branch}-${c.category}`}>
+                            <Ionicons name={ti.icon} size={11} color={ti.color} />
+                            <Text style={[styles.trendTxt, { color: ti.color }]}>{ti.text}</Text>
+                          </View>
+                        )}
                         <View style={[styles.turnPillSm, { backgroundColor: tc.bg }]}>
                           <Text style={[styles.turnPillTxtSm, { color: tc.fg }]}>{fmtTurn(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs)}</Text>
                         </View>
@@ -538,17 +587,20 @@ export default function StockTurnPage() {
                                   <Text style={[styles.prodH, { flex: 2 }]}>PRODUCT</Text>
                                   <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? 'SOLD (g)' : 'SOLD (pcs)'}</Text>
                                   <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>PROPOSAL</Text>
                                   <Text style={[styles.prodH, styles.rt]}>TURN</Text>
                                 </View>
                                 {pu.products.map((p, i) => {
                                   const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs);
                                   const sold = unit === 'wt' ? fmtWt(p.sales_wt) : `${p.sales_pcs.toLocaleString()}`;
                                   const avg = unit === 'wt' ? fmtWt(p.avg_stock_wt) : `${p.avg_stock_pcs.toLocaleString()}`;
+                                  const prop = unit === 'wt' ? fmtWt(p.proposal_stock_wt) : `${p.proposal_stock_pcs.toLocaleString()}`;
                                   return (
                                     <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
                                       <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
                                       <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
                                       <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
+                                      <Text style={[styles.prodTxt, styles.rt]}>{prop}</Text>
                                       <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
                                     </View>
                                   );
@@ -631,6 +683,9 @@ const styles = StyleSheet.create({
   cmpCatChipTxt: { fontSize: 12, fontWeight: '700', color: '#64748B' },
   cmpCatChipTxtActive: { color: '#fff' },
   cmpHint: { fontSize: 11, color: '#94A3B8', marginBottom: 10 },
+  cmpTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
+  trendChip: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 999, backgroundColor: '#F8FAFC', marginRight: 6 },
+  trendTxt: { fontSize: 10, fontWeight: '800' },
   cmpWrap: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
   cmpHeadRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', backgroundColor: '#FBF6F8' },
   cmpHcell: { fontSize: 10, fontWeight: '800', color: '#64748B', letterSpacing: 0.3, paddingVertical: 10, paddingHorizontal: 8, textAlign: 'center' },

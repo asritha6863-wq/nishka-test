@@ -34,6 +34,23 @@ def _clear_stock_turn_cache():
     _ST_REPORT_CACHE.clear()
 
 
+def _cat_label(article_type: Optional[str]) -> str:
+    """Map the reliable `article_type` code to the app's canonical category
+    label (uppercased). The raw `category` field is legacy/polluted (holds
+    collection/origin values like UAE, KUWAITI, CASTING), so we never group on
+    it — we use article_type, matching the Sales Dashboard everywhere else."""
+    at = (article_type or "").strip().upper()
+    return (ARTICLE_LABELS.get(at) or at or "OTHER").upper()
+
+
+def _iso_to_ddmmyyyy(iso: str) -> str:
+    try:
+        y, m, d = str(iso)[:10].split("-")
+        return f"{d}/{m}/{y}"
+    except Exception:
+        return iso or ""
+
+
 # ---------------------------------------------------------------------------
 # Scope helper — mirrors purity_pivot._scoped_branch_filter.
 # ---------------------------------------------------------------------------
@@ -113,39 +130,46 @@ async def get_stock_turn_report(
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
         match["branch"] = clause
-    if category:
-        match["category"] = category.strip().upper()
+    cat_filter = category.strip().upper() if category else None
 
     pipeline = [
         {"$match": match},
         {"$group": {
-            "_id": {"branch": "$branch", "category": "$category", "purity": "$purity", "product": "$product"},
+            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "product": "$product"},
             "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
     ]
 
-    # key = (branch_canon, CATEGORY_UPPER, PURITY_UPPER, PRODUCT_UPPER) → aggregate
+    # key = (branch_canon, CATEGORY_LABEL, PURITY_UPPER, PRODUCT_UPPER) → aggregate
     sales_map: Dict[tuple, dict] = {}
     async for r in db.sales_invoices.aggregate(pipeline):
         _id = r["_id"]
         b = normalize_branch(_id.get("branch") or "")
-        cat = (_id.get("category") or "").strip().upper()
+        cat = _cat_label(_id.get("article_type"))
         pur = (_id.get("purity") or "").strip().upper() or "—"
         prod = (_id.get("product") or "").strip().upper()
         if not b or not prod:
             continue
-        sales_map[(b, cat, pur, prod)] = {
-            "sales_wt": round(r.get("sales_wt") or 0, 3),
-            "sales_pcs": int(r.get("sales_pcs") or 0),
-        }
+        if cat_filter and cat != cat_filter:
+            continue
+        k = (b, cat, pur, prod)
+        cur = sales_map.get(k)
+        if cur:
+            cur["sales_wt"] = round(cur["sales_wt"] + (r.get("sales_wt") or 0), 3)
+            cur["sales_pcs"] += int(r.get("sales_pcs") or 0)
+        else:
+            sales_map[k] = {
+                "sales_wt": round(r.get("sales_wt") or 0, 3),
+                "sales_pcs": int(r.get("sales_pcs") or 0),
+            }
 
     # Inventory (avg + proposal stock) in scope.
     inv_q: Dict = {}
     if final is not None:
         inv_q["branch"] = {"$in": [normalize_branch(b) for b in final]}
-    if category:
-        inv_q["category"] = category.strip().upper()
+    if cat_filter:
+        inv_q["category"] = cat_filter
     inv_map: Dict[tuple, dict] = {}
     async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
         key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(),
@@ -280,7 +304,7 @@ async def download_stock_turn_template(
     pipeline = [
         {"$match": match},
         {"$group": {
-            "_id": {"branch": "$branch", "category": "$category", "purity": "$purity", "product": "$product"},
+            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "product": "$product"},
             "sales_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
@@ -289,15 +313,21 @@ async def download_stock_turn_template(
     async for r in db.sales_invoices.aggregate(pipeline):
         _id = r["_id"]
         b = normalize_branch(_id.get("branch") or "")
-        cat = (_id.get("category") or "").strip().upper()
+        cat = _cat_label(_id.get("article_type"))
         pur = (_id.get("purity") or "").strip().upper() or "—"
         prod = (_id.get("product") or "").strip().upper()
         if not b or not prod:
             continue
-        rows[(b, cat, pur, prod)] = {
-            "sales_wt": round(r.get("sales_wt") or 0, 3),
-            "sales_pcs": int(r.get("sales_pcs") or 0),
-        }
+        k = (b, cat, pur, prod)
+        cur = rows.get(k)
+        if cur:
+            cur["sales_wt"] = round(cur["sales_wt"] + (r.get("sales_wt") or 0), 3)
+            cur["sales_pcs"] += int(r.get("sales_pcs") or 0)
+        else:
+            rows[k] = {
+                "sales_wt": round(r.get("sales_wt") or 0, 3),
+                "sales_pcs": int(r.get("sales_pcs") or 0),
+            }
 
     # Existing saved inventory (so admins don't lose prior values on re-download).
     inv_q: Dict = {}
@@ -362,7 +392,7 @@ async def download_stock_turn_template(
         ["   Weight turn uses avg_stock_wt_g; pieces turn uses avg_stock_pcs."],
     ]
     if ref:
-        notes.append([f"5. sales_wt_g_ref / sales_pcs_ref show NET sales for {d_from} → {d_to} ({days} days) — reference only, not re-uploaded."])
+        notes.append([f"5. sales_wt_g_ref / sales_pcs_ref show NET sales for {_iso_to_ddmmyyyy(d_from)} → {_iso_to_ddmmyyyy(d_to)} ({days} days) — reference only, not re-uploaded."])
     for r in notes:
         ins.append(r)
     ins.column_dimensions["A"].width = 92
@@ -371,7 +401,7 @@ async def download_stock_turn_template(
         from helpers.excel_branding import brand_workbook
         subtitle = f"Branch: {branch or 'ALL IN SCOPE'}"
         if ref:
-            subtitle += f"  ·  Sales ref {d_from}→{d_to}"
+            subtitle += f"  ·  Sales ref {_iso_to_ddmmyyyy(d_from)}→{_iso_to_ddmmyyyy(d_to)}"
         brand_workbook(wb, title="Stock Turn Template", subtitle=subtitle, span_cols=len(headers))
     except Exception:
         pass
@@ -565,7 +595,7 @@ async def export_stock_turn_report(
     try:
         from helpers.excel_branding import brand_workbook
         brand_workbook(wb, title="Stock Turn Report",
-                       subtitle=f"{data['from_date']} → {data['to_date']}  ·  {data['days']} days",
+                       subtitle=f"{_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days",
                        span_cols=len(phead))
     except Exception:
         pass
@@ -574,6 +604,97 @@ async def export_stock_turn_report(
     wb.save(out)
     out.seek(0)
     filename = f"stock-turn_{data['from_date']}_to_{data['to_date']}.xlsx"
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+
+# ---------------------------------------------------------------------------
+# COMPARE EXPORT — one category's turn side-by-side across branches (matrix).
+# ---------------------------------------------------------------------------
+_PUR_ORDER = {"24K": 0, "22K": 1, "18K": 2, "14K": 3}
+
+
+@router.get("/stock-turn/compare/export")
+async def export_stock_turn_compare(
+    employee_id: str = Query(...),
+    from_date: str = Query(...),
+    to_date: str = Query(...),
+    category: Optional[str] = Query(None, description="Category to compare; defaults to the top category by sales"),
+    unit: str = Query("wt", description="wt | pcs"),
+):
+    data = await get_stock_turn_report(
+        employee_id=employee_id, from_date=from_date, to_date=to_date, branch=None, category=None,
+    )
+    wt = unit != "pcs"
+    branches = data.get("branches", [])
+
+    # Category totals to pick the default (top by sales) if none supplied.
+    cat_totals: Dict[str, float] = {}
+    for b in branches:
+        for c in b.get("categories", []):
+            cat_totals[c["category"]] = cat_totals.get(c["category"], 0) + c["sales_wt"]
+    ordered_cats = sorted(cat_totals, key=lambda k: cat_totals[k], reverse=True)
+    active = (category.strip().upper() if category else None)
+    if not active or active not in cat_totals:
+        active = ordered_cats[0] if ordered_cats else ""
+
+    # Union of purities for the active category, ordered 24K→14K then alpha.
+    pur_set = set()
+    for b in branches:
+        c = next((x for x in b.get("categories", []) if x["category"] == active), None)
+        if c:
+            for pu in c.get("purities", []):
+                pur_set.add(pu["purity"])
+    purities = sorted(pur_set, key=lambda p: (_PUR_ORDER.get(p, 90), p))
+
+    wb = Workbook()
+    hf = Font(bold=True, color="FFFFFF", size=11)
+    hfill = PatternFill("solid", fgColor="0D9488")
+    from openpyxl.utils import get_column_letter
+
+    def _matrix(ws, value_getter, is_turn):
+        head = ["Branch"] + purities + ["Total"]
+        ws.append(head)
+        for cell in ws[1]:
+            cell.font = hf
+            cell.fill = hfill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for b in branches:
+            c = next((x for x in b.get("categories", []) if x["category"] == active), None)
+            row = [b["branch"]]
+            for pu in purities:
+                pr = next((x for x in (c.get("purities", []) if c else []) if x["purity"] == pu), None)
+                row.append(value_getter(pr) if pr else "")
+            row.append(value_getter(c) if c else "")
+            ws.append(row)
+        ws.freeze_panes = "B2"
+        ws.column_dimensions["A"].width = 18
+        for i in range(2, len(head) + 1):
+            ws.column_dimensions[get_column_letter(i)].width = 12
+
+    ws1 = wb.active
+    ws1.title = "Turn"
+    _matrix(ws1, lambda o: (o["stock_turn_wt"] if wt else o["stock_turn_pcs"]) if o else "", True)
+    ws2 = wb.create_sheet("Sales")
+    _matrix(ws2, lambda o: round(o["sales_wt"] if wt else o["sales_pcs"], 3) if o else "", False)
+
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title=f"Branch Compare — {active}",
+                       subtitle=f"Stock Turn ({'weight' if wt else 'pieces'})  ·  {_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days",
+                       span_cols=len(purities) + 2)
+    except Exception:
+        pass
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    safe = (active or "category").replace(" ", "-").replace("/", "-")
+    filename = f"stock-turn-compare_{safe}_{data['from_date']}_to_{data['to_date']}.xlsx"
     return StreamingResponse(
         out,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

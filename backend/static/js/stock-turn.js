@@ -15,6 +15,14 @@ let _st_compare = false;       // branch-compare view
 let _st_cmp_cat = '';          // selected category for compare
 let _st_slow = 2;              // slow if turn < this
 let _st_over = 0;              // overstock if avg > proposal by this %
+let _st_prev = {};             // branch::category -> previous-period turn {wt, pcs}
+function _stTrend(cur, prev) {
+  if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
+  const d = cur - prev;
+  if (Math.abs(d) < 0.05) return `<span style="display:inline-flex;align-items:center;gap:2px;background:#F1F5F9;color:#94A3B8;font-size:10px;font-weight:800;border-radius:999px;padding:2px 7px;margin-right:6px"><i class="fas fa-minus"></i>flat</span>`;
+  const up = d > 0;
+  return `<span style="display:inline-flex;align-items:center;gap:2px;background:${up ? '#DCFCE7' : '#FEE2E2'};color:${up ? '#15803D' : '#B91C1C'};font-size:10px;font-weight:800;border-radius:999px;padding:2px 7px;margin-right:6px"><i class="fas fa-arrow-${up ? 'up' : 'down'}"></i>${up ? '+' : ''}${d.toFixed(2)}×</span>`;
+}
 const _ST_PUR_ORDER = { '24K': 0, '22K': 1, '18K': 2, '14K': 3 };
 const _stPurRank = p => (p in _ST_PUR_ORDER ? _ST_PUR_ORDER[p] : 90);
 
@@ -112,6 +120,22 @@ async function _stLoad() {
     const res = await fetch(API + '/sales-dashboard/stock-turn/report?' + params.toString());
     if (!res.ok) throw new Error('HTTP ' + res.status);
     _st_data = await res.json();
+    // Previous equal-length window (for the trend arrow).
+    _st_prev = {};
+    try {
+      const d1 = new Date(_st_from), d2 = new Date(_st_to);
+      const len = Math.round((d2 - d1) / 86400000) + 1;
+      const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
+      const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
+      const pp = new URLSearchParams({ employee_id: _stEid(), from_date: _stISO(pFrom), to_date: _stISO(pTo) });
+      const pres = await fetch(API + '/sales-dashboard/stock-turn/report?' + pp.toString());
+      if (pres.ok) {
+        const pdata = await pres.json();
+        (pdata.branches || []).forEach(b => (b.categories || []).forEach(c => {
+          _st_prev[b.branch + '::' + c.category] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
+        }));
+      }
+    } catch (e) { /* trend is best-effort */ }
     const sel = document.querySelector('[data-testid="st-branch"]');
     if (sel) {
       const branches = (_st_data.branches || []).map(b => b.branch);
@@ -231,6 +255,7 @@ function _stRender() {
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
           <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}</div>
           <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtWt(cat.sales_wt) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
+          ${_stTrend(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, (_st_prev[key] || {})[wt ? 'wt' : 'pcs'])}
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
         </div>`;
       if (open) {
@@ -314,9 +339,16 @@ function _stRenderCompare(body, branches, wt) {
   }).join('');
 
   body.innerHTML =
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' + chips + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' + chips +
+    `<button onclick="_stCompareExport('${activeCat.replace(/'/g, "\\'")}')" data-testid="st-compare-export" style="margin-left:auto;padding:7px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Matrix</button></div>` +
     `<div style="font-size:11px;color:#94A3B8;margin-bottom:10px">Turn of <b>${activeCat}</b> across your branches — spot where stock is mis-allocated.</div>` +
     `<div style="overflow-x:auto;background:#fff;border:1px solid #E5E7EB;border-radius:12px" data-testid="st-compare-table"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:#FBF6F8">${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function _stCompareExport(cat) {
+  const url = API + '/sales-dashboard/stock-turn/compare/export?employee_id=' + encodeURIComponent(_stEid()) +
+    '&from_date=' + _st_from + '&to_date=' + _st_to + '&category=' + encodeURIComponent(cat) + '&unit=' + _st_unit;
+  window.open(url, '_blank');
 }
 
 function _stTemplate() {
