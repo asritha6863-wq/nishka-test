@@ -18,6 +18,7 @@ import { api, branchAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
+import { confirmDialog, showAlert } from '../../utils/dialog';
 
 // Custom Select component for web compatibility
 const WebSelect: React.FC<{
@@ -145,6 +146,7 @@ export default function BranchesScreen() {
   const [managers, setManagers] = useState<User[]>([]);
   const [directors, setDirectors] = useState<User[]>([]);
   const [unassigned, setUnassigned] = useState<Record<string, number>>({});
+  const [assigningBranch, setAssigningBranch] = useState<string | null>(null);
   
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
@@ -263,6 +265,37 @@ export default function BranchesScreen() {
     return user ? user.name : employeeId;
   };
 
+  // pt.106 — One-Tap Assign: tap the amber "N unassigned" badge to instantly
+  // assign every unassigned staff member in that branch to its store director.
+  const oneTapAssign = async (branch: Branch, count: number) => {
+    if (assigningBranch) return;
+    if (!branch.director_id) {
+      showAlert('No store director', `Set a Store Director for ${branch.name} first, then you can auto-assign its staff.`);
+      return;
+    }
+    const dirName = getUserName(branch.director_id);
+    const ok = await confirmDialog(
+      `Assign ${count} to ${dirName}?`,
+      `Assign the ${count} unassigned ${branch.name} ${count === 1 ? 'person' : 'people'} to ${dirName}? They'll then appear on that director's target grid.`,
+      'Assign',
+    );
+    if (!ok) return;
+    setAssigningBranch(branch.branch_id);
+    try {
+      const res = await api.post(`/branches/${encodeURIComponent(branch.branch_id)}/assign-unassigned`, null, {
+        params: { employee_id: user?.employee_id },
+      });
+      const n = res.data?.assigned ?? 0;
+      const who = res.data?.director_name || dirName;
+      showAlert('Branch cleared', `${n} ${branch.name} ${n === 1 ? 'person is' : 'people are'} now assigned to ${who}.`);
+      await loadData();
+    } catch (e: any) {
+      showAlert('Could not assign', e?.response?.data?.detail || 'Please try again, or set it in Employee Management.');
+    } finally {
+      setAssigningBranch(null);
+    }
+  };
+
   if (!canAccess) {
     return (
       <SafeAreaView style={styles.container}>
@@ -364,11 +397,22 @@ export default function BranchesScreen() {
                   <Text style={styles.branchId}>{branch.branch_id} • {branch.location}</Text>
                   {(() => {
                     const un = unassigned[(branch.branch_id || '').toUpperCase().replace(/[^A-Z0-9]/g, '')] || 0;
+                    const busy = assigningBranch === branch.branch_id;
                     return un > 0 ? (
-                      <View style={styles.unassignedBadge} testID={`br-unassigned-${branch.branch_id}`}>
-                        <Ionicons name="person-remove-outline" size={11} color="#92400E" />
-                        <Text style={styles.unassignedBadgeTxt}>{un} unassigned</Text>
-                      </View>
+                      <TouchableOpacity
+                        style={styles.unassignedBadge}
+                        onPress={() => oneTapAssign(branch, un)}
+                        disabled={busy}
+                        testID={`br-unassigned-${branch.branch_id}`}
+                        accessibilityLabel={`Assign ${un} unassigned ${branch.name} staff`}
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color="#92400E" />
+                        ) : (
+                          <Ionicons name="person-add-outline" size={11} color="#92400E" />
+                        )}
+                        <Text style={styles.unassignedBadgeTxt}>{busy ? 'Assigning…' : `${un} unassigned · tap to fix`}</Text>
+                      </TouchableOpacity>
                     ) : null;
                   })()}
                 </View>

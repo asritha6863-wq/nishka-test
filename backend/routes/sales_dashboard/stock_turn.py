@@ -83,6 +83,13 @@ async def _get_turn_settings() -> dict:
                 out[k] = round(v, 2)
         except (TypeError, ValueError):
             pass
+    # pt.106 — optional admin override for the diamond AED/carat valuation.
+    # 0 (or unset) means "use the auto-derived rate from sales history".
+    try:
+        ov = float(doc.get("diamond_aed_per_ct_override") or 0)
+        out["diamond_aed_per_ct_override"] = round(ov, 2) if ov > 0 else 0.0
+    except (TypeError, ValueError):
+        out["diamond_aed_per_ct_override"] = 0.0
     return out
 
 
@@ -354,6 +361,10 @@ async def get_stock_turn_report(
     if dia_agg and dia_agg[0].get("ct"):
         dia_rate = round((dia_agg[0].get("amt") or 0) / dia_agg[0]["ct"], 2)
 
+    # pt.106 — an admin can pin the valuation rate; otherwise use the auto rate.
+    dia_override = float(settings.get("diamond_aed_per_ct_override") or 0)
+    dia_effective = dia_override if dia_override > 0 else dia_rate
+
     _payload = {
         "from_date": d_from,
         "to_date": d_to,
@@ -361,7 +372,9 @@ async def get_stock_turn_report(
         "scope_branches": (sorted(final) if final is not None else None),
         "has_inventory": bool(inv_map),
         "turn_goals": settings,
-        "diamond_aed_per_ct": dia_rate,
+        "diamond_aed_per_ct": dia_effective,
+        "diamond_aed_per_ct_auto": dia_rate,
+        "diamond_aed_per_ct_override": dia_override,
         "branches": branches_out,
     }
     _ST_REPORT_CACHE[_ck] = (_st_time.time(), _payload)
@@ -382,6 +395,7 @@ async def update_stock_turn_settings(
     jewellery_turn: Optional[float] = Query(None),
     coins_turn: Optional[float] = Query(None),
     diamond_turn: Optional[float] = Query(None),
+    diamond_aed_per_ct: Optional[float] = Query(None),
 ):
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
@@ -393,6 +407,11 @@ async def update_stock_turn_settings(
             if v <= 0 or v > 100:
                 raise HTTPException(status_code=400, detail=f"{k} must be between 0 and 100.")
             upd[k] = round(float(v), 2)
+    # pt.106 — diamond valuation override; pass 0 to clear it (revert to auto).
+    if diamond_aed_per_ct is not None:
+        if diamond_aed_per_ct < 0 or diamond_aed_per_ct > 10_000_000:
+            raise HTTPException(status_code=400, detail="diamond_aed_per_ct out of range.")
+        upd["diamond_aed_per_ct_override"] = round(float(diamond_aed_per_ct), 2)
     if not upd:
         raise HTTPException(status_code=400, detail="No goals provided.")
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()

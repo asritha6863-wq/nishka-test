@@ -58,8 +58,9 @@ async function _brRefresh() {
     const mgr = _brFindUser(b.manager_id);
     const dir = _brFindUser(b.director_id);
     const un = _unassigned[_brCanon(b.branch_id)] || 0;
+    const _dirName = dir ? dir.name : '';
     const unBadge = un > 0
-      ? `<span data-testid="br-unassigned-${b.branch_id}" title="${un} active staff in this branch have no director assigned — they won't appear on that director's Set-Targets grid. Set a director here (staff auto-inherit) or fix in Employee Management." style="display:inline-flex;align-items:center;gap:4px;background:#FEF3C7;border:1px solid #FBBF24;color:#92400E;font-size:10px;font-weight:800;border-radius:999px;padding:2px 8px;margin-left:8px"><i class="fas fa-user-slash"></i>${un} unassigned</span>`
+      ? `<button onclick='_brOneTapAssign(${JSON.stringify(b.branch_id)}, ${JSON.stringify(b.director_id || "")}, ${un}, ${JSON.stringify((_dirName || b.branch_id).replace(/['"]/g, ""))})' data-testid="br-unassigned-${b.branch_id}" title="${un} active staff in this branch have no director assigned — tap to auto-assign them all to ${(_dirName || 'the store director').replace(/"/g, '')}." style="display:inline-flex;align-items:center;gap:4px;background:#FEF3C7;border:1px solid #FBBF24;color:#92400E;font-size:10px;font-weight:800;border-radius:999px;padding:3px 9px;margin-left:8px;cursor:pointer"><i class="fas fa-user-plus"></i>${un} unassigned · tap to fix</button>`
       : '';
     h += `
       <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
@@ -236,6 +237,27 @@ async function _brDelete(branch_id, name) {
     await _brRefresh();
   } catch (e) {
     alert('Delete failed: ' + e.message);
+  }
+}
+
+// pt.106 — One-Tap Assign: instantly assign every ACTIVE unassigned staff member
+// in a branch to its configured store director (matches the badge count exactly).
+async function _brOneTapAssign(branch_id, director_id, count, dirName) {
+  if (!director_id) {
+    alert(`Set a Store Director for ${branch_id} first (Edit → Director), then you can auto-assign its staff.`);
+    return;
+  }
+  if (!confirm(`Assign the ${count} unassigned ${branch_id} ${count === 1 ? 'person' : 'people'} to ${dirName || director_id}? They'll then appear on that director's Set-Targets grid.`)) return;
+  try {
+    const _eid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+    const r = await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '/assign-unassigned?employee_id=' + encodeURIComponent(_eid), { method: 'POST' });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || ('HTTP ' + r.status)); }
+    const j = await r.json();
+    const n = j.assigned || 0;
+    alert(`${n} ${branch_id} ${n === 1 ? 'person is' : 'people are'} now assigned to ${j.director_name || dirName || director_id}.`);
+    await _brRefresh();
+  } catch (e) {
+    alert('Could not assign: ' + e.message);
   }
 }
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Platform,
+  ActivityIndicator, RefreshControl, TextInput, Platform, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,10 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
+import { showAlert } from '../../utils/dialog';
+
+// Roles allowed to configure turn goals + the diamond valuation rate.
+const GOAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hr'];
 
 type ProductRow = {
   product: string; purity: string; unit?: string; sales_wt: number; sales_pcs: number;
@@ -143,10 +147,17 @@ export default function StockTurnPage() {
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
 
-  const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number } | null>(null);
+  const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string>('');
+
+  // pt.106 — Turn Goals editor (admin only).
+  const role = (user?.role || '').toLowerCase();
+  const isGoalAdmin = GOAL_ADMIN_ROLES.includes(role);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [goalDraft, setGoalDraft] = useState<{ jewellery: string; coins: string; diamond: string; diaRate: string }>({ jewellery: '', coins: '', diamond: '', diaRate: '' });
+  const [savingGoals, setSavingGoals] = useState(false);
 
   const load = useCallback(async () => {
     if (!eid) return;
@@ -204,6 +215,40 @@ export default function StockTurnPage() {
     if ((c.category || '').toUpperCase() !== 'DIAMOND JEWELLERY' || diaRate <= 0 || !(c.avg_stock_wt > 0)) return null;
     const val = Math.round(c.avg_stock_wt * diaRate);
     return `Diamond stock ≈ AED ${val.toLocaleString()} · ${c.avg_stock_wt.toLocaleString(undefined, { maximumFractionDigits: 2 })} ct @ AED ${diaRate.toLocaleString(undefined, { maximumFractionDigits: 0 })}/ct`;
+  };
+
+  const openGoals = () => {
+    setGoalDraft({
+      jewellery: String(goals.jewellery_turn),
+      coins: String(goals.coins_turn),
+      diamond: String(goals.diamond_turn),
+      diaRate: data?.diamond_aed_per_ct_override ? String(data.diamond_aed_per_ct_override) : '',
+    });
+    setGoalsOpen(true);
+  };
+
+  const saveGoals = async () => {
+    if (savingGoals) return;
+    const j = parseFloat(goalDraft.jewellery), c = parseFloat(goalDraft.coins), d = parseFloat(goalDraft.diamond);
+    for (const [label, v] of [['Jewellery', j], ['Coins', c], ['Diamond', d]] as [string, number][]) {
+      if (isNaN(v) || v <= 0 || v > 100) { showAlert('Invalid goal', `${label} turn must be a number between 0 and 100.`); return; }
+    }
+    const raw = goalDraft.diaRate.trim();
+    const dr = raw === '' ? 0 : parseFloat(raw);
+    if (raw !== '' && (isNaN(dr) || dr < 0)) { showAlert('Invalid rate', 'Diamond AED/ct must be 0 (auto) or a positive number.'); return; }
+    setSavingGoals(true);
+    try {
+      await api.put('/sales-dashboard/stock-turn/settings', null, {
+        params: { employee_id: eid, jewellery_turn: j, coins_turn: c, diamond_turn: d, diamond_aed_per_ct: dr },
+      });
+      setGoalsOpen(false);
+      await load();
+      showAlert('Saved', 'Turn goals updated. Colours and prefill now use the new targets.');
+    } catch (e: any) {
+      showAlert('Could not save', e?.response?.data?.detail || 'Please check the values and try again.');
+    } finally {
+      setSavingGoals(false);
+    }
   };
 
   const totals = useMemo(() => {
@@ -414,6 +459,12 @@ export default function StockTurnPage() {
             <Ionicons name="git-compare-outline" size={15} color={compareMode ? '#fff' : '#0D9488'} />
             <Text style={[styles.compareBtnTxt, compareMode && styles.compareBtnTxtActive]}>Compare</Text>
           </TouchableOpacity>
+          {isGoalAdmin && (
+            <TouchableOpacity style={styles.goalsBtn} onPress={openGoals} testID="st-goals-btn">
+              <Ionicons name="options-outline" size={15} color="#4338CA" />
+              <Text style={styles.goalsBtnTxt}>Turn Goals</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Alert summary — dead / slow / overstock counts (once stock is uploaded) */}
@@ -687,6 +738,44 @@ export default function StockTurnPage() {
           </>
         )}
       </ScrollView>
+
+      {/* pt.106 — Turn Goals editor (admin only) */}
+      <Modal visible={goalsOpen} transparent animationType="fade" onRequestClose={() => setGoalsOpen(false)}>
+        <View style={styles.goalsOverlay}>
+          <View style={styles.goalsSheet} testID="st-goals-modal">
+            <View style={styles.goalsHeadRow}>
+              <Text style={styles.goalsTitle}>Turn Goals</Text>
+              <TouchableOpacity onPress={() => setGoalsOpen(false)} testID="st-goals-close">
+                <Ionicons name="close" size={22} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.goalsHint}>Healthy-turn targets per line. They drive the colour bands, alerts and template prefill. Diamonds move slower than gold; coins faster.</Text>
+
+            <View style={styles.goalField}>
+              <Text style={styles.goalLabel}>GOLD / OTHER JEWELLERY (×)</Text>
+              <TextInput style={styles.goalInput} value={goalDraft.jewellery} onChangeText={(t) => setGoalDraft((g) => ({ ...g, jewellery: t }))} keyboardType="decimal-pad" placeholder="4" testID="st-goal-jewellery" />
+            </View>
+            <View style={styles.goalField}>
+              <Text style={styles.goalLabel}>GOLD COINS & BARS (×)</Text>
+              <TextInput style={styles.goalInput} value={goalDraft.coins} onChangeText={(t) => setGoalDraft((g) => ({ ...g, coins: t }))} keyboardType="decimal-pad" placeholder="6" testID="st-goal-coins" />
+            </View>
+            <View style={styles.goalField}>
+              <Text style={styles.goalLabel}>DIAMOND JEWELLERY (×)</Text>
+              <TextInput style={styles.goalInput} value={goalDraft.diamond} onChangeText={(t) => setGoalDraft((g) => ({ ...g, diamond: t }))} keyboardType="decimal-pad" placeholder="2" testID="st-goal-diamond" />
+            </View>
+            <View style={styles.goalField}>
+              <Text style={styles.goalLabel}>DIAMOND VALUE (AED / carat)</Text>
+              <TextInput style={styles.goalInput} value={goalDraft.diaRate} onChangeText={(t) => setGoalDraft((g) => ({ ...g, diaRate: t }))} keyboardType="decimal-pad" placeholder={`Auto: ${(data?.diamond_aed_per_ct_auto || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`} testID="st-goal-diarate" />
+              <Text style={styles.goalSubHint}>Leave blank (or 0) to auto-derive from sales history{data?.diamond_aed_per_ct_auto ? ` (currently ≈ AED ${(data.diamond_aed_per_ct_auto).toLocaleString(undefined, { maximumFractionDigits: 0 })}/ct)` : ''}.</Text>
+            </View>
+
+            <TouchableOpacity style={[styles.goalSave, savingGoals && { opacity: 0.6 }]} onPress={saveGoals} disabled={savingGoals} testID="st-goals-save">
+              {savingGoals ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark" size={18} color="#fff" />}
+              <Text style={styles.goalSaveTxt}>{savingGoals ? 'Saving…' : 'Save goals'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -746,6 +835,19 @@ const styles = StyleSheet.create({
   compareBtnActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
   compareBtnTxt: { fontSize: 12, fontWeight: '700', color: '#0D9488' },
   compareBtnTxtActive: { color: '#fff' },
+  goalsBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#E0E7FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12 },
+  goalsBtnTxt: { fontSize: 12, fontWeight: '700', color: '#4338CA' },
+  goalsOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  goalsSheet: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 18, padding: 20 },
+  goalsHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  goalsTitle: { fontSize: 18, fontWeight: '800', color: Colors.primaryDark },
+  goalsHint: { fontSize: 12, color: '#64748B', marginTop: 6, marginBottom: 14, lineHeight: 17 },
+  goalField: { marginBottom: 12 },
+  goalLabel: { fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.5, marginBottom: 4 },
+  goalInput: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, fontSize: 15, fontWeight: '700', color: '#1A1A2E', backgroundColor: '#F8FAFC' },
+  goalSubHint: { fontSize: 10.5, color: '#94A3B8', marginTop: 4, lineHeight: 15 },
+  goalSave: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#4338CA', borderRadius: 12, paddingVertical: 13, marginTop: 6 },
+  goalSaveTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
   cmpCatChip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
   cmpCatChipActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
   cmpCatChipTxt: { fontSize: 12, fontWeight: '700', color: '#64748B' },

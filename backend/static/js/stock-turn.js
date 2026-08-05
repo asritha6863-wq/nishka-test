@@ -59,11 +59,33 @@ function _stFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximum
 function _stFmtW(n, u) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + (u === 'ct' ? 'ct' : 'g'); }
 function _stCatUnit(cat) { return String(cat || '').toUpperCase() === 'DIAMOND JEWELLERY' ? 'ct' : 'g'; }
 function _stFmtTurn(t) { return (t === null || t === undefined) ? '—' : Number(t).toFixed(2) + '×'; }
-function _stTurnColor(t) {
+// Turn colour is GOAL-relative (pt.106): healthy at/above the category's goal,
+// warning at half-goal, slow/dead below. Diamonds carry a lower goal than gold.
+function _stTurnColor(t, goal) {
+  goal = goal || 4;
   if (t === null || t === undefined) return { bg: '#F1F5F9', fg: '#64748B' };
-  if (t >= 4) return { bg: '#DCFCE7', fg: '#15803D' };
-  if (t >= 2) return { bg: '#FEF9C3', fg: '#A16207' };
+  if (t >= goal) return { bg: '#DCFCE7', fg: '#15803D' };
+  if (t >= goal * 0.5) return { bg: '#FEF9C3', fg: '#A16207' };
   return { bg: '#FEE2E2', fg: '#B91C1C' };
+}
+// Resolve a category's configured turn goal from the loaded report settings.
+function _stCatGoal(catName) {
+  const g = (_st_data && _st_data.turn_goals) || {};
+  const u = String(catName || '').toUpperCase();
+  if (u === 'GOLD COINS & BARS') return g.coins_turn || 6;
+  if (u === 'DIAMOND JEWELLERY') return g.diamond_turn || 2;
+  return g.jewellery_turn || 4;
+}
+// pt.106 — diamond stock valuation note (avg carats × realised AED/carat).
+function _stStoneNote(cat, rate) {
+  if (String(cat.category || '').toUpperCase() !== 'DIAMOND JEWELLERY') return '';
+  rate = rate || 0;
+  if (rate <= 0 || !(cat.avg_stock_wt > 0)) return '';
+  const val = Math.round(cat.avg_stock_wt * rate);
+  return `<div data-testid="st-diamond-note-${cat.category}" style="display:flex;align-items:center;gap:5px;padding:6px 12px;background:#F5F3FF;border-left:3px solid #7C3AED;font-size:11px;font-weight:700;color:#6D28D9"><i class="fas fa-gem"></i>Diamond stock ≈ AED ${val.toLocaleString()} · ${Number(cat.avg_stock_wt).toLocaleString(undefined, { maximumFractionDigits: 2 })} ct @ AED ${Number(rate).toLocaleString(undefined, { maximumFractionDigits: 0 })}/ct</div>`;
+}
+function _stIsGoalAdmin() {
+  return typeof currentUser !== 'undefined' && currentUser && ['superadmin', 'coo', 'chairman', 'md', 'hr'].includes(String(currentUser.role || '').toLowerCase());
 }
 // Gold Coins & Bars is intentionally IN Stock Turn (bullion velocity) — flag it
 // so directors see at a glance it's counted alongside jewellery.
@@ -122,6 +144,7 @@ async function renderStockTurn(c) {
         <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
         <button onclick="_st_alerts=!_st_alerts;_st_compare=false;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
+        ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-sliders" style="margin-right:5px"></i>Turn Goals</button>` : ''}
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
 
@@ -252,7 +275,7 @@ function _stRender() {
       const avg = wt ? _stFmtW(r.p.avg_stock_wt, u) : r.p.avg_stock_pcs.toLocaleString() + ' pcs';
       const turn = wt ? r.p.stock_turn_wt : r.p.stock_turn_pcs;
       const badges = r.flags.map(f => `<span style="background:${_ST_FLAG_META[f].bg};color:${_ST_FLAG_META[f].fg};font-weight:800;font-size:9px;border-radius:999px;padding:2px 7px;margin-right:4px">${_ST_FLAG_META[f].label}</span>`).join('');
-      const tc = _stTurnColor(turn);
+      const tc = _stTurnColor(turn, _stCatGoal(r.category));
       return `<tr data-testid="st-alert-${i}" style="border-bottom:1px solid #F1F5F9">
         <td style="padding:9px 12px"><div style="margin-bottom:3px">${badges}</div><div style="font-size:13px;font-weight:700;color:#1A1A2E">${r.p.product}</div><div style="font-size:10px;color:#94A3B8">${r.branch} · ${r.category} · ${r.purity} · sold ${sold} · avg ${avg}</div></td>
         <td style="padding:9px 12px;text-align:right;font-size:15px;font-weight:800;color:${tc.fg};white-space:nowrap">${_stFmtTurn(turn)}</td>
@@ -268,13 +291,14 @@ function _stRender() {
   }
 
   branches.forEach(b => {
-    const _gPill = (t) => { const c = _stTurnColor(t); return `<span style="background:${c.bg};color:${c.fg};font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px">`; };
+    const _gGoals = d.turn_goals || {};
+    const _gPill = (t, goal) => { const c = _stTurnColor(t, goal); return `<span style="background:${c.bg};color:${c.fg};font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px">`; };
     let bPills;
     if (wt) {
-      bPills = _gPill(b.stock_turn_wt) + 'g ' + _stFmtTurn(b.stock_turn_wt) + '</span>' +
-        (b.has_stone ? (_gPill(b.stock_turn_wt_stone) + 'ct ' + _stFmtTurn(b.stock_turn_wt_stone) + '</span>') : '');
+      bPills = _gPill(b.stock_turn_wt, _gGoals.jewellery_turn) + 'g ' + _stFmtTurn(b.stock_turn_wt) + '</span>' +
+        (b.has_stone ? (_gPill(b.stock_turn_wt_stone, _gGoals.diamond_turn) + 'ct ' + _stFmtTurn(b.stock_turn_wt_stone) + '</span>') : '');
     } else {
-      bPills = _gPill(b.stock_turn_pcs) + 'Turn ' + _stFmtTurn(b.stock_turn_pcs) + '</span>';
+      bPills = _gPill(b.stock_turn_pcs, _gGoals.jewellery_turn) + 'Turn ' + _stFmtTurn(b.stock_turn_pcs) + '</span>';
     }
     const bSub = wt
       ? (_stFmtWt(b.sales_wt) + (b.has_stone ? ' · ' + Number(b.sales_wt_stone || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''))
@@ -289,7 +313,8 @@ function _stRender() {
     b.categories.forEach(cat => {
       const key = b.branch + '::' + cat.category;
       const open = !!_st_open[key];
-      const ctc = _stTurnColor(wt ? cat.stock_turn_wt : cat.stock_turn_pcs);
+      const _catGoal = cat.turn_goal || _stCatGoal(cat.category);
+      const ctc = _stTurnColor(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, _catGoal);
       html += `<div style="border:1px solid #F1E7EB;border-radius:10px;margin-bottom:8px;overflow:hidden">
         <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
@@ -299,11 +324,12 @@ function _stRender() {
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
         </div>`;
       html += _stBullionNote(cat, wt);
+      html += _stStoneNote(cat, d.diamond_aed_per_ct);
       if (open) {
         (cat.purities || []).forEach(pu => {
           const pkey = b.branch + '::' + cat.category + '::' + pu.purity;
           const popen = !!_st_open[pkey];
-          const ptc = _stTurnColor(wt ? pu.stock_turn_wt : pu.stock_turn_pcs);
+          const ptc = _stTurnColor(wt ? pu.stock_turn_wt : pu.stock_turn_pcs, _catGoal);
           html += `<div style="border-top:1px solid #F4EEF0">
             <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 22px;background:${ptc.bg};border-left:4px solid ${ptc.fg};cursor:pointer">
               <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="font-size:11px;width:11px;color:${ptc.fg}"></i>
@@ -313,7 +339,7 @@ function _stRender() {
             </div>`;
           if (popen) {
             const rows = pu.products.map((p, i) => {
-              const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs);
+              const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs, _catGoal);
               const sold = wt ? _stFmtW(p.sales_wt, cat.unit) : p.sales_pcs.toLocaleString();
               const avg = wt ? _stFmtW(p.avg_stock_wt, cat.unit) : p.avg_stock_pcs.toLocaleString();
               const prop = wt ? _stFmtW(p.proposal_stock_wt, cat.unit) : p.proposal_stock_pcs.toLocaleString();
@@ -365,7 +391,7 @@ function _stRenderCompare(body, branches, wt) {
 
   const chips = categoryList.map(cat => `<button onclick="_st_cmp_cat='${cat.replace(/'/g, "\\'")}';_stRender()" data-testid="st-cmp-cat-${cat}" style="padding:6px 12px;border-radius:999px;border:1px solid ${activeCat === cat ? '#0D9488' : '#D1D5DB'};background:${activeCat === cat ? '#0D9488' : '#fff'};color:${activeCat === cat ? '#fff' : '#64748B'};font-size:12px;font-weight:700;cursor:pointer">${cat}</button>`).join('');
 
-  const cell = (turn) => { const tc = _stTurnColor(turn); return `<td style="padding:4px"><div style="background:${tc.bg};color:${tc.fg};font-weight:800;font-size:13px;border-radius:6px;padding:10px 6px;text-align:center;min-width:70px">${_stFmtTurn(turn)}</div></td>`; };
+  const cell = (turn) => { const tc = _stTurnColor(turn, _stCatGoal(activeCat)); return `<td style="padding:4px"><div style="background:${tc.bg};color:${tc.fg};font-weight:800;font-size:13px;border-radius:6px;padding:10px 6px;text-align:center;min-width:70px">${_stFmtTurn(turn)}</div></td>`; };
   const head = ['<th style="padding:10px 12px;font-size:10px;font-weight:800;color:#64748B;text-align:left">BRANCH</th>']
     .concat(purities.map(pu => `<th style="padding:10px 6px;font-size:10px;font-weight:800;color:#64748B;text-align:center">${pu}</th>`))
     .concat(['<th style="padding:10px 6px;font-size:10px;font-weight:800;color:#64748B;text-align:center">TOTAL</th>']).join('');
@@ -422,4 +448,56 @@ async function _stUpload(input) {
     if (msg) { msg.style.color = '#B91C1C'; msg.textContent = 'Upload error: ' + e.message; }
   }
   input.value = '';
+}
+
+// ── pt.106 — Turn Goals editor (admin only) ────────────────────────────────
+function _stGoalField(label, id, val, ph) {
+  const v = (val === '' || val === null || val === undefined) ? '' : val;
+  return `<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">${label}</div><input id="${id}" data-testid="${id}" type="number" step="0.1" min="0" value="${v}" placeholder="${ph}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:15px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>`;
+}
+function _stOpenGoals() {
+  const g = (_st_data && _st_data.turn_goals) || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2 };
+  const ov = (_st_data && _st_data.diamond_aed_per_ct_override) || 0;
+  const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
+  _stCloseGoals();
+  const wrap = document.createElement('div');
+  wrap.id = 'st-goals-overlay';
+  wrap.setAttribute('data-testid', 'st-goals-modal');
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
+  wrap.onclick = (e) => { if (e.target === wrap) _stCloseGoals(); };
+  wrap.innerHTML = `<div style="background:#fff;border-radius:16px;padding:22px;width:100%;max-width:420px;box-sizing:border-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;font-size:18px;color:#1A1A2E">Turn Goals</h3><button onclick="_stCloseGoals()" data-testid="st-goals-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#64748B">&times;</button></div>
+    <p style="font-size:12px;color:#64748B;margin:0 0 14px;line-height:1.5">Healthy-turn targets per line. They drive the colour bands, alerts and template prefill. Diamonds move slower than gold; coins faster.</p>
+    ${_stGoalField('GOLD / OTHER JEWELLERY (×)', 'st-goal-jewellery', g.jewellery_turn, '4')}
+    ${_stGoalField('GOLD COINS & BARS (×)', 'st-goal-coins', g.coins_turn, '6')}
+    ${_stGoalField('DIAMOND JEWELLERY (×)', 'st-goal-diamond', g.diamond_turn, '2')}
+    ${_stGoalField('DIAMOND VALUE (AED / carat)', 'st-goal-diarate', ov || '', 'Auto: ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }))}
+    <div style="font-size:10.5px;color:#94A3B8;margin:-8px 0 14px;line-height:1.5">Leave the diamond value blank (or 0) to auto-derive from sales history${auto ? ' (currently ≈ AED ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }) + '/ct)' : ''}.</div>
+    <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals</button>
+    <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
+  </div>`;
+  document.body.appendChild(wrap);
+}
+function _stCloseGoals() { const w = document.getElementById('st-goals-overlay'); if (w) w.remove(); }
+async function _stSaveGoals() {
+  const j = parseFloat((document.getElementById('st-goal-jewellery') || {}).value);
+  const c = parseFloat((document.getElementById('st-goal-coins') || {}).value);
+  const dm = parseFloat((document.getElementById('st-goal-diamond') || {}).value);
+  const raw = ((document.getElementById('st-goal-diarate') || {}).value || '').trim();
+  const dr = raw === '' ? 0 : parseFloat(raw);
+  const err = document.getElementById('st-goals-err');
+  for (const v of [j, c, dm]) { if (isNaN(v) || v <= 0 || v > 100) { if (err) err.textContent = 'Each turn goal must be a number between 0 and 100.'; return; } }
+  if (raw !== '' && (isNaN(dr) || dr < 0)) { if (err) err.textContent = 'Diamond value must be 0 (auto) or a positive number.'; return; }
+  const btn = document.getElementById('st-goals-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr });
+    const r = await fetch(API + '/sales-dashboard/stock-turn/settings?' + params.toString(), { method: 'PUT' });
+    if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
+    _stCloseGoals();
+    _stLoad();
+  } catch (e) {
+    if (err) err.textContent = 'Could not save: ' + e.message;
+    if (btn) { btn.disabled = false; btn.textContent = 'Save goals'; }
+  }
 }
