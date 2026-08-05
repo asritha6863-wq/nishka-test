@@ -3,6 +3,9 @@
 ## User Accounts
 > **UPDATED 2026-06-08:** All 122 active employees were imported from the HR "Staff details updated" Excel and had their passwords reset to **DOB as DDMMYYYY**. `superadmin` now uses **`25101986`** (manually set 2026-06-09; previously `1`, no DOB). Passwords below are the current values.
 
+> **pt.104 (2026-06 fork) — Branch-director backfill:** 52 active non-senior retail staff with an empty `director_id` were assigned to their branch's configured Store Director (KARAMA→012 incl. PRADEEP 180 + SUSHMITA 184, BARSHA→178, SAFARI MALL→043, MUSAFFAH→057, HAMDAN→152; HO skipped). New hires/transfers now auto-inherit the branch director via `routes/users.py` (`auto_fill_branch_director`). So a director's Set-Targets roster now includes ALL their branch's retail staff — e.g. Shinoj (012) now sees 17 KARAMA staff (was 15).
+
+
 | Role | Employee ID | Password (DOB DDMMYYYY) | Branch | Notes |
 |------|------------|----------|--------|-------|
 | SuperAdmin | superadmin | 25101986 | ALL | Manually set 2026-06-09 (was `1`, no DOB). Same account for frontend + portal. Email: javeed@nishkajewellery.com |
