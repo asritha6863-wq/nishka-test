@@ -162,7 +162,20 @@ export default function StockTurnPage() {
   // pt.107 — Upload is a separate RBAC capability (the "add" action on the
   // stock_turn module). Directors are view-only by default.
   const hasPermission = useAuthStore((s) => s.hasPermission);
+  const permissions = useAuthStore((s) => s.permissions);
+  const setPermissions = useAuthStore((s) => s.setPermissions);
   const canUpload = hasPermission('stock_turn', 'add');
+  const canView = hasPermission('stock_turn', 'view');
+  // Route guard: block direct-URL access for users without the module.
+  const [permsReady, setPermsReady] = useState(user?.role === 'superadmin' || Object.keys(permissions).length > 0);
+  useEffect(() => {
+    if (user?.role === 'superadmin' || Object.keys(permissions).length > 0) { setPermsReady(true); return; }
+    if (!user?.employee_id) return;
+    api.get(`/user-rbac/${user.employee_id}`)
+      .then((r) => setPermissions(r.data?.effective_permissions || {}))
+      .catch(() => {})
+      .finally(() => setPermsReady(true));
+  }, [user?.employee_id]);
 
   // pt.107 — real calendar picker (web): open the native date popup and write
   // the chosen ISO date straight into the range. Falls back to typed entry.
@@ -380,6 +393,15 @@ export default function StockTurnPage() {
         </View>
       </View>
 
+      {permsReady && !canView ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }} testID="stock-turn-no-access">
+          <Ionicons name="lock-closed-outline" size={40} color="#94A3B8" />
+          <Text style={{ fontSize: 16, fontWeight: '800', color: Colors.primaryDark, marginTop: 12 }}>Stock Turn isn't enabled for you</Text>
+          <Text style={{ fontSize: 13, color: '#64748B', textAlign: 'center', marginTop: 6, lineHeight: 19 }}>
+            Ask an admin to switch on the Stock Turn module for your role in the Permission Center.
+          </Text>
+        </View>
+      ) : (
       <ScrollView
         style={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={Colors.primary} />}
@@ -786,6 +808,7 @@ export default function StockTurnPage() {
           </>
         )}
       </ScrollView>
+      )}
 
       {/* pt.106 — Turn Goals editor (admin only) */}
       <Modal visible={goalsOpen} transparent animationType="fade" onRequestClose={() => setGoalsOpen(false)}>
