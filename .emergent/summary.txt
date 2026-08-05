@@ -1,58 +1,44 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve Target Audit UI, branch-data scope fixes, target reminders, and adding a new major Stock Turn feature.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building a new major Stock Turn feature (inventory velocity) across both the mobile app and the admin portal, along with stock alerts, branch comparison, and resolving data-hygiene issues related to noisy category fields.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Core features include Workflow Builder, Target Uploaders, Sales Incentive calculator, AI Assistant, and Admin Data Hygiene tools. Freshly updated with: Target Audit Trail, Incentive tab role-based visibility, Permission Presets, Target Reminders (gap nudges), Copy Last Month Targets, and critically fixed a data-leak bug where directors could see other branches' targets and leaderboard data. 
+**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Core features include Workflow Builder, Target Uploaders, Sales Incentive calculator, AI Assistant, and Admin Data Hygiene tools. The platform now features a highly comprehensive Stock Turn module with Excel template/upload capabilities, Stock Alerts (for Dead/Slow/Overstocked inventory), Branch Compare matrices, Purity Heatmaps, and Turn Trend comparisons. Target endpoints have been optimized with TTL caching.
 
 **Last working item**:
-    - Last item agent was working: Gathering final requirements and exploring backend patterns to implement the newly requested major feature: Stock Turn (product-level and category-level stock turn calculation via an Excel upload/download for Proposal Stock and Average Stock). Also tasked with caching/warming the YTD Target vs Actual endpoint.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N
-    - Which testing method agent to use?: both testing_agent (for new Stock Turn CRUD) and curl (for backend caching verification).
+    - Last item agent was working: Agent successfully implemented the final Stock Turn enhancements: Compare Export (Excel download for Branch Compare matrix), Turn Trend (Month-over-Month turn tracking), and critically resolved bug reports concerning date formatting (enforcing DD/MM/YYYY) and noisy categories (switching from raw  to the canonical  mapped via ).
+    - Status: NONE (Completed and verified)
+    - Agent Testing Done: Y
+    - Which testing method agent to use? NA
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  None currently blocking. (The critical P0 leaky branch scope bugs were fully resolved and verified by the testing agent).
+  None currently blocking.
 
 **In progress Task List**:
-  Task 1: Stock Turn Feature (P0)
-  Task 2: Speed Up Targets / Cache YTD (P1)
-
- Task Detail:
-  - Task 1: 
-     - Where to resume: The agent was exploring  and  to mimic the existing Excel upload/download patterns. You need to implement endpoints to download a template and upload an Excel file containing Proposal Stock and Average Stock at the branch + category + product level.
-     - What will be achieved with this?: Management can track if stock levels match sales velocity. Calculation logic requested by user: . Example: 100g sold in 180 days = 0.555g/day. Yearly expected = 202.75g. If Average stock is 100g, Stock Turn = 2.02.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix?: Both (testing_agent)
-     - Blocked on something: None
-  - Task 2:
-     - Where to resume: Add a caching layer or warming script to  or related endpoints.
-     - What will be achieved with this?: Prevents timeouts on cold starts when directors open Target vs Actual.
-     - Status: NOT STARTED
-     - Should Test frontend/backend/both after fix?: Backend (curl or python -c)
-     - Blocked on something: None
+  None.
 
 **Upcoming and Future Tasks**
   - Task 1: Production Password Policy. (P2)
-  - Task 2: Add a Trusted Devices shortcut on employee cards. (P2)
-  - Task 3: Overwrite On Copy: Let Copy Last Month optionally overwrite existing targets, not just fill empty ones. (P2)
-  - Task 4: Reminder Auto-Email: Turn on the weekly target-gap email to each director once the app is live so nudges send on their own. (P2)
+  - Task 2: Category Coins: Confirm whether GOLD COINS & BARS should sit in Stock Turn or be excluded like a non-jewellery line. (P2)
+  - Task 3: Add a Trusted Devices shortcut on employee cards for faster login management. (P2)
+  - Task 4: Reminder Auto-Email: Turn on the weekly target-gap email so directors get nudged on their own once the app is live. (P2)
 
 **Completed work in this session**
-- Added Target Audit Trail (who set targets and when) + No targets set banner. (DONE)
-- Enabled My Incentives tab for eligible roles (HR, Manager) and hid from excluded roles (Directors, COO, etc.). (DONE)
-- Permission Presets (one-click defaults per role in Permission Center). (DONE)
-- Team Export Email (My Team Excel snapshot emailed directly). (DONE)
-- Target Reminder / Gap Alerts. (DONE)
-- Copy Last Month Targets. (DONE)
-- Incentive Eligibility Note for HR/HOD. (DONE)
-- Fixed P0 Bug: Sales Dashboard drill-downs leaking other branches' data. Clamped , , , , and  to respect caller's . (DONE & VERIFIED 7/7 backend + frontend E2E)
+- Built foundational Stock Turn APIs (Template, Upload, Report) with Branch -> Category -> Product logic. (DONE)
+- Added 120s TTL caching to  to speed up initial loads. (DONE)
+- Stock Turn frontend integration on both Mobile App () and Admin Portal (). (DONE)
+- Overwrite On Copy: Added an overwrite toggle option to the Copy Last Month targets UI. (DONE)
+- Stock Alerts: Configured rules for DEAD, SLOW, and OVERSTOCKED products with a tunable overstock threshold. (DONE)
+- Purity Level Nesting: Updated report to drill down by Branch -> Category -> Purity -> Product. (DONE)
+- Purity Heatmap & Branch Compare UI: Tinted rows by velocity and created a cross-branch comparison matrix. (DONE)
+- Bug Fixes: Enforced strict DD/MM/YYYY format everywhere and switched backend aggregation to use  (mapped to ) instead of the polluted  field. (DONE)
+- Compare Export (Excel) & Turn Trend (MoM UI chips). (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: None explicitly failed, however, do **NOT** modify the frontend URL resolution in  or  (e.g., removing hardcoded Render production URLs). The user uses this codebase to push straight to a live Render environment, and altering those files will break their production app.
+  - Issue recurrence in previous fork: The user deploys the frontend directly to Render. The Render URLs in  and  are hardcoded for production. DO NOT attempt to fix or change these to the preview environment URL.
   - Recurrence count: 0
   - Status: RESOLVED
 
@@ -62,54 +48,59 @@ None.
 -  - Vanilla JS/HTML wrapper for Admin portal.
 
 **Key Technical Concepts**
-- Token-less app relies strictly on RBAC  caller-checks.
-- Uses TTL caching heavily for public endpoints.
+- Token-less app relying strictly on RBAC  caller-checks.
+- Uses TTL caching heavily for dashboard endpoints.
+- **Data Taxonomy Rule**: Never use the  field from the database directly as it contains noise (e.g., 'UAE', 'KUWAITI'). Always group by  and map it using  (e.g., GJW -> Gold Jewellery).
 - Timezone operations must use the UAE timezone helper ().
+- Testing in React Native Web: Always use  instead of  on React Native elements so they render correctly in the Web DOM for E2E harnesses.
 
 **key DB schema**
-  - : Product-level rows with , , , , Tue Aug  4 14:00:53 UTC 2026.
-  - : Core employee data (with  status).
-  - : Target details containing , , .
+  - : Product-level rows with , ,  (use this instead of ), , Wed Aug  5 07:13:49 UTC 2026.
+  - : Stores uploaded Average Stock and Proposal Stock data with branch, category, purity, and product keys.
 
 **changes in tech stack**
   - None
 
 **All files of reference**
-  -  (Updated with copy last month, reminders)
-  -  (Fixed branch scope leak)
-  -  (Fixed branch scope leak)
-  -  (Contains patterns for Excel upload/download to mimic for Stock Turn feature)
-  -  (Updated for target reminders)
+  -  (New feature API logic, template generation, exports)
+  -  (React Native mobile screen)
+  -  (Vanilla JS Admin portal view)
+  -  &  (Portal registration)
+  -  (Updated for Overwrite on Copy toggle)
+  -  (Target endpoint caching)
 
-**Areas that need refactoring**: 
-  -  is getting large; ensure new Stock Turn logic uses modular helper functions or distinct endpoints cleanly.
+**Areas that need refactoring**:
+  - None currently identified.
 
 **key api endpoints**
   - 
   - 
-  -  (template reference)
+  - 
+  - 
+  - 
+  - 
 
-**Critical Info for New Agent** 
-- **Stock Turn Math**: The user provided exact calculation criteria for the new feature: . This needs to be applied at both the *product* and *category* level, organized branch-wise.
-- **Excel Flow**: The Stock Turn feature requires a backend endpoint to download an Excel template, and another to upload it, parsing the user's input for Proposal Stock and Average Stock. Look at existing Excel features in  for reference.
-- **Safety**: Do not fix the deployment URLs in the frontend codebase. They are configured for the user's specific live environment on Render.
+**Critical Info for New Agent**
+- **Deployment Safety**: Do not modify the deployment URLs in the frontend codebase. They are configured for the user's specific live environment on Render.
+- **Category Data**:  field in DB is dirty. All new features calculating metrics must group by  and translate using  dict located in the codebase.
+- **Date Standardization**: The application uses a strict DD/MM/YYYY formatting requirement from the user. Be careful to ensure all date parsing and display logic adheres to this rather than default YYYY-MM-DD.
 
 **documents and test reports created in this job**
   - 
   - 
   - 
-  -  (Updated with director SUNAND's login)
 
 **Last 10 User Messages and any pending HUMAN messages** 
- 1. (User) target reminders, copy last month, email test, incentive eligibility note (DONE)
- 2. (Assistant) Clarified data models and asked confirmation on how to implement above.
- 3. (User) Answered choices. (DONE)
- 4. (Assistant) Implemented everything and asked a question regarding the Deploy Path because of hardcoded Render URLs.
- 5. (User) Uploaded screenshots of a critical bug: SUNAND (Director) is seeing other branches' targets and profits. (DONE)
- 6. (Assistant) Investigated, found the branch leak on  and drill-downs, fixed it, and verified via .
- 7. (User) Speed Up Targets: Cache/warm the year-to-date Target vs Actual... I ALSO WOULD LIKE TO BRING ONE MAJOR THING... STOCK TURN... (IN PROGRESS)
- 8. (Assistant) Asked user to clarify if the stock turn is branch-wise/category-wise or product-wise based on DB schemas.
- 9. (User) Responded 1 a+ b 2 c (Confirming Product + Category level, and Excel upload containing Proposal + Average stock). (PENDING IMPLEMENTATION)
+ 1. (User) Provided handoff instructions & requested Stock Turn implementation. (DONE)
+ 2. (Assistant) Clarified math parameters, UI locations, and branch scope for Stock Turn.
+ 3. (User) Answered: weight & pcs, mobile + web portal, date range inputs, category-based, director-scoped. (DONE)
+ 4. (Assistant) Implemented base Stock Turn APIs and frontend UI. Verified via testing_agent.
+ 5. (User) Requested Stock Alerts for dead/slow stock and Overwrite On Copy for targets. (DONE)
+ 6. (Assistant) Implemented Stock Alerts and Overwrite toggle. Verified via screenshot.
+ 7. (User) Requested Purity level in Stock Turn hierarchy, a tunable overstock threshold, and raised bugs about weird categories (UAE), date formats, and missing proposed stock info. (DONE)
+ 8. (Assistant) Added Purity hierarchy, tunable threshold. Rewrote category pipeline to use .
+ 9. (User) Requested Purity Heatmap and Branch Compare matrix. (DONE)
+ 10. (User) Requested Compare Export (Excel), Turn Trend comparisons MoM, and reiterated the date format and category noise bugs. (DONE - Agent finalized date formatting, category pipelines, and added the requested exports and chips. Testing agent scored 100%).
 
 **Project Health Check:**
 - Broken: None
@@ -120,7 +111,7 @@ None.
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Reports 295 & 296 confirmed the branch scope bug fixes)
+  - Testing agent used after significant changes: YES (Iterations 297 and 298 both scored 100%)
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: , 
   - Known regressions: None
@@ -131,9 +122,4 @@ None.
 - Director (HAMDAN):  /  (SUNAND)
 
 **What agent forgot to execute**
-Nothing was forgotten. The agent stopped immediately after receiving the design confirmation for the new Stock Turn feature and Speed Up Targets caching request. You should begin by implementing the Stock Turn endpoints and Excel upload/download logic, followed by the caching task.
-
-**Debugging checklist for current issue**
-    Task: Stock Turn Feature + Target Endpoint Caching.
-    Backend files to check:  (for Excel template logic), .
-    /v2/targets</analysis>
+Nothing. All tasks, features, and reported bugs were completed and verified by the testing agent.</analysis>

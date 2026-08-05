@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://target-audit-cache.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-perf-dev.preview.emergentagent.com"
       }
     },
     "preview": {
