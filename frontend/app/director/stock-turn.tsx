@@ -159,6 +159,38 @@ export default function StockTurnPage() {
   const [goalDraft, setGoalDraft] = useState<{ jewellery: string; coins: string; diamond: string; diaRate: string }>({ jewellery: '', coins: '', diamond: '', diaRate: '' });
   const [savingGoals, setSavingGoals] = useState(false);
 
+  // pt.107 — Upload is a separate RBAC capability (the "add" action on the
+  // stock_turn module). Directors are view-only by default.
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canUpload = hasPermission('stock_turn', 'add');
+
+  // pt.107 — real calendar picker (web): open the native date popup and write
+  // the chosen ISO date straight into the range. Falls back to typed entry.
+  const pickDate = useCallback((which: 'from' | 'to') => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.value = which === 'from' ? fromISO : toISO;
+    if (which === 'to') input.min = fromISO;
+    if (which === 'from') input.max = toISO;
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.opacity = '0';
+    document.body.appendChild(input);
+    const cleanup = () => { try { document.body.removeChild(input); } catch {} };
+    input.onchange = (e: any) => {
+      const isoVal = e?.target?.value;
+      if (isoVal) {
+        if (which === 'from') { setFromISO(isoVal); setFromText(isoToDisplayDate(isoVal)); }
+        else { setToISO(isoVal); setToText(isoToDisplayDate(isoVal)); }
+        setActivePreset('');
+      }
+      cleanup();
+    };
+    input.onblur = cleanup;
+    try { (input as any).showPicker(); } catch { input.click(); }
+  }, [fromISO, toISO]);
+
   const load = useCallback(async () => {
     if (!eid) return;
     setLoading(true);
@@ -370,25 +402,39 @@ export default function StockTurnPage() {
         <View style={styles.rangeCard}>
           <View style={styles.rangeField}>
             <Text style={styles.rangeLabel}>From</Text>
-            <TextInput
-              style={styles.rangeInput}
-              value={fromText}
-              onChangeText={setFromText}
-              placeholder="DD/MM/YYYY"
-              autoCapitalize="none"
-              testID="st-from-input"
-            />
+            <View style={styles.dateInputWrap}>
+              <TextInput
+                style={styles.rangeInput}
+                value={fromText}
+                onChangeText={setFromText}
+                placeholder="DD/MM/YYYY"
+                autoCapitalize="none"
+                testID="st-from-input"
+              />
+              {Platform.OS === 'web' && (
+                <TouchableOpacity style={styles.calBtn} onPress={() => pickDate('from')} testID="st-from-calendar">
+                  <Ionicons name="calendar-outline" size={18} color={Colors.primary} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
           <View style={styles.rangeField}>
             <Text style={styles.rangeLabel}>To</Text>
-            <TextInput
-              style={styles.rangeInput}
-              value={toText}
-              onChangeText={setToText}
-              placeholder="DD/MM/YYYY"
-              autoCapitalize="none"
-              testID="st-to-input"
-            />
+            <View style={styles.dateInputWrap}>
+              <TextInput
+                style={styles.rangeInput}
+                value={toText}
+                onChangeText={setToText}
+                placeholder="DD/MM/YYYY"
+                autoCapitalize="none"
+                testID="st-to-input"
+              />
+              {Platform.OS === 'web' && (
+                <TouchableOpacity style={styles.calBtn} onPress={() => pickDate('to')} testID="st-to-calendar">
+                  <Ionicons name="calendar-outline" size={18} color={Colors.primary} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
           <TouchableOpacity style={styles.applyBtn} onPress={applyRange} testID="st-apply-range">
             <Ionicons name="search" size={16} color="#fff" />
@@ -427,11 +473,13 @@ export default function StockTurnPage() {
               <Text style={[styles.unitTxt, unit === 'pcs' && styles.unitTxtActive]}>Pieces</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('template'))} testID="st-download-template">
-            <Ionicons name="download-outline" size={15} color={Colors.primary} />
-            <Text style={styles.ghostTxt}>Template</Text>
-          </TouchableOpacity>
-          {Platform.OS === 'web' && (
+          {canUpload && (
+            <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('template'))} testID="st-download-template">
+              <Ionicons name="download-outline" size={15} color={Colors.primary} />
+              <Text style={styles.ghostTxt}>Template</Text>
+            </TouchableOpacity>
+          )}
+          {Platform.OS === 'web' && canUpload && (
             <TouchableOpacity style={styles.ghostBtn} onPress={doUpload} testID="st-upload">
               <Ionicons name="cloud-upload-outline" size={15} color={Colors.primary} />
               <Text style={styles.ghostTxt}>Upload</Text>
@@ -794,7 +842,9 @@ const styles = StyleSheet.create({
   rangeCard: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border, padding: 10, marginBottom: 12 },
   rangeField: { flex: 1 },
   rangeLabel: { fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.5, marginBottom: 3 },
-  rangeInput: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, fontSize: 13, color: '#1A1A2E', backgroundColor: '#fff' },
+  rangeInput: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingVertical: 8, paddingLeft: 10, paddingRight: 32, fontSize: 13, color: '#1A1A2E', backgroundColor: '#fff' },
+  dateInputWrap: { position: 'relative', justifyContent: 'center' },
+  calBtn: { position: 'absolute', right: 6, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: 4 },
   applyBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: Colors.primary, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 8 },
   applyTxt: { color: '#fff', fontWeight: '700', fontSize: 13 },
   summaryRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },

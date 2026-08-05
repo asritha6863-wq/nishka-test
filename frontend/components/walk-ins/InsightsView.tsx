@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { WColors } from './constants';
 import { styles } from './styles';
@@ -12,9 +12,10 @@ interface InsightsViewProps {
   heatmapData: any;
   aiInsights: any;
   insightsLoading: boolean;
+  onRefresh?: () => void;
 }
 
-export const InsightsView: React.FC<InsightsViewProps> = ({ heatmapData, aiInsights, insightsLoading }) => (
+export const InsightsView: React.FC<InsightsViewProps> = ({ heatmapData, aiInsights, insightsLoading, onRefresh }) => (
   <View>
     <View style={styles.chartContainer}>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
@@ -80,7 +81,22 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ heatmapData, aiInsig
       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
         <Ionicons name="sparkles" size={16} color="#8B5CF6" />
         <Text style={[styles.chartTitle, { marginLeft: 6, marginBottom: 0, color: '#8B5CF6' }]}>AI Staffing Insights</Text>
+        <View style={{ flex: 1 }} />
+        {onRefresh && (
+          <TouchableOpacity
+            onPress={onRefresh}
+            disabled={insightsLoading}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F5F3FF', borderColor: '#DDD6FE', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, opacity: insightsLoading ? 0.5 : 1 }}
+            testID="ai-insights-refresh"
+          >
+            <Ionicons name="refresh" size={13} color="#8B5CF6" />
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#8B5CF6' }}>Refresh</Text>
+          </TouchableOpacity>
+        )}
       </View>
+      {aiInsights && !insightsLoading && aiInsights.cached && (
+        <Text style={{ fontSize: 9.5, color: WColors.textLight, marginBottom: 6 }}>Saved analysis — tap Refresh to re-run with the latest data.</Text>
+      )}
       {insightsLoading ? (
         <View style={{ padding: 20, alignItems: 'center' }}>
           <ActivityIndicator size="small" color="#8B5CF6" />

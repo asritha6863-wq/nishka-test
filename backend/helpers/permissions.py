@@ -529,6 +529,25 @@ for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
     elif _role in _EXEMPT_VIEW_ROLES:
         _perms["incentive_exemptions"] = ["view", "export"]
 
+# 2026-06 (pt.107) — Stock Turn module brought under RBAC control. The "view"
+# action grants module visibility; the "add" action grants the Excel UPLOAD
+# capability. Directors get view-only (NO upload) by default; HR / SuperAdmin
+# may upload. Admins can grant/revoke upload per role/user in the Permission
+# Center. Roles NOT listed (manager/employee/hod) simply don't get the key, so
+# the module stays hidden for them — matching prior role-based visibility.
+_STOCK_TURN_UPLOAD_ROLES = {"superadmin", "hr"}
+_STOCK_TURN_VIEW_ROLES = {
+    "director", "cluster_director", "zonal_director",
+    "coo", "md", "chairman", "hr", "superadmin",
+}
+for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
+    if "stock_turn" in _perms:
+        continue
+    if _role in _STOCK_TURN_UPLOAD_ROLES:
+        _perms["stock_turn"] = ["view", "add", "export"]
+    elif _role in _STOCK_TURN_VIEW_ROLES:
+        _perms["stock_turn"] = ["view", "export"]
+
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
@@ -652,6 +671,12 @@ for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
     _parent_open = bool(_mods.get("sales", False))
     for _k in _SALES_SUBTILE_MODULE_KEYS:
         _mods.setdefault(_k, _parent_open)
+
+# pt.107 — Stock Turn module visibility default. /my-modules re-derives this
+# from RBAC for normal users, but the SuperAdmin full-access path reads this
+# dict directly, so it must be present here too.
+for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
+    _mods.setdefault("stock-turn", _role in _STOCK_TURN_VIEW_ROLES)
 
 
 def get_role_default_permissions(role: str) -> Dict[str, bool]:

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { WColors, formatTimestamp } from './constants';
 import { liveStyles } from './styles';
@@ -15,6 +15,9 @@ interface EntryViewProps {
   hasUndone: boolean;
   rushStatus: any;
   todayLoggers: any[];
+  branchEmployees: any[];
+  attendedBy: string;
+  setAttendedBy: (v: string) => void;
   isManager: boolean;
   isBranchMgmt: boolean;
   isOperational: boolean;
@@ -32,7 +35,7 @@ interface EntryViewProps {
 
 export const EntryView: React.FC<EntryViewProps> = ({
   user, counterValue, setCounterValue, liveFeed, shiftSummary, counterSaving,
-  lastEntryFlash, hasUndone, rushStatus, todayLoggers,
+  lastEntryFlash, hasUndone, rushStatus, todayLoggers, branchEmployees, attendedBy, setAttendedBy,
   isManager, isBranchMgmt, isOperational, isDirector, isManagerLevel,
   recordEntry, undoLastEntry, initHourEntries,
   setShowBulkEntry, setShowAssignLogger, setShowSetTarget, setTargetInput, loadTodayLoggers,
@@ -138,6 +141,35 @@ export const EntryView: React.FC<EntryViewProps> = ({
       <View style={liveStyles.displayArea} data-testid="counter-display">
         <Text style={liveStyles.displayNumber} data-testid="counter-value">{counterValue || '0'}</Text>
       </View>
+
+      {/* pt.107 — tag the staff member who attended this group (for per-staff conversion) */}
+      {(branchEmployees?.length || 0) > 0 && (
+        <View style={{ marginBottom: 10 }} testID="attended-by-selector">
+          <Text style={{ fontSize: 11, fontWeight: '700', color: WColors.textLight, marginBottom: 6, marginLeft: 2 }}>ATTENDED BY</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 8 }}>
+            <TouchableOpacity
+              onPress={() => setAttendedBy('')}
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: attendedBy === '' ? WColors.primary : '#E2E8F0', backgroundColor: attendedBy === '' ? WColors.primary : '#fff' }}
+              testID="attended-by-none"
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: attendedBy === '' ? '#fff' : WColors.textLight }}>Not tagged</Text>
+            </TouchableOpacity>
+            {branchEmployees.map((emp: any) => {
+              const sel = attendedBy === emp.employee_id;
+              return (
+                <TouchableOpacity
+                  key={emp.employee_id}
+                  onPress={() => setAttendedBy(sel ? '' : emp.employee_id)}
+                  style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: sel ? WColors.primary : '#E2E8F0', backgroundColor: sel ? WColors.primary : '#fff' }}
+                  testID={`attended-by-${emp.employee_id}`}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: sel ? '#fff' : WColors.text }} numberOfLines={1}>{(emp.name || emp.employee_id).split(' ')[0]}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
 
       <View style={liveStyles.categoryRow}>
         <TouchableOpacity style={[liveStyles.categoryBtn, { backgroundColor: '#10B981' }, counterSaving && { opacity: 0.6 }]} onPress={() => recordEntry('purchase')} disabled={counterSaving} activeOpacity={0.7} data-testid="btn-purchase">

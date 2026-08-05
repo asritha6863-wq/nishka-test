@@ -39,6 +39,7 @@ class LiveWalkInEntry(BaseModel):
     branch: Optional[str] = None  # auto from profile if not provided
     group_size: int = Field(ge=1, le=99)
     category: str  # "purchase" or "scheme"
+    attended_by: Optional[str] = None  # pt.107 — employee_id of the staff who attended this group
 
 class WalkInTarget(BaseModel):
     branch: str
@@ -663,12 +664,21 @@ async def record_live_entry(entry: LiveWalkInEntry):
     date_str = uae_now.strftime("%Y-%m-%d")
     hour_slot = uae_now.hour
 
+    # pt.107 — resolve the staff member who attended this group (optional).
+    attended_by = (entry.attended_by or "").strip() or None
+    attended_by_name = None
+    if attended_by:
+        att = await db.users.find_one({"employee_id": attended_by}, {"_id": 0, "name": 1})
+        attended_by_name = (att or {}).get("name") if att else None
+
     doc = {
         "employee_id": entry.employee_id,
         "employee_name": user.get("name", entry.employee_id),
         "branch": branch,
         "group_size": entry.group_size,
         "category": entry.category,
+        "attended_by": attended_by,
+        "attended_by_name": attended_by_name,
         "timestamp": now.isoformat(),
         "date": date_str,
         "hour_slot": hour_slot,
@@ -1590,6 +1600,112 @@ async def bill_linking_daily(
     }
 
 
+@router.get("/analytics/staff-conversion")
+async def staff_conversion(
+    employee_id: str = Query(...),
+    date_from: str = Query(...),
+    date_to: str = Query(...),
+    branch: Optional[str] = None,
+):
+    """pt.107 — Per-staff Attended → Billed → Conversion%.
+    'Attended' = walk-in groups the store logger tagged to that staff member;
+    'Billed' = distinct sales invoices whose salesperson resolves to that staff
+    member — over the same period + branch scope."""
+    role, allowed = await get_user_branches(employee_id)
+    if role is None:
+        raise HTTPException(404, "User not found")
+
+    # ── Attended: walk-in groups tagged to a staff member ──
+    wi_match = build_branch_filter(allowed, branch)
+    wi_match["date"] = {"$gte": date_from, "$lte": date_to}
+    wi_match["attended_by"] = {"$ne": None}
+    att_pipeline = [
+        {"$match": wi_match},
+        {"$group": {
+            "_id": "$attended_by",
+            "name": {"$last": "$attended_by_name"},
+            "attended_groups": {"$sum": 1},
+            "attended_customers": {"$sum": "$group_size"},
+            "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
+        }},
+    ]
+    att_rows = await db.walk_in_live_entries.aggregate(att_pipeline).to_list(500)
+
+    # ── Billed: distinct invoices per salesperson ──
+    inv_match = build_branch_filter(allowed, branch)
+    inv_match["date"] = {"$gte": date_from, "$lte": date_to}
+    inv_match["is_return"] = {"$ne": True}
+    inv_pipeline = [
+        {"$match": inv_match},
+        {"$group": {"_id": {"sp": "$sales_person", "inv": "$invoice_no"}, "amt": {"$sum": "$sales_amount"}}},
+        {"$group": {"_id": "$_id.sp", "bills": {"$sum": 1}, "amount": {"$sum": "$amt"}}},
+    ]
+    inv_rows = await db.sales_invoices.aggregate(inv_pipeline).to_list(2000)
+
+    from helpers.salesperson_match import resolve_salesperson_codes
+    sp_names = [r["_id"] for r in inv_rows if r.get("_id")]
+    resolved = await resolve_salesperson_codes(db, sp_names)
+    billed_by_emp: Dict[str, dict] = {}
+    unmatched_bills = 0
+    unmatched_amount = 0.0
+    for r in inv_rows:
+        sp = r.get("_id")
+        info = resolved.get(sp) if sp else None
+        if info and info.get("code"):
+            eid = info["code"]
+            cur = billed_by_emp.setdefault(eid, {"bills": 0, "amount": 0.0, "name": info.get("name")})
+            cur["bills"] += r["bills"]
+            cur["amount"] += r.get("amount") or 0
+        else:
+            unmatched_bills += r["bills"]
+            unmatched_amount += r.get("amount") or 0
+
+    # ── Merge attended + billed per staff ──
+    staff: Dict[str, dict] = {}
+    for a in att_rows:
+        eid = a["_id"]
+        staff[eid] = {
+            "employee_id": eid, "employee_name": a.get("name") or eid,
+            "attended_groups": a["attended_groups"], "attended_customers": a["attended_customers"],
+            "purchase_groups": a["purchase_groups"], "bills": 0, "bill_amount": 0.0,
+        }
+    for eid, b in billed_by_emp.items():
+        s = staff.get(eid)
+        if not s:
+            s = staff[eid] = {
+                "employee_id": eid, "employee_name": b.get("name") or eid,
+                "attended_groups": 0, "attended_customers": 0, "purchase_groups": 0,
+                "bills": 0, "bill_amount": 0.0,
+            }
+        s["bills"] = b["bills"]
+        s["bill_amount"] = round(b["amount"], 2)
+
+    rows = []
+    for s in staff.values():
+        att = s["attended_groups"]
+        s["conversion_rate"] = round(s["bills"] / att * 100, 1) if att > 0 else None
+        s["gap"] = att - s["bills"]
+        rows.append(s)
+    rows.sort(key=lambda x: (x["attended_groups"], x["bills"]), reverse=True)
+
+    tot_att = sum(s["attended_groups"] for s in rows)
+    tot_att_cust = sum(s["attended_customers"] for s in rows)
+    tot_bills = sum(s["bills"] for s in rows)
+    return {
+        "date_from": date_from,
+        "date_to": date_to,
+        "branch": branch or "All in scope",
+        "summary": {
+            "total_attended_groups": tot_att,
+            "total_attended_customers": tot_att_cust,
+            "total_bills_matched": tot_bills,
+            "unmatched_bills": unmatched_bills,
+            "overall_conversion": round(tot_bills / tot_att * 100, 1) if tot_att > 0 else None,
+        },
+        "staff": rows,
+    }
+
+
 @router.get("/bill-linking/range")
 async def bill_linking_range(
     employee_id: str = Query(...),
@@ -2300,6 +2416,7 @@ async def ai_insights(
     date_from: str = Query(...),
     date_to: str = Query(...),
     branch: Optional[str] = None,
+    force: bool = Query(False, description="Bypass cache and re-run the AI analysis"),
 ):
     """
     AI-powered staffing insights based on walk-in patterns.
@@ -2359,6 +2476,21 @@ async def ai_insights(
     branch_context = f"for branch {branch}" if branch else f"across branches: {branch_summary}"
     data_summary = "\n".join(data_lines)
 
+    # pt.107 — cache the (expensive) LLM analysis so re-opening the Insights tab
+    # is INSTANT and doesn't re-run GPT every time. Re-generates only when the
+    # underlying walk-in data changes (hash mismatch) or the caller taps Refresh
+    # (force=true). This fixes the "insights keep re-analyzing when I read them".
+    import hashlib
+    _scope_sig = branch or (",".join(sorted(allowed)) if allowed else "ALL")
+    _cache_key = f"{_scope_sig}|{date_from}|{date_to}"
+    _data_hash = hashlib.md5((data_summary + "||" + branch_summary).encode("utf-8")).hexdigest()
+    if not force:
+        _cached = await db.walk_in_ai_cache.find_one({"_id": _cache_key})
+        if _cached and _cached.get("data_hash") == _data_hash and _cached.get("payload"):
+            _p = dict(_cached["payload"])
+            _p["cached"] = True
+            return _p
+
     try:
         from emergentintegrations.llm.chat import LlmChat, UserMessage
         api_key = os.environ.get("EMERGENT_LLM_KEY", "")
@@ -2404,12 +2536,21 @@ Return ONLY the JSON array, no other text."""
             # If JSON parsing fails, return as raw text
             insights = [{"category": "ANALYSIS", "priority": "HIGH", "recommendation": response, "time_context": fmt_range(date_from, date_to)}]
 
-        return {
+        payload = {
             "insights": insights,
             "branch": branch or "All Branches",
             "period": fmt_range(date_from, date_to),
             "data_points": len(results),
         }
+        try:
+            await db.walk_in_ai_cache.update_one(
+                {"_id": _cache_key},
+                {"$set": {"data_hash": _data_hash, "payload": payload, "updated_at": datetime.now(timezone.utc).isoformat()}},
+                upsert=True,
+            )
+        except Exception:
+            pass
+        return payload
 
     except Exception as e:
         logger.error(f"AI insights error: {e}")

@@ -426,8 +426,8 @@ async def update_stock_turn_settings(
 # ---------------------------------------------------------------------------
 _TEMPLATE_HEADERS = [
     "branch", "category", "purity", "product", "unit",
-    "avg_stock_wt", "avg_stock_pcs",
-    "proposal_stock_wt", "proposal_stock_pcs",
+    "Avg Stock (g / ct)", "Avg Stock (pcs)",
+    "Proposal (g / ct)", "Proposal (pcs)",
 ]
 
 
@@ -549,19 +549,19 @@ async def download_stock_turn_template(
         ["How to use the Stock Turn template"],
         [""],
         ["1. Fill in these four columns per product row:"],
-        ["   • avg_stock_wt        — average stock held, in the row's UNIT (see 'unit' column)"],
-        ["   • avg_stock_pcs       — average stock held, in PIECES"],
-        ["   • proposal_stock_wt   — proposed / recommended stock, same UNIT"],
-        ["   • proposal_stock_pcs  — proposed / recommended stock, PIECES"],
+        ["   • Avg Stock (g / ct)   — average stock held, in the row's UNIT (see 'unit' column)"],
+        ["   • Avg Stock (pcs)      — average stock held, in PIECES"],
+        ["   • Proposal (g / ct)    — proposed / recommended stock, same UNIT"],
+        ["   • Proposal (pcs)       — proposed / recommended stock, PIECES"],
         [""],
         ["   UNIT column: 'g' = grams (Gold, Coins & Bars, Platinum, etc.);"],
         ["   'ct' = CARATS. Diamond Jewellery is measured in CARATS (diamond stone weight),"],
-        ["   so enter its avg/proposal stock in carats — NOT grams."],
+        ["   so for Diamond Jewellery rows enter the '(g / ct)' columns in CARATS — NOT grams."],
         [""],
         ["2. branch + category + purity + product form the unique key — re-uploading overwrites."],
         ["3. Do NOT rename or reorder the header row."],
         ["4. Stock Turn = ((sales_qty / days) * 365) / average_stock, computed by the app."],
-        ["   Weight turn uses avg_stock_wt (in the row's unit); pieces turn uses avg_stock_pcs."],
+        ["   Weight turn uses the '(g / ct)' avg stock (in the row's unit); pieces turn uses the '(pcs)' avg stock."],
     ]
     if ref:
         notes.append([f"5. sales_wt_ref / sales_pcs_ref show NET sales for {_iso_to_ddmmyyyy(d_from)} → {_iso_to_ddmmyyyy(d_to)} ({days} days) — reference only, not re-uploaded. Diamond Jewellery is in carats."])
@@ -599,6 +599,14 @@ async def upload_stock_turn_excel(
     file: UploadFile = File(...),
     employee_id: Optional[str] = Form(None),
 ):
+    # pt.107 — Upload is a distinct RBAC capability (the "add" action on the
+    # stock_turn module). Directors are view-only by default; only roles/users
+    # granted "add" in the Permission Center may upload.
+    from helpers.permissions import verify_permission
+    if not employee_id:
+        raise HTTPException(status_code=403, detail="Sign-in required to upload stock.")
+    if not await verify_permission(employee_id, "stock_turn", "add"):
+        raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
     try:
         contents = await file.read()
         wb = load_workbook(io.BytesIO(contents), data_only=True)
@@ -622,6 +630,9 @@ async def upload_stock_turn_excel(
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
     col = {h: i for i, h in enumerate(raw_headers)}
+    # pt.107 — space-insensitive lookup so friendly headers like
+    # "Avg Stock (g / ct)" match regardless of internal spacing.
+    col_ns = {h.replace(" ", ""): i for h, i in col.items()}
 
     # Scope guard — a scoped caller can only write their own branches.
     final = None
@@ -631,6 +642,8 @@ async def upload_stock_turn_excel(
     def _num(row, *names):
         for name in names:
             i = col.get(name)
+            if i is None:
+                i = col_ns.get(name.replace(" ", ""))
             if i is None or i >= len(row):
                 continue
             v = row[i]
@@ -667,10 +680,10 @@ async def upload_stock_turn_excel(
             key,
             {"$set": {
                 **key,
-                "avg_stock_wt": _num(row, "avg_stock_wt", "avg_stock_wt_g"),
-                "avg_stock_pcs": _num(row, "avg_stock_pcs"),
-                "proposal_stock_wt": _num(row, "proposal_stock_wt", "proposal_stock_wt_g"),
-                "proposal_stock_pcs": _num(row, "proposal_stock_pcs"),
+                "avg_stock_wt": _num(row, "avg_stock_wt", "avg_stock_wt_g", "avg stock (g / ct)", "avg stock (g/ct)", "avg stock"),
+                "avg_stock_pcs": _num(row, "avg_stock_pcs", "avg stock (pcs)"),
+                "proposal_stock_wt": _num(row, "proposal_stock_wt", "proposal_stock_wt_g", "proposal (g / ct)", "proposal (g/ct)", "proposal stock (g / ct)"),
+                "proposal_stock_pcs": _num(row, "proposal_stock_pcs", "proposal (pcs)", "proposal stock (pcs)"),
                 "updated_at": now,
                 "updated_by": employee_id or "excel-upload",
             }, "$setOnInsert": {"created_at": now}},

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, Platform, Vibration } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -10,6 +10,7 @@ import { EntryView } from '../components/walk-ins/EntryView';
 import { DailyView, WeeklyView, MonthlyView, YearlyView, BranchView } from '../components/walk-ins/AnalyticsViews';
 import { InsightsView } from '../components/walk-ins/InsightsView';
 import { BillLinkView } from '../components/walk-ins/BillLinkView';
+import { StaffConversionView } from '../components/walk-ins/StaffConversionView';
 import { BulkEntryModal, BranchPickerModal, AssignLoggerModal, SetTargetModal } from '../components/walk-ins/Modals';
 import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
 import { DailySummarySettings } from '../components/walk-ins/DailySummarySettings';
@@ -43,6 +44,10 @@ export default function WalkInsScreen() {
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [billLinkData, setBillLinkData] = useState<any>(null);
   const [billLinkLoading, setBillLinkLoading] = useState(false);
+  const [staffConvData, setStaffConvData] = useState<any>(null);
+  const [staffConvLoading, setStaffConvLoading] = useState(false);
+  const [attendedBy, setAttendedBy] = useState<string>('');
+  const insightsKeyRef = useRef<string>('');
   const [rushStatus, setRushStatus] = useState<any>(null);
   const [isLogger, setIsLogger] = useState<boolean | null>(null);
   const [loggerLoading, setLoggerLoading] = useState(true);
@@ -134,7 +139,7 @@ export default function WalkInsScreen() {
     const tick = () => {
       if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (view === 'entry') { loadLiveFeed(); loadShiftSummary(); loadRushStatus(); }
-      else if (view === 'billlink' || view === 'walkouts') { /* skip — user-driven */ }
+      else if (view === 'billlink' || view === 'walkouts' || view === 'insights' || view === 'staffconv') { /* skip — user-driven / cached */ }
       else { loadAnalytics(); }
     };
     const id = setInterval(tick, ms);
@@ -164,20 +169,44 @@ export default function WalkInsScreen() {
       else if (view === 'branches') { const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`; res = await api.get(`/walk-ins/analytics/branch-comparison?employee_id=${eid}&date_from=${f}&date_to=${t}`); }
       else if (view === 'insights') {
         const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
-        const hr = await api.get(`/walk-ins/analytics/heatmap?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`); setHeatmapData(hr.data); res = { data: hr.data };
-        setInsightsLoading(true);
-        api.get(`/walk-ins/analytics/ai-insights?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`).then(r => setAiInsights(r.data)).catch(() => setAiInsights(null)).finally(() => setInsightsLoading(false));
+        const key = `${f}|${t}|${filterBranch}`;
+        // pt.107 — don't re-fetch / re-run the AI when nothing changed (this is
+        // what made the insights appear to "refresh" every time you read them).
+        if (insightsKeyRef.current === key) {
+          res = { data: heatmapData };
+        } else {
+          insightsKeyRef.current = key;
+          const hr = await api.get(`/walk-ins/analytics/heatmap?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`); setHeatmapData(hr.data); res = { data: hr.data };
+          setInsightsLoading(true);
+          api.get(`/walk-ins/analytics/ai-insights?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`).then(r => setAiInsights(r.data)).catch(() => setAiInsights(null)).finally(() => setInsightsLoading(false));
+        }
+      }
+      else if (view === 'staffconv') {
+        const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
+        setStaffConvLoading(true);
+        api.get(`/walk-ins/analytics/staff-conversion?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`).then(r => setStaffConvData(r.data)).catch(() => setStaffConvData(null)).finally(() => setStaffConvLoading(false));
+        res = { data: staffConvData };
       }
       setAnalyticsData(res?.data || null);
     } catch { setAnalyticsData(null); }
     setLoading(false);
   }, [user?.employee_id, view, selectedDate, selectedYear, selectedMonth, filterBranch]);
 
+  // pt.107 — explicit AI re-analysis (bypasses the cache) for the Refresh button.
+  const refreshInsights = useCallback(() => {
+    if (!user?.employee_id) return;
+    const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`;
+    const bp = filterBranch ? `&branch=${filterBranch}` : '';
+    setInsightsLoading(true);
+    api.get(`/walk-ins/analytics/ai-insights?employee_id=${user.employee_id}&date_from=${f}&date_to=${t}${bp}&force=true`)
+      .then(r => setAiInsights(r.data)).catch(() => {}).finally(() => setInsightsLoading(false));
+  }, [user?.employee_id, selectedYear, selectedMonth, filterBranch]);
+
   // ─── Actions ──────────────────────────────────────────
   const recordEntry = async (category: 'purchase' | 'scheme') => {
     const size = parseInt(counterValue) || 1; setCounterSaving(true);
     try {
-      await api.post('/walk-ins/live-entry', { employee_id: user?.employee_id, group_size: size, category });
+      await api.post('/walk-ins/live-entry', { employee_id: user?.employee_id, group_size: size, category, attended_by: attendedBy || undefined });
       if (Platform.OS !== 'web') { try { Vibration.vibrate(50); } catch {} }
       setLastEntryFlash(`${size} ${category === 'purchase' ? 'Sales' : 'Scheme'}`);
       setTimeout(() => setLastEntryFlash(''), 1500);
@@ -254,6 +283,7 @@ export default function WalkInsScreen() {
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'yearly' as ViewMode, label: 'Yearly', icon: 'stats-chart-outline' }] : []),
     ...(canSeeAnalytics && isOperational ? [{ key: 'branches' as ViewMode, label: 'Branches', icon: 'business-outline' }] : []),
     ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'billlink' as ViewMode, label: 'Bill Link', icon: 'link-outline' }] : []),
+    ...(canSeeAnalytics && (isManagerLevel || isDirector || isOperational) ? [{ key: 'staffconv' as ViewMode, label: 'Staff Conversion', icon: 'people-outline' }] : []),
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
     ...(showSettings ? [{ key: 'settings' as ViewMode, label: 'Settings', icon: 'settings-outline' }] : []),
   ];
@@ -262,7 +292,7 @@ export default function WalkInsScreen() {
   const changeDate = (delta: number) => {
     if (view === 'daily' || view === 'weekly' || view === 'billlink') {
       const d = new Date(selectedDate); d.setDate(d.getDate() + (view === 'weekly' ? delta * 7 : delta)); setSelectedDate(d.toISOString().split('T')[0]);
-    } else if (view === 'monthly' || view === 'branches' || view === 'insights') {
+    } else if (view === 'monthly' || view === 'branches' || view === 'insights' || view === 'staffconv') {
       let m = selectedMonth + delta, y = selectedYear; if (m > 12) { m = 1; y++; } else if (m < 1) { m = 12; y--; } setSelectedMonth(m); setSelectedYear(y);
     } else if (view === 'yearly') { setSelectedYear(selectedYear + delta); }
   };
@@ -324,7 +354,7 @@ export default function WalkInsScreen() {
           <View style={styles.loader}><ActivityIndicator size="large" color={WColors.primary} /></View>
         ) : (
           <>
-            {view === 'entry' && <EntryView user={user} counterValue={counterValue} setCounterValue={setCounterValue} liveFeed={liveFeed} shiftSummary={shiftSummary} counterSaving={counterSaving} lastEntryFlash={lastEntryFlash} hasUndone={hasUndone} rushStatus={rushStatus} todayLoggers={todayLoggers} isManager={isManager} isBranchMgmt={isBranchMgmt} isOperational={isOperational} isDirector={isDirector} isManagerLevel={isManagerLevel} recordEntry={recordEntry} undoLastEntry={undoLastEntry} initHourEntries={initHourEntries} setShowBulkEntry={setShowBulkEntry} setShowAssignLogger={setShowAssignLogger} setShowSetTarget={setShowSetTarget} setTargetInput={setTargetInput} loadTodayLoggers={loadTodayLoggers} />}
+            {view === 'entry' && <EntryView user={user} counterValue={counterValue} setCounterValue={setCounterValue} liveFeed={liveFeed} shiftSummary={shiftSummary} counterSaving={counterSaving} lastEntryFlash={lastEntryFlash} hasUndone={hasUndone} rushStatus={rushStatus} todayLoggers={todayLoggers} branchEmployees={branchEmployees} attendedBy={attendedBy} setAttendedBy={setAttendedBy} isManager={isManager} isBranchMgmt={isBranchMgmt} isOperational={isOperational} isDirector={isDirector} isManagerLevel={isManagerLevel} recordEntry={recordEntry} undoLastEntry={undoLastEntry} initHourEntries={initHourEntries} setShowBulkEntry={setShowBulkEntry} setShowAssignLogger={setShowAssignLogger} setShowSetTarget={setShowSetTarget} setTargetInput={setTargetInput} loadTodayLoggers={loadTodayLoggers} />}
             {view === 'walkouts' && <WalkOutsView user={user} isManagerLevel={isManagerLevel} isDirector={isDirector} isOperational={isOperational} branches={branches} canAdd={hasAddPermission} canExport={hasExportPermission} />}
             {view === 'daily' && <DailyView data={analyticsData} onSetStoreTarget={openStoreTarget} />}
             {view === 'weekly' && <WeeklyView data={analyticsData} />}
@@ -332,7 +362,8 @@ export default function WalkInsScreen() {
             {view === 'yearly' && <YearlyView data={analyticsData} />}
             {view === 'branches' && <BranchView data={analyticsData} />}
             {view === 'billlink' && <BillLinkView data={billLinkData} loading={billLinkLoading} />}
-            {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} />}
+            {view === 'staffconv' && <StaffConversionView data={staffConvData} loading={staffConvLoading} />}
+            {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} onRefresh={refreshInsights} />}
             {view === 'settings' && <EscalationSettings user={user} />}
             {view === 'settings' && <DailySummarySettings user={user} />}
           </>

@@ -4,7 +4,7 @@ export const WColors = {
   warning: '#F59E0B', info: '#3B82F6',
 };
 
-export type ViewMode = 'entry' | 'walkouts' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches' | 'insights' | 'billlink' | 'settings';
+export type ViewMode = 'entry' | 'walkouts' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'branches' | 'insights' | 'billlink' | 'staffconv' | 'settings';
 
 export const getRoleFlags = (role: string | undefined) => {
   const r = role || '';
