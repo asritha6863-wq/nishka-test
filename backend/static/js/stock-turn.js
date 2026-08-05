@@ -11,8 +11,12 @@ let _st_from = '';
 let _st_to = '';
 let _st_open = {};             // branch::category -> bool
 let _st_alerts = false;        // alerts-only view
+let _st_compare = false;       // branch-compare view
+let _st_cmp_cat = '';          // selected category for compare
 let _st_slow = 2;              // slow if turn < this
 let _st_over = 0;              // overstock if avg > proposal by this %
+const _ST_PUR_ORDER = { '24K': 0, '22K': 1, '18K': 2, '14K': 3 };
+const _stPurRank = p => (p in _ST_PUR_ORDER ? _ST_PUR_ORDER[p] : 90);
 
 const _ST_FLAG_META = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
@@ -79,7 +83,8 @@ async function renderStockTurn(c) {
         <button onclick="_stTemplate()" data-testid="st-template" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Template</button>
         <button onclick="_stUploadPick()" data-testid="st-upload-btn" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload</button>
         <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
-        <button onclick="_st_alerts=!_st_alerts;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
+        <button onclick="_st_alerts=!_st_alerts;_st_compare=false;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
+        <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
 
@@ -160,6 +165,14 @@ function _stRender() {
     abtn.style.color = _st_alerts ? '#fff' : '#B45309';
     abtn.style.borderColor = _st_alerts ? '#B45309' : '#FDE68A';
   }
+  const cbtn = document.getElementById('st-compare-toggle');
+  if (cbtn) {
+    cbtn.style.background = _st_compare ? '#0D9488' : '#CCFBF1';
+    cbtn.style.color = _st_compare ? '#fff' : '#0D9488';
+    cbtn.style.borderColor = _st_compare ? '#0D9488' : '#99F6E4';
+  }
+
+  if (_st_compare) { _stRenderCompare(body, branches, wt); return; }
 
   const _abadge = (n, label, m) => `<span style="background:${m.bg};color:${m.fg};font-weight:800;font-size:11px;border-radius:999px;padding:4px 10px">${n} ${label}</span>`;
   let alertBar = '';
@@ -226,9 +239,9 @@ function _stRender() {
           const popen = !!_st_open[pkey];
           const ptc = _stTurnColor(wt ? pu.stock_turn_wt : pu.stock_turn_pcs);
           html += `<div style="border-top:1px solid #F4EEF0">
-            <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 26px;background:#FDFAFB;cursor:pointer">
-              <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="color:#B08;font-size:11px;width:11px;color:#94A3B8"></i>
-              <span style="font-size:12px;font-weight:800;color:#7A2B45;min-width:42px">${pu.purity}</span>
+            <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 22px;background:${ptc.bg};border-left:4px solid ${ptc.fg};cursor:pointer">
+              <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="font-size:11px;width:11px;color:${ptc.fg}"></i>
+              <span style="font-size:12px;font-weight:800;color:${ptc.fg};min-width:42px">${pu.purity}</span>
               <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtWt(pu.sales_wt) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products</span>
               <span style="background:${ptc.bg};color:${ptc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? pu.stock_turn_wt : pu.stock_turn_pcs)}</span>
             </div>`;
@@ -269,6 +282,42 @@ function _stRender() {
 }
 
 function _stToggle(key) { _st_open[key] = !_st_open[key]; _stRender(); }
+
+// Branch Compare — one category's turn side-by-side across all in-scope branches.
+function _stRenderCompare(body, branches, wt) {
+  const catTotals = new Map();
+  branches.forEach(b => (b.categories || []).forEach(c => catTotals.set(c.category, (catTotals.get(c.category) || 0) + c.sales_wt)));
+  const categoryList = [...catTotals.entries()].sort((a, z) => z[1] - a[1]).map(e => e[0]);
+  if (!categoryList.length) {
+    body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-compare-empty">No data to compare.</div>';
+    return;
+  }
+  const activeCat = (_st_cmp_cat && categoryList.includes(_st_cmp_cat)) ? _st_cmp_cat : categoryList[0];
+  const purSet = new Set();
+  branches.forEach(b => { const c = (b.categories || []).find(x => x.category === activeCat); if (c) (c.purities || []).forEach(pu => purSet.add(pu.purity)); });
+  const purities = [...purSet].sort((a, z) => _stPurRank(a) - _stPurRank(z) || a.localeCompare(z));
+
+  const chips = categoryList.map(cat => `<button onclick="_st_cmp_cat='${cat.replace(/'/g, "\\'")}';_stRender()" data-testid="st-cmp-cat-${cat}" style="padding:6px 12px;border-radius:999px;border:1px solid ${activeCat === cat ? '#0D9488' : '#D1D5DB'};background:${activeCat === cat ? '#0D9488' : '#fff'};color:${activeCat === cat ? '#fff' : '#64748B'};font-size:12px;font-weight:700;cursor:pointer">${cat}</button>`).join('');
+
+  const cell = (turn) => { const tc = _stTurnColor(turn); return `<td style="padding:4px"><div style="background:${tc.bg};color:${tc.fg};font-weight:800;font-size:13px;border-radius:6px;padding:10px 6px;text-align:center;min-width:70px">${_stFmtTurn(turn)}</div></td>`; };
+  const head = ['<th style="padding:10px 12px;font-size:10px;font-weight:800;color:#64748B;text-align:left">BRANCH</th>']
+    .concat(purities.map(pu => `<th style="padding:10px 6px;font-size:10px;font-weight:800;color:#64748B;text-align:center">${pu}</th>`))
+    .concat(['<th style="padding:10px 6px;font-size:10px;font-weight:800;color:#64748B;text-align:center">TOTAL</th>']).join('');
+  const rows = branches.map(b => {
+    const c = (b.categories || []).find(x => x.category === activeCat);
+    const cells = purities.map(pu => {
+      const pr = c ? (c.purities || []).find(x => x.purity === pu) : null;
+      return cell(pr ? (wt ? pr.stock_turn_wt : pr.stock_turn_pcs) : null);
+    }).join('');
+    const totTurn = c ? (wt ? c.stock_turn_wt : c.stock_turn_pcs) : null;
+    return `<tr data-testid="st-cmp-row-${b.branch}" style="border-top:1px solid #F1F5F9"><td style="padding:10px 12px;font-size:12px;font-weight:700;color:#1A1A2E;white-space:nowrap">${b.branch}</td>${cells}${cell(totTurn)}</tr>`;
+  }).join('');
+
+  body.innerHTML =
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' + chips + '</div>' +
+    `<div style="font-size:11px;color:#94A3B8;margin-bottom:10px">Turn of <b>${activeCat}</b> across your branches — spot where stock is mis-allocated.</div>` +
+    `<div style="overflow-x:auto;background:#fff;border:1px solid #E5E7EB;border-radius:12px" data-testid="st-compare-table"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:#FBF6F8">${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 
 function _stTemplate() {
   const url = API + '/sales-dashboard/stock-turn/template?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;

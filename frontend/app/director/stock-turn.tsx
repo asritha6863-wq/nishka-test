@@ -60,6 +60,8 @@ const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
 type Flag = 'dead' | 'slow' | 'overstock';
 const SLOW_OPTS = [1, 2, 3];
 const OVER_OPTS = [0, 10, 25, 50];
+const PUR_ORDER: Record<string, number> = { '24K': 0, '22K': 1, '18K': 2, '14K': 3 };
+const purRank = (p: string) => (p in PUR_ORDER ? PUR_ORDER[p] : 90);
 const FLAG_META: Record<Flag, { label: string; bg: string; fg: string }> = {
   dead: { label: 'DEAD', bg: '#FEE2E2', fg: '#B91C1C' },
   slow: { label: 'SLOW', bg: '#FEF9C3', fg: '#A16207' },
@@ -94,6 +96,8 @@ export default function StockTurnPage() {
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [alertsMode, setAlertsMode] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareCategory, setCompareCategory] = useState<string>('');
   const [slowThreshold, setSlowThreshold] = useState(2);
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
@@ -158,6 +162,27 @@ export default function StockTurnPage() {
     flagged.forEach((r) => { if (r.flags.includes('dead')) dead++; if (r.flags.includes('slow')) slow++; if (r.flags.includes('overstock')) over++; });
     return { dead, slow, over, total: flagged.length };
   }, [flagged]);
+
+  // Branch Compare: one category's turn side-by-side across all in-scope branches.
+  const compareData = useMemo(() => {
+    const catTotals = new Map<string, number>();
+    branches.forEach((b) => b.categories.forEach((c) => catTotals.set(c.category, (catTotals.get(c.category) || 0) + c.sales_wt)));
+    const categoryList = [...catTotals.entries()].sort((a, z) => z[1] - a[1]).map((e) => e[0]);
+    const activeCat = compareCategory && categoryList.includes(compareCategory) ? compareCategory : (categoryList[0] || '');
+    const purSet = new Set<string>();
+    branches.forEach((b) => { const c = b.categories.find((x) => x.category === activeCat); if (c) (c.purities || []).forEach((pu) => purSet.add(pu.purity)); });
+    const purities = [...purSet].sort((a, z) => purRank(a) - purRank(z) || a.localeCompare(z));
+    const rows = branches.map((b) => {
+      const c = b.categories.find((x) => x.category === activeCat);
+      const cells: Record<string, { turn: number | null; sold: number }> = {};
+      purities.forEach((pu) => {
+        const pr = c ? (c.purities || []).find((x) => x.purity === pu) : null;
+        cells[pu] = pr ? { turn: unit === 'wt' ? pr.stock_turn_wt : pr.stock_turn_pcs, sold: unit === 'wt' ? pr.sales_wt : pr.sales_pcs } : { turn: null, sold: 0 };
+      });
+      return { branch: b.branch, total: c ? { turn: unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs, sold: unit === 'wt' ? c.sales_wt : c.sales_pcs } : { turn: null, sold: 0 }, cells };
+    });
+    return { categoryList, activeCat, purities, rows };
+  }, [branches, compareCategory, unit]);
 
   const dlUrl = (path: string) =>
     `${api.defaults.baseURL}/sales-dashboard/stock-turn/${path}?employee_id=${encodeURIComponent(eid || '')}&from_date=${fromISO}&to_date=${toISO}`;
@@ -300,13 +325,21 @@ export default function StockTurnPage() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.alertBtn, alertsMode && styles.alertBtnActive]}
-            onPress={() => setAlertsMode((v) => !v)}
+            onPress={() => { setAlertsMode((v) => !v); setCompareMode(false); }}
             testID="st-alerts-toggle"
           >
             <Ionicons name="warning-outline" size={15} color={alertsMode ? '#fff' : '#B45309'} />
             <Text style={[styles.alertBtnTxt, alertsMode && styles.alertBtnTxtActive]}>
               Alerts{alertCounts.total ? ` (${alertCounts.total})` : ''}
             </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.compareBtn, compareMode && styles.compareBtnActive]}
+            onPress={() => { setCompareMode((v) => !v); setAlertsMode(false); }}
+            testID="st-compare-toggle"
+          >
+            <Ionicons name="git-compare-outline" size={15} color={compareMode ? '#fff' : '#0D9488'} />
+            <Text style={[styles.compareBtnTxt, compareMode && styles.compareBtnTxtActive]}>Compare</Text>
           </TouchableOpacity>
         </View>
 
@@ -379,7 +412,55 @@ export default function StockTurnPage() {
                 <Text style={styles.bannerTxt}>No Average Stock uploaded yet — stock-turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</Text>
               </View>
             )}
-            {alertsMode ? (
+            {compareMode ? (
+              compareData.categoryList.length === 0 ? (
+                <View style={styles.center}><Text style={styles.empty} testID="st-compare-empty">No data to compare.</Text></View>
+              ) : (
+                <>
+                  <View style={styles.chipRow}>
+                    {compareData.categoryList.map((cat) => (
+                      <TouchableOpacity
+                        key={cat}
+                        style={[styles.cmpCatChip, compareData.activeCat === cat && styles.cmpCatChipActive]}
+                        onPress={() => setCompareCategory(cat)}
+                        testID={`st-cmp-cat-${cat}`}
+                      >
+                        <Text style={[styles.cmpCatChipTxt, compareData.activeCat === cat && styles.cmpCatChipTxtActive]}>{cat}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.cmpHint}>Turn of {compareData.activeCat} across your branches — spot where stock is mis-allocated.</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator style={styles.cmpWrap} testID="st-compare-table">
+                    <View>
+                      <View style={styles.cmpHeadRow}>
+                        <Text style={[styles.cmpHcell, styles.cmpBranchCol]}>BRANCH</Text>
+                        {compareData.purities.map((pu) => (
+                          <Text key={pu} style={[styles.cmpHcell, styles.cmpValCol]}>{pu}</Text>
+                        ))}
+                        <Text style={[styles.cmpHcell, styles.cmpValCol]}>TOTAL</Text>
+                      </View>
+                      {compareData.rows.map((row) => (
+                        <View key={row.branch} style={styles.cmpRow} testID={`st-cmp-row-${row.branch}`}>
+                          <Text style={[styles.cmpBranchCell, styles.cmpBranchCol]} numberOfLines={1}>{row.branch}</Text>
+                          {compareData.purities.map((pu) => {
+                            const cell = row.cells[pu];
+                            const cc = turnColor(cell.turn);
+                            return (
+                              <View key={pu} style={[styles.cmpCell, styles.cmpValCol, { backgroundColor: cc.bg }]}>
+                                <Text style={[styles.cmpTurn, { color: cc.fg }]}>{fmtTurn(cell.turn)}</Text>
+                              </View>
+                            );
+                          })}
+                          <View style={[styles.cmpCell, styles.cmpValCol, { backgroundColor: turnColor(row.total.turn).bg }]}>
+                            <Text style={[styles.cmpTurn, { color: turnColor(row.total.turn).fg, fontWeight: '900' }]}>{fmtTurn(row.total.turn)}</Text>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  </ScrollView>
+                </>
+              )
+            ) : alertsMode ? (
               flagged.length === 0 ? (
                 <View style={styles.center}><Text style={styles.empty} testID="st-alerts-empty">No stock alerts — nothing dead, slow, or overstocked in range. Upload Average Stock to enable alerts.</Text></View>
               ) : (
@@ -442,9 +523,9 @@ export default function StockTurnPage() {
                         const putc = turnColor(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs);
                         return (
                           <View key={pkey} style={styles.purCard}>
-                            <TouchableOpacity style={styles.purHead} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
-                              <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color="#94A3B8" />
-                              <Text style={styles.purName}>{pu.purity}</Text>
+                            <TouchableOpacity style={[styles.purHead, { backgroundColor: putc.bg, borderLeftWidth: 4, borderLeftColor: putc.fg }]} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
+                              <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color={putc.fg} />
+                              <Text style={[styles.purName, { color: putc.fg }]}>{pu.purity}</Text>
                               <Text style={styles.purSub}>{unit === 'wt' ? fmtWt(pu.sales_wt) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products</Text>
                               <View style={{ flex: 1 }} />
                               <View style={[styles.turnPillSm, { backgroundColor: putc.bg }]}>
@@ -541,6 +622,24 @@ const styles = StyleSheet.create({
   alertProd: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
   alertSub: { fontSize: 10.5, color: '#94A3B8', marginTop: 1 },
   alertTurn: { fontSize: 15, fontWeight: '800' },
+  compareBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#CCFBF1', borderWidth: 1, borderColor: '#99F6E4', borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12 },
+  compareBtnActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  compareBtnTxt: { fontSize: 12, fontWeight: '700', color: '#0D9488' },
+  compareBtnTxtActive: { color: '#fff' },
+  cmpCatChip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
+  cmpCatChipActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  cmpCatChipTxt: { fontSize: 12, fontWeight: '700', color: '#64748B' },
+  cmpCatChipTxtActive: { color: '#fff' },
+  cmpHint: { fontSize: 11, color: '#94A3B8', marginBottom: 10 },
+  cmpWrap: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
+  cmpHeadRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', backgroundColor: '#FBF6F8' },
+  cmpHcell: { fontSize: 10, fontWeight: '800', color: '#64748B', letterSpacing: 0.3, paddingVertical: 10, paddingHorizontal: 8, textAlign: 'center' },
+  cmpBranchCol: { width: 130, textAlign: 'left' },
+  cmpValCol: { width: 74 },
+  cmpRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#F1F5F9', alignItems: 'stretch' },
+  cmpBranchCell: { width: 130, fontSize: 12, fontWeight: '700', color: '#1A1A2E', paddingVertical: 12, paddingHorizontal: 8 },
+  cmpCell: { alignItems: 'center', justifyContent: 'center', paddingVertical: 12, marginVertical: 3, marginHorizontal: 2, borderRadius: 6 },
+  cmpTurn: { fontSize: 13, fontWeight: '800' },
   uploadMsg: { fontSize: 12, color: '#15803D', backgroundColor: '#DCFCE7', borderRadius: 8, padding: 8, marginBottom: 10 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FEF9C3', borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#FDE68A' },
   bannerTxt: { flex: 1, fontSize: 12, color: '#854D0E', lineHeight: 17 },
