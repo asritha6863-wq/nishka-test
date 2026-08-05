@@ -471,7 +471,7 @@ function _stOpenGoals() {
     ${_stGoalField('GOLD / OTHER JEWELLERY (×)', 'st-goal-jewellery', g.jewellery_turn, '4')}
     ${_stGoalField('GOLD COINS & BARS (×)', 'st-goal-coins', g.coins_turn, '6')}
     ${_stGoalField('DIAMOND JEWELLERY (×)', 'st-goal-diamond', g.diamond_turn, '2')}
-    ${_stGoalField('DIAMOND VALUE (AED / carat)', 'st-goal-diarate', ov || '', 'Auto: ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }))}
+    ${_stGoalField('DIAMOND VALUE (AED / carat)', 'st-goal-diarate', ov || '', auto ? ('Auto: ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 })) : 'Auto (from sales history)')}
     <div style="font-size:10.5px;color:#94A3B8;margin:-8px 0 14px;line-height:1.5">Leave the diamond value blank (or 0) to auto-derive from sales history${auto ? ' (currently ≈ AED ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }) + '/ct)' : ''}.</div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
