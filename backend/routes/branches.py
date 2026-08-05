@@ -2,7 +2,7 @@
 Branches API - Now backed by the masters collection (master_type='branch').
 Keeps the same API contract for backward compatibility.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from typing import Optional, Dict
 from datetime import datetime, timezone
@@ -119,6 +119,45 @@ async def branches_unassigned_counts():
         if key and key in eligible:
             out[key] = out.get(key, 0) + r["n"]
     return out
+
+
+@router.post("/branches/{branch_id}/assign-unassigned")
+async def assign_unassigned_branch_staff(branch_id: str, employee_id: Optional[str] = Query(None)):
+    """One-tap: assign every ACTIVE non-senior staff member in this branch who has
+    NO director to the branch's configured Store Director. Powers the click action
+    on the 'N unassigned' badge in Branch Management."""
+    def _canon(s) -> str:
+        return "".join(ch for ch in str(s or "").upper() if ch.isalnum())
+
+    want = _canon(branch_id)
+    director_id = None
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = m.get("metadata") or {}
+        if _canon(meta.get("branch_id") or m.get("value")) == want:
+            director_id = str(meta.get("director_id") or "").strip()
+            break
+    if not director_id:
+        raise HTTPException(status_code=400, detail="Set a Store Director for this branch first — then its staff can be assigned automatically.")
+    d = await db.users.find_one({"employee_id": director_id}, {"_id": 0, "role": 1, "is_active": 1, "name": 1})
+    if not d or (d.get("role") or "").lower() not in {"director", "cluster_director", "zonal_director"} or d.get("is_active") is False:
+        raise HTTPException(status_code=400, detail="This branch's Store Director isn't an active director. Fix the branch's director first.")
+
+    senior = ["director", "cluster_director", "zonal_director", "coo", "md", "chairman", "hr", "superadmin", "hod"]
+    cands = []
+    async for u in db.users.find(
+        {"is_active": {"$ne": False}, "role": {"$nin": senior},
+         "$or": [{"director_id": {"$exists": False}}, {"director_id": None}, {"director_id": ""}]},
+        {"_id": 0, "employee_id": 1, "branch_id": 1},
+    ):
+        if _canon(u.get("branch_id")) == want and u.get("employee_id") != director_id:
+            cands.append(u["employee_id"])
+    if not cands:
+        return {"assigned": 0, "director_id": director_id, "director_name": d.get("name")}
+    r = await db.users.update_many(
+        {"employee_id": {"$in": cands}},
+        {"$set": {"director_id": director_id, "director_updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"assigned": r.modified_count, "director_id": director_id, "director_name": d.get("name")}
 
 
 @router.post("/branches")

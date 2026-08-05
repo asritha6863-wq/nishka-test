@@ -465,7 +465,7 @@ Multi-level employee performance management system for Nishka Jewellery (UAE). F
 - 2026-05-30 (v213.96 — Fix "can't save targets" + "branch-management staff still unassigned") — see CHANGELOG.md.
   - **Save Targets (web)**: `Alert.alert` no-ops on react-native-web so users got no Saved/Error feedback and the edited row never cleared → looked unsaved (backend always persisted). Added web-aware `notify()` (window.alert on web) across `employee-sales-targets.tsx` and clear saved edits after success. Verified e2e: "Saved" dialog + badge resets + value persists.
   - **Unassigned salespeople**: `get_unassigned_salespeople` now excludes any salesperson whose branch has a director set in Branch Management (was only checking per-user `director_id`). Count 64 → 0. Test: `test_v213_96_targets_save_and_unassigned.py`.
-  - **Env caveat**: Metro runs in CI mode (no hot-reload) — frontend edits need `sudo supervisorctl restart expo`. Live preview = `https://nishka-perf-dev.preview.emergentagent.com`.
+  - **Env caveat**: Metro runs in CI mode (no hot-reload) — frontend edits need `sudo supervisorctl restart expo`. Live preview = `https://nishka-perf-mgmt-22.preview.emergentagent.com`.
 - 2026-05-30 (v213.95 — Implausible-GP guard wired into /v2/dashboard + sales-target eligibility note) — see CHANGELOG.md.
   - **P0 fix**: corrupt Excel rows for 29/05/2026 (missing cost columns → raw `profit` == sale amount) made the daily dashboard show GP ≈ 100% of turnover ("profit also 400000" on a ~480K day). Applied the ready-made `GUARDED_RAW_GP_EXPR` (helpers/gp_expr.py) to all 9 raw `{"$sum": "$profit"}` aggregations inside `get_dashboard_v2` (by_sp, by_article, by_branch, diamond_profit, studded_breakdown, branch_studded_articles, overall, gold_by_purity, studded_by_purity). The guard neutralises any row whose GP exceeds 85% of a positive net sale (recovers from making/stone margin when sane, else 0). Verified live: 29/05 GP 400K→34,786 (7.22% of net); 28/05 unchanged at 110,593 (8.35%, the user's "perfect" figure). 3 new pytests pass; zero new regressions (stash-compared).
   - **P2**: added an amber eligibility note on the Set-Sales-Targets screen — "Only in-store SALES department/section staff appear here; Head-Office staff (IT, Barcoding, Marketing) and Store Directors are excluded." (`employee-sales-targets.tsx`, testID `sales-target-eligibility-note`). — `_is_sales_target_eligible(u)`: eligible if Department OR Section OR Designation contains "SALES"; Store Directors & HO always excluded. Used by `/targets/unassigned-salespeople` + `/performance` grid. 4 pytests pass.
@@ -2171,7 +2171,7 @@ Completed the 6-item batch from the user's last message (all tested):
 - 🟢 P3: Custom Workflow Builder; Production Password Policy.
 
 ### Env note
-- Live preview URL (this fork): `https://nishka-perf-dev.preview.emergentagent.com` (EXPO_PUBLIC_BACKEND_URL). `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE.
+- Live preview URL (this fork): `https://nishka-perf-mgmt-22.preview.emergentagent.com` (EXPO_PUBLIC_BACKEND_URL). `REACT_APP_BACKEND_URL` (nishka-perf-mgmt-7) is STALE.
 - Frontend (Expo web) runs in CI mode (no hot reload): after `.tsx` edits, clear `.metro-cache` + `supervisorctl restart expo` to refresh the served bundle.
 
 ---
@@ -2187,7 +2187,7 @@ Completed the 6-item batch from the user's last message (all tested):
 - 🟢 P3: Consider driving `REPORT_STORES` from the branch-master `active` flag (self-heal on add/remove) — requires a flexible/re-approved WhatsApp template since the current one is fixed at 5 stores.
 
 ### Env note
-- Live preview URL (this fork): `https://nishka-perf-dev.preview.emergentagent.com`.
+- Live preview URL (this fork): `https://nishka-perf-mgmt-22.preview.emergentagent.com`.
 
 ---
 ## Status Update — 2026-07-17 (v213.241) ✅ SAFARI MALL WHATSAPP FIX COMPLETE

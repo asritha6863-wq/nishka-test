@@ -64,6 +64,37 @@ _SALES_WT_EXPR = {"$sum": {"$cond": [
 ]}}
 
 
+# pt.106 — configurable healthy-turn GOALS per group. Diamonds move slower than
+# gold and coins faster, so one fixed target no longer fits all. Admins set
+# these in the portal; the mobile app reads them. They drive the on-screen
+# velocity colours, the alert bands, and the template's proposal prefill.
+_ST_SETTINGS_KEY = "stock_turn_settings"
+_ST_SETTINGS_DEFAULTS = {"jewellery_turn": 4.0, "coins_turn": 6.0, "diamond_turn": 2.0}
+_ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
+
+
+async def _get_turn_settings() -> dict:
+    doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
+    out = dict(_ST_SETTINGS_DEFAULTS)
+    for k in list(out.keys()):
+        try:
+            v = float(doc.get(k))
+            if v > 0:
+                out[k] = round(v, 2)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _turn_goal(category: str, settings: dict) -> float:
+    u = (category or "").strip().upper()
+    if u == "GOLD COINS & BARS":
+        return settings.get("coins_turn", 6.0)
+    if u == "DIAMOND JEWELLERY":
+        return settings.get("diamond_turn", 2.0)
+    return settings.get("jewellery_turn", 4.0)
+
+
 def _iso_to_ddmmyyyy(iso: str) -> str:
     try:
         y, m, d = str(iso)[:10].split("-")
@@ -142,6 +173,7 @@ async def get_stock_turn_report(
 ):
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
+    settings = await _get_turn_settings()
 
     _ck = f"{employee_id}|{d_from}|{d_to}|{branch}|{category}"
     _hit = _ST_REPORT_CACHE.get(_ck)
@@ -270,7 +302,8 @@ async def get_stock_turn_report(
                 purities_out.append(pm)
             purities_out.sort(key=lambda x: x["sales_wt"], reverse=True)
             cm = _metrics(_agg(cat_rows))
-            cm.update({"category": cat, "unit": _cat_unit(cat), "product_count": len(cat_rows),
+            cm.update({"category": cat, "unit": _cat_unit(cat), "turn_goal": _turn_goal(cat, settings),
+                       "product_count": len(cat_rows),
                        "purity_count": len(purities_out), "purities": purities_out})
             cats_out.append(cm)
             b_rows.extend(cat_rows)
@@ -307,16 +340,67 @@ async def get_stock_turn_report(
         }
         branches_out.append(bm)
 
+    # pt.106 — average realised AED per diamond carat, from Diamond Jewellery
+    # sales in this same window/scope, so directors can value diamond stock.
+    dia_rate = 0.0
+    dia_match = dict(match)
+    dia_match["article_type"] = "DJW"
+    dia_agg = await db.sales_invoices.aggregate([
+        {"$match": dia_match},
+        {"$group": {"_id": None,
+                    "amt": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "ct": {"$sum": {"$ifNull": ["$diamond_carat", 0]}}}},
+    ]).to_list(1)
+    if dia_agg and dia_agg[0].get("ct"):
+        dia_rate = round((dia_agg[0].get("amt") or 0) / dia_agg[0]["ct"], 2)
+
     _payload = {
         "from_date": d_from,
         "to_date": d_to,
         "days": days,
         "scope_branches": (sorted(final) if final is not None else None),
         "has_inventory": bool(inv_map),
+        "turn_goals": settings,
+        "diamond_aed_per_ct": dia_rate,
         "branches": branches_out,
     }
     _ST_REPORT_CACHE[_ck] = (_st_time.time(), _payload)
     return _payload
+
+
+# ---------------------------------------------------------------------------
+# SETTINGS — configurable turn goals (admins set; mobile reads).
+# ---------------------------------------------------------------------------
+@router.get("/stock-turn/settings")
+async def get_stock_turn_settings():
+    return await _get_turn_settings()
+
+
+@router.put("/stock-turn/settings")
+async def update_stock_turn_settings(
+    employee_id: str = Query(...),
+    jewellery_turn: Optional[float] = Query(None),
+    coins_turn: Optional[float] = Query(None),
+    diamond_turn: Optional[float] = Query(None),
+):
+    from datetime import datetime, timezone
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
+        raise HTTPException(status_code=403, detail="Only admins can change turn goals.")
+    upd: Dict = {}
+    for k, v in {"jewellery_turn": jewellery_turn, "coins_turn": coins_turn, "diamond_turn": diamond_turn}.items():
+        if v is not None:
+            if v <= 0 or v > 100:
+                raise HTTPException(status_code=400, detail=f"{k} must be between 0 and 100.")
+            upd[k] = round(float(v), 2)
+    if not upd:
+        raise HTTPException(status_code=400, detail="No goals provided.")
+    upd["updated_at"] = datetime.now(timezone.utc).isoformat()
+    upd["updated_by"] = employee_id
+    await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    _clear_stock_turn_cache()
+    return await _get_turn_settings()
+
 
 # ---------------------------------------------------------------------------
 # TEMPLATE — download an Excel to fill in Average + Proposal stock.
@@ -406,19 +490,19 @@ async def download_stock_turn_template(
         c.fill = hfill
         c.alignment = Alignment(horizontal="center", vertical="center")
 
-    _TARGET_TURN = 4.0            # a healthy jewellery inventory turns ~4×/yr
-    _BULLION_TARGET_TURN = 6.0    # coins & bars move faster — aim higher
+    settings = await _get_turn_settings()
     for key in sorted(rows.keys()):
         b, cat, pur, prod = key
         inv = inv_map.get(key) or {}
         r = rows[key]
         prop_wt = float(inv.get("proposal_stock_wt") or 0)
         prop_pcs = float(inv.get("proposal_stock_pcs") or 0)
-        # pt.104 — Proposal Prefill: when no proposal has been saved yet, seed a
-        # SUGGESTION from recent sales = annualised sales ÷ target turn (a healthy
-        # stock level), so branches like Safari Mall aren't left blank. Editable.
+        # pt.104/106 — Proposal Prefill: when no proposal has been saved yet, seed
+        # a SUGGESTION from recent sales = annualised sales ÷ the category's turn
+        # goal (jewellery/coins/diamonds are admin-configurable), so branches like
+        # Safari Mall aren't left blank. Editable.
         if ref and days and prop_wt == 0 and prop_pcs == 0:
-            _tt = _BULLION_TARGET_TURN if cat == "GOLD COINS & BARS" else _TARGET_TURN
+            _tt = _turn_goal(cat, settings)
             _ann_wt = (float(r.get("sales_wt", 0)) / days) * 365
             _ann_pcs = (float(r.get("sales_pcs", 0)) / days) * 365
             if _ann_wt > 0:
@@ -617,50 +701,58 @@ async def export_stock_turn_report(
     ws1.title = "Products"
     phead = ["Branch", "Category", "Purity", "Product", "Unit", "Sales Wt", "Sales Pcs",
              "Avg Stock", "Proposal Stock", "Annualized Wt",
-             "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)"]
+             "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)", "Stock Value (AED)"]
     ws1.append(phead)
     _style_header(ws1)
 
     ws2 = wb.create_sheet("Categories")
     chead = ["Branch", "Category", "Unit", "Purities", "Products", "Sales Wt", "Sales Pcs",
              "Avg Stock", "Proposal Stock", "Annualized Wt",
-             "Stock Turn (Wt)", "Stock Turn (Pcs)"]
+             "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)"]
     ws2.append(chead)
     _style_header(ws2)
 
     ws3 = wb.create_sheet("Purities")
     puhead = ["Branch", "Category", "Purity", "Unit", "Products", "Sales Wt", "Sales Pcs",
               "Avg Stock", "Proposal Stock", "Annualized Wt",
-              "Stock Turn (Wt)", "Stock Turn (Pcs)"]
+              "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)"]
     ws3.append(puhead)
     _style_header(ws3)
 
     def _v(x):
         return "" if x is None else x
 
+    _dia_rate = data.get("diamond_aed_per_ct", 0) or 0
+
+    def _stock_value(row):
+        # Diamond stock value = avg stock carats × realised AED/carat (diamonds only)
+        if row.get("unit") == "ct" and _dia_rate > 0:
+            return round((row.get("avg_stock_wt") or 0) * _dia_rate)
+        return ""
+
     for b in data.get("branches", []):
         for c in b.get("categories", []):
             ws2.append([
                 b["branch"], c["category"], c.get("unit", "g"), c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
                 c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
-                _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]),
+                _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]), _stock_value(c),
             ])
             for pu in c.get("purities", []):
                 ws3.append([
                     b["branch"], c["category"], pu["purity"], pu.get("unit", "g"), pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
                     pu["avg_stock_wt"], pu["proposal_stock_wt"], pu["annualized_wt"],
-                    _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]),
+                    _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]), _stock_value(pu),
                 ])
                 for p in pu.get("products", []):
                     ws1.append([
                         b["branch"], c["category"], pu["purity"], p["product"], p.get("unit", "g"), p["sales_wt"], p["sales_pcs"],
                         p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
-                        _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]),
+                        _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]), _stock_value(p),
                     ])
 
-    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14]),
-                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14]),
-                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14])):
+    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14, 16]),
+                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14, 16]),
+                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14, 16])):
         ws.freeze_panes = "A2"
         for i, w in enumerate(widths, start=1):
             from openpyxl.utils import get_column_letter

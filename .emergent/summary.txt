@@ -1,38 +1,42 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve building a new major Stock Turn feature (inventory velocity) across both the mobile app and the admin portal, along with stock alerts, branch comparison, and resolving data-hygiene issues related to noisy category fields.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve enhancements to the newly built Stock Turn feature (inventory velocity), resolving reporting scope bugs for unassigned staff, introducing unit-aware inventory (carats for diamonds, grams for metal), and adding configurable turn targets and diamond valuation.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack performance management app (FastAPI backend, React Native Expo frontend, Vanilla JS/HTML admin portal). Core features include Workflow Builder, Target Uploaders, Sales Incentive calculator, AI Assistant, and Admin Data Hygiene tools. The platform now features a highly comprehensive Stock Turn module with Excel template/upload capabilities, Stock Alerts (for Dead/Slow/Overstocked inventory), Branch Compare matrices, Purity Heatmaps, and Turn Trend comparisons. Target endpoints have been optimized with TTL caching.
+**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). The platform has a highly comprehensive Stock Turn module. It has been recently enhanced to auto-assign unassigned retail staff to their store directors, display unit-aware measurements (grams for metal, carats for Diamond Jewellery), handle Gold Coins & Bars (GCGB) appropriately with bullion-specific visual tags and insights, and compute proposed stock pre-fills dynamically. 
 
 **Last working item**:
-    - Last item agent was working: Agent successfully implemented the final Stock Turn enhancements: Compare Export (Excel download for Branch Compare matrix), Turn Trend (Month-over-Month turn tracking), and critically resolved bug reports concerning date formatting (enforcing DD/MM/YYYY) and noisy categories (switching from raw  to the canonical  mapped via ).
-    - Status: NONE (Completed and verified)
-    - Agent Testing Done: Y
-    - Which testing method agent to use? NA
+    - Last item agent was working: The agent was implementing the latest batch of 3 enhancements: Carat Turn Goals (configurable turn targets per category), One-Tap Assign (clickable unassigned-staff badge to instantly auto-assign staff), and Stone Value View (diamond stock value insight based on ~11,148 AED/ct). The backend logic, endpoints, and DB integrations were completed and tested via curl. The agent was in the process of injecting the final UI replacements into the mobile frontend () to render the goal-relative turn colors and the stone-value note when the session ended.
+    - Status: IN PROGRESS
+    - Agent Testing Done: N (Backend curl tests passed, but frontend verification and testing_agent for this final batch are pending).
+    - Which testing method agent to use? testing_agent
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  None currently blocking.
+  None. (The reported bug regarding Shinoj/HR being unable to set Pradeep's targets was successfully resolved and verified in Iteration 299).
 
 **In progress Task List**:
-  None.
+ Task Detail:
+  - Task 1: Complete and verify the final 3 enhancements (Carat Turn Goals, One-Tap Assign, Stone Value View).
+     - Where to resume: The agent just completed a sequence of  operations on . You need to ensure the portal Admin UI ( and ) is also updated if necessary, run a frontend build check, capture a screenshot of the new UI features, and call the  to run a comprehensive end-to-end test on this batch.
+     - What will be achieved with this? Admins can set dynamic target turns, branch directors can see the stock value of diamonds, and unassigned staff can be fixed with one click.
+     - Status: TESTING PENDING
+     - Should Test frontend/backend/both after fix? Both (via testing_agent).
+     - Blocked on something: None.
 
 **Upcoming and Future Tasks**
-  - Task 1: Production Password Policy. (P2)
-  - Task 2: Category Coins: Confirm whether GOLD COINS & BARS should sit in Stock Turn or be excluded like a non-jewellery line. (P2)
-  - Task 3: Add a Trusted Devices shortcut on employee cards for faster login management. (P2)
-  - Task 4: Reminder Auto-Email: Turn on the weekly target-gap email so directors get nudged on their own once the app is live. (P2)
+    Upcoming Tasks:
+    - Task 1: Production Password Policy: Make the app enforce stronger passwords instead of the date-of-birth default when going live. (P1)
+    - Task 2: Trusted Devices: Add a manage trusted devices shortcut on employee cards for faster login management. (P2)
+    - Task 3: Weekly Target Nudge: Turn on the automatic weekly email reminding directors about staff still missing targets. (P2)
 
 **Completed work in this session**
-- Built foundational Stock Turn APIs (Template, Upload, Report) with Branch -> Category -> Product logic. (DONE)
-- Added 120s TTL caching to  to speed up initial loads. (DONE)
-- Stock Turn frontend integration on both Mobile App () and Admin Portal (). (DONE)
-- Overwrite On Copy: Added an overwrite toggle option to the Copy Last Month targets UI. (DONE)
-- Stock Alerts: Configured rules for DEAD, SLOW, and OVERSTOCKED products with a tunable overstock threshold. (DONE)
-- Purity Level Nesting: Updated report to drill down by Branch -> Category -> Purity -> Product. (DONE)
-- Purity Heatmap & Branch Compare UI: Tinted rows by velocity and created a cross-branch comparison matrix. (DONE)
-- Bug Fixes: Enforced strict DD/MM/YYYY format everywhere and switched backend aggregation to use  (mapped to ) instead of the polluted  field. (DONE)
-- Compare Export (Excel) & Turn Trend (MoM UI chips). (DONE)
+- Verified Gold Coins & Bars (GCGB) are natively included in the Stock Turn. (DONE)
+- Bullion Tag: Added BULLION callout pill next to Gold Coins & Bars. (DONE)
+- Bug Fix (Target Setting): Auto-assigned unassigned branch staff (like Pradeep) to their respective store directors so they appear on target grids. (DONE)
+- Proposal Prefill Helper: Updated Excel template to suggest proposed stock based on annualized sales divided by target turn. (DONE)
+- Bullion Turn Note: Added insight text (moving fast / turning steadily / overstocked) explicitly for bullion. (DONE)
+- Unit-Aware Stock Turn: Diamond Jewellery now measures in carats () using the  field, while other items remain in grams (). Branch headers now show split totals (e.g., g metal · ct stone). (DONE)
+- Unassigned Staff Badge: Added a badge in Branch Management highlighting branches with staff missing a director assignment. (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
@@ -49,25 +53,26 @@ None.
 
 **Key Technical Concepts**
 - Token-less app relying strictly on RBAC  caller-checks.
-- Uses TTL caching heavily for dashboard endpoints.
-- **Data Taxonomy Rule**: Never use the  field from the database directly as it contains noise (e.g., 'UAE', 'KUWAITI'). Always group by  and map it using  (e.g., GJW -> Gold Jewellery).
+- Unit-aware metrics: The app strictly treats Diamond Jewellery () in carats and all other lines (Gold, Platinum) in grams. They are segregated in branch headers.
+- **Data Taxonomy Rule**: Never use the  field from the database directly; group by  and map it using  (e.g., GJW -> Gold Jewellery).
 - Timezone operations must use the UAE timezone helper ().
-- Testing in React Native Web: Always use  instead of  on React Native elements so they render correctly in the Web DOM for E2E harnesses.
+- Testing in React Native Web: Always use  instead of  on React Native elements.
 
 **key DB schema**
-  - : Product-level rows with , ,  (use this instead of ), , Wed Aug  5 07:13:49 UTC 2026.
-  - : Stores uploaded Average Stock and Proposal Stock data with branch, category, purity, and product keys.
+  - : Product-level rows with ,  (used for DJW), , , , , Wed Aug  5 14:20:42 UTC 2026.
+  - : Tracks employee profiles.  is now strictly enforced and inherited from branch masters for retail staff.
 
 **changes in tech stack**
   - None
 
 **All files of reference**
-  -  (New feature API logic, template generation, exports)
-  -  (React Native mobile screen)
-  -  (Vanilla JS Admin portal view)
-  -  &  (Portal registration)
-  -  (Updated for Overwrite on Copy toggle)
-  -  (Target endpoint caching)
+  -  (Unit-awareness, configurable goals, exports)
+  -  (Mobile UI for Stock turn, goals, and values)
+  -  (Portal UI for stock turn)
+  -  (Bulk/one-tap assigning logic)
+  -  (Unassigned branch counts endpoint)
+  -  (Branch management UI)
+  -  (Created unit tests)
 
 **Areas that need refactoring**:
   - None currently identified.
@@ -76,50 +81,52 @@ None.
   - 
   - 
   - 
-  - 
-  - 
-  - 
+  -  (One-tap assign endpoint)
+  -  (For configuring , , )
 
 **Critical Info for New Agent**
 - **Deployment Safety**: Do not modify the deployment URLs in the frontend codebase. They are configured for the user's specific live environment on Render.
-- **Category Data**:  field in DB is dirty. All new features calculating metrics must group by  and translate using  dict located in the codebase.
-- **Date Standardization**: The application uses a strict DD/MM/YYYY formatting requirement from the user. Be careful to ensure all date parsing and display logic adheres to this rather than default YYYY-MM-DD.
+- **Unit Awareness**: Remember that branch totals cannot add carats and grams together. All UI layers must reflect split aggregates. 
+- **Stock Value**: Diamond stock value uses a derived dynamic value of 11,148 AED per carat based on  history.
 
 **documents and test reports created in this job**
   - 
   - 
+  -  (Updated with new pt. 104 and pt. 105 decisions).
   - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
- 1. (User) Provided handoff instructions & requested Stock Turn implementation. (DONE)
- 2. (Assistant) Clarified math parameters, UI locations, and branch scope for Stock Turn.
- 3. (User) Answered: weight & pcs, mobile + web portal, date range inputs, category-based, director-scoped. (DONE)
- 4. (Assistant) Implemented base Stock Turn APIs and frontend UI. Verified via testing_agent.
- 5. (User) Requested Stock Alerts for dead/slow stock and Overwrite On Copy for targets. (DONE)
- 6. (Assistant) Implemented Stock Alerts and Overwrite toggle. Verified via screenshot.
- 7. (User) Requested Purity level in Stock Turn hierarchy, a tunable overstock threshold, and raised bugs about weird categories (UAE), date formats, and missing proposed stock info. (DONE)
- 8. (Assistant) Added Purity hierarchy, tunable threshold. Rewrote category pipeline to use .
- 9. (User) Requested Purity Heatmap and Branch Compare matrix. (DONE)
- 10. (User) Requested Compare Export (Excel), Turn Trend comparisons MoM, and reiterated the date format and category noise bugs. (DONE - Agent finalized date formatting, category pipelines, and added the requested exports and chips. Testing agent scored 100%).
+ 1. (User) Asked if GCGB (Gold Coins) should stay in Stock Turn.
+ 2. (Agent) Verified it is inherently tracked and confirmed it should stay. 
+ 3. (User) Provided specific instructions: Add Bullion Tag, Fix bug where Shinoj/HR can't set Pradeep's target, Add Proposal Prefill Helper, Add Bullion turn note.
+ 4. (Agent) Investigated bug, identified Pradeep had no  assigned. Proposed fixing by auto-assigning staff based on branch masters.
+ 5. (User) Approved auto-assign, requested higher bar for bullion turn, approved prefill calculation methodology.
+ 6. (Agent) Implemented bug fix (auto-assign) and bullion/prefill enhancements. Ran testing_agent which scored 100%. 
+ 7. (User) Requested Unassigned Staff Badge in branch management and switching Diamond metrics to carats.
+ 8. (Agent) Implemented Diamond unit-awareness (carats) and unassigned badge. Ran testing agent which scored 100%.
+ 9. (User) Requested 3 new features: Carat Turn Goals (configurable), One-Tap Assign (clickable badge to resolve gaps), and Stone Value View (diamond stock value).
+ 10. (Agent) Implemented the backend logic for these features, verified endpoints, and was updating the mobile frontend  when the session ended. No tests run yet for this batch.
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Email endpoints (suppressed when running in preview).
+- Mocked: Email endpoints.
 
 **3rd Party Integrations** 
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Iterations 297 and 298 both scored 100%)
+  - Testing agent used after significant changes: YES (For pt. 104 and pt. 105. NO for the final pt. 106 batch).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: , 
+  - Test files created: 
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager:  / 
 - Director (HAMDAN):  /  (SUNAND)
+- Director (KARAMA):  /  (SHINOJ)
+- HR:  / 
 
 **What agent forgot to execute**
-Nothing. All tasks, features, and reported bugs were completed and verified by the testing agent.</analysis>
+The agent completed the code updates for the mobile frontend () for the final feature batch (Turn Goals, One Tap Assign, Stone Value) but context cut out before it could apply any necessary changes to the Admin Portal ( and ). It also forgot to take a screenshot and run the  to verify this final batch.</analysis>
