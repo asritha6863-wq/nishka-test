@@ -23,6 +23,14 @@ interface UploadRow {
   created_by?: string;
   uploaded_by_display?: string;
   created_at?: string;
+  diff_vs_last?: {
+    is_first?: boolean;
+    prev_file_name?: string | null;
+    new_branches?: string[];
+    missing_branches?: string[];
+    date?: { to_ddmm?: string; prev_to_ddmm?: string; extends_days?: number | null; extends_new?: boolean };
+    rows?: { total_rows?: number; prev_total_rows?: number | null; total_rows_delta?: number | null };
+  };
 }
 
 export default function ExcelUpload() {
@@ -89,6 +97,54 @@ export default function ExcelUpload() {
     const to = u.date_range?.to ? formatDateDDMMYYYY(u.date_range.to) : '';
     if (from && to) return `${from} → ${to}`;
     return from || to || '—';
+  };
+
+  const renderDiff = (df: UploadRow['diff_vs_last'], i: number) => {
+    if (!df) return null;
+    const chips: React.ReactNode[] = [];
+    if (df.is_first) {
+      chips.push(
+        <View key="first" style={[styles.diffChip, styles.diffNeutral]}>
+          <Text style={styles.diffNeutralTxt}>First import of this type</Text>
+        </View>
+      );
+    } else {
+      const r = df.rows || {};
+      const d = df.date || {};
+      if (r.prev_total_rows != null && r.total_rows_delta != null && r.total_rows_delta !== 0) {
+        const up = r.total_rows_delta > 0;
+        chips.push(
+          <View key="rows" style={[styles.diffChip, up ? styles.diffUp : styles.diffWarn]}>
+            <Ionicons name={up ? 'arrow-up' : 'arrow-down'} size={11} color={up ? '#15803d' : '#b45309'} />
+            <Text style={[styles.diffChipTxt, { color: up ? '#15803d' : '#b45309' }]}>{Math.abs(r.total_rows_delta)} rows vs last</Text>
+          </View>
+        );
+      }
+      if (d.extends_new && d.extends_days) {
+        chips.push(
+          <View key="cov" style={[styles.diffChip, styles.diffInfo]}>
+            <Text style={[styles.diffChipTxt, { color: '#1d4ed8' }]}>+{d.extends_days}d coverage → {d.to_ddmm}</Text>
+          </View>
+        );
+      }
+      (df.new_branches || []).forEach((b, k) => chips.push(
+        <View key={`nb-${k}`} style={[styles.diffChip, styles.diffUp]}>
+          <Text style={[styles.diffChipTxt, { color: '#166534' }]}>+ {b}</Text>
+        </View>
+      ));
+      (df.missing_branches || []).forEach((b, k) => chips.push(
+        <View key={`mb-${k}`} style={[styles.diffChip, styles.diffWarn]}>
+          <Text style={[styles.diffChipTxt, { color: '#92400e' }]}>{b} dropped</Text>
+        </View>
+      ));
+    }
+    if (chips.length === 0) return null;
+    return (
+      <View style={styles.diffWrap} testID={`upload-diff-${i}`}>
+        <Text style={styles.diffLabel}>vs last upload</Text>
+        <View style={styles.diffChipRow}>{chips}</View>
+      </View>
+    );
   };
 
   return (
@@ -179,6 +235,8 @@ export default function ExcelUpload() {
                       {u.created_at ? ` · ${formatDateTimeDDMMYYYY(u.created_at)}` : ''}
                     </Text>
                   </View>
+
+                  {renderDiff(u.diff_vs_last, i)}
                 </View>
               );
             })
@@ -224,4 +282,15 @@ const styles = StyleSheet.create({
   metaTxt: { fontSize: 12, color: Colors.textSecondary, flex: 1 },
   byTxt: { fontSize: 12, color: Colors.textSecondary, flex: 1 },
   byStrong: { color: Colors.textPrimary, fontWeight: '700' },
+
+  diffWrap: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
+  diffLabel: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 },
+  diffChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  diffChip: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  diffChipTxt: { fontSize: 11, fontWeight: '600' },
+  diffUp: { backgroundColor: '#dcfce7' },
+  diffWarn: { backgroundColor: '#fef3c7' },
+  diffInfo: { backgroundColor: '#eff6ff' },
+  diffNeutral: { backgroundColor: '#f1f5f9' },
+  diffNeutralTxt: { fontSize: 11, fontWeight: '600', color: '#64748b' },
 });

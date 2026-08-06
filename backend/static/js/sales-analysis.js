@@ -293,6 +293,90 @@ async function downloadRejectedRows(type) {
 }
 
 
+// pt.116 — "What changed vs the last upload" recap. Renders new/dropped
+// branches, date-coverage extension and row deltas so finance instantly sees
+// what an import actually changed. Returns '' for a first-ever upload.
+function _uploadDiffRecapHtml(df) {
+  if (!df || df.is_first) return '';
+  const d = df.date || {};
+  const r = df.rows || {};
+  const chips = [];
+
+  // Row delta chip.
+  if (r.prev_total_rows != null && r.total_rows_delta != null) {
+    const dv = r.total_rows_delta;
+    const arrow = dv > 0 ? '&#9650;' : (dv < 0 ? '&#9660;' : '');
+    const col = dv > 0 ? '#15803d' : (dv < 0 ? '#b45309' : '#64748b');
+    chips.push(
+      `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#f1f5f9;border-radius:6px;font-size:11px">` +
+      `Rows: <strong>${r.prev_total_rows}</strong> &rarr; <strong>${r.total_rows}</strong> ` +
+      `<span style="color:${col};font-weight:700">${arrow}${dv !== 0 ? Math.abs(dv) : ''}</span></span>`
+    );
+  }
+  chips.push(
+    `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#ecfdf5;border-radius:6px;font-size:11px;color:#166534">` +
+    `${r.new_rows_inserted || 0} new saved${r.duplicates_skipped ? ' &bull; ' + r.duplicates_skipped + ' dup' : ''}</span>`
+  );
+
+  // Date-coverage chip.
+  if (d.extends_new) {
+    chips.push(
+      `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#eff6ff;border-radius:6px;font-size:11px;color:#1d4ed8">` +
+      `Coverage +${d.extends_days} day${d.extends_days === 1 ? '' : 's'} &rarr; ${d.to_ddmm} <span style="color:#94a3b8">(was ${d.prev_to_ddmm})</span></span>`
+    );
+  } else if (d.extends_days === 0) {
+    chips.push(
+      `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#f8fafc;border-radius:6px;font-size:11px;color:#64748b">` +
+      `Same latest date ${d.to_ddmm}</span>`
+    );
+  } else if (d.extends_days != null && d.extends_days < 0) {
+    chips.push(
+      `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#fef2f2;border-radius:6px;font-size:11px;color:#b91c1c">` +
+      `Older data (latest ${d.to_ddmm}, last import reached ${d.prev_to_ddmm})</span>`
+    );
+  }
+
+  // Branch change chips.
+  (df.new_branches || []).forEach(b => {
+    chips.push(`<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#dcfce7;border-radius:6px;font-size:11px;color:#166534">+ ${_saEsc(b)}</span>`);
+  });
+  (df.missing_branches || []).forEach(b => {
+    chips.push(`<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;background:#fef3c7;border-radius:6px;font-size:11px;color:#92400e">${_saEsc(b)} not in this file</span>`);
+  });
+
+  const prevNote = df.prev_file_name
+    ? `<div style="font-size:10px;color:#94a3b8;margin-top:4px">Compared with last import: ${_saEsc(df.prev_file_name)}</div>` : '';
+
+  return `<div data-testid="upload-diff-recap" style="margin-top:10px;padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-left:3px solid #4361ee;border-radius:6px">` +
+    `<div style="font-size:11px;font-weight:700;color:#334155;margin-bottom:6px"><i class="fa fa-exchange-alt"></i> What changed vs last upload</div>` +
+    `<div>${chips.join('')}</div>${prevNote}</div>`;
+}
+
+// pt.116 — compact one-line "vs last" summary shown under the file name in the
+// Upload History table (mirrors the mobile audit view).
+function _uploadDiffMiniHtml(df) {
+  if (!df || df.is_first) {
+    if (df && df.is_first) return `<div style="font-size:10px;color:#94a3b8;margin-top:2px">First import of this type</div>`;
+    return '';
+  }
+  const d = df.date || {};
+  const r = df.rows || {};
+  const parts = [];
+  if (r.prev_total_rows != null && r.total_rows_delta != null && r.total_rows_delta !== 0) {
+    const up = r.total_rows_delta > 0;
+    parts.push(`<span style="color:${up ? '#15803d' : '#b45309'};font-weight:600">${up ? '&#9650;' : '&#9660;'}${Math.abs(r.total_rows_delta)} rows</span>`);
+  }
+  if (d.extends_new && d.extends_days) {
+    parts.push(`<span style="color:#1d4ed8">+${d.extends_days}d &rarr; ${d.to_ddmm}</span>`);
+  }
+  (df.new_branches || []).forEach(b => parts.push(`<span style="color:#166534">+${_saEsc(b)}</span>`));
+  (df.missing_branches || []).forEach(b => parts.push(`<span style="color:#92400e">-${_saEsc(b)}</span>`));
+  if (parts.length === 0) return '';
+  return `<div style="font-size:10px;color:#94a3b8;margin-top:2px">vs last: ${parts.join(' &bull; ')}</div>`;
+}
+
+
+
 async function doSalesUpload(type) {
   const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
   const statusDiv = document.getElementById(type + '-upload-status');
@@ -382,6 +466,10 @@ async function doSalesUpload(type) {
         <div style="font-size:10px;color:#94a3b8;margin-top:4px">High numeric% = column likely mis-mapped. High blank% = column missing. &#9650; = worse vs last upload.</div>
       </details>`;
     }
+
+    // pt.116 — "what changed vs last upload" recap.
+    const _recap = _uploadDiffRecapHtml(data.diff_vs_last);
+    if (_recap) statusDiv.innerHTML += _recap;
 
     // Refresh date range and branches
     const [drRes, brRes] = await Promise.all([
@@ -874,8 +962,9 @@ async function loadSalesUploadHistory() {
       const uploaderChip = uploader ? `<div style="font-size:10px;color:#888;margin-top:2px">by <strong style="color:#555">${uploader}</strong></div>` : '';
       const uploadId = u.upload_id || u.id || '';
       const safeFileName = (u.file_name || '').replace(/'/g, "\\'");
+      const diffMini = _uploadDiffMiniHtml(u.diff_vs_last);
       html += `<tr>`;
-      html += `<td style="padding:6px 8px;border:1px solid #e0e0e0">${u.file_name}</td>`;
+      html += `<td style="padding:6px 8px;border:1px solid #e0e0e0">${u.file_name}${diffMini}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">${typeLabel}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;color:#2d6a4f;font-weight:600">${u.new_rows_inserted || 0}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;color:#888">${u.duplicates_skipped || 0}</td>`;

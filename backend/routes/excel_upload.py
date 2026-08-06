@@ -132,6 +132,80 @@ def _to_ddmm(iso_date: Optional[str]) -> str:
         return ""
 
 
+def _compute_upload_diff(cur: dict, prev: Optional[dict]) -> dict:
+    """pt.116 — "what changed vs the last upload" recap for finance.
+
+    Compares the CURRENT upload's meta (branches / date_range / row counts)
+    against the PREVIOUS upload of the SAME file_type. Pure function (no DB) so
+    it's reused by both `/upload` (immediate recap) and `/history` (per-row,
+    incl. historical rows). Returns a small serialisable dict.
+    """
+    from datetime import datetime as _dt
+
+    cur_branches = set(b for b in (cur.get("branches") or []) if b)
+    cur_dr = cur.get("date_range") or {}
+    cur_from, cur_to = cur_dr.get("from"), cur_dr.get("to")
+    cur_total = int(cur.get("total_rows") or 0)
+    cur_new = int(cur.get("new_rows_inserted") or 0)
+    cur_dup = int(cur.get("duplicates_skipped") or 0)
+
+    if not prev:
+        return {
+            "is_first": True,
+            "prev_file_name": None,
+            "prev_created_at": None,
+            "new_branches": sorted(cur_branches),
+            "missing_branches": [],
+            "date": {
+                "from_ddmm": _to_ddmm(cur_from), "to_ddmm": _to_ddmm(cur_to),
+                "prev_to_ddmm": "", "extends_days": None, "extends_new": False,
+            },
+            "rows": {
+                "total_rows": cur_total, "new_rows_inserted": cur_new,
+                "duplicates_skipped": cur_dup,
+                "prev_total_rows": None, "total_rows_delta": None, "prev_new_rows": None,
+            },
+        }
+
+    prev_branches = set(b for b in (prev.get("branches") or []) if b)
+    prev_dr = prev.get("date_range") or {}
+    prev_to = prev_dr.get("to")
+    prev_total = prev.get("total_rows")
+    prev_new = prev.get("new_rows_inserted")
+
+    extends_days = None
+    extends_new = False
+    if cur_to and prev_to:
+        try:
+            ct = _dt.strptime(str(cur_to)[:10], "%Y-%m-%d")
+            pt = _dt.strptime(str(prev_to)[:10], "%Y-%m-%d")
+            extends_days = (ct - pt).days
+            extends_new = extends_days > 0
+        except Exception:
+            pass
+
+    return {
+        "is_first": False,
+        "prev_file_name": prev.get("file_name"),
+        "prev_created_at": prev.get("created_at"),
+        "new_branches": sorted(cur_branches - prev_branches),
+        "missing_branches": sorted(prev_branches - cur_branches),
+        "date": {
+            "from_ddmm": _to_ddmm(cur_from), "to_ddmm": _to_ddmm(cur_to),
+            "prev_to_ddmm": _to_ddmm(prev_to),
+            "extends_days": extends_days, "extends_new": extends_new,
+        },
+        "rows": {
+            "total_rows": cur_total, "new_rows_inserted": cur_new,
+            "duplicates_skipped": cur_dup,
+            "prev_total_rows": prev_total,
+            "total_rows_delta": (cur_total - int(prev_total)) if prev_total is not None else None,
+            "prev_new_rows": prev_new,
+        },
+    }
+
+
+
 def parse_excel_date(val) -> str:
     """Parse date from Excel cell. Returns ISO date string YYYY-MM-DD or None."""
     from datetime import date as date_cls, timedelta
@@ -985,6 +1059,31 @@ async def upload_and_save(
                 "blank_pct_delta": round(c["blank_pct"] - (p.get("blank_pct") or 0), 1),
             })
 
+        # pt.116 — "what changed vs the last upload" recap. Fetch the true
+        # previous upload of this file_type (no column_health filter) so the
+        # branch/date/row diff is accurate even for older records.
+        prev_for_diff = None
+        try:
+            prev_for_diff = await db[UPLOAD_HISTORY].find_one(
+                {"file_type": file_type},
+                sort=[("created_at", -1)],
+                projection={"file_name": 1, "created_at": 1, "branches": 1,
+                            "date_range": 1, "total_rows": 1, "new_rows_inserted": 1},
+            )
+        except Exception:
+            prev_for_diff = None
+        diff_vs_last = _compute_upload_diff(
+            {
+                "branches": sorted(branch_set),
+                "date_range": {"from": date_min, "to": date_max},
+                "total_rows": total_rows,
+                "new_rows_inserted": inserted_count,
+                "duplicates_skipped": duplicate_count,
+            },
+            prev_for_diff,
+        )
+
+
         # Save upload history
         history_doc = {
             "upload_id": batch_id,
@@ -1098,6 +1197,8 @@ async def upload_and_save(
             },
             "branches_found": sorted(branch_set),
             "upload_batch_id": batch_id,
+            # pt.116 — "what changed vs the last upload" recap for finance.
+            "diff_vs_last": diff_vs_last,
             "detected_columns": list(col_map.keys())
         }
 
@@ -1922,6 +2023,18 @@ async def get_upload_history(limit: int = 10):
     for d in uploads:
         cb = d.get("created_by") or ""
         d["uploaded_by_display"] = name_map.get(cb, cb or "—")
+
+    # pt.116 — attach a "what changed vs the last upload" recap to each row by
+    # comparing it to the immediately-preceding upload of the SAME file_type
+    # (works for historical rows too, no re-upload needed).
+    for d in uploads:
+        prev = await db[UPLOAD_HISTORY].find_one(
+            {"file_type": d.get("file_type"), "created_at": {"$lt": d.get("created_at")}},
+            sort=[("created_at", -1)],
+            projection={"file_name": 1, "created_at": 1, "branches": 1,
+                        "date_range": 1, "total_rows": 1, "new_rows_inserted": 1},
+        )
+        d["diff_vs_last"] = _compute_upload_diff(d, prev)
     return {"uploads": uploads}
 
 
