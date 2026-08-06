@@ -1207,6 +1207,45 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     _dubai_label = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
     ws.cell(row=row + 1, column=1, value=f"Generated on {_dubai_label} | Nishka One").font = Font(size=8, color="94A3B8")
 
+    # ── pt.112 — Finance-friendly NUMERIC cells ─────────────────────────────
+    # Convert display strings ("AED 1,234.56", "5.000 gm", "63.5%", "1,234")
+    # into REAL numbers + an Excel number-format so finance can SUM / FILTER /
+    # pivot the columns directly. Leading-zero identifiers (e.g. "012") stay as
+    # text. Runs once over the finished sheet, leaving all table-building code
+    # above untouched.
+    import re as _re
+    _re_money = _re.compile(r'^AED\s+(-?[\d,]+(?:\.\d+)?)$')
+    _re_wt = _re.compile(r'^(-?[\d,]+(?:\.\d+)?)\s*gm$')
+    _re_pct = _re.compile(r'^(-?\d+(?:\.\d+)?)\s*%$')
+    _re_plain = _re.compile(r'^-?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^-?\d+(?:\.\d+)?$')
+    for _r in ws.iter_rows():
+        for _cell in _r:
+            _v = _cell.value
+            if not isinstance(_v, str) or not _v:
+                continue
+            m = _re_money.match(_v)
+            if m:
+                _cell.value = float(m.group(1).replace(',', ''))
+                _cell.number_format = '"AED" #,##0.00'
+                continue
+            m = _re_wt.match(_v)
+            if m:
+                _cell.value = float(m.group(1).replace(',', ''))
+                _cell.number_format = '#,##0.000" gm"'
+                continue
+            m = _re_pct.match(_v)
+            if m:
+                _cell.value = float(m.group(1)) / 100.0
+                _cell.number_format = '0.0%'
+                continue
+            if _re_plain.match(_v):
+                _stripped = _v.replace(',', '').lstrip('-')
+                if len(_stripped) > 1 and _stripped[0] == '0' and not _stripped.startswith('0.'):
+                    continue  # keep leading-zero codes (e.g. employee "012") as text
+                _cell.value = float(_v.replace(',', ''))
+                _cell.number_format = '#,##0.###'
+                continue
+
     # Auto-width columns
     for col_cells in ws.columns:
         max_len = 0

@@ -76,7 +76,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   const totalDiscPct = data.length > 0 ? data.reduce((s: number, r: any) => s + (r.discount_pct || 0) * (r.discount || 0), 0) / (totals.discount || 1) : 0;
 
   return (
-    <View style={{marginVertical:6, marginLeft:16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} data-testid={`purity-table-${tableType}`}>
+    <View style={{marginVertical:6, marginLeft:16, borderRadius:8, borderWidth:1, borderColor:'#E5E7EB', overflow:'hidden'}} testID={`purity-table-${tableType}`} data-testid={`purity-table-${tableType}`}>
       <View style={{flexDirection:'row', backgroundColor:headerBg, paddingVertical:7, paddingHorizontal:8}}>
         <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor}}>{labelHeader}</Text>
         <Text style={{flex:1.8, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{profitHeader}</Text>
@@ -91,14 +91,14 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
           <Text style={{flex:1.2, fontSize:11, fontWeight:'700', color:'#1A1A2E'}}>{row.purity}</Text>
           <DhValue value={`AED ${formatNum(isGold ? row.making_profit : row.profit)}`} style={{flex:1.8, fontSize:11, fontWeight:'600', color:'#1565C0', textAlign:'right'}} />
           {isGold && (
-            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} data-testid={`stone-gp-${row.purity}`}>
+            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} testID={`stone-gp-${row.purity}`} data-testid={`stone-gp-${row.purity}`}>
               {Math.abs(row.stone_profit || 0) > 0.005
                 ? <DhValue value={`AED ${formatNum(row.stone_profit)}`} style={{fontSize:11, fontWeight:'600', color:'#0F766E'}} />
                 : <Text style={{fontSize:11, fontWeight:'600', color:'#9CA3AF'}}>—</Text>}
             </View>
           )}
           {isGold && (
-            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} data-testid={`total-gp-${row.purity}`}>
+            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} testID={`total-gp-${row.purity}`} data-testid={`total-gp-${row.purity}`}>
               <DhValue value={`AED ${formatNum(row.total_profit)}`} style={{fontSize:11, fontWeight:'700', color:'#1A1A2E'}} />
             </View>
           )}
@@ -112,14 +112,14 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
           <Text style={{flex:1.2, fontSize:11, fontWeight:'800', color:'#1A1A2E'}}>TOTAL</Text>
           <DhValue value={`AED ${formatNum(totals.making_profit)}`} style={{flex:1.8, fontSize:11, fontWeight:'700', color:'#1565C0', textAlign:'right'}} />
           {isGold && (
-            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} data-testid="stone-gp-total">
+            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} testID="stone-gp-total" data-testid="stone-gp-total">
               {Math.abs(totals.stone_profit || 0) > 0.005
                 ? <DhValue value={`AED ${formatNum(totals.stone_profit)}`} style={{fontSize:11, fontWeight:'700', color:'#0F766E'}} />
                 : <Text style={{fontSize:11, fontWeight:'700', color:'#9CA3AF'}}>—</Text>}
             </View>
           )}
           {isGold && (
-            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} data-testid="total-gp-total">
+            <View style={{flex:1.5, alignItems:'flex-end', justifyContent:'center'}} testID="total-gp-total" data-testid="total-gp-total">
               <DhValue value={`AED ${formatNum(totals.total_profit)}`} style={{fontSize:11, fontWeight:'800', color:'#1A1A2E'}} />
             </View>
           )}

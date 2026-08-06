@@ -553,6 +553,23 @@ async def startup_db_client():
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
 
+
+@app.on_event("startup")
+async def _load_gp_thresholds():
+    """pt.112 — restore the saved implausible-GP auto-cap ratio so a director's
+    Settings change survives restarts/redeploys. Defaults to 0.85 if unset."""
+    try:
+        from database import db as _db
+        from helpers.gp_expr import set_gp_plausible_ratio
+        cfg = await _db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
+        cap = (cfg or {}).get("auto_cap_gp_pct")
+        if cap:
+            if set_gp_plausible_ratio(float(cap) / 100.0):
+                logger.info(f"GP auto-cap ratio loaded from settings: {cap}%")
+    except Exception as e:
+        logger.warning(f"Could not load GP thresholds at startup: {e}")
+
+
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()

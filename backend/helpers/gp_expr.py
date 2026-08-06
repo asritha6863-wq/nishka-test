@@ -243,3 +243,38 @@ def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None
             },
         }
     }
+
+
+
+# ============================================================================
+# pt.112 — LIVE-TUNABLE plausibility ratio (Admin → Settings → GP Thresholds)
+# ----------------------------------------------------------------------------
+# The two module-level expressions above bake GP_PLAUSIBLE_RATIO into a shared
+# [ratio, "$$netAmt"] list. Every consumer imports these dicts BY REFERENCE, so
+# mutating that list IN PLACE updates the guard everywhere at once — no per-call-
+# site refactor across the ~80 usages. build_incentive_gp_expr() already reads
+# the module global at call time, so it picks up the new value automatically.
+# ============================================================================
+_SAFE_CEIL = SAFE_GP_EXPR["$let"]["in"]["$let"]["vars"]["ceil"]["$multiply"]
+_GUARDED_CEIL = GUARDED_RAW_GP_EXPR["$let"]["in"]["$let"]["vars"]["ceil"]["$multiply"]
+
+
+def set_gp_plausible_ratio(ratio) -> bool:
+    """Update the implausible-GP guard ratio live (0 < r <= 1). Returns True on
+    success. Mutates the shared ceil lists in place (visible to all importers)
+    and the module global (used by build_incentive_gp_expr)."""
+    global GP_PLAUSIBLE_RATIO
+    try:
+        r = float(ratio)
+    except (TypeError, ValueError):
+        return False
+    if not (0 < r <= 1):
+        return False
+    GP_PLAUSIBLE_RATIO = r
+    _SAFE_CEIL[0] = r
+    _GUARDED_CEIL[0] = r
+    return True
+
+
+def get_gp_plausible_ratio() -> float:
+    return GP_PLAUSIBLE_RATIO

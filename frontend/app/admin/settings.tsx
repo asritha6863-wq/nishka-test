@@ -45,22 +45,33 @@ export default function AdminSettings() {
   const [savingWeights, setSavingWeights] = useState(false);
   const [weightsChanged, setWeightsChanged] = useState(false);
 
+  // GP Thresholds state (pt.112)
+  const [gpThresholds, setGpThresholds] = useState<{ warn_gp_pct: number; auto_cap_gp_pct: number }>({ warn_gp_pct: 60, auto_cap_gp_pct: 85 });
+  const [gpDefaults, setGpDefaults] = useState<{ warn_gp_pct: number; auto_cap_gp_pct: number }>({ warn_gp_pct: 60, auto_cap_gp_pct: 85 });
+  const [savingGp, setSavingGp] = useState(false);
+  const [gpChanged, setGpChanged] = useState(false);
+
   useEffect(() => {
     loadData();
   }, []);
 
   const loadData = async () => {
     try {
-      const [branchesRes, deptsRes, formsRes, weightsRes] = await Promise.all([
+      const [branchesRes, deptsRes, formsRes, weightsRes, gpRes] = await Promise.all([
         api.get('/branches', { params: { include_inactive: true } }),
         api.get('/departments'),
         api.get('/forms'),
         api.get('/settings/score-weights'),
+        api.get('/settings/gp-thresholds'),
       ]);
       setBranches(branchesRes.data);
       setDepartments(deptsRes.data);
       setForms(formsRes.data);
       setScoreWeights(weightsRes.data.weights || {});
+      if (gpRes?.data) {
+        setGpThresholds({ warn_gp_pct: gpRes.data.warn_gp_pct, auto_cap_gp_pct: gpRes.data.auto_cap_gp_pct });
+        if (gpRes.data.defaults) setGpDefaults(gpRes.data.defaults);
+      }
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -111,6 +122,47 @@ export default function AdminSettings() {
       alert('Score weights reset to defaults');
     } catch (error) {
       alert('Error resetting weights');
+    }
+  };
+
+  // ── GP Thresholds handlers (pt.112) ──
+  const updateGpField = (key: 'warn_gp_pct' | 'auto_cap_gp_pct', value: string) => {
+    const n = parseFloat(value);
+    setGpThresholds(prev => ({ ...prev, [key]: isNaN(n) ? 0 : n }));
+    setGpChanged(true);
+  };
+
+  const handleSaveGp = async () => {
+    const { warn_gp_pct, auto_cap_gp_pct } = gpThresholds;
+    if (!(warn_gp_pct > 0 && warn_gp_pct <= 100) || !(auto_cap_gp_pct > 0 && auto_cap_gp_pct <= 100)) {
+      alert('Both percentages must be between 1 and 100.');
+      return;
+    }
+    if (warn_gp_pct > auto_cap_gp_pct) {
+      alert('Warn % cannot be greater than Auto-cap %.');
+      return;
+    }
+    setSavingGp(true);
+    try {
+      await api.put('/settings/gp-thresholds', { warn_gp_pct, auto_cap_gp_pct });
+      alert('GP thresholds saved. The auto-cap applies live to all reports.');
+      setGpChanged(false);
+    } catch (error: any) {
+      alert(error.response?.data?.detail || 'Error saving GP thresholds');
+    } finally {
+      setSavingGp(false);
+    }
+  };
+
+  const handleResetGp = async () => {
+    if (Platform.OS === 'web' && !window.confirm('Reset GP thresholds to defaults (60% / 85%)?')) return;
+    try {
+      const res = await api.post('/settings/gp-thresholds/reset');
+      setGpThresholds({ warn_gp_pct: res.data.warn_gp_pct, auto_cap_gp_pct: res.data.auto_cap_gp_pct });
+      setGpChanged(false);
+      alert('GP thresholds reset to defaults.');
+    } catch (error) {
+      alert('Error resetting GP thresholds');
     }
   };
 
@@ -407,6 +459,81 @@ export default function AdminSettings() {
               </View>
             </View>
           )}
+        </View>
+
+        {/* GP Thresholds Section (pt.112) */}
+        <View style={styles.section} data-testid="gp-thresholds-section" testID="gp-thresholds-section">
+          <View style={styles.sectionHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>GP Thresholds</Text>
+              <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 4 }}>
+                Tune the Gross Profit safeguards used across every sales report
+              </Text>
+            </View>
+          </View>
+
+          <View style={{ gap: 18, paddingHorizontal: 4 }}>
+            <View style={styles.gpRow}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={styles.weightLabel}>Upload warning</Text>
+                <Text style={styles.gpHint}>Flag any invoice whose Profit exceeds this % of its sale (shown while uploading).</Text>
+              </View>
+              <View style={styles.weightInputWrapper}>
+                <TextInput
+                  style={styles.weightInput}
+                  value={String(gpThresholds.warn_gp_pct)}
+                  onChangeText={(v) => updateGpField('warn_gp_pct', v)}
+                  keyboardType="numeric"
+                  maxLength={3}
+                  data-testid="gp-warn-input"
+                  testID="gp-warn-input"
+                />
+                <Text style={styles.weightPercent}>%</Text>
+              </View>
+            </View>
+
+            <View style={styles.gpRow}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={styles.weightLabel}>Auto-cap (corrupt rows)</Text>
+                <Text style={styles.gpHint}>Invoices with GP above this % of sale are treated as corrupt and neutralised in every GP report. Applies instantly.</Text>
+              </View>
+              <View style={styles.weightInputWrapper}>
+                <TextInput
+                  style={styles.weightInput}
+                  value={String(gpThresholds.auto_cap_gp_pct)}
+                  onChangeText={(v) => updateGpField('auto_cap_gp_pct', v)}
+                  keyboardType="numeric"
+                  maxLength={3}
+                  data-testid="gp-cap-input"
+                  testID="gp-cap-input"
+                />
+                <Text style={styles.weightPercent}>%</Text>
+              </View>
+            </View>
+
+            <View style={styles.weightActions}>
+              <TouchableOpacity style={styles.weightResetBtn} onPress={handleResetGp} data-testid="gp-reset-btn" testID="gp-reset-btn">
+                <Ionicons name="refresh" size={16} color={Colors.textSecondary} />
+                <Text style={styles.weightResetBtnText}>Reset ({gpDefaults.warn_gp_pct}% / {gpDefaults.auto_cap_gp_pct}%)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.weightSaveBtn, !gpChanged && { opacity: 0.5 }]}
+                onPress={handleSaveGp}
+                disabled={savingGp || !gpChanged}
+                data-testid="gp-save-btn"
+                testID="gp-save-btn"
+              >
+                {savingGp ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <>
+                    <Ionicons name="save" size={16} color="#fff" />
+                    <Text style={styles.weightSaveBtnText}>Save GP Thresholds</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
 
         {/* Danger Zone */}
@@ -904,6 +1031,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 8,
+  },
+  gpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  gpHint: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 15,
   },
   weightResetBtn: {
     flexDirection: 'row',

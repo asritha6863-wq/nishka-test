@@ -1547,7 +1547,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
             {config.items.map((item: any, idx: number) => {
               // Section divider (e.g. "Gold GP by Branch")
               if (item.type === 'section') {
-                return <Text key={item.name + idx} style={{fontSize:12, fontWeight:'800', color:'#8B1A3A', marginTop:16, marginBottom:6}} data-testid={`section-${item.name}`}>{item.name}</Text>;
+                return <Text key={item.name + idx} style={{fontSize:12, fontWeight:'800', color:'#8B1A3A', marginTop:16, marginBottom:6}} testID={`section-${item.name}`} data-testid={`section-${item.name}`}>{item.name}</Text>;
               }
               // Render purity table for gold or studded
               if (item.type === 'purity_table') {

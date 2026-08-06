@@ -384,3 +384,80 @@ async def update_admin_tab_access(update: AdminTabAccessUpdate):
     )
     return {"employee_ids": ids, "message": "Admin tab access updated successfully."}
 
+
+
+# ========== GP THRESHOLDS (pt.112) ==========
+# Two finance-tunable limits used across the Sales GP engine:
+#   • warn_gp_pct     — upload warning: flag any invoice whose Profit exceeds
+#                       this % of its sale (surfaced in the pre-upload report).
+#   • auto_cap_gp_pct — the implausible-GP guard: invoices whose GP exceeds this
+#                       % of sale are treated as corrupt and neutralised in ALL
+#                       GP reports (dashboard, PDF/Excel, incentives). Applied
+#                       LIVE via helpers.gp_expr.set_gp_plausible_ratio().
+DEFAULT_GP_THRESHOLDS = {"warn_gp_pct": 60, "auto_cap_gp_pct": 85}
+
+
+async def get_gp_thresholds():
+    rec = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
+    if not rec:
+        return dict(DEFAULT_GP_THRESHOLDS)
+    return {
+        "warn_gp_pct": rec.get("warn_gp_pct", DEFAULT_GP_THRESHOLDS["warn_gp_pct"]),
+        "auto_cap_gp_pct": rec.get("auto_cap_gp_pct", DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"]),
+    }
+
+
+class GpThresholdsUpdate(BaseModel):
+    warn_gp_pct: Optional[float] = None
+    auto_cap_gp_pct: Optional[float] = None
+
+
+@router.get("/settings/gp-thresholds")
+async def get_gp_thresholds_settings():
+    cfg = await get_gp_thresholds()
+    return {
+        **cfg,
+        "defaults": DEFAULT_GP_THRESHOLDS,
+        "description": {
+            "warn_gp_pct": "Upload warning: flag any invoice whose Profit exceeds this % of its sale.",
+            "auto_cap_gp_pct": "Auto-cap: invoices whose GP exceeds this % of sale are treated as corrupt and neutralised in all GP reports.",
+        },
+    }
+
+
+@router.put("/settings/gp-thresholds")
+async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
+    cur = await get_gp_thresholds()
+    warn = update.warn_gp_pct if update.warn_gp_pct is not None else cur["warn_gp_pct"]
+    cap = update.auto_cap_gp_pct if update.auto_cap_gp_pct is not None else cur["auto_cap_gp_pct"]
+    for label, v in (("Warn %", warn), ("Auto-cap %", cap)):
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"{label} must be a number.")
+        if not (0 < fv <= 100):
+            raise HTTPException(status_code=400, detail=f"{label} must be between 1 and 100.")
+    if float(warn) > float(cap):
+        raise HTTPException(status_code=400, detail="Warn % cannot be greater than Auto-cap %.")
+    await db.settings.update_one(
+        {"setting_type": "gp_thresholds"},
+        {"$set": {
+            "setting_type": "gp_thresholds",
+            "warn_gp_pct": float(warn),
+            "auto_cap_gp_pct": float(cap),
+            "updated_at": datetime.utcnow().isoformat(),
+        }},
+        upsert=True,
+    )
+    from helpers.gp_expr import set_gp_plausible_ratio
+    set_gp_plausible_ratio(float(cap) / 100.0)
+    return {"warn_gp_pct": float(warn), "auto_cap_gp_pct": float(cap),
+            "message": "GP thresholds updated. Auto-cap applied live to all reports."}
+
+
+@router.post("/settings/gp-thresholds/reset")
+async def reset_gp_thresholds():
+    await db.settings.delete_one({"setting_type": "gp_thresholds"})
+    from helpers.gp_expr import set_gp_plausible_ratio
+    set_gp_plausible_ratio(DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"] / 100.0)
+    return {**DEFAULT_GP_THRESHOLDS, "message": "GP thresholds reset to defaults."}

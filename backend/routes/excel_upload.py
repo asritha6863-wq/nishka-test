@@ -1173,7 +1173,7 @@ def _issue_sample(key, row_no, info):
     return {"row": row_no, "branch": info["branch"], "invoice": info["invoice"]}
 
 
-def _detect_row_issues(row, col_map, file_type):
+def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
     """Detect data-quality issues for ONE JewelStep Excel data row. Returns
     ``(issue_keys, info)`` or ``None`` for blank / "TOTAL" spacer rows. Shared
     by /validate (counts + samples) and /rejected-rows-csv (full rows) so the
@@ -1238,7 +1238,7 @@ def _detect_row_issues(row, col_map, file_type):
     if not (f.get("article_raw") or "").strip():
         issue_keys.append("blank_article")
     _hg_net = f["net_amount"] or 0
-    if _hg_net > 0 and f["profit"] > 0.60 * _hg_net:
+    if _hg_net > 0 and f["profit"] > warn_ratio * _hg_net:
         issue_keys.append("high_gp")
 
     info = {
@@ -1288,6 +1288,12 @@ async def validate_excel(file: UploadFile = File(...)):
         col_map = build_col_map(headers)
         file_type = detect_file_type(headers)
 
+        # pt.112 — tunable GP thresholds (Admin → Settings → GP Thresholds).
+        _gp_cfg = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
+        _warn_pct = float((_gp_cfg or {}).get("warn_gp_pct", 60))
+        _cap_pct = float((_gp_cfg or {}).get("auto_cap_gp_pct", 85))
+        _warn_ratio = _warn_pct / 100.0
+
         MAX_SAMPLES = 5
         issues: dict = {}
 
@@ -1312,7 +1318,7 @@ async def validate_excel(file: UploadFile = File(...)):
             ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
             start=header_row_idx + 1,
         ):
-            res = _detect_row_issues(row, col_map, file_type)
+            res = _detect_row_issues(row, col_map, file_type, _warn_ratio)
             if res is None:
                 continue
             issue_keys, info = res
@@ -1340,6 +1346,14 @@ async def validate_excel(file: UploadFile = File(...)):
             key=lambda x: (0 if x["severity"] == "warning" else 1, -x["count"]),
         )
         has_blocking = valid_rows == 0
+
+        # pt.112 — reflect the LIVE thresholds in the high-GP flag's wording.
+        for _it in issue_list:
+            if _it["key"] == "high_gp":
+                _it["label"] = (
+                    f"Rows whose Profit is over {_warn_pct:.0f}% of the sale — verify the source "
+                    f"(rows over {_cap_pct:.0f}% are auto-capped in GP reports)"
+                )
 
         return {
             "ok": not has_blocking,
@@ -1394,6 +1408,9 @@ async def rejected_rows_csv(file: UploadFile = File(...)):
         col_map = build_col_map(headers)
         file_type = detect_file_type(headers)
 
+        _gp_cfg = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
+        _warn_ratio = float((_gp_cfg or {}).get("warn_gp_pct", 60)) / 100.0
+
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow([
@@ -1405,7 +1422,7 @@ async def rejected_rows_csv(file: UploadFile = File(...)):
             ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
             start=header_row_idx + 1,
         ):
-            res = _detect_row_issues(row, col_map, file_type)
+            res = _detect_row_issues(row, col_map, file_type, _warn_ratio)
             if res is None:
                 continue
             issue_keys, info = res
