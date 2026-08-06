@@ -1,3 +1,5 @@
+> **pt.107.1 fix (2026-06):** `/walk-ins/branch-employees` now filters `is_active: {$ne: False}` so RESIGNED/inactive staff no longer appear in the Entry 'ATTENDED BY' selector or the Assign-Logger dropdown (KARAMA 25→19 active). Verified via testing_agent iteration_303 (100%, `test_v303_active_staff_filter.py`).
+
 # Nishka One — Product Requirements Document
 
 > **Latest (2026-06 fork, pt.107 — Stock Turn RBAC + calendar + carat template + Walk-Ins AI cache + per-staff Conversion):** 5 user-requested items, all verified 100% via testing_agent iteration_302 (backend 14/14 pytest `test_stock_turn_rbac_walkins_v107.py` + frontend all flows, 0 issues) plus curl + screenshots.
