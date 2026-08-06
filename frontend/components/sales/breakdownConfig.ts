@@ -101,6 +101,7 @@ export function getBreakdownConfig(type: string, kpi: any) {
             .map(([purity, v]: [string, any]) => ({
               purity,
               making_profit: v.making_profit || 0,
+              stone_profit: v.stone_profit || 0,
               making_pct: v.making_profit_pct || 0,
               discount: v.discount || 0,
               discount_pct: v.discount_pct || 0,
