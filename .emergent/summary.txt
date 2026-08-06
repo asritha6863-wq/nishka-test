@@ -1,132 +1,125 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements involve enhancements to the newly built Stock Turn feature (inventory velocity), resolving reporting scope bugs for unassigned staff, introducing unit-aware inventory (carats for diamonds, grams for metal), and adding configurable turn targets and diamond valuation.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focused on implementing a robust Attended vs. Billed conversion tracking system for retail staff within the Walk-Ins module, along with RBAC permission gating and Calendar date pickers for the Stock Turn module.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). The platform has a highly comprehensive Stock Turn module. It has been recently enhanced to auto-assign unassigned retail staff to their store directors, display unit-aware measurements (grams for metal, carats for Diamond Jewellery), handle Gold Coins & Bars (GCGB) appropriately with bullion-specific visual tags and insights, and compute proposed stock pre-fills dynamically. 
+**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). The app features an advanced Stock Turn module (now fully RBAC-gated with calendar pickers and configurable carat targets). The Walk-Ins module has been massively upgraded: it now tracks which specific staff member attended a walk-in group, matches this against their actual imported sales bills, and computes personal conversion rates. It includes a Staff Conversion Leaderboard, Needs Coaching nudges, a Quick-Undo feature for mistaken logs, and a My Conversion dashboard widget for individual staff. AI insights are now cached for performance.
 
 **Last working item**:
-    - Last item agent was working: The agent was implementing the latest batch of 3 enhancements: Carat Turn Goals (configurable turn targets per category), One-Tap Assign (clickable unassigned-staff badge to instantly auto-assign staff), and Stone Value View (diamond stock value insight based on ~11,148 AED/ct). The backend logic, endpoints, and DB integrations were completed and tested via curl. The agent was in the process of injecting the final UI replacements into the mobile frontend () to render the goal-relative turn colors and the stone-value note when the session ended.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N (Backend curl tests passed, but frontend verification and testing_agent for this final batch are pending).
-    - Which testing method agent to use? testing_agent
+    - Last item agent was working: The agent applied a UX logic fix ( flag) to the new Staff Conversion analytics. If a staff member has many imported bills but 0 (or very few) tagged walk-ins, the system previously calculated absurd conversion rates (e.g., 14900%). The fix suppresses these anomalies, showing a — and a note that walk-in tagging coverage is too low to calculate a valid rate.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y (Verified via backend curl and frontend screenshot).
+    - Which testing method agent to use?: NA (Testing is already done, testing agent was heavily utilized immediately prior to this fix).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  None. (The reported bug regarding Shinoj/HR being unable to set Pradeep's targets was successfully resolved and verified in Iteration 299).
+  None. (Bugs regarding resigned staff showing in dropdowns and the absurd conversion percentage calculations were successfully fixed and verified).
 
 **In progress Task List**:
- Task Detail:
-  - Task 1: Complete and verify the final 3 enhancements (Carat Turn Goals, One-Tap Assign, Stone Value View).
-     - Where to resume: The agent just completed a sequence of  operations on . You need to ensure the portal Admin UI ( and ) is also updated if necessary, run a frontend build check, capture a screenshot of the new UI features, and call the  to run a comprehensive end-to-end test on this batch.
-     - What will be achieved with this? Admins can set dynamic target turns, branch directors can see the stock value of diamonds, and unassigned staff can be fixed with one click.
-     - Status: TESTING PENDING
-     - Should Test frontend/backend/both after fix? Both (via testing_agent).
-     - Blocked on something: None.
+  None. All requested features and approved enhancements from the previous session were completed.
 
-**Upcoming and Future Tasks**
+**Upcoming and Future Tasks**:
     Upcoming Tasks:
     - Task 1: Production Password Policy: Make the app enforce stronger passwords instead of the date-of-birth default when going live. (P1)
     - Task 2: Trusted Devices: Add a manage trusted devices shortcut on employee cards for faster login management. (P2)
     - Task 3: Weekly Target Nudge: Turn on the automatic weekly email reminding directors about staff still missing targets. (P2)
 
-**Completed work in this session**
-- Verified Gold Coins & Bars (GCGB) are natively included in the Stock Turn. (DONE)
-- Bullion Tag: Added BULLION callout pill next to Gold Coins & Bars. (DONE)
-- Bug Fix (Target Setting): Auto-assigned unassigned branch staff (like Pradeep) to their respective store directors so they appear on target grids. (DONE)
-- Proposal Prefill Helper: Updated Excel template to suggest proposed stock based on annualized sales divided by target turn. (DONE)
-- Bullion Turn Note: Added insight text (moving fast / turning steadily / overstocked) explicitly for bullion. (DONE)
-- Unit-Aware Stock Turn: Diamond Jewellery now measures in carats () using the  field, while other items remain in grams (). Branch headers now show split totals (e.g., g metal · ct stone). (DONE)
-- Unassigned Staff Badge: Added a badge in Branch Management highlighting branches with staff missing a director assignment. (DONE)
+**Completed work in this session**:
+- pt.106: Turn Goals config UI (mobile & portal), One-Tap Assign wiring, and admin stone value override. (DONE)
+- pt.107: Stock Turn RBAC gating & dedicated Upload permission (OFF for directors by default). (DONE)
+- pt.107: Added native pop-up Calendar Pickers (From/To) to Stock Turn mobile UI. (DONE)
+- pt.107: Walk-in AI Insights caching implemented (prevents GPT from re-running on every tab switch). (DONE)
+- pt.107: Walk-in Attended By staff tagging added to live logger, with backend tracking. (DONE)
+- Bug Fix: Filtered out resigned/inactive staff from the  dropdown list. (DONE)
+- pt.108: Added My Conversion widget to employee dashboards. (DONE)
+- pt.108: Created Staff Conversion Leaderboard with Top Closer highlight and Needs Coaching nudges. (DONE)
+- pt.108: Added Quick-Undo button to recent live-feed pills for mistagged walk-ins. (DONE)
+- Bug Fix:  guard logic to prevent >100% conversion anomalies when bills exceed tagged walk-ins. (DONE)
 
-**Earlier issues found/mentioned but not fixed**
-None.
+**Earlier issues found/mentioned but not fixed**:
+  None.
 
-**Known issue recurrence from previous fork**
+**Known issue recurrence from previous fork**:
   - Issue recurrence in previous fork: The user deploys the frontend directly to Render. The Render URLs in  and  are hardcoded for production. DO NOT attempt to fix or change these to the preview environment URL.
   - Recurrence count: 0
   - Status: RESOLVED
 
-**Code Architecture**
+**Code Architecture**:
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal.
 
-**Key Technical Concepts**
+**Key Technical Concepts**:
 - Token-less app relying strictly on RBAC  caller-checks.
-- Unit-aware metrics: The app strictly treats Diamond Jewellery () in carats and all other lines (Gold, Platinum) in grams. They are segregated in branch headers.
-- **Data Taxonomy Rule**: Never use the  field from the database directly; group by  and map it using  (e.g., GJW -> Gold Jewellery).
-- Timezone operations must use the UAE timezone helper ().
-- Testing in React Native Web: Always use  instead of  on React Native elements.
+- Unit-aware metrics: Diamond Jewellery () measured in carats (), other items in grams ().
+- Testing in React Native Web: Always use  instead of  on React Native elements.  does not reliably forward to the web DOM in this Expo setup.
+- Walk-ins Conversion Logic: Conversion is ( / ). It requires the new  check to prevent mathematically impossible percentages during the transition period where old bills exist but new walk-in tagging just started.
 
-**key DB schema**
-  - : Product-level rows with ,  (used for DJW), , , , , Wed Aug  5 14:20:42 UTC 2026.
-  - : Tracks employee profiles.  is now strictly enforced and inherited from branch masters for retail staff.
+**key DB schema**:
+  - : Now includes  (employee ID) to track who served the customer.
+  - : Controls RBAC access to specific app tiles (like ).
 
-**changes in tech stack**
-  - None
+**changes in tech stack**:
+  - None.
 
-**All files of reference**
-  -  (Unit-awareness, configurable goals, exports)
-  -  (Mobile UI for Stock turn, goals, and values)
-  -  (Portal UI for stock turn)
-  -  (Bulk/one-tap assigning logic)
-  -  (Unassigned branch counts endpoint)
-  -  (Branch management UI)
-  -  (Created unit tests)
+**All files of reference**:
+  -  (Created: Houses the Leaderboard and Coaching alerts)
+  -  (Created: Dashboard widget for individual staff)
+  -  (Analytics logic, live entries, AI caching)
+  -  (Calendar picker UI, Route guarding)
+  -  (RBAC definitions)
 
 **Areas that need refactoring**:
-  - None currently identified.
+  - None currently identified. Code is clean and modular.
 
-**key api endpoints**
-  - 
-  - 
-  - 
-  -  (One-tap assign endpoint)
-  -  (For configuring , , )
+**key api endpoints**:
+  -  (Personal dashboard stats)
+  -  (Leaderboard and coaching data)
+  -  (Now accepts )
+  -  (Used for Quick-Undo)
 
-**Critical Info for New Agent**
+**Critical Info for New Agent**:
+- **Safety Mode in Preview**: The  endpoint (used by Quick-Undo) is blocked by  in the preview environment to prevent accidental data deletion. It will return a 403 with a hint in the preview pod, but works correctly in production. If you need to test deletion, do it directly via MongoDB CLI.
 - **Deployment Safety**: Do not modify the deployment URLs in the frontend codebase. They are configured for the user's specific live environment on Render.
-- **Unit Awareness**: Remember that branch totals cannot add carats and grams together. All UI layers must reflect split aggregates. 
-- **Stock Value**: Diamond stock value uses a derived dynamic value of 11,148 AED per carat based on  history.
+- **React Native Web Attributes**: Continue using  for any new frontend components.  fails to query correctly in this project's test environment.
 
-**documents and test reports created in this job**
-  - 
-  - 
-  -  (Updated with new pt. 104 and pt. 105 decisions).
-  - 
+**documents and test reports created in this job**:
+  -  (pt.106)
+  -  (pt.107)
+  -  (Resigned staff bug fix)
+  -  (pt.108 Walk-in analytics)
+  -  (Updated with pt.106, pt.107, and pt.108 completions)
 
-**Last 10 User Messages and any pending HUMAN messages** 
- 1. (User) Asked if GCGB (Gold Coins) should stay in Stock Turn.
- 2. (Agent) Verified it is inherently tracked and confirmed it should stay. 
- 3. (User) Provided specific instructions: Add Bullion Tag, Fix bug where Shinoj/HR can't set Pradeep's target, Add Proposal Prefill Helper, Add Bullion turn note.
- 4. (Agent) Investigated bug, identified Pradeep had no  assigned. Proposed fixing by auto-assigning staff based on branch masters.
- 5. (User) Approved auto-assign, requested higher bar for bullion turn, approved prefill calculation methodology.
- 6. (Agent) Implemented bug fix (auto-assign) and bullion/prefill enhancements. Ran testing_agent which scored 100%. 
- 7. (User) Requested Unassigned Staff Badge in branch management and switching Diamond metrics to carats.
- 8. (Agent) Implemented Diamond unit-awareness (carats) and unassigned badge. Ran testing agent which scored 100%.
- 9. (User) Requested 3 new features: Carat Turn Goals (configurable), One-Tap Assign (clickable badge to resolve gaps), and Stone Value View (diamond stock value).
- 10. (Agent) Implemented the backend logic for these features, verified endpoints, and was updating the mobile frontend  when the session ended. No tests run yet for this batch.
+**Last 10 User Messages and any pending HUMAN messages**:
+ 1. (User) Asked 4 questions regarding Stock Turn RBAC, template labeling, calendar UI, and Walk-in AI caching. Requested a major feature: Per-staff Walk-in vs. Bill conversion tracking. 
+ 2. (Agent) Used  to confirm scope of the 4 items and the new feature.
+ 3. (User) Confirmed all items, instructed agent to build the per-staff conversion feature.
+ 4. (Agent) Asked clarifying questions on how walk-ins are tagged and how bills are matched.
+ 5. (User) Provided logic: Logger taps staff name, bills auto-match via existing  field, and UI lives in a new Walk-Ins tab.
+ 6. (Agent) Implemented and verified the massive batch of features. 
+ 7. (User) Reported bug: Resigned staff showing in the Attended By dropdown. Asked where to view the new reports.
+ 8. (Agent) Fixed bug, explained report locations, and suggested 4 UX enhancements (Card, Leaderboard, Nudge, Undo).
+ 9. (User) Approved all 4 enhancements with instructions to please do all this dont repeat asking same thing.
+ 10. (Agent) Implemented all 4 enhancements, verified them via testing agent, patched a mathematical anomaly (), and finished the task. No pending questions.
 
-**Project Health Check:**
-- Broken: None
+**Project Health Check**:
+- Broken: None.
 - Mocked: Email endpoints.
 
-**3rd Party Integrations** 
+**3rd Party Integrations**:
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
-**Testing status**
-  - Testing agent used after significant changes: YES (For pt. 104 and pt. 105. NO for the final pt. 106 batch).
+**Testing status**:
+  - Testing agent used after significant changes: YES (Extensively used, Iterations 301, 302, 303, 304).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: 
-  - Known regressions: None
+  - Test files created: None explicitly created in this session, relied on existing backend pytest suites and E2E testing_agent capabilities.
+  - Known regressions: None.
 
-**Credentials to test flow:**
+**Credentials to test flow**:
 - SuperAdmin:  / 
-- Manager:  / 
-- Director (HAMDAN):  /  (SUNAND)
-- Director (KARAMA):  /  (SHINOJ)
+- Manager (Karama):  / 
+- Manager (Safari):  / 
 - HR:  / 
 
-**What agent forgot to execute**
-The agent completed the code updates for the mobile frontend () for the final feature batch (Turn Goals, One Tap Assign, Stone Value) but context cut out before it could apply any necessary changes to the Admin Portal ( and ). It also forgot to take a screenshot and run the  to verify this final batch.</analysis>
+**What agent forgot to execute**:
+Nothing. The agent successfully fulfilled all requested features, applied proactive UX safeguards, cleaned up all database test artifacts, and updated the PRD. Await the user's next command.</analysis>

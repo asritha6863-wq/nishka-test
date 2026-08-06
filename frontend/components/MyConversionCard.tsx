@@ -36,6 +36,7 @@ export const MyConversionCard: React.FC = () => {
   if (!data || (!(data.attended_groups > 0) && !(data.bills > 0))) return null;
 
   const rate = data.conversion_rate;
+  const coverageLow = !!data.coverage_low;
   return (
     <TouchableOpacity
       activeOpacity={0.85}
@@ -60,13 +61,15 @@ export const MyConversionCard: React.FC = () => {
           <Text style={{ fontSize: 10, color: '#94A3B8' }}>Billed</Text>
         </View>
         <View style={{ alignItems: 'center' }}>
-          <Text style={{ fontSize: 24, fontWeight: '800', color: convColor(rate) }} testID="mc-conversion">{rate == null ? '—' : `${rate}%`}</Text>
+          <Text style={{ fontSize: 24, fontWeight: '800', color: coverageLow ? '#94A3B8' : convColor(rate) }} testID="mc-conversion">{coverageLow || rate == null ? '—' : `${rate}%`}</Text>
           <Text style={{ fontSize: 10, color: '#94A3B8' }}>Conversion</Text>
         </View>
       </View>
-      {data.attended_groups === 0 && data.bills > 0 && (
+      {coverageLow && (
         <Text style={{ fontSize: 10.5, color: '#94A3B8', textAlign: 'center', marginTop: 10, lineHeight: 15 }}>
-          Ask your logger to tag you on walk-ins so your conversion % appears.
+          {data.attended_groups > 0
+            ? 'Conversion % sharpens as your logger tags you on more walk-ins.'
+            : 'Ask your logger to tag you on walk-ins so your conversion % appears.'}
         </Text>
       )}
     </TouchableOpacity>

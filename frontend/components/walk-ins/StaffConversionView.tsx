@@ -46,9 +46,10 @@ export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employ
   const s = data?.summary || {};
   const staff: any[] = data?.staff || [];
   const overall = s.overall_conversion;
+  const coverageLow = !!s.coverage_low;
+  const showConv = (rate: number | null, low: boolean) => (low || rate == null ? '—' : `${rate}%`);
   const top = s.top_closer;
   const coaching = staff.filter((x) => x.needs_coaching);
-  // Leaderboard: rank staff who have a conversion% (attended >=3 handled server-side via 'rank')
   const ranked = [...staff].filter((x) => x.rank).sort((a, b) => a.rank - b.rank);
 
   return (
@@ -120,10 +121,17 @@ export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employ
             <Text style={{ fontSize: 10, color: WColors.textLight }}>Billed</Text>
           </View>
           <View style={{ alignItems: 'center' }}>
-            <Text style={{ fontSize: 26, fontWeight: '800', color: convColor(overall) }} testID="sc-overall-conversion">{overall == null ? '—' : `${overall}%`}</Text>
+            <Text style={{ fontSize: 26, fontWeight: '800', color: coverageLow ? WColors.textLight : convColor(overall) }} testID="sc-overall-conversion">{showConv(overall, coverageLow)}</Text>
             <Text style={{ fontSize: 10, color: WColors.textLight }}>Conversion</Text>
           </View>
         </View>
+        {coverageLow && (
+          <Text style={{ fontSize: 10.5, color: WColors.textLight, textAlign: 'center', marginTop: 8, lineHeight: 15 }} testID="sc-coverage-note">
+            {s.total_attended_groups > 0
+              ? `Only ${s.total_attended_groups} walk-in${s.total_attended_groups === 1 ? '' : 's'} tagged vs ${s.total_bills_matched} bills — conversion % sharpens as staff tagging catches up with billing.`
+              : 'No walk-ins tagged to staff yet. On the Entry tab, pick the attending staff before logging a group, and conversion % will appear here.'}
+          </Text>
+        )}
       </View>
 
       {/* Per-staff leaderboard table */}
@@ -152,9 +160,9 @@ export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employ
               <Text style={{ flex: 1, fontSize: 14, fontWeight: '700', color: WColors.primary, textAlign: 'center' }}>{r.attended_groups}</Text>
               <Text style={{ flex: 1, fontSize: 14, fontWeight: '700', color: '#10B981', textAlign: 'center' }}>{r.bills}</Text>
               <View style={{ flex: 1, alignItems: 'center' }}>
-                <View style={{ backgroundColor: `${convColor(r.conversion_rate)}22`, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 }}>
-                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: convColor(r.conversion_rate) }}>
-                    {r.conversion_rate == null ? '—' : `${r.conversion_rate}%`}
+                <View style={{ backgroundColor: r.coverage_low ? '#F1F5F9' : `${convColor(r.conversion_rate)}22`, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: r.coverage_low ? WColors.textLight : convColor(r.conversion_rate) }}>
+                    {showConv(r.conversion_rate, r.coverage_low)}
                   </Text>
                 </View>
               </View>

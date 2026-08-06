@@ -1687,14 +1687,19 @@ async def staff_conversion(
         att = s["attended_groups"]
         s["conversion_rate"] = round(s["bills"] / att * 100, 1) if att > 0 else None
         s["gap"] = att - s["bills"]
+        # pt.108.1 — conversion% is only trustworthy when tagged attends cover the
+        # bills. If bills exceed tagged attends, tagging simply hasn't caught up,
+        # so we mark it low-coverage and the UI shows "—" instead of an absurd %.
+        s["coverage_low"] = bool(att > 0 and s["bills"] > att)
         # pt.108 — coaching flag: attended a meaningful number but converted few.
-        s["needs_coaching"] = bool(att >= 5 and s["conversion_rate"] is not None and s["conversion_rate"] < 30)
+        s["needs_coaching"] = bool(att >= 5 and not s["coverage_low"] and s["conversion_rate"] is not None and s["conversion_rate"] < 30)
         rows.append(s)
     rows.sort(key=lambda x: (x["attended_groups"], x["bills"]), reverse=True)
 
-    # pt.108 — leaderboard: rank by conversion% among staff with enough attended.
+    # pt.108 — leaderboard: rank by conversion% among staff with enough attended
+    # AND sane coverage (skip >100% artifacts so nobody is crowned on noise).
     ranked = sorted(
-        [r for r in rows if r["attended_groups"] >= 3 and r["conversion_rate"] is not None],
+        [r for r in rows if r["attended_groups"] >= 3 and not r["coverage_low"] and r["conversion_rate"] is not None],
         key=lambda x: (x["conversion_rate"], x["bills"]), reverse=True,
     )
     for i, r in enumerate(ranked):
@@ -1705,6 +1710,7 @@ async def staff_conversion(
     tot_att = sum(s["attended_groups"] for s in rows)
     tot_att_cust = sum(s["attended_customers"] for s in rows)
     tot_bills = sum(s["bills"] for s in rows)
+    coverage_low = bool(tot_att > 0 and tot_bills > tot_att) or tot_att == 0
     return {
         "date_from": date_from,
         "date_to": date_to,
@@ -1714,7 +1720,8 @@ async def staff_conversion(
             "total_attended_customers": tot_att_cust,
             "total_bills_matched": tot_bills,
             "unmatched_bills": unmatched_bills,
-            "overall_conversion": round(tot_bills / tot_att * 100, 1) if tot_att > 0 else None,
+            "overall_conversion": (round(tot_bills / tot_att * 100, 1) if tot_att > 0 else None),
+            "coverage_low": coverage_low,
             "top_closer": ({"employee_id": top_closer["employee_id"], "employee_name": top_closer["employee_name"], "conversion_rate": top_closer["conversion_rate"], "bills": top_closer["bills"], "attended_groups": top_closer["attended_groups"]} if top_closer else None),
             "coaching_count": len(coaching),
         },
@@ -1770,6 +1777,7 @@ async def my_conversion(
         "bills": bills,
         "bill_amount": round(bill_amount, 2),
         "conversion_rate": round(bills / attended_groups * 100, 1) if attended_groups > 0 else None,
+        "coverage_low": bool(attended_groups > 0 and bills > attended_groups) or attended_groups == 0,
     }
 
 
