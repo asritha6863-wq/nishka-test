@@ -1125,6 +1125,12 @@ _ISSUE_META = {
     "blank_metal_color": ("info", "Rows with a blank Metal Color — shown as UNKNOWN in the 'By Metal Color' breakdown"),
     "blank_category": ("info", "Rows with a blank Category — shown as GOLD JEWELLERY / uncategorized in the 'By Category' breakdown"),
     "blank_sub_category": ("info", "Rows with a blank Sub-Category — shown as UNCATEGORIZED in the 'By Sub-Category' breakdown"),
+    # pt.111 — quantity / attribute / GP anomalies. Non-blocking; surfaced so
+    # the user can fix the source sheet (or knowingly proceed).
+    "high_pcs": ("warning", "Rows with more than 4 pieces on one item — likely a quantity / parsing error (e.g. 1487 pcs)"),
+    "blank_purity": ("info", "Gold rows with no discernible Purity — shown as OTHER in the purity breakdowns"),
+    "blank_article": ("info", "Rows with a blank Article — bucketed by fallback; the article type may be wrong"),
+    "high_gp": ("warning", "Rows whose Profit is over 60% of the sale — verify the source (rows over 85% are auto-capped in GP reports)"),
 }
 
 # Short, single-line labels used in the downloadable rejected-rows CSV.
@@ -1139,6 +1145,10 @@ _ISSUE_SHORT = {
     "blank_metal_color": "Blank Metal Color (shown as UNKNOWN)",
     "blank_category": "Blank Category (shown as GOLD JEWELLERY / uncategorized)",
     "blank_sub_category": "Blank Sub-Category (shown as UNCATEGORIZED)",
+    "high_pcs": "More than 4 Pcs (possible qty error)",
+    "blank_purity": "Blank Purity (shown as OTHER)",
+    "blank_article": "Blank Article (fallback type)",
+    "high_gp": "Profit over 60% of sale (verify)",
 }
 
 
@@ -1151,6 +1161,12 @@ def _issue_sample(key, row_no, info):
         return {"row": row_no, "branch": info["branch"], "value": info["date"]}
     if key == "implausible_profit":
         return {"row": row_no, "branch": info["branch"], "profit": round(info["profit"], 2), "net_amount": round(info["net_amount"], 2)}
+    if key == "high_gp":
+        return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", ""), "profit": round(info["profit"], 2), "net_amount": round(info["net_amount"], 2), "gp_pct": info.get("gp_pct", 0)}
+    if key == "high_pcs":
+        return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", ""), "pcs": info.get("pcs", 0)}
+    if key in ("blank_purity", "blank_article"):
+        return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", "")}
     if key == "missing_invoice":
         return {"row": row_no, "branch": info["branch"]}
     # missing_date, missing_sales_person, zero_amount
@@ -1214,6 +1230,16 @@ def _detect_row_issues(row, col_map, file_type):
         issue_keys.append("blank_category")
     if not (f.get("sub_category") or "").strip():
         issue_keys.append("blank_sub_category")
+    # pt.111 — quantity / attribute / GP anomalies (all non-blocking).
+    if (f.get("pcs") or 0) > 4:
+        issue_keys.append("high_pcs")
+    if f.get("article_type") in ("GJW", "GCGB") and (f.get("purity") or "OTHER") == "OTHER":
+        issue_keys.append("blank_purity")
+    if not (f.get("article_raw") or "").strip():
+        issue_keys.append("blank_article")
+    _hg_net = f["net_amount"] or 0
+    if _hg_net > 0 and f["profit"] > 0.60 * _hg_net:
+        issue_keys.append("high_gp")
 
     info = {
         "valid": True,
@@ -1226,6 +1252,8 @@ def _detect_row_issues(row, col_map, file_type):
         "profit": f["profit"],
         "is_return": f["is_return"],
         "date_str": f["date_str"],
+        "pcs": f.get("pcs", 1),
+        "gp_pct": round(f["profit"] / (f["net_amount"] or 1) * 100, 1) if (f["net_amount"] or 0) > 0 else 0,
     }
     return (issue_keys, info)
 

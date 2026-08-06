@@ -1938,14 +1938,21 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 purities = branch_gold_purity[branch_name]
                 total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
                 branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
-                br_gold_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                br_gold_data = [["Purity", "Net Amt", "Wt (gm)", "Bills", "%", "Making GP", "Stone GP", "Total GP"]]
                 for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                     if purity == "OTHER" or not isinstance(v, dict):
                         continue
                     pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
-                    br_gold_data.append([purity, _dh_cell(v.get('net_amount', 0), size=8), f"{v.get('gross_wt', 0):,.3f}", str(v.get("bills", 0)), f"{pct:.1f}%"])
+                    _btp = v.get("total_profit")
+                    if _btp is None:
+                        _btp = (v.get("making_profit", 0) or 0) + (v.get("stone_profit", 0) or 0)
+                    br_gold_data.append([
+                        purity, _dh_cell(v.get('net_amount', 0), size=7), f"{v.get('gross_wt', 0):,.3f}",
+                        str(v.get("bills", 0)), f"{pct:.1f}%",
+                        _dh_cell(v.get('making_profit', 0), size=7), _dh_cell(v.get('stone_profit', 0), size=7), _dh_cell(_btp, size=7),
+                    ])
                 if len(br_gold_data) > 1:
-                    t_bgp_top = Table(br_gold_data, colWidths=[50, 100, 80, 40, 50], repeatRows=1)
+                    t_bgp_top = Table(br_gold_data, colWidths=[34, 62, 46, 26, 30, 58, 54, 58], repeatRows=1)
                     t_bgp_top.setStyle(TableStyle([
                         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
                         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),

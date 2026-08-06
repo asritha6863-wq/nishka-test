@@ -8,6 +8,7 @@
 let _salesData = null;
 let _dateRange = null;
 let _branches = [];
+let _saLastReport = {};
 
 async function renderSalesAnalysis(c) {
   c.innerHTML = '<div class="card"><h3>Loading Sales Analysis...</h3></div>';
@@ -192,6 +193,7 @@ function renderValidationReport(type, report, statusDiv) {
   }
   const s = report.summary || {};
   const dr = s.date_range || {};
+  _saLastReport[type] = report;
   let html = '<div style="text-align:left;border:1px solid #e0e0e0;border-radius:8px;padding:12px;margin-top:8px;background:#fff" data-testid="' + type + '-validation-report">';
   html += '<div style="font-weight:700;color:#1a1a2e;font-size:13px"><i class="fa fa-clipboard-list" style="color:#2d6a4f;margin-right:6px"></i>Pre-flight check &mdash; ' + (s.valid_rows || 0) + ' rows ready to save';
   if (dr.from_ddmm && dr.to_ddmm) html += ' <span style="font-weight:400;color:#666">(' + dr.from_ddmm + ' &ndash; ' + dr.to_ddmm + ')</span>';
@@ -210,7 +212,10 @@ function renderValidationReport(type, report, statusDiv) {
         const ex = it.samples.map(function (sm) {
           let t = 'row ' + sm.row;
           if (sm.value !== undefined) t += ' ("' + _saEsc(sm.value) + '")';
+          else if (sm.pcs !== undefined) t += ' (' + sm.pcs + ' pcs)';
+          else if (sm.gp_pct !== undefined) t += ' (' + sm.gp_pct + '% GP)';
           else if (sm.profit !== undefined) t += ' (profit ' + sm.profit + ')';
+          if (sm.invoice) t += ' inv ' + _saEsc(sm.invoice);
           return t;
         }).join(', ');
         li += ' <span style="color:#9ca3af">(e.g. ' + ex + (it.count > it.samples.length ? '&hellip;' : '') + ')</span>';
@@ -224,13 +229,33 @@ function renderValidationReport(type, report, statusDiv) {
   }
 
   html += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">';
-  html += '<button onclick="doSalesUpload(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save ' + (s.valid_rows || 0) + ' rows &rarr;</button>';
+  html += '<button onclick="confirmAndSave(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save ' + (s.valid_rows || 0) + ' rows &rarr;</button>';
   if ((report.total_issue_rows || 0) > 0) {
     html += '<button onclick="downloadRejectedRows(\'' + type + '\')" data-testid="' + type + '-download-issues-btn" style="padding:7px 14px;background:#fff;color:#b45309;border:1px solid #f59e0b;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600"><i class="fa fa-download" style="margin-right:4px"></i>Download issues (CSV)</button>';
   }
   html += '<button onclick="cancelSalesUpload(\'' + type + '\')" data-testid="' + type + '-cancel-upload-btn" style="padding:7px 14px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;font-size:12px">Cancel</button>';
   html += '</div></div>';
   statusDiv.innerHTML = html;
+}
+
+// pt.111 — When the file has rows whose Profit exceeds 60% of the sale
+// (a common source-data / parsing error), warn the user with a confirm
+// dialog before committing — but still let them proceed forcefully.
+function confirmAndSave(type) {
+  const report = _saLastReport[type];
+  let hi = 0;
+  if (report && Array.isArray(report.issues)) {
+    const g = report.issues.find(function (i) { return i.key === 'high_gp'; });
+    if (g) hi = g.count || 0;
+  }
+  if (hi > 0) {
+    const msg = hi + ' invoice row(s) have a Gross Profit above 60% of the sale value.\n\n'
+      + 'This usually points to a data-entry or parsing error in the source Excel. '
+      + '(Rows above 85% are automatically capped in the GP reports, so they will not inflate totals.)\n\n'
+      + 'Click Cancel to fix the sheet and re-upload, or OK to proceed and save anyway.';
+    if (!confirm(msg)) return;
+  }
+  doSalesUpload(type);
 }
 
 function cancelSalesUpload(type) {

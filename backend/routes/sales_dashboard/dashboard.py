@@ -846,6 +846,11 @@ async def get_dashboard_v2(
                     "_id": {"branch": "$branch", "purity": "$purity"},
                     "net_amount": {"$sum": "$net_amount"},
                     "gross_wt": {"$sum": "$gross_wt"},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+                    "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+                    "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
                     "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
                 {"$sort": {"net_amount": -1}}
@@ -1253,10 +1258,20 @@ async def get_dashboard_v2(
         purity = item["_id"]["purity"] or "OTHER"
         if br not in branch_gold_purity:
             branch_gold_purity[br] = {}
+        _bmaking = round(item.get("collected_making", 0) - item.get("making_cost", 0), 2)
+        _bstone = round(item.get("stone_collected", 0) - item.get("stone_cost", 0), 2)
+        _bnet = item.get("net_amount", 0)
+        _bdisc = round(item.get("discount", 0), 2)
         branch_gold_purity[br][purity] = {
-            "net_amount": round(item.get("net_amount", 0), 2),
+            "net_amount": round(_bnet, 2),
             "gross_wt": round(item.get("gross_wt", 0), 3),
             "bills": len(item.get("invoices", [])),
+            "making_profit": _bmaking,
+            "stone_profit": _bstone,
+            "total_profit": round(_bmaking + _bstone, 2),
+            "discount": _bdisc,
+            "making_profit_pct": round(_bmaking / _bnet * 100, 2) if _bnet > 0 else 0,
+            "discount_pct": round(_bdisc / _bnet * 100, 2) if _bnet > 0 else 0,
         }
 
     # Branch-wise Studded Article Breakdown

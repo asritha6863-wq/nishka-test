@@ -12,7 +12,7 @@ import { StockDrillModal, CategoryDrillModal, ProductDrillModal, PurityDrillModa
 
 
 function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, dashboardData}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any, dashboardData?: any}) {
-  const config = getBreakdownConfig(activeType||'', kpi);
+  const config = getBreakdownConfig(activeType||'', kpi, dashboardData?.branch_gold_purity);
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canExport = hasPermission('sales_dashboard', 'export');
@@ -1545,6 +1545,10 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
           {loadingPurity && <ActivityIndicator size="small" color={Colors.primary} style={{marginVertical:10}}/>}
           <ScrollView style={{maxHeight:400}}>
             {config.items.map((item: any, idx: number) => {
+              // Section divider (e.g. "Gold GP by Branch")
+              if (item.type === 'section') {
+                return <Text key={item.name + idx} style={{fontSize:12, fontWeight:'800', color:'#8B1A3A', marginTop:16, marginBottom:6}} data-testid={`section-${item.name}`}>{item.name}</Text>;
+              }
               // Render purity table for gold or studded
               if (item.type === 'purity_table') {
                 return <PurityTable key={item.name} tableType={item.tableType} data={item.data} />;

@@ -1,6 +1,6 @@
 import { formatNum } from './salesShared';
 
-export function getBreakdownConfig(type: string, kpi: any) {
+export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: any) {
   if (!type || !kpi) return null;
   const pct = (val: number, total: number) => total > 0 ? ((val/total)*100).toFixed(1) : '0.0';
   switch(type) {
@@ -136,6 +136,33 @@ export function getBreakdownConfig(type: string, kpi: any) {
               discount_pct: v.discount_pct || 0,
             }))
         : [];
+      // pt.111 — Per-branch Gold GP tables (only when 2+ branches; with a
+      // single branch the combined table above already IS that branch).
+      const branchGpItems: any[] = [];
+      const _bgp = branchGoldPurity || {};
+      const _branchNames = Object.keys(_bgp).sort();
+      if (_branchNames.length > 1) {
+        for (const bn of _branchNames) {
+          const purs = _bgp[bn] || {};
+          const rows = Object.entries(purs)
+            .filter(([k, v]: [string, any]) => k !== 'OTHER' && (v?.net_amount || 0) > 0)
+            .sort((a: any, b: any) => ((b[1] as any).net_amount || 0) - ((a[1] as any).net_amount || 0))
+            .map(([purity, v]: [string, any]) => ({
+              purity,
+              making_profit: v.making_profit || 0,
+              stone_profit: v.stone_profit || 0,
+              total_profit: (v.total_profit != null ? v.total_profit : ((v.making_profit || 0) + (v.stone_profit || 0))),
+              making_pct: v.making_profit_pct || 0,
+              discount: v.discount || 0,
+              discount_pct: v.discount_pct || 0,
+            }));
+          if (rows.length === 0) continue;
+          const brTotal = rows.reduce((s: number, r: any) => s + (r.total_profit || 0), 0);
+          branchGpItems.push({name: bn, display: `AED ${formatNum(brTotal)}`, pct: pct(brTotal, kpi.gross_profit || 0)});
+          branchGpItems.push({type: 'purity_table', tableType: 'gold', data: rows, name: `_branch_gold_${bn}_`});
+        }
+        if (branchGpItems.length > 0) branchGpItems.unshift({type: 'section', name: 'Gold GP by Branch'});
+      }
       return {
         title: 'Gross Profit Breakdown', totalLabel: 'Total Gross Profit',
         totalDisplay: `AED ${formatNum(kpi.gross_profit||0)}`,
@@ -147,6 +174,7 @@ export function getBreakdownConfig(type: string, kpi: any) {
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
           ...(studdedArticleTable.length > 0 ? [{type: 'purity_table', tableType: 'studded_article', data: studdedArticleTable, name: '_studded_article_table_'}] : []),
           ...(studdedPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'studded', data: studdedPurityTable, name: '_studded_table_'}] : []),
+          ...branchGpItems,
         ]
       };
     }

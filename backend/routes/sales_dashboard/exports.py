@@ -1149,7 +1149,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
             ws.cell(row=row, column=1, value=branch_name).font = Font(bold=True, size=10, color="8B1A3A")
             row += 1
-            for c, h in enumerate(["Purity", "Net Amount", "Weight (gm)", "Bills", "%"], 1):
+            for c, h in enumerate(["Purity", "Net Amount", "Weight (gm)", "Bills", "%", "Making GP", "Stone GP", "Total GP"], 1):
                 cell = ws.cell(row=row, column=c, value=h)
                 cell.font = Font(bold=True, color="FFFFFF", size=9)
                 cell.fill = gold_fill
@@ -1159,11 +1159,17 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 if purity == "OTHER" or not isinstance(v, dict):
                     continue
                 pct = (v.get("net_amount", 0) / total_br_gold * 100) if total_br_gold > 0 else 0
+                _btp = v.get("total_profit")
+                if _btp is None:
+                    _btp = (v.get("making_profit", 0) or 0) + (v.get("stone_profit", 0) or 0)
                 ws.cell(row=row, column=1, value=purity).border = thin_border
                 c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('net_amount', 0))}"); c2.border = thin_border; c2.alignment = right_align
                 c3 = ws.cell(row=row, column=3, value=f"{v.get('gross_wt', 0):,.3f}"); c3.border = thin_border; c3.alignment = right_align
                 c4 = ws.cell(row=row, column=4, value=str(v.get("bills", 0))); c4.border = thin_border; c4.alignment = right_align
                 c5 = ws.cell(row=row, column=5, value=f"{pct:.1f}%"); c5.border = thin_border; c5.alignment = right_align
+                c6 = ws.cell(row=row, column=6, value=f"AED {_fmt(v.get('making_profit', 0))}"); c6.border = thin_border; c6.alignment = right_align
+                c7 = ws.cell(row=row, column=7, value=f"AED {_fmt(v.get('stone_profit', 0))}"); c7.border = thin_border; c7.alignment = right_align
+                c8 = ws.cell(row=row, column=8, value=f"AED {_fmt(_btp)}"); c8.border = thin_border; c8.alignment = right_align
                 row += 1
             row += 1
 
