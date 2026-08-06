@@ -550,7 +550,7 @@ async def get_branch_employees_for_assignment(
         return {"employees": []}
 
     employees = await db.users.find(
-        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}},
+        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}, "is_active": {"$ne": False}},
         {"_id": 0, "employee_id": 1, "name": 1, "role": 1}
     ).to_list(500)
 
