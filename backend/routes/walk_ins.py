@@ -800,6 +800,8 @@ async def get_live_feed(
             "branch": e.get("branch", ""),
             "group_size": e.get("group_size", 0),
             "category": e.get("category", ""),
+            "attended_by": e.get("attended_by"),
+            "attended_by_name": e.get("attended_by_name"),
             "timestamp": e.get("timestamp", ""),
             "hour_slot": e.get("hour_slot", 0),
         })
@@ -1685,8 +1687,20 @@ async def staff_conversion(
         att = s["attended_groups"]
         s["conversion_rate"] = round(s["bills"] / att * 100, 1) if att > 0 else None
         s["gap"] = att - s["bills"]
+        # pt.108 — coaching flag: attended a meaningful number but converted few.
+        s["needs_coaching"] = bool(att >= 5 and s["conversion_rate"] is not None and s["conversion_rate"] < 30)
         rows.append(s)
     rows.sort(key=lambda x: (x["attended_groups"], x["bills"]), reverse=True)
+
+    # pt.108 — leaderboard: rank by conversion% among staff with enough attended.
+    ranked = sorted(
+        [r for r in rows if r["attended_groups"] >= 3 and r["conversion_rate"] is not None],
+        key=lambda x: (x["conversion_rate"], x["bills"]), reverse=True,
+    )
+    for i, r in enumerate(ranked):
+        r["rank"] = i + 1
+    top_closer = ranked[0] if ranked else None
+    coaching = [r for r in rows if r["needs_coaching"]]
 
     tot_att = sum(s["attended_groups"] for s in rows)
     tot_att_cust = sum(s["attended_customers"] for s in rows)
@@ -1701,8 +1715,61 @@ async def staff_conversion(
             "total_bills_matched": tot_bills,
             "unmatched_bills": unmatched_bills,
             "overall_conversion": round(tot_bills / tot_att * 100, 1) if tot_att > 0 else None,
+            "top_closer": ({"employee_id": top_closer["employee_id"], "employee_name": top_closer["employee_name"], "conversion_rate": top_closer["conversion_rate"], "bills": top_closer["bills"], "attended_groups": top_closer["attended_groups"]} if top_closer else None),
+            "coaching_count": len(coaching),
         },
         "staff": rows,
+    }
+
+
+@router.get("/analytics/my-conversion")
+async def my_conversion(
+    employee_id: str = Query(...),
+    date_from: str = Query(...),
+    date_to: str = Query(...),
+):
+    """pt.108 — a single staff member's OWN Attended → Billed → Conversion%.
+    No analytics permission needed: anyone can see their own numbers."""
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not u:
+        raise HTTPException(404, "User not found")
+
+    att_agg = await db.walk_in_live_entries.aggregate([
+        {"$match": {"attended_by": employee_id, "date": {"$gte": date_from, "$lte": date_to}}},
+        {"$group": {"_id": None, "groups": {"$sum": 1}, "customers": {"$sum": "$group_size"},
+                    "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}}}},
+    ]).to_list(1)
+    attended_groups = att_agg[0]["groups"] if att_agg else 0
+    attended_customers = att_agg[0]["customers"] if att_agg else 0
+    purchase_groups = att_agg[0]["purchase_groups"] if att_agg else 0
+
+    # Bills billed under this person's salesperson code(s).
+    from helpers.salesperson_match import resolve_salesperson_codes
+    inv_rows = await db.sales_invoices.aggregate([
+        {"$match": {"date": {"$gte": date_from, "$lte": date_to}, "is_return": {"$ne": True}}},
+        {"$group": {"_id": {"sp": "$sales_person", "inv": "$invoice_no"}, "amt": {"$sum": "$sales_amount"}}},
+        {"$group": {"_id": "$_id.sp", "bills": {"$sum": 1}, "amount": {"$sum": "$amt"}}},
+    ]).to_list(3000)
+    resolved = await resolve_salesperson_codes(db, [r["_id"] for r in inv_rows if r.get("_id")])
+    bills = 0
+    bill_amount = 0.0
+    for r in inv_rows:
+        info = resolved.get(r["_id"]) if r.get("_id") else None
+        if info and info.get("code") == employee_id:
+            bills += r["bills"]
+            bill_amount += r.get("amount") or 0
+
+    return {
+        "employee_id": employee_id,
+        "employee_name": u.get("name", employee_id),
+        "date_from": date_from,
+        "date_to": date_to,
+        "attended_groups": attended_groups,
+        "attended_customers": attended_customers,
+        "purchase_groups": purchase_groups,
+        "bills": bills,
+        "bill_amount": round(bill_amount, 2),
+        "conversion_rate": round(bills / attended_groups * 100, 1) if attended_groups > 0 else None,
     }
 
 

@@ -216,12 +216,20 @@ export const EntryView: React.FC<EntryViewProps> = ({
             {hasUndone ? 'Undone' : 'Undo'}
           </Text>
         </TouchableOpacity>
-        <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 6 }}>
+        <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
           {liveFeed.slice(0, 2).map((entry, i) => (
-            <View key={entry.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: i === 0 ? '#F0FDF4' : '#F9FAFB', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+            <View key={entry.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: i === 0 ? '#F0FDF4' : '#F9FAFB', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }} testID={`feed-entry-${i}`}>
               <View style={[liveStyles.feedDot, { backgroundColor: entry.category === 'purchase' ? '#10B981' : '#3B82F6', marginRight: 4, width: 6, height: 6, borderRadius: 3 }]} />
               <Text style={{ fontSize: 11, fontWeight: '600', color: WColors.text }}>{entry.group_size}</Text>
+              {entry.attended_by_name ? (
+                <Text style={{ fontSize: 10, color: WColors.accent, marginLeft: 4, fontWeight: '700' }} numberOfLines={1}>{entry.attended_by_name.split(' ')[0]}</Text>
+              ) : null}
               <Text style={{ fontSize: 10, color: WColors.textLight, marginLeft: 3 }}>{formatTimestamp(entry.timestamp)}</Text>
+              {i === 0 && !hasUndone && (
+                <TouchableOpacity onPress={undoLastEntry} style={{ marginLeft: 5, padding: 1 }} testID="feed-quick-undo" accessibilityLabel="Undo last walk-in">
+                  <Ionicons name="close-circle" size={15} color="#EF4444" />
+                </TouchableOpacity>
+              )}
             </View>
           ))}
         </View>

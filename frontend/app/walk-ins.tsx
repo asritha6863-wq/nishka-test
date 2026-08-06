@@ -182,10 +182,8 @@ export default function WalkInsScreen() {
         }
       }
       else if (view === 'staffconv') {
-        const t = getUAEDate(); const f = `${selectedYear}-${String(selectedMonth).padStart(2,'0')}-01`;
-        setStaffConvLoading(true);
-        api.get(`/walk-ins/analytics/staff-conversion?employee_id=${eid}&date_from=${f}&date_to=${t}${bp}`).then(r => setStaffConvData(r.data)).catch(() => setStaffConvData(null)).finally(() => setStaffConvLoading(false));
-        res = { data: staffConvData };
+        // Self-fetched inside StaffConversionView (has its own Week/Month toggle).
+        res = { data: null };
       }
       setAnalyticsData(res?.data || null);
     } catch { setAnalyticsData(null); }
@@ -362,7 +360,7 @@ export default function WalkInsScreen() {
             {view === 'yearly' && <YearlyView data={analyticsData} />}
             {view === 'branches' && <BranchView data={analyticsData} />}
             {view === 'billlink' && <BillLinkView data={billLinkData} loading={billLinkLoading} />}
-            {view === 'staffconv' && <StaffConversionView data={staffConvData} loading={staffConvLoading} />}
+            {view === 'staffconv' && <StaffConversionView employeeId={user?.employee_id} branch={filterBranch} />}
             {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} onRefresh={refreshInsights} />}
             {view === 'settings' && <EscalationSettings user={user} />}
             {view === 'settings' && <DailySummarySettings user={user} />}
