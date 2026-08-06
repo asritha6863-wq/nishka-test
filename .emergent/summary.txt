@@ -1,47 +1,51 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focused on implementing a robust Attended vs. Billed conversion tracking system for retail staff within the Walk-Ins module, along with RBAC permission gating and Calendar date pickers for the Stock Turn module.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focused on implementing a robust Attended vs. Billed conversion tracking system, RBAC permission gating, Calendar date pickers, and enhancing the Sales Dashboard GP tables (adding Stone GP, Total GP, live-tunable auto-cap thresholds, and export formatting).
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). The app features an advanced Stock Turn module (now fully RBAC-gated with calendar pickers and configurable carat targets). The Walk-Ins module has been massively upgraded: it now tracks which specific staff member attended a walk-in group, matches this against their actual imported sales bills, and computes personal conversion rates. It includes a Staff Conversion Leaderboard, Needs Coaching nudges, a Quick-Undo feature for mistaken logs, and a My Conversion dashboard widget for individual staff. AI insights are now cached for performance.
+**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). Recently added deep Sales GP breakdown enhancements: Stone GP and Total GP tracking across mobile and exports (PDF/Excel), automated upload data-quality flagging (pcs > 4, missing fields, GP > 60%), tunable GP Auto-Cap and Warn thresholds in Admin Settings with an audit trail, and numerical formatting in Excel exports.
 
 **Last working item**:
-    - Last item agent was working: The agent applied a UX logic fix ( flag) to the new Staff Conversion analytics. If a staff member has many imported bills but 0 (or very few) tagged walk-ins, the system previously calculated absurd conversion rates (e.g., 14900%). The fix suppresses these anomalies, showing a — and a note that walk-in tagging coverage is too low to calculate a valid rate.
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y (Verified via backend curl and frontend screenshot).
-    - Which testing method agent to use?: NA (Testing is already done, testing agent was heavily utilized immediately prior to this fix).
+    - Last item agent was working: Audit For Uploads. Extending the who/when audit trail to sales-file uploads so finance sees who imported which batch. The agent verified that the backend  collection already tracks  and upload history. The user selected options A AND B, meaning this history needs to be properly surfaced in both the Vanilla JS Admin Portal () and the React Native Mobile app. The agent was inspecting the backend history route to ensure fields are enriched correctly for UI usage.
+    - Status: IN PROGRESS
+    - Agent Testing Done: N
+    - Which testing method agent to use?: Frontend testing agent/ backend testing agent
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  None. (Bugs regarding resigned staff showing in dropdowns and the absurd conversion percentage calculations were successfully fixed and verified).
+  None. (The bug where Portal GP was higher than Mobile GP because it lacked the 85% GP auto-cap guard has been fixed).
 
 **In progress Task List**:
-  None. All requested features and approved enhancements from the previous session were completed.
+  - Task 1: Audit For Uploads
+     - Where to resume: The agent was viewing  lines 986-1004 ( endpoint) right after user specified surfacing the history in both Portal and Mobile app (A AND B). Build the mobile UI view for Upload History and ensure the Portal UI utilizes the enriched data properly.
+     - What will be achieved with this?: Finance will have a transparent who/when trail for all sales file uploads across all platforms.
+     - Status: IN PROGRESS
+     - Should Test frontend/backend/both after fix?: Both
+     - Blocked on something: None
 
 **Upcoming and Future Tasks**:
     Upcoming Tasks:
-    - Task 1: Production Password Policy: Make the app enforce stronger passwords instead of the date-of-birth default when going live. (P1)
-    - Task 2: Trusted Devices: Add a manage trusted devices shortcut on employee cards for faster login management. (P2)
+    - Task 1: Anomaly Summary Email: Send whoever uploads a short recap of the flagged rows (high pcs, blank fields, high GP) right after each upload (P1)
+    - Task 2: Production Password Policy: Make the app enforce stronger passwords instead of the date-of-birth default when going live. (P1)
     - Task 3: Weekly Target Nudge: Turn on the automatic weekly email reminding directors about staff still missing targets. (P2)
 
 **Completed work in this session**:
-- pt.106: Turn Goals config UI (mobile & portal), One-Tap Assign wiring, and admin stone value override. (DONE)
-- pt.107: Stock Turn RBAC gating & dedicated Upload permission (OFF for directors by default). (DONE)
-- pt.107: Added native pop-up Calendar Pickers (From/To) to Stock Turn mobile UI. (DONE)
-- pt.107: Walk-in AI Insights caching implemented (prevents GPT from re-running on every tab switch). (DONE)
-- pt.107: Walk-in Attended By staff tagging added to live logger, with backend tracking. (DONE)
-- Bug Fix: Filtered out resigned/inactive staff from the  dropdown list. (DONE)
-- pt.108: Added My Conversion widget to employee dashboards. (DONE)
-- pt.108: Created Staff Conversion Leaderboard with Top Closer highlight and Needs Coaching nudges. (DONE)
-- pt.108: Added Quick-Undo button to recent live-feed pills for mistagged walk-ins. (DONE)
-- Bug Fix:  guard logic to prevent >100% conversion anomalies when bills exceed tagged walk-ins. (DONE)
+- Portal vs Mobile GP Calculation mismatch: Applied dynamic  guard to portal uploads. (DONE)
+- Sales Dashboard UI: Added Stone GP and Total GP columns to Gross Profit Breakdown. (DONE)
+- Exports: Added Stone GP and Total GP to both Excel and PDF exports. (DONE)
+- Excel Exports: Formatted GP/Sales cells as real numeric values instead of AED string texts. (DONE)
+- Upload Validation: Added data-quality flags (pcs > 4, blank purity/article, high GP > 60%) to pre-flight report with a confirmation prompt. (DONE)
+- GP Thresholds: Made the 60% Warn and 85% Auto-Cap limits live-tunable from the Mobile Admin Settings ( & ). (DONE)
+- GP Audit Trail: Added a Change history log in Admin Settings to track who/when/what changed for GP Thresholds. (DONE)
 
 **Earlier issues found/mentioned but not fixed**:
-  None.
+   None.
 
 **Known issue recurrence from previous fork**:
-  - Issue recurrence in previous fork: The user deploys the frontend directly to Render. The Render URLs in  and  are hardcoded for production. DO NOT attempt to fix or change these to the preview environment URL.
-  - Recurrence count: 0
-  - Status: RESOLVED
+  - Issue recurrence in previous fork: 
+    1. React Native Web UI element testing: Agent used  instead of  on plain RN  components, which stripped them from the DOM. (Agent fixed this manually).
+    2. Render URLs in  and  are hardcoded for production.
+  - Recurrence count: 1
+  - Status: RESOLVED (Keep using  for React Native components to ensure they map to  on web).
 
 **Code Architecture**:
 -  - FastAPI backend.
@@ -50,56 +54,57 @@
 
 **Key Technical Concepts**:
 - Token-less app relying strictly on RBAC  caller-checks.
-- Unit-aware metrics: Diamond Jewellery () measured in carats (), other items in grams ().
-- Testing in React Native Web: Always use  instead of  on React Native elements.  does not reliably forward to the web DOM in this Expo setup.
-- Walk-ins Conversion Logic: Conversion is ( / ). It requires the new  check to prevent mathematically impossible percentages during the transition period where old bills exist but new walk-in tagging just started.
+- GP Auto-Cap Guard:  contains the canonical MongoDB aggregation . This is injected dynamically across 82 usages to cap physically impossible GP margins dynamically (default 85%).
+- Testing RN on Web: Always use  instead of  on React Native elements.  does not reliably forward to the web DOM.
 
 **key DB schema**:
-  - : Now includes  (employee ID) to track who served the customer.
-  - : Controls RBAC access to specific app tiles (like ).
+  - : Tracks upload batch id, file name, rows, date range, branches, and .
+  -  (db.settings): Used for GP Thresholds and Score Weights configurations.
+  - : Used for login reports and now threshold change logs.
 
 **changes in tech stack**:
   - None.
 
 **All files of reference**:
-  -  (Created: Houses the Leaderboard and Coaching alerts)
-  -  (Created: Dashboard widget for individual staff)
-  -  (Analytics logic, live entries, AI caching)
-  -  (Calendar picker UI, Route guarding)
-  -  (RBAC definitions)
+  -  (Canonical GP logic, Live Tunable setter)
+  -  (Upload validation, Batch Tracking, History endpoint - Currently being edited)
+  -  (GP Thresholds & Audit logging)
+  -  (GP Threshold UI & Change Log)
+  -  (Numeric excel export, branch GP table)
+  - , ,  (Frontend GP UI tables)
+  -  (Vanilla JS portal upload flow/history)
 
 **Areas that need refactoring**:
-  - None currently identified. Code is clean and modular.
+  - None.
 
 **key api endpoints**:
-  -  (Personal dashboard stats)
-  -  (Leaderboard and coaching data)
-  -  (Now accepts )
-  -  (Used for Quick-Undo)
+  -  (Pre-flight validation report)
+  -  (Upload excel and save rows/history)
+  -  (Gets audit log of uploads)
+  -  (GP auto-cap configurations)
+  -  (PDF/Excel Generation)
 
 **Critical Info for New Agent**:
-- **Safety Mode in Preview**: The  endpoint (used by Quick-Undo) is blocked by  in the preview environment to prevent accidental data deletion. It will return a 403 with a hint in the preview pod, but works correctly in production. If you need to test deletion, do it directly via MongoDB CLI.
-- **Deployment Safety**: Do not modify the deployment URLs in the frontend codebase. They are configured for the user's specific live environment on Render.
-- **React Native Web Attributes**: Continue using  for any new frontend components.  fails to query correctly in this project's test environment.
+- **Test ID Quirks**: Ensure you use  on React Native UI elements. Do not use  directly.
+- **Safety Mode in Preview**: Avoid modifying  or  frontend URLs; leave Render URLs as-is.
+- **GP Logic**: Whenever modifying profit calculation endpoints, use  or  to ensure the dynamic threshold cap is enforced universally.
 
 **documents and test reports created in this job**:
-  -  (pt.106)
-  -  (pt.107)
-  -  (Resigned staff bug fix)
-  -  (pt.108 Walk-in analytics)
-  -  (Updated with pt.106, pt.107, and pt.108 completions)
+  -  (GP Bug fix + GP exports test)
+  -  (Per-Branch GP + Validation UI test)
+  -  (Numeric Exports + Tunable Thresholds)
 
 **Last 10 User Messages and any pending HUMAN messages**:
- 1. (User) Asked 4 questions regarding Stock Turn RBAC, template labeling, calendar UI, and Walk-in AI caching. Requested a major feature: Per-staff Walk-in vs. Bill conversion tracking. 
- 2. (Agent) Used  to confirm scope of the 4 items and the new feature.
- 3. (User) Confirmed all items, instructed agent to build the per-staff conversion feature.
- 4. (Agent) Asked clarifying questions on how walk-ins are tagged and how bills are matched.
- 5. (User) Provided logic: Logger taps staff name, bills auto-match via existing  field, and UI lives in a new Walk-Ins tab.
- 6. (Agent) Implemented and verified the massive batch of features. 
- 7. (User) Reported bug: Resigned staff showing in the Attended By dropdown. Asked where to view the new reports.
- 8. (Agent) Fixed bug, explained report locations, and suggested 4 UX enhancements (Card, Leaderboard, Nudge, Undo).
- 9. (User) Approved all 4 enhancements with instructions to please do all this dont repeat asking same thing.
- 10. (Agent) Implemented all 4 enhancements, verified them via testing agent, patched a mathematical anomaly (), and finished the task. No pending questions.
+ 1. (User) Asked to add Stone GP next to Making GP.
+ 2. (User) Asked for Stone GP in exports, a Total GP column, and reported a Bug where backend portal GP differs from frontend/PDF GP.
+ 3. (Agent) Fixed bug, updated exports, and requested test verification.
+ 4. (User) Asked to flag >4 pcs, blank purity/article, >60% GP warn and >85% autocap in upload flow. Also requested Per-Branch Stone/Total GP.
+ 5. (Agent) Built upload data-quality flags and per-branch GP views. Tested + fixed RN Web testID stripping.
+ 6. (User) Requested numeric Excel cells (no AED text) and tunable GP thresholds from Settings.
+ 7. (Agent) Built numeric exports, tuned gp_expr logic safely, added Settings UI. Tested.
+ 8. (User) Threshold Change Log: Record who changed the warn/auto-cap limits and when...
+ 9. (Agent) Added audit trail to thresholds and displayed in Settings UI.
+ 10. (User) Audit For Uploads: Extend the same who/when trail to sales-file uploads... (IN PROGRESS)
 
 **Project Health Check**:
 - Broken: None.
@@ -110,9 +115,9 @@
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**:
-  - Testing agent used after significant changes: YES (Extensively used, Iterations 301, 302, 303, 304).
+  - Testing agent used after significant changes: YES (Iterations 305, 306, 307)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None explicitly created in this session, relied on existing backend pytest suites and E2E testing_agent capabilities.
+  - Test files created: None explicitly created (relied on backend pytest suites).
   - Known regressions: None.
 
 **Credentials to test flow**:
@@ -122,4 +127,4 @@
 - HR:  / 
 
 **What agent forgot to execute**:
-Nothing. The agent successfully fulfilled all requested features, applied proactive UX safeguards, cleaned up all database test artifacts, and updated the PRD. Await the user's next command.</analysis>
+The agent did not finish the Audit For Uploads (Task 1 under In Progress) for the portal and mobile UI. Proceed directly to finishing the UI surfacing of the upload history.</analysis>
