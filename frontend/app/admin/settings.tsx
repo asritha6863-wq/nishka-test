@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from '../../components/Icon';
 import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -50,6 +51,8 @@ export default function AdminSettings() {
   const [gpDefaults, setGpDefaults] = useState<{ warn_gp_pct: number; auto_cap_gp_pct: number }>({ warn_gp_pct: 60, auto_cap_gp_pct: 85 });
   const [savingGp, setSavingGp] = useState(false);
   const [gpChanged, setGpChanged] = useState(false);
+  const [gpAudit, setGpAudit] = useState<any[]>([]);
+  const currentUser = useAuthStore((s) => s.user);
 
   useEffect(() => {
     loadData();
@@ -72,6 +75,7 @@ export default function AdminSettings() {
         setGpThresholds({ warn_gp_pct: gpRes.data.warn_gp_pct, auto_cap_gp_pct: gpRes.data.auto_cap_gp_pct });
         if (gpRes.data.defaults) setGpDefaults(gpRes.data.defaults);
       }
+      loadGpAudit();
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -126,6 +130,15 @@ export default function AdminSettings() {
   };
 
   // ── GP Thresholds handlers (pt.112) ──
+  const loadGpAudit = async () => {
+    try {
+      const res = await api.get('/settings/gp-thresholds/audit', { params: { limit: 20 } });
+      setGpAudit(res.data?.entries || []);
+    } catch {
+      // non-critical
+    }
+  };
+
   const updateGpField = (key: 'warn_gp_pct' | 'auto_cap_gp_pct', value: string) => {
     const n = parseFloat(value);
     setGpThresholds(prev => ({ ...prev, [key]: isNaN(n) ? 0 : n }));
@@ -144,9 +157,15 @@ export default function AdminSettings() {
     }
     setSavingGp(true);
     try {
-      await api.put('/settings/gp-thresholds', { warn_gp_pct, auto_cap_gp_pct });
+      await api.put('/settings/gp-thresholds', {
+        warn_gp_pct,
+        auto_cap_gp_pct,
+        changed_by: currentUser?.employee_id,
+        changed_by_name: currentUser?.name,
+      });
       alert('GP thresholds saved. The auto-cap applies live to all reports.');
       setGpChanged(false);
+      loadGpAudit();
     } catch (error: any) {
       alert(error.response?.data?.detail || 'Error saving GP thresholds');
     } finally {
@@ -157,10 +176,13 @@ export default function AdminSettings() {
   const handleResetGp = async () => {
     if (Platform.OS === 'web' && !window.confirm('Reset GP thresholds to defaults (60% / 85%)?')) return;
     try {
-      const res = await api.post('/settings/gp-thresholds/reset');
+      const res = await api.post('/settings/gp-thresholds/reset', null, {
+        params: { changed_by: currentUser?.employee_id, changed_by_name: currentUser?.name },
+      });
       setGpThresholds({ warn_gp_pct: res.data.warn_gp_pct, auto_cap_gp_pct: res.data.auto_cap_gp_pct });
       setGpChanged(false);
       alert('GP thresholds reset to defaults.');
+      loadGpAudit();
     } catch (error) {
       alert('Error resetting GP thresholds');
     }
@@ -533,6 +555,27 @@ export default function AdminSettings() {
                 )}
               </TouchableOpacity>
             </View>
+
+            {gpAudit.length > 0 && (
+              <View style={styles.gpAuditBox} data-testid="gp-audit-log" testID="gp-audit-log">
+                <Text style={styles.gpAuditTitle}>Change history</Text>
+                {gpAudit.map((e: any, i: number) => {
+                  const parts: string[] = [];
+                  if (e.warn_gp_pct && e.warn_gp_pct.old !== e.warn_gp_pct.new) parts.push(`Warn ${e.warn_gp_pct.old}%→${e.warn_gp_pct.new}%`);
+                  if (e.auto_cap_gp_pct && e.auto_cap_gp_pct.old !== e.auto_cap_gp_pct.new) parts.push(`Auto-cap ${e.auto_cap_gp_pct.old}%→${e.auto_cap_gp_pct.new}%`);
+                  const summary = parts.length ? parts.join('  ·  ') : 'No value change';
+                  return (
+                    <View key={i} style={styles.gpAuditRow} data-testid={`gp-audit-row-${i}`} testID={`gp-audit-row-${i}`}>
+                      <Ionicons name={e.action === 'reset' ? 'refresh-circle' : 'create'} size={16} color="#8B1A3A" style={{ marginTop: 1 }} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.gpAuditSummary}>{summary}{e.action === 'reset' ? '  (reset to defaults)' : ''}</Text>
+                        <Text style={styles.gpAuditMeta}>{e.changed_by_name || e.changed_by} · {e.timestamp_display}</Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         </View>
 
@@ -1041,6 +1084,34 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 2,
     lineHeight: 15,
+  },
+  gpAuditBox: {
+    marginTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+    paddingTop: 12,
+    gap: 8,
+  },
+  gpAuditTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1A1A2E',
+    marginBottom: 2,
+  },
+  gpAuditRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  gpAuditSummary: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#1A1A2E',
+  },
+  gpAuditMeta: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 1,
   },
   weightResetBtn: {
     flexDirection: 'row',

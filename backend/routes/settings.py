@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 import uuid
 import logging
@@ -410,6 +410,23 @@ async def get_gp_thresholds():
 class GpThresholdsUpdate(BaseModel):
     warn_gp_pct: Optional[float] = None
     auto_cap_gp_pct: Optional[float] = None
+    changed_by: Optional[str] = None
+    changed_by_name: Optional[str] = None
+
+
+async def _record_gp_audit(action: str, old: dict, new: dict, changed_by: str, changed_by_name: str):
+    """Append a GP-threshold change to the finance audit trail."""
+    now = datetime.now(timezone.utc)
+    uae = now + timedelta(hours=4)  # UAE = UTC+4 (no DST)
+    await db.gp_threshold_audit.insert_one({
+        "action": action,
+        "changed_by": changed_by or "unknown",
+        "changed_by_name": changed_by_name or changed_by or "Unknown",
+        "warn_gp_pct": {"old": old.get("warn_gp_pct"), "new": new.get("warn_gp_pct")},
+        "auto_cap_gp_pct": {"old": old.get("auto_cap_gp_pct"), "new": new.get("auto_cap_gp_pct")},
+        "timestamp": now.isoformat(),
+        "timestamp_display": uae.strftime("%d/%m/%Y %H:%M"),
+    })
 
 
 @router.get("/settings/gp-thresholds")
@@ -423,6 +440,13 @@ async def get_gp_thresholds_settings():
             "auto_cap_gp_pct": "Auto-cap: invoices whose GP exceeds this % of sale are treated as corrupt and neutralised in all GP reports.",
         },
     }
+
+
+@router.get("/settings/gp-thresholds/audit")
+async def get_gp_thresholds_audit(limit: int = 50):
+    """Finance audit trail: who changed the GP thresholds, when, and old->new."""
+    logs = await db.gp_threshold_audit.find({}, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)
+    return {"entries": logs}
 
 
 @router.put("/settings/gp-thresholds")
@@ -439,25 +463,26 @@ async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
             raise HTTPException(status_code=400, detail=f"{label} must be between 1 and 100.")
     if float(warn) > float(cap):
         raise HTTPException(status_code=400, detail="Warn % cannot be greater than Auto-cap %.")
+    new_vals = {"warn_gp_pct": float(warn), "auto_cap_gp_pct": float(cap)}
     await db.settings.update_one(
         {"setting_type": "gp_thresholds"},
-        {"$set": {
-            "setting_type": "gp_thresholds",
-            "warn_gp_pct": float(warn),
-            "auto_cap_gp_pct": float(cap),
-            "updated_at": datetime.utcnow().isoformat(),
-        }},
+        {"$set": {"setting_type": "gp_thresholds", **new_vals, "updated_at": datetime.utcnow().isoformat()}},
         upsert=True,
     )
     from helpers.gp_expr import set_gp_plausible_ratio
     set_gp_plausible_ratio(float(cap) / 100.0)
-    return {"warn_gp_pct": float(warn), "auto_cap_gp_pct": float(cap),
-            "message": "GP thresholds updated. Auto-cap applied live to all reports."}
+    # Only log when a value actually changed (avoid noise from no-op saves).
+    if new_vals["warn_gp_pct"] != cur["warn_gp_pct"] or new_vals["auto_cap_gp_pct"] != cur["auto_cap_gp_pct"]:
+        await _record_gp_audit("update", cur, new_vals, update.changed_by, update.changed_by_name)
+    return {**new_vals, "message": "GP thresholds updated. Auto-cap applied live to all reports."}
 
 
 @router.post("/settings/gp-thresholds/reset")
-async def reset_gp_thresholds():
+async def reset_gp_thresholds(changed_by: str = "", changed_by_name: str = ""):
+    cur = await get_gp_thresholds()
     await db.settings.delete_one({"setting_type": "gp_thresholds"})
     from helpers.gp_expr import set_gp_plausible_ratio
     set_gp_plausible_ratio(DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"] / 100.0)
+    if cur["warn_gp_pct"] != DEFAULT_GP_THRESHOLDS["warn_gp_pct"] or cur["auto_cap_gp_pct"] != DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"]:
+        await _record_gp_audit("reset", cur, dict(DEFAULT_GP_THRESHOLDS), changed_by, changed_by_name)
     return {**DEFAULT_GP_THRESHOLDS, "message": "GP thresholds reset to defaults."}
