@@ -102,6 +102,7 @@ export function getBreakdownConfig(type: string, kpi: any) {
               purity,
               making_profit: v.making_profit || 0,
               stone_profit: v.stone_profit || 0,
+              total_profit: (v.total_profit != null ? v.total_profit : ((v.making_profit || 0) + (v.stone_profit || 0))),
               making_pct: v.making_profit_pct || 0,
               discount: v.discount || 0,
               discount_pct: v.discount_pct || 0,

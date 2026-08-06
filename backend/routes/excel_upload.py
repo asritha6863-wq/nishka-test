@@ -15,6 +15,7 @@ import csv
 from fastapi.responses import Response
 
 from database import db
+from helpers.gp_expr import GUARDED_RAW_GP_EXPR
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
 logger = logging.getLogger(__name__)
@@ -1485,12 +1486,14 @@ async def get_sales_data(
     pipeline = [
         {"$match": match_filter},
         # Pre-compute the canonical per-row GP using the same formula as
-        # `helpers/gp_expr.py::SAFE_GP_EXPR`:
+        # `helpers/gp_expr.py`:
         #   GJW + GCGB → (collected_making − making_cost) + (stone_collected − stone_cost)
-        #   else        → raw `profit` column
-        # Without this, the Salesperson Breakdown table drifted from the
-        # mobile Top Performers ranking because Excel's `Profit` cell embeds
-        # adjustments the user-stated formula does not.
+        #   else        → GUARDED_RAW_GP_EXPR (raw `profit` with the 85%-of-net
+        #                  implausible-GP guard, IDENTICAL to /v2/dashboard's
+        #                  diamond facet). Without the guard, a single corrupt
+        #                  ~100%-GP studded row inflated the portal's diamond GP
+        #                  (e.g. Karama 02/08/2026: 50,574 vs the correct 28,242)
+        #                  so the portal disagreed with the mobile app + PDF.
         {"$addFields": {"_row_gp": {
             "$cond": [
                 {"$in": ["$article_type", ["GJW", "GCGB"]]},
@@ -1504,7 +1507,7 @@ async def get_sales_data(
                         {"$ifNull": ["$stone_cost", 0]},
                     ]},
                 ]},
-                {"$ifNull": ["$profit", 0]},
+                GUARDED_RAW_GP_EXPR,
             ]
         }}},
         {"$facet": {
@@ -1561,7 +1564,7 @@ async def get_sales_data(
                     {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
                     {"file_type": "gold"}
                 ]}},
-                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}, "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}}}}
+                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}, "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}}, "gold_stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}}, "gold_stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}}}}
             ],
             "diamond_profit_facet": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
@@ -1587,12 +1590,15 @@ async def get_sales_data(
     diamond_profit_data = facets["diamond_profit_facet"][0] if facets.get("diamond_profit_facet") else {}
     value_sales_data = facets["value_sales"][0] if facets.get("value_sales") else {}
 
-    # Gross Profit = Gold Making Profit (collected_making - making_cost) + Diamond Profit
+    # Gross Profit = Gold Gross Profit (making + stone) + Diamond Profit
+    # (matches /v2/dashboard: gold_gross = making + stone, diamond = guarded raw).
     gold_collected = round(gold_wt_data.get("gold_making_profit", 0), 2)
     gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2) if "gold_making_cost" in gold_wt_data else 0
     gold_making_profit = round(gold_collected - gold_cost, 2)
+    gold_stone_profit = round(gold_wt_data.get("gold_stone_collected", 0) - gold_wt_data.get("gold_stone_cost", 0), 2)
+    gold_gross_profit = round(gold_making_profit + gold_stone_profit, 2)
     diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
-    combined_profit = round(gold_making_profit + diamond_profit_val, 2)
+    combined_profit = round(gold_gross_profit + diamond_profit_val, 2)
 
     # Average Sale per Day - based on actual days with data
     data_dates = overall.get("dates", [])
@@ -1631,6 +1637,8 @@ async def get_sales_data(
         "turnover_net": round(overall.get("net_amount", 0), 2),
         "total_profit": combined_profit,
         "gold_making_profit": gold_making_profit,
+        "gold_stone_profit": gold_stone_profit,
+        "gold_gross_profit": gold_gross_profit,
         "diamond_profit": diamond_profit_val,
         "total_bills": len(overall.get("invoices", [])),
         "total_collected_making": round(overall.get("collected_making", 0), 2),

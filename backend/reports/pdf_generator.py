@@ -2069,18 +2069,23 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     gpb = kpi.get("gold_purity_breakdown", {})
     if gpb:
         elements.append(Paragraph("Gold Profit by Karat", section_style))
-        gold_table_data = [["Purity", "GP", "GP%", "Discount", "Discount %"]]
+        gold_table_data = [["Purity", "Making GP", "Stone GP", "Total GP", "GP%", "Discount", "Discount %"]]
         for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
             if purity == "OTHER":
                 continue
+            _tp = v.get('total_profit')
+            if _tp is None:
+                _tp = (v.get('making_profit', 0) or 0) + (v.get('stone_profit', 0) or 0)
             gold_table_data.append([
                 purity,
                 _dh_cell(v.get('making_profit', 0)),
+                _dh_cell(v.get('stone_profit', 0)),
+                _dh_cell(_tp),
                 f"{v.get('making_profit_pct', 0):.1f}%",
                 _dh_cell(v.get('discount', 0)),
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
-        t3 = Table(gold_table_data, colWidths=[60, 100, 70, 100, 70], repeatRows=1)
+        t3 = Table(gold_table_data, colWidths=[42, 72, 68, 72, 48, 72, 50], repeatRows=1)
         t3.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),

@@ -948,7 +948,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     if gpb:
         ws.cell(row=row, column=1, value="Gold Profit by Karat").font = Font(bold=True, size=12)
         row += 1
-        gold_headers = ["Purity", "Making Profit", "Making %", "Discount", "Discount %"]
+        gold_headers = ["Purity", "Making GP", "Stone GP", "Total GP", "Making %", "Discount", "Discount %"]
         for c, h in enumerate(gold_headers, 1):
             cell = ws.cell(row=row, column=c, value=h)
             cell.font = Font(bold=True, color="1A1A2E", size=10)
@@ -958,21 +958,30 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         for i, (purity, v) in enumerate(sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0)))):
             if purity == "OTHER":
                 continue
+            _tp = v.get('total_profit')
+            if _tp is None:
+                _tp = (v.get('making_profit', 0) or 0) + (v.get('stone_profit', 0) or 0)
             ws.cell(row=row, column=1, value=purity).border = thin_border
             c2 = ws.cell(row=row, column=2, value=f"AED {_fmt(v.get('making_profit', 0))}")
             c2.border = thin_border
             c2.alignment = right_align
-            c3 = ws.cell(row=row, column=3, value=f"{v.get('making_profit_pct', 0):.1f}%")
+            c3 = ws.cell(row=row, column=3, value=f"AED {_fmt(v.get('stone_profit', 0))}")
             c3.border = thin_border
             c3.alignment = right_align
-            c4 = ws.cell(row=row, column=4, value=f"AED {_fmt(v.get('discount', 0))}")
+            c4 = ws.cell(row=row, column=4, value=f"AED {_fmt(_tp)}")
             c4.border = thin_border
             c4.alignment = right_align
-            c5 = ws.cell(row=row, column=5, value=f"{v.get('discount_pct', 0):.1f}%")
+            c5 = ws.cell(row=row, column=5, value=f"{v.get('making_profit_pct', 0):.1f}%")
             c5.border = thin_border
             c5.alignment = right_align
+            c6 = ws.cell(row=row, column=6, value=f"AED {_fmt(v.get('discount', 0))}")
+            c6.border = thin_border
+            c6.alignment = right_align
+            c7 = ws.cell(row=row, column=7, value=f"{v.get('discount_pct', 0):.1f}%")
+            c7.border = thin_border
+            c7.alignment = right_align
             if i % 2 == 1:
-                for col in range(1, 6):
+                for col in range(1, 8):
                     ws.cell(row=row, column=col).fill = alt_fill
             row += 1
         row += 1

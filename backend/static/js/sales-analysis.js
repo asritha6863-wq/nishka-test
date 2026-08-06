@@ -544,7 +544,7 @@ function renderSummaryCards(s) {
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gross Profit</div>
         <div style="font-size:18px;font-weight:800;color:${s.total_profit>=0?'#2ecc71':'#e76f51'};margin-top:4px">AED ${s.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
-        <div style="font-size:10px;color:#aaa;margin-top:2px">Gold: ${(s.gold_making_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})} + Dia: ${(s.diamond_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div style="font-size:10px;color:#aaa;margin-top:2px">Gold: ${(s.gold_gross_profit!=null?s.gold_gross_profit:(s.gold_making_profit||0)).toLocaleString(undefined,{minimumFractionDigits:2})} + Dia: ${(s.diamond_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Avg Sale / Day</div>
