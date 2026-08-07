@@ -109,7 +109,7 @@ interface Suggestion {
 //
 // Hardcoded roles kept as a SAFETY fallback for users who land on the
 // page before their RBAC settings load.
-const FALLBACK_ALLOWED_ROLES = ['director', 'coo', 'chairman', 'superadmin', 'md', 'hr'];
+const FALLBACK_ALLOWED_ROLES = ['director', 'manager', 'coo', 'chairman', 'superadmin', 'md', 'hr'];
 
 const timeAgo = (iso?: string): string => {
   if (!iso) return '';
@@ -168,6 +168,10 @@ export default function EmployeeSalesTargets() {
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
+  // 2026-06 — canonical branch keys the current user may EDIT (their roster's
+  // branches). Editing is branch-based: any branch the director/manager heads,
+  // not just their stationed primary branch.
+  const [editableBranchKeys, setEditableBranchKeys] = useState<Set<string>>(new Set());
   // v-2026-06 — recent-months target coverage for the "no targets set yet" banner.
   const [coverageSummary, setCoverageSummary] = useState<{ recent_with_targets?: Array<{ year: number; month: number; count: number }> }>({});
   // v213.56 — Branch-curve modal state (HR / SuperAdmin / COO / MD / Chairman).
@@ -252,6 +256,8 @@ export default function EmployeeSalesTargets() {
         scopedBranches = allBranches.filter(b => allowedBranchSet.has(b.branch.toUpperCase()));
       }
       setBranchSummary(scopedBranches);
+      // Branch-scope for editing = the branches present in the user's roster.
+      setEditableBranchKeys(new Set(Array.from(allowedBranchSet).map((b) => canonBranch(String(b)))));
       const unsList = unassignedRes.data?.salespeople || [];
       setUnassigned(unsList);
       // Default: select every unassigned salesperson — director can uncheck the few they don't want
@@ -333,7 +339,7 @@ export default function EmployeeSalesTargets() {
           ? `\n\n${blocked.length} row(s) skipped client-side (other branch).`
           : '') +
         (serverSkipped > 0
-          ? `\n${serverSkipped} row(s) blocked by server (primary-branch lock).`
+          ? `\n${serverSkipped} row(s) blocked by server (outside your branch scope).`
           : '');
       notify('Saved', successMsg);
       // Clear the just-saved rows so the "edited" badge resets and the saved
@@ -488,16 +494,16 @@ export default function EmployeeSalesTargets() {
   // an empty set, so the page was unusable.
   const ROLES_BYPASS_LOCK = new Set(['superadmin', 'coo', 'chairman', 'md', 'hr']);
   const bypassLock = ROLES_BYPASS_LOCK.has(userRole);
-  // Only Directors + HQ roles may EDIT/SAVE targets (mirrors the backend allow-list
-  // in set_employee_targets_bulk). Everyone else (e.g. branch managers) is
-  // strictly VIEW-ONLY — they can see their team's targets but not change them.
+  // Editing is BRANCH-based (2026-06): a director/manager may edit any staff
+  // whose branch is within their scope (the branches in their roster), not just
+  // their stationed primary branch. HQ roles bypass entirely.
   const canSaveTargets = FALLBACK_ALLOWED_ROLES.includes(userRole);
   const canEditBranch = useCallback((branch?: string) => {
-    if (!canSaveTargets) return false; // view-only role (manager, etc.)
+    if (!canSaveTargets) return false; // view-only role
     if (bypassLock) return true;
-    if (!primaryBranchKey) return true; // no primary set → fallback to current behaviour
-    return canonBranch(branch) === primaryBranchKey;
-  }, [canSaveTargets, bypassLock, primaryBranchKey]);
+    if (editableBranchKeys.size === 0) return true; // roster not loaded / no scope yet
+    return editableBranchKeys.has(canonBranch(branch));
+  }, [canSaveTargets, bypassLock, editableBranchKeys]);
 
   // One-tap copy of the PREVIOUS month's targets into the selected month, grown
   // by the currently-selected Smart-Suggest growth %. Non-destructive (skips
@@ -797,14 +803,13 @@ export default function EmployeeSalesTargets() {
               </View>
             )}
 
-            {/* Primary branch lock banner — clarifies what's editable when a
-                director oversees multiple branches but owns only one. */}
-            {canSaveTargets && !bypassLock && primaryBranchKey && (
+            {/* Branch-scope banner — clarifies which branch(es) this
+                director/manager can set targets for. */}
+            {canSaveTargets && !bypassLock && editableBranchKeys.size > 0 && (
               <View style={styles.primaryBranchBanner} data-testid="primary-branch-banner">
-                <Ionicons name="lock-closed-outline" size={14} color="#1E40AF" />
+                <Ionicons name="business-outline" size={14} color="#1E40AF" />
                 <Text style={styles.primaryBranchText}>
-                  You can edit targets for <Text style={styles.primaryBranchStrong}>{String(user?.branch_id || '').toUpperCase()}</Text> only.
-                  Salespeople from other branches are visible as <Text style={styles.primaryBranchStrong}>VIEW ONLY</Text>.
+                  You can set targets for staff in your branch{editableBranchKeys.size > 1 ? 'es' : ''}: <Text style={styles.primaryBranchStrong}>{branchSummary.map(b => b.branch.toUpperCase()).join(', ') || Array.from(editableBranchKeys).join(', ')}</Text>.
                 </Text>
               </View>
             )}

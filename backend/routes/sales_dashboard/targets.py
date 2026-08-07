@@ -154,7 +154,9 @@ async def set_employee_targets_bulk(
         # the front-end let them onto the form but the backend POST then
         # returned 403 ("Access Restricted" via API). Matched against the
         # frontend gate in `employee-sales-targets.tsx`.
-        allowed = {"director", "coo", "chairman", "md", "superadmin", "hr"}
+        # v213.53 — HR added. 2026-06 — MANAGER added: a store's manager may set
+        # targets for their branch's staff (branch-based, same as the director).
+        allowed = {"director", "manager", "coo", "chairman", "md", "superadmin", "hr"}
         if actor_role not in allowed:
             raise HTTPException(
                 status_code=403,
@@ -194,20 +196,17 @@ async def set_employee_targets_bulk(
                 return canon
         return key  # unknown branch → use raw key (still consistent compare)
     actor_primary_key = _canon_branch(actor_primary_branch)
-    # v213.x (2026-06) — Directors may set targets for ANY branch in their
-    # scope (assigned_branches ∪ directed branches), not just their stationed
-    # PRIMARY branch. The old primary-only lock silently skipped staff in a
-    # multi-branch director's OTHER branches — e.g. AFNAS/057 directs
-    # HAMDAN + MUSAFFAH + SILVER-MUSSAFAH but is stationed in MUSAFFAH, so he
-    # could not set HAMDAN staff (incl. ROBIN when his home branch was HAMDAN).
-    # Align the SAVE scope with the ROSTER scope used everywhere else.
+    # 2026-06 — Target-set scope is purely BRANCH-based (never per-employee
+    # director_id). A DIRECTOR (store head) or MANAGER may set targets for any
+    # staff whose HOME branch is in their scope — director = assigned∪directed
+    # branches, manager = their station branch — matching the roster they see.
+    # HQ roles (coo/md/chairman/hr/superadmin) bypass entirely.
     from helpers.branch_scope import get_user_allowed_branches as _guab_lock
-    _allowed_lock = await _guab_lock(db, assigned_by) if actor_role == "director" else None
+    _allowed_lock = await _guab_lock(db, assigned_by) if actor_role in ("director", "manager") else None
     actor_allowed_keys = {_canon_branch(b) for b in (_allowed_lock or []) if b}
-    # Enforce for any branch-scoped director. An empty allowed set (mis-configured
-    # director with no assigned/directed branch) then blocks ALL items rather than
-    # silently unlocking them.
-    enforce_lock = actor_role == "director" and _allowed_lock is not None
+    # Enforce for any branch-scoped director/manager. An empty allowed set
+    # (mis-configured user with no branch) then blocks ALL items, never unlocks.
+    enforce_lock = actor_role in ("director", "manager") and _allowed_lock is not None
 
     updated = 0
     consolidated = 0  # count of stale other-branch rows removed (v213.147)

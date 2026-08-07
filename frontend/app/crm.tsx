@@ -350,6 +350,7 @@ export default function CRMPage() {
   const [config, setConfig] = useState<any>(null);
   const [followUps, setFollowUps] = useState<any>(null);
   const [stale, setStale] = useState<any>(null);
+  const [staleDays, setStaleDays] = useState(14);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState<'leads' | 'contacts' | null>(null);
@@ -369,7 +370,7 @@ export default function CRMPage() {
         api.get(`/crm/dashboard${q ? '?' + q : ''}`),
         api.get('/crm/config'),
         api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
-        api.get(`/crm/stale-leads?days=14${q ? '&' + q : ''}`),
+        api.get(`/crm/stale-leads?days=${staleDays}${q ? '&' + q : ''}`),
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
@@ -389,6 +390,17 @@ export default function CRMPage() {
 
   useEffect(() => { load(); }, [load]);
   const onRefresh = () => { setRefreshing(true); load(); };
+
+  // Stale-window control (7/14/30) — refetch just the stale-leads bucket.
+  const changeStaleDays = async (d: number) => {
+    setStaleDays(d);
+    const eid = user?.employee_id || '';
+    const q = eid ? `&employee_id=${encodeURIComponent(eid)}` : '';
+    try {
+      const r = await api.get(`/crm/stale-leads?days=${d}${q}`);
+      setStale(r.data);
+    } catch { /* silent */ }
+  };
 
   const createLead = async () => {
     if (!leadForm.title || !leadForm.contact_name) { Alert.alert('Error', 'Title and Contact Name required'); return; }
@@ -485,6 +497,8 @@ export default function CRMPage() {
     : leads;
   const filteredLeads = stageFilter === 'all' ? ownScoped : ownScoped.filter(l => l.stage === stageFilter);
   const overdueCount = followUps?.total_overdue || 0;
+  // Total "needs attention" for the tab badge = overdue follow-ups + unassigned + stale.
+  const attentionCount = overdueCount + (stale?.total_unassigned || 0) + (stale?.total_stale || 0);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -508,8 +522,8 @@ export default function CRMPage() {
           <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} data-testid={`crm-tab-${t.key}`}>
             <View style={{ position: 'relative' }}>
               <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
-              {t.key === 'follow-ups' && overdueCount > 0 && (
-                <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{overdueCount}</Text></View>
+              {t.key === 'follow-ups' && attentionCount > 0 && (
+                <View style={styles.tabBadge} testID="crm-attention-badge"><Text style={styles.tabBadgeText}>{attentionCount}</Text></View>
               )}
             </View>
             <Text style={[styles.tabLabel, tab === t.key && styles.tabLabelActive]}>{t.label}</Text>
@@ -593,7 +607,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
+        {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
 
         <View style={{ height: 80 }} />
       </ScrollView>
@@ -757,7 +771,7 @@ function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUp
 }
 
 // ===== FOLLOW-UPS VIEW =====
-function FollowUpsView({ data, stale, onSetFollowUp, onStageChange, stages }: { data: any; stale: any; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
+function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowUp, onStageChange, stages }: { data: any; stale: any; staleDays: number; onChangeStaleDays: (d: number) => void; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
   if (!data) return <View style={styles.section}><Text style={styles.emptyText}>Loading...</Text></View>;
   const sections = [
     { key: 'overdue', title: 'Overdue', color: '#EF4444', icon: 'alert-circle', items: data.overdue || [] },
@@ -766,10 +780,25 @@ function FollowUpsView({ data, stale, onSetFollowUp, onStageChange, stages }: { 
   ];
   const unassigned = stale?.unassigned || [];
   const staleItems = stale?.stale || [];
-  const staleDays = stale?.days || 14;
 
   return (
     <View style={styles.section}>
+      {/* Stale window control (always visible) */}
+      <View style={styles.staleDaysRow}>
+        <Ionicons name="options-outline" size={14} color={Colors.textSecondary} />
+        <Text style={styles.staleDaysLabel}>Flag stale after</Text>
+        {[7, 14, 30].map(d => (
+          <TouchableOpacity
+            key={d}
+            onPress={() => onChangeStaleDays(d)}
+            style={[styles.staleDayChip, staleDays === d && styles.staleDayChipActive]}
+            testID={`crm-stale-days-${d}`}
+          >
+            <Text style={[styles.staleDayChipText, staleDays === d && styles.staleDayChipTextActive]}>{d}d</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
       {(unassigned.length > 0 || staleItems.length > 0) && (
         <View style={styles.attentionCard} testID="crm-needs-attention">
           <View style={styles.followUpSectionHeader}>
@@ -1055,6 +1084,12 @@ const styles = StyleSheet.create({
   attentionCard: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginBottom: 16 },
   attentionHint: { fontSize: 12, color: '#92400E', marginBottom: 8, marginTop: 2 },
   attentionSub: { fontSize: 12, fontWeight: '700', color: '#B45309', marginTop: 10, marginBottom: 4 },
+  staleDaysRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 },
+  staleDaysLabel: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginRight: 2 },
+  staleDayChip: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 16, backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border },
+  staleDayChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  staleDayChipText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '700' },
+  staleDayChipTextActive: { color: '#fff' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
