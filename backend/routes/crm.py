@@ -241,6 +241,21 @@ async def update_lead(lead_id: str, data: dict):
             }
             await db[ACTIVITIES_COL].insert_one(activity)
 
+    # Track owner (assignment) changes — for the audit trail.
+    if "assigned_to" in data:
+        prev = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "assigned_to": 1})
+        if prev and str(prev.get("assigned_to") or "") != str(data.get("assigned_to") or ""):
+            to_name = data.get("assigned_to_name") or data.get("assigned_to") or "unassigned"
+            await db[ACTIVITIES_COL].insert_one({
+                "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
+                "lead_id": lead_id,
+                "type": "other",
+                "title": f"Assigned to {to_name}",
+                "notes": "",
+                "done_by": data.get("updated_by", ""),
+                "created_at": now,
+            })
+
     result = await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": data})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -501,6 +516,47 @@ async def stale_leads(
         "total_unassigned": len(unassigned),
         "total_stale": len(stale),
     }
+
+
+@router.get("/assignable-staff")
+async def assignable_staff(
+    employee_id: str = Query(None),
+    branch: str = Query(None),
+    search: str = Query(None)
+):
+    """Active staff a user may assign a lead to — scoped like every CRM read
+    (own → self only; branch → their store(s); all → everyone). Used by the
+    one-tap "Assign owner" picker."""
+    from helpers.branch_scope import branch_match_regex
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+
+    q = {"status": "active"}
+    if search:
+        q["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"employee_id": {"$regex": search, "$options": "i"}},
+        ]
+
+    # Branch preference from the caller (usually the lead's branch).
+    branch_conds = []
+    if branch:
+        branch_conds.append({"branch_id": branch_match_regex(branch)})
+
+    if scope == "own":
+        q["employee_id"] = employee_id
+    elif scope == "branch":
+        allowed = branches or ["__NO_ACCESS__"]
+        q.setdefault("$and", []).append({"$or": [{"branch_id": branch_match_regex(b)} for b in allowed]})
+
+    if branch_conds:
+        q.setdefault("$and", []).append(branch_conds[0])
+
+    rows = await db.users.find(
+        q, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "role": 1, "designation": 1}
+    ).sort("name", 1).limit(300).to_list(300)
+    return {"staff": rows, "total": len(rows)}
+
+
 
 
 

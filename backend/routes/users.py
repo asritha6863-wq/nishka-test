@@ -1142,8 +1142,31 @@ async def update_employee_full(employee_id: str, update_data: dict):
         {"$set": update_data}
     )
     _bump_users_cache()
-    
-    return {"success": True, "message": "Employee updated successfully"}
+
+    # 2026-06 — Branch-transfer cleanup: when a staffer moves branches, wipe
+    # their CURRENT + FUTURE target rows tied to the OLD branch so stale figures
+    # never linger under the new store head (past months are preserved for
+    # history). Mirrors the save-time consolidation but fires on the move.
+    stale_cleared = 0
+    _new_branch_raw = update_data.get("branch_id")
+    if _new_branch_raw:
+        _new_branch = normalize_branch(_new_branch_raw)
+        _old_branch = normalize_branch(existing.get("branch_id") or "")
+        if _new_branch and _new_branch != _old_branch:
+            _now = datetime.utcnow()
+            _cy, _cm = _now.year, _now.month
+            _rows = await db.employee_sales_targets.find(
+                {"employee_id": employee_id,
+                 "$or": [{"year": {"$gt": _cy}}, {"year": _cy, "month": {"$gte": _cm}}]},
+                {"_id": 1, "branch": 1}
+            ).to_list(1000)
+            _stale_ids = [r["_id"] for r in _rows
+                          if normalize_branch(r.get("branch") or "") != _new_branch]
+            if _stale_ids:
+                _res = await db.employee_sales_targets.delete_many({"_id": {"$in": _stale_ids}})
+                stale_cleared = _res.deleted_count
+
+    return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared}
 
 @router.get("/employees/expiring-documents")
 async def get_expiring_documents_list(days: int = None):

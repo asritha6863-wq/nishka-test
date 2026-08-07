@@ -361,6 +361,10 @@ export default function CRMPage() {
   const [ownFilter, setOwnFilter] = useState<'all' | 'assigned' | 'created'>('all');
   const [followUpForm, setFollowUpForm] = useState({ lead_id: '', date: '', time: '', note: '' });
   const [showFollowUpModal, setShowFollowUpModal] = useState(false);
+  const [assignTarget, setAssignTarget] = useState<any>(null);
+  const [assignStaff, setAssignStaff] = useState<any[]>([]);
+  const [assignSearch, setAssignSearch] = useState('');
+  const [assignLoading, setAssignLoading] = useState(false);
 
   const load = useCallback(async () => {
     const eid = user?.employee_id || '';
@@ -453,6 +457,36 @@ export default function CRMPage() {
       load();
     } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
   };
+
+  const openAssign = async (lead: any) => {
+    setAssignTarget(lead);
+    setAssignSearch('');
+    setAssignStaff([]);
+    setAssignLoading(true);
+    try {
+      const eid = user?.employee_id || '';
+      const parts = [];
+      if (eid) parts.push(`employee_id=${encodeURIComponent(eid)}`);
+      if (lead?.branch) parts.push(`branch=${encodeURIComponent(lead.branch)}`);
+      const res = await api.get(`/crm/assignable-staff${parts.length ? '?' + parts.join('&') : ''}`);
+      setAssignStaff(res.data?.staff || []);
+    } catch { /* silent */ } finally { setAssignLoading(false); }
+  };
+
+  const doAssign = async (staff: { employee_id: string; name: string }) => {
+    if (!assignTarget) return;
+    try {
+      await api.put(`/crm/leads/${assignTarget.lead_id}`, {
+        assigned_to: staff.employee_id,
+        assigned_to_name: staff.name,
+        updated_by: user?.employee_id,
+      });
+      setAssignTarget(null);
+      load();
+      changeStaleDays(staleDays);
+    } catch (e: any) { Alert.alert('Error', e?.message || 'Could not assign'); }
+  };
+
 
   const openContactDetail = async (contactId: string) => {
     try {
@@ -607,7 +641,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
+        {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
         <View style={{ height: 80 }} />
       </ScrollView>
@@ -710,6 +744,55 @@ export default function CRMPage() {
           </View>
         </View>
       </Modal>
+
+      {/* Assign Owner Modal */}
+      <Modal visible={!!assignTarget} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: 560 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Assign Owner</Text>
+              <TouchableOpacity onPress={() => setAssignTarget(null)} testID="crm-assign-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            {assignTarget && (
+              <Text style={styles.assignLeadTitle} numberOfLines={1}>{assignTarget.title}{assignTarget.branch ? ` · ${assignTarget.branch}` : ''}</Text>
+            )}
+            {user?.employee_id && (
+              <TouchableOpacity style={styles.assignMeBtn} onPress={() => doAssign({ employee_id: user.employee_id, name: user.name || user.employee_id })} testID="crm-assign-to-me">
+                <Ionicons name="person-circle-outline" size={18} color="#fff" />
+                <Text style={styles.assignMeText}>Assign to me ({user.name || user.employee_id})</Text>
+              </TouchableOpacity>
+            )}
+            <View style={styles.searchContainer}>
+              <Ionicons name="search-outline" size={18} color={Colors.textSecondary} />
+              <TextInput style={styles.searchInput} placeholder="Search staff by name or ID..." placeholderTextColor={Colors.textSecondary} value={assignSearch} onChangeText={setAssignSearch} testID="crm-assign-search" />
+            </View>
+            <ScrollView style={{ maxHeight: 320 }} nestedScrollEnabled>
+              {assignLoading ? (
+                <ActivityIndicator style={{ marginTop: 20 }} color={Colors.primary} />
+              ) : (
+                assignStaff
+                  .filter((s: any) => {
+                    const q = assignSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (s.name || '').toLowerCase().includes(q) || (s.employee_id || '').toLowerCase().includes(q);
+                  })
+                  .map((s: any) => (
+                    <TouchableOpacity key={s.employee_id} style={styles.assignStaffRow} onPress={() => doAssign(s)} testID={`crm-assign-staff-${s.employee_id}`}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.assignStaffName}>{s.name}</Text>
+                        <Text style={styles.assignStaffMeta}>{s.employee_id}{s.branch_id ? ` · ${s.branch_id}` : ''}{s.designation ? ` · ${s.designation}` : ''}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+                    </TouchableOpacity>
+                  ))
+              )}
+              {!assignLoading && assignStaff.length === 0 && (
+                <Text style={styles.emptyText}>No staff available to assign.</Text>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -771,7 +854,7 @@ function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUp
 }
 
 // ===== FOLLOW-UPS VIEW =====
-function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowUp, onStageChange, stages }: { data: any; stale: any; staleDays: number; onChangeStaleDays: (d: number) => void; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
+function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowUp, onStageChange, stages, onAssign }: { data: any; stale: any; staleDays: number; onChangeStaleDays: (d: number) => void; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[]; onAssign: (lead: any) => void }) {
   if (!data) return <View style={styles.section}><Text style={styles.emptyText}>Loading...</Text></View>;
   const sections = [
     { key: 'overdue', title: 'Overdue', color: '#EF4444', icon: 'alert-circle', items: data.overdue || [] },
@@ -810,7 +893,7 @@ function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowU
             <>
               <Text style={styles.attentionSub} testID="crm-stale-unassigned-count">Unassigned ({unassigned.length})</Text>
               {unassigned.map((lead: any) => (
-                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} />
+                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} onAssign={onAssign} />
               ))}
             </>
           )}
@@ -818,7 +901,7 @@ function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowU
             <>
               <Text style={styles.attentionSub} testID="crm-stale-count">No follow-up in {staleDays}+ days ({staleItems.length})</Text>
               {staleItems.map((lead: any) => (
-                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} />
+                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} onAssign={onAssign} />
               ))}
             </>
           )}
@@ -925,10 +1008,11 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
 }
 
 // ===== LEAD CARD =====
-function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[]; onSetFollowUp?: (id: string) => void; showFollowUpDate?: boolean }) {
+function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate, onAssign }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[]; onSetFollowUp?: (id: string) => void; showFollowUpDate?: boolean; onAssign?: (lead: any) => void }) {
   const [expanded, setExpanded] = useState(false);
   const stageColor = STAGE_COLORS[lead.stage] || '#888';
   const priorityColor = PRIORITY_COLORS[lead.priority] || '#888';
+  const ownerLabel = lead.assigned_to_name || lead.assigned_to || 'Unassigned';
 
   return (
     <View style={[styles.leadCard, { borderLeftColor: stageColor }]} data-testid={`lead-${lead.lead_id}`}>
@@ -951,6 +1035,18 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
         {lead.estimated_value > 0 && <Text style={styles.leadValue}>AED {lead.estimated_value.toLocaleString()}</Text>}
         {lead.product_interest ? <Text style={styles.leadInterest}>{lead.product_interest}</Text> : null}
       </TouchableOpacity>
+
+      {onAssign && (
+        <View style={styles.assignRow}>
+          <Text style={styles.assignOwner} numberOfLines={1}>
+            <Ionicons name="person-outline" size={12} color={Colors.textSecondary} /> {ownerLabel}{lead.branch ? ` · ${lead.branch}` : ''}
+          </Text>
+          <TouchableOpacity style={styles.assignBtn} onPress={() => onAssign(lead)} testID={`crm-assign-btn-${lead.lead_id}`}>
+            <Ionicons name="person-add-outline" size={13} color="#fff" />
+            <Text style={styles.assignBtnText}>Assign owner</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {expanded && (
         <View style={styles.leadExpanded}>
@@ -1090,6 +1186,16 @@ const styles = StyleSheet.create({
   staleDayChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   staleDayChipText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '700' },
   staleDayChipTextActive: { color: '#fff' },
+  assignRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border, gap: 8 },
+  assignOwner: { flex: 1, fontSize: 12, color: Colors.textSecondary },
+  assignBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: Colors.primary, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18 },
+  assignBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  assignLeadTitle: { fontSize: 13, color: Colors.textSecondary, marginBottom: 12 },
+  assignMeBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: Colors.primary, paddingVertical: 12, borderRadius: 10, marginBottom: 12 },
+  assignMeText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  assignStaffRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  assignStaffName: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
+  assignStaffMeta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },

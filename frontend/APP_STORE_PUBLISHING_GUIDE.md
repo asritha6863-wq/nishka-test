@@ -158,7 +158,7 @@ Save to `frontend/assets/images/`:
 
 Your production backend URL is already configured:
 ```
-EXPO_PUBLIC_BACKEND_URL=https://nishka-audit-uploads.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://nishka-target-hub.preview.emergentagent.com
 ```
 
 **Important**: Once you deploy the backend to production, update this URL in:

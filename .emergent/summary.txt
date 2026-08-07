@@ -1,25 +1,32 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focused on implementing a robust Attended vs. Billed conversion tracking system, RBAC permission gating, Calendar date pickers, and enhancing the Sales Dashboard GP tables (adding Stone GP, Total GP, live-tunable auto-cap thresholds, and export formatting).
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on strict privacy for CRM, Tasks, and SOP modules (own vs. store vs. all), CRM pipeline enhancements (own pipeline toggle, stale leads view, assignment tools), and decoupling Target-Setting logic from  to strictly branch-based permissions for managers and directors.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A fully functional, production-tested performance management app (FastAPI, React Native Expo, Vanilla JS admin). Recently added deep Sales GP breakdown enhancements: Stone GP and Total GP tracking across mobile and exports (PDF/Excel), automated upload data-quality flagging (pcs > 4, missing fields, GP > 60%), tunable GP Auto-Cap and Warn thresholds in Admin Settings with an audit trail, and numerical formatting in Excel exports.
+**what currently exists?**: A fully functional performance management app (FastAPI, React Native Expo, Vanilla JS portal). Features robust upload audit trails with diff snapshots, dynamic Target-Setting governed safely by branch-scope rules for directors and managers, and a highly scoped CRM/Tasks/Tickets system. CRM includes Own Pipeline toggles, a Needs Attention stale-leads view with adjustable time windows, and an attention badge. 
 
 **Last working item**:
-    - Last item agent was working: Audit For Uploads. Extending the who/when audit trail to sales-file uploads so finance sees who imported which batch. The agent verified that the backend  collection already tracks  and upload history. The user selected options A AND B, meaning this history needs to be properly surfaced in both the Vanilla JS Admin Portal () and the React Native Mobile app. The agent was inspecting the backend history route to ensure fields are enriched correctly for UI usage.
+    - Last item agent was working: Branch Transfer Cleanup and Assign From Card. The agent implemented a backend hook in  to automatically clear future/current target rows when a staff member changes branches. The agent also implemented  and coded an Assign owner modal for the CRM Needs-Attention lead cards in . The backend logic was just tested and verified successfully via a python execution script.
     - Status: IN PROGRESS
-    - Agent Testing Done: N
-    - Which testing method agent to use?: Frontend testing agent/ backend testing agent
+    - Agent Testing Done: Y (Backend tested via bash script, frontend UI coded but untested)
+    - Which testing method agent to use?: Frontend testing agent or Screenshot tool for testing the CRM Assign Owner modal.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  None. (The bug where Portal GP was higher than Mobile GP because it lacked the 85% GP auto-cap guard has been fixed).
+  Issue 1: Test and finish Assign From Card UI
+     - Attempted fixes: The frontend modal and backend endpoints are coded. Backend has been validated via scripts.
+     - Next debug checklist: Take a screenshot of the CRM Needs-Attention tab to ensure the Assign button renders correctly, click it, and ensure the staff picker modal opens and assigns properly.
+     - Why fix this issue and what will be achieved with the fix?: Ensures Keerthi/Zeba can rapidly assign stale leads to clear backlogs without fully opening each lead profile.
+     - Status: TESTING PENDING
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix?: Frontend
+     - Blocked on other issue: None
 
 **In progress Task List**:
-  - Task 1: Audit For Uploads
-     - Where to resume: The agent was viewing  lines 986-1004 ( endpoint) right after user specified surfacing the history in both Portal and Mobile app (A AND B). Build the mobile UI view for Upload History and ensure the Portal UI utilizes the enriched data properly.
-     - What will be achieved with this?: Finance will have a transparent who/when trail for all sales file uploads across all platforms.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix?: Both
+  - Task 1: Branch Transfer Cleanup & Assign From Card
+     - Where to resume: Agent just finished executing a bash script successfully testing the backend cleanup logic on branch transfers. Resume by performing UI smoke testing of the Assign owner modal on the CRM screen.
+     - What will be achieved with this?: Target figures won't linger when employees move stores, and marketing can clear CRM backlogs via one-tap assignment.
+     - Status: TESTING PENDING
+     - Should Test frontend/backend/both after fix?: Frontend (Screenshot)
      - Blocked on something: None
 
 **Upcoming and Future Tasks**:
@@ -29,23 +36,24 @@
     - Task 3: Weekly Target Nudge: Turn on the automatic weekly email reminding directors about staff still missing targets. (P2)
 
 **Completed work in this session**:
-- Portal vs Mobile GP Calculation mismatch: Applied dynamic  guard to portal uploads. (DONE)
-- Sales Dashboard UI: Added Stone GP and Total GP columns to Gross Profit Breakdown. (DONE)
-- Exports: Added Stone GP and Total GP to both Excel and PDF exports. (DONE)
-- Excel Exports: Formatted GP/Sales cells as real numeric values instead of AED string texts. (DONE)
-- Upload Validation: Added data-quality flags (pcs > 4, blank purity/article, high GP > 60%) to pre-flight report with a confirmation prompt. (DONE)
-- GP Thresholds: Made the 60% Warn and 85% Auto-Cap limits live-tunable from the Mobile Admin Settings ( & ). (DONE)
-- GP Audit Trail: Added a Change history log in Admin Settings to track who/when/what changed for GP Thresholds. (DONE)
+- Audit For Uploads: Mobile UI built for excel upload history. (DONE)
+- Upload Diff Snapshot: What changed vs last upload recap chips on import and history views. (DONE)
+- Incentives Loading & Grams: Removed grams from branch leaderboard; optimized previous-month dashboard to load faster. (DONE)
+- CRM/Tasks Privacy Scoping: Refactored CRM and Tasks to use strict visibility rules (own/store/all). CREs see own, Managers/Directors see store, Marketing team (Keerthi, Zeba) given  explicit DB overrides. (DONE)
+- SOP search-only: Removed browsable list for employees, replacing it with a search-first approach and quick chips. (DONE)
+- CRM Own Pipeline Toggle: Segmented control to filter All / Assigned to me / Created by me. (DONE)
+- Target-Setting Privacy Fix: Removed reliance on . Target-setting and viewing is now entirely governed by the  scope of the manager or director. (DONE)
+- Stale Leads View: CRM Needs Attention list showing unassigned/stale leads. (DONE)
+- CRM Enhancements: Attention badge for pending actions + Stale Days adjustable window (7/14/30). (DONE)
+- Branch Transfer Target Cleanup: Backend hook in  to auto-clear targets on branch updates. (DONE)
 
 **Earlier issues found/mentioned but not fixed**:
-   None.
+  None
 
 **Known issue recurrence from previous fork**:
-  - Issue recurrence in previous fork: 
-    1. React Native Web UI element testing: Agent used  instead of  on plain RN  components, which stripped them from the DOM. (Agent fixed this manually).
-    2. Render URLs in  and  are hardcoded for production.
-  - Recurrence count: 1
-  - Status: RESOLVED (Keep using  for React Native components to ensure they map to  on web).
+  - Issue recurrence in previous fork: React Native Web UI element testing: Agent used  instead of  on plain RN  or custom components, which stripped them from the DOM, causing test failures. (Agent fixed this manually during CRM tab debugging).
+  - Recurrence count: 2
+  - Status: RESOLVED (Always use  for React Native components to ensure they map correctly to the DOM for Playwright/screenshot locators).
 
 **Code Architecture**:
 -  - FastAPI backend.
@@ -54,77 +62,73 @@
 
 **Key Technical Concepts**:
 - Token-less app relying strictly on RBAC  caller-checks.
-- GP Auto-Cap Guard:  contains the canonical MongoDB aggregation . This is injected dynamically across 82 usages to cap physically impossible GP margins dynamically (default 85%).
-- Testing RN on Web: Always use  instead of  on React Native elements.  does not reliably forward to the web DOM.
+- Target Setting relies on  to decide what a user can edit, NOT the  field in the user document.
 
 **key DB schema**:
-  - : Tracks upload batch id, file name, rows, date range, branches, and .
-  -  (db.settings): Used for GP Thresholds and Score Weights configurations.
-  - : Used for login reports and now threshold change logs.
+  - : CRM leads; tracked via , , , .
+  - : Stores individual target values. Unique on .
+  - : Includes flag  used to override CRM scope for specific marketing staff.
 
 **changes in tech stack**:
-  - None.
+  - None
 
 **All files of reference**:
-  -  (Canonical GP logic, Live Tunable setter)
-  -  (Upload validation, Batch Tracking, History endpoint - Currently being edited)
-  -  (GP Thresholds & Audit logging)
-  -  (GP Threshold UI & Change Log)
-  -  (Numeric excel export, branch GP table)
-  - , ,  (Frontend GP UI tables)
-  -  (Vanilla JS portal upload flow/history)
+  -  (CRM scoping, stale leads, assignable staff)
+  -  (Centralized own/store/all resolution logic)
+  -  (Branch transfer cleanup hook in )
+  -  (Own pipeline toggle, Stale Leads View, Assign Modal)
+  -  (Branch-based target assignment gating)
+  -  (Frontend branch-based gating for targets)
 
 **Areas that need refactoring**:
-  - None.
+  - None
 
 **key api endpoints**:
-  -  (Pre-flight validation report)
-  -  (Upload excel and save rows/history)
-  -  (Gets audit log of uploads)
-  -  (GP auto-cap configurations)
-  -  (PDF/Excel Generation)
+  - 
+  - 
+  - 
+  - 
 
 **Critical Info for New Agent**:
-- **Test ID Quirks**: Ensure you use  on React Native UI elements. Do not use  directly.
-- **Safety Mode in Preview**: Avoid modifying  or  frontend URLs; leave Render URLs as-is.
-- **GP Logic**: Whenever modifying profit calculation endpoints, use  or  to ensure the dynamic threshold cap is enforced universally.
+- **Test ID Quirks**: Ensure you use  on React Native UI elements.  strips off on web renders for RN components.
+- The  field on the employee record should no longer be used for permission gating in target setting. Always use branch scoping ( or ).
 
 **documents and test reports created in this job**:
-  -  (GP Bug fix + GP exports test)
-  -  (Per-Branch GP + Validation UI test)
-  -  (Numeric Exports + Tunable Thresholds)
+  -  (CRM/Tasks/Tickets privacy, Incentives grams removal, CRM employee view, SOP search-only)
 
 **Last 10 User Messages and any pending HUMAN messages**:
- 1. (User) Asked to add Stone GP next to Making GP.
- 2. (User) Asked for Stone GP in exports, a Total GP column, and reported a Bug where backend portal GP differs from frontend/PDF GP.
- 3. (Agent) Fixed bug, updated exports, and requested test verification.
- 4. (User) Asked to flag >4 pcs, blank purity/article, >60% GP warn and >85% autocap in upload flow. Also requested Per-Branch Stone/Total GP.
- 5. (Agent) Built upload data-quality flags and per-branch GP views. Tested + fixed RN Web testID stripping.
- 6. (User) Requested numeric Excel cells (no AED text) and tunable GP thresholds from Settings.
- 7. (Agent) Built numeric exports, tuned gp_expr logic safely, added Settings UI. Tested.
- 8. (User) Threshold Change Log: Record who changed the warn/auto-cap limits and when...
- 9. (Agent) Added audit trail to thresholds and displayed in Settings UI.
- 10. (User) Audit For Uploads: Extend the same who/when trail to sales-file uploads... (IN PROGRESS)
+ 1. (User) Multi-part request regarding CRE SOP search, CRM/Tasks own/store/all scoping, removing grams from incentives.
+ 2. (Agent) Clarified choices and implemented Phase 1-4.
+ 3. (User) Asked to explicitly grant Keerthi/Zeba CRM View-All.
+ 4. (Agent) Implemented and verified .
+ 5. (User) Requested Own Pipeline Toggle.
+ 6. (Agent) Built segmented toggle in CRM.
+ 7. (User) Reported bug with Afnas/Robin targets (70000 vs 10000) and requested Stale Leads view.
+ 8. (Agent) Debugged  flaw, locked target assignment down safely, built Stale Leads view.
+ 9. (User) Demanded target assignment be fundamentally branch-based (no  dependencies), requested Attention Badge and Stale Days control.
+ 10. (Agent) Overhauled target-setting permission structure to be purely branch-scope driven. Built badge and stale days control.
+ 11. (User) Requested Branch Transfer target cleanup and Assign owner button on Needs-Attention cards. (IN PROGRESS)
 
 **Project Health Check**:
-- Broken: None.
-- Mocked: Email endpoints.
+- Broken: None
+- Mocked: Email endpoints
 
 **3rd Party Integrations**:
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**:
-  - Testing agent used after significant changes: YES (Iterations 305, 306, 307)
+  - Testing agent used after significant changes: YES (Iteration 308)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None explicitly created (relied on backend pytest suites).
-  - Known regressions: None.
+  - Test files created: None
+  - Known regressions: None
 
 **Credentials to test flow**:
 - SuperAdmin:  / 
-- Manager (Karama):  / 
 - Manager (Safari):  / 
 - HR:  / 
+- Employee (Sample):  / 
+- Keerthi (Marketing):  /  (DOB format might apply)
 
 **What agent forgot to execute**:
-The agent did not finish the Audit For Uploads (Task 1 under In Progress) for the portal and mobile UI. Proceed directly to finishing the UI surfacing of the upload history.</analysis>
+The agent implemented the backend and frontend for the Assign owner functionality and tested the backend target cleanup hook. However, it forgot to perform frontend UI testing (screenshot) of the Assign owner modal on the CRM tab before wrapping up. Please do that, finalize the task, and move on to upcoming items.</analysis>
