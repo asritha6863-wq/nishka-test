@@ -419,9 +419,6 @@ function BranchLeaderboard({data}:{data:any}) {
           <Text style={[personalStyles.lbAch, {color: achTone(r.achievement_pct || 0)}]}>
             {Math.round(r.achievement_pct || 0)}%
           </Text>
-          <Text style={personalStyles.lbWt}>
-            {(r.gross_wt || 0).toLocaleString(undefined, {maximumFractionDigits: 1})} gm
-          </Text>
         </View>
       ))}
     </View>
@@ -1037,52 +1034,67 @@ export default function IncentivesTab() {
 
   const loadData = useCallback(async () => {
     if (!user?.employee_id) return;
-    
+
+    // Month-specific data only — refetched on every month change. Kept small
+    // so navigating months stays fast (heavy month-independent trends live in
+    // loadStatic below and DON'T refetch per month).
     try {
-      const [summaryRes, schemesRes, dashboardRes, billsRes, specialDutyRes, ytdRes, peerRes, poolPayoutRes, leaderboardRes] = await Promise.all([
-        api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
-        api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
+      const [dashboardRes, billsRes, specialDutyRes, poolPayoutRes, leaderboardRes] = await Promise.all([
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
         api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
         api.get(`/special-duty/monthly-total/${user.employee_id}?year=${year}&month=${month}`).catch(() => ({ data: null })),
-        // Cumulative sales-incentive across the last 6 months — feeds
-        // the 'Total Earned' card AND the new 6-month achievement %
-        // sparkline. The backend parallelises the per-month dashboard
-        // calls so 6 months loads in ~3s.
-        api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=6`).catch(() => ({ data: null })),
-        // Anonymous branch peer trend — for "Compare to peers" overlay.
-        // Loaded eagerly so the toggle is instant; backend is cheap (one
-        // aggregate per month).
-        api.get(`/sales-dashboard/branch-incentive-trend/${user.employee_id}?months_back=3`).catch(() => ({ data: null })),
-        // Common-pool share RECEIVED this month (if a configured recipient).
         api.get(`/incentive-pool/my-pool-payout/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
-        // Privacy-safe branch leaderboard (rank by GP achievement %, weight only).
         api.get(`/incentive-pool/leaderboard/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
       ]);
-      setSummary(summaryRes.data);
-      setSchemes(schemesRes.data || []);
       setMyPerf(dashboardRes.data?.my_data || null);
       setMyBills(billsRes.data || null);
       setSpecialDuty(specialDutyRes.data || null);
-      setYtdSummary(ytdRes.data || null);
-      setPeerTrend(peerRes.data || null);
       setPoolPayout(poolPayoutRes.data || null);
       setLeaderboard(leaderboardRes.data || null);
     } catch (error) {
-      console.error('Error loading incentives:', error);
+      console.error('Error loading incentives (month):', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, [user?.employee_id, year, month]);
 
+  // Month-INDEPENDENT data — scheme summaries + the 6-month achievement
+  // sparkline + 3-month peer trend. These are relative/annual windows that do
+  // NOT change when the user flips between recent months, so we load them once
+  // (per employee + year) instead of on every month navigation. This is the
+  // fix for "selecting previous month takes long" — the heavy 6-month summary
+  // (which fans out to 6 dashboard aggregations) no longer refetches per month.
+  const loadStatic = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const [summaryRes, schemesRes, ytdRes, peerRes] = await Promise.all([
+        api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
+        api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
+        api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=6`).catch(() => ({ data: null })),
+        api.get(`/sales-dashboard/branch-incentive-trend/${user.employee_id}?months_back=3`).catch(() => ({ data: null })),
+      ]);
+      setSummary(summaryRes.data);
+      setSchemes(schemesRes.data || []);
+      setYtdSummary(ytdRes.data || null);
+      setPeerTrend(peerRes.data || null);
+    } catch (error) {
+      console.error('Error loading incentives (static):', error);
+    }
+  }, [user?.employee_id, year]);
+
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    loadStatic();
+  }, [loadStatic]);
+
   const onRefresh = () => {
     setRefreshing(true);
     loadData();
+    loadStatic();
   };
 
   const getStatusColor = (status: string) => {

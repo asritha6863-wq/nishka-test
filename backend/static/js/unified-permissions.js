@@ -12,20 +12,20 @@ const UPC_MODULES = [
   {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list',route:'/(tabs)/sops'},
   {key:'incentives',label:'My Incentives',rbac:'incentives',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'coins',route:'/(tabs)/incentives'},
   {key:'attendance',label:'Attendance',rbac:'attendance',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clock',route:'/attendance'},
-  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'tasks',route:'/tasks'},
-  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'headset',route:'/tickets'},
+  {key:'tasks',label:'Task Management',rbac:'task_management',actions:['view','add','update','delete','export','approve','publish','assign','view_all'],icon:'tasks',route:'/tasks'},
+  {key:'tickets',label:'Helpdesk',rbac:'helpdesk',actions:['view','add','update','delete','export','approve','publish','assign','view_all'],icon:'headset',route:'/tickets'},
   {key:'appraisals',label:'Appraisals',rbac:'appraisals',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'star',route:'/(tabs)/assessments'},
   {key:'quarterly',label:'Quarterly Reviews',rbac:'quarterly',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'calendar-alt',route:'/quarterly-reviews'},
   {key:'workflows',label:'Workflow Builder',rbac:'workflows',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'project-diagram',route:'(coming soon)'},
   {key:'reports',label:'Reports & Analytics',rbac:'sales_reports',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'pie-chart',route:'/(tabs)/analytics'},
   {key:'incidents',label:'Incident Reports',rbac:'incidents',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'exclamation-triangle',route:'(coming soon)'},
-  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'address-book',route:'/crm'},
+  {key:'crm',label:'CRM',rbac:'crm',actions:['view','add','update','delete','export','approve','publish','assign','view_all'],icon:'address-book',route:'/crm'},
   {key:'walk_ins',label:'Walk-Ins',rbac:'walk_ins',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'walking',route:'/walk-ins'},
   {key:'user_management',label:'User Management',rbac:'user_management',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'user-cog',route:'portal: Users'},
   {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'shield-alt',route:'portal: Permission Center'},
 ];
 
-const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign'};
+const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign',view_all:'View All (all stores)'};
 const UPC_ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];
 const UPC_ROLE_COLORS = {chairman:'#7C3AED',md:'#2563EB',coo:'#0891B2',director:'#059669',hod:'#D97706',manager:'#DC2626',hr:'#C04365',employee:'#6B7280'};
 
@@ -298,7 +298,7 @@ function _renderRoleMatrix() {
 }
 
 function _actionIcon(action) {
-  const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus'};
+  const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus',view_all:'globe'};
   return map[action] || 'circle';
 }
 

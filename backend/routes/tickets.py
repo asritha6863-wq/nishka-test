@@ -1140,13 +1140,9 @@ async def _build_visibility_query(viewer_id: str) -> dict:
             {"created_by": viewer_id},
         ]}
     elif role == "manager":
-        # Managers see their whole store/branch (their team) + own/assigned
-        return {"$or": [
-            {"store_id": branch_id},
-            {"created_by": viewer_id},
-            {"assigned_to": viewer_id},
-            {"pending_approval_by": viewer_id},
-        ]}
+        # Managers see ALL helpdesk tickets (owner policy 2026-06 — same as CRM).
+        # Admins can still narrow this per-role/per-user in Visibility Settings.
+        return {}
     else:
         # Regular employees: own tickets only
         return {"$or": [

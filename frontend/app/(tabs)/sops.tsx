@@ -59,6 +59,13 @@ export default function SOPsPage() {
 
   const isAdmin = ['hr', 'superadmin', 'coo'].includes(user?.role || '');
 
+  // Owner policy 2026-06 — sales staff (employee role, incl. Customer Relation
+  // Executives) don't browse the full SOP library; they SEARCH for what they
+  // need (discount, offers, greetings, grooming, etc.).
+  const isCRE = /customer relation|\bcre\b/i.test(user?.designation || '');
+  const isSearchOnly = !isAdmin && ((user?.role || 'employee') === 'employee' || isCRE);
+  const quickSearches = ['Sales', 'Discount', 'Offer', 'Greeting', 'Grooming', 'Customer'];
+
   const categories = [
     { id: 'all', label: 'All' },
     { id: 'store_operations', label: 'Store Ops' },
@@ -382,10 +389,11 @@ export default function SOPsPage() {
               <Ionicons name="search-outline" size={20} color={Colors.textSecondary} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search SOPs..."
+                placeholder={isSearchOnly ? 'Search SOPs (discount, greeting, grooming...)' : 'Search SOPs...'}
                 placeholderTextColor={Colors.textSecondary}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
+                testID="sop-search-input"
               />
               {searchQuery ? (
                 <TouchableOpacity onPress={() => setSearchQuery('')}>
@@ -394,7 +402,8 @@ export default function SOPsPage() {
               ) : null}
             </View>
 
-            {/* Category Filter */}
+            {/* Category Filter — hidden for search-only (sales) staff */}
+            {!isSearchOnly && (
             <ScrollView 
               horizontal 
               showsHorizontalScrollIndicator={false} 
@@ -420,10 +429,32 @@ export default function SOPsPage() {
                 ))}
               </View>
             </ScrollView>
+            )}
 
             {/* SOPs List */}
             <View style={styles.sopsList}>
-              {filteredSOPs.length === 0 ? (
+              {isSearchOnly && !searchQuery.trim() ? (
+                <View style={styles.emptyState} testID="sop-search-prompt">
+                  <Ionicons name="search" size={48} color={Colors.primary} />
+                  <Text style={styles.emptyTitle}>Search the SOP library</Text>
+                  <Text style={styles.emptyText}>
+                    Type what you need — e.g. discount, offer, greeting, grooming or sales — to find the right SOP.
+                  </Text>
+                  <View style={styles.quickChipRow}>
+                    {quickSearches.map((q) => (
+                      <TouchableOpacity
+                        key={q}
+                        style={styles.quickChip}
+                        onPress={() => setSearchQuery(q)}
+                        testID={`sop-quick-${q.toLowerCase()}`}
+                      >
+                        <Ionicons name="search-outline" size={12} color={Colors.primary} />
+                        <Text style={styles.quickChipText}>{q}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ) : filteredSOPs.length === 0 ? (
                 <View style={styles.emptyState}>
                   <Ionicons name="document-text-outline" size={48} color={Colors.textSecondary} />
                   <Text style={styles.emptyText}>No SOPs found</Text>
@@ -861,6 +892,29 @@ const styles = StyleSheet.create({
   },
   emptyButtonText: {
     color: Colors.white,
+    fontWeight: '600',
+  },
+  quickChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 18,
+  },
+  quickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: Colors.primary + '12',
+    borderWidth: 1,
+    borderColor: Colors.primary + '30',
+  },
+  quickChipText: {
+    fontSize: 13,
+    color: Colors.primary,
     fontWeight: '600',
   },
 });

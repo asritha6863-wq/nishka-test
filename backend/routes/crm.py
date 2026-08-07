@@ -7,6 +7,8 @@ import io
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
 
+from helpers.module_scope import resolve_module_scope, build_scope_filter
+
 # Collections
 CONTACTS_COL = "crm_contacts"
 LEADS_COL = "crm_leads"
@@ -56,18 +58,27 @@ def validate_numeric(value, field: str = "Value"):
 async def list_contacts(
     branch: str = Query(None),
     search: str = Query(None),
+    employee_id: str = Query(None),
     skip: int = 0,
     limit: int = 50
 ):
     query = {}
     if branch:
         query["branch"] = branch.upper()
+    and_parts = []
     if search:
-        query["$or"] = [
+        and_parts.append({"$or": [
             {"name": {"$regex": search, "$options": "i"}},
             {"phone": {"$regex": search, "$options": "i"}},
             {"email": {"$regex": search, "$options": "i"}},
-        ]
+        ]})
+    # Own / Store / All privacy — contacts are owned via created_by.
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"])
+    if sf:
+        and_parts.append(sf)
+    if and_parts:
+        query["$and"] = and_parts
     total = await db[CONTACTS_COL].count_documents(query)
     contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort("updated_at", -1).skip(skip).limit(limit).to_list(limit)
     return {"contacts": contacts, "total": total}
@@ -133,6 +144,7 @@ async def list_leads(
     assigned_to: str = Query(None),
     priority: str = Query(None),
     search: str = Query(None),
+    employee_id: str = Query(None),
     skip: int = 0,
     limit: int = 50
 ):
@@ -145,12 +157,21 @@ async def list_leads(
         query["assigned_to"] = assigned_to
     if priority:
         query["priority"] = priority
+    and_parts = []
     if search:
-        query["$or"] = [
+        and_parts.append({"$or": [
             {"title": {"$regex": search, "$options": "i"}},
             {"contact_name": {"$regex": search, "$options": "i"}},
             {"contact_phone": {"$regex": search, "$options": "i"}},
-        ]
+        ]})
+    # Own / Store / All privacy — a lead is "owned" if the user created it OR
+    # it's assigned to them.
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    if sf:
+        and_parts.append(sf)
+    if and_parts:
+        query["$and"] = and_parts
     total = await db[LEADS_COL].count_documents(query)
     leads = await db[LEADS_COL].find(query, {"_id": 0}).sort("updated_at", -1).skip(skip).limit(limit).to_list(limit)
     return {"leads": leads, "total": total}
@@ -277,13 +298,25 @@ async def create_activity(data: dict):
 @router.get("/dashboard")
 async def crm_dashboard(
     branch: str = Query(None),
-    assigned_to: str = Query(None)
+    assigned_to: str = Query(None),
+    employee_id: str = Query(None)
 ):
     match = {}
     if branch:
         match["branch"] = branch.upper()
     if assigned_to:
         match["assigned_to"] = assigned_to
+
+    # Own / Store / All privacy — scope the leads AND contacts the dashboard
+    # aggregates over so the numbers match what the user can actually see.
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    lead_sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    if lead_sf:
+        match = {"$and": [match, lead_sf]} if match else lead_sf
+    contacts_match = {}
+    contact_sf = build_scope_filter(scope, branches, employee_id, ["created_by"])
+    if contact_sf:
+        contacts_match = contact_sf
 
     # Stage-wise pipeline
     pipeline = [
@@ -319,12 +352,16 @@ async def crm_dashboard(
     source_data = await db[LEADS_COL].aggregate(source_pipeline).to_list(None)
     sources = {s["_id"]: s["count"] for s in source_data}
 
-    # Recent activities
-    recent_activities = await db[ACTIVITIES_COL].find({}, {"_id": 0}).sort("created_at", -1).limit(10).to_list(10)
+    # Recent activities — scoped to the leads the user can actually see.
+    recent_match = {}
+    if scope != "all":
+        scoped_lead_ids = await db[LEADS_COL].distinct("lead_id", match)
+        recent_match = {"lead_id": {"$in": scoped_lead_ids}}
+    recent_activities = await db[ACTIVITIES_COL].find(recent_match, {"_id": 0}).sort("created_at", -1).limit(10).to_list(10)
 
     # Totals
     total_leads = await db[LEADS_COL].count_documents(match)
-    total_contacts = await db[CONTACTS_COL].count_documents({})
+    total_contacts = await db[CONTACTS_COL].count_documents(contacts_match)
     open_leads = await db[LEADS_COL].count_documents({**match, "stage": {"$nin": ["won", "lost"]}})
     won_leads = stages.get("won", {}).get("count", 0)
     won_value = stages.get("won", {}).get("value", 0)
@@ -357,7 +394,8 @@ async def crm_config():
 @router.get("/follow-ups")
 async def get_follow_ups(
     assigned_to: str = Query(None),
-    branch: str = Query(None)
+    branch: str = Query(None),
+    employee_id: str = Query(None)
 ):
     """Get leads with upcoming/overdue follow-ups, sorted by urgency."""
     now = datetime.now(timezone.utc).isoformat()
@@ -372,6 +410,12 @@ async def get_follow_ups(
         match["assigned_to"] = assigned_to
     if branch:
         match["branch"] = branch.upper()
+
+    # Own / Store / All privacy.
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    if sf:
+        match = {"$and": [match, sf]}
 
     leads = await db[LEADS_COL].find(match, {"_id": 0}).sort("next_follow_up", 1).to_list(200)
 

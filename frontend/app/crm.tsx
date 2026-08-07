@@ -360,26 +360,28 @@ export default function CRMPage() {
   const [showFollowUpModal, setShowFollowUpModal] = useState(false);
 
   const load = useCallback(async () => {
+    const eid = user?.employee_id || '';
+    const q = eid ? `employee_id=${encodeURIComponent(eid)}` : '';
     try {
       const [dashRes, configRes, fuRes] = await Promise.all([
-        api.get('/crm/dashboard'),
+        api.get(`/crm/dashboard${q ? '?' + q : ''}`),
         api.get('/crm/config'),
-        api.get('/crm/follow-ups'),
+        api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
       setFollowUps(fuRes.data);
 
       const [leadsRes, contactsRes] = await Promise.all([
-        api.get('/crm/leads?limit=200'),
-        api.get('/crm/contacts?limit=200'),
+        api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
+        api.get(`/crm/contacts?limit=200${q ? '&' + q : ''}`),
       ]);
       setLeads(leadsRes.data.leads || []);
       setContacts(contactsRes.data.contacts || []);
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
-  }, []);
+  }, [user?.employee_id]);
 
   useEffect(() => { load(); }, [load]);
   const onRefresh = () => { setRefreshing(true); load(); };

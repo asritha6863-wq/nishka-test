@@ -7,6 +7,7 @@ import uuid
 
 from database import db
 from helpers.notifications import create_notification
+from helpers.module_scope import resolve_module_scope, build_scope_filter
 
 router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
 
@@ -203,6 +204,7 @@ async def list_tasks(
     branch_id: str = Query(None),
     department: str = Query(None),
     search: str = Query(None),
+    employee_id: str = Query(None),
     overdue_only: bool = Query(False),
     skip: int = 0,
     limit: int = 200
@@ -231,6 +233,25 @@ async def list_tasks(
     if overdue_only:
         query["due_date"] = {"$lt": _now()[:10]}
         query["status"] = {"$nin": ["approved", "cancelled"]}
+
+    # Own / Store / All privacy. "Own" = a task assigned to me (single or
+    # multi-assignee), created by me, or one I follow. Directors also see their
+    # store's tasks (store OR own), matching the Helpdesk pattern.
+    scope, branches = await resolve_module_scope(db, employee_id, "task_management")
+    own_clause = {"$or": [
+        {"assigned_to": employee_id},
+        {"assignees": employee_id},
+        {"assigned_by": employee_id},
+        {"followers": employee_id},
+    ]}
+    sf = None
+    if scope == "branch":
+        branch_clause = build_scope_filter(scope, branches, employee_id, [], branch_field="branch_id")
+        sf = {"$or": [branch_clause, own_clause]}
+    elif scope == "own":
+        sf = own_clause
+    if sf:
+        query = {"$and": [query, sf]} if query else sf
 
     tasks = await db.tasks.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tasks.count_documents(query)
