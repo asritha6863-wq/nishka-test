@@ -26,6 +26,8 @@
 | Employee / IT HOD | 113 | 02061998 | HO | SHANBACKER CHONDRATH KANDY — role=employee, department=IT, **HOD of IT**. Sees ALL IT-routed helpdesk tickets. DOB 02/06/1998 |
 | Director (KARAMA) | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, leads KARAMA. Target Audit Log scopes to KARAMA only. DOB 08/12/1981 |
 | Director (HAMDAN) | 152 | 28011991 | HAMDAN | SUNAND THUNDIKANDY PEETAKANDY — role=director, leads HAMDAN (assigned_branches=[HAMDAN]). Used to verify Sales-Dashboard drill-down branch scoping (24K products, gold-weight breakdown). DOB 28/01/1991 |
+| Marketing (CRM view-all) | 064 | 14051991 | HO | KEERTHI MOHAN — role=employee, `crm_view_all:true` (sees all stores' CRM). DOB 14/05/1991 → **`14051991`**. ⚠️ pt.121 handoff wrongly listed `14121995` — that WRONG value locked this account during testing (2026-06-07); unlocked by clearing the test `login_failed` entries. Use `14051991`. |
+| Marketing (CRM view-all) | 149 | — | HO | ZEBA NAFEESA — role=employee, Marketing Coordinator, `crm_view_all:true`. Password = her DOB DDMMYYYY (not verified here). |
 
 > **Default-password scheme (P3):** Default password = employee **DOB as DDMMYYYY** (e.g. 007 DOB 1986-10-25 → `25101986`). Employees with **no DOB default to `1`**. As of 2026-06-08 all 122 active employees (DOB on record) were bulk-reset to their DOB password; the 38 resigned/not-in-file accounts are unchanged. `must_change_password=False` (DOB IS the working password, no forced change).
 
