@@ -356,6 +356,7 @@ export default function CRMPage() {
   const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
   const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
   const [stageFilter, setStageFilter] = useState('all');
+  const [ownFilter, setOwnFilter] = useState<'all' | 'assigned' | 'created'>('all');
   const [followUpForm, setFollowUpForm] = useState({ lead_id: '', date: '', time: '', note: '' });
   const [showFollowUpModal, setShowFollowUpModal] = useState(false);
 
@@ -471,7 +472,15 @@ export default function CRMPage() {
     return (<SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>);
   }
 
-  const filteredLeads = stageFilter === 'all' ? leads : leads.filter(l => l.stage === stageFilter);
+  const eid = user?.employee_id;
+  const myAssignedCount = leads.filter(l => l.assigned_to === eid).length;
+  const myCreatedCount = leads.filter(l => l.created_by === eid).length;
+  const ownScoped = ownFilter === 'assigned'
+    ? leads.filter(l => l.assigned_to === eid)
+    : ownFilter === 'created'
+    ? leads.filter(l => l.created_by === eid)
+    : leads;
+  const filteredLeads = stageFilter === 'all' ? ownScoped : ownScoped.filter(l => l.stage === stageFilter);
   const overdueCount = followUps?.total_overdue || 0;
 
   return (
@@ -517,12 +526,31 @@ export default function CRMPage() {
                 <Text style={[styles.importBtnText, { fontSize: 11 }]}>Import</Text>
               </TouchableOpacity>
             </View>
+            {/* Own-pipeline toggle — split my leads at a glance */}
+            <View style={styles.ownToggleRow}>
+              {([
+                { k: 'all', label: 'All', n: leads.length },
+                { k: 'assigned', label: 'Assigned to me', n: myAssignedCount },
+                { k: 'created', label: 'Created by me', n: myCreatedCount },
+              ] as const).map(seg => (
+                <TouchableOpacity
+                  key={seg.k}
+                  onPress={() => setOwnFilter(seg.k)}
+                  style={[styles.ownSeg, ownFilter === seg.k && styles.ownSegActive]}
+                  testID={`crm-own-filter-${seg.k}`}
+                >
+                  <Text style={[styles.ownSegText, ownFilter === seg.k && styles.ownSegTextActive]} numberOfLines={1}>
+                    {seg.label} ({seg.n})
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <ScrollView horizontal showsScrollIndicator={false} style={{ marginBottom: 12 }}>
               <TouchableOpacity onPress={() => setStageFilter('all')} style={[styles.pill, stageFilter === 'all' && styles.pillActive]}>
-                <Text style={[styles.pillText, stageFilter === 'all' && styles.pillTextActive]}>All ({leads.length})</Text>
+                <Text style={[styles.pillText, stageFilter === 'all' && styles.pillTextActive]}>All ({ownScoped.length})</Text>
               </TouchableOpacity>
               {(config?.lead_stages || []).map((s: string) => {
-                const count = leads.filter(l => l.stage === s).length;
+                const count = ownScoped.filter(l => l.stage === s).length;
                 return (
                   <TouchableOpacity key={s} onPress={() => setStageFilter(s)} style={[styles.pill, stageFilter === s && { ...styles.pillActive, backgroundColor: STAGE_COLORS[s] }]}>
                     <Text style={[styles.pillText, stageFilter === s && styles.pillTextActive]}>{s.charAt(0).toUpperCase() + s.slice(1)} ({count})</Text>
@@ -988,6 +1016,11 @@ const styles = StyleSheet.create({
   pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   pillText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
   pillTextActive: { color: '#fff' },
+  ownToggleRow: { flexDirection: 'row', backgroundColor: Colors.background, borderRadius: 10, padding: 3, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  ownSeg: { flex: 1, paddingVertical: 7, paddingHorizontal: 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  ownSegActive: { backgroundColor: Colors.cardBackground, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 2, elevation: 1 },
+  ownSegText: { fontSize: 11.5, color: Colors.textSecondary, fontWeight: '600' },
+  ownSegTextActive: { color: Colors.primary, fontWeight: '700' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
