@@ -69,8 +69,11 @@ async def resolve_module_scope(
 
     role = (user.get("role") or "").lower()
 
-    # "View all" tick — a per-user flag OR the module's `view_all` RBAC action.
-    view_all = bool(user.get("crm_view_all")) or bool(user.get("can_view_all_branches"))
+    # "View all" — a CRM-only per-user flag (crm_view_all), the global
+    # can_view_all_branches flag, OR the module's `view_all` RBAC action.
+    view_all = bool(user.get("can_view_all_branches"))
+    if module == "crm" and bool(user.get("crm_view_all")):
+        view_all = True
     if not view_all:
         acts = await _effective_actions(employee_id, role, module)
         view_all = "view_all" in acts
