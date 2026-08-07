@@ -349,6 +349,7 @@ export default function CRMPage() {
   const [contacts, setContacts] = useState<any[]>([]);
   const [config, setConfig] = useState<any>(null);
   const [followUps, setFollowUps] = useState<any>(null);
+  const [stale, setStale] = useState<any>(null);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState<'leads' | 'contacts' | null>(null);
@@ -364,14 +365,16 @@ export default function CRMPage() {
     const eid = user?.employee_id || '';
     const q = eid ? `employee_id=${encodeURIComponent(eid)}` : '';
     try {
-      const [dashRes, configRes, fuRes] = await Promise.all([
+      const [dashRes, configRes, fuRes, staleRes] = await Promise.all([
         api.get(`/crm/dashboard${q ? '?' + q : ''}`),
         api.get('/crm/config'),
         api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
+        api.get(`/crm/stale-leads?days=14${q ? '&' + q : ''}`),
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
       setFollowUps(fuRes.data);
+      setStale(staleRes.data);
 
       const [leadsRes, contactsRes] = await Promise.all([
         api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
@@ -590,7 +593,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'follow-ups' && <FollowUpsView data={followUps} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
+        {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} />}
 
         <View style={{ height: 80 }} />
       </ScrollView>
@@ -754,16 +757,44 @@ function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUp
 }
 
 // ===== FOLLOW-UPS VIEW =====
-function FollowUpsView({ data, onSetFollowUp, onStageChange, stages }: { data: any; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
+function FollowUpsView({ data, stale, onSetFollowUp, onStageChange, stages }: { data: any; stale: any; onSetFollowUp: (id: string) => void; onStageChange: (id: string, stage: string) => void; stages: string[] }) {
   if (!data) return <View style={styles.section}><Text style={styles.emptyText}>Loading...</Text></View>;
   const sections = [
     { key: 'overdue', title: 'Overdue', color: '#EF4444', icon: 'alert-circle', items: data.overdue || [] },
     { key: 'today', title: 'Today', color: '#F59E0B', icon: 'today', items: data.today || [] },
     { key: 'upcoming', title: 'This Week', color: '#3B82F6', icon: 'time', items: data.upcoming || [] },
   ];
+  const unassigned = stale?.unassigned || [];
+  const staleItems = stale?.stale || [];
+  const staleDays = stale?.days || 14;
 
   return (
     <View style={styles.section}>
+      {(unassigned.length > 0 || staleItems.length > 0) && (
+        <View style={styles.attentionCard} testID="crm-needs-attention">
+          <View style={styles.followUpSectionHeader}>
+            <Ionicons name="warning-outline" size={16} color="#B45309" />
+            <Text style={[styles.followUpSectionTitle, { color: '#B45309' }]}>Needs Attention</Text>
+          </View>
+          <Text style={styles.attentionHint}>Nothing scheduled — assign an owner or set a follow-up so these don't slip through.</Text>
+          {unassigned.length > 0 && (
+            <>
+              <Text style={styles.attentionSub} testID="crm-stale-unassigned-count">Unassigned ({unassigned.length})</Text>
+              {unassigned.map((lead: any) => (
+                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} />
+              ))}
+            </>
+          )}
+          {staleItems.length > 0 && (
+            <>
+              <Text style={styles.attentionSub} testID="crm-stale-count">No follow-up in {staleDays}+ days ({staleItems.length})</Text>
+              {staleItems.map((lead: any) => (
+                <LeadCard key={lead.lead_id} lead={lead} onStageChange={onStageChange} stages={stages} onSetFollowUp={onSetFollowUp} />
+              ))}
+            </>
+          )}
+        </View>
+      )}
       <Text style={styles.sectionTitle}>Follow-up Reminders</Text>
       {sections.map(sec => (
         <View key={sec.key}>
@@ -1021,6 +1052,9 @@ const styles = StyleSheet.create({
   ownSegActive: { backgroundColor: Colors.cardBackground, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 2, elevation: 1 },
   ownSegText: { fontSize: 11.5, color: Colors.textSecondary, fontWeight: '600' },
   ownSegTextActive: { color: Colors.primary, fontWeight: '700' },
+  attentionCard: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginBottom: 16 },
+  attentionHint: { fontSize: 12, color: '#92400E', marginBottom: 8, marginTop: 2 },
+  attentionSub: { fontSize: 12, fontWeight: '700', color: '#B45309', marginTop: 10, marginBottom: 4 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },

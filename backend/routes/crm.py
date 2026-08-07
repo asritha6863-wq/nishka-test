@@ -447,6 +447,63 @@ async def get_follow_ups(
     }
 
 
+@router.get("/stale-leads")
+async def stale_leads(
+    employee_id: str = Query(None),
+    days: int = Query(14),
+    branch: str = Query(None)
+):
+    """Leads that risk slipping through the cracks — for oversight (e.g. the
+    central CRM team). Returns two buckets (privacy-scoped like every other
+    CRM read):
+      - unassigned: open leads with no owner
+      - stale:      open leads with no future follow-up AND no touch in `days`
+    """
+    days = max(1, min(int(days or 14), 180))
+    today_dt = datetime.now(timezone.utc)
+    today = today_dt.strftime("%Y-%m-%d")
+    cutoff = (today_dt - timedelta(days=days)).strftime("%Y-%m-%d")
+
+    base = {"stage": {"$nin": ["won", "lost"]}}
+    if branch:
+        base["branch"] = branch.upper()
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    if sf:
+        base = {"$and": [base, sf]}
+
+    leads = await db[LEADS_COL].find(base, {"_id": 0}).to_list(1000)
+
+    unassigned, stale = [], []
+    for lead in leads:
+        assigned = str(lead.get("assigned_to") or "").strip()
+        fu = str(lead.get("next_follow_up") or "")[:10]
+        upd = str(lead.get("updated_at") or lead.get("created_at") or "")[:10]
+        has_future_fu = bool(fu) and fu >= today
+        if not assigned:
+            lead["attention_reason"] = "unassigned"
+            unassigned.append(lead)
+        elif (not has_future_fu) and upd and upd < cutoff:
+            try:
+                idle = (today_dt.date() - datetime.strptime(upd, "%Y-%m-%d").date()).days
+            except Exception:
+                idle = days
+            lead["attention_reason"] = "no_follow_up"
+            lead["idle_days"] = idle
+            stale.append(lead)
+
+    stale.sort(key=lambda l: l.get("idle_days", 0), reverse=True)
+    unassigned.sort(key=lambda l: str(l.get("updated_at") or ""))
+    return {
+        "days": days,
+        "unassigned": unassigned,
+        "stale": stale,
+        "total_unassigned": len(unassigned),
+        "total_stale": len(stale),
+    }
+
+
+
 @router.put("/leads/{lead_id}/follow-up")
 async def set_follow_up(lead_id: str, data: dict):
     """Set or update the next follow-up date for a lead."""

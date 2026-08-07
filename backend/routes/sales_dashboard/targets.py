@@ -194,7 +194,20 @@ async def set_employee_targets_bulk(
                 return canon
         return key  # unknown branch → use raw key (still consistent compare)
     actor_primary_key = _canon_branch(actor_primary_branch)
-    enforce_lock = actor_role == "director" and actor_primary_key and actor_role not in bypass_branch_lock
+    # v213.x (2026-06) — Directors may set targets for ANY branch in their
+    # scope (assigned_branches ∪ directed branches), not just their stationed
+    # PRIMARY branch. The old primary-only lock silently skipped staff in a
+    # multi-branch director's OTHER branches — e.g. AFNAS/057 directs
+    # HAMDAN + MUSAFFAH + SILVER-MUSSAFAH but is stationed in MUSAFFAH, so he
+    # could not set HAMDAN staff (incl. ROBIN when his home branch was HAMDAN).
+    # Align the SAVE scope with the ROSTER scope used everywhere else.
+    from helpers.branch_scope import get_user_allowed_branches as _guab_lock
+    _allowed_lock = await _guab_lock(db, assigned_by) if actor_role == "director" else None
+    actor_allowed_keys = {_canon_branch(b) for b in (_allowed_lock or []) if b}
+    # Enforce for any branch-scoped director. An empty allowed set (mis-configured
+    # director with no assigned/directed branch) then blocks ALL items rather than
+    # silently unlocking them.
+    enforce_lock = actor_role == "director" and _allowed_lock is not None
 
     updated = 0
     consolidated = 0  # count of stale other-branch rows removed (v213.147)
@@ -249,8 +262,9 @@ async def set_employee_targets_bulk(
         _hit = _id_map.get(item.get("employee_name")) or _id_map.get(emp_name)
         resolved_id = _hit["code"] if _hit else None
 
-        # Primary-branch lock: directors can only mutate rows of their primary store.
-        if enforce_lock and _canon_branch(branch) != actor_primary_key:
+        # Primary-branch lock: directors can only mutate rows within their
+        # OWN branch scope (assigned ∪ directed), not just their primary store.
+        if enforce_lock and _canon_branch(branch) not in actor_allowed_keys:
             skipped_locked.append(f"{emp_name} ({branch})")
             continue
 
