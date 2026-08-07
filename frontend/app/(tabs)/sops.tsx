@@ -460,12 +460,12 @@ export default function SOPsPage() {
                   <Text style={styles.emptyText}>No SOPs found</Text>
                 </View>
               ) : (
-                filteredSOPs.map((sop) => {
+                filteredSOPs.map((sop, idx) => {
                   const isAcknowledged = acknowledgments.includes(sop.sop_code);
                   
                   return (
                     <TouchableOpacity
-                      key={sop.sop_code}
+                      key={`${sop.sop_code}-${idx}`}
                       style={styles.sopCard}
                       onPress={() => router.push(`/sop/${sop.sop_code}`)}
                     >
