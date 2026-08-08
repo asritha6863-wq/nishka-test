@@ -898,3 +898,320 @@ async def export_stock_turn_compare(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+
+# ============================================================================
+# pt.126 — DAILY CURRENT STOCK  →  value/weight Stock Turn (new model)
+# ----------------------------------------------------------------------------
+# Per user (Aug 2026): Average Stock now comes from a daily "Current Stock"
+# Excel uploaded branch-wise (Purchase Amount + Gross Weight per item; the
+# category code lives in the 'Article' column). Average Stock = Σ(daily totals
+# in the range) ÷ CALENDAR days in the range. Stock Turn is a RAW ratio (NOT
+# annualised):
+#   • Studded — DJW Diamond, PRJW Precious, UDJW Uncut, PTJW Platinum:
+#         turn = Σ cost-of-sale (net_amount − profit)  ÷  Avg Stock VALUE
+#   • Gold — GJW Gold Jewellery, GCGB Gold Coins & Bars:
+#         turn = Σ sale GROSS weight  ÷  Avg Stock GROSS weight
+# The daily upload is the SINGLE source of Average Stock (retires the old
+# per-product template for these category-level figures).
+# ============================================================================
+DAILY_STOCK_COL = "stock_daily_snapshots"
+STUDDED_CODES = {"DJW", "PRJW", "UDJW", "PTJW"}
+GOLD_CODES = {"GJW", "GCGB"}
+DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
+_DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
+
+
+def _daily_basis(code: Optional[str]) -> str:
+    return "weight" if (code or "").strip().upper() in GOLD_CODES else "value"
+
+
+def _infer_stock_code(product_name: Optional[str]) -> str:
+    """Fallback category detection from the product name when the 'Article'
+    code cell is blank. Studded keywords are checked BEFORE gold so a diamond
+    item that also says 'KARAT' isn't mis-tagged as gold."""
+    n = (product_name or "").upper()
+    if "PLATINUM" in n or "PTJW" in n:
+        return "PTJW"
+    if "UNCUT" in n or " UD " in n or n.startswith("UD ") or "UDJW" in n or "OUNJW" in n:
+        return "UDJW"
+    if "PRECIOUS" in n or "PRJW" in n:
+        return "PRJW"
+    if "DMD" in n or "DIAMOND" in n or "DJW" in n:
+        return "DJW"
+    if "COIN" in n or "BAR" in n or "GCGB" in n:
+        return "GCGB"
+    if "GOLD" in n or "KARAT" in n or "GJW" in n:
+        return "GJW"
+    return ""
+
+
+@router.post("/stock-turn/daily-stock/upload")
+async def upload_daily_current_stock(
+    file: UploadFile = File(...),
+    employee_id: str = Form(...),
+    branch: str = Form(...),
+    date: str = Form(...),
+):
+    """Upload one branch's daily Current Stock report for a given date. Parses
+    the per-item Purchase Amount + Gross/Net weight, rolls them up per category
+    (from the 'Article' code column), and stores one snapshot row per
+    (branch, date, category). Re-uploading the same branch/date replaces the
+    categories present in the new file."""
+    import uuid as _uuid
+    from datetime import date as _date
+    from helpers.permissions import verify_permission
+    if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
+        raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
+    try:
+        iso = _date.fromisoformat(str(date)[:10]).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date. Expected YYYY-MM-DD.")
+    b = normalize_branch(branch)
+    if not b:
+        raise HTTPException(status_code=400, detail="Branch is required.")
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+
+    try:
+        contents = await file.read()
+        wb = load_workbook(io.BytesIO(contents), data_only=True)
+        ws = wb.active
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
+
+    header_idx = None
+    headers: List[str] = []
+    for r in range(1, min(20, ws.max_row + 1)):
+        vals = [str(c.value or "").strip().lower() for c in ws[r]]
+        if "article" in vals and any("purchase" in v for v in vals):
+            headers = vals
+            header_idx = r
+            break
+    if header_idx is None:
+        raise HTTPException(status_code=400, detail="Could not find a header row with 'Article' and 'Purchase Amount'. Is this a Current Stock report?")
+
+    def _ci(*names):
+        for nm in names:
+            t = nm.replace(" ", "")
+            for i, h in enumerate(headers):
+                if h.replace(" ", "") == t:
+                    return i
+        for nm in names:
+            t = nm.replace(" ", "")
+            for i, h in enumerate(headers):
+                if t in h.replace(" ", ""):
+                    return i
+        return None
+
+    i_art = _ci("article")
+    i_prod = _ci("product name", "product")
+    i_qty = _ci("qty", "quantity")
+    i_gwt = _ci("gross weight", "gross wt", "grosswt")
+    i_nwt = _ci("net wt.", "net weight", "net wt")
+    i_pur = _ci("purchase amount", "purchase amt", "purchase value", "purchaseamount")
+    if i_pur is None:
+        raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
+
+    def _f(row, i):
+        if i is None or i >= len(row):
+            return 0.0
+        try:
+            return float(row[i])
+        except (TypeError, ValueError):
+            return 0.0
+
+    acc: Dict[str, dict] = {}
+    unmapped: Dict[str, int] = {}
+    rows_used = 0
+    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
+        prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
+        code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
+        pur, gwt, nwt, qty = _f(row, i_pur), _f(row, i_gwt), _f(row, i_nwt), _f(row, i_qty)
+        if not code_raw and not prod:
+            continue  # totals / blank row
+        code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
+        if code not in DAILY_STOCK_CODES:
+            key = code_raw or (prod[:24] or "BLANK")
+            unmapped[key] = unmapped.get(key, 0) + 1
+            continue
+        a = acc.setdefault(code, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
+        a["purchase_amount"] += pur
+        a["gross_wt"] += gwt
+        a["net_wt"] += nwt
+        a["qty"] += qty
+        a["lines"] += 1
+        rows_used += 1
+
+    if not acc:
+        raise HTTPException(status_code=400, detail="No recognisable stock rows (Diamond/Precious/Uncut/Platinum/Gold) found in the file.")
+
+    now = datetime.now(timezone.utc)
+    batch = str(_uuid.uuid4())[:8]
+    codes_present = list(acc.keys())
+    await db[DAILY_STOCK_COL].delete_many({"branch": b, "date": iso, "article_type": {"$in": codes_present}})
+    docs = []
+    for code, a in acc.items():
+        docs.append({
+            "branch": b, "date": iso, "article_type": code, "category": _cat_label(code),
+            "basis": _daily_basis(code),
+            "purchase_amount": round(a["purchase_amount"], 3), "gross_wt": round(a["gross_wt"], 3),
+            "net_wt": round(a["net_wt"], 3), "qty": round(a["qty"], 3), "lines": a["lines"],
+            "uploaded_at": now, "uploaded_by": employee_id, "source_file": file.filename,
+            "upload_batch_id": batch,
+        })
+    if docs:
+        await db[DAILY_STOCK_COL].insert_many(docs)
+    _clear_stock_turn_cache()
+    return {
+        "success": True, "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+        "rows_used": rows_used,
+        "categories": [{
+            "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
+            "purchase_amount": round(acc[c]["purchase_amount"], 2),
+            "gross_wt": round(acc[c]["gross_wt"], 3), "lines": acc[c]["lines"],
+        } for c in sorted(codes_present, key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
+        "unmapped": unmapped,
+    }
+
+
+@router.get("/stock-turn/value-report")
+async def stock_turn_value_report(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    from_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
+    to_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
+    branch: Optional[str] = Query(None, description="Optional CSV of branches on top of role scope"),
+):
+    """The NEW value/weight Stock Turn (per user, Aug 2026), branch × category.
+    Avg Stock = Σ(daily snapshots in range) ÷ CALENDAR days. Raw ratio."""
+    final, clause = await _stock_scope(employee_id, branch)
+    d_from, d_to, days = _parse_range(from_date, to_date)
+
+    match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if clause:
+        match["branch"] = clause
+    sales: Dict[tuple, dict] = {}
+    async for r in db.sales_invoices.aggregate([
+        {"$match": match},
+        {"$group": {
+            "_id": {"branch": "$branch", "at": "$article_type"},
+            "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
+            "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+        }},
+    ]):
+        b = normalize_branch(r["_id"].get("branch") or "")
+        code = (r["_id"].get("at") or "").upper()
+        if not b:
+            continue
+        sales[(b, code)] = {"cost": round(r.get("cost") or 0, 2), "gross_wt": round(r.get("gross_wt") or 0, 3)}
+
+    snap_match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if final is not None:
+        snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    snaps: Dict[tuple, dict] = {}
+    async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0}):
+        b = normalize_branch(d.get("branch") or "")
+        code = (d.get("article_type") or "").upper()
+        s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "dates": set()})
+        s["value"] += float(d.get("purchase_amount") or 0)
+        s["wt"] += float(d.get("gross_wt") or 0)
+        s["dates"].add(d.get("date"))
+
+    per_branch: Dict[str, list] = {}
+    for (b, code) in set(sales) | set(snaps):
+        if code not in DAILY_STOCK_CODES:
+            continue
+        basis = _daily_basis(code)
+        sv = sales.get((b, code), {})
+        sn = snaps.get((b, code), {})
+        value_sum = sn.get("value", 0.0)
+        wt_sum = sn.get("wt", 0.0)
+        snap_days = len(sn.get("dates", []) or [])
+        avg_value = round(value_sum / days, 2) if days else 0.0
+        avg_wt = round(wt_sum / days, 3) if days else 0.0
+        if basis == "value":
+            sale_metric = sv.get("cost", 0.0)
+            avg = avg_value
+            turn = round(sale_metric / avg, 2) if avg > 0 else None
+        else:
+            sale_metric = sv.get("gross_wt", 0.0)
+            avg = avg_wt
+            turn = round(sale_metric / avg, 2) if avg > 0 else None
+        per_branch.setdefault(b, []).append({
+            "code": code, "category": _cat_label(code), "basis": basis,
+            "unit": "AED" if basis == "value" else "g",
+            "sale_metric": round(sale_metric, 2 if basis == "value" else 3),
+            "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
+            "avg_stock": avg, "turn": turn, "snapshot_days": snap_days, "has_stock": snap_days > 0,
+        })
+
+    branches_out = []
+    for b in sorted(per_branch):
+        cats = sorted(per_branch[b], key=lambda x: _DAILY_CAT_ORDER.get(x["code"], 99))
+        branches_out.append({"branch": b, "categories": cats})
+    return {
+        "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
+        "calendar_days": days, "branches": branches_out,
+    }
+
+
+@router.get("/stock-turn/daily-stock/list")
+async def list_daily_current_stock(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """List uploaded daily snapshots (branch + date), grouped, so admins can see
+    what's been uploaded and delete a wrong file."""
+    final, _ = await _stock_scope(employee_id, branch)
+    q: Dict = {}
+    if final is not None:
+        q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    if from_date and to_date:
+        d_from, d_to, _ = _parse_range(from_date, to_date)
+        q["date"] = {"$gte": d_from, "$lte": d_to}
+    out: Dict[tuple, dict] = {}
+    async for d in db[DAILY_STOCK_COL].find(q, {"_id": 0}).sort("date", -1):
+        k = (d["branch"], d["date"])
+        g = out.setdefault(k, {
+            "branch": d["branch"], "date": d["date"], "date_display": _iso_to_ddmmyyyy(d["date"]),
+            "categories": [], "total_value": 0.0, "total_gross_wt": 0.0,
+            "uploaded_by": d.get("uploaded_by"), "source_file": d.get("source_file"),
+        })
+        g["categories"].append({"code": d["article_type"], "category": d.get("category"),
+                                "purchase_amount": d.get("purchase_amount"), "gross_wt": d.get("gross_wt")})
+        g["total_value"] += float(d.get("purchase_amount") or 0)
+        g["total_gross_wt"] += float(d.get("gross_wt") or 0)
+    rows = sorted(out.values(), key=lambda x: x["date"], reverse=True)
+    for r in rows:
+        r["total_value"] = round(r["total_value"], 2)
+        r["total_gross_wt"] = round(r["total_gross_wt"], 3)
+        r["categories"].sort(key=lambda x: _DAILY_CAT_ORDER.get(x["code"], 99))
+    return {"snapshots": rows, "total": len(rows)}
+
+
+@router.delete("/stock-turn/daily-stock")
+async def delete_daily_current_stock(
+    employee_id: str = Query(...),
+    branch: str = Query(...),
+    date: str = Query(...),
+):
+    """Remove all snapshot rows for a branch + date (e.g. a wrong upload)."""
+    from datetime import date as _date
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "stock_turn", "add"):
+        raise HTTPException(status_code=403, detail="You don't have permission to delete stock uploads.")
+    b = normalize_branch(branch)
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    try:
+        iso = _date.fromisoformat(str(date)[:10]).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date. Expected YYYY-MM-DD.")
+    res = await db[DAILY_STOCK_COL].delete_many({"branch": b, "date": iso})
+    _clear_stock_turn_cache()
+    return {"success": True, "deleted": res.deleted_count}

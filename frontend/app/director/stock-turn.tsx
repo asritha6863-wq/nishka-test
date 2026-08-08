@@ -128,6 +128,81 @@ function productFlags(p: ProductRow, unit: 'wt' | 'pcs', goal: number, overMargi
   return flags;
 }
 
+// pt.126 — Value/Weight Stock Turn from daily current-stock uploads (read-only on mobile).
+// Studded (Diamond/Precious/Uncut/Platinum): Cost of Sale ÷ Avg Stock Value.
+// Gold (GJW/GCGB): Sale Gross Wt ÷ Avg Stock Gross Wt. Avg = Σ daily uploads ÷ calendar days.
+function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string; toISO: string }) {
+  const [loading, setLoading] = useState(true);
+  const [vd, setVd] = useState<any>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await api.get('/sales-dashboard/stock-turn/value-report', {
+          params: { employee_id: eid, from_date: fromISO, to_date: toISO },
+        });
+        if (alive) setVd(res.data);
+      } catch (e) {
+        if (alive) setVd({ branches: [] });
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [eid, fromISO, toISO]);
+
+  const fmtVal = (n: number) => 'AED ' + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const fmtWt = (n: number) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g';
+
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
+  const branches = (vd && vd.branches) || [];
+
+  return (
+    <View testID="st-value-view">
+      <View style={styles.valBanner}>
+        <Ionicons name="cash-outline" size={16} color="#4338CA" />
+        <Text style={styles.valBannerTxt}>
+          New model: Studded = Cost of Sale ÷ Avg Stock Value. Gold = Sale Gross Wt ÷ Avg Stock Gross Wt.
+          Avg Stock = daily uploads ÷ {vd?.calendar_days ?? '—'} calendar days ({vd?.from_display} → {vd?.to_display}).
+        </Text>
+      </View>
+      {branches.length === 0 ? (
+        <View style={styles.center}><Text style={styles.empty} testID="st-value-empty">No daily stock uploaded for this period yet. Upload the Daily Current Stock file (branch &amp; date) from the admin portal.</Text></View>
+      ) : branches.map((b: any) => (
+        <View key={b.branch} style={styles.branchCard} testID={`st-value-card-${b.branch}`}>
+          <View style={styles.branchHead}><Text style={styles.branchName}>{b.branch}</Text></View>
+          <View style={styles.prodHeadRow}>
+            <Text style={[styles.prodH, { flex: 2 }]}>CATEGORY</Text>
+            <Text style={[styles.prodH, styles.rt, { flex: 1.3 }]}>SALE</Text>
+            <Text style={[styles.prodH, styles.rt, { flex: 1.3 }]}>AVG STK</Text>
+            <Text style={[styles.prodH, styles.rt]}>TURN</Text>
+          </View>
+          {(b.categories || []).map((c: any) => {
+            const isVal = c.basis === 'value';
+            return (
+              <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
+                <View style={{ flex: 2 }}>
+                  <Text style={styles.prodTxt} numberOfLines={1}>{c.category}</Text>
+                  <Text style={styles.valBasis}>{isVal ? 'VALUE' : 'WEIGHT'}{!c.has_stock ? ' · no stock' : ''}</Text>
+                </View>
+                <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
+                <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
+                <Text style={[styles.prodTurn, styles.rt, { color: c.turn == null ? '#9CA3AF' : '#4338CA' }]} testID={`st-value-turn-${b.branch}-${c.code}`}>
+                  {c.turn == null ? '—' : Number(c.turn).toFixed(2) + '×'}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      ))}
+      <View style={{ height: 40 }} />
+    </View>
+  );
+}
+
+
 export default function StockTurnPage() {
   const user = useAuthStore((s) => s.user);
   const eid = user?.employee_id;
@@ -142,6 +217,7 @@ export default function StockTurnPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [alertsMode, setAlertsMode] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+  const [valueMode, setValueMode] = useState(false);  // pt.126 — daily-stock value/weight turn
   const [compareCategory, setCompareCategory] = useState<string>('');
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
@@ -529,6 +605,14 @@ export default function StockTurnPage() {
             <Ionicons name="git-compare-outline" size={15} color={compareMode ? '#fff' : '#0D9488'} />
             <Text style={[styles.compareBtnTxt, compareMode && styles.compareBtnTxtActive]}>Compare</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.compareBtn, valueMode && { backgroundColor: '#4338CA', borderColor: '#4338CA' }]}
+            onPress={() => { setValueMode((v) => !v); setAlertsMode(false); setCompareMode(false); }}
+            testID="st-value-toggle"
+          >
+            <Ionicons name="cash-outline" size={15} color={valueMode ? '#fff' : '#4338CA'} />
+            <Text style={[styles.compareBtnTxt, { color: valueMode ? '#fff' : '#4338CA' }]}>Value Turn</Text>
+          </TouchableOpacity>
           {isGoalAdmin && (
             <TouchableOpacity style={styles.goalsBtn} onPress={openGoals} testID="st-goals-btn">
               <Ionicons name="options-outline" size={15} color="#4338CA" />
@@ -570,8 +654,10 @@ export default function StockTurnPage() {
 
         {uploadMsg ? <Text style={styles.uploadMsg} testID="st-upload-msg">{uploadMsg}</Text> : null}
 
+        {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} />}
+
         {/* Branch filter */}
-        {branches.length > 1 && (
+        {!valueMode && branches.length > 1 && (
           <View style={styles.chipRow}>
             <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} testID="st-branch-all">
               <Text style={[styles.bchipTxt, branchFilter === 'all' && styles.bchipTxtActive]}>All Branches</Text>
@@ -584,7 +670,7 @@ export default function StockTurnPage() {
           </View>
         )}
 
-        {loading ? (
+        {!valueMode && (loading ? (
           <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
         ) : !data || branches.length === 0 ? (
           <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
@@ -806,7 +892,7 @@ export default function StockTurnPage() {
             ))}
             <View style={{ height: 40 }} />
           </>
-        )}
+        ))}
       </ScrollView>
       )}
 
@@ -972,4 +1058,7 @@ const styles = StyleSheet.create({
   rt: { textAlign: 'right' },
   center: { paddingVertical: 60, alignItems: 'center' },
   empty: { fontSize: 13, color: '#94A3B8' },
+  valBanner: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#EEF2FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: 10, padding: 12, marginBottom: 14 },
+  valBannerTxt: { flex: 1, fontSize: 11, color: '#3730A3', lineHeight: 16 },
+  valBasis: { fontSize: 9, fontWeight: '700', color: '#7C3AED', marginTop: 2 },
 });

@@ -16,6 +16,13 @@ let _st_cmp_cat = '';          // selected category for compare
 let _st_slow = 2;              // slow if turn < this
 let _st_over = 0;              // overstock if avg > proposal by this %
 let _st_prev = {};             // branch::category -> previous-period turn {wt, pcs}
+// pt.126 — Value/Weight Stock Turn from daily current-stock uploads
+let _st_valueMode = false;     // true → show the new daily-stock value/weight turn
+let _stv_data = null;          // value-report payload
+let _stv_snaps = [];           // uploaded daily snapshots
+let _stv_branches = [];        // branch list for the upload picker
+let _stv_branch = '';          // selected branch for upload
+let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
   const d = cur - prev;
@@ -144,6 +151,7 @@ async function renderStockTurn(c) {
         <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
         <button onclick="_st_alerts=!_st_alerts;_st_compare=false;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
+        <button onclick="_stvToggle()" data-testid="stv-toggle" id="stv-toggle" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_valueMode ? '#4338CA' : '#EEF2FF'};color:${_st_valueMode ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-coins" style="margin-right:5px"></i>Value Turn</button>
         ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-sliders" style="margin-right:5px"></i>Turn Goals</button>` : ''}
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
@@ -159,10 +167,158 @@ async function renderStockTurn(c) {
 
       <div id="st-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
       <div id="st-body" data-testid="st-body"><div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div></div>
+      <div id="stv-wrap" data-testid="stv-wrap" style="display:none"></div>
     </div>
   `;
+  if (_st_valueMode) { _stvEnter(); } else { _stLoad(); }
+}
+
+// ============ pt.126 — Value / Weight Stock Turn (daily current stock) =======
+function _stvToggle() {
+  _st_valueMode = !_st_valueMode;
+  const btn = document.getElementById('stv-toggle');
+  if (btn) { btn.style.background = _st_valueMode ? '#4338CA' : '#EEF2FF'; btn.style.color = _st_valueMode ? '#fff' : '#4338CA'; }
+  if (_st_valueMode) { _stvEnter(); } else { _stvExit(); }
+}
+function _stvExit() {
+  const wrap = document.getElementById('stv-wrap'); if (wrap) wrap.style.display = 'none';
+  const body = document.getElementById('st-body'); if (body) body.style.display = '';
+  const sum = document.getElementById('st-summary'); if (sum) sum.style.display = '';
   _stLoad();
 }
+async function _stvEnter() {
+  const body = document.getElementById('st-body'); if (body) body.style.display = 'none';
+  const sum = document.getElementById('st-summary'); if (sum) sum.style.display = 'none';
+  const wrap = document.getElementById('stv-wrap'); if (!wrap) return;
+  wrap.style.display = '';
+  wrap.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div>';
+  if (!_stv_branches.length) {
+    try {
+      const br = await fetch(API + '/branches'); const list = await br.json();
+      _stv_branches = (Array.isArray(list) ? list : []).map(b => b.branch_id || b.name).filter(Boolean);
+    } catch (e) { _stv_branches = []; }
+  }
+  if (!_stv_date) _stv_date = _st_to || _stISO(new Date());
+  if (!_stv_branch && _stv_branches.length) _stv_branch = _stv_branches[0];
+  await _stvLoad();
+}
+async function _stvLoad() {
+  try {
+    const params = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/value-report?' + params.toString());
+    _stv_data = res.ok ? await res.json() : { branches: [] };
+    const lp = new URLSearchParams({ employee_id: _stEid() });
+    const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
+    _stv_snaps = lres.ok ? (await lres.json()).snapshots || [] : [];
+  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; }
+  _stvRender();
+}
+function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
+function _stvFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
+function _stvRender() {
+  const wrap = document.getElementById('stv-wrap'); if (!wrap) return;
+  const d = _stv_data || { branches: [] };
+  const brOpts = _stv_branches.map(b => `<option value="${b}" ${b === _stv_branch ? 'selected' : ''}>${b}</option>`).join('');
+  let html = `
+    <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#3730A3;font-size:12px">
+      <b>New model (daily current stock):</b> Studded (Diamond / Precious / Uncut / Platinum) = <b>Cost of Sale ÷ Average Stock Value</b>. Gold (Jewellery, Coins &amp; Bars) = <b>Sale Gross Wt ÷ Average Stock Gross Wt</b>. Average Stock = sum of daily uploads ÷ <b>${d.calendar_days || '—'} calendar days</b> (${d.from_display || ''} → ${d.to_display || ''}). Raw ratio, not annualised.
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:14px">
+      <div style="font-size:13px;font-weight:800;color:#1A1A2E;width:100%">Upload Daily Current Stock</div>
+      <label style="font-size:11px;font-weight:700;color:#475569">Branch
+        <select data-testid="stv-branch-select" onchange="_stv_branch=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:160px">${brOpts || '<option value="">No branches</option>'}</select>
+      </label>
+      <label style="font-size:11px;font-weight:700;color:#475569">Stock Date
+        <input type="date" data-testid="stv-date" value="${_stv_date}" onchange="_stv_date=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+      </label>
+      <button onclick="_stvUploadPick()" data-testid="stv-upload-btn" style="padding:8px 16px;border:none;border-radius:6px;background:#4338CA;color:#fff;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload Stock File</button>
+      <input type="file" id="stv-file" accept=".xlsx" style="display:none" onchange="_stvUpload(this)">
+      <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
+    </div>
+  `;
+
+  const branches = d.branches || [];
+  if (!branches.length) {
+    html += '<div style="background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:14px;color:#854D0E;font-size:13px" data-testid="stv-empty">No value-turn data yet for this period. Upload a Daily Current Stock file (above) for the branch &amp; date, then it will appear here.</div>';
+  }
+  branches.forEach(b => {
+    html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-branch-card-${b.branch}">
+      <div style="background:#1A1A2E;color:#fff;padding:10px 14px;font-size:13px;font-weight:800">${b.branch}</div>
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead><tr style="background:#F8FAFC;color:#475569;text-align:right">
+          <th style="padding:8px 12px;text-align:left">Category</th>
+          <th style="padding:8px 12px">Basis</th>
+          <th style="padding:8px 12px">Sale (period)</th>
+          <th style="padding:8px 12px">Total Stock</th>
+          <th style="padding:8px 12px">Avg Stock</th>
+          <th style="padding:8px 12px">Stock Turn</th>
+        </tr></thead><tbody>`;
+    (b.categories || []).forEach(cat => {
+      const isVal = cat.basis === 'value';
+      const sale = isVal ? ('AED ' + _stvFmtVal(cat.sale_metric)) : _stvFmtWt(cat.sale_metric);
+      const stock = isVal ? ('AED ' + _stvFmtVal(cat.stock_sum)) : _stvFmtWt(cat.stock_sum);
+      const avg = isVal ? ('AED ' + _stvFmtVal(cat.avg_stock)) : _stvFmtWt(cat.avg_stock);
+      const turn = (cat.turn === null || cat.turn === undefined)
+        ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
+        : '<b style="color:#4338CA">' + Number(cat.turn).toFixed(2) + '×</b>';
+      const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
+      html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
+        <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${noStock}</td>
+        <td style="padding:8px 12px"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
+        <td style="padding:8px 12px">${sale}</td>
+        <td style="padding:8px 12px;color:#64748B">${stock}</td>
+        <td style="padding:8px 12px">${avg}</td>
+        <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}</td>
+      </tr>`;
+    });
+    html += '</tbody></table></div>';
+  });
+
+  if (_stv_snaps.length) {
+    html += '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-snapshots"><div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9">Uploaded Daily Snapshots</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left"><th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Categories</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
+    _stv_snaps.forEach(s => {
+      html += `<tr style="border-top:1px solid #F1F5F9"><td style="padding:8px 12px;font-weight:700">${s.branch}</td><td style="padding:8px 12px">${s.date_display}</td><td style="padding:8px 12px;color:#64748B">${(s.categories || []).map(c => c.code).join(', ')}</td><td style="padding:8px 12px;text-align:right">AED ${_stvFmtVal(s.total_value)}</td><td style="padding:8px 12px;text-align:right">${_stvFmtWt(s.total_gross_wt)}</td><td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap('${s.branch}','${s.date}')" data-testid="stv-del-${s.branch}-${s.date}" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td></tr>`;
+    });
+    html += '</tbody></table></div>';
+  }
+  wrap.innerHTML = html;
+}
+function _stvUploadPick() {
+  if (!_stv_branch) { alert('Pick a branch first.'); return; }
+  if (!_stv_date) { alert('Pick the stock date first.'); return; }
+  const f = document.getElementById('stv-file'); if (f) f.click();
+}
+async function _stvUpload(input) {
+  const file = input.files && input.files[0]; if (!file) return;
+  const msg = document.getElementById('stv-msg');
+  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Uploading ' + _stv_branch + ' ' + _stDisplay(_stv_date) + '...'; }
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('employee_id', _stEid());
+    fd.append('branch', _stv_branch);
+    fd.append('date', _stv_date);
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    const cats = (data.categories || []).map(c => c.code).join(', ');
+    const unmapped = Object.keys(data.unmapped || {}).length;
+    if (msg) { msg.style.color = '#15803D'; msg.textContent = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : ''); }
+    await _stvLoad();
+  } catch (e) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Upload failed: ' + e.message; }
+  } finally { input.value = ''; }
+}
+async function _stvDeleteSnap(branch, date) {
+  if (!confirm('Delete the ' + branch + ' stock snapshot for ' + _stDisplay(date) + '?')) return;
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid(), branch: branch, date: date });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock?' + p.toString(), { method: 'DELETE' });
+    if (!res.ok) { const e = await res.json(); throw new Error(e.detail || res.status); }
+    await _stvLoad();
+  } catch (e) { alert('Delete failed: ' + e.message); }
+}
+
 
 async function _stLoad() {
   const body = document.getElementById('st-body');
