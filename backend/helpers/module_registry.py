@@ -258,3 +258,18 @@ def get_portal_module_keys(base: Optional[set] = None) -> List[str]:
     for m in scan_portal_modules():
         keys.add(m["key"])
     return sorted(keys)
+
+
+def get_portal_modules_meta(all_keys: List[str]) -> List[Dict]:
+    """Complete {key,label,category} metadata for every portal module key.
+    Uses portal.html CMD_MODULES where available, else a title-cased label +
+    'Other' category — so meta is always a superset of all_modules (no blanks
+    for whitelist keys that aren't in the command-palette registry)."""
+    scanned = {m["key"]: m for m in scan_portal_modules()}
+    out: List[Dict] = []
+    for k in all_keys:
+        if k in scanned:
+            out.append(scanned[k])
+        else:
+            out.append({"key": k, "label": _prettify(k.replace("-", "_")), "category": "Other"})
+    return out

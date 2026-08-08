@@ -1991,12 +1991,12 @@ async def list_portal_access_bundles(requester_id: Optional[str] = None):
     # Dynamic discovery: union the curated whitelist with modules found in the
     # portal nav registry (portal.html) so new portal modules auto-surface in
     # the Portal Access screen with no manual backend registration.
-    from helpers.module_registry import get_portal_module_keys, scan_portal_modules
+    from helpers.module_registry import get_portal_module_keys, get_portal_modules_meta
     all_modules = get_portal_module_keys(VALID_PORTAL_MODULES)
     return {
         "bundles": PORTAL_ACCESS_BUNDLES,
         "all_modules": all_modules,
-        "all_modules_meta": scan_portal_modules(),
+        "all_modules_meta": get_portal_modules_meta(all_modules),
     }
 
 
