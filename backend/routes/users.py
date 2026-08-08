@@ -1833,7 +1833,7 @@ PORTAL_ACCESS_BUNDLES: dict[str, list[str]] = {
 VALID_PORTAL_MODULES: set[str] = {
     # Sales
     "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
-    "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit", "stock-turn",
+    "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit", "stock-turn", "audit-signoffs",
     # Payroll
     "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
     # HR
@@ -1843,13 +1843,13 @@ VALID_PORTAL_MODULES: set[str] = {
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
     "biotime-dashboard", "mobile-checkin-config",
     # Masters / Branches
-    "master-settings", "categories", "branches-admin", "bulk-branch-assign",
+    "master-settings", "categories", "branches-admin", "bulk-branch-assign", "category-remap",
     # CRM / Walk-in / Tickets / Tasks
     "crm-customers", "crm-admin", "walkins-admin",
     "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing",
     "task-management", "task-compliance",
     # Settings / Admin
-    "settings", "admin-management", "team-assignment", "login-audit", "audit-log",
+    "settings", "admin-management", "team-assignment", "login-audit", "audit-log", "trusted-devices-admin",
     "notification-center", "notification-report", "email-settings", "hr-scheduler", "performance-reports",
     "analytics-dashboard", "alert-config", "sop-management",
     "permission-center", "password-mgmt", "profile-approvals", "db-backup", "data-migration",

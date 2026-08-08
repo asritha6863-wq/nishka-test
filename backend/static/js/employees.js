@@ -1223,18 +1223,22 @@ async function showPortalAccessModal(eid, name) {
     'profile-approvals': 'Profile Approvals',
     'db-backup': 'Database Backup',
     'data-migration': 'Data Migration',
+    'stock-turn': 'Stock Turn',
+    'audit-signoffs': 'Audit Sign-Off Dashboard',
+    'category-remap': 'Category Re-map',
+    'trusted-devices-admin': 'Trusted Devices',
   };
   const labelOf = (k) => LABELS[k] || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
   // Group modules by section for a cleaner UI.
   const GROUPS = [
-    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'stock-turn', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'salesperson-linking']},
+    {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'stock-turn', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'audit-signoffs', 'salesperson-linking']},
     {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
     {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
-    {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign']},
+    {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign', 'category-remap']},
     {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'task-management', 'task-compliance']},
-    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration']},
+    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'trusted-devices-admin', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration']},
     {title: 'Data', keys: ['upload', 'reports', 'forms']},
   ];
 
