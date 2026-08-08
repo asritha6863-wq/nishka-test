@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Platform, Modal,
+  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -155,9 +155,20 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
 
   const fmtVal = (n: number) => 'AED ' + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
   const fmtWt = (n: number) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g';
+  const HEALTH: Record<string, { bg: string; fg: string }> = {
+    green: { bg: '#DCFCE7', fg: '#15803D' },
+    amber: { bg: '#FEF9C3', fg: '#A16207' },
+    red: { bg: '#FEE2E2', fg: '#B91C1C' },
+  };
+  const openExport = (fmt: 'xlsx' | 'pdf') => {
+    const base = (api.defaults.baseURL || '').replace(/\/$/, '');
+    const q = `employee_id=${encodeURIComponent(eid)}&from_date=${fromISO}&to_date=${toISO}&format=${fmt}`;
+    Linking.openURL(`${base}/sales-dashboard/stock-turn/value-report/export?${q}`);
+  };
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
   const branches = (vd && vd.branches) || [];
+  const ht = (vd && vd.health_thresholds) || null;
 
   return (
     <View testID="st-value-view">
@@ -168,6 +179,19 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
           Avg Stock = daily uploads ÷ {vd?.calendar_days ?? '—'} calendar days ({vd?.from_display} → {vd?.to_display}).
         </Text>
       </View>
+      {branches.length > 0 && (
+        <View style={styles.stvExportBar}>
+          <Text style={styles.stvLegend}>🟢 Healthy · 🟡 Watch · 🔴 Slow{ht ? `  (val ≥${ht.value.green}× · wt ≥${ht.weight.green}×)` : ''}</Text>
+          <TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('xlsx')} testID="st-value-export-xlsx">
+            <Ionicons name="document-outline" size={13} color="#15803D" />
+            <Text style={[styles.stvExportTxt, { color: '#15803D' }]}>Excel</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('pdf')} testID="st-value-export-pdf">
+            <Ionicons name="document-text-outline" size={13} color="#B91C1C" />
+            <Text style={[styles.stvExportTxt, { color: '#B91C1C' }]}>PDF</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {branches.length === 0 ? (
         <View style={styles.center}><Text style={styles.empty} testID="st-value-empty">No daily stock uploaded for this period yet. Upload the Daily Current Stock file (branch &amp; date) from the admin portal.</Text></View>
       ) : branches.map((b: any) => (
@@ -181,6 +205,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
           </View>
           {(b.categories || []).map((c: any) => {
             const isVal = c.basis === 'value';
+            const hc = c.turn == null ? null : HEALTH[c.health];
             return (
               <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
                 <View style={{ flex: 2 }}>
@@ -189,9 +214,18 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
-                <Text style={[styles.prodTurn, styles.rt, { color: c.turn == null ? '#9CA3AF' : '#4338CA' }]} testID={`st-value-turn-${b.branch}-${c.code}`}>
-                  {c.turn == null ? '—' : Number(c.turn).toFixed(2) + '×'}
-                </Text>
+                <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                  {c.turn == null ? (
+                    <Text style={[styles.prodTurn, { color: '#9CA3AF' }]} testID={`st-value-turn-${b.branch}-${c.code}`}>—</Text>
+                  ) : (
+                    <Text
+                      style={[styles.stvTurnPill, hc ? { backgroundColor: hc.bg, color: hc.fg } : { backgroundColor: '#F1F5F9', color: '#4338CA' }]}
+                      testID={`st-value-turn-${b.branch}-${c.code}`}
+                    >
+                      {Number(c.turn).toFixed(2)}×
+                    </Text>
+                  )}
+                </View>
               </View>
             );
           })}
@@ -1061,4 +1095,9 @@ const styles = StyleSheet.create({
   valBanner: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#EEF2FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: 10, padding: 12, marginBottom: 14 },
   valBannerTxt: { flex: 1, fontSize: 11, color: '#3730A3', lineHeight: 16 },
   valBasis: { fontSize: 9, fontWeight: '700', color: '#7C3AED', marginTop: 2 },
+  stvExportBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
+  stvLegend: { flex: 1, fontSize: 10, color: '#64748B', minWidth: 140 },
+  stvExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: '#fff' },
+  stvExportTxt: { fontSize: 11, fontWeight: '800' },
+  stvTurnPill: { fontSize: 12, fontWeight: '800', borderRadius: 999, paddingVertical: 2, paddingHorizontal: 9, overflow: 'hidden', textAlign: 'center' },
 });

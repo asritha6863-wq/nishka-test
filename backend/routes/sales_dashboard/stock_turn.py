@@ -69,7 +69,15 @@ _SALES_WT_EXPR = {"$sum": {"$cond": [
 # these in the portal; the mobile app reads them. They drive the on-screen
 # velocity colours, the alert bands, and the template's proposal prefill.
 _ST_SETTINGS_KEY = "stock_turn_settings"
-_ST_SETTINGS_DEFAULTS = {"jewellery_turn": 4.0, "coins_turn": 6.0, "diamond_turn": 2.0}
+# pt.126.1 — value/weight Turn Health colour cutoffs (admin-configurable). The
+# Value-turn (studded) is a small raw ratio while the Weight-turn (gold) can be
+# large, so each basis carries its own green/amber cutoff:
+#   turn ≥ green → 🟢 healthy · amber ≤ turn < green → 🟡 watch · below → 🔴 slow
+_ST_SETTINGS_DEFAULTS = {
+    "jewellery_turn": 4.0, "coins_turn": 6.0, "diamond_turn": 2.0,
+    "value_turn_green": 0.15, "value_turn_amber": 0.05,
+    "weight_turn_green": 1.0, "weight_turn_amber": 0.4,
+}
 _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
 
@@ -80,7 +88,7 @@ async def _get_turn_settings() -> dict:
         try:
             v = float(doc.get(k))
             if v > 0:
-                out[k] = round(v, 2)
+                out[k] = round(v, 3)
         except (TypeError, ValueError):
             pass
     # pt.106 — optional admin override for the diamond AED/carat valuation.
@@ -100,6 +108,24 @@ def _turn_goal(category: str, settings: dict) -> float:
     if u == "DIAMOND JEWELLERY":
         return settings.get("diamond_turn", 2.0)
     return settings.get("jewellery_turn", 4.0)
+
+
+def _turn_health(turn, basis: str, settings: dict):
+    """Map a raw value/weight turn to a health band using the admin cutoffs.
+    Returns 'green' | 'amber' | 'red' | None (when turn is unknown)."""
+    if turn is None:
+        return None
+    if basis == "value":
+        g = settings.get("value_turn_green", 0.15)
+        a = settings.get("value_turn_amber", 0.05)
+    else:
+        g = settings.get("weight_turn_green", 1.0)
+        a = settings.get("weight_turn_amber", 0.4)
+    if turn >= g:
+        return "green"
+    if turn >= a:
+        return "amber"
+    return "red"
 
 
 def _iso_to_ddmmyyyy(iso: str) -> str:
@@ -396,17 +422,23 @@ async def update_stock_turn_settings(
     coins_turn: Optional[float] = Query(None),
     diamond_turn: Optional[float] = Query(None),
     diamond_aed_per_ct: Optional[float] = Query(None),
+    value_turn_green: Optional[float] = Query(None),
+    value_turn_amber: Optional[float] = Query(None),
+    weight_turn_green: Optional[float] = Query(None),
+    weight_turn_amber: Optional[float] = Query(None),
 ):
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
         raise HTTPException(status_code=403, detail="Only admins can change turn goals.")
     upd: Dict = {}
-    for k, v in {"jewellery_turn": jewellery_turn, "coins_turn": coins_turn, "diamond_turn": diamond_turn}.items():
+    for k, v in {"jewellery_turn": jewellery_turn, "coins_turn": coins_turn, "diamond_turn": diamond_turn,
+                 "value_turn_green": value_turn_green, "value_turn_amber": value_turn_amber,
+                 "weight_turn_green": weight_turn_green, "weight_turn_amber": weight_turn_amber}.items():
         if v is not None:
-            if v <= 0 or v > 100:
-                raise HTTPException(status_code=400, detail=f"{k} must be between 0 and 100.")
-            upd[k] = round(float(v), 2)
+            if v <= 0 or v > 100000:
+                raise HTTPException(status_code=400, detail=f"{k} must be greater than 0.")
+            upd[k] = round(float(v), 3)
     # pt.106 — diamond valuation override; pass 0 to clear it (revert to auto).
     if diamond_aed_per_ct is not None:
         if diamond_aed_per_ct < 0 or diamond_aed_per_ct > 10_000_000:
@@ -947,6 +979,188 @@ def _infer_stock_code(product_name: Optional[str]) -> str:
     return ""
 
 
+# --- shared parsing helpers (used by both single + bulk daily-stock upload) ---
+def _cell_float(row, i):
+    if i is None or i >= len(row):
+        return 0.0
+    try:
+        return float(row[i])
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _header_ci(headers: List[str], *names):
+    """Case/space-insensitive column index lookup — exact match first, then
+    substring, over a list of lowercased header strings."""
+    for nm in names:
+        t = nm.replace(" ", "")
+        for i, h in enumerate(headers):
+            if h.replace(" ", "") == t:
+                return i
+    for nm in names:
+        t = nm.replace(" ", "")
+        for i, h in enumerate(headers):
+            if t in h.replace(" ", ""):
+                return i
+    return None
+
+
+def _detect_daily_layout(ws):
+    """Find the header row and classify the Excel as either the per-item
+    'Current Stock' report (Article + Purchase Amount) or the section-based
+    'Stock Summary Report' (Jewellery Type + Closing Gross Wt). Returns
+    (layout, header_idx, headers) or (None, None, [])."""
+    for r in range(1, min(25, ws.max_row + 1)):
+        vals = [str(c.value or "").strip().lower() for c in ws[r]]
+        has_article = "article" in vals
+        has_purchase = any("purchase" in v and "amount" in v for v in vals) or any("purchase amount" in v for v in vals)
+        has_jtype = any("jewellery type" in v for v in vals)
+        has_closing_gwt = any("closing gross" in v for v in vals)
+        if has_article and has_purchase:
+            return "current_stock", r, vals
+        if has_jtype and has_closing_gwt:
+            return "gold_summary", r, vals
+    return None, None, []
+
+
+def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
+    """Per-item 'Current Stock' report → roll Purchase Amount + weights up per
+    category code (from the 'Article' column, name-inferred when blank)."""
+    i_art = _header_ci(headers, "article")
+    i_prod = _header_ci(headers, "product name", "product")
+    i_qty = _header_ci(headers, "qty", "quantity")
+    i_gwt = _header_ci(headers, "gross weight", "gross wt", "grosswt")
+    i_nwt = _header_ci(headers, "net wt.", "net weight", "net wt")
+    i_pur = _header_ci(headers, "purchase amount", "purchase amt", "purchase value", "purchaseamount")
+    if i_pur is None:
+        raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
+    acc: Dict[str, dict] = {}
+    unmapped: Dict[str, int] = {}
+    rows_used = 0
+    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
+        prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
+        code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
+        pur, gwt, nwt, qty = _cell_float(row, i_pur), _cell_float(row, i_gwt), _cell_float(row, i_nwt), _cell_float(row, i_qty)
+        if not code_raw and not prod:
+            continue  # totals / blank row
+        code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
+        # Studded (value-basis) categories only — Gold now comes from the
+        # section-based 'Stock Summary Report' (its Closing Gross Wt), so we do
+        # NOT let a diamond current-stock file emit a spurious GJW/GCGB that
+        # would clash with the authoritative gold snapshot.
+        if code not in STUDDED_CODES:
+            key = code_raw or (prod[:24] or "BLANK")
+            unmapped[key] = unmapped.get(key, 0) + 1
+            continue
+        a = acc.setdefault(code, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
+        a["purchase_amount"] += pur
+        a["gross_wt"] += gwt
+        a["net_wt"] += nwt
+        a["qty"] += qty
+        a["lines"] += 1
+        rows_used += 1
+    return acc, unmapped, rows_used
+
+
+def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
+    """Section-based 'Stock Summary Report'. Data is grouped under a bare code
+    section header (GCGB / GJW), then a 'TOTAL =' row per section carries the
+    day's Closing Gross Wt / Closing Pcs — that is the Gold daily stock. We take
+    the CLOSING (end-of-day) figures and ignore the GRAND TOTAL footer."""
+    i_type = _header_ci(headers, "jewellery type", "jewellery")
+    i_cpcs = _header_ci(headers, "closing pcs.", "closing pcs")
+    i_cgwt = _header_ci(headers, "closing gross wt.", "closing gross wt", "closing gross")
+    i_cnwt = _header_ci(headers, "closing net wt", "closing net wt.")
+    if i_type is None or i_cgwt is None:
+        raise HTTPException(status_code=400, detail="Stock Summary Report missing 'Jewellery Type' / 'Closing Gross Wt.' columns.")
+    acc: Dict[str, dict] = {}
+    unmapped: Dict[str, int] = {}
+    rows_used = 0
+    current: Optional[str] = None
+    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
+        cell = str(row[i_type]).strip() if (i_type is not None and i_type < len(row) and row[i_type] not in (None, "")) else ""
+        if not cell:
+            continue
+        up = cell.upper()
+        if up in DAILY_STOCK_CODES:          # a bare code = section header
+            current = up
+            continue
+        if up.startswith("TOTAL") and not up.startswith("GRAND"):
+            # only Gold sections carry weight-based stock in this report
+            if current in GOLD_CODES:
+                a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
+                a["gross_wt"] += _cell_float(row, i_cgwt)
+                a["net_wt"] += _cell_float(row, i_cnwt)
+                a["qty"] += _cell_float(row, i_cpcs)
+                a["lines"] += 1
+                rows_used += 1
+            elif current:
+                unmapped[current] = unmapped.get(current, 0) + 1
+            current = None                    # a TOTAL closes its section
+            continue
+        # ordinary product rows within a section are ignored (we use the TOTAL)
+    return acc, unmapped, rows_used
+
+
+def _parse_daily_stock_workbook(ws):
+    """Detect the layout and return (layout, acc, unmapped, rows_used)."""
+    layout, header_idx, headers = _detect_daily_layout(ws)
+    if layout == "current_stock":
+        acc, unmapped, rows_used = _parse_current_stock_rows(ws, header_idx, headers)
+    elif layout == "gold_summary":
+        acc, unmapped, rows_used = _parse_gold_summary_rows(ws, header_idx, headers)
+    else:
+        raise HTTPException(status_code=400, detail="Unrecognised file. Expected a 'Current Stock' report (Article + Purchase Amount) or a 'Stock Summary Report' (Jewellery Type + Closing Gross Wt).")
+    return layout, acc, unmapped, rows_used
+
+
+def _detect_date_from_filename(name: Optional[str]) -> Optional[str]:
+    """Pull an ISO date from a report filename, e.g.
+    'Diamond_..._08_08_2026.xlsx' → 2026-08-08 or
+    'Stock Summary Report-2026-08-08 (1).xlsx' → 2026-08-08."""
+    import re
+    from datetime import date as _date
+    s = name or ""
+    m = re.search(r"(20\d{2})[-_./](\d{1,2})[-_./](\d{1,2})", s)
+    if m:
+        y, mo, d = m.groups()
+        try:
+            return _date(int(y), int(mo), int(d)).isoformat()
+        except ValueError:
+            pass
+    m = re.search(r"(\d{1,2})[-_./](\d{1,2})[-_./](20\d{2})", s)
+    if m:
+        d, mo, y = m.groups()
+        try:
+            return _date(int(y), int(mo), int(d)).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+async def _save_daily_snapshot(branch: str, iso: str, acc: dict, employee_id: str, source_file: str):
+    """Upsert one branch+date's category snapshots (replaces only the codes
+    present in this file, so studded + gold uploads for the same day co-exist)."""
+    import uuid as _uuid
+    now = datetime.now(timezone.utc)
+    batch = str(_uuid.uuid4())[:8]
+    codes_present = list(acc.keys())
+    await db[DAILY_STOCK_COL].delete_many({"branch": branch, "date": iso, "article_type": {"$in": codes_present}})
+    docs = []
+    for code, a in acc.items():
+        docs.append({
+            "branch": branch, "date": iso, "article_type": code, "category": _cat_label(code),
+            "basis": _daily_basis(code),
+            "purchase_amount": round(a["purchase_amount"], 3), "gross_wt": round(a["gross_wt"], 3),
+            "net_wt": round(a["net_wt"], 3), "qty": round(a["qty"], 3), "lines": a["lines"],
+            "uploaded_at": now, "uploaded_by": employee_id, "source_file": source_file,
+            "upload_batch_id": batch,
+        })
+    if docs:
+        await db[DAILY_STOCK_COL].insert_many(docs)
+    return codes_present
+
+
 @router.post("/stock-turn/daily-stock/upload")
 async def upload_daily_current_stock(
     file: UploadFile = File(...),
@@ -954,12 +1168,13 @@ async def upload_daily_current_stock(
     branch: str = Form(...),
     date: str = Form(...),
 ):
-    """Upload one branch's daily Current Stock report for a given date. Parses
-    the per-item Purchase Amount + Gross/Net weight, rolls them up per category
-    (from the 'Article' code column), and stores one snapshot row per
-    (branch, date, category). Re-uploading the same branch/date replaces the
-    categories present in the new file."""
-    import uuid as _uuid
+    """Upload one branch's daily stock for a given date. Auto-detects the file
+    layout — the per-item 'Current Stock' report (studded categories, value
+    basis) OR the section-based 'Stock Summary Report' (Gold GJW/GCGB, weight
+    basis, from each section's Closing Gross Wt TOTAL). Stores one snapshot row
+    per (branch, date, category); re-uploading replaces only the categories
+    present in the new file, so a studded + a gold file for the same day
+    co-exist."""
     from datetime import date as _date
     from helpers.permissions import verify_permission
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
@@ -982,92 +1197,15 @@ async def upload_daily_current_stock(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
 
-    header_idx = None
-    headers: List[str] = []
-    for r in range(1, min(20, ws.max_row + 1)):
-        vals = [str(c.value or "").strip().lower() for c in ws[r]]
-        if "article" in vals and any("purchase" in v for v in vals):
-            headers = vals
-            header_idx = r
-            break
-    if header_idx is None:
-        raise HTTPException(status_code=400, detail="Could not find a header row with 'Article' and 'Purchase Amount'. Is this a Current Stock report?")
-
-    def _ci(*names):
-        for nm in names:
-            t = nm.replace(" ", "")
-            for i, h in enumerate(headers):
-                if h.replace(" ", "") == t:
-                    return i
-        for nm in names:
-            t = nm.replace(" ", "")
-            for i, h in enumerate(headers):
-                if t in h.replace(" ", ""):
-                    return i
-        return None
-
-    i_art = _ci("article")
-    i_prod = _ci("product name", "product")
-    i_qty = _ci("qty", "quantity")
-    i_gwt = _ci("gross weight", "gross wt", "grosswt")
-    i_nwt = _ci("net wt.", "net weight", "net wt")
-    i_pur = _ci("purchase amount", "purchase amt", "purchase value", "purchaseamount")
-    if i_pur is None:
-        raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
-
-    def _f(row, i):
-        if i is None or i >= len(row):
-            return 0.0
-        try:
-            return float(row[i])
-        except (TypeError, ValueError):
-            return 0.0
-
-    acc: Dict[str, dict] = {}
-    unmapped: Dict[str, int] = {}
-    rows_used = 0
-    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
-        prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
-        code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
-        pur, gwt, nwt, qty = _f(row, i_pur), _f(row, i_gwt), _f(row, i_nwt), _f(row, i_qty)
-        if not code_raw and not prod:
-            continue  # totals / blank row
-        code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
-        if code not in DAILY_STOCK_CODES:
-            key = code_raw or (prod[:24] or "BLANK")
-            unmapped[key] = unmapped.get(key, 0) + 1
-            continue
-        a = acc.setdefault(code, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
-        a["purchase_amount"] += pur
-        a["gross_wt"] += gwt
-        a["net_wt"] += nwt
-        a["qty"] += qty
-        a["lines"] += 1
-        rows_used += 1
-
+    layout, acc, unmapped, rows_used = _parse_daily_stock_workbook(ws)
     if not acc:
         raise HTTPException(status_code=400, detail="No recognisable stock rows (Diamond/Precious/Uncut/Platinum/Gold) found in the file.")
 
-    now = datetime.now(timezone.utc)
-    batch = str(_uuid.uuid4())[:8]
-    codes_present = list(acc.keys())
-    await db[DAILY_STOCK_COL].delete_many({"branch": b, "date": iso, "article_type": {"$in": codes_present}})
-    docs = []
-    for code, a in acc.items():
-        docs.append({
-            "branch": b, "date": iso, "article_type": code, "category": _cat_label(code),
-            "basis": _daily_basis(code),
-            "purchase_amount": round(a["purchase_amount"], 3), "gross_wt": round(a["gross_wt"], 3),
-            "net_wt": round(a["net_wt"], 3), "qty": round(a["qty"], 3), "lines": a["lines"],
-            "uploaded_at": now, "uploaded_by": employee_id, "source_file": file.filename,
-            "upload_batch_id": batch,
-        })
-    if docs:
-        await db[DAILY_STOCK_COL].insert_many(docs)
+    codes_present = await _save_daily_snapshot(b, iso, acc, employee_id, file.filename)
     _clear_stock_turn_cache()
     return {
         "success": True, "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
-        "rows_used": rows_used,
+        "layout": layout, "rows_used": rows_used,
         "categories": [{
             "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
             "purchase_amount": round(acc[c]["purchase_amount"], 2),
@@ -1075,6 +1213,67 @@ async def upload_daily_current_stock(
         } for c in sorted(codes_present, key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
         "unmapped": unmapped,
     }
+
+
+@router.post("/stock-turn/daily-stock/bulk-upload")
+async def bulk_upload_daily_current_stock(
+    files: List[UploadFile] = File(...),
+    employee_id: str = Form(...),
+    branch: str = Form(...),
+    date: Optional[str] = Form(None),
+):
+    """Upload SEVERAL daily stock files in one action. The date for each file is
+    read from its filename (e.g. '...08_08_2026.xlsx' or '...2026-08-08.xlsx');
+    if a file has no date in its name, the optional `date` field is used as the
+    fallback. Both layouts are auto-detected, so a whole week — or a day's
+    studded + gold files together — can be loaded at once."""
+    from datetime import date as _date
+    from helpers.permissions import verify_permission
+    if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
+        raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
+    b = normalize_branch(branch)
+    if not b:
+        raise HTTPException(status_code=400, detail="Branch is required.")
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+
+    fallback_iso = None
+    if date:
+        try:
+            fallback_iso = _date.fromisoformat(str(date)[:10]).isoformat()
+        except ValueError:
+            fallback_iso = None
+
+    results = []
+    saved = 0
+    for f in files:
+        iso = _detect_date_from_filename(f.filename) or fallback_iso
+        if not iso:
+            results.append({"file": f.filename, "ok": False, "error": "No date in filename and no fallback date provided."})
+            continue
+        try:
+            contents = await f.read()
+            wb = load_workbook(io.BytesIO(contents), data_only=True)
+            ws = wb.active
+            layout, acc, unmapped, rows_used = _parse_daily_stock_workbook(ws)
+            if not acc:
+                results.append({"file": f.filename, "ok": False, "date": iso, "error": "No recognisable stock rows found."})
+                continue
+            codes = await _save_daily_snapshot(b, iso, acc, employee_id, f.filename)
+            saved += 1
+            results.append({
+                "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+                "layout": layout, "rows_used": rows_used, "categories": codes,
+                "unmapped": list((unmapped or {}).keys()),
+            })
+        except HTTPException as he:
+            results.append({"file": f.filename, "ok": False, "date": iso, "error": he.detail})
+        except Exception as e:
+            results.append({"file": f.filename, "ok": False, "date": iso, "error": str(e)})
+
+    _clear_stock_turn_cache()
+    return {"success": saved > 0, "branch": b, "files": len(files), "saved": saved, "results": results}
 
 
 @router.get("/stock-turn/value-report")
@@ -1088,6 +1287,7 @@ async def stock_turn_value_report(
     Avg Stock = Σ(daily snapshots in range) ÷ CALENDAR days. Raw ratio."""
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
+    settings = await _get_turn_settings()
 
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if clause:
@@ -1144,7 +1344,8 @@ async def stock_turn_value_report(
             "unit": "AED" if basis == "value" else "g",
             "sale_metric": round(sale_metric, 2 if basis == "value" else 3),
             "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
-            "avg_stock": avg, "turn": turn, "snapshot_days": snap_days, "has_stock": snap_days > 0,
+            "avg_stock": avg, "turn": turn, "health": _turn_health(turn, basis, settings),
+            "snapshot_days": snap_days, "has_stock": snap_days > 0,
         })
 
     branches_out = []
@@ -1153,8 +1354,133 @@ async def stock_turn_value_report(
         branches_out.append({"branch": b, "categories": cats})
     return {
         "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
-        "calendar_days": days, "branches": branches_out,
+        "calendar_days": days,
+        "health_thresholds": {
+            "value": {"green": settings.get("value_turn_green", 0.15), "amber": settings.get("value_turn_amber", 0.05)},
+            "weight": {"green": settings.get("weight_turn_green", 1.0), "amber": settings.get("weight_turn_amber", 0.4)},
+        },
+        "branches": branches_out,
     }
+
+
+@router.get("/stock-turn/value-report/export")
+async def export_value_report(
+    employee_id: str = Query(...),
+    from_date: str = Query(...),
+    to_date: str = Query(...),
+    branch: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx | pdf"),
+):
+    """Download the Value/Weight Stock Turn table (per branch × category) as a
+    branded Excel or PDF."""
+    data = await stock_turn_value_report(
+        employee_id=employee_id, from_date=from_date, to_date=to_date, branch=branch,
+    )
+    period = f"{data.get('from_display', '')} → {data.get('to_display', '')}  ·  {data.get('calendar_days', 0)} calendar days"
+    HEAD = ["Branch", "Category", "Basis", "Sale (period)", "Total Stock", "Avg Stock", "Stock Turn", "Health"]
+
+    def _basis_label(c):
+        return "VALUE" if c.get("basis") == "value" else "WEIGHT"
+
+    def _sale_str(c):
+        return (f"AED {round(c.get('sale_metric') or 0):,}" if c.get("basis") == "value"
+                else f"{round(c.get('sale_metric') or 0, 1):,} g")
+
+    def _stock_str(c, k):
+        return (f"AED {round(c.get(k) or 0):,}" if c.get("basis") == "value"
+                else f"{round(c.get(k) or 0, 1):,} g")
+
+    def _turn_str(c):
+        return "—" if c.get("turn") is None else f"{c['turn']:.2f}×"
+
+    _HEALTH_LABEL = {"green": "Healthy", "amber": "Watch", "red": "Slow", None: "—"}
+
+    fmt = (format or "xlsx").lower()
+    if fmt == "pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
+        styles = getSampleStyleSheet()
+        title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#1A1A2E"))
+        sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
+        elems = [Paragraph("Stock Turn — Value / Weight", title_st),
+                 Paragraph(period, sub_st), Spacer(1, 8)]
+        _HEALTH_BG = {"green": colors.HexColor("#DCFCE7"), "amber": colors.HexColor("#FEF9C3"), "red": colors.HexColor("#FEE2E2")}
+        table_rows = [HEAD]
+        health_cells = []  # (row_idx, band)
+        for b in data.get("branches", []):
+            for c in b.get("categories", []):
+                r = len(table_rows)
+                table_rows.append([b["branch"], c["category"], _basis_label(c), _sale_str(c),
+                                   _stock_str(c, "stock_sum"), _stock_str(c, "avg_stock"),
+                                   _turn_str(c), _HEALTH_LABEL.get(c.get("health"), "—")])
+                if c.get("health"):
+                    health_cells.append((r, c["health"]))
+        if len(table_rows) == 1:
+            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", ""])
+        t = Table(table_rows, repeatRows=1, hAlign="LEFT")
+        style = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (7, 0), (7, -1), "CENTER"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        for (r, band) in health_cells:
+            style.append(("BACKGROUND", (7, r), (7, r), _HEALTH_BG[band]))
+        t.setStyle(TableStyle(style))
+        elems.append(t)
+        doc.build(elems)
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/pdf",
+                                 headers={"Content-Disposition": f'attachment; filename="stock-turn-value_{data["from"]}_to_{data["to"]}.pdf"'})
+
+    # default: xlsx
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Value Turn"
+    ws.append(HEAD)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF", size=11)
+        c.fill = PatternFill("solid", fgColor="C04365")
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    _HEALTH_FILL = {"green": PatternFill("solid", fgColor="DCFCE7"),
+                    "amber": PatternFill("solid", fgColor="FEF9C3"),
+                    "red": PatternFill("solid", fgColor="FEE2E2")}
+    r = 2
+    for b in data.get("branches", []):
+        for c in b.get("categories", []):
+            ws.append([b["branch"], c["category"], _basis_label(c),
+                       round(c.get("sale_metric") or 0, 2), round(c.get("stock_sum") or 0, 2),
+                       round(c.get("avg_stock") or 0, 2),
+                       ("" if c.get("turn") is None else round(c["turn"], 2)),
+                       _HEALTH_LABEL.get(c.get("health"), "—")])
+            if c.get("health"):
+                ws.cell(row=r, column=8).fill = _HEALTH_FILL[c["health"]]
+            r += 1
+    ws.freeze_panes = "A2"
+    for col, w in zip("ABCDEFGH", [16, 22, 8, 16, 16, 16, 12, 10]):
+        ws.column_dimensions[col].width = w
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title="Stock Turn — Value / Weight", subtitle=period, span_cols=len(HEAD))
+    except Exception:
+        pass
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    return StreamingResponse(out,
+                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="stock-turn-value_{data["from"]}_to_{data["to"]}.xlsx"'})
 
 
 @router.get("/stock-turn/daily-stock/list")

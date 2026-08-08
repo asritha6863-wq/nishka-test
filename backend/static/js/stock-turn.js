@@ -215,6 +215,17 @@ async function _stvLoad() {
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
 function _stvFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
+// pt.126.1 — Turn Health colours (admin cutoffs come from the report payload).
+const _STV_HEALTH = {
+  green: { bg: '#DCFCE7', fg: '#15803D', label: 'Healthy' },
+  amber: { bg: '#FEF9C3', fg: '#A16207', label: 'Watch' },
+  red: { bg: '#FEE2E2', fg: '#B91C1C', label: 'Slow' },
+};
+function _stvHealth(h) { return _STV_HEALTH[h] || { bg: '#F1F5F9', fg: '#64748B', label: '' }; }
+function _stvExport(fmt) {
+  const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt });
+  window.open(API + '/sales-dashboard/stock-turn/value-report/export?' + p.toString(), '_blank');
+}
 function _stvRender() {
   const wrap = document.getElementById('stv-wrap'); if (!wrap) return;
   const d = _stv_data || { branches: [] };
@@ -233,13 +244,22 @@ function _stvRender() {
       </label>
       <button onclick="_stvUploadPick()" data-testid="stv-upload-btn" style="padding:8px 16px;border:none;border-radius:6px;background:#4338CA;color:#fff;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload Stock File</button>
       <input type="file" id="stv-file" accept=".xlsx" style="display:none" onchange="_stvUpload(this)">
+      <button onclick="_stvBulkPick()" data-testid="stv-bulk-upload-btn" style="padding:8px 16px;border:1px solid #C7D2FE;border-radius:6px;background:#EEF2FF;color:#4338CA;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-layer-group" style="margin-right:5px"></i>Bulk Upload (many files/days)</button>
+      <input type="file" id="stv-bulk-file" accept=".xlsx" multiple style="display:none" onchange="_stvBulkUpload(this)">
       <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
+      <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px">Single upload uses the Branch + Stock Date above. <b>Bulk</b> reads each file's date from its filename (e.g. <code>…08_08_2026.xlsx</code> or <code>…2026-08-08.xlsx</code>) — drop a day's Diamond + Gold files, or a whole week, at once. Files without a date in the name fall back to the Stock Date above.</div>
     </div>
   `;
 
   const branches = d.branches || [];
   if (!branches.length) {
     html += '<div style="background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:14px;color:#854D0E;font-size:13px" data-testid="stv-empty">No value-turn data yet for this period. Upload a Daily Current Stock file (above) for the branch &amp; date, then it will appear here.</div>';
+  } else {
+    html += `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-bottom:10px" data-testid="stv-export-bar">
+      <span style="font-size:11px;color:#64748B;margin-right:auto">🟢 Healthy · 🟡 Watch · 🔴 Slow (cutoffs: value ≥${(d.health_thresholds&&d.health_thresholds.value.green)||'—'}× / weight ≥${(d.health_thresholds&&d.health_thresholds.weight.green)||'—'}×)</span>
+      <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
+      <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
+    </div>`;
   }
   branches.forEach(b => {
     html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-branch-card-${b.branch}">
@@ -260,7 +280,7 @@ function _stvRender() {
       const avg = isVal ? ('AED ' + _stvFmtVal(cat.avg_stock)) : _stvFmtWt(cat.avg_stock);
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
-        : '<b style="color:#4338CA">' + Number(cat.turn).toFixed(2) + '×</b>';
+        : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn).toFixed(2) + '×</span>'; })();
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
         <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${noStock}</td>
@@ -307,6 +327,36 @@ async function _stvUpload(input) {
     await _stvLoad();
   } catch (e) {
     if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Upload failed: ' + e.message; }
+  } finally { input.value = ''; }
+}
+function _stvBulkPick() {
+  if (!_stv_branch) { alert('Pick a branch first.'); return; }
+  const f = document.getElementById('stv-bulk-file'); if (f) f.click();
+}
+async function _stvBulkUpload(input) {
+  const files = input.files; if (!files || !files.length) return;
+  const msg = document.getElementById('stv-msg');
+  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Uploading ' + files.length + ' file(s)...'; }
+  try {
+    const fd = new FormData();
+    for (let i = 0; i < files.length; i++) fd.append('files', files[i]);
+    fd.append('employee_id', _stEid());
+    fd.append('branch', _stv_branch);
+    if (_stv_date) fd.append('date', _stv_date);
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/bulk-upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    const ok = (data.results || []).filter(r => r.ok);
+    const bad = (data.results || []).filter(r => !r.ok);
+    if (msg) {
+      msg.style.color = bad.length ? '#B45309' : '#15803D';
+      msg.innerHTML = `Saved ${data.saved}/${data.files} file(s)` +
+        (ok.length ? ' · ' + ok.map(r => `${r.date_display} (${(r.categories || []).join('/')})`).join(', ') : '') +
+        (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '');
+    }
+    await _stvLoad();
+  } catch (e) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Bulk upload failed: ' + e.message; }
   } finally { input.value = ''; }
 }
 async function _stvDeleteSnap(branch, date) {
@@ -612,7 +662,7 @@ function _stGoalField(label, id, val, ph) {
   return `<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">${label}</div><input id="${id}" data-testid="${id}" type="number" step="0.1" min="0" value="${v}" placeholder="${ph}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:15px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>`;
 }
 function _stOpenGoals() {
-  const g = (_st_data && _st_data.turn_goals) || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2 };
+  const g = (_st_data && _st_data.turn_goals) || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2, value_turn_green: 0.15, value_turn_amber: 0.05, weight_turn_green: 1.0, weight_turn_amber: 0.4 };
   const ov = (_st_data && _st_data.diamond_aed_per_ct_override) || 0;
   const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
   _stCloseGoals();
@@ -629,6 +679,15 @@ function _stOpenGoals() {
     ${_stGoalField('DIAMOND JEWELLERY (×)', 'st-goal-diamond', g.diamond_turn, '2')}
     ${_stGoalField('DIAMOND VALUE (AED / carat)', 'st-goal-diarate', ov || '', auto ? ('Auto: ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 })) : 'Auto (from sales history)')}
     <div style="font-size:10.5px;color:#94A3B8;margin:-8px 0 14px;line-height:1.5">Leave the diamond value blank (or 0) to auto-derive from sales history${auto ? ' (currently ≈ AED ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }) + '/ct)' : ''}.</div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#3730A3;margin-bottom:2px">Value Turn — Health colours</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Cutoffs for the new daily-stock Value Turn view. 🟢 turn ≥ green · 🟡 amber–green · 🔴 below amber.</p>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1">${_stGoalField('STUDDED green (×)', 'st-goal-vgreen', g.value_turn_green, '0.15')}</div>
+      <div style="flex:1">${_stGoalField('STUDDED amber (×)', 'st-goal-vamber', g.value_turn_amber, '0.05')}</div>
+    </div>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1">${_stGoalField('GOLD green (×)', 'st-goal-wgreen', g.weight_turn_green, '1.0')}</div>
+      <div style="flex:1">${_stGoalField('GOLD amber (×)', 'st-goal-wamber', g.weight_turn_amber, '0.4')}</div>
+    </div></div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
@@ -641,13 +700,20 @@ async function _stSaveGoals() {
   const dm = parseFloat((document.getElementById('st-goal-diamond') || {}).value);
   const raw = ((document.getElementById('st-goal-diarate') || {}).value || '').trim();
   const dr = raw === '' ? 0 : parseFloat(raw);
+  const vg = parseFloat((document.getElementById('st-goal-vgreen') || {}).value);
+  const va = parseFloat((document.getElementById('st-goal-vamber') || {}).value);
+  const wg = parseFloat((document.getElementById('st-goal-wgreen') || {}).value);
+  const wa = parseFloat((document.getElementById('st-goal-wamber') || {}).value);
   const err = document.getElementById('st-goals-err');
   for (const v of [j, c, dm]) { if (isNaN(v) || v <= 0 || v > 100) { if (err) err.textContent = 'Each turn goal must be a number between 0 and 100.'; return; } }
+  for (const v of [vg, va, wg, wa]) { if (isNaN(v) || v <= 0) { if (err) err.textContent = 'Each health cutoff must be a positive number.'; return; } }
+  if (va >= vg) { if (err) err.textContent = 'Studded amber must be below green.'; return; }
+  if (wa >= wg) { if (err) err.textContent = 'Gold amber must be below green.'; return; }
   if (raw !== '' && (isNaN(dr) || dr < 0)) { if (err) err.textContent = 'Diamond value must be 0 (auto) or a positive number.'; return; }
   const btn = document.getElementById('st-goals-save-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
-    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr });
+    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa });
     const r = await fetch(API + '/sales-dashboard/stock-turn/settings?' + params.toString(), { method: 'PUT' });
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     _stCloseGoals();
