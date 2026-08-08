@@ -1008,18 +1008,22 @@ def _header_ci(headers: List[str], *names):
 def _detect_daily_layout(ws):
     """Find the header row and classify the Excel as either the per-item
     'Current Stock' report (Article + Purchase Amount) or the section-based
-    'Stock Summary Report' (Jewellery Type + Closing Gross Wt). Returns
-    (layout, header_idx, headers) or (None, None, [])."""
-    for r in range(1, min(25, ws.max_row + 1)):
+    'Stock Summary Report' (Jewellery Type + Closing Gross Wt). The Stock
+    Summary can have a TWO-ROW merged header — the 'Jewellery Type' label on one
+    row and the 'Closing Gross Wt.' sub-headers on the next — so we also look at
+    the following row. Returns (layout, header_idx, headers) or (None, None, [])."""
+    maxr = ws.max_row
+    for r in range(1, min(25, maxr + 1)):
         vals = [str(c.value or "").strip().lower() for c in ws[r]]
         has_article = "article" in vals
         has_purchase = any("purchase" in v and "amount" in v for v in vals) or any("purchase amount" in v for v in vals)
-        has_jtype = any("jewellery type" in v for v in vals)
-        has_closing_gwt = any("closing gross" in v for v in vals)
         if has_article and has_purchase:
             return "current_stock", r, vals
-        if has_jtype and has_closing_gwt:
-            return "gold_summary", r, vals
+        has_jtype = any("jewellery type" in v for v in vals)
+        if has_jtype:
+            nxt = [str(c.value or "").strip().lower() for c in ws[r + 1]] if r + 1 <= maxr else []
+            if any("closing gross" in v for v in vals) or any("closing gross" in v for v in nxt):
+                return "gold_summary", r, vals
     return None, None, []
 
 
@@ -1066,18 +1070,37 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
     """Section-based 'Stock Summary Report'. Data is grouped under a bare code
     section header (GCGB / GJW), then a 'TOTAL =' row per section carries the
     day's Closing Gross Wt / Closing Pcs — that is the Gold daily stock. We take
-    the CLOSING (end-of-day) figures and ignore the GRAND TOTAL footer."""
-    i_type = _header_ci(headers, "jewellery type", "jewellery")
-    i_cpcs = _header_ci(headers, "closing pcs.", "closing pcs")
-    i_cgwt = _header_ci(headers, "closing gross wt.", "closing gross wt", "closing gross")
-    i_cnwt = _header_ci(headers, "closing net wt", "closing net wt.")
-    if i_type is None or i_cgwt is None:
-        raise HTTPException(status_code=400, detail="Stock Summary Report missing 'Jewellery Type' / 'Closing Gross Wt.' columns.")
+    the CLOSING (end-of-day) figures and ignore the GRAND TOTAL footer.
+
+    Handles BOTH a single-row header (Jewellery Type + Closing … on one row) and
+    a two-row merged header (Jewellery Type label on `header_idx`, the
+    Closing/Opening/Sales sub-columns on `header_idx + 1`)."""
+    # The category column is wherever the 'Jewellery Type' label sits.
+    i_type = None
+    for i, h in enumerate(headers):
+        if h.replace(" ", "") in ("jewellerytype", "jewellery"):
+            i_type = i
+            break
+    if i_type is None:
+        i_type = 0
+    # The Closing sub-columns may be on the header row itself OR the next row.
+    sub_vals = headers
+    sub_idx = header_idx
+    if _header_ci(headers, "closing gross wt.", "closing gross wt", "closing gross") is None:
+        nxt = [str(c.value or "").strip().lower() for c in ws[header_idx + 1]] if header_idx + 1 <= ws.max_row else []
+        if _header_ci(nxt, "closing gross wt.", "closing gross wt", "closing gross") is not None:
+            sub_vals = nxt
+            sub_idx = header_idx + 1
+    i_cpcs = _header_ci(sub_vals, "closing pcs.", "closing pcs")
+    i_cgwt = _header_ci(sub_vals, "closing gross wt.", "closing gross wt", "closing gross")
+    i_cnwt = _header_ci(sub_vals, "closing net wt", "closing net wt.")
+    if i_cgwt is None:
+        raise HTTPException(status_code=400, detail="Stock Summary Report missing a 'Closing Gross Wt.' column.")
     acc: Dict[str, dict] = {}
     unmapped: Dict[str, int] = {}
     rows_used = 0
     current: Optional[str] = None
-    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
+    for row in ws.iter_rows(min_row=sub_idx + 1, values_only=True):
         cell = str(row[i_type]).strip() if (i_type is not None and i_type < len(row) and row[i_type] not in (None, "")) else ""
         if not cell:
             continue
