@@ -1833,7 +1833,7 @@ PORTAL_ACCESS_BUNDLES: dict[str, list[str]] = {
 VALID_PORTAL_MODULES: set[str] = {
     # Sales
     "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
-    "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit",
+    "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit", "stock-turn",
     # Payroll
     "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
     # HR
