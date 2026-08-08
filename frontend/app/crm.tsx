@@ -611,7 +611,7 @@ export default function CRMPage() {
             </ScrollView>
             {filteredLeads.map(lead => (
               <LeadCard key={lead.lead_id} lead={lead} onStageChange={updateLeadStage} stages={config?.lead_stages || []}
-                onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} />
+                onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} onAssign={openAssign} />
             ))}
             {filteredLeads.length === 0 && <Text style={styles.emptyText}>No leads found</Text>}
             <TouchableOpacity style={styles.fab} onPress={() => setShowLeadModal(true)} data-testid="crm-add-lead">

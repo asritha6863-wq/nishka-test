@@ -24,7 +24,9 @@ import { Chip } from '../../components/Chip';
 import * as DocumentPicker from 'expo-document-picker';
 
 // Define all modules and their permissions
-const MODULES = [
+// Fallback used only if the dynamic registry fetch fails — the live list is
+// fetched from GET /permissions/modules-registry so new modules auto-surface.
+const FALLBACK_MODULES = [
   {
     category: 'Administration',
     modules: [
@@ -181,6 +183,7 @@ export default function RolesPermissionsPage() {
   const [cloneSource, setCloneSource] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<string[]>(['Administration', 'HR Management']);
+  const [modules, setModules] = useState<any[]>(FALLBACK_MODULES);
   // --- Permissions matrix CSV export / import (v213.158) ---
   const [exportingMatrix, setExportingMatrix] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
@@ -219,6 +222,23 @@ export default function RolesPermissionsPage() {
       } catch (e) {
         setPermissions(DEFAULT_ROLE_PERMISSIONS);
       }
+
+      // Dynamic module discovery — build the matrix from the backend registry
+      // so a module added to the codebase auto-surfaces here (rbac key drives
+      // the saved permission key). Falls back to FALLBACK_MODULES on error.
+      try {
+        const regRes = await api.get('/modules-registry?grouped=true&rescan=true');
+        const grouped = regRes.data?.grouped;
+        if (Array.isArray(grouped) && grouped.length) {
+          const shaped = grouped.map((g: any) => ({
+            category: g.category,
+            modules: (g.modules || []).map((m: any) => ({
+              key: m.rbac, name: m.label, permissions: m.actions || ['view'],
+            })),
+          }));
+          setModules(shaped);
+        }
+      } catch (e) { /* keep FALLBACK_MODULES */ }
 
       if (!selectedRole) {
         setSelectedRole('hr');
@@ -578,7 +598,7 @@ export default function RolesPermissionsPage() {
 
           {/* Permissions Matrix */}
           <ScrollView style={styles.permissionsScroll}>
-            {MODULES.map((category, catIndex) => (
+            {modules.map((category, catIndex) => (
               <View key={catIndex} style={styles.categoryContainer}>
                 <TouchableOpacity 
                   style={styles.categoryHeader} 

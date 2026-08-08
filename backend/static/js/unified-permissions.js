@@ -1,7 +1,7 @@
 // ==================== UNIFIED PERMISSION CENTER ====================
 // Replaces: Roles & Permissions + Module Permissions + User Permission Control
 
-const UPC_MODULES = [
+let UPC_MODULES = [
   {key:'sales',label:'Sales Dashboard',rbac:'sales_dashboard',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'chart-line',route:'/(tabs)/sales'},
   {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt',route:'/(tabs)/assessments'},
   {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature',route:'/forms-management'},
@@ -62,6 +62,21 @@ let _upcSaving = {};
 async function renderPermissionCenter(c) {
   c.innerHTML = '<div style="text-align:center;padding:60px"><div class="spinner"></div><p style="color:#666;margin-top:12px">Loading Permission Center...</p></div>';
   try {
+    // Dynamic module discovery — rebuild UPC_MODULES from the backend
+    // registry so any module added to the codebase auto-surfaces here with
+    // no manual edit. Falls back to the baked list on any error.
+    try {
+      const regRes = await fetch(API+'/modules-registry?rescan=true');
+      const reg = await regRes.json();
+      if (reg && Array.isArray(reg.modules) && reg.modules.length) {
+        UPC_MODULES = reg.modules.map(m => ({
+          key: m.key, label: m.label, rbac: m.rbac,
+          actions: m.actions || ['view'], icon: m.icon || 'cube',
+          route: m.route || '', discovered: !!m.discovered,
+        }));
+      }
+    } catch (regErr) { /* keep baked UPC_MODULES */ }
+
     const [modRes, rbacRes, usersRes] = await Promise.all([
       fetch(API+'/module-permissions'),
       fetch(API+'/permissions'),

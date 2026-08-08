@@ -1143,10 +1143,12 @@ async def update_employee_full(employee_id: str, update_data: dict):
     )
     _bump_users_cache()
 
-    # 2026-06 — Branch-transfer cleanup: when a staffer moves branches, wipe
-    # their CURRENT + FUTURE target rows tied to the OLD branch so stale figures
-    # never linger under the new store head (past months are preserved for
-    # history). Mirrors the save-time consolidation but fires on the move.
+    # 2026-06 — Branch-transfer cleanup (history-preserving, per user pt.122):
+    # when a staffer moves branches we KEEP every historical AND current-month
+    # target/sales row exactly as-is under its original period+branch (full
+    # history is never destroyed). We only clear FUTURE (not-yet-started)
+    # month target rows still sitting under the OLD branch, so stale forward
+    # figures don't linger under the previous store head.
     stale_cleared = 0
     _new_branch_raw = update_data.get("branch_id")
     if _new_branch_raw:
@@ -1155,9 +1157,10 @@ async def update_employee_full(employee_id: str, update_data: dict):
         if _new_branch and _new_branch != _old_branch:
             _now = datetime.utcnow()
             _cy, _cm = _now.year, _now.month
+            # Strictly-future months only (current month is in-progress → kept).
             _rows = await db.employee_sales_targets.find(
                 {"employee_id": employee_id,
-                 "$or": [{"year": {"$gt": _cy}}, {"year": _cy, "month": {"$gte": _cm}}]},
+                 "$or": [{"year": {"$gt": _cy}}, {"year": _cy, "month": {"$gt": _cm}}]},
                 {"_id": 1, "branch": 1}
             ).to_list(1000)
             _stale_ids = [r["_id"] for r in _rows
@@ -1921,7 +1924,12 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     if not branches_provided:
         branches = []
     # Silently drop unknown module keys; preserves input order otherwise.
-    clean_modules = [m for m in modules if m in VALID_PORTAL_MODULES]
+    # Allowed set = curated whitelist ∪ modules discovered from the portal nav
+    # (portal.html CMD_MODULES) so newly-added portal modules can be granted
+    # without editing VALID_PORTAL_MODULES.
+    from helpers.module_registry import get_portal_module_keys
+    _allowed_portal = set(get_portal_module_keys(VALID_PORTAL_MODULES))
+    clean_modules = [m for m in modules if m in _allowed_portal]
     # Normalise branch names via the canonical alias map ("MUSSAFAH"
     # auto-corrects to "MUSAFFAH" etc.), then validate against the
     # actual sales_invoices `branch` distinct list so a typo never
@@ -1980,9 +1988,15 @@ async def list_portal_access_bundles(requester_id: Optional[str] = None):
     whitelist. Powers the Portal Access modal in the Employee Management
     page."""
     await _require_employees_perm(requester_id, "view")
+    # Dynamic discovery: union the curated whitelist with modules found in the
+    # portal nav registry (portal.html) so new portal modules auto-surface in
+    # the Portal Access screen with no manual backend registration.
+    from helpers.module_registry import get_portal_module_keys, scan_portal_modules
+    all_modules = get_portal_module_keys(VALID_PORTAL_MODULES)
     return {
         "bundles": PORTAL_ACCESS_BUNDLES,
-        "all_modules": sorted(VALID_PORTAL_MODULES),
+        "all_modules": all_modules,
+        "all_modules_meta": scan_portal_modules(),
     }
 
 

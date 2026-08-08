@@ -1,0 +1,260 @@
+"""Dynamic module registry — single source of truth for the app's RBAC
+modules, consumed by BOTH the Portal Permission Center and the mobile
+Roles & Permissions screen.
+
+Design (per user, 2026-06 fork pt.122+):
+  * A curated BASE list guarantees the modules the app already ships with
+    (identical to the old hard-coded UPC_MODULES / roles-permissions MODULES).
+  * A filesystem SCAN of the frontend app folder auto-discovers any NEW
+    module file added to the codebase (with an ignore-list for non-module
+    routes) so it surfaces in the UI with zero manual backend registration.
+  * Discovered modules are PERSISTED to Mongo (`module_registry` collection)
+    which the preview + production deployments SHARE — so a scan run in the
+    dev/preview environment (which can see the frontend files) makes the new
+    module available on production too, where the backend cannot see the
+    frontend folder.
+
+The registry never deletes; it only augments. Base modules always win on
+metadata (label/actions/category) so a stray file can't override a shipped
+module.
+"""
+from __future__ import annotations
+
+import os
+import time
+import re
+from typing import List, Dict, Optional
+
+from database import db
+
+FRONTEND_APP_DIR = os.environ.get("FRONTEND_APP_DIR", "/app/frontend/app")
+
+# Every action a module can expose in the Permission Center matrix.
+DEFAULT_ACTIONS = ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
+
+# ---- Curated base (mirrors the shipped UPC_MODULES + a category each) -------
+# Each: key (UI/module id), rbac (permission key saved to rbac_permissions),
+# label, actions, icon (FontAwesome), route, category.
+BASE_MODULES: List[Dict] = [
+    {"key": "sales", "rbac": "sales_dashboard", "label": "Sales Dashboard", "actions": DEFAULT_ACTIONS, "icon": "chart-line", "route": "/(tabs)/sales", "category": "Sales"},
+    {"key": "reports", "rbac": "sales_reports", "label": "Reports & Analytics", "actions": DEFAULT_ACTIONS, "icon": "pie-chart", "route": "/(tabs)/analytics", "category": "Sales"},
+    {"key": "forms", "rbac": "forms", "label": "Forms & Approvals", "actions": DEFAULT_ACTIONS, "icon": "file-alt", "route": "/(tabs)/assessments", "category": "Assessment & Forms"},
+    {"key": "form_assignments", "rbac": "form_assignments", "label": "Form Assignments", "actions": DEFAULT_ACTIONS, "icon": "file-signature", "route": "/forms-management", "category": "Assessment & Forms"},
+    {"key": "responses", "rbac": "responses", "label": "Responses", "actions": DEFAULT_ACTIONS, "icon": "reply-all", "route": "/forms-management/responses", "category": "Assessment & Forms"},
+    {"key": "appraisals", "rbac": "appraisals", "label": "Appraisals", "actions": DEFAULT_ACTIONS, "icon": "star", "route": "/(tabs)/assessments", "category": "Assessment & Forms"},
+    {"key": "quarterly", "rbac": "quarterly", "label": "Quarterly Reviews", "actions": DEFAULT_ACTIONS, "icon": "calendar-alt", "route": "/quarterly-reviews", "category": "Assessment & Forms"},
+    {"key": "hr_team", "rbac": "employees", "label": "HR & Team", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management"},
+    {"key": "departments", "rbac": "departments", "label": "Departments", "actions": DEFAULT_ACTIONS, "icon": "sitemap", "route": "/hr/departments", "category": "HR Management"},
+    {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management"},
+    {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management"},
+    {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support"},
+    {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support"},
+    {"key": "incentives", "rbac": "incentives", "label": "My Incentives", "actions": DEFAULT_ACTIONS, "icon": "coins", "route": "/(tabs)/incentives", "category": "Incentives"},
+    {"key": "tasks", "rbac": "task_management", "label": "Task Management", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "tasks", "route": "/tasks", "category": "Operations"},
+    {"key": "crm", "rbac": "crm", "label": "CRM", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "address-book", "route": "/crm", "category": "Operations"},
+    {"key": "walk_ins", "rbac": "walk_ins", "label": "Walk-Ins", "actions": DEFAULT_ACTIONS, "icon": "walking", "route": "/walk-ins", "category": "Operations"},
+    {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations"},
+    {"key": "workflows", "rbac": "workflows", "label": "Workflow Builder", "actions": DEFAULT_ACTIONS, "icon": "project-diagram", "route": "(coming soon)", "category": "Operations"},
+    {"key": "incidents", "rbac": "incidents", "label": "Incident Reports", "actions": DEFAULT_ACTIONS, "icon": "exclamation-triangle", "route": "(coming soon)", "category": "Operations"},
+    {"key": "user_management", "rbac": "user_management", "label": "User Management", "actions": DEFAULT_ACTIONS, "icon": "user-cog", "route": "portal: Users", "category": "Administration"},
+    {"key": "roles_permissions", "rbac": "roles_permissions", "label": "Roles & Permissions", "actions": DEFAULT_ACTIONS, "icon": "shield-alt", "route": "portal: Permission Center", "category": "Administration"},
+]
+
+# Infra / utility / auth routes that are NOT user-assignable modules.
+INFRA_IGNORE = {
+    "_layout", "index", "login", "+not-found", "+html", "profile",
+    "notifications", "change-password", "edit-profile", "faq", "fill-form",
+    "review-form", "trusted-devices", "ai-search", "employee-feedback", "team",
+}
+
+CATEGORY_ORDER = [
+    "Administration", "HR Management", "Assessment & Forms",
+    "Incentives", "Support", "Sales", "Operations", "Other",
+]
+
+_COLLECTION = "module_registry"
+_cache: Dict = {"ts": 0.0, "data": None}
+_CACHE_TTL = 60  # seconds
+
+
+def _route_basename(route: str) -> str:
+    if not route:
+        return ""
+    r = route.split(":")[-1].strip().strip("/")
+    r = r.split("/")[-1]
+    return r.lower()
+
+
+def _base_known_tokens() -> set:
+    tokens = set()
+    for m in BASE_MODULES:
+        tokens.add(m["key"].lower())
+        tokens.add(m["rbac"].lower())
+        rb = _route_basename(m.get("route", ""))
+        if rb:
+            tokens.add(rb)
+    return tokens
+
+
+def _derive_key(filename: str) -> str:
+    name = re.sub(r"\.(tsx|jsx|ts|js)$", "", filename)
+    name = re.sub(r"-hub$", "", name)
+    return name.replace("-", "_").lower()
+
+
+def _prettify(key: str) -> str:
+    return key.replace("_", " ").title()
+
+
+def scan_frontend_modules() -> List[Dict]:
+    """Scan the frontend app folder for module route files not already covered
+    by the base registry. Returns a list of newly-discovered module dicts.
+    Silent no-op when the frontend folder isn't present (production backend)."""
+    if not os.path.isdir(FRONTEND_APP_DIR):
+        return []
+
+    known = _base_known_tokens()
+    scan_dirs = [
+        FRONTEND_APP_DIR,
+        os.path.join(FRONTEND_APP_DIR, "modules"),
+        os.path.join(FRONTEND_APP_DIR, "(tabs)"),
+    ]
+    discovered: Dict[str, Dict] = {}
+    for d in scan_dirs:
+        if not os.path.isdir(d):
+            continue
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        for fn in entries:
+            if not fn.endswith((".tsx", ".jsx")):
+                continue
+            base_no_ext = re.sub(r"\.(tsx|jsx)$", "", fn)
+            if base_no_ext in INFRA_IGNORE:
+                continue
+            key = _derive_key(fn)
+            if not key or key in known or key in discovered:
+                continue
+            discovered[key] = {
+                "key": key,
+                "rbac": key,
+                "label": _prettify(key),
+                "actions": DEFAULT_ACTIONS,
+                "icon": "cube",
+                "route": f"/{base_no_ext}",
+                "category": "Other",
+                "discovered": True,
+            }
+    return list(discovered.values())
+
+
+async def _load_persisted() -> List[Dict]:
+    try:
+        rows = await db[_COLLECTION].find({}, {"_id": 0}).to_list(500)
+        return rows or []
+    except Exception:
+        return []
+
+
+async def _persist(modules: List[Dict]) -> None:
+    for m in modules:
+        try:
+            await db[_COLLECTION].update_one(
+                {"key": m["key"]},
+                {"$set": {**m, "discovered": True}},
+                upsert=True,
+            )
+        except Exception:
+            pass
+
+
+async def get_module_registry(force_scan: bool = False) -> List[Dict]:
+    """Merged registry: BASE (authoritative) + persisted discovered + a fresh
+    filesystem scan (when the frontend folder is reachable). Cached for a
+    short TTL; pass force_scan=True to bypass and re-scan/persist."""
+    now = time.time()
+    if not force_scan and _cache["data"] is not None and (now - _cache["ts"]) < _CACHE_TTL:
+        return _cache["data"]
+
+    result: List[Dict] = [dict(m) for m in BASE_MODULES]
+    seen = {m["key"].lower() for m in result} | {m["rbac"].lower() for m in result}
+
+    # persisted discovered
+    for m in await _load_persisted():
+        k = str(m.get("key", "")).lower()
+        if k and k not in seen:
+            result.append(m)
+            seen.add(k)
+
+    # fresh scan (dev/preview) → persist new finds so prod picks them up
+    if force_scan or os.path.isdir(FRONTEND_APP_DIR):
+        fresh = [m for m in scan_frontend_modules() if m["key"].lower() not in seen]
+        if fresh:
+            await _persist(fresh)
+            for m in fresh:
+                result.append(m)
+                seen.add(m["key"].lower())
+
+    _cache["data"] = result
+    _cache["ts"] = now
+    return result
+
+
+def group_by_category(modules: List[Dict]) -> List[Dict]:
+    """Shape the flat registry into the grouped structure the mobile
+    Roles & Permissions screen expects: [{category, modules:[...]}]."""
+    buckets: Dict[str, List[Dict]] = {}
+    for m in modules:
+        cat = m.get("category") or "Other"
+        buckets.setdefault(cat, []).append(m)
+    ordered: List[Dict] = []
+    for cat in CATEGORY_ORDER:
+        if cat in buckets:
+            ordered.append({"category": cat, "modules": buckets.pop(cat)})
+    for cat, mods in buckets.items():  # any custom categories last
+        ordered.append({"category": cat, "modules": mods})
+    return ordered
+
+
+# ============ Portal-nav modules (admin portal left-nav) =====================
+# The vanilla-JS admin portal keeps its own nav registry (CMD_MODULES in
+# portal.html). We scan it so the "Portal Access" screen auto-surfaces any
+# nav module added to the portal, with no manual backend whitelist edit.
+PORTAL_HTML_PATH = os.environ.get("PORTAL_HTML_PATH", "/app/backend/static/portal.html")
+_portal_cache: Dict = {"ts": 0.0, "data": None}
+
+
+def scan_portal_modules() -> List[Dict]:
+    """Discover portal nav modules from portal.html's CMD_MODULES array.
+    Returns [{key,label,category}]. Cached briefly; silent [] if unreadable."""
+    now = time.time()
+    if _portal_cache["data"] is not None and (now - _portal_cache["ts"]) < _CACHE_TTL:
+        return _portal_cache["data"]
+    out: List[Dict] = []
+    try:
+        if os.path.isfile(PORTAL_HTML_PATH):
+            with open(PORTAL_HTML_PATH, "r", encoding="utf-8") as f:
+                text = f.read()
+            block = re.search(r"const\s+CMD_MODULES\s*=\s*\[(.*?)\];", text, re.S)
+            if block:
+                body = block.group(1)
+                for m in re.finditer(
+                    r"key:\s*'([^']+)'\s*,\s*label:\s*'([^']*)'(?:\s*,\s*cat:\s*'([^']*)')?",
+                    body,
+                ):
+                    out.append({"key": m.group(1), "label": m.group(2),
+                                "category": m.group(3) or "Other"})
+    except Exception:
+        out = []
+    _portal_cache["data"] = out
+    _portal_cache["ts"] = now
+    return out
+
+
+def get_portal_module_keys(base: Optional[set] = None) -> List[str]:
+    """Sorted union of the curated base portal whitelist + discovered nav keys."""
+    keys = set(base or set())
+    for m in scan_portal_modules():
+        keys.add(m["key"])
+    return sorted(keys)

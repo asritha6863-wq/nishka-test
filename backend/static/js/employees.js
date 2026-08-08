@@ -1279,6 +1279,21 @@ async function showPortalAccessModal(eid, name) {
     });
     modalHtml += '</div></div>';
   });
+
+  // Auto-surface any discovered module not covered by a known section, so a
+  // newly-added portal module appears here without editing GROUPS.
+  const _grouped = new Set();
+  GROUPS.forEach(g => g.keys.forEach(k => _grouped.add(k)));
+  const _others = (allModules || []).filter(k => !_grouped.has(k));
+  if (_others.length) {
+    modalHtml += '<div style="margin-bottom:14px" data-testid="portal-access-other-modules"><div style="font-size:11px;font-weight:800;color:#B45309;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #FDE68A">Other Modules <span style="font-weight:500;color:#92400E;text-transform:none;letter-spacing:0">— newly discovered</span></div>';
+    modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
+    _others.forEach(k => {
+      const checked = currentSet.has(k) ? 'checked' : '';
+      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+'><span>'+labelOf(k)+'</span></label>';
+    });
+    modalHtml += '</div></div>';
+  }
   modalHtml += '</div>';
 
   modalHtml += '<div style="padding:12px 20px;border-top:1px solid #E5E7EB;display:flex;gap:8px;justify-content:flex-end;background:#F9FAFB">';

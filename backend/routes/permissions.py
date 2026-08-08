@@ -1235,6 +1235,41 @@ async def apply_role_preset(role: str, applied_by: str = "system"):
     return {"message": f"Recommended preset applied for role: {role}", "role": role,
             "permissions": preset, "detail": result}
 
+@router.get("/modules-registry")
+async def get_modules_registry(grouped: bool = False, rescan: bool = False):
+    """Single source of truth for the app's assignable modules.
+
+    Powers BOTH the Portal Permission Center and the mobile Roles &
+    Permissions screen so a module added to the codebase auto-surfaces in the
+    UI with no manual per-screen registration. Set `grouped=true` for the
+    category-grouped shape the mobile screen expects; `rescan=true` forces a
+    fresh filesystem discovery + persist.
+    """
+    from helpers.module_registry import get_module_registry, group_by_category
+    modules = await get_module_registry(force_scan=rescan)
+    payload = {"modules": modules, "total": len(modules)}
+    if grouped:
+        payload["grouped"] = group_by_category(modules)
+    return payload
+
+
+@router.post("/modules-registry/rescan")
+async def rescan_modules_registry(requested_by: str = "system"):
+    """Force a filesystem re-scan of the frontend app folder to discover any
+    newly-added module and persist it to the shared registry (so it appears
+    on production too). Admin/full-access callers only."""
+    if requested_by and requested_by != "system":
+        u = await db.users.find_one({"employee_id": requested_by}, {"_id": 0, "role": 1, "is_admin": 1})
+        role = (u or {}).get("role", "")
+        if not (is_full_access(requested_by, role) or (u or {}).get("is_admin")):
+            raise HTTPException(status_code=403, detail="Not authorised to rescan modules")
+    from helpers.module_registry import get_module_registry
+    modules = await get_module_registry(force_scan=True)
+    discovered = [m for m in modules if m.get("discovered")]
+    return {"message": "Module registry rescanned", "total": len(modules),
+            "discovered_count": len(discovered), "discovered": discovered}
+
+
 @router.get("/check-permission/{employee_id}/{module}/{action}")
 async def check_permission(employee_id: str, module: str, action: str):
     """Check if an employee has a specific permission on a module"""
