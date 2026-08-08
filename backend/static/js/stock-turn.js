@@ -265,13 +265,13 @@ function _stvRender() {
     html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-branch-card-${b.branch}">
       <div style="background:#1A1A2E;color:#fff;padding:10px 14px;font-size:13px;font-weight:800">${b.branch}</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
-        <thead><tr style="background:#F8FAFC;color:#475569;text-align:right">
+        <thead><tr style="background:#F8FAFC;color:#475569">
           <th style="padding:8px 12px;text-align:left">Category</th>
-          <th style="padding:8px 12px">Basis</th>
-          <th style="padding:8px 12px">Sale (period)</th>
-          <th style="padding:8px 12px">Total Stock</th>
-          <th style="padding:8px 12px">Avg Stock</th>
-          <th style="padding:8px 12px">Stock Turn</th>
+          <th style="padding:8px 12px;text-align:left">Basis</th>
+          <th style="padding:8px 12px;text-align:right">Sale (period)</th>
+          <th style="padding:8px 12px;text-align:right">Total Stock</th>
+          <th style="padding:8px 12px;text-align:right">Avg Stock</th>
+          <th style="padding:8px 12px;text-align:right">Stock Turn</th>
         </tr></thead><tbody>`;
     (b.categories || []).forEach(cat => {
       const isVal = cat.basis === 'value';
@@ -284,7 +284,7 @@ function _stvRender() {
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
         <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${noStock}</td>
-        <td style="padding:8px 12px"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
+        <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
         <td style="padding:8px 12px">${avg}</td>
@@ -295,7 +295,7 @@ function _stvRender() {
   });
 
   if (_stv_snaps.length) {
-    html += '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-snapshots"><div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9">Uploaded Daily Snapshots</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left"><th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Categories</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
+    html += '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-snapshots"><div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9">Uploaded Daily Snapshots</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#F8FAFC;color:#475569"><th style="padding:8px 12px;text-align:left">Branch</th><th style="padding:8px 12px;text-align:left">Date</th><th style="padding:8px 12px;text-align:left">Categories</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
     _stv_snaps.forEach(s => {
       html += `<tr style="border-top:1px solid #F1F5F9"><td style="padding:8px 12px;font-weight:700">${s.branch}</td><td style="padding:8px 12px">${s.date_display}</td><td style="padding:8px 12px;color:#64748B">${(s.categories || []).map(c => c.code).join(', ')}</td><td style="padding:8px 12px;text-align:right">AED ${_stvFmtVal(s.total_value)}</td><td style="padding:8px 12px;text-align:right">${_stvFmtWt(s.total_gross_wt)}</td><td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap('${s.branch}','${s.date}')" data-testid="stv-del-${s.branch}-${s.date}" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td></tr>`;
     });

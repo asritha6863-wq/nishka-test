@@ -7,6 +7,7 @@ import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatNum, DhValue, SummaryCard, MiniSparkline } from './salesShared';
+import { isoToDisplayDate } from '../../utils/dateFormat';
 
 // ───────────────────────── Stock Velocity Radar ─────────────────────────
 export function VelocityRadarModal({
@@ -22,7 +23,7 @@ export function VelocityRadarModal({
               <View style={{flex:1}}>
                 <Text style={{color:'#F4E5A1',fontSize:11,fontWeight:'700',letterSpacing:0.8,color:'#7E1B27'}}>STOCK VELOCITY RADAR</Text>
                 <Text style={{color:'#1A1A2E',fontSize:14,fontWeight:'700',marginTop:2}}>
-                  {radarData?.window?.from || ''} → {radarData?.window?.to || ''}
+                  {isoToDisplayDate(radarData?.window?.from)} → {isoToDisplayDate(radarData?.window?.to)}
                 </Text>
                 {(
                   (Array.isArray(radarData?.branches) && radarData.branches.length > 0) ||
@@ -218,7 +219,7 @@ export function SaveViewDialog({
               {selectedArticles.length > 0 && <Text style={{fontSize:11,color:'#374151'}}>🏷 {selectedArticles.join(', ')}</Text>}
               {selectedPurities.length > 0 && <Text style={{fontSize:11,color:'#374151'}}>💎 {selectedPurities.join(', ')}</Text>}
               {period === 'custom' && fromDate && toDate && (
-                <Text style={{fontSize:11,color:'#374151'}}>🗓 {fromDate} → {toDate}</Text>
+                <Text style={{fontSize:11,color:'#374151'}}>🗓 {isoToDisplayDate(fromDate)} → {isoToDisplayDate(toDate)}</Text>
               )}
               {(selectedBranches.length+selectedArticles.length+selectedPurities.length===0 && period !== 'custom') && (
                 <Text style={{fontSize:11,color:'#9CA3AF',fontStyle:'italic'}}>No filters active — will save the default view.</Text>
@@ -347,7 +348,7 @@ export function RadarDrillModal({
                   </View>
 
                   <Text style={{fontSize:11,color:'#64748B',marginBottom:8,marginLeft:2}}>
-                    Window: {d.window?.from} → {d.window?.to}
+                    Window: {isoToDisplayDate(d.window?.from)} → {isoToDisplayDate(d.window?.to)}
                   </Text>
 
                   <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',marginBottom:8,marginLeft:2}}>
