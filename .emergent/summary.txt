@@ -1,32 +1,46 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on strict privacy for CRM, Tasks, and SOP modules (own vs. store vs. all), CRM pipeline enhancements (own pipeline toggle, stale leads view, assignment tools), and decoupling Target-Setting logic from  to strictly branch-based permissions for managers and directors.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on implementing a Dynamic Module Architecture for auto-discovering portal modules, preserving historical targets during branch transfers, adding Assign Owner functionality on CRM Leads, and overhauling the Stock Turn module to be calculated using daily Excel stock uploads (value-based for studded items, weight-based for Gold).
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A fully functional performance management app (FastAPI, React Native Expo, Vanilla JS portal). Features robust upload audit trails with diff snapshots, dynamic Target-Setting governed safely by branch-scope rules for directors and managers, and a highly scoped CRM/Tasks/Tickets system. CRM includes Own Pipeline toggles, a Needs Attention stale-leads view with adjustable time windows, and an attention badge. 
+**what currently exists?**: A fully functional performance management app (FastAPI, React Native Expo, Vanilla JS portal). Dynamic Module Architecture is live, auto-surfacing portal modules without hardcoding. CRM features robust Assign Owner logic. Stock Turn now calculates value-based velocity (Cost / Avg Value) for Diamond, Precious, Uncut, and Platinum jewelry fed by a daily Current Stock Excel upload. 
 
 **Last working item**:
-    - Last item agent was working: Branch Transfer Cleanup and Assign From Card. The agent implemented a backend hook in  to automatically clear future/current target rows when a staff member changes branches. The agent also implemented  and coded an Assign owner modal for the CRM Needs-Attention lead cards in . The backend logic was just tested and verified successfully via a python execution script.
+    - Last item agent was working: Analyzing the newly provided Gold Stock Summary Report Excel file to implement the Gold daily stock upload parser.
     - Status: IN PROGRESS
-    - Agent Testing Done: Y (Backend tested via bash script, frontend UI coded but untested)
-    - Which testing method agent to use?: Frontend testing agent or Screenshot tool for testing the CRM Assign Owner modal.
+    - Agent Testing Done: N
+    - Which testing method agent to use?: backend testing agent (for parser logic) and screenshot tool (for frontend UI updates).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  Issue 1: Test and finish Assign From Card UI
-     - Attempted fixes: The frontend modal and backend endpoints are coded. Backend has been validated via scripts.
-     - Next debug checklist: Take a screenshot of the CRM Needs-Attention tab to ensure the Assign button renders correctly, click it, and ensure the staff picker modal opens and assigns properly.
-     - Why fix this issue and what will be achieved with the fix?: Ensures Keerthi/Zeba can rapidly assign stale leads to clear backlogs without fully opening each lead profile.
-     - Status: TESTING PENDING
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix?: Frontend
-     - Blocked on other issue: None
+  None
 
 **In progress Task List**:
-  - Task 1: Branch Transfer Cleanup & Assign From Card
-     - Where to resume: Agent just finished executing a bash script successfully testing the backend cleanup logic on branch transfers. Resume by performing UI smoke testing of the Assign owner modal on the CRM screen.
-     - What will be achieved with this?: Target figures won't linger when employees move stores, and marketing can clear CRM backlogs via one-tap assignment.
-     - Status: TESTING PENDING
-     - Should Test frontend/backend/both after fix?: Frontend (Screenshot)
+  - Task 1: Upload Gold Stock Parser
+     - Where to resume: Agent just analyzed the  file. It has sections for  and  with TOTAL = rows containing  and . Resume by updating  in  to detect this Gold layout and save daily snapshots for Gold categories.
+     - What will be achieved with this?: Real weight-based turn for Gold based on actual Closing Gross Wt.
+     - Status: IN PROGRESS
+     - Should Test frontend/backend/both after fix?: Both (testing_agent)
+     - Blocked on something: None
+  
+  - Task 2: Turn Health Colours
+     - Where to resume: Update portal JS () and mobile RN () Value Turn views to apply color coding.
+     - What will be achieved with this?: Flag slow-moving categories in red and fast movers in green directly on the Value Turn table.
+     - Status: NOT STARTED
+     - Should Test frontend/backend/both after fix?: Frontend (Screenshot tool)
+     - Blocked on something: None
+
+  - Task 3: Stock Turn Export
+     - Where to resume: Create a backend endpoint/method to generate an Excel/PDF export of the Value Turn table per branch. Add a download button to the UI.
+     - What will be achieved with this?: Management review capabilities for the new Value Turn metrics.
+     - Status: NOT STARTED
+     - Should Test frontend/backend/both after fix?: Both (testing_agent)
+     - Blocked on something: None
+  
+  - Task 4: Bulk Day Upload
+     - Where to resume: Update the stock turn upload endpoint/UI to accept multiple daily stock files simultaneously, or parse date-range files to save bulk snapshots.
+     - What will be achieved with this?: Allows loading a whole week's stock in one action, saving admin time.
+     - Status: NOT STARTED
+     - Should Test frontend/backend/both after fix?: Backend (testing_agent)
      - Blocked on something: None
 
 **Upcoming and Future Tasks**:
@@ -36,24 +50,20 @@
     - Task 3: Weekly Target Nudge: Turn on the automatic weekly email reminding directors about staff still missing targets. (P2)
 
 **Completed work in this session**:
-- Audit For Uploads: Mobile UI built for excel upload history. (DONE)
-- Upload Diff Snapshot: What changed vs last upload recap chips on import and history views. (DONE)
-- Incentives Loading & Grams: Removed grams from branch leaderboard; optimized previous-month dashboard to load faster. (DONE)
-- CRM/Tasks Privacy Scoping: Refactored CRM and Tasks to use strict visibility rules (own/store/all). CREs see own, Managers/Directors see store, Marketing team (Keerthi, Zeba) given  explicit DB overrides. (DONE)
-- SOP search-only: Removed browsable list for employees, replacing it with a search-first approach and quick chips. (DONE)
-- CRM Own Pipeline Toggle: Segmented control to filter All / Assigned to me / Created by me. (DONE)
-- Target-Setting Privacy Fix: Removed reliance on . Target-setting and viewing is now entirely governed by the  scope of the manager or director. (DONE)
-- Stale Leads View: CRM Needs Attention list showing unassigned/stale leads. (DONE)
-- CRM Enhancements: Attention badge for pending actions + Stale Days adjustable window (7/14/30). (DONE)
-- Branch Transfer Target Cleanup: Backend hook in  to auto-clear targets on branch updates. (DONE)
+- Branch Transfer Cleanup UI & Testing: Verified backend Assign From Card UI flow end-to-end. (DONE)
+- Dynamic Module Architecture: Created single source of truth (), removing hardcoded portal module arrays. (DONE)
+- Branch Transfer Target Fix: Modified logic to preserve historical target/sales rows exactly as-is under original branch, clearing only strictly future rows on transfer. (DONE)
+- CRM Lead Assign: Added Assign Owner button to the main Leads tab. (DONE)
+- Portal Access Whitelist Fixes: Added missing modules (, , , ) to whitelist so they can be granted correctly. (DONE)
+- Value-Based Stock Turn (Studded): Implemented Cost ÷ Average Stock (value) for DJW, PRJW, UDJW, PTJW based on new daily current-stock upload logic. (DONE)
 
 **Earlier issues found/mentioned but not fixed**:
   None
 
 **Known issue recurrence from previous fork**:
-  - Issue recurrence in previous fork: React Native Web UI element testing: Agent used  instead of  on plain RN  or custom components, which stripped them from the DOM, causing test failures. (Agent fixed this manually during CRM tab debugging).
+  - Issue recurrence in previous fork: React Native Web UI element testing: using  instead of  on plain RN  components caused DOM stripping.
   - Recurrence count: 2
-  - Status: RESOLVED (Always use  for React Native components to ensure they map correctly to the DOM for Playwright/screenshot locators).
+  - Status: RESOLVED (Always use  for React Native components)
 
 **Code Architecture**:
 -  - FastAPI backend.
@@ -62,23 +72,24 @@
 
 **Key Technical Concepts**:
 - Token-less app relying strictly on RBAC  caller-checks.
-- Target Setting relies on  to decide what a user can edit, NOT the  field in the user document.
+- Dynamic module registry auto-discovers portal components.
+- Value Turn ratio is completely raw (not annualized): Cost of Sales ÷ Average Stock. 
+- Gold Turn ratio will be raw weight: Sale Gross Wt ÷ Average Gross Wt.
 
 **key DB schema**:
   - : CRM leads; tracked via , , , .
   - : Stores individual target values. Unique on .
-  - : Includes flag  used to override CRM scope for specific marketing staff.
+  - : Stores daily stock snapshots uploaded via Excel (, Sat Aug  8 10:25:31 UTC 2026, ).
 
 **changes in tech stack**:
   - None
 
 **All files of reference**:
-  -  (CRM scoping, stale leads, assignable staff)
-  -  (Centralized own/store/all resolution logic)
-  -  (Branch transfer cleanup hook in )
-  -  (Own pipeline toggle, Stale Leads View, Assign Modal)
-  -  (Branch-based target assignment gating)
-  -  (Frontend branch-based gating for targets)
+  -  (New dynamic registry)
+  -  (Value-turn math and upload Excel parsing)
+  -  (Portal Value Turn UI logic)
+  -  (Mobile Value Turn RN UI)
+  -  (Branch transfer hook and Portal Access whitelist)
 
 **Areas that need refactoring**:
   - None
@@ -90,24 +101,29 @@
   - 
 
 **Critical Info for New Agent**:
-- **Test ID Quirks**: Ensure you use  on React Native UI elements.  strips off on web renders for RN components.
-- The  field on the employee record should no longer be used for permission gating in target setting. Always use branch scoping ( or ).
+- **Test Credentials Update**: Keerthi (064) DOB is 14/05/1991, so her correct password is . This is updated in .
+- **Test ID Quirks**: Ensure you use  on React Native UI elements. 
+- The newly requested Gold Stock file uses a different layout than the previously integrated Diamond stock file. It separates data into sections  and , and totals are found in  and  columns under the TOTAL = row.
 
 **documents and test reports created in this job**:
-  -  (CRM/Tasks/Tickets privacy, Incentives grams removal, CRM employee view, SOP search-only)
+  - 
+  - 
+  - 
+  - 
+  -  (Updated)
+  -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages**:
- 1. (User) Multi-part request regarding CRE SOP search, CRM/Tasks own/store/all scoping, removing grams from incentives.
- 2. (Agent) Clarified choices and implemented Phase 1-4.
- 3. (User) Asked to explicitly grant Keerthi/Zeba CRM View-All.
- 4. (Agent) Implemented and verified .
- 5. (User) Requested Own Pipeline Toggle.
- 6. (Agent) Built segmented toggle in CRM.
- 7. (User) Reported bug with Afnas/Robin targets (70000 vs 10000) and requested Stale Leads view.
- 8. (Agent) Debugged  flaw, locked target assignment down safely, built Stale Leads view.
- 9. (User) Demanded target assignment be fundamentally branch-based (no  dependencies), requested Attention Badge and Stale Days control.
- 10. (Agent) Overhauled target-setting permission structure to be purely branch-scope driven. Built badge and stale days control.
- 11. (User) Requested Branch Transfer target cleanup and Assign owner button on Needs-Attention cards. (IN PROGRESS)
+ 1. (User) Finished step 1 (Assign from card).
+ 2. (User) Provided Master Prompt for Dynamic Module Architecture, Branch Transfer fix, Robin's record fix, and Assign owner on leads.
+ 3. (Agent) Asked clarifying questions regarding exact logic.
+ 4. (User) Clarified dynamic registry approach, preserving past targets, Robin's 70k GP fix, and Assign button on leads.
+ 5. (User) Asked how to give Tharique backend access to Stock Turn.
+ 6. (User) Reported bug: Stock Turn was completely missing from the Portal Access UI.
+ 7. (User) Asked to check if all other modules were properly exposed in Portal Access.
+ 8. (User) Uploaded Diamond Current Stock Excel, requesting value-based Stock Turn logic for studded items and daily upload support.
+ 9. (User) Clarified formula design (Raw Ratio without annualization), scope ( studded = value, Gold = weight), and replacing old template with new daily format.
+ 10. (User) Uploaded  for Gold. Requested Gold upload support, Stock Turn Excel/PDF Export, Turn Health Colors, and Bulk Day Upload capability. (PENDING TASKS)
 
 **Project Health Check**:
 - Broken: None
@@ -118,9 +134,9 @@
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**:
-  - Testing agent used after significant changes: YES (Iteration 308)
+  - Testing agent used after significant changes: YES (Iterations 309, 310, 311, 312)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None
+  - Test files created: , 
   - Known regressions: None
 
 **Credentials to test flow**:
@@ -128,7 +144,7 @@
 - Manager (Safari):  / 
 - HR:  / 
 - Employee (Sample):  / 
-- Keerthi (Marketing):  /  (DOB format might apply)
+- Keerthi (Marketing):  /  (Password corrected to match DOB)
 
 **What agent forgot to execute**:
-The agent implemented the backend and frontend for the Assign owner functionality and tested the backend target cleanup hook. However, it forgot to perform frontend UI testing (screenshot) of the Assign owner modal on the CRM tab before wrapping up. Please do that, finalize the task, and move on to upcoming items.</analysis>
+The agent executed bash to analyze the newly uploaded  file (for Gold Turn) but did not begin implementing the 4 requests attached to that message (Upload Gold Stock, Export Stock Turn, Turn Health Colours, Bulk Day Upload). These are listed under In progress Task List.</analysis>
