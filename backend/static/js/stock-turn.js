@@ -150,7 +150,8 @@ async function renderStockTurn(c) {
         <div style="flex:1"></div>
         <button onclick="_stTemplate()" data-testid="st-template" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Template</button>
         <button onclick="_stUploadPick()" data-testid="st-upload-btn" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload</button>
-        <button onclick="_stExport()" data-testid="st-export" style="padding:8px 14px;border:1px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export</button>
+        <button onclick="_stExport('xlsx')" data-testid="st-export" style="padding:8px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
+        <button onclick="_stExport('pdf')" data-testid="st-export-pdf" style="padding:8px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
         <button onclick="_st_alerts=!_st_alerts;_st_compare=false;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
         <button onclick="_stvToggle()" data-testid="stv-toggle" id="stv-toggle" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_valueMode ? '#4338CA' : '#EEF2FF'};color:${_st_valueMode ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-coins" style="margin-right:5px"></i>Value Turn</button>
@@ -655,8 +656,9 @@ function _stTemplate() {
   const url = API + '/sales-dashboard/stock-turn/template?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;
   window.open(url, '_blank');
 }
-function _stExport() {
-  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;
+function _stExport(fmt) {
+  const f = (fmt === 'pdf') ? 'pdf' : 'xlsx';
+  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + '&format=' + f;
   window.open(url, '_blank');
 }
 function _stUploadPick() { const f = document.getElementById('st-file'); if (f) f.click(); }

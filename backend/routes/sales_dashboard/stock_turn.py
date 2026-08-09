@@ -877,11 +877,98 @@ async def export_stock_turn_report(
     to_date: str = Query(...),
     branch: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx | pdf"),
 ):
     data = await get_stock_turn_report(
         employee_id=employee_id, from_date=from_date, to_date=to_date,
         branch=branch, category=category,
     )
+
+    # pt.126.13 — studded (value-basis) categories carry AED cost columns; gold
+    # rows leave them blank (weight-based). Shared by the Excel + PDF exports.
+    def _vcost(row, key):
+        return round(row.get(key) or 0, 2) if row.get("is_value_cat") else ""
+
+    def _vturn(row):
+        if not row.get("is_value_cat"):
+            return ""
+        return "" if row.get("value_turn") is None else round(row["value_turn"], 2)
+
+    _period = f"{_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days"
+
+    if (format or "xlsx").lower() == "pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+        def _wt_str(row):
+            u = row.get("unit", "g")
+            return f"{(row.get('avg_stock_wt') or 0):,.2f} {u}"
+
+        def _sold_str(row):
+            u = row.get("unit", "g")
+            return f"{(row.get('sales_wt') or 0):,.2f} {u}"
+
+        def _t_str(t):
+            return "—" if t is None else f"{t:.2f}×"
+
+        def _aed(row, key):
+            return "" if not row.get("is_value_cat") else f"AED {(row.get(key) or 0):,.0f}"
+
+        def _vturn_pdf(row):
+            if not row.get("is_value_cat"):
+                return ""
+            return "—" if row.get("value_turn") is None else f"{row['value_turn']:.2f}×"
+
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
+        styles = getSampleStyleSheet()
+        title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#1A1A2E"))
+        sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
+        cat_st = ParagraphStyle("c", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#7C3AED"))
+        elems = [Paragraph("Stock Turn Report", title_st), Paragraph(_period, sub_st), Spacer(1, 8)]
+        HEAD = ["Branch", "Category", "Purity", "Sold", "Avg Stock", "Turn",
+                "Sold Cost", "Avg Stock Cost", "Value Turn"]
+        table_rows = [HEAD]
+        val_cells = []  # row indexes with value data → tint the value turn cell
+        for b in data.get("branches", []):
+            for c in b.get("categories", []):
+                for pu in c.get("purities", []):
+                    ri = len(table_rows)
+                    table_rows.append([
+                        b["branch"], c["category"], pu["purity"], _sold_str(pu), _wt_str(pu),
+                        _t_str(pu.get("stock_turn_wt")),
+                        _aed(pu, "sold_cost"), _aed(pu, "avg_stock_cost"),
+                        _vturn_pdf(pu),
+                    ])
+                    if pu.get("is_value_cat"):
+                        val_cells.append(ri)
+        if len(table_rows) == 1:
+            table_rows.append(["—", "No stock-turn data for this period", "", "", "", "", "", "", ""])
+        t = Table(table_rows, repeatRows=1, hAlign="LEFT")
+        style = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TEXTCOLOR", (6, 1), (8, -1), colors.HexColor("#7C3AED")),
+        ]
+        t.setStyle(TableStyle(style))
+        elems.append(t)
+        elems.append(Spacer(1, 8))
+        elems.append(Paragraph("Value columns (Sold Cost / Avg Stock Cost / Value Turn) apply to studded lines — Diamond, Precious Stone, Uncut Diamond, Platinum. Value Turn = Cost of Sale ÷ Average Stock Value (raw). Gold lines are weight-based.", sub_st))
+        doc.build(elems)
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/pdf",
+                                 headers={"Content-Disposition": f'attachment; filename="stock-turn_{data["from_date"]}_to_{data["to_date"]}.pdf"'})
+
     wb = Workbook()
     hf = Font(bold=True, color="FFFFFF", size=11)
     hfill = PatternFill("solid", fgColor="C04365")
@@ -896,21 +983,24 @@ async def export_stock_turn_report(
     ws1.title = "Products"
     phead = ["Branch", "Category", "Purity", "Product", "Unit", "Sales Wt", "Sales Pcs",
              "Avg Stock", "Proposal Stock", "Annualized Wt",
-             "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)", "Stock Value (AED)"]
+             "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)", "Stock Value (AED)",
+             "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws1.append(phead)
     _style_header(ws1)
 
     ws2 = wb.create_sheet("Categories")
     chead = ["Branch", "Category", "Unit", "Purities", "Products", "Sales Wt", "Sales Pcs",
              "Avg Stock", "Proposal Stock", "Annualized Wt",
-             "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)"]
+             "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)",
+             "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws2.append(chead)
     _style_header(ws2)
 
     ws3 = wb.create_sheet("Purities")
     puhead = ["Branch", "Category", "Purity", "Unit", "Products", "Sales Wt", "Sales Pcs",
               "Avg Stock", "Proposal Stock", "Annualized Wt",
-              "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)"]
+              "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)",
+              "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws3.append(puhead)
     _style_header(ws3)
 
@@ -931,23 +1021,26 @@ async def export_stock_turn_report(
                 b["branch"], c["category"], c.get("unit", "g"), c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
                 c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
                 _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]), _stock_value(c),
+                _vcost(c, "sold_cost"), _vcost(c, "avg_stock_cost"), _vturn(c),
             ])
             for pu in c.get("purities", []):
                 ws3.append([
                     b["branch"], c["category"], pu["purity"], pu.get("unit", "g"), pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
                     pu["avg_stock_wt"], pu["proposal_stock_wt"], pu["annualized_wt"],
                     _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]), _stock_value(pu),
+                    _vcost(pu, "sold_cost"), _vcost(pu, "avg_stock_cost"), _vturn(pu),
                 ])
                 for p in pu.get("products", []):
                     ws1.append([
                         b["branch"], c["category"], pu["purity"], p["product"], p.get("unit", "g"), p["sales_wt"], p["sales_pcs"],
                         p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
                         _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]), _stock_value(p),
+                        _vcost(p, "sold_cost"), _vcost(p, "avg_stock_cost"), _vturn(p),
                     ])
 
-    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14, 16]),
-                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14, 16]),
-                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14, 16])):
+    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14, 16, 16, 18, 12]),
+                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14, 16, 16, 18, 12]),
+                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14, 16, 16, 18, 12])):
         ws.freeze_panes = "A2"
         for i, w in enumerate(widths, start=1):
             from openpyxl.utils import get_column_letter
