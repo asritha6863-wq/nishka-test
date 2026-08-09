@@ -954,6 +954,30 @@ GOLD_CODES = {"GJW", "GCGB"}
 DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
 _DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
 
+# pt.126.5 — In `sales_invoices` almost all coins/bars are (mis)tagged as GJW
+# (product names like 'INGOT', '24 KARAT 99.9', '… GOLD COIN', 'GIFT COIN'),
+# while the Stock Summary Report separates them into the GCGB section. So GCGB
+# sales showed as 0. We reclassify gold SALES by product name so the sales side
+# lines up with the stock side. Keyword set mirrors the file's GCGB section.
+_GOLD_COINBAR_REGEX = r"COIN|INGOT|BULLION|BISCUIT|TOLA|\bBAR\b|99\.9|\b999\b|KILO|MINT"
+# Effective gold code for a sales row: GCGB if already tagged GCGB, or a GJW row
+# whose product name is a coin/bar; otherwise the raw article_type.
+_EFF_SALES_CODE_EXPR = {
+    "$let": {
+        "vars": {
+            "isGold": {"$in": ["$article_type", ["GJW", "GCGB"]]},
+            "isCB": {"$regexMatch": {
+                "input": {"$toUpper": {"$ifNull": ["$product", ""]}},
+                "regex": _GOLD_COINBAR_REGEX,
+            }},
+        },
+        "in": {"$cond": [
+            {"$eq": ["$article_type", "GCGB"]}, "GCGB",
+            {"$cond": [{"$and": ["$$isGold", "$$isCB"]}, "GCGB", "$article_type"]},
+        ]},
+    }
+}
+
 
 def _daily_basis(code: Optional[str]) -> str:
     return "weight" if (code or "").strip().upper() in GOLD_CODES else "value"
@@ -1318,8 +1342,9 @@ async def stock_turn_value_report(
     sales: Dict[tuple, dict] = {}
     async for r in db.sales_invoices.aggregate([
         {"$match": match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
         {"$group": {
-            "_id": {"branch": "$branch", "at": "$article_type"},
+            "_id": {"branch": "$branch", "at": "$_eff"},
             "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
             "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
         }},
