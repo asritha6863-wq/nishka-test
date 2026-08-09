@@ -263,40 +263,70 @@ async def get_stock_turn_report(
                (d.get("purity") or "").strip().upper() or "—", (d.get("product") or "").strip().upper())
         inv_map[key] = d
 
-    # pt.126.7 — Auto-fill CATEGORY & BRANCH Average Stock from the daily
-    # current-stock uploads (so this page no longer needs the template). Daily
-    # snapshots are category-level only, so per-product/purity rows still come
-    # from the template. Average = Σ(daily snapshots) ÷ days uploaded. Gold/
-    # Precious/Uncut/Platinum use gross_wt (grams); Diamond weight is carats
-    # (not in the daily file) so only its PIECES avg is filled. Pieces fill for
-    # every category.
+    # pt.126.8 — Auto-fill Average Stock from the daily current-stock uploads,
+    # now down to PER-PRODUCT & PER-PURITY (the daily files carry product rows
+    # with the purity in the name). Average = Σ(daily) ÷ days uploaded. Gold/
+    # Precious/Uncut/Platinum use gross_wt (grams); Diamond weight uses carats
+    # (from the file's 'Diamond Ct' column). Pieces fill for every category.
+    # daily_prod is per (branch, category, PRODUCT_UPPER); daily_avg keeps the
+    # category total as a fallback for old snapshots that lack the products list.
     daily_q: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
         daily_q["branch"] = clause
     daily_avg: Dict[tuple, dict] = {}
-    async for r in db[DAILY_STOCK_COL].aggregate([
-        {"$match": daily_q},
-        {"$group": {
-            "_id": {"branch": "$branch", "at": "$article_type"},
-            "gwt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
-            "qty": {"$sum": {"$ifNull": ["$qty", 0]}},
-            "days": {"$addToSet": "$date"},
-        }},
-    ]):
-        b_ = normalize_branch(r["_id"].get("branch") or "")
-        cat_ = _cat_label(r["_id"].get("at"))
-        nd = len(r["days"]) or 1
-        daily_avg[(b_, cat_)] = {
-            "avg_wt": round(r["gwt"] / nd, 3),
-            "avg_pcs": round(r["qty"] / nd, 2),
-            "days": nd,
-            "is_carat": cat_ in CARAT_CATEGORIES,
-        }
+    daily_prod: Dict[tuple, dict] = {}
+    _cat_dates: Dict[tuple, set] = {}
+    async for doc in db[DAILY_STOCK_COL].find(
+        daily_q, {"_id": 0, "branch": 1, "article_type": 1, "date": 1, "gross_wt": 1, "qty": 1, "products": 1}
+    ):
+        b_ = normalize_branch(doc.get("branch") or "")
+        cat_ = _cat_label(doc.get("article_type"))
+        dt_ = doc.get("date")
+        _cat_dates.setdefault((b_, cat_), set()).add(dt_)
+        ct = daily_avg.setdefault((b_, cat_), {"gwt": 0.0, "qty": 0.0, "is_carat": cat_ in CARAT_CATEGORIES})
+        ct["gwt"] += float(doc.get("gross_wt") or 0)
+        ct["qty"] += float(doc.get("qty") or 0)
+        for p in (doc.get("products") or []):
+            pname = (p.get("product") or "").strip()
+            if not pname:
+                continue
+            e = daily_prod.setdefault((b_, cat_, pname.upper()), {
+                "gwt": 0.0, "qty": 0.0, "carat": 0.0, "pur": 0.0,
+                "purity": (p.get("purity") or "OTHER"), "product": pname, "dates": set(),
+            })
+            e["gwt"] += float(p.get("gross_wt") or 0)
+            e["qty"] += float(p.get("qty") or 0)
+            e["carat"] += float(p.get("carat") or 0)
+            e["pur"] += float(p.get("purchase_amount") or 0)
+            e["dates"].add(dt_)
+    for k_, ct in daily_avg.items():
+        nd = len(_cat_dates.get(k_, set())) or 1
+        ct["avg_wt"] = round(ct["gwt"] / nd, 3)
+        ct["avg_pcs"] = round(ct["qty"] / nd, 2)
+        ct["days"] = nd
+    daily_prod_cats = {(b_, c_) for (b_, c_, _p) in daily_prod.keys()}
     has_daily = bool(daily_avg)
+
+    def _daily_prod_avg(b, cat, prod_upper):
+        """Return (avg_wt, avg_pcs, days) for a product from daily uploads, or None."""
+        e = daily_prod.get((b, cat, prod_upper))
+        if not e:
+            return None
+        nd = len(e["dates"]) or 1
+        aw = (e["carat"] if cat in CARAT_CATEGORIES else e["gwt"]) / nd
+        return round(aw, 3), round(e["qty"] / nd, 2), nd
 
     # Merge sales + inventory keys (a product with stock but no sales = dead
     # stock, turn 0; a product with sales but no stock = turn unknown/None).
     all_keys = set(sales_map.keys()) | set(inv_map.keys())
+    # Add products that have daily stock but no sales/template row (dead stock),
+    # honouring the category filter and inheriting a name-derived purity.
+    _present_prod = {(b, cat, prod) for (b, cat, pur, prod) in all_keys}
+    for (b_, cat_, pu_), e in daily_prod.items():
+        if cat_filter and cat_ != cat_filter:
+            continue
+        if (b_, cat_, pu_) not in _present_prod:
+            all_keys.add((b_, cat_, (e["purity"] or "—"), e["product"].upper()))
 
     # branch -> category -> purity -> list[product rows]
     grouped: Dict[str, Dict[str, Dict[str, list]]] = {}
@@ -310,6 +340,13 @@ async def get_stock_turn_report(
         avg_pcs = float(inv.get("avg_stock_pcs") or 0)
         prop_wt = float(inv.get("proposal_stock_wt") or 0)
         prop_pcs = float(inv.get("proposal_stock_pcs") or 0)
+        # pt.126.8 — product-level Average Stock from the daily uploads takes
+        # precedence over the template (per user: auto-fill from daily).
+        _dp = _daily_prod_avg(b, cat, prod)
+        avg_source = None
+        if _dp is not None:
+            avg_wt, avg_pcs, _dp_days = _dp
+            avg_source = "daily"
         row = {
             "product": prod,
             "purity": pur,
@@ -318,6 +355,7 @@ async def get_stock_turn_report(
             "sales_pcs": sales_pcs,
             "avg_stock_wt": round(avg_wt, 3),
             "avg_stock_pcs": round(avg_pcs, 2),
+            "avg_source": avg_source,
             "proposal_stock_wt": round(prop_wt, 3),
             "proposal_stock_pcs": round(prop_pcs, 2),
             "annualized_wt": _annualized(sales_wt, days),
@@ -370,17 +408,20 @@ async def get_stock_turn_report(
             cm.update({"category": cat, "unit": _cat_unit(cat), "turn_goal": _turn_goal(cat, settings),
                        "product_count": len(cat_rows),
                        "purity_count": len(purities_out), "purities": purities_out})
-            # pt.126.7 — override category Average Stock with the daily-upload
-            # figure (Σ snapshots ÷ days uploaded) when available.
+            # pt.126.8 — category avg is normally the SUM of product rows (now
+            # daily-filled). Only when a category has daily stock but NO product
+            # breakdown (old snapshots without a products list) do we fall back
+            # to the category TOTAL ÷ days.
             da = daily_avg.get((b, cat))
-            if da:
+            if da and (b, cat) not in daily_prod_cats:
                 if not da["is_carat"]:
                     cm["avg_stock_wt"] = da["avg_wt"]
                 cm["avg_stock_pcs"] = da["avg_pcs"]
-                cm["avg_source"] = "daily"
-                cm["avg_days"] = da["days"]
                 cm["stock_turn_wt"] = _turn(cm["sales_wt"], days, cm["avg_stock_wt"])
                 cm["stock_turn_pcs"] = _turn(cm["sales_pcs"], days, cm["avg_stock_pcs"])
+            if da:
+                cm["avg_source"] = "daily"
+                cm["avg_days"] = da["days"]
             cats_out.append(cm)
             b_rows.extend(cat_rows)
         cats_out.sort(key=lambda c: c["sales_wt"], reverse=True)
@@ -1073,6 +1114,39 @@ def _header_ci(headers: List[str], *names):
     return None
 
 
+_KARATS = ("24", "22", "21", "18", "14", "10", "9")
+
+
+def _purity_from_name(name: Optional[str]) -> str:
+    """Derive the purity label (22K/18K/…) from a product name like
+    '22 KARAT CHAIN'. Coins/bars/ingots default to 24K. Used only when a
+    product has stock but no sales row to inherit the purity from."""
+    n = (name or "").upper()
+    for k in _KARATS:
+        if f"{k} KARAT" in n or f"{k}KARAT" in n or f"{k}KT" in n or f"{k}K " in n or n.strip() == f"{k}K":
+            return f"{k}K"
+    if any(w in n for w in ("99.9", "999", "INGOT", "COIN", "BULLION", "BISCUIT", "TOLA")):
+        return "24K"
+    return "OTHER"
+
+
+def _add_product(a: dict, product: str, gwt: float, nwt: float, qty: float, pur: float, carat: float):
+    """Accumulate a per-product stock line inside a category's acc bucket
+    (aggregating duplicate product names across rows)."""
+    product = (product or "").strip()
+    if not product:
+        return
+    p = a.setdefault("products", {}).setdefault(product, {
+        "product": product, "purity": _purity_from_name(product),
+        "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "purchase_amount": 0.0, "carat": 0.0,
+    })
+    p["gross_wt"] += gwt
+    p["net_wt"] += nwt
+    p["qty"] += qty
+    p["purchase_amount"] += pur
+    p["carat"] += carat
+
+
 def _detect_daily_layout(ws):
     """Find the header row and classify the Excel as either the per-item
     'Current Stock' report (Article + Purchase Amount) or the section-based
@@ -1104,6 +1178,7 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
     i_gwt = _header_ci(headers, "gross weight", "gross wt", "grosswt")
     i_nwt = _header_ci(headers, "net wt.", "net weight", "net wt")
     i_pur = _header_ci(headers, "purchase amount", "purchase amt", "purchase value", "purchaseamount")
+    i_dct = _header_ci(headers, "diamond ct", "diamond wt.", "diamond wt")
     if i_pur is None:
         raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
     acc: Dict[str, dict] = {}
@@ -1130,6 +1205,8 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
         a["net_wt"] += nwt
         a["qty"] += qty
         a["lines"] += 1
+        # per-product detail (Diamond carats come from the 'Diamond Ct' column)
+        _add_product(a, prod, gwt, nwt, qty, pur, _cell_float(row, i_dct) if code == "DJW" else 0.0)
         rows_used += 1
     return acc, unmapped, rows_used
 
@@ -1189,7 +1266,10 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
                 unmapped[current] = unmapped.get(current, 0) + 1
             current = None                    # a TOTAL closes its section
             continue
-        # ordinary product rows within a section are ignored (we use the TOTAL)
+        # per-product row inside a Gold section — capture its Closing figures
+        if current in GOLD_CODES:
+            a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
+            _add_product(a, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)
     return acc, unmapped, rows_used
 
 
@@ -1244,6 +1324,13 @@ async def _save_daily_snapshot(branch: str, iso: str, acc: dict, employee_id: st
             "basis": _daily_basis(code),
             "purchase_amount": round(a["purchase_amount"], 3), "gross_wt": round(a["gross_wt"], 3),
             "net_wt": round(a["net_wt"], 3), "qty": round(a["qty"], 3), "lines": a["lines"],
+            "products": [
+                {"product": p["product"], "purity": p["purity"],
+                 "gross_wt": round(p["gross_wt"], 3), "net_wt": round(p["net_wt"], 3),
+                 "qty": round(p["qty"], 2), "purchase_amount": round(p["purchase_amount"], 3),
+                 "carat": round(p["carat"], 3)}
+                for p in (a.get("products") or {}).values()
+            ],
             "uploaded_at": now, "uploaded_by": employee_id, "source_file": source_file,
             "upload_batch_id": batch,
         })
