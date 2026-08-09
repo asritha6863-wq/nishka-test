@@ -111,7 +111,7 @@ function _asRenderTriggers(s, list) {
     html += '<thead><tr><th style="text-align:left;padding:6px 8px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Role × Module</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Changes</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Threshold</th><th style="text-align:left;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Fired</th><th style="text-align:center;padding:6px;color:#6B7280;font-size:10px;border-bottom:1px solid #E5E7EB">Notified</th></tr></thead><tbody>';
     list.forEach(t => {
       const color = UPC_ROLE_COLORS_FALLBACK[t.role] || '#6B7280';
-      const dt = (t.fired_at || '').slice(0, 10);
+      const dt = fmtDate((t.fired_at || '').slice(0, 10));
       html += `<tr style="border-bottom:1px solid #F0F0F0">
         <td style="padding:6px 8px"><span style="padding:1px 6px;background:${color};color:#fff;border-radius:3px;font-size:9px;font-weight:700">${t.role.toUpperCase()}</span> × <b>${t.module}</b></td>
         <td style="padding:6px;text-align:center;font-weight:700;color:#EF4444">${t.churn_count}</td>

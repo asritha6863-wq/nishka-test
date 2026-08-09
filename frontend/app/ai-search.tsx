@@ -6,6 +6,7 @@ import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { BackButton } from '../components/BackButton';
+import { isoToDisplayDate } from '../utils/dateFormat';
 
 type Msg = { role: 'user' | 'assistant'; text: string; error?: boolean; data?: any; intent?: string };
 type Bar = { label: string; sub?: string; value: number };
@@ -35,10 +36,10 @@ function buildSeries(intent?: string, data?: any): { bars: Bar[]; caption: strin
     caption = 'Gross Profit (AED)';
     bars = (data.branches || []).map((b: any) => ({ label: b.branch, value: Number(b.gp) || 0 }));
   } else if (intent === 'daily_sales') {
-    caption = `Gross Profit (AED)${data.date ? ` · ${data.date}` : ''}`;
+    caption = `Gross Profit (AED)${data.date ? ` · ${isoToDisplayDate(data.date)}` : ''}`;
     bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.gp) || 0 }));
   } else if (intent === 'walk_ins') {
-    caption = `Walk-ins${data.date ? ` · ${data.date}` : ''}`;
+    caption = `Walk-ins${data.date ? ` · ${isoToDisplayDate(data.date)}` : ''}`;
     bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.walk_ins) || 0 }));
   }
   bars = bars.filter((b) => b.label);

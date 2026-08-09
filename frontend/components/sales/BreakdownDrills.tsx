@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { s } from './sales.styles';
 import { formatNum, DhValue, SummaryCard, DrillModalHeader } from './salesShared';
+import { isoToDisplayDate } from '../../utils/dateFormat';
 
 export function StockDrillModal(props: any) {
   const { stockDrill, setStockDrill, stockSearch, setStockSearch, stockSort, setStockSort, stockSortDir, setStockSortDir, lastGroupByPref, setLastGroupByPref, STOCK_GROUPBY_PREF_KEY, fetchStockDetail, filterParams, canExport, downloading, setDownloading, downloadElapsed, setDownloadToast, pushRecent } = props;
@@ -348,7 +349,7 @@ export function StockDrillModal(props: any) {
                       <Text style={{fontSize:11,color:'#64748B'}}>
                         Pcs <Text style={{color:'#1A1A2E',fontWeight:'700'}}>{it.pcs}</Text> · Wt <Text style={{color:'#D4A017',fontWeight:'700'}}>{(it.gross_wt||0).toFixed(3)}g</Text>
                       </Text>
-                      <Text style={{fontSize:10,color:'#94A3B8'}}>{it.date} · {it.invoice_no || ''}</Text>
+                      <Text style={{fontSize:10,color:'#94A3B8'}}>{isoToDisplayDate(it.date)} · {it.invoice_no || ''}</Text>
                     </View>
                   </View>
                 ))

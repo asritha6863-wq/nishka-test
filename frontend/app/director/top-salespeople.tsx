@@ -18,6 +18,7 @@ import { BackButton } from '../../components/BackButton';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 import { useAuthStore } from '../../store/authStore';
+import { isoToDisplayDate } from '../../utils/dateFormat';
 
 const MONTHS = [
   { label: 'All Year', value: 0 }, { label: 'Jan', value: 1 }, { label: 'Feb', value: 2 },
@@ -166,7 +167,7 @@ export default function TopSalespeoplePage() {
           </View>
           {window ? (
             <Text style={styles.windowText} testID="top-window-text">
-              Window: {window.from} → {window.to}
+              Window: {isoToDisplayDate(window.from)} → {isoToDisplayDate(window.to)}
             </Text>
           ) : null}
         </View>
