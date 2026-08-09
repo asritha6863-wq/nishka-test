@@ -66,6 +66,8 @@ function _stFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximum
 function _stFmtW(n, u) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + (u === 'ct' ? 'ct' : 'g'); }
 function _stCatUnit(cat) { return String(cat || '').toUpperCase() === 'DIAMOND JEWELLERY' ? 'ct' : 'g'; }
 function _stFmtTurn(t) { return (t === null || t === undefined) ? '—' : Number(t).toFixed(2) + '×'; }
+// pt.126.12 — AED (cost) formatter for studded value columns.
+function _stFmtAED(n) { return 'AED ' + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
 // Turn colour is GOAL-relative (pt.106): healthy at/above the category's goal,
 // warning at half-goal, slow/dead below. Diamonds carry a lower goal than gold.
 function _stTurnColor(t, goal) {
@@ -535,9 +537,10 @@ function _stRender() {
         <div onclick="_stToggle('${key.replace(/'/g, "\\'")}')" data-testid="st-cat-${b.branch}-${cat.category}" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#FBF6F8;cursor:pointer">
           <i class="fas fa-chevron-${open ? 'down' : 'right'}" style="color:#94A3B8;font-size:12px;width:12px"></i>
           <div style="flex:1"><div style="font-size:13px;font-weight:700;color:#1A1A2E">${cat.category}${_stBullionTag(cat.category)}</div>
-          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtW(cat.sales_wt, cat.unit) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products</div></div>
+          <div style="font-size:10px;color:#94A3B8">${wt ? _stFmtW(cat.sales_wt, cat.unit) : cat.sales_pcs.toLocaleString() + ' pcs'} · ${cat.purity_count || (cat.purities || []).length} purities · ${cat.product_count} products${cat.is_value_cat ? ' · <span style="color:#7C3AED;font-weight:700">Stock ' + _stFmtAED(cat.avg_stock_cost) + '</span>' : ''}</div></div>
           ${_stTrend(wt ? cat.stock_turn_wt : cat.stock_turn_pcs, (_st_prev[key] || {})[wt ? 'wt' : 'pcs'])}
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
+          ${cat.is_value_cat ? '<span data-testid="st-cat-valueturn-' + b.branch + '-' + cat.category + '" style="background:#F3E8FF;color:#7C3AED;font-weight:800;font-size:11px;border-radius:999px;padding:3px 9px;margin-left:6px" title="Value Turn (raw): Cost of Sale ÷ Average Stock Value">' + _stFmtTurn(cat.value_turn) + ' val</span>' : ''}
         </div>`;
       html += _stBullionNote(cat, wt);
       html += _stStoneNote(cat, d.diamond_aed_per_ct);
@@ -550,16 +553,23 @@ function _stRender() {
             <div onclick="_stToggle('${pkey.replace(/'/g, "\\'")}')" data-testid="st-purity-${b.branch}-${cat.category}-${pu.purity}" style="display:flex;align-items:center;gap:8px;padding:8px 12px 8px 22px;background:${ptc.bg};border-left:4px solid ${ptc.fg};cursor:pointer">
               <i class="fas fa-chevron-${popen ? 'down' : 'right'}" style="font-size:11px;width:11px;color:${ptc.fg}"></i>
               <span style="font-size:12px;font-weight:800;color:${ptc.fg};min-width:42px">${pu.purity}</span>
-              <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtW(pu.sales_wt, cat.unit) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products</span>
+              <span style="font-size:10px;color:#94A3B8;flex:1">${wt ? _stFmtW(pu.sales_wt, cat.unit) : pu.sales_pcs.toLocaleString() + ' pcs'} · ${pu.product_count} products${pu.is_value_cat ? ' · <span style="color:#7C3AED;font-weight:700">Stock ' + _stFmtAED(pu.avg_stock_cost) + '</span>' : ''}</span>
               <span style="background:${ptc.bg};color:${ptc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? pu.stock_turn_wt : pu.stock_turn_pcs)}</span>
+              ${pu.is_value_cat ? '<span style="background:#F3E8FF;color:#7C3AED;font-weight:800;font-size:11px;border-radius:999px;padding:3px 9px;margin-left:6px" title="Value Turn (raw)">' + _stFmtTurn(pu.value_turn) + ' val</span>' : ''}
             </div>`;
           if (popen) {
+            const valueCols = !!cat.is_value_cat;
             const rows = pu.products.map((p, i) => {
               const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs, _catGoal);
               const sold = wt ? _stFmtW(p.sales_wt, cat.unit) : p.sales_pcs.toLocaleString();
               const avg = wt ? _stFmtW(p.avg_stock_wt, cat.unit) : p.avg_stock_pcs.toLocaleString();
               const prop = wt ? _stFmtW(p.proposal_stock_wt, cat.unit) : p.proposal_stock_pcs.toLocaleString();
               const ann = wt ? _stFmtW(p.annualized_wt, cat.unit) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
+              const valTds = valueCols
+                ? `<td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap;border-left:1px dashed #E9D5DF">${_stFmtAED(p.sold_cost)}</td>
+                   <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${_stFmtAED(p.avg_stock_cost)}</td>
+                   <td style="padding:8px 10px;font-size:13px;font-weight:800;color:#7C3AED;text-align:right;white-space:nowrap">${_stFmtTurn(p.value_turn)}</td>`
+                : '';
               return `<tr data-testid="st-prod-${b.branch}-${cat.category}-${pu.purity}-${i}" style="border-bottom:1px solid #F8FAFC">
                 <td style="padding:8px 10px 8px 34px;font-size:12px;color:#475569">${p.product}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
@@ -567,9 +577,15 @@ function _stRender() {
                 <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${prop}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#94A3B8;text-align:right;white-space:nowrap">${ann}</td>
                 <td style="padding:8px 10px;font-size:13px;font-weight:800;color:${prtc.fg};text-align:right;white-space:nowrap">${_stFmtTurn(wt ? p.stock_turn_wt : p.stock_turn_pcs)}</td>
+                ${valTds}
               </tr>`;
             }).join('');
-            html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:640px">
+            const valTh = valueCols
+              ? `<th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right;border-left:1px dashed #E9D5DF" title="Cost of sale (net amount − profit)">SOLD COST</th>
+                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right" title="Average stock value from daily uploads">AVG STOCK COST</th>
+                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right" title="Cost of Sale ÷ Average Stock Value (raw)">VALUE TURN</th>`
+              : '';
+            html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:${valueCols ? 940 : 640}px">
               <thead><tr style="text-align:left">
                 <th style="padding:8px 10px 8px 34px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? ('SOLD (' + (cat.unit === 'ct' ? 'ct' : 'g') + ')') : 'SOLD (pcs)'}</th>
@@ -577,6 +593,7 @@ function _stRender() {
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">TURN</th>
+                ${valTh}
               </tr></thead><tbody>${rows}</tbody></table></div>`;
           }
           html += `</div>`;

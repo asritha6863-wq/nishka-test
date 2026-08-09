@@ -49,6 +49,12 @@ def _cat_label(article_type: Optional[str]) -> str:
 CARAT_CATEGORIES = {"DIAMOND JEWELLERY"}
 CARAT_ARTICLE_TYPES = {"DJW"}
 
+# pt.126.12 — studded categories are valued by COST (AED), not weight. The
+# standard drill-down keeps its gram/carat columns for these but ALSO shows
+# value columns (Sold Cost / Avg Stock Cost / raw Value Turn), using the same
+# formula as the Value Turn view (Cost of Sale ÷ Average Stock Value).
+STUDDED_LABELS = {_cat_label(c) for c in STUDDED_TYPES}
+
 
 def _cat_unit(cat: Optional[str]) -> str:
     return "ct" if (cat or "").strip().upper() in CARAT_CATEGORIES else "g"
@@ -225,6 +231,7 @@ async def get_stock_turn_report(
             "_id": {"branch": "$branch", "article_type": "$_eff", "purity": "$purity", "product": "$product"},
             "sales_wt": _SALES_WT_EXPR,
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
+            "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
         }},
     ]
 
@@ -245,10 +252,12 @@ async def get_stock_turn_report(
         if cur:
             cur["sales_wt"] = round(cur["sales_wt"] + (r.get("sales_wt") or 0), 3)
             cur["sales_pcs"] += int(r.get("sales_pcs") or 0)
+            cur["cost"] = round(cur["cost"] + (r.get("cost") or 0), 2)
         else:
             sales_map[k] = {
                 "sales_wt": round(r.get("sales_wt") or 0, 3),
                 "sales_pcs": int(r.get("sales_pcs") or 0),
+                "cost": round(r.get("cost") or 0, 2),
             }
 
     # Inventory (avg + proposal stock) in scope.
@@ -277,15 +286,16 @@ async def get_stock_turn_report(
     daily_prod: Dict[tuple, dict] = {}
     _cat_dates: Dict[tuple, set] = {}
     async for doc in db[DAILY_STOCK_COL].find(
-        daily_q, {"_id": 0, "branch": 1, "article_type": 1, "date": 1, "gross_wt": 1, "qty": 1, "products": 1}
+        daily_q, {"_id": 0, "branch": 1, "article_type": 1, "date": 1, "gross_wt": 1, "qty": 1, "purchase_amount": 1, "products": 1}
     ):
         b_ = normalize_branch(doc.get("branch") or "")
         cat_ = _cat_label(doc.get("article_type"))
         dt_ = doc.get("date")
         _cat_dates.setdefault((b_, cat_), set()).add(dt_)
-        ct = daily_avg.setdefault((b_, cat_), {"gwt": 0.0, "qty": 0.0, "is_carat": cat_ in CARAT_CATEGORIES})
+        ct = daily_avg.setdefault((b_, cat_), {"gwt": 0.0, "qty": 0.0, "pur": 0.0, "is_carat": cat_ in CARAT_CATEGORIES})
         ct["gwt"] += float(doc.get("gross_wt") or 0)
         ct["qty"] += float(doc.get("qty") or 0)
+        ct["pur"] += float(doc.get("purchase_amount") or 0)
         for p in (doc.get("products") or []):
             pname = (p.get("product") or "").strip()
             if not pname:
@@ -303,6 +313,7 @@ async def get_stock_turn_report(
         nd = len(_cat_dates.get(k_, set())) or 1
         ct["avg_wt"] = round(ct["gwt"] / nd, 3)
         ct["avg_pcs"] = round(ct["qty"] / nd, 2)
+        ct["avg_val"] = round(ct["pur"] / nd, 2)
         ct["days"] = nd
     daily_prod_cats = {(b_, c_) for (b_, c_, _p) in daily_prod.keys()}
     has_daily = bool(daily_avg)
@@ -315,6 +326,15 @@ async def get_stock_turn_report(
         nd = len(e["dates"]) or 1
         aw = (e["carat"] if cat in CARAT_CATEGORIES else e["gwt"]) / nd
         return round(aw, 3), round(e["qty"] / nd, 2), nd
+
+    def _daily_prod_val(b, cat, prod_upper):
+        """pt.126.12 — Average Stock COST (AED) for a product from daily uploads
+        (Σ purchase_amount ÷ days uploaded), or 0.0 when no daily stock."""
+        e = daily_prod.get((b, cat, prod_upper))
+        if not e:
+            return 0.0
+        nd = len(e["dates"]) or 1
+        return round(e["pur"] / nd, 2)
 
     # Merge sales + inventory keys (a product with stock but no sales = dead
     # stock, turn 0; a product with sales but no stock = turn unknown/None).
@@ -347,6 +367,16 @@ async def get_stock_turn_report(
         if _dp is not None:
             avg_wt, avg_pcs, _dp_days = _dp
             avg_source = "daily"
+        # pt.126.12 — value columns for studded (cost basis). Cost of sale =
+        # net_amount − profit; avg stock cost = Σ purchase_amount ÷ days uploaded.
+        # Raw Value Turn = sold_cost ÷ avg_stock_cost (matches the Value Turn view).
+        is_value_cat = cat in STUDDED_LABELS
+        if is_value_cat:
+            sold_cost = round(float(s.get("cost") or 0), 2)
+            avg_cost = _daily_prod_val(b, cat, prod)
+            value_turn = round(sold_cost / avg_cost, 2) if avg_cost > 0 else None
+        else:
+            sold_cost, avg_cost, value_turn = 0.0, 0.0, None
         row = {
             "product": prod,
             "purity": pur,
@@ -362,6 +392,10 @@ async def get_stock_turn_report(
             "annualized_pcs": _annualized(sales_pcs, days),
             "stock_turn_wt": _turn(sales_wt, days, avg_wt),
             "stock_turn_pcs": _turn(sales_pcs, days, avg_pcs),
+            "is_value_cat": is_value_cat,
+            "sold_cost": sold_cost,
+            "avg_stock_cost": avg_cost,
+            "value_turn": value_turn,
         }
         grouped.setdefault(b, {}).setdefault(cat, {}).setdefault(pur, []).append(row)
 
@@ -373,9 +407,13 @@ async def get_stock_turn_report(
             "avg_stock_pcs": sum(r["avg_stock_pcs"] for r in rows),
             "proposal_stock_wt": sum(r["proposal_stock_wt"] for r in rows),
             "proposal_stock_pcs": sum(r["proposal_stock_pcs"] for r in rows),
+            "sold_cost": sum(r.get("sold_cost") or 0 for r in rows),
+            "avg_stock_cost": sum(r.get("avg_stock_cost") or 0 for r in rows),
         }
 
     def _metrics(a):
+        _sc = round(a.get("sold_cost") or 0, 2)
+        _ac = round(a.get("avg_stock_cost") or 0, 2)
         return {
             "sales_wt": round(a["sales_wt"], 3),
             "sales_pcs": int(a["sales_pcs"]),
@@ -387,6 +425,9 @@ async def get_stock_turn_report(
             "annualized_pcs": _annualized(a["sales_pcs"], days),
             "stock_turn_wt": _turn(a["sales_wt"], days, a["avg_stock_wt"]),
             "stock_turn_pcs": _turn(a["sales_pcs"], days, a["avg_stock_pcs"]),
+            "sold_cost": _sc,
+            "avg_stock_cost": _ac,
+            "value_turn": round(_sc / _ac, 2) if _ac > 0 else None,
         }
 
     branches_out = []
@@ -401,12 +442,13 @@ async def get_stock_turn_report(
                 prods.sort(key=lambda p: p["sales_wt"], reverse=True)
                 cat_rows.extend(prods)
                 pm = _metrics(_agg(prods))
-                pm.update({"purity": pur, "unit": _cat_unit(cat), "product_count": len(prods), "products": prods})
+                pm.update({"purity": pur, "unit": _cat_unit(cat), "product_count": len(prods),
+                           "is_value_cat": cat in STUDDED_LABELS, "products": prods})
                 purities_out.append(pm)
             purities_out.sort(key=lambda x: x["sales_wt"], reverse=True)
             cm = _metrics(_agg(cat_rows))
             cm.update({"category": cat, "unit": _cat_unit(cat), "turn_goal": _turn_goal(cat, settings),
-                       "product_count": len(cat_rows),
+                       "product_count": len(cat_rows), "is_value_cat": cat in STUDDED_LABELS,
                        "purity_count": len(purities_out), "purities": purities_out})
             # pt.126.8 — category avg is normally the SUM of product rows (now
             # daily-filled). Only when a category has daily stock but NO product
@@ -419,6 +461,10 @@ async def get_stock_turn_report(
                 cm["avg_stock_pcs"] = da["avg_pcs"]
                 cm["stock_turn_wt"] = _turn(cm["sales_wt"], days, cm["avg_stock_wt"])
                 cm["stock_turn_pcs"] = _turn(cm["sales_pcs"], days, cm["avg_stock_pcs"])
+                # pt.126.12 — value fallback for studded old snapshots.
+                if cm["is_value_cat"]:
+                    cm["avg_stock_cost"] = da.get("avg_val") or 0.0
+                    cm["value_turn"] = round(cm["sold_cost"] / cm["avg_stock_cost"], 2) if cm["avg_stock_cost"] > 0 else None
             if da:
                 cm["avg_source"] = "daily"
                 cm["avg_days"] = da["days"]

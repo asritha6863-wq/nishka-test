@@ -21,18 +21,21 @@ type ProductRow = {
   proposal_stock_wt: number; proposal_stock_pcs: number;
   annualized_wt: number; annualized_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
+  is_value_cat?: boolean; sold_cost?: number; avg_stock_cost?: number; value_turn?: number | null;
 };
 type PurityRow = {
   purity: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
   product_count: number; products: ProductRow[];
+  is_value_cat?: boolean; sold_cost?: number; avg_stock_cost?: number; value_turn?: number | null;
 };
 type CategoryRow = {
   category: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number; proposal_stock_wt: number; proposal_stock_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
   product_count: number; purity_count: number; purities: PurityRow[];
+  is_value_cat?: boolean; sold_cost?: number; avg_stock_cost?: number; value_turn?: number | null;
 };
 type BranchRow = {
   branch: string; sales_wt: number; sales_wt_stone?: number; sales_pcs: number;
@@ -67,6 +70,8 @@ const fmtW = (n: number, u?: string) => `${Number(n || 0).toLocaleString(undefin
 const CARAT_CATS = new Set(['DIAMOND JEWELLERY']);
 const catUnit = (cat: string) => (CARAT_CATS.has((cat || '').toUpperCase()) ? 'ct' : 'g');
 const fmtTurn = (t: number | null) => (t == null ? '—' : `${t.toFixed(2)}×`);
+// pt.126.12 — AED (cost) formatter for studded value columns.
+const fmtAED = (n?: number | null) => `AED ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 // Trend arrow comparing this period's turn vs the previous equal window.
 const trendInfo = (cur: number | null, prev: number | null) => {
@@ -871,7 +876,7 @@ export default function StockTurnPage() {
                               </View>
                             )}
                           </View>
-                          <Text style={styles.catSub}>{unit === 'wt' ? fmtW(c.sales_wt, c.unit) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products</Text>
+                          <Text style={styles.catSub}>{unit === 'wt' ? fmtW(c.sales_wt, c.unit) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products{c.is_value_cat ? ` · Stock ${fmtAED(c.avg_stock_cost)}` : ''}</Text>
                         </View>
                         {ti && (
                           <View style={styles.trendChip} testID={`st-trend-${b.branch}-${c.category}`}>
@@ -882,6 +887,11 @@ export default function StockTurnPage() {
                         <View style={[styles.turnPillSm, { backgroundColor: tc.bg }]}>
                           <Text style={[styles.turnPillTxtSm, { color: tc.fg }]}>{fmtTurn(unit === 'wt' ? c.stock_turn_wt : c.stock_turn_pcs)}</Text>
                         </View>
+                        {c.is_value_cat && (
+                          <View style={styles.stValChip} testID={`st-cat-valueturn-${b.branch}-${c.category}`}>
+                            <Text style={styles.stValChipTxt}>{fmtTurn(c.value_turn ?? null)} val</Text>
+                          </View>
+                        )}
                       </TouchableOpacity>
 
                       {bnote && (
@@ -907,11 +917,16 @@ export default function StockTurnPage() {
                             <TouchableOpacity style={[styles.purHead, { backgroundColor: putc.bg, borderLeftWidth: 4, borderLeftColor: putc.fg }]} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
                               <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color={putc.fg} />
                               <Text style={[styles.purName, { color: putc.fg }]}>{pu.purity}</Text>
-                              <Text style={styles.purSub}>{unit === 'wt' ? fmtW(pu.sales_wt, c.unit) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products</Text>
+                              <Text style={styles.purSub}>{unit === 'wt' ? fmtW(pu.sales_wt, c.unit) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products{pu.is_value_cat ? ` · Stock ${fmtAED(pu.avg_stock_cost)}` : ''}</Text>
                               <View style={{ flex: 1 }} />
                               <View style={[styles.turnPillSm, { backgroundColor: putc.bg }]}>
                                 <Text style={[styles.turnPillTxtSm, { color: putc.fg }]}>{fmtTurn(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs)}</Text>
                               </View>
+                              {pu.is_value_cat && (
+                                <View style={styles.stValChip}>
+                                  <Text style={styles.stValChipTxt}>{fmtTurn(pu.value_turn ?? null)} val</Text>
+                                </View>
+                              )}
                             </TouchableOpacity>
                             {popen && (
                               <View style={styles.prodWrap}>
@@ -928,12 +943,22 @@ export default function StockTurnPage() {
                                   const avg = unit === 'wt' ? fmtW(p.avg_stock_wt, c.unit) : `${p.avg_stock_pcs.toLocaleString()}`;
                                   const prop = unit === 'wt' ? fmtW(p.proposal_stock_wt, c.unit) : `${p.proposal_stock_pcs.toLocaleString()}`;
                                   return (
-                                    <View key={p.product + i} style={styles.prodRow} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
-                                      <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
-                                      <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
-                                      <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
-                                      <Text style={[styles.prodTxt, styles.rt]}>{prop}</Text>
-                                      <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
+                                    <View key={p.product + i} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
+                                      <View style={styles.prodRow}>
+                                        <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
+                                        <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
+                                        <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
+                                        <Text style={[styles.prodTxt, styles.rt]}>{prop}</Text>
+                                        <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
+                                      </View>
+                                      {p.is_value_cat && (
+                                        <View style={styles.stValSub} testID={`st-prod-value-${b.branch}-${c.category}-${pu.purity}-${i}`}>
+                                          <Ionicons name="cash-outline" size={11} color="#7C3AED" />
+                                          <Text style={styles.stValSubTxt}>
+                                            Sold {fmtAED(p.sold_cost)} · Avg stock {fmtAED(p.avg_stock_cost)} · <Text style={styles.stValSubTurn}>{fmtTurn(p.value_turn ?? null)} value turn</Text>
+                                          </Text>
+                                        </View>
+                                      )}
                                     </View>
                                   );
                                 })}
@@ -1127,4 +1152,9 @@ const styles = StyleSheet.create({
   stvDeadBadgeTxt: { fontSize: 8, fontWeight: '800', color: '#B91C1C', letterSpacing: 0.3 },
   stvDeadBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 10, padding: 12, marginBottom: 14 },
   stvDeadBannerTxt: { flex: 1, fontSize: 11, color: '#991B1B', fontWeight: '600', lineHeight: 16 },
+  stValChip: { backgroundColor: '#F3E8FF', borderRadius: 999, paddingVertical: 3, paddingHorizontal: 9, marginLeft: 6 },
+  stValChipTxt: { fontSize: 11, fontWeight: '800', color: '#7C3AED' },
+  stValSub: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 8, paddingRight: 8, paddingBottom: 8, marginTop: -2 },
+  stValSubTxt: { flex: 1, fontSize: 10.5, color: '#7C3AED', fontWeight: '600' },
+  stValSubTurn: { fontWeight: '900', color: '#6D28D9' },
 });
