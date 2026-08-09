@@ -194,7 +194,16 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
       )}
       {branches.length === 0 ? (
         <View style={styles.center}><Text style={styles.empty} testID="st-value-empty">No daily stock uploaded for this period yet. Upload the Daily Current Stock file (branch &amp; date) from the admin portal.</Text></View>
-      ) : branches.map((b: any) => (
+      ) : (<>
+      {(vd?.dead_stock_count || 0) > 0 && (
+        <View style={styles.stvDeadBanner} testID="st-value-dead-summary">
+          <Ionicons name="warning-outline" size={15} color="#991B1B" />
+          <Text style={styles.stvDeadBannerTxt}>
+            Dead stock — {vd.dead_stock_count} categor{vd.dead_stock_count === 1 ? 'y' : 'ies'} holding stock with zero sales this period: {(vd.dead_stock_items || []).map((it: any) => `${it.branch} · ${it.category}`).join(', ')}
+          </Text>
+        </View>
+      )}
+      {branches.map((b: any) => (
         <View key={b.branch} style={styles.branchCard} testID={`st-value-card-${b.branch}`}>
           <View style={styles.branchHead}><Text style={styles.branchName}>{b.branch}</Text></View>
           <View style={styles.prodHeadRow}>
@@ -210,7 +219,14 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
               <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
                 <View style={{ flex: 2 }}>
                   <Text style={styles.prodTxt} numberOfLines={1}>{c.category}</Text>
-                  <Text style={styles.valBasis}>{isVal ? 'VALUE' : 'WEIGHT'}{!c.has_stock ? ' · no stock' : ''}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Text style={styles.valBasis}>{isVal ? 'VALUE' : 'WEIGHT'}{!c.has_stock ? ' · no stock' : ''}</Text>
+                    {c.dead_stock ? (
+                      <View style={styles.stvDeadBadge} testID={`st-value-dead-${b.branch}-${c.code}`}>
+                        <Text style={styles.stvDeadBadgeTxt}>DEAD STOCK</Text>
+                      </View>
+                    ) : null}
+                  </View>
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
@@ -231,6 +247,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
           })}
         </View>
       ))}
+      </>)}
       <View style={{ height: 40 }} />
     </View>
   );
@@ -1106,4 +1123,8 @@ const styles = StyleSheet.create({
   stvExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: '#fff' },
   stvExportTxt: { fontSize: 11, fontWeight: '800' },
   stvTurnPill: { fontSize: 12, fontWeight: '800', borderRadius: 999, paddingVertical: 2, paddingHorizontal: 9, overflow: 'hidden', textAlign: 'center' },
+  stvDeadBadge: { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 4, paddingVertical: 1, paddingHorizontal: 5, marginLeft: 6 },
+  stvDeadBadgeTxt: { fontSize: 8, fontWeight: '800', color: '#B91C1C', letterSpacing: 0.3 },
+  stvDeadBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 10, padding: 12, marginBottom: 14 },
+  stvDeadBannerTxt: { flex: 1, fontSize: 11, color: '#991B1B', fontWeight: '600', lineHeight: 16 },
 });

@@ -261,6 +261,12 @@ function _stvRender() {
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
     </div>`;
   }
+  if ((d.dead_stock_count || 0) > 0) {
+    const items = (d.dead_stock_items || []).map(it => `${it.branch} · ${it.category}`).join(', ');
+    html += '<div data-testid="stv-dead-summary" style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#991B1B;font-size:12px">'
+      + '<b><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>Dead stock — ' + d.dead_stock_count + ' categor' + (d.dead_stock_count === 1 ? 'y' : 'ies') + ' holding stock with zero sales this period.</b> '
+      + items + '</div>';
+  }
   branches.forEach(b => {
     html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-branch-card-${b.branch}">
       <div style="background:#1A1A2E;color:#fff;padding:10px 14px;font-size:13px;font-weight:800">${b.branch}</div>
@@ -282,8 +288,9 @@ function _stvRender() {
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn).toFixed(2) + '×</span>'; })();
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
+      const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
-        <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${noStock}</td>
+        <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${deadPill}${noStock}</td>
         <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>

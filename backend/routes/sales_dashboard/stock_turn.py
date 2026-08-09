@@ -1524,6 +1524,9 @@ async def stock_turn_value_report(
             sale_metric = sv.get("gross_wt", 0.0)
             avg = avg_wt
             turn = round(sale_metric / avg, 2) if avg > 0 else None
+        # pt.126.11 — DEAD STOCK: the category is holding average stock in the
+        # window but sold NOTHING (turn == 0). Flag it for management review.
+        dead_stock = bool(avg > 0 and (sale_metric or 0) <= 0)
         per_branch.setdefault(b, []).append({
             "code": code, "category": _cat_label(code), "basis": basis,
             "unit": "AED" if basis == "value" else "g",
@@ -1531,12 +1534,20 @@ async def stock_turn_value_report(
             "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
             "avg_stock": avg, "turn": turn, "health": _turn_health(turn, basis, settings),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
+            "dead_stock": dead_stock,
         })
 
     branches_out = []
+    dead_items = []
     for b in sorted(per_branch):
         cats = sorted(per_branch[b], key=lambda x: _DAILY_CAT_ORDER.get(x["code"], 99))
         branches_out.append({"branch": b, "categories": cats})
+        for c in cats:
+            if c.get("dead_stock"):
+                dead_items.append({
+                    "branch": b, "code": c["code"], "category": c["category"],
+                    "avg_stock": c["avg_stock"], "unit": c["unit"],
+                })
     return {
         "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
         "calendar_days": days,
@@ -1544,6 +1555,8 @@ async def stock_turn_value_report(
             "value": {"green": settings.get("value_turn_green", 0.15), "amber": settings.get("value_turn_amber", 0.05)},
             "weight": {"green": settings.get("weight_turn_green", 1.0), "amber": settings.get("weight_turn_amber", 0.4)},
         },
+        "dead_stock_count": len(dead_items),
+        "dead_stock_items": dead_items,
         "branches": branches_out,
     }
 
