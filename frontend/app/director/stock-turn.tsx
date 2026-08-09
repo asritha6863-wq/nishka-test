@@ -176,7 +176,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
         <Ionicons name="cash-outline" size={16} color="#4338CA" />
         <Text style={styles.valBannerTxt}>
           New model: Studded = Cost of Sale ÷ Avg Stock Value. Gold = Sale Gross Wt ÷ Avg Stock Gross Wt.
-          Avg Stock = daily uploads ÷ {vd?.calendar_days ?? '—'} calendar days ({vd?.from_display} → {vd?.to_display}).
+          Avg Stock = sum of your uploaded daily snapshots ÷ the number of days you uploaded per category ({vd?.from_display} → {vd?.to_display}).
         </Text>
       </View>
       {branches.length > 0 && (

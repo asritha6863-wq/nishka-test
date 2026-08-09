@@ -232,7 +232,7 @@ function _stvRender() {
   const brOpts = _stv_branches.map(b => `<option value="${b}" ${b === _stv_branch ? 'selected' : ''}>${b}</option>`).join('');
   let html = `
     <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#3730A3;font-size:12px">
-      <b>New model (daily current stock):</b> Studded (Diamond / Precious / Uncut / Platinum) = <b>Cost of Sale ÷ Average Stock Value</b>. Gold (Jewellery, Coins &amp; Bars) = <b>Sale Gross Wt ÷ Average Stock Gross Wt</b>. Average Stock = sum of daily uploads ÷ <b>${d.calendar_days || '—'} calendar days</b> (${d.from_display || ''} → ${d.to_display || ''}). Raw ratio, not annualised.
+      <b>New model (daily current stock):</b> Studded (Diamond / Precious / Uncut / Platinum) = <b>Cost of Sale ÷ Average Stock Value</b>. Gold (Jewellery, Coins &amp; Bars) = <b>Sale Gross Wt ÷ Average Stock Gross Wt</b>. Average Stock = sum of your uploaded daily snapshots ÷ <b>the number of days you uploaded</b> for that category (${d.from_display || ''} → ${d.to_display || ''}). Upload more days for a truer average. Raw ratio, not annualised.
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:14px">
       <div style="font-size:13px;font-weight:800;color:#1A1A2E;width:100%">Upload Daily Current Stock</div>
@@ -287,7 +287,7 @@ function _stvRender() {
         <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
-        <td style="padding:8px 12px">${avg}</td>
+        <td style="padding:8px 12px">${avg}${cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded for this category">· ${cat.snapshot_days} day${cat.snapshot_days === 1 ? '' : 's'}</span>` : ''}</td>
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}</td>
       </tr>`;
     });

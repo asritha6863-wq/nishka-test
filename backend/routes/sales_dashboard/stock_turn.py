@@ -1377,8 +1377,12 @@ async def stock_turn_value_report(
         value_sum = sn.get("value", 0.0)
         wt_sum = sn.get("wt", 0.0)
         snap_days = len(sn.get("dates", []) or [])
-        avg_value = round(value_sum / days, 2) if days else 0.0
-        avg_wt = round(wt_sum / days, 3) if days else 0.0
+        # pt.126.6 — Average Stock = Σ(uploaded daily snapshots) ÷ the NUMBER OF
+        # DAYS ACTUALLY UPLOADED (not the whole calendar range). Dividing a
+        # single day's stock by 31 calendar days wrongly assumed 0 stock on the
+        # 30 un-sampled days and understated the average ~31×.
+        avg_value = round(value_sum / snap_days, 2) if snap_days else 0.0
+        avg_wt = round(wt_sum / snap_days, 3) if snap_days else 0.0
         if basis == "value":
             sale_metric = sv.get("cost", 0.0)
             avg = avg_value
