@@ -257,7 +257,7 @@ export default function StockTurnPage() {
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
 
-  const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
+  const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string>('');
@@ -590,7 +590,7 @@ export default function StockTurnPage() {
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>AVG STOCK</Text>
               <Text style={styles.sumVal}>{fmtWt(totals.avg_wt)}{totals.avg_wt_stone > 0 ? ` · ${totals.avg_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}</Text>
-              <Text style={styles.sumSub}>{data.has_inventory ? 'uploaded' : 'not set'}</Text>
+              <Text style={styles.sumSub}>{(data.has_inventory || data.has_daily_stock) ? (data.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set'}</Text>
             </View>
           </View>
         )}
@@ -710,10 +710,16 @@ export default function StockTurnPage() {
           <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
         ) : (
           <>
-            {!data.has_inventory && (
+            {!data.has_inventory && !data.has_daily_stock && (
               <View style={styles.banner} testID="st-no-stock-banner">
                 <Ionicons name="information-circle-outline" size={18} color="#A16207" />
-                <Text style={styles.bannerTxt}>No Average Stock uploaded yet — stock-turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</Text>
+                <Text style={styles.bannerTxt}>No stock uploaded yet — stock-turn shows “—”. Upload a daily current-stock file (Value Turn view) or the Average Stock template.</Text>
+              </View>
+            )}
+            {data.has_daily_stock && !data.has_inventory && (
+              <View style={[styles.banner, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]} testID="st-daily-stock-banner">
+                <Ionicons name="information-circle-outline" size={18} color="#1E40AF" />
+                <Text style={[styles.bannerTxt, { color: '#1E40AF' }]}>Category &amp; branch Average Stock is auto-filled from your daily current-stock uploads (÷ days uploaded). Diamond weight (carats) &amp; per-product detail still need the template.</Text>
               </View>
             )}
             {compareMode ? (

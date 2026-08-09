@@ -410,6 +410,7 @@ function _stRender() {
   if (!body || !_st_data) return;
   const d = _st_data;
   const wt = _st_unit === 'wt';
+  const hasStock = !!(d.has_inventory || d.has_daily_stock);
 
   // Summary chips
   let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0;
@@ -419,7 +420,7 @@ function _stRender() {
   if (sum) sum.innerHTML =
     chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488') +
     chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs' + (swS > 0 ? ' · ' + swS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), '#4361ee') +
-    chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), d.has_inventory ? 'uploaded' : 'not set', '#D4A017');
+    chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), hasStock ? (d.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set', '#D4A017');
 
   let branches = d.branches || [];
   if (_st_branch !== 'all') branches = branches.filter(b => b.branch === _st_branch);
@@ -492,8 +493,10 @@ function _stRender() {
   }
 
   let html = alertBar;
-  if (!d.has_inventory) {
-    html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No Average Stock uploaded yet — Stock Turn shows “—”. Download the template, fill Average &amp; Proposal Stock, and upload.</div>';
+  if (!hasStock) {
+    html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No stock uploaded yet — Stock Turn shows “—”. Upload a daily current-stock file (use the <b>Value Turn</b> view) or the Average Stock template.</div>';
+  } else if (!d.has_inventory) {
+    html += '<div style="display:flex;gap:8px;align-items:center;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:12px;margin-bottom:14px;color:#1E40AF;font-size:12px" data-testid="st-daily-stock-banner"><i class="fas fa-circle-info"></i> Category &amp; branch <b>Average Stock is auto-filled from your daily current-stock uploads</b> (÷ the days you uploaded). Diamond weight is in carats (not in the daily file) so its weight-turn still needs the template; per-product/purity detail also comes from the template.</div>';
   }
 
   branches.forEach(b => {

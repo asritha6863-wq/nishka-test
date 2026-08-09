@@ -220,8 +220,9 @@ async def get_stock_turn_report(
 
     pipeline = [
         {"$match": match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
         {"$group": {
-            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "product": "$product"},
+            "_id": {"branch": "$branch", "article_type": "$_eff", "purity": "$purity", "product": "$product"},
             "sales_wt": _SALES_WT_EXPR,
             "sales_pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
         }},
@@ -261,6 +262,37 @@ async def get_stock_turn_report(
         key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(),
                (d.get("purity") or "").strip().upper() or "—", (d.get("product") or "").strip().upper())
         inv_map[key] = d
+
+    # pt.126.7 — Auto-fill CATEGORY & BRANCH Average Stock from the daily
+    # current-stock uploads (so this page no longer needs the template). Daily
+    # snapshots are category-level only, so per-product/purity rows still come
+    # from the template. Average = Σ(daily snapshots) ÷ days uploaded. Gold/
+    # Precious/Uncut/Platinum use gross_wt (grams); Diamond weight is carats
+    # (not in the daily file) so only its PIECES avg is filled. Pieces fill for
+    # every category.
+    daily_q: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
+    if clause:
+        daily_q["branch"] = clause
+    daily_avg: Dict[tuple, dict] = {}
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": daily_q},
+        {"$group": {
+            "_id": {"branch": "$branch", "at": "$article_type"},
+            "gwt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "qty": {"$sum": {"$ifNull": ["$qty", 0]}},
+            "days": {"$addToSet": "$date"},
+        }},
+    ]):
+        b_ = normalize_branch(r["_id"].get("branch") or "")
+        cat_ = _cat_label(r["_id"].get("at"))
+        nd = len(r["days"]) or 1
+        daily_avg[(b_, cat_)] = {
+            "avg_wt": round(r["gwt"] / nd, 3),
+            "avg_pcs": round(r["qty"] / nd, 2),
+            "days": nd,
+            "is_carat": cat_ in CARAT_CATEGORIES,
+        }
+    has_daily = bool(daily_avg)
 
     # Merge sales + inventory keys (a product with stock but no sales = dead
     # stock, turn 0; a product with sales but no stock = turn unknown/None).
@@ -338,6 +370,17 @@ async def get_stock_turn_report(
             cm.update({"category": cat, "unit": _cat_unit(cat), "turn_goal": _turn_goal(cat, settings),
                        "product_count": len(cat_rows),
                        "purity_count": len(purities_out), "purities": purities_out})
+            # pt.126.7 — override category Average Stock with the daily-upload
+            # figure (Σ snapshots ÷ days uploaded) when available.
+            da = daily_avg.get((b, cat))
+            if da:
+                if not da["is_carat"]:
+                    cm["avg_stock_wt"] = da["avg_wt"]
+                cm["avg_stock_pcs"] = da["avg_pcs"]
+                cm["avg_source"] = "daily"
+                cm["avg_days"] = da["days"]
+                cm["stock_turn_wt"] = _turn(cm["sales_wt"], days, cm["avg_stock_wt"])
+                cm["stock_turn_pcs"] = _turn(cm["sales_pcs"], days, cm["avg_stock_pcs"])
             cats_out.append(cm)
             b_rows.extend(cat_rows)
         cats_out.sort(key=lambda c: c["sales_wt"], reverse=True)
@@ -397,6 +440,7 @@ async def get_stock_turn_report(
         "days": days,
         "scope_branches": (sorted(final) if final is not None else None),
         "has_inventory": bool(inv_map),
+        "has_daily_stock": has_daily,
         "turn_goals": settings,
         "diamond_aed_per_ct": dia_effective,
         "diamond_aed_per_ct_auto": dia_rate,
