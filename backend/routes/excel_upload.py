@@ -16,6 +16,7 @@ from fastapi.responses import Response
 
 from database import db
 from helpers.gp_expr import GUARDED_RAW_GP_EXPR
+from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
 logger = logging.getLogger(__name__)
@@ -408,6 +409,13 @@ def extract_sales_row(row, col_map, file_type):
                 article_type = "DJW"
     elif file_type == "gold" and article_type == "OTHER":
         article_type = "GJW"
+
+    # pt.126.9 — Normalise coins/bars to GCGB at INGEST (single source of truth
+    # in core.normalize_gold_article_type). Many coins/bars arrive tagged GJW
+    # (blank Article code) but their product NAME is a coin/bar; logging them as
+    # GCGB here means every downstream aggregation (dashboard, incentive,
+    # exports, stock-turn) counts them correctly without per-report patches.
+    article_type = normalize_gold_article_type(article_type, product_name)
 
     pcs = safe_int(get_cell(row, col_map, "Pcs", default=1))
     if pcs == 0:
@@ -2678,6 +2686,69 @@ async def reclassify_articles(confirm: str = Query(...)):
         "reclassified": reclassified,
         "remaining_other": remaining,
         "breakdown": breakdown
+    }
+
+
+# pt.126.9 — GCGB normalisation backfill. New uploads are normalised at ingest
+# (extract_sales_row → core.normalize_gold_article_type), but records imported
+# BEFORE this fix still have coins/bars tagged GJW. The preview endpoint (GET,
+# read-only) reports how many rows would flip; the apply endpoint (POST) does
+# the migration. Filter mirrors the ingest rule exactly (GJW + coin/bar name).
+def _gcgb_backfill_filter():
+    return {
+        "article_type": "GJW",
+        "product": {"$regex": GOLD_COINBAR_REGEX_STR, "$options": "i"},
+    }
+
+
+@router.get("/normalize-gcgb/preview")
+async def normalize_gcgb_preview(limit_samples: int = 15):
+    """READ-ONLY: count sales_invoices rows (currently GJW) whose product name
+    is a coin/bar and would be reclassified to GCGB. Safe to run in preview."""
+    filt = _gcgb_backfill_filter()
+    candidates = await db[SALES_COLLECTION].count_documents(filt)
+    total_gjw = await db[SALES_COLLECTION].count_documents({"article_type": "GJW"})
+
+    by_branch = {}
+    async for r in db[SALES_COLLECTION].aggregate([
+        {"$match": filt},
+        {"$group": {"_id": "$branch", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+    ]):
+        by_branch[r["_id"] or "—"] = r["count"]
+
+    samples = await db[SALES_COLLECTION].distinct("product", filt)
+    return {
+        "candidates_to_reclassify": candidates,
+        "current_gjw_total": total_gjw,
+        "by_branch": by_branch,
+        "sample_products": samples[:max(0, limit_samples)],
+        "note": "POST /api/excel-upload/normalize-gcgb?confirm=YES to apply. New uploads are already normalised at ingest.",
+    }
+
+
+@router.post("/normalize-gcgb")
+async def normalize_gcgb(confirm: str = Query(...)):
+    """Reclassify existing sales_invoices coins/bars (product name matches the
+    coin/bar pattern) from GJW → GCGB so the WHOLE app (dashboard, incentive,
+    exports, stock-turn) reflects them as Gold Coins & Bars. Idempotent —
+    re-running only touches rows still tagged GJW. Pass confirm=YES to proceed.
+
+    NOTE: this POST lives under /excel-upload/ so preview Safety Mode blocks it
+    (returns 403); run it on the live Render site after deploying the ingest fix.
+    """
+    if confirm != "YES":
+        raise HTTPException(status_code=400, detail="Pass confirm=YES to normalize GCGB")
+
+    filt = _gcgb_backfill_filter()
+    before = await db[SALES_COLLECTION].count_documents(filt)
+    res = await db[SALES_COLLECTION].update_many(filt, {"$set": {"article_type": "GCGB"}})
+    remaining = await db[SALES_COLLECTION].count_documents(filt)
+    return {
+        "candidates_before": before,
+        "matched": res.matched_count,
+        "reclassified_to_gcgb": res.modified_count,
+        "remaining_candidates": remaining,
     }
 
 

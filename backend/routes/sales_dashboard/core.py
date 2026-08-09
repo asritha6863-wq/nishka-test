@@ -9,6 +9,7 @@ endpoints to this same router. Behaviour is byte-for-byte identical to the
 pre-split module.
 """
 import csv
+import re
 import uuid
 import asyncio
 import logging
@@ -322,6 +323,31 @@ ARTICLE_LABELS = {
 }
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
 STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
+
+# pt.126.9 — SINGLE SOURCE OF TRUTH for detecting a gold coin/bar by product
+# name. In the ERP many coins/bars arrive with a blank/GJW Article code
+# (product names like 'INGOT', '24 KARAT 99.9', 'GOLD COIN', 'GIFT COIN',
+# 'GOLD BAR'), so their sale weight would fall under GOLD JEWELLERY. This
+# pattern reclassifies them to GCGB at INGEST (see excel_upload.extract_sales_row)
+# so coins/bars are logged as GCGB everywhere across the app — not just patched
+# in the Stock-Turn Value-Turn aggregation (which imports the string form).
+GOLD_COINBAR_REGEX_STR = r"COIN|INGOT|BULLION|BISCUIT|TOLA|\bBAR\b|99\.9|\b999\b|KILO|MINT"
+_GOLD_COINBAR_RE = re.compile(GOLD_COINBAR_REGEX_STR)
+
+
+def normalize_gold_article_type(article_type, product_name) -> str:
+    """Reclassify a GOLD sales row to GCGB when its product name is a coin/bar.
+    Rows already tagged GCGB stay GCGB; non-gold rows (DJW/PRJW/UDJW/PTJW/OTHER)
+    are returned unchanged. Case-insensitive on the product name. This is the
+    canonical rule used by the ingest pipeline and the backfill endpoint."""
+    at = (article_type or "").strip().upper()
+    if at == "GCGB":
+        return "GCGB"
+    if at != "GJW":
+        return at
+    if _GOLD_COINBAR_RE.search((product_name or "").upper()):
+        return "GCGB"
+    return at
 
 # v212.0 (16/05/2026): Gold Making Discount thresholds — user-approved.
 # These tier the % of making waived from the price tag at the till.

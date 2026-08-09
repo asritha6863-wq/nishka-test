@@ -1044,7 +1044,9 @@ _DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "U
 # while the Stock Summary Report separates them into the GCGB section. So GCGB
 # sales showed as 0. We reclassify gold SALES by product name so the sales side
 # lines up with the stock side. Keyword set mirrors the file's GCGB section.
-_GOLD_COINBAR_REGEX = r"COIN|INGOT|BULLION|BISCUIT|TOLA|\bBAR\b|99\.9|\b999\b|KILO|MINT"
+# pt.126.9 — the pattern now lives in core (GOLD_COINBAR_REGEX_STR) as the single
+# source of truth, shared with the ingest-time normalisation in excel_upload.
+_GOLD_COINBAR_REGEX = GOLD_COINBAR_REGEX_STR
 # Effective gold code for a sales row: GCGB if already tagged GCGB, or a GJW row
 # whose product name is a coin/bar; otherwise the raw article_type.
 _EFF_SALES_CODE_EXPR = {
