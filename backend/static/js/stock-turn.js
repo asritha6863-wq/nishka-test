@@ -20,6 +20,9 @@ let _st_prev = {};             // branch::category -> previous-period turn {wt, 
 let _st_valueMode = false;     // true → show the new daily-stock value/weight turn
 let _stv_data = null;          // value-report payload
 let _stv_snaps = [];           // uploaded daily snapshots
+let _stv_snaps_total_files = 0;
+let _st_uploads = [];          // pt.126.16 — upload history (shared by both views)
+let _st_uploads_total_files = 0;
 let _stv_branches = [];        // branch list for the upload picker
 let _stv_branch = '';          // selected branch for upload
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
@@ -212,8 +215,9 @@ async function _stvLoad() {
     _stv_data = res.ok ? await res.json() : { branches: [] };
     const lp = new URLSearchParams({ employee_id: _stEid() });
     const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
-    _stv_snaps = lres.ok ? (await lres.json()).snapshots || [] : [];
-  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; }
+    if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; }
+    else { _stv_snaps = []; _stv_snaps_total_files = 0; }
+  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; }
   _stvRender();
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
@@ -304,13 +308,7 @@ function _stvRender() {
     html += '</tbody></table></div>';
   });
 
-  if (_stv_snaps.length) {
-    html += '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="stv-snapshots"><div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9">Uploaded Daily Snapshots</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#F8FAFC;color:#475569"><th style="padding:8px 12px;text-align:left">Branch</th><th style="padding:8px 12px;text-align:left">Date</th><th style="padding:8px 12px;text-align:left">Categories</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
-    _stv_snaps.forEach(s => {
-      html += `<tr style="border-top:1px solid #F1F5F9"><td style="padding:8px 12px;font-weight:700">${s.branch}</td><td style="padding:8px 12px">${s.date_display}</td><td style="padding:8px 12px;color:#64748B">${(s.categories || []).map(c => c.code).join(', ')}</td><td style="padding:8px 12px;text-align:right">AED ${_stvFmtVal(s.total_value)}</td><td style="padding:8px 12px;text-align:right">${_stvFmtWt(s.total_gross_wt)}</td><td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap('${s.branch}','${s.date}')" data-testid="stv-del-${s.branch}-${s.date}" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td></tr>`;
-    });
-    html += '</tbody></table></div>';
-  }
+  html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val');
   wrap.innerHTML = html;
 }
 function _stvUploadPick() {
@@ -375,8 +373,50 @@ async function _stvDeleteSnap(branch, date) {
     const p = new URLSearchParams({ employee_id: _stEid(), branch: branch, date: date });
     const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock?' + p.toString(), { method: 'DELETE' });
     if (!res.ok) { const e = await res.json(); throw new Error(e.detail || res.status); }
-    await _stvLoad();
+    if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
   } catch (e) { alert('Delete failed: ' + e.message); }
+}
+
+// pt.126.16 — shared "Upload History" panel: how many files, which branch, which
+// date, and whether each was a Gold or Diamond file. Rendered in BOTH the
+// standard and Value Turn views.
+function _stTypeBadge(t) {
+  const isGold = /gold/i.test(t);
+  const bg = isGold ? '#FEF3C7' : '#EDE9FE', fg = isGold ? '#92400E' : '#5B21B6', bd = isGold ? '#FDE68A' : '#DDD6FE';
+  return '<span style="display:inline-block;font-size:10px;font-weight:800;padding:1px 7px;border-radius:999px;background:' + bg + ';color:' + fg + ';border:1px solid ' + bd + ';margin:1px 3px 1px 0">' + t + '</span>';
+}
+function _stUploadsPanelHtml(snaps, totalFiles, scope) {
+  snaps = snaps || [];
+  scope = scope || 'std';
+  const days = snaps.length;
+  const files = totalFiles != null ? totalFiles : snaps.reduce((n, s) => n + (s.file_count || (s.files ? s.files.length : 1)), 0);
+  if (!days) {
+    return '<div style="background:#fff;border:1px dashed #E5E7EB;border-radius:10px;padding:14px;margin-bottom:14px;color:#94A3B8;font-size:12px" data-testid="st-uploads-empty-' + scope + '"><i class="fas fa-inbox" style="margin-right:6px"></i>No daily stock files uploaded for this period yet. Use <b>Upload</b> in the Value Turn view to add a Gold or Diamond current-stock file (branch &amp; date).</div>';
+  }
+  let h = '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="st-uploads-panel-' + scope + '">';
+  h += '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between">'
+    + '<span><i class="fas fa-file-arrow-up" style="margin-right:7px;color:#C04365"></i>Upload History</span>'
+    + '<span data-testid="st-uploads-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + files + ' file' + (files === 1 ? '' : 's') + ' · ' + days + ' day' + (days === 1 ? '' : 's') + '</span></div>';
+  h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
+    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
+  snaps.forEach(s => {
+    const typeBadges = (s.types && s.types.length)
+      ? (s.type_label || '').split(' + ').map(_stTypeBadge).join('')
+      : (s.categories || []).map(c => c.code).join(', ');
+    const fileList = (s.files && s.files.length)
+      ? s.files.map(f => '<div style="margin:1px 0"><span style="color:#334155">' + (f.name || '(unnamed)') + '</span> ' + _stTypeBadge(f.type || '') + '</div>').join('')
+      : '<span style="color:#94A3B8">' + (s.source_file || '—') + '</span>';
+    h += '<tr style="border-top:1px solid #F1F5F9" data-testid="st-upload-row-' + scope + '-' + s.branch + '-' + s.date + '">'
+      + '<td style="padding:8px 12px;font-weight:700;color:#1A1A2E">' + s.branch + '</td>'
+      + '<td style="padding:8px 12px">' + s.date_display + '</td>'
+      + '<td style="padding:8px 12px" data-testid="st-upload-type-' + scope + '-' + s.branch + '-' + s.date + '">' + typeBadges + '</td>'
+      + '<td style="padding:8px 12px;color:#64748B">' + fileList + '</td>'
+      + '<td style="padding:8px 12px;text-align:right">AED ' + _stvFmtVal(s.total_value) + '</td>'
+      + '<td style="padding:8px 12px;text-align:right">' + _stvFmtWt(s.total_gross_wt) + '</td>'
+      + '<td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap(\'' + s.branch + '\',\'' + s.date + '\')" data-testid="stv-del-' + scope + '-' + s.branch + '-' + s.date + '" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  return h;
 }
 
 
@@ -409,6 +449,14 @@ async function _stLoad() {
       const branches = (_st_data.branches || []).map(b => b.branch);
       sel.innerHTML = '<option value="all">All Branches</option>' + branches.map(b => `<option value="${b}" ${b === _st_branch ? 'selected' : ''}>${b}</option>`).join('');
     }
+    // pt.126.16 — load the upload history so the standard view can show it too.
+    try {
+      const lp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+      if (_st_branch && _st_branch !== 'all') lp.set('branch', _st_branch);
+      const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
+      if (lres.ok) { const lj = await lres.json(); _st_uploads = lj.snapshots || []; _st_uploads_total_files = lj.total_files || 0; }
+      else { _st_uploads = []; _st_uploads_total_files = 0; }
+    } catch (e) { _st_uploads = []; _st_uploads_total_files = 0; }
     _stRender();
   } catch (e) {
     if (body) body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load stock turn: ' + e.message + '</div>';
@@ -508,6 +556,9 @@ function _stRender() {
   } else if (!d.has_inventory) {
     html += '<div style="display:flex;gap:8px;align-items:center;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:12px;margin-bottom:14px;color:#1E40AF;font-size:12px" data-testid="st-daily-stock-banner"><i class="fas fa-circle-info"></i> Category &amp; branch <b>Average Stock is auto-filled from your daily current-stock uploads</b> (÷ the days you uploaded). Diamond weight is in carats (not in the daily file) so its weight-turn still needs the template; per-product/purity detail also comes from the template.</div>';
   }
+
+  // pt.126.16 — Upload History (how many files, which branch/date, Gold vs Diamond).
+  html += _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std');
 
   branches.forEach(b => {
     const _gGoals = d.turn_goals || {};

@@ -1828,7 +1828,8 @@ async def list_daily_current_stock(
     branch: Optional[str] = Query(None),
 ):
     """List uploaded daily snapshots (branch + date), grouped, so admins can see
-    what's been uploaded and delete a wrong file."""
+    what's been uploaded — how many files, which branch/date, and Gold vs
+    Diamond — and delete a wrong file."""
     final, _ = await _stock_scope(employee_id, branch)
     q: Dict = {}
     if final is not None:
@@ -1836,6 +1837,11 @@ async def list_daily_current_stock(
     if from_date and to_date:
         d_from, d_to, _ = _parse_range(from_date, to_date)
         q["date"] = {"$gte": d_from, "$lte": d_to}
+    _GOLD = {"GJW", "GCGB"}
+
+    def _code_type(code):
+        return "GOLD" if code in _GOLD else "DIAMOND"
+
     out: Dict[tuple, dict] = {}
     async for d in db[DAILY_STOCK_COL].find(q, {"_id": 0}).sort("date", -1):
         k = (d["branch"], d["date"])
@@ -1843,17 +1849,42 @@ async def list_daily_current_stock(
             "branch": d["branch"], "date": d["date"], "date_display": _iso_to_ddmmyyyy(d["date"]),
             "categories": [], "total_value": 0.0, "total_gross_wt": 0.0,
             "uploaded_by": d.get("uploaded_by"), "source_file": d.get("source_file"),
+            "uploaded_at": d.get("uploaded_at"), "_files": {},
         })
-        g["categories"].append({"code": d["article_type"], "category": d.get("category"),
+        code = d["article_type"]
+        g["categories"].append({"code": code, "category": d.get("category"),
                                 "purchase_amount": d.get("purchase_amount"), "gross_wt": d.get("gross_wt")})
         g["total_value"] += float(d.get("purchase_amount") or 0)
         g["total_gross_wt"] += float(d.get("gross_wt") or 0)
+        # pt.126.16 — per-source-file breakdown so we can show each uploaded FILE
+        # and whether it was a Gold or Diamond/studded file.
+        fname = d.get("source_file") or "(unnamed file)"
+        fe = g["_files"].setdefault(fname, {"name": fname, "codes": set(), "uploaded_by": d.get("uploaded_by"), "uploaded_at": d.get("uploaded_at")})
+        fe["codes"].add(code)
     rows = sorted(out.values(), key=lambda x: x["date"], reverse=True)
+    total_files = 0
     for r in rows:
         r["total_value"] = round(r["total_value"], 2)
         r["total_gross_wt"] = round(r["total_gross_wt"], 3)
         r["categories"].sort(key=lambda x: _DAILY_CAT_ORDER.get(x["code"], 99))
-    return {"snapshots": rows, "total": len(rows)}
+        files = []
+        types = set()
+        for fe in r.pop("_files").values():
+            ftypes = sorted({_code_type(c) for c in fe["codes"]})
+            types.update(ftypes)
+            files.append({
+                "name": fe["name"],
+                "type": " + ".join("Gold" if t == "GOLD" else "Diamond" for t in ftypes),
+                "category_count": len(fe["codes"]),
+                "uploaded_by": fe.get("uploaded_by"),
+            })
+        files.sort(key=lambda x: x["name"])
+        r["files"] = files
+        r["file_count"] = len(files)
+        r["types"] = sorted(types)
+        r["type_label"] = " + ".join("Gold" if t == "GOLD" else "Diamond" for t in sorted(types)) or "—"
+        total_files += len(files)
+    return {"snapshots": rows, "total": len(rows), "total_files": total_files}
 
 
 @router.delete("/stock-turn/daily-stock")
