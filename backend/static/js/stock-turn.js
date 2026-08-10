@@ -331,7 +331,10 @@ async function _stvUpload(input) {
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     const cats = (data.categories || []).map(c => c.code).join(', ');
     const unmapped = Object.keys(data.unmapped || {}).length;
-    if (msg) { msg.style.color = '#15803D'; msg.textContent = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : ''); }
+    if (msg) {
+      msg.style.color = data.no_purity_count ? '#B45309' : '#15803D';
+      msg.innerHTML = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : '') + _stNoPurityMsg(data.warnings);
+    }
     await _stvLoad();
   } catch (e) {
     if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Upload failed: ' + e.message; }
@@ -356,17 +359,37 @@ async function _stvBulkUpload(input) {
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     const ok = (data.results || []).filter(r => r.ok);
     const bad = (data.results || []).filter(r => !r.ok);
+    const allWarn = [].concat.apply([], ok.map(r => (r.warnings || []).map(w => { w = Object.assign({}, w); w.on = r.date_display; return w; })));
     if (msg) {
-      msg.style.color = bad.length ? '#B45309' : '#15803D';
+      msg.style.color = bad.length ? '#B45309' : (allWarn.length ? '#B45309' : '#15803D');
       msg.innerHTML = `Saved ${data.saved}/${data.files} file(s)` +
         (ok.length ? ' · ' + ok.map(r => `${r.date_display} (${(r.categories || []).join('/')})`).join(', ') : '') +
-        (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '');
+        (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '') +
+        _stNoPurityMsg(allWarn);
     }
     await _stvLoad();
   } catch (e) {
     if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Bulk upload failed: ' + e.message; }
   } finally { input.value = ''; }
 }
+// pt.126.17 — entry-level "no purity" warning shown right after upload. Lines
+// with no purity go into an OTHER bucket and won't match sales, so we prompt the
+// uploader to fix the purity in the source file and re-upload.
+function _stNoPurityMsg(warnings) {
+  if (!warnings || !warnings.length) return '';
+  const items = warnings.slice(0, 10).map(w => {
+    const bits = [];
+    if (w.gross_wt) bits.push(_stvFmtWt(w.gross_wt) + ' g');
+    if (w.qty) bits.push(w.qty + ' pcs');
+    if (w.purchase_amount) bits.push('AED ' + _stvFmtVal(w.purchase_amount));
+    return '<li style="margin:2px 0"><b>' + (w.category || '') + '</b> — "' + (w.product || '(unnamed)') + '"' + (w.on ? ' <span style="color:#B45309">(' + w.on + ')</span>' : '') + (bits.length ? ' · ' + bits.join(' · ') : '') + '</li>';
+  }).join('');
+  const more = warnings.length > 10 ? '<li>…and ' + (warnings.length - 10) + ' more</li>' : '';
+  return '<div data-testid="st-no-purity-warning" style="margin-top:8px;background:#FFFBEB;border:1px solid #FCD34D;border-radius:8px;padding:10px 12px;color:#92400E;font-size:12px;line-height:1.5">'
+    + '<b><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>' + warnings.length + ' stock line' + (warnings.length === 1 ? '' : 's') + ' have NO purity</b> — they went into an "OTHER" bucket and won\'t match sales. Add the purity (22K / 18K / …) to these lines in your Excel and re-upload:'
+    + '<ul style="margin:6px 0 0 18px;padding:0">' + items + more + '</ul></div>';
+}
+
 async function _stvDeleteSnap(branch, date) {
   if (!confirm('Delete the ' + branch + ' stock snapshot for ' + _stDisplay(date) + '?')) return;
   try {

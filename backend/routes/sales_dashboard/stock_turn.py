@@ -1450,6 +1450,27 @@ def _detect_date_from_filename(name: Optional[str]) -> Optional[str]:
     return None
 
 
+def _collect_no_purity_lines(acc: dict):
+    """pt.126.17 — ENTRY-LEVEL validation. A stock line whose purity can't be
+    determined (no 22K/18K/… in the name and no purity column, e.g. a generic
+    'GOLD JEWLLERY' line) lands in the 'OTHER' bucket. Return these so the
+    uploader is warned to fix the purity at source and re-upload. Coins/bars
+    default to 24K so they are never flagged."""
+    warnings = []
+    for code, a in acc.items():
+        for p in (a.get("products") or {}).values():
+            if (p.get("purity") or "").strip().upper() in ("", "OTHER", "—", "-"):
+                warnings.append({
+                    "category": _cat_label(code), "code": code,
+                    "product": p.get("product") or "(unnamed)",
+                    "gross_wt": round(p.get("gross_wt") or 0, 3),
+                    "qty": round(p.get("qty") or 0, 2),
+                    "purchase_amount": round(p.get("purchase_amount") or 0, 2),
+                })
+    warnings.sort(key=lambda x: (x["gross_wt"] + x["purchase_amount"]), reverse=True)
+    return warnings
+
+
 async def _save_daily_snapshot(branch: str, iso: str, acc: dict, employee_id: str, source_file: str):
     """Upsert one branch+date's category snapshots (replaces only the codes
     present in this file, so studded + gold uploads for the same day co-exist)."""
@@ -1522,6 +1543,7 @@ async def upload_daily_current_stock(
 
     codes_present = await _save_daily_snapshot(b, iso, acc, employee_id, file.filename)
     _clear_stock_turn_cache()
+    no_purity = _collect_no_purity_lines(acc)
     return {
         "success": True, "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
         "layout": layout, "rows_used": rows_used,
@@ -1531,6 +1553,8 @@ async def upload_daily_current_stock(
             "gross_wt": round(acc[c]["gross_wt"], 3), "lines": acc[c]["lines"],
         } for c in sorted(codes_present, key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
         "unmapped": unmapped,
+        "warnings": no_purity,
+        "no_purity_count": len(no_purity),
     }
 
 
@@ -1581,10 +1605,12 @@ async def bulk_upload_daily_current_stock(
                 continue
             codes = await _save_daily_snapshot(b, iso, acc, employee_id, f.filename)
             saved += 1
+            no_purity = _collect_no_purity_lines(acc)
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
                 "layout": layout, "rows_used": rows_used, "categories": codes,
                 "unmapped": list((unmapped or {}).keys()),
+                "warnings": no_purity, "no_purity_count": len(no_purity),
             })
         except HTTPException as he:
             results.append({"file": f.filename, "ok": False, "date": iso, "error": he.detail})
