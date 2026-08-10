@@ -1,43 +1,52 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on implementing a Dynamic Module Architecture, preserving historical targets during branch transfers, adding Assign Owner functionality on CRM Leads, and overhauling the Stock Turn module to be calculated using daily Excel stock uploads (value-based for studded items, weight-based for Gold).
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on normalizing GCGB data at ingest, adding studded stock cost metrics to standard Stock Turn drill-downs, creating a Dead Stock flag for idle categories, and surfacing Upload History with specific permissions for scoped employees. 
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A fully functional performance management app (FastAPI, React Native Expo, Vanilla JS portal). Dynamic Module Architecture is live. The Stock Turn module has been completely overhauled and is fully wired to process Daily Excel uploads (Gold and Studded). Both the standard Stock Turn drill-down views (per-product/per-purity) and the new Value Turn architecture are auto-populated from these daily uploads. DD/MM/YYYY date formatting is globally enforced.
+**what currently exists?**: A functional full-stack performance management app (FastAPI, React Native Expo, Vanilla JS portal). The app features a dynamic module architecture and strict RBAC. Data ingestion now normalizes GCGB properly. Stock Turn drill-downs now display Value/Cost metrics for studded items (Precious, Uncut, Platinum, Diamond) alongside weight metrics. An Upload History panel is built into the Stock Turn view, and missing purity data triggers warnings upon Excel upload.
 
 **Last working item**:
-    - Last item agent was working: Enhancing the daily stock parser to capture per-product, per-purity, and carat weight details from the daily Excel uploads and populating the standard Stock Turn drill-down rows (so no details appear empty).
-    - Status: USER VERIFICATION PENDING
-    - Agent Testing Done: Y 
-    - Which testing method agent to use?: NA (Testing agent already completed 14/14 tests passing).
-    - User Testing Done: N 
+    - Last item agent was working: Investigating why scoped employees (Tharique and Bimal) cannot see the new Upload History panel in the Stock Turn view. The user requested that the Upload History be made visible to both, but the Delete option should only be available for Tharique. The agent was just checking the  logic in .
+    - Status: IN PROGRESS
+    - Agent Testing Done: N
+    - Which testing method agent to use?: Frontend testing agent (to verify both visibility and delete button presence based on different RBAC roles) or manual screenshot test using the two user accounts.
+    - User Testing Done: N
 
-**All Pending/In progress Issue list**: 
-  None. All issues reported by the user in the session were addressed and verified by the testing agent.
+**All Pending/In progress Issue list**:
+  Issue 1: Upload History visibility and restricted delete permissions for scoped users (P0)
+  
+  Issues Detail:
+  - Issue 1: 
+     - Attempted fixes: Agent initiated a  for  to find where the  permissions are evaluated.
+     - Next debug checklist: 
+        - Check  around  and .
+        - Ensure Tharique (107) and Bimal (081) have read access to the endpoint.
+        - Check frontend  to conditionally render the delete button (e.g., checking if the user is an admin or explicitly authorized like Tharique).
+     - Why fix this issue and what will be achieved with the fix?: Fulfills the user's specific access control request. Both users need to view what files were uploaded, but deletion must remain restricted to authorized personnel to prevent accidental data loss.
+     - Status: IN PROGRESS
+     - Is recurring issue?: N
+     - Should Test frontend/backend/both after fix?: Both
 
 **In progress Task List**: 
   None
 
 **Upcoming and Future Tasks**
     Upcoming Tasks:
-    - Task 1: Permanent fix for GCGB normalisation at data ingest. (P0) (Normalise  at source ingest so coins/bars are logged as GCGB everywhere across the app instead of just in the Value Turn calculation).
-    - Task 2: Anomaly Summary Email. (P1) (Send whoever uploads a short recap of the flagged rows (high pcs, blank fields, high GP) right after each stock upload).
-    - Task 3: Production Password Policy. (P1) (Make the app enforce stronger passwords instead of the date-of-birth default when going live).
-    - Task 4: Weekly Target Nudge. (P2) (Turn on the automatic weekly email reminding directors about staff still missing targets).
-    Future Tasks:
-    - Task 5: Auto-flag dead gold/studded categories (stock but zero sales) in Value Turn view for management review. (Enhancement proposal from previous agent).
-    - Task 6: Add small preview before save step showing detected GJW/GCGB totals before committing gold uploads. (Enhancement proposal from previous agent).
+    - Task 1: Anomaly Upload Email (P1) (Email whoever uploads a stock file a recap of flagged rows, such as missing purities, high pcs, blank fields, right after each upload).
+    - Task 2: Fix check-dates Guard (P2) (Turn the admin build-health chip green by resolving the failing date guard).
+    - Task 3: Production Password Policy (P1) (Enforce stronger passwords instead of the date-of-birth default before going live).
+    - Task 4: Weekly Target Nudge (P2) (Turn on the automatic weekly email reminding directors about staff still missing targets).
 
 **Completed work in this session**
-- Gold Stock Upload parser auto-detecting summary layouts (DONE)
-- Turn Health Colours applied to Value Turn tables via admin configs (DONE)
-- Stock Turn Export implementation for Excel & PDF (DONE)
-- Bulk Day Upload feature for uploading multiple daily stock files at once (DONE)
-- Handled two-row merged headers in new Gold Stock Summary uploads (DONE)
-- Fixed table heading center-alignment bugs on the Stock Turn portal UI (DONE)
-- Converted all remaining ISO dates to DD/MM/YYYY format across Top Salespeople, AI search, Sales Breakdown drills, Velocity Radar, and Audit Signoffs (DONE)
-- Reclassified Gold Coins & Bars (GCGB) correctly from sales invoices so real GCGB metrics appear in reports (DONE)
-- Fixed Average Stock calculation divisor to use actual snapshot days instead of full calendar days (DONE)
-- Rewired standard Stock Turn screen to automatically populate category, product, purity, and carat weight details directly from the daily current-stock files, eliminating the need for the old template (DONE)
+- Permanent GCGB normalization at data ingest (, ) (DONE)
+- Fixed blank-page bug on Permission Center route chips () (DONE)
+- Ran GCGB Backfill script on live DB to reclassify old records (DONE)
+- Dead Stock Flag added for categories with stock but no sales in Value Turn (DONE)
+- Studded VALUE columns (Sold Cost / Avg Stock Cost / Value Turn) added to standard Stock Turn drill-down (DONE)
+- Value columns added to Stock Turn exports (Excel + PDF) (DONE)
+- Dashboard portal access scoped as an explicit grantable module for non-admins (, ) (DONE)
+- Hidden developer build-status pill from non-admin users (DONE)
+- Upload History panel added to Stock Turn standard and value views (DONE)
+- Entry-level no purity upload warning banner added for stock files (DONE)
 
 **Earlier issues found/mentioned but not fixed**
   None
@@ -56,24 +65,24 @@
 - Token-less app relying strictly on RBAC  caller-checks.
 - Dynamic module registry auto-discovers portal components.
 - Value Turn ratio is completely raw (not annualized): Cost of Sales ÷ Average Stock. 
-- Gold Turn ratio will be raw weight: Sale Gross Wt ÷ Average Gross Wt.
-- The app utilizes uniform DD/MM/YYYY formatting (, ) specifically built for timezone-safe displays without shift issues.
+- The app utilizes uniform DD/MM/YYYY formatting globally.
 
 **key DB schema**
-  - : CRM leads; tracked via , , , .
-  - : Stores individual target values. Unique on .
-  - : Stores daily stock snapshots uploaded via Excel (, Sun Aug  9 13:58:02 UTC 2026, ).
-  - : Stores the daily snapshot uploads parsed into components.
+  - : Sales records with  (normalized to GJW, GCGB, DJW, etc.).
+  - : Stores daily stock snapshots uploaded via Excel.
+  - : Contains , , ,  array.
 
 **changes in tech stack**
   - None
 
 **All files of reference**
-  -  (Value-turn math, bulk upload, and complex Excel parsing including per-product/purity logic)
-  -  (Portal Stock Turn/Value Turn UI logic, header alignments, bulk upload logic)
-  -  (Mobile Value Turn RN UI, standard views)
-  -  (Global helper functions for DD/MM/YYYY formatting)
-  -  (Velocity radar UI logic handling dates)
+  -  (Stock calculation, GCGB logic, Upload list/delete APIs)
+  -  (Portal Stock Turn UI, upload panel, export functions)
+  -  (Mobile Value Turn RN UI)
+  -  (Ingest normalizations)
+  -  (Admin layout and RBAC rendering)
+  -  (Route chips and module configuration)
+  -  (Portal access saving logic)
 
 **Areas that need refactoring**
   - None
@@ -82,53 +91,47 @@
   - 
   - 
   - 
+  - 
 
 **Critical Info for New Agent**
-- **Test Credentials Update**: Ensure you check  for proper testing accounts.
-- **Test ID Quirks**: Ensure you use  on React Native UI elements.
-- **Date formats**: User strictly requires  in all UI output, but query params should remain ISO standard formats (). 
-- **GCGB sales**: Coins and bars in sales data were previously logged as Gold Jewellery (GJW). The logic is currently patched in  to route them correctly, but the user expects a broader system-wide normalization to be built at the data ingestion point for consistency.
+- **Test Credentials Update**: Passwords were updated in . Example: HR JIJI (110) password is . 
+- **Upload history panel**: In , the upload panel uses duplicate test IDs resolved by appending  and  depending on the view scope.
+- **Safety Mode**: Preview backend has a Safety Mode enabled which blocks certain POST/DELETE routes to protect production data. Beware of this when testing deletes.
+- **Do not guess URL**: ALWAYS use backend env  for API testing via curl.
 
 **documents and test reports created in this job**
-  -  to  (all passing 100% and resolving multiple regressions/user issues)
+  -  to  (all passing)
   -  (Updated)
   -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages**
- 1. (User) Asked how to set green/amber thresholds and format logic for bulk uploads.
- 2. (Agent) Locked in settings, built Gold Parser, Turn Health Colours, Exports, and Bulk Uploads, finished via testing agent.
- 3. (User) Asked where to upload daily stock.
- 4. (User) Uploaded 'barsha gold 31072026.xlsx' and flagged an Unrecognised file error.
- 5. (Agent) Fixed two-row merged header parsing logic. Tested via testing_agent.
- 6. (User) Flagged 3 UI bugs: Gold not showing on frontend, headings/content misaligned, Velocity radar in ISO date format.
- 7. (Agent) Fixed all 3 frontend alignment/display issues and comprehensively audited DD/MM/YYYY globally. Tested via testing_agent.
- 8. (User) Complained GCGB category showed no sales.
- 9. (Agent) Diagnosed that GCGB was logged as GJW in sales invoices. Patched the aggregation math to correct the assignment. Tested via testing_agent.
- 10. (User) Flagged Average stock calculation was dividing by 31 days (wrong math) and standard stock turn details were completely empty.
- 11. (Agent) Changed calculation divisor to 'snapshot_days', rewired Standard view to source from daily uploads. 
- 12. (User) Asked why purity, product details, and carat details were missing in drill downs.
- 13. (Agent) Enhanced the daily parser to stop discarding per-product and purity details and wired it directly into the drill down views. Tested via testing agent 14/14 passing. Finished task. (VERIFICATION PENDING)
+ 1. (User) Asked how to deal with OTHER stocks in the Gold upload file.
+ 2. (Agent) Explained it's a file line with blank purity. Offered options: fix at source, hide, or relabel.
+ 3. (User) Requested entry-level validation that warns if there is no purity.
+ 4. (Agent) Implemented no purity upload warning banner on the portal. Tested and verified.
+ 5. (User) **Pending:** Complained that upload history cant be seen for tharique and bimal , make it available , but delete option only for tharique.
+ 6. (Agent) Started tracing the  to fix the permissions bug before being interrupted.
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Email endpoints
+- Mocked: Email endpoints (SMTP configured but requires credentials)
 
 **3rd Party Integrations**
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES
+  - Testing agent used after significant changes: YES (iterations 321 to 324)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: Many iterations from  to  (Test modules run in backend)
+  - Test files created: 
   - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Manager (Safari):  / 
-- HR:  / 
-- Employee (Sample):  / 
-- Keerthi (Marketing):  /  
+- HR (JIJI):  / 
+- Director (Tharique):  / 
+- Employee (Bimal):  / (Check  if needed)
 
 **What agent forgot to execute**
-None. All requests and follow-up bugs were handled and verified successfully by the testing agent.</analysis>
+- The agent was interrupted while fixing the visibility and delete permissions for the Upload History panel for users Bimal and Tharique. This must be picked up immediately.</analysis>

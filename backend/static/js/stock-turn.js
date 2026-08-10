@@ -23,6 +23,7 @@ let _stv_snaps = [];           // uploaded daily snapshots
 let _stv_snaps_total_files = 0;
 let _st_uploads = [];          // pt.126.16 — upload history (shared by both views)
 let _st_uploads_total_files = 0;
+let _st_can_delete = false;    // pt.127 — caller may delete a snapshot (server-decided)
 let _stv_branches = [];        // branch list for the upload picker
 let _stv_branch = '';          // selected branch for upload
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
@@ -215,9 +216,9 @@ async function _stvLoad() {
     _stv_data = res.ok ? await res.json() : { branches: [] };
     const lp = new URLSearchParams({ employee_id: _stEid() });
     const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
-    if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; }
-    else { _stv_snaps = []; _stv_snaps_total_files = 0; }
-  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; }
+    if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
+    else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
+  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
   _stvRender();
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
@@ -308,7 +309,7 @@ function _stvRender() {
     html += '</tbody></table></div>';
   });
 
-  html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val');
+  html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val', _st_can_delete);
   wrap.innerHTML = html;
 }
 function _stvUploadPick() {
@@ -408,9 +409,10 @@ function _stTypeBadge(t) {
   const bg = isGold ? '#FEF3C7' : '#EDE9FE', fg = isGold ? '#92400E' : '#5B21B6', bd = isGold ? '#FDE68A' : '#DDD6FE';
   return '<span style="display:inline-block;font-size:10px;font-weight:800;padding:1px 7px;border-radius:999px;background:' + bg + ';color:' + fg + ';border:1px solid ' + bd + ';margin:1px 3px 1px 0">' + t + '</span>';
 }
-function _stUploadsPanelHtml(snaps, totalFiles, scope) {
+function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
   snaps = snaps || [];
   scope = scope || 'std';
+  canDelete = canDelete === true;
   const days = snaps.length;
   const files = totalFiles != null ? totalFiles : snaps.reduce((n, s) => n + (s.file_count || (s.files ? s.files.length : 1)), 0);
   if (!days) {
@@ -421,7 +423,7 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope) {
     + '<span><i class="fas fa-file-arrow-up" style="margin-right:7px;color:#C04365"></i>Upload History</span>'
     + '<span data-testid="st-uploads-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + files + ' file' + (files === 1 ? '' : 's') + ' · ' + days + ' day' + (days === 1 ? '' : 's') + '</span></div>';
   h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
-    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th><th style="padding:8px 12px"></th></tr></thead><tbody>';
+    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th>' + (canDelete ? '<th style="padding:8px 12px"></th>' : '') + '</tr></thead><tbody>';
   snaps.forEach(s => {
     const typeBadges = (s.types && s.types.length)
       ? (s.type_label || '').split(' + ').map(_stTypeBadge).join('')
@@ -436,7 +438,8 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope) {
       + '<td style="padding:8px 12px;color:#64748B">' + fileList + '</td>'
       + '<td style="padding:8px 12px;text-align:right">AED ' + _stvFmtVal(s.total_value) + '</td>'
       + '<td style="padding:8px 12px;text-align:right">' + _stvFmtWt(s.total_gross_wt) + '</td>'
-      + '<td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap(\'' + s.branch + '\',\'' + s.date + '\')" data-testid="stv-del-' + scope + '-' + s.branch + '-' + s.date + '" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td></tr>';
+      + (canDelete ? '<td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap(\'' + s.branch + '\',\'' + s.date + '\')" data-testid="stv-del-' + scope + '-' + s.branch + '-' + s.date + '" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td>' : '')
+      + '</tr>';
   });
   h += '</tbody></table></div></div>';
   return h;
@@ -477,9 +480,9 @@ async function _stLoad() {
       const lp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
       if (_st_branch && _st_branch !== 'all') lp.set('branch', _st_branch);
       const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
-      if (lres.ok) { const lj = await lres.json(); _st_uploads = lj.snapshots || []; _st_uploads_total_files = lj.total_files || 0; }
-      else { _st_uploads = []; _st_uploads_total_files = 0; }
-    } catch (e) { _st_uploads = []; _st_uploads_total_files = 0; }
+      if (lres.ok) { const lj = await lres.json(); _st_uploads = lj.snapshots || []; _st_uploads_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
+      else { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
+    } catch (e) { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
     _stRender();
   } catch (e) {
     if (body) body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load stock turn: ' + e.message + '</div>';
@@ -507,7 +510,10 @@ function _stRender() {
   if (_st_branch !== 'all') branches = branches.filter(b => b.branch === _st_branch);
 
   if (!branches.length) {
-    body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-empty">No sales data in this range for your branches.</div>';
+    // pt.127 — still surface the Upload History even with no branch sales, so
+    // cross-branch monitors (e.g. Bimal at HO) can see what's been uploaded.
+    body.innerHTML = _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std', _st_can_delete)
+      + '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-empty">No sales data in this range for your branches.</div>';
     return;
   }
 
@@ -581,7 +587,7 @@ function _stRender() {
   }
 
   // pt.126.16 — Upload History (how many files, which branch/date, Gold vs Diamond).
-  html += _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std');
+  html += _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std', _st_can_delete);
 
   branches.forEach(b => {
     const _gGoals = d.turn_goals || {};

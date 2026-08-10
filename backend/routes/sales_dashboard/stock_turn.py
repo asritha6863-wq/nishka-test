@@ -1178,6 +1178,31 @@ GOLD_CODES = {"GJW", "GCGB"}
 DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
 _DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
 
+# pt.127 — Upload History access carve-outs (user request 2026-06):
+#   • Cross-branch upload-history VIEW — HO finance/inventory staff who monitor
+#     every branch's stock uploads though they aren't branch directors. They are
+#     unscoped ONLY for the upload-history list (their main report stays scoped).
+#     107 (Tharique) already gets it via can_view_all_branches; 081 (Bimal) is
+#     an HO employee whose station scope (HO) has no uploads, so he's added here.
+#   • DELETE of a snapshot is destructive → restricted to named staff (Tharique)
+#     plus true admins / superadmin (who bypass every permission check anyway).
+STOCK_UPLOAD_HISTORY_ALL_IDS = {"107", "081"}
+STOCK_UPLOAD_DELETE_IDS = {"107"}
+
+
+async def _can_delete_stock_upload(employee_id: Optional[str]) -> bool:
+    """True if the caller may delete a daily-stock snapshot: an explicitly named
+    deleter, a real admin, or a full-access/superadmin user."""
+    if not employee_id:
+        return False
+    if str(employee_id) in STOCK_UPLOAD_DELETE_IDS:
+        return True
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not u:
+        return False
+    from helpers.permissions import is_full_access
+    return bool(u.get("is_admin")) or is_full_access(employee_id, u.get("role") or "")
+
 # pt.126.5 — In `sales_invoices` almost all coins/bars are (mis)tagged as GJW
 # (product names like 'INGOT', '24 KARAT 99.9', '… GOLD COIN', 'GIFT COIN'),
 # while the Stock Summary Report separates them into the GCGB section. So GCGB
@@ -1856,7 +1881,16 @@ async def list_daily_current_stock(
     """List uploaded daily snapshots (branch + date), grouped, so admins can see
     what's been uploaded — how many files, which branch/date, and Gold vs
     Diamond — and delete a wrong file."""
-    final, _ = await _stock_scope(employee_id, branch)
+    # pt.127 — cross-branch upload-history monitors (HO finance/inventory staff)
+    # see EVERY branch's uploads even though they aren't branch directors; only
+    # this list is unscoped (their main report stays branch-scoped).
+    if str(employee_id) in STOCK_UPLOAD_HISTORY_ALL_IDS:
+        if branch:
+            final = {normalize_branch(b) for b in branch.split(",") if b.strip()}
+        else:
+            final = None
+    else:
+        final, _ = await _stock_scope(employee_id, branch)
     q: Dict = {}
     if final is not None:
         q["branch"] = {"$in": [normalize_branch(x) for x in final]}
@@ -1910,7 +1944,8 @@ async def list_daily_current_stock(
         r["types"] = sorted(types)
         r["type_label"] = " + ".join("Gold" if t == "GOLD" else "Diamond" for t in sorted(types)) or "—"
         total_files += len(files)
-    return {"snapshots": rows, "total": len(rows), "total_files": total_files}
+    return {"snapshots": rows, "total": len(rows), "total_files": total_files,
+            "can_delete": await _can_delete_stock_upload(employee_id)}
 
 
 @router.delete("/stock-turn/daily-stock")
@@ -1921,8 +1956,9 @@ async def delete_daily_current_stock(
 ):
     """Remove all snapshot rows for a branch + date (e.g. a wrong upload)."""
     from datetime import date as _date
-    from helpers.permissions import verify_permission
-    if not await verify_permission(employee_id, "stock_turn", "add"):
+    # pt.127 — delete is destructive → restricted to named deleters + admins,
+    # NOT anyone with the upload ("add") capability.
+    if not await _can_delete_stock_upload(employee_id):
         raise HTTPException(status_code=403, detail="You don't have permission to delete stock uploads.")
     b = normalize_branch(branch)
     final, _ = await _stock_scope(employee_id, None)
