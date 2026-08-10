@@ -535,6 +535,13 @@ async function loadBuildStatus() {
   const dot  = document.getElementById('build-status-dot');
   const text = document.getElementById('build-status-text');
   if (!pill || !dot || !text) return;
+  // pt.126.15 — the guard-rails chip is an INTERNAL deploy/health indicator.
+  // Only admins should see it; regular portal users (employees, directors, HR)
+  // must never see "Guards failing" noise. Keep it hidden for everyone else.
+  if (!(currentUser && currentUser.is_admin === true)) {
+    pill.style.display = 'none';
+    return;
+  }
   try {
     const r = await fetch(API + '/system/build-status');
     if (!r.ok) throw new Error('HTTP ' + r.status);
