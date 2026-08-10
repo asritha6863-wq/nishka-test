@@ -1837,7 +1837,7 @@ VALID_PORTAL_MODULES: set[str] = {
     # Payroll
     "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
     # HR
-    "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
+    "dashboard", "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
     # Attendance
     "shift-master", "weekly-off-rules", "leave-accrual-rules", "holiday-master",
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",

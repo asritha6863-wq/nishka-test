@@ -295,6 +295,10 @@ const now = new Date();
 const curMonth = now.getMonth()+1;
 const curYear = now.getFullYear();
 let currentPage = 'dashboard';
+// pt.126.14 — first module the current user can actually open (set by
+// renderSidebar). Used so login/refresh lands on an allowed page instead of a
+// Dashboard the user may not be permitted to see.
+let _firstNavKey = null;
 // Monotonic render token — guards against a slow async page render (e.g. the
 // dashboard's ~7 parallel fetches kicked off on login) resolving LATE and
 // clobbering whatever page the user has since navigated to. Each renderPage()
@@ -367,6 +371,20 @@ function canSeeModule(moduleKey) {
   return false;
 }
 
+// pt.126.14 — Dashboard visibility rule. It carries company-wide data (all-staff
+// document expiry, headcount, SMTP health), so an EXPLICITLY-scoped user (someone
+// with a non-empty portal_access whitelist, e.g. an Employee granted only Stock
+// Turn) sees it ONLY when 'dashboard' is ticked. Role-based users (empty list:
+// executives/directors) and is_admin keep it as their landing page, preserving
+// prior behaviour and avoiding an empty sidebar.
+function canSeeDashboard() {
+  if (!currentUser) return false;
+  if (currentUser.is_admin === true) return true;
+  const list = Array.isArray(currentUser.portal_access) ? currentUser.portal_access : [];
+  if (list.length > 0) return list.includes('dashboard');
+  return canAccessPortal(currentUser);
+}
+
 // Render sidebar based on user's is_admin flag + per-user portal_access.
 // A user with `is_admin=true` or one of the executive ALLOWED_ROLES sees
 // every item below. Users with only a `portal_access` whitelist see
@@ -375,10 +393,14 @@ function canSeeModule(moduleKey) {
 function renderSidebar() {
   const isAdmin = currentUser && currentUser.is_admin;
   const hasPortalList = currentUser && Array.isArray(currentUser.portal_access) && currentUser.portal_access.length > 0;
-  // Dashboard is always the landing page so it stays visible — without it the
-  // sidebar would be empty for a user whose explicit list doesn't include any
-  // top-level item, leaving them stranded.
-  let html = '<div class="nav-item active" onclick="navigate(\'dashboard\')">Dashboard</div>';
+  // pt.126.14 — Dashboard is now a GRANTABLE module (tick-mark in Portal Access),
+  // not a hardcoded landing page. Executives/admins (empty whitelist) still see
+  // it via canSeeModule; a scoped user (e.g. an Employee granted only Stock Turn)
+  // no longer auto-sees the company Dashboard (all-staff document expiry, SMTP).
+  let html = '';
+  if (canSeeDashboard()) {
+    html += '<div class="nav-item" onclick="navigate(\'dashboard\')">Dashboard</div>';
+  }
   // BUG FIX (v208 — 15/05/2026): These 5 HR/People items used to be hardcoded
   // as "baseline navigation everyone needs". That broke the explicit "Pick
   // which portal modules this user can see — empty list = no portal access"
@@ -496,6 +518,9 @@ function renderSidebar() {
     _add('category-remap', 'Category Re-map', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
+  // pt.126.14 — remember the first module this user can open so login / refresh
+  // lands there instead of a Dashboard they may not be permitted to see.
+  try { const _m = html.match(/navigate\('([^']+)'\)/); _firstNavKey = _m ? _m[1] : 'dashboard'; } catch (e) { _firstNavKey = 'dashboard'; }
   // v213.23: load the build-status pill once the sidebar is rendered.
   if (typeof loadBuildStatus === 'function') { try { loadBuildStatus(); } catch (e) {} }
   // pt.65: red "outstanding payouts" count badge on the Pool Distribution item.
@@ -958,7 +983,7 @@ async function portalLogin() {
       currentUser = data.user;
       localStorage.setItem('portal_user', JSON.stringify(data.user));
       checkAuth();
-      renderPage('dashboard');
+      navigate(_firstNavKey || 'dashboard');
     } else {
       const msg = data.detail || 'Invalid credentials';
       const isLockout = res.status === 423;

@@ -1153,6 +1153,7 @@ async function showPortalAccessModal(eid, name) {
   // Friendly labels for each module key — falls back to title-cased key
   // for any module the map doesn't cover yet.
   const LABELS = {
+    'dashboard': 'Dashboard (Home)',
     'sales-analysis': 'Sales Analysis',
     'sales-dashboard': 'Sales Dashboard',
     'scheduled-reports': 'Scheduled Reports',
@@ -1234,7 +1235,7 @@ async function showPortalAccessModal(eid, name) {
   const GROUPS = [
     {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'stock-turn', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'audit-signoffs', 'salesperson-linking']},
     {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
-    {title: 'HR & People', keys: ['users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
+    {title: 'HR & People', keys: ['dashboard', 'users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign', 'category-remap']},
     {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'task-management', 'task-compliance']},
