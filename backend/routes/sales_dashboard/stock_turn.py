@@ -1203,6 +1203,44 @@ async def _can_delete_stock_upload(employee_id: Optional[str]) -> bool:
     from helpers.permissions import is_full_access
     return bool(u.get("is_admin")) or is_full_access(employee_id, u.get("role") or "")
 
+
+# pt.128 — Upload Audit Trail: uploads already carry `uploaded_by`/`uploaded_at`
+# on each snapshot, but a delete HARD-removes the docs, losing all trace of who
+# removed a file. We log every delete into `stock_upload_audit` so finance can
+# trace every change. Upload events for the trail are derived live from the
+# snapshots themselves (no duplication); deletes come from this collection.
+STOCK_AUDIT_COL = "stock_upload_audit"
+
+
+async def _emp_name_map(ids) -> Dict[str, str]:
+    """Resolve a set of employee_ids → display names in one query."""
+    wanted = {str(i) for i in ids if i}
+    if not wanted:
+        return {}
+    out: Dict[str, str] = {}
+    async for u in db.users.find({"employee_id": {"$in": list(wanted)}}, {"_id": 0, "employee_id": 1, "name": 1}):
+        out[str(u.get("employee_id"))] = u.get("name") or str(u.get("employee_id"))
+    return out
+
+
+async def _log_stock_delete(branch: str, date_iso: str, employee_id: str, files, codes, snapshot_count: int):
+    """Persist a delete event so the Audit Trail can show who removed what."""
+    from datetime import datetime, timezone
+    _GOLD = {"GJW", "GCGB"}
+    types = sorted({("GOLD" if c in _GOLD else "DIAMOND") for c in (codes or [])})
+    await db[STOCK_AUDIT_COL].insert_one({
+        "action": "delete",
+        "branch": branch,
+        "date": date_iso,
+        "files": [f for f in (files or []) if f],
+        "codes": list(codes or []),
+        "type_label": " + ".join("Gold" if t == "GOLD" else "Diamond" for t in types) or "—",
+        "employee_id": str(employee_id),
+        "at": datetime.now(timezone.utc).isoformat(),
+        "snapshot_count": int(snapshot_count or 0),
+    })
+
+
 # pt.126.5 — In `sales_invoices` almost all coins/bars are (mis)tagged as GJW
 # (product names like 'INGOT', '24 KARAT 99.9', '… GOLD COIN', 'GIFT COIN'),
 # while the Stock Summary Report separates them into the GCGB section. So GCGB
@@ -1937,6 +1975,7 @@ async def list_daily_current_stock(
                 "type": " + ".join("Gold" if t == "GOLD" else "Diamond" for t in ftypes),
                 "category_count": len(fe["codes"]),
                 "uploaded_by": fe.get("uploaded_by"),
+                "uploaded_at": fe.get("uploaded_at"),
             })
         files.sort(key=lambda x: x["name"])
         r["files"] = files
@@ -1944,6 +1983,17 @@ async def list_daily_current_stock(
         r["types"] = sorted(types)
         r["type_label"] = " + ".join("Gold" if t == "GOLD" else "Diamond" for t in sorted(types)) or "—"
         total_files += len(files)
+    # pt.128 — attribute each upload to the staff who did it (name + UAE time).
+    from helpers.date_fmt import fmt_ddmmyyyy_hhmm
+    _ids = {f.get("uploaded_by") for r in rows for f in r.get("files", [])}
+    _ids |= {r.get("uploaded_by") for r in rows}
+    _names = await _emp_name_map(_ids)
+    for r in rows:
+        r["uploaded_by_name"] = _names.get(str(r.get("uploaded_by")), r.get("uploaded_by") or "—")
+        r["uploaded_at_display"] = fmt_ddmmyyyy_hhmm(r.get("uploaded_at"))
+        for f in r.get("files", []):
+            f["uploaded_by_name"] = _names.get(str(f.get("uploaded_by")), f.get("uploaded_by") or "—")
+            f["uploaded_at_display"] = fmt_ddmmyyyy_hhmm(f.get("uploaded_at"))
     return {"snapshots": rows, "total": len(rows), "total_files": total_files,
             "can_delete": await _can_delete_stock_upload(employee_id)}
 
@@ -1968,6 +2018,103 @@ async def delete_daily_current_stock(
         iso = _date.fromisoformat(str(date)[:10]).isoformat()
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date. Expected YYYY-MM-DD.")
+    # pt.128 — capture what's being removed for the Audit Trail BEFORE deleting.
+    _victims = await db[DAILY_STOCK_COL].find(
+        {"branch": b, "date": iso}, {"_id": 0, "source_file": 1, "article_type": 1}
+    ).to_list(None)
+    _files = sorted({v.get("source_file") for v in _victims if v.get("source_file")})
+    _codes = sorted({v.get("article_type") for v in _victims if v.get("article_type")})
     res = await db[DAILY_STOCK_COL].delete_many({"branch": b, "date": iso})
+    if res.deleted_count:
+        await _log_stock_delete(b, iso, employee_id, _files, _codes, res.deleted_count)
     _clear_stock_turn_cache()
     return {"success": True, "deleted": res.deleted_count}
+
+
+@router.get("/stock-turn/daily-stock/audit")
+async def stock_upload_audit_trail(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    """Unified change log for the Stock Turn Upload History: UPLOAD events derived
+    live from the current snapshots + DELETE events from `stock_upload_audit`,
+    newest first, each attributed to the staff who did it. Branch-scoped exactly
+    like the upload list (cross-branch monitors see all)."""
+    from helpers.date_fmt import fmt_ddmmyyyy_hhmm
+    if str(employee_id) in STOCK_UPLOAD_HISTORY_ALL_IDS:
+        final = ({normalize_branch(b) for b in branch.split(",") if b.strip()} if branch else None)
+    else:
+        final, _ = await _stock_scope(employee_id, branch)
+    scope_branches = ([normalize_branch(x) for x in final] if final is not None else None)
+
+    d_from = d_to = None
+    if from_date and to_date:
+        d_from, d_to, _ = _parse_range(from_date, to_date)
+
+    def _iso(v):
+        if v is None:
+            return ""
+        return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+    _GOLD = {"GJW", "GCGB"}
+    events: List[dict] = []
+
+    # UPLOAD events — one per (branch, date, source_file) from the live snapshots.
+    up_q: Dict = {}
+    if scope_branches is not None:
+        up_q["branch"] = {"$in": scope_branches}
+    if d_from:
+        up_q["date"] = {"$gte": d_from, "$lte": d_to}
+    up_groups: Dict[tuple, dict] = {}
+    async for d in db[DAILY_STOCK_COL].find(
+        up_q, {"_id": 0, "branch": 1, "date": 1, "article_type": 1, "source_file": 1, "uploaded_by": 1, "uploaded_at": 1}
+    ):
+        key = (d.get("branch"), d.get("date"), d.get("source_file") or "(unnamed file)")
+        g = up_groups.setdefault(key, {"codes": set(), "uploaded_by": d.get("uploaded_by"), "at": ""})
+        if d.get("article_type"):
+            g["codes"].add(d["article_type"])
+        _a = _iso(d.get("uploaded_at"))
+        if _a > g["at"]:
+            g["at"] = _a
+        if not g.get("uploaded_by") and d.get("uploaded_by"):
+            g["uploaded_by"] = d.get("uploaded_by")
+    for (br, dt, fname), g in up_groups.items():
+        types = sorted({("GOLD" if c in _GOLD else "DIAMOND") for c in g["codes"]})
+        events.append({
+            "action": "upload", "branch": br, "date": dt, "date_display": _iso_to_ddmmyyyy(dt),
+            "files": [fname], "codes": sorted(g["codes"]),
+            "type_label": " + ".join("Gold" if t == "GOLD" else "Diamond" for t in types) or "—",
+            "employee_id": g["uploaded_by"], "_at": g["at"],
+        })
+
+    # DELETE events — from the audit collection.
+    del_q: Dict = {"action": "delete"}
+    if scope_branches is not None:
+        del_q["branch"] = {"$in": scope_branches}
+    if d_from:
+        del_q["date"] = {"$gte": d_from, "$lte": d_to}
+    async for d in db[STOCK_AUDIT_COL].find(del_q, {"_id": 0}).sort("at", -1).limit(limit):
+        events.append({
+            "action": "delete", "branch": d.get("branch"), "date": d.get("date"),
+            "date_display": _iso_to_ddmmyyyy(d.get("date")),
+            "files": d.get("files") or [], "codes": d.get("codes") or [],
+            "type_label": d.get("type_label") or "—",
+            "employee_id": d.get("employee_id"), "_at": d.get("at") or "",
+        })
+
+    events.sort(key=lambda e: e.get("_at") or "", reverse=True)
+    events = events[:limit]
+    names = await _emp_name_map({e.get("employee_id") for e in events})
+    for e in events:
+        e["by_name"] = names.get(str(e.get("employee_id")), e.get("employee_id") or "—")
+        e["at_display"] = fmt_ddmmyyyy_hhmm(e.get("_at"))
+        e["at_iso"] = e.pop("_at")
+    return {
+        "events": events,
+        "total": len(events),
+        "upload_count": sum(1 for e in events if e["action"] == "upload"),
+        "delete_count": sum(1 for e in events if e["action"] == "delete"),
+    }

@@ -24,6 +24,8 @@ let _stv_snaps_total_files = 0;
 let _st_uploads = [];          // pt.126.16 — upload history (shared by both views)
 let _st_uploads_total_files = 0;
 let _st_can_delete = false;    // pt.127 — caller may delete a snapshot (server-decided)
+let _st_audit = [];            // pt.128 — upload/delete change log events
+let _st_audit_counts = { upload: 0, delete: 0 };
 let _stv_branches = [];        // branch list for the upload picker
 let _stv_branch = '';          // selected branch for upload
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
@@ -219,6 +221,7 @@ async function _stvLoad() {
     if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
     else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
   } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
+  await _stLoadAudit('val');
   _stvRender();
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
@@ -310,6 +313,7 @@ function _stvRender() {
   });
 
   html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val', _st_can_delete);
+  html += _stAuditPanelHtml(_st_audit, _st_audit_counts, 'val');
   wrap.innerHTML = html;
 }
 function _stvUploadPick() {
@@ -429,7 +433,7 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
       ? (s.type_label || '').split(' + ').map(_stTypeBadge).join('')
       : (s.categories || []).map(c => c.code).join(', ');
     const fileList = (s.files && s.files.length)
-      ? s.files.map(f => '<div style="margin:1px 0"><span style="color:#334155">' + (f.name || '(unnamed)') + '</span> ' + _stTypeBadge(f.type || '') + '</div>').join('')
+      ? s.files.map(f => '<div style="margin:3px 0"><span style="color:#334155">' + (f.name || '(unnamed)') + '</span> ' + _stTypeBadge(f.type || '') + '<div style="font-size:10px;color:#94A3B8;margin-top:1px" data-testid="st-upload-by-' + scope + '-' + s.branch + '-' + s.date + '"><i class="fas fa-user" style="margin-right:3px"></i>' + (f.uploaded_by_name || '—') + (f.uploaded_at_display ? ' · ' + f.uploaded_at_display : '') + '</div></div>').join('')
       : '<span style="color:#94A3B8">' + (s.source_file || '—') + '</span>';
     h += '<tr style="border-top:1px solid #F1F5F9" data-testid="st-upload-row-' + scope + '-' + s.branch + '-' + s.date + '">'
       + '<td style="padding:8px 12px;font-weight:700;color:#1A1A2E">' + s.branch + '</td>'
@@ -443,6 +447,57 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
   });
   h += '</tbody></table></div></div>';
   return h;
+}
+
+// pt.128 — Audit Trail: a chronological change log (uploads + deletes) so
+// finance can trace who uploaded and who deleted each stock file. Collapsible
+// (native <details>) so it stays out of the way until opened.
+function _stAuditPanelHtml(events, counts, scope) {
+  events = events || [];
+  counts = counts || {};
+  scope = scope || 'std';
+  if (!events.length) return '';
+  const rows = events.map(e => {
+    const isDel = e.action === 'delete';
+    const c = isDel
+      ? { bg: '#FEE2E2', fg: '#B91C1C', ic: 'trash-can', label: 'Deleted' }
+      : { bg: '#DCFCE7', fg: '#15803D', ic: 'file-arrow-up', label: 'Uploaded' };
+    const files = (e.files || []).join(', ');
+    return '<tr style="border-top:1px solid #F1F5F9" data-testid="st-audit-row-' + scope + '-' + e.action + '-' + e.branch + '-' + e.date + '">'
+      + '<td style="padding:7px 12px"><span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;border-radius:999px;padding:2px 9px;background:' + c.bg + ';color:' + c.fg + '"><i class="fas fa-' + c.ic + '"></i>' + c.label + '</span></td>'
+      + '<td style="padding:7px 12px;font-weight:700;color:#1A1A2E">' + e.branch + '</td>'
+      + '<td style="padding:7px 12px">' + (e.date_display || '') + '</td>'
+      + '<td style="padding:7px 12px">' + (e.type_label || '—') + '</td>'
+      + '<td style="padding:7px 12px;color:#475569">' + (files || '—') + '</td>'
+      + '<td style="padding:7px 12px;color:#1A1A2E;font-weight:600">' + (e.by_name || '—') + '</td>'
+      + '<td style="padding:7px 12px;color:#64748B;white-space:nowrap">' + (e.at_display || '') + '</td></tr>';
+  }).join('');
+  const nu = counts.upload || 0, nd = counts.delete || 0;
+  return '<details data-testid="st-audit-panel-' + scope + '" style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px">'
+    + '<summary style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;cursor:pointer;display:flex;align-items:center;justify-content:space-between">'
+    + '<span><i class="fas fa-clock-rotate-left" style="margin-right:7px;color:#C04365"></i>Audit Trail <span style="font-weight:600;color:#94A3B8;font-size:11px">— who uploaded / deleted each file</span></span>'
+    + '<span data-testid="st-audit-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + nu + ' upload' + (nu === 1 ? '' : 's') + ' · ' + nd + ' delete' + (nd === 1 ? '' : 's') + '</span></summary>'
+    + '<div style="overflow-x:auto;border-top:1px solid #F1F5F9"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:840px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
+    + '<th style="padding:8px 12px">Change</th><th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Stock Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px">By</th><th style="padding:8px 12px">When (UAE)</th></tr></thead><tbody>'
+    + rows + '</tbody></table></div></details>';
+}
+
+async function _stLoadAudit(scope) {
+  // Fetch the change log for the current window/branch. scope 'std' honours the
+  // date range + branch picker; 'val' matches the value view's all-time list.
+  try {
+    const ap = new URLSearchParams({ employee_id: _stEid() });
+    if (scope === 'std') {
+      ap.set('from_date', _st_from); ap.set('to_date', _st_to);
+      if (_st_branch && _st_branch !== 'all') ap.set('branch', _st_branch);
+    }
+    const ares = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/audit?' + ap.toString());
+    if (ares.ok) {
+      const aj = await ares.json();
+      _st_audit = aj.events || [];
+      _st_audit_counts = { upload: aj.upload_count || 0, delete: aj.delete_count || 0 };
+    } else { _st_audit = []; _st_audit_counts = { upload: 0, delete: 0 }; }
+  } catch (e) { _st_audit = []; _st_audit_counts = { upload: 0, delete: 0 }; }
 }
 
 
@@ -483,6 +538,7 @@ async function _stLoad() {
       if (lres.ok) { const lj = await lres.json(); _st_uploads = lj.snapshots || []; _st_uploads_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
       else { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
     } catch (e) { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
+    await _stLoadAudit('std');
     _stRender();
   } catch (e) {
     if (body) body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load stock turn: ' + e.message + '</div>';
@@ -513,6 +569,7 @@ function _stRender() {
     // pt.127 — still surface the Upload History even with no branch sales, so
     // cross-branch monitors (e.g. Bimal at HO) can see what's been uploaded.
     body.innerHTML = _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std', _st_can_delete)
+      + _stAuditPanelHtml(_st_audit, _st_audit_counts, 'std')
       + '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-empty">No sales data in this range for your branches.</div>';
     return;
   }
@@ -588,6 +645,7 @@ function _stRender() {
 
   // pt.126.16 — Upload History (how many files, which branch/date, Gold vs Diamond).
   html += _stUploadsPanelHtml(_st_uploads, _st_uploads_total_files, 'std', _st_can_delete);
+  html += _stAuditPanelHtml(_st_audit, _st_audit_counts, 'std');
 
   branches.forEach(b => {
     const _gGoals = d.turn_goals || {};
