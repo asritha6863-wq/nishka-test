@@ -79,9 +79,13 @@ async def resolve_module_scope(
         view_all = "view_all" in acts
 
     if role in ALL_ACCESS_ROLES or view_all:
-        return ("all", None)
+        # pt.129 — Managers are STORE-scoped for CRM (see only their branch's
+        # leads), though they stay all-access for tasks/helpdesk. A manager
+        # explicitly granted view_all still sees everything.
+        if not (module == "crm" and role == "manager" and not view_all):
+            return ("all", None)
 
-    if role in BRANCH_SCOPE_ROLES:
+    if role in BRANCH_SCOPE_ROLES or (module == "crm" and role == "manager"):
         branches = await get_user_allowed_branches(db, employee_id)
         if branches is None:
             return ("all", None)

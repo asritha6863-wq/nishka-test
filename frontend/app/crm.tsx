@@ -355,7 +355,7 @@ export default function CRMPage() {
   const [showContactModal, setShowContactModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState<'leads' | 'contacts' | null>(null);
   const [contactDetail, setContactDetail] = useState<any>(null);
-  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
+  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
   const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
   const [stageFilter, setStageFilter] = useState('all');
   const [ownFilter, setOwnFilter] = useState<'all' | 'assigned' | 'created'>('all');
@@ -365,6 +365,11 @@ export default function CRMPage() {
   const [assignStaff, setAssignStaff] = useState<any[]>([]);
   const [assignSearch, setAssignSearch] = useState('');
   const [assignLoading, setAssignLoading] = useState(false);
+  // pt.129 — Store (branch) + owner assignment on create, and branch-wise filter.
+  const [branches, setBranches] = useState<any[]>([]);
+  const [leadStaff, setLeadStaff] = useState<any[]>([]);
+  const [leadStaffLoading, setLeadStaffLoading] = useState(false);
+  const [branchFilter, setBranchFilter] = useState<string>('all');
 
   const load = useCallback(async () => {
     const eid = user?.employee_id || '';
@@ -381,12 +386,14 @@ export default function CRMPage() {
       setFollowUps(fuRes.data);
       setStale(staleRes.data);
 
-      const [leadsRes, contactsRes] = await Promise.all([
+      const [leadsRes, contactsRes, brRes] = await Promise.all([
         api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
         api.get(`/crm/contacts?limit=200${q ? '&' + q : ''}`),
+        api.get('/branches'),
       ]);
       setLeads(leadsRes.data.leads || []);
       setContacts(contactsRes.data.contacts || []);
+      setBranches(Array.isArray(brRes.data) ? brRes.data : []);
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -415,13 +422,40 @@ export default function CRMPage() {
       await api.post('/crm/leads', {
         ...leadForm, contact_phone: phone, estimated_value: parseFloat(leadForm.estimated_value) || 0,
         next_follow_up: leadForm.next_follow_up || null,
-        branch: user?.branch_id || '', created_by: user?.employee_id,
-        created_by_name: user?.name, assigned_to: user?.employee_id, assigned_to_name: user?.name,
+        branch: leadForm.branch || user?.branch_id || '', created_by: user?.employee_id,
+        created_by_name: user?.name,
+        assigned_to: leadForm.assigned_to || user?.employee_id,
+        assigned_to_name: leadForm.assigned_to_name || user?.name,
       });
       setShowLeadModal(false);
-      setLeadForm({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '' });
+      setLeadForm({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
       load();
     } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
+  };
+
+  // pt.129 — open the New Lead modal defaulting the store to the user's own
+  // branch, and load that store's assignable staff for the owner picker.
+  const loadLeadStaff = async (branch: string) => {
+    setLeadStaffLoading(true);
+    try {
+      const parts = [`employee_id=${encodeURIComponent(user?.employee_id || '')}`];
+      if (branch) parts.push(`branch=${encodeURIComponent(branch)}`);
+      const res = await api.get(`/crm/assignable-staff?${parts.join('&')}`);
+      setLeadStaff(res.data?.staff || []);
+    } catch { setLeadStaff([]); } finally { setLeadStaffLoading(false); }
+  };
+  const openLeadModal = () => {
+    const b = user?.branch_id || '';
+    setLeadForm(f => ({ ...f, branch: b, assigned_to: '', assigned_to_name: '' }));
+    setShowLeadModal(true);
+    loadLeadStaff(b);
+  };
+  const selectLeadBranch = (b: string) => {
+    setLeadForm(f => ({ ...f, branch: b, assigned_to: '', assigned_to_name: '' }));
+    loadLeadStaff(b);
+  };
+  const selectLeadAssignee = (s: any) => {
+    setLeadForm(f => ({ ...f, assigned_to: s.employee_id, assigned_to_name: s.name }));
   };
 
   const createContact = async () => {
@@ -529,7 +563,11 @@ export default function CRMPage() {
     : ownFilter === 'created'
     ? leads.filter(l => l.created_by === eid)
     : leads;
-  const filteredLeads = stageFilter === 'all' ? ownScoped : ownScoped.filter(l => l.stage === stageFilter);
+  // pt.129 — branch-wise view: filter the (own-scoped) pipeline by store.
+  const leadBranches = Array.from(new Set(leads.map((l: any) => l.branch).filter(Boolean))).sort() as string[];
+  const showBranchFilter = leadBranches.length > 1;
+  const branchScoped = branchFilter === 'all' ? ownScoped : ownScoped.filter((l: any) => l.branch === branchFilter);
+  const filteredLeads = stageFilter === 'all' ? branchScoped : branchScoped.filter(l => l.stage === stageFilter);
   const overdueCount = followUps?.total_overdue || 0;
   // Total "needs attention" for the tab badge = overdue follow-ups + unassigned + stale.
   const attentionCount = overdueCount + (stale?.total_unassigned || 0) + (stale?.total_stale || 0);
@@ -596,12 +634,28 @@ export default function CRMPage() {
                 </TouchableOpacity>
               ))}
             </View>
+            {/* pt.129 — branch-wise filter (shown when leads span 2+ stores) */}
+            {showBranchFilter && (
+              <ScrollView horizontal showsScrollIndicator={false} style={{ marginBottom: 10 }}>
+                <TouchableOpacity onPress={() => setBranchFilter('all')} style={[styles.pill, branchFilter === 'all' && styles.pillActive]} testID="crm-branch-filter-all">
+                  <Text style={[styles.pillText, branchFilter === 'all' && styles.pillTextActive]}>All Stores ({ownScoped.length})</Text>
+                </TouchableOpacity>
+                {leadBranches.map((b: string) => {
+                  const n = ownScoped.filter((l: any) => l.branch === b).length;
+                  return (
+                    <TouchableOpacity key={b} onPress={() => setBranchFilter(b)} style={[styles.pill, branchFilter === b && styles.pillActive]} testID={`crm-branch-filter-${b}`}>
+                      <Text style={[styles.pillText, branchFilter === b && styles.pillTextActive]}>{b} ({n})</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
             <ScrollView horizontal showsScrollIndicator={false} style={{ marginBottom: 12 }}>
               <TouchableOpacity onPress={() => setStageFilter('all')} style={[styles.pill, stageFilter === 'all' && styles.pillActive]}>
-                <Text style={[styles.pillText, stageFilter === 'all' && styles.pillTextActive]}>All ({ownScoped.length})</Text>
+                <Text style={[styles.pillText, stageFilter === 'all' && styles.pillTextActive]}>All ({branchScoped.length})</Text>
               </TouchableOpacity>
               {(config?.lead_stages || []).map((s: string) => {
-                const count = ownScoped.filter(l => l.stage === s).length;
+                const count = branchScoped.filter(l => l.stage === s).length;
                 return (
                   <TouchableOpacity key={s} onPress={() => setStageFilter(s)} style={[styles.pill, stageFilter === s && { ...styles.pillActive, backgroundColor: STAGE_COLORS[s] }]}>
                     <Text style={[styles.pillText, stageFilter === s && styles.pillTextActive]}>{s.charAt(0).toUpperCase() + s.slice(1)} ({count})</Text>
@@ -614,7 +668,7 @@ export default function CRMPage() {
                 onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} onAssign={openAssign} />
             ))}
             {filteredLeads.length === 0 && <Text style={styles.emptyText}>No leads found</Text>}
-            <TouchableOpacity style={styles.fab} onPress={() => setShowLeadModal(true)} data-testid="crm-add-lead">
+            <TouchableOpacity style={styles.fab} onPress={openLeadModal} data-testid="crm-add-lead">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -679,6 +733,28 @@ export default function CRMPage() {
                   </TouchableOpacity>
                 ))}
               </View>
+              <Text style={styles.formLabel}>Store *</Text>
+              <View style={styles.chipRow}>
+                {branches.map((b: any) => (
+                  <TouchableOpacity key={b.branch_id} onPress={() => selectLeadBranch(b.branch_id)} style={[styles.chip, leadForm.branch === b.branch_id && styles.chipActive]} testID={`lead-branch-${b.branch_id}`}>
+                    <Text style={[styles.chipText, leadForm.branch === b.branch_id && { color: '#fff' }]}>{b.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.formLabel}>Assign To (follow-up owner)</Text>
+              {leadStaffLoading ? (
+                <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Loading staff…</Text>
+              ) : leadStaff.length === 0 ? (
+                <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>No assignable staff for this store</Text>
+              ) : (
+                <View style={styles.chipRow}>
+                  {leadStaff.map((s: any) => (
+                    <TouchableOpacity key={s.employee_id} onPress={() => selectLeadAssignee(s)} style={[styles.chip, leadForm.assigned_to === s.employee_id && styles.chipActive]} testID={`lead-assignee-${s.employee_id}`}>
+                      <Text style={[styles.chipText, leadForm.assigned_to === s.employee_id && { color: '#fff' }]}>{s.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
               <Text style={styles.formLabel}>Product Interest</Text>
               <TextInput style={styles.formInput} value={leadForm.product_interest} onChangeText={v => setLeadForm({ ...leadForm, product_interest: v })} placeholder="e.g. 22K Gold, Diamond" />
               <Text style={styles.formLabel}>Estimated Value (AED)</Text>

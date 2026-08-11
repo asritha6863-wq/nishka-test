@@ -10,6 +10,11 @@ const CRM_STAGES = {new:'#6B7280',contacted:'#3B82F6',qualified:'#8B5CF6',propos
 const CRM_PRIORITIES = {hot:'#EF4444',warm:'#F59E0B',cold:'#6B7280'};
 const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','Exhibition','Phone Call','Other'];
 
+// pt.129 — Store (branch) + owner assignment for leads.
+let _crmBranches = [];      // active stores for the Store picker / branch filter
+let _crmAssignStaff = [];   // staff of the currently-selected store (assignee picker)
+function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
+
 // Date formatting helper: YYYY-MM-DD → DD/MM/YYYY
 function crmFmtDate(dateStr) {
   if (!dateStr || dateStr === '-') return '-';
@@ -25,10 +30,11 @@ function crmAutoPhone(phone) { var p = phone.trim().replace(/\s/g,''); if (p && 
 async function renderCRMAdmin(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading CRM...</p></div>';
   try {
-    const [dashRes, leadsRes, contactsRes] = await Promise.all([
-      fetch(API+'/crm/dashboard'),
-      fetch(API+'/crm/leads?limit=200'),
-      fetch(API+'/crm/contacts?limit=200')
+    const [dashRes, leadsRes, contactsRes, brRes] = await Promise.all([
+      fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/contacts?limit=200&employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/branches')
     ]);
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
@@ -37,6 +43,8 @@ async function renderCRMAdmin(c) {
     const ct = await contactsRes.json();
     _crmContacts = ct.contacts || [];
     _crmContactsTotal = ct.total || 0;
+    try { _crmBranches = await brRes.json(); } catch(e) { _crmBranches = []; }
+    if (!Array.isArray(_crmBranches)) _crmBranches = [];
   } catch(e) {
     c.innerHTML = '<div class="card"><h3 style="color:red">Error loading CRM</h3><p>'+e.message+'</p></div>';
     return;
@@ -143,19 +151,24 @@ function crmLeadsView() {
   html += '<select id="crm-lead-priority" onchange="crmFilterLeads()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Priorities</option>';
   ['hot','warm','cold'].forEach(p => { html += '<option value="'+p+'">'+p.charAt(0).toUpperCase()+p.slice(1)+'</option>'; });
   html += '</select>';
+  html += '<select id="crm-lead-branch" data-testid="crm-lead-branch-filter" onchange="crmFilterLeads()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Stores</option>';
+  _crmBranches.forEach(b => { html += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
+  html += '</select>';
   html += '<span style="font-size:12px;color:#888;margin-left:auto" id="crm-lead-count">'+_crmLeads.length+' leads</span>';
   html += '</div>';
 
   // Table
   html += '<div class="card" style="overflow-x:auto"><table id="crm-leads-table" style="width:100%;border-collapse:collapse;font-size:13px" data-testid="crm-leads-table">';
-  html += '<tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Lead</th><th style="padding:10px 8px;text-align:left">Contact</th><th style="padding:10px 8px;text-align:left">Source</th><th style="padding:10px 8px;text-align:left">Stage</th><th style="padding:10px 8px;text-align:left">Priority</th><th style="padding:10px 8px;text-align:left">Value</th><th style="padding:10px 8px;text-align:left">Follow-up</th><th style="padding:10px 8px;text-align:left">Actions</th></tr>';
+  html += '<tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Lead</th><th style="padding:10px 8px;text-align:left">Contact</th><th style="padding:10px 8px;text-align:left">Store</th><th style="padding:10px 8px;text-align:left">Owner</th><th style="padding:10px 8px;text-align:left">Source</th><th style="padding:10px 8px;text-align:left">Stage</th><th style="padding:10px 8px;text-align:left">Priority</th><th style="padding:10px 8px;text-align:left">Value</th><th style="padding:10px 8px;text-align:left">Follow-up</th><th style="padding:10px 8px;text-align:left">Actions</th></tr>';
   _crmLeads.forEach(l => {
     const sColor = CRM_STAGES[l.stage] || '#999';
     const pColor = CRM_PRIORITIES[l.priority] || '#999';
     const overdue = l.next_follow_up && l.next_follow_up < new Date().toISOString().slice(0,10) && !['won','lost'].includes(l.stage);
-    html += '<tr data-search="'+((l.title||'')+' '+(l.contact_name||'')+' '+(l.contact_phone||'')+' '+(l.source||'')+' '+(l.stage||'')+' '+(l.priority||'')).toLowerCase()+'" data-stage="'+(l.stage||'')+'" data-priority="'+(l.priority||'')+'" style="border-bottom:1px solid #f0f0f0">';
+    html += '<tr data-search="'+((l.title||'')+' '+(l.contact_name||'')+' '+(l.contact_phone||'')+' '+(l.source||'')+' '+(l.stage||'')+' '+(l.priority||'')+' '+(l.branch||'')+' '+(l.assigned_to_name||'')).toLowerCase()+'" data-stage="'+(l.stage||'')+'" data-priority="'+(l.priority||'')+'" data-branch="'+(l.branch||'')+'" style="border-bottom:1px solid #f0f0f0">';
     html += '<td style="padding:8px"><div style="font-weight:600">'+l.title+'</div><div style="font-size:11px;color:#888">'+l.lead_id+'</div></td>';
     html += '<td style="padding:8px"><div>'+l.contact_name+'</div><div style="font-size:11px;color:#888">'+(l.contact_phone||'-')+'</div></td>';
+    html += '<td style="padding:8px;font-size:12px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:#EEF2FF;color:#4361EE;font-weight:600">'+(l.branch||'-')+'</span></td>';
+    html += '<td style="padding:8px;font-size:12px">'+(l.assigned_to_name || '<span style="color:#EF4444">Unassigned</span>')+'</td>';
     html += '<td style="padding:8px;font-size:12px">'+(l.source||'-')+'</td>';
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+sColor+'20;color:'+sColor+';font-weight:600;text-transform:capitalize">'+l.stage+'</span></td>';
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:capitalize">'+l.priority+'</span></td>';
@@ -166,7 +179,7 @@ function crmLeadsView() {
     html += '<button onclick="crmDeleteLead(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
     html += '</div></td></tr>';
   });
-  if (_crmLeads.length === 0) html += '<tr><td colspan="8" style="padding:30px;text-align:center;color:#999">No leads found</td></tr>';
+  if (_crmLeads.length === 0) html += '<tr><td colspan="10" style="padding:30px;text-align:center;color:#999">No leads found</td></tr>';
   html += '</table></div>';
 
   return html;
@@ -176,12 +189,15 @@ function crmFilterLeads() {
   const q = (document.getElementById('crm-lead-search').value||'').toLowerCase().trim();
   const stage = document.getElementById('crm-lead-stage').value;
   const priority = document.getElementById('crm-lead-priority').value;
+  const branchEl = document.getElementById('crm-lead-branch');
+  const branch = branchEl ? branchEl.value : '';
   let count = 0;
   document.querySelectorAll('#crm-leads-table tr[data-search]').forEach(row => {
     const text = row.getAttribute('data-search');
     const rs = row.getAttribute('data-stage');
     const rp = row.getAttribute('data-priority');
-    const show = (!q || text.includes(q)) && (!stage || rs === stage) && (!priority || rp === priority);
+    const rb = row.getAttribute('data-branch');
+    const show = (!q || text.includes(q)) && (!stage || rs === stage) && (!priority || rp === priority) && (!branch || rb === branch);
     row.style.display = show ? '' : 'none';
     if (show) count++;
   });
@@ -265,6 +281,18 @@ function crmShowLeadModal(editId) {
   CRM_SOURCES.forEach(s => { html += '<option value="'+s+'" '+((lead&&lead.source===s)?'selected':'')+'>'+s+'</option>'; });
   html += '</select></div></div>';
 
+  // pt.129 — Store (branch) + follow-up owner
+  var _defBranch = (lead && lead.branch) ? lead.branch : ((typeof currentUser!=='undefined'&&currentUser) ? (currentUser.branch_id||'') : '');
+  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store *</label>';
+  html += '<select id="crm-l-branch" data-testid="crm-l-branch" onchange="crmOnLeadBranchChange()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  var _brSeen = {};
+  _crmBranches.forEach(function(b){ _brSeen[b.branch_id]=1; html += '<option value="'+b.branch_id+'" '+(_defBranch===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
+  if (_defBranch && !_brSeen[_defBranch]) html += '<option value="'+_defBranch+'" selected>'+_defBranch+'</option>';
+  html += '</select></div>';
+  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign To (follow-up owner)</label>';
+  html += '<select id="crm-l-assignee" data-testid="crm-l-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Loading staff…</option></select></div></div>';
+
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Stage</label>';
   html += '<select id="crm-l-stage" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
@@ -294,6 +322,32 @@ function crmShowLeadModal(editId) {
 
   html += '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
+  crmLoadAssignStaff(_defBranch, lead ? (lead.assigned_to||'') : '');
+}
+
+// pt.129 — load assignable staff for the chosen store into the assignee picker
+async function crmLoadAssignStaff(branch, selectedId) {
+  const sel = document.getElementById('crm-l-assignee');
+  if (sel) sel.innerHTML = '<option value="">Loading staff…</option>';
+  try {
+    const p = new URLSearchParams({ employee_id: _crmEid() });
+    if (branch) p.set('branch', branch);
+    const res = await fetch(API+'/crm/assignable-staff?'+p.toString());
+    const d = await res.json();
+    _crmAssignStaff = d.staff || [];
+  } catch(e) { _crmAssignStaff = []; }
+  const s2 = document.getElementById('crm-l-assignee');
+  if (!s2) return;
+  let opts = '<option value="">— Unassigned —</option>';
+  _crmAssignStaff.forEach(function(st){
+    const nm = (st.name||st.employee_id||'').replace(/"/g,'&quot;');
+    opts += '<option value="'+st.employee_id+'" data-name="'+nm+'" '+(String(st.employee_id)===String(selectedId||'')?'selected':'')+'>'+(st.name||st.employee_id)+' ('+st.employee_id+')</option>';
+  });
+  s2.innerHTML = opts;
+}
+function crmOnLeadBranchChange() {
+  const b = document.getElementById('crm-l-branch');
+  crmLoadAssignStaff(b ? b.value : '', '');
 }
 
 async function crmSaveLead(editId) {
@@ -305,6 +359,11 @@ async function crmSaveLead(editId) {
   if (phone) { phone = crmAutoPhone(phone); if (!crmIsPhoneValid(phone)) return alert('Phone must be valid with country code (e.g. +971501234567)'); }
   var valStr = document.getElementById('crm-l-value').value;
   if (valStr && isNaN(parseFloat(valStr))) return alert('Estimated Value must be a number');
+
+  const brSel = document.getElementById('crm-l-branch');
+  const aSel = document.getElementById('crm-l-assignee');
+  const aId = aSel ? aSel.value : '';
+  const aName = (aSel && aSel.selectedOptions[0]) ? (aSel.selectedOptions[0].getAttribute('data-name') || '') : '';
 
   const body = {
     title: title,
@@ -320,7 +379,9 @@ async function crmSaveLead(editId) {
     notes: document.getElementById('crm-l-notes').value.trim() || null,
     created_by: currentUser.employee_id,
     created_by_name: currentUser.name,
-    branch: currentUser.branch_id || null
+    branch: (brSel ? brSel.value : (currentUser.branch_id || '')) || null,
+    assigned_to: aId || '',
+    assigned_to_name: aName || ''
   };
 
   try {
@@ -416,9 +477,9 @@ function crmCloseModal() {
 async function crmReload() {
   try {
     const [dashRes, leadsRes, contactsRes] = await Promise.all([
-      fetch(API+'/crm/dashboard'),
-      fetch(API+'/crm/leads?limit=200'),
-      fetch(API+'/crm/contacts?limit=200')
+      fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/contacts?limit=200&employee_id='+encodeURIComponent(_crmEid()))
     ]);
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();

@@ -10,6 +10,9 @@
 |------|------------|----------|--------|-------|
 | SuperAdmin | superadmin | 25101986 | ALL | Manually set 2026-06-09 (was `1`, no DOB). Same account for frontend + portal. Email: javeed@nishkajewellery.com |
 | Chairman | 001 | 21051983 | HO | NISHIN THASLIM — DOB 21/05/1983 |
+| CRM Incharge | 149 | 12121999 | HO | ZEBA NAFEESA — role=employee, `crm_view_all=True` → sees ALL branches' leads. DOB 12/12/1999. Uses the MOBILE app (no portal_access). |
+| CRM Incharge | 064 | 14051991 | HO | KEERTHI MOHAN — role=employee, `crm_view_all=True` → all-branch CRM view. DOB 14/05/1991. |
+| CRM Assignee (ref) | 038 | 19061999? | KARAMA | DEEKSHITHA PRABHU — role=employee. Example lead assignee ("Dikshita"). Sees only leads assigned to / created by her (own scope). |
 | COO | 006 | 01061985 | HO | VIBIN — DOB 01/06/1985 |
 | COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
 | Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
