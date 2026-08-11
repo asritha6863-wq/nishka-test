@@ -13,7 +13,23 @@ const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','E
 // pt.129 — Store (branch) + owner assignment for leads.
 let _crmBranches = [];      // active stores for the Store picker / branch filter
 let _crmAssignStaff = [];   // staff of the currently-selected store (assignee picker)
+// pt.130 — idle-lead alerts + monthly leaderboard + WhatsApp quick-add
+let _crmAlerts = [];
+let _crmLeaderboard = null;
+let _crmWaText = '';
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
+
+async function _crmLoadExtras() {
+  const eid = encodeURIComponent(_crmEid());
+  try {
+    const [alertRes, lbRes] = await Promise.all([
+      fetch(API+'/crm/stale-leads?days=3&employee_id='+eid),
+      fetch(API+'/crm/leaderboard?employee_id='+eid),
+    ]);
+    const a = await alertRes.json(); _crmAlerts = a.stale || [];
+    _crmLeaderboard = await lbRes.json();
+  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; }
+}
 
 // Date formatting helper: YYYY-MM-DD → DD/MM/YYYY
 function crmFmtDate(dateStr) {
@@ -45,6 +61,7 @@ async function renderCRMAdmin(c) {
     _crmContactsTotal = ct.total || 0;
     try { _crmBranches = await brRes.json(); } catch(e) { _crmBranches = []; }
     if (!Array.isArray(_crmBranches)) _crmBranches = [];
+    await _crmLoadExtras();
   } catch(e) {
     c.innerHTML = '<div class="card"><h3 style="color:red">Error loading CRM</h3><p>'+e.message+'</p></div>';
     return;
@@ -62,6 +79,7 @@ function crmRenderPage(c) {
   html += '<button class="btn '+(_crmView==='contacts'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-contacts" onclick="_crmView=\'contacts\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Contacts ('+_crmContactsTotal+')</button>';
   html += '<div style="margin-left:auto;display:flex;gap:6px">';
   html += '<button class="btn btn-primary" data-testid="crm-add-lead" onclick="crmShowLeadModal()" style="padding:7px 16px;font-size:13px">+ New Lead</button>';
+  html += '<button class="btn" data-testid="crm-wa-quickadd" onclick="crmShowWhatsApp()" style="padding:7px 14px;font-size:13px;background:#25D366;color:#fff;border:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>From WhatsApp</button>';
   html += '<button class="btn btn-outline" data-testid="crm-add-contact" onclick="crmShowContactModal()" style="padding:7px 16px;font-size:13px">+ New Contact</button>';
   if (_crmView === 'leads') {
     html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
@@ -82,6 +100,24 @@ function crmRenderPage(c) {
 function crmDashboardView() {
   const d = _crmDash;
   let html = '';
+
+  // pt.130 — Idle Leads alert: assigned leads untouched 3+ days
+  const alerts = _crmAlerts || [];
+  if (alerts.length > 0) {
+    html += '<div data-testid="crm-idle-alert" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:16px;margin-bottom:20px">';
+    html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><i class="fas fa-triangle-exclamation" style="color:#DC2626;font-size:18px"></i>';
+    html += '<span style="font-size:16px;font-weight:800;color:#B91C1C">'+alerts.length+' lead'+(alerts.length>1?'s':'')+' need follow-up</span></div>';
+    html += '<div style="font-size:12px;color:#7F1D1D;margin-bottom:10px">Assigned but untouched for 3+ days — nudge the owner before it slips.</div>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+    alerts.slice(0,8).forEach(l => {
+      html += '<tr data-testid="crm-idle-row-'+l.lead_id+'" style="border-top:1px solid #FDE2E2">';
+      html += '<td style="padding:6px 8px"><div style="font-weight:700;color:#1A1A2E">'+(l.title||l.contact_name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(l.assigned_to_name||'Unassigned')+' · '+(l.branch||'—')+'</div></td>';
+      html += '<td style="padding:6px 8px;text-align:right"><span style="background:#DC2626;color:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">'+(l.idle_days||0)+'d idle</span></td></tr>';
+    });
+    html += '</tbody></table>';
+    if (alerts.length > 8) html += '<div style="font-size:12px;color:#B91C1C;font-weight:700;margin-top:6px">+'+(alerts.length-8)+' more</div>';
+    html += '</div>';
+  }
 
   // Stats cards
   html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px">';
@@ -130,6 +166,41 @@ function crmDashboardView() {
     }
   });
   html += '</div></div>';
+
+  // pt.130 — Store & Salesperson Leaderboard (Won this month)
+  const lb = _crmLeaderboard || {};
+  const stores = lb.stores || [];
+  const people = lb.salespeople || [];
+  html += '<div class="card" data-testid="crm-leaderboard" style="margin-bottom:20px"><h3 style="font-size:15px;margin-bottom:12px;color:#C04365"><i class="fas fa-trophy" style="color:#D4AF37;margin-right:6px"></i>Leaderboard — Won this month ('+(lb.month||'')+')</h3>';
+  if (stores.length === 0) {
+    html += '<p style="color:#999;font-size:13px">No leads won yet this month.</p>';
+  } else {
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+    // Stores
+    html += '<div><h4 style="font-size:12px;text-transform:uppercase;color:#888;margin-bottom:8px">Top Stores</h4>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+    stores.forEach((s,i) => {
+      html += '<tr data-testid="crm-lb-store-'+s.branch+'" style="border-bottom:1px solid #f0f0f0">';
+      html += '<td style="padding:6px 4px;width:22px;font-weight:800;color:#D4AF37">'+(i+1)+'</td>';
+      html += '<td style="padding:6px 4px;font-weight:700">'+s.branch+'</td>';
+      html += '<td style="padding:6px 4px;text-align:right;color:#10B981;font-weight:700">'+s.won_count+' won</td>';
+      html += '<td style="padding:6px 4px;text-align:right;color:#666">'+Math.round(s.won_value).toLocaleString()+' AED</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    // Salespeople
+    html += '<div><h4 style="font-size:12px;text-transform:uppercase;color:#888;margin-bottom:8px">Top Salespeople</h4>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+    people.forEach((p,i) => {
+      html += '<tr data-testid="crm-lb-person-'+p.employee_id+'" style="border-bottom:1px solid #f0f0f0">';
+      html += '<td style="padding:6px 4px;width:22px;font-weight:800;color:#D4AF37">'+(i+1)+'</td>';
+      html += '<td style="padding:6px 4px"><div style="font-weight:700">'+p.name+'</div><div style="font-size:11px;color:#94A3B8">'+p.branch+'</div></td>';
+      html += '<td style="padding:6px 4px;text-align:right;color:#10B981;font-weight:700">'+p.won_count+' won</td>';
+      html += '<td style="padding:6px 4px;text-align:right;color:#666">'+Math.round(p.won_value).toLocaleString()+' AED</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '</div>';
+  }
+  html += '</div>';
 
   return html;
 }
@@ -256,29 +327,67 @@ function crmFilterContacts() {
   if (el) el.textContent = count + ' of ' + _crmContacts.length + ' contacts';
 }
 
+// ==================== WHATSAPP QUICK-ADD (pt.130) ====================
+function crmParseWhatsApp(text) {
+  var t = (text || '').trim();
+  var m = t.match(/(\+?\d[\d\s\-]{6,16}\d)/);
+  var phone = m ? m[0].replace(/[\s\-]/g, '') : '';
+  if (phone && phone.indexOf('+') !== 0 && phone.length >= 9) phone = '+' + phone.replace(/^0+/, '');
+  var requirement = t.replace(m ? m[0] : '', '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return { phone: phone, requirement: requirement };
+}
+function crmShowWhatsApp() {
+  _crmWaText = '';
+  var html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseWa()" id="crm-wa-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:500px;max-width:95vw;padding:26px" data-testid="crm-wa-modal">';
+  html += '<h3 style="margin-bottom:6px;color:#128C7E"><i class="fab fa-whatsapp" style="margin-right:6px"></i>New Lead from WhatsApp</h3>';
+  html += '<p style="font-size:12px;color:#888;margin-bottom:12px">Paste the enquiry — we\'ll auto-fill the phone and requirement.</p>';
+  html += '<textarea id="crm-wa-text" data-testid="crm-wa-text" rows="5" placeholder="e.g. Hi, I want a 22K gold bangle set. My number is +971 50 123 4567" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical"></textarea>';
+  html += '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">';
+  html += '<button class="btn btn-outline" onclick="crmCloseWa()">Cancel</button>';
+  html += '<button class="btn btn-primary" data-testid="crm-wa-continue" onclick="crmStartWaLead()">Continue</button>';
+  html += '</div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+function crmCloseWa() { var m = document.getElementById('crm-wa-modal'); if (m) m.remove(); }
+function crmStartWaLead() {
+  var text = (document.getElementById('crm-wa-text') || {}).value || '';
+  var parsed = crmParseWhatsApp(text);
+  crmCloseWa();
+  crmShowLeadModal(null, {
+    title: parsed.requirement ? parsed.requirement.slice(0, 60) : 'WhatsApp enquiry',
+    contact_phone: parsed.phone,
+    source: 'WhatsApp',
+    product_interest: parsed.requirement,
+    notes: text.trim(),
+  });
+}
+
 // ==================== LEAD MODAL ====================
-function crmShowLeadModal(editId) {
+function crmShowLeadModal(editId, prefill) {
   const lead = editId ? _crmLeads.find(l => l.lead_id === editId) : null;
+  const pf = prefill || {};
 
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
   html += '<div style="background:#fff;border-radius:14px;width:600px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-lead-modal">';
   html += '<h3 style="margin-bottom:18px;color:#C04365">'+(lead?'Edit Lead':'Create New Lead')+'</h3>';
 
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Lead Title *</label>';
-  html += '<input type="text" id="crm-l-title" data-testid="crm-l-title" value="'+(lead?lead.title.replace(/"/g,'&quot;'):'')+'" placeholder="e.g. Gold necklace inquiry" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+  html += '<input type="text" id="crm-l-title" data-testid="crm-l-title" value="'+(lead?lead.title.replace(/"/g,'&quot;'):((pf.title||'').replace(/"/g,'&quot;')))+'" placeholder="e.g. Gold necklace inquiry" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
 
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Contact Name *</label>';
   html += '<input type="text" id="crm-l-name" value="'+(lead?lead.contact_name.replace(/"/g,'&quot;'):'')+'" placeholder="Customer name" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Phone</label>';
-  html += '<input type="text" id="crm-l-phone" value="'+(lead?lead.contact_phone||'':'')+'" placeholder="+971..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  html += '<input type="text" id="crm-l-phone" value="'+(lead?(lead.contact_phone||''):(pf.contact_phone||''))+'" placeholder="+971..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
 
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Email</label>';
   html += '<input type="email" id="crm-l-email" value="'+(lead?lead.contact_email||'':'')+'" placeholder="Email" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Source</label>';
   html += '<select id="crm-l-source" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
-  CRM_SOURCES.forEach(s => { html += '<option value="'+s+'" '+((lead&&lead.source===s)?'selected':'')+'>'+s+'</option>'; });
+  var _srcSel = lead ? lead.source : (pf.source || '');
+  CRM_SOURCES.forEach(s => { html += '<option value="'+s+'" '+((_srcSel===s)?'selected':'')+'>'+s+'</option>'; });
   html += '</select></div></div>';
 
   // pt.129 — Store (branch) + follow-up owner
@@ -310,10 +419,10 @@ function crmShowLeadModal(editId) {
   html += '<input type="date" id="crm-l-followup" value="'+(lead?lead.next_follow_up||'':'')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
 
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Product Interest</label>';
-  html += '<input type="text" id="crm-l-product" value="'+(lead?lead.product_interest||'':'')+'" placeholder="e.g. Gold necklace, diamond ring" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<input type="text" id="crm-l-product" value="'+(lead?(lead.product_interest||''):((pf.product_interest||'').replace(/"/g,'&quot;')))+'" placeholder="e.g. Gold necklace, diamond ring" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
 
   html += '<div style="margin-bottom:18px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Notes</label>';
-  html += '<textarea id="crm-l-notes" rows="2" placeholder="Additional notes..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(lead?lead.notes||'':'')+'</textarea></div>';
+  html += '<textarea id="crm-l-notes" rows="2" placeholder="Additional notes..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(lead?(lead.notes||''):(pf.notes||''))+'</textarea></div>';
 
   html += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   html += '<button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
@@ -488,6 +597,7 @@ async function crmReload() {
     const ct = await contactsRes.json();
     _crmContacts = ct.contacts || [];
     _crmContactsTotal = ct.total || 0;
+    await _crmLoadExtras();
   } catch(e) {}
   crmRenderPage(document.getElementById('content'));
 }

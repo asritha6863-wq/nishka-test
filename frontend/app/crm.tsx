@@ -370,6 +370,11 @@ export default function CRMPage() {
   const [leadStaff, setLeadStaff] = useState<any[]>([]);
   const [leadStaffLoading, setLeadStaffLoading] = useState(false);
   const [branchFilter, setBranchFilter] = useState<string>('all');
+  // pt.130 — Lead Status Alerts (idle assigned leads), Store Leaderboard, WhatsApp quick-add.
+  const [idleAlerts, setIdleAlerts] = useState<any[]>([]);
+  const [leaderboard, setLeaderboard] = useState<any>(null);
+  const [showWaModal, setShowWaModal] = useState(false);
+  const [waText, setWaText] = useState('');
 
   const load = useCallback(async () => {
     const eid = user?.employee_id || '';
@@ -394,6 +399,16 @@ export default function CRMPage() {
       setLeads(leadsRes.data.leads || []);
       setContacts(contactsRes.data.contacts || []);
       setBranches(Array.isArray(brRes.data) ? brRes.data : []);
+
+      // pt.130 — idle-lead alerts (untouched 3+ days) + monthly leaderboard
+      try {
+        const [alertRes, lbRes] = await Promise.all([
+          api.get(`/crm/stale-leads?days=3${q ? '&' + q : ''}`),
+          api.get(`/crm/leaderboard${q ? '?' + q : ''}`),
+        ]);
+        setIdleAlerts(alertRes.data?.stale || []);
+        setLeaderboard(lbRes.data || null);
+      } catch { setIdleAlerts([]); setLeaderboard(null); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -456,6 +471,31 @@ export default function CRMPage() {
   };
   const selectLeadAssignee = (s: any) => {
     setLeadForm(f => ({ ...f, assigned_to: s.employee_id, assigned_to_name: s.name }));
+  };
+
+  // pt.130 — WhatsApp quick-add: parse a pasted enquiry (or open blank) into a
+  // pre-filled New Lead with Source = WhatsApp.
+  const parseWhatsApp = (text: string) => {
+    const t = (text || '').trim();
+    const phoneMatch = t.match(/(\+?\d[\d\s\-]{6,16}\d)/);
+    let phone = phoneMatch ? phoneMatch[0].replace(/[\s\-]/g, '') : '';
+    if (phone && !phone.startsWith('+') && phone.length >= 9) phone = '+' + phone.replace(/^0+/, '');
+    const requirement = t.replace(phoneMatch ? phoneMatch[0] : '', '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    return { phone, requirement };
+  };
+  const openWhatsAppQuickAdd = () => { setWaText(''); setShowWaModal(true); };
+  const startLeadFromWhatsApp = () => {
+    const { phone, requirement } = parseWhatsApp(waText);
+    const b = user?.branch_id || '';
+    setLeadForm({
+      title: requirement ? requirement.slice(0, 60) : 'WhatsApp enquiry',
+      contact_name: '', contact_phone: phone, source: 'WhatsApp', priority: 'warm',
+      product_interest: requirement, estimated_value: '', notes: waText.trim(),
+      next_follow_up: '', branch: b, assigned_to: '', assigned_to_name: '',
+    });
+    setShowWaModal(false);
+    setShowLeadModal(true);
+    loadLeadStaff(b);
   };
 
   const createContact = async () => {
@@ -604,16 +644,22 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} onGoFollowUps={() => setTab('follow-ups')} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} leaderboard={leaderboard} onGoFollowUps={() => setTab('follow-ups')} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionTitle}>Leads Pipeline</Text>
-              <TouchableOpacity style={styles.importSmallBtn} onPress={() => handleImport('leads')} data-testid="import-leads-btn">
-                <Ionicons name="cloud-upload-outline" size={14} color={Colors.primary} />
-                <Text style={[styles.importBtnText, { fontSize: 11 }]}>Import</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity style={styles.waBtn} onPress={openWhatsAppQuickAdd} testID="crm-wa-quickadd-btn">
+                  <Ionicons name="logo-whatsapp" size={14} color="#fff" />
+                  <Text style={styles.waBtnText}>From WhatsApp</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.importSmallBtn} onPress={() => handleImport('leads')} data-testid="import-leads-btn">
+                  <Ionicons name="cloud-upload-outline" size={14} color={Colors.primary} />
+                  <Text style={[styles.importBtnText, { fontSize: 11 }]}>Import</Text>
+                </TouchableOpacity>
+              </View>
             </View>
             {/* Own-pipeline toggle — split my leads at a glance */}
             <View style={styles.ownToggleRow}>
@@ -702,6 +748,31 @@ export default function CRMPage() {
 
       {/* Contact Detail Modal */}
       <ContactDetailModal detail={contactDetail} onClose={() => setContactDetail(null)} />
+
+      {/* pt.130 — WhatsApp Quick-Add: paste an enquiry (or skip) → pre-filled lead */}
+      <Modal visible={showWaModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}><Ionicons name="logo-whatsapp" size={18} color="#25D366" /> New Lead from WhatsApp</Text>
+              <TouchableOpacity onPress={() => setShowWaModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={styles.formLabel}>Paste the WhatsApp message</Text>
+            <TextInput
+              style={[styles.formInput, { height: 110, textAlignVertical: 'top' }]}
+              value={waText}
+              onChangeText={setWaText}
+              multiline
+              placeholder={"e.g. Hi, I'm looking for a 22K gold bangle set. My number is +971 50 123 4567"}
+              testID="crm-wa-text"
+            />
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 12 }}>We'll auto-fill the phone number and requirement — just add the customer's name.</Text>
+            <TouchableOpacity style={styles.submitBtn} onPress={startLeadFromWhatsApp} testID="crm-wa-continue">
+              <Text style={styles.submitBtnText}>Continue</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Add Lead Modal */}
       <Modal visible={showLeadModal} transparent animationType="slide">
@@ -874,10 +945,13 @@ export default function CRMPage() {
 }
 
 // ===== DASHBOARD =====
-function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUps: any; onGoFollowUps: () => void }) {
+function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps }: { data: any; followUps: any; idleAlerts: any[]; leaderboard: any; onGoFollowUps: () => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
+  const idle = idleAlerts || [];
+  const stores = leaderboard?.stores || [];
+  const people = leaderboard?.salespeople || [];
   return (
     <View style={styles.section}>
       <View style={styles.statsRow} data-testid="crm-dashboard-stats">
@@ -886,6 +960,27 @@ function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUp
         <View style={[styles.statCard, { borderLeftColor: '#10B981' }]}><Text style={styles.statVal}>{data.won_leads}</Text><Text style={styles.statLabel}>Won</Text></View>
         <View style={[styles.statCard, { borderLeftColor: '#8B5CF6' }]}><Text style={styles.statVal}>{data.total_contacts}</Text><Text style={styles.statLabel}>Contacts</Text></View>
       </View>
+
+      {/* pt.130 — Idle Leads alert: assigned leads untouched 3+ days */}
+      {idle.length > 0 && (
+        <View style={styles.idleAlertCard} testID="crm-idle-alert">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Ionicons name="warning" size={20} color="#DC2626" />
+            <Text style={styles.idleAlertTitle}>{idle.length} lead{idle.length > 1 ? 's' : ''} need follow-up</Text>
+          </View>
+          <Text style={styles.idleAlertSub}>Assigned but untouched for 3+ days — nudge the owner before it slips.</Text>
+          {idle.slice(0, 5).map((l: any) => (
+            <View key={l.lead_id} style={styles.idleRow} testID={`crm-idle-row-${l.lead_id}`}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.idleName} numberOfLines={1}>{l.title || l.contact_name}</Text>
+                <Text style={styles.idleMeta} numberOfLines={1}>{(l.assigned_to_name || 'Unassigned')} · {l.branch || '—'}</Text>
+              </View>
+              <View style={styles.idleDaysBadge}><Text style={styles.idleDaysText}>{l.idle_days}d idle</Text></View>
+            </View>
+          ))}
+          {idle.length > 5 && <Text style={styles.idleMore}>+{idle.length - 5} more</Text>}
+        </View>
+      )}
 
       {/* Follow-up Alert */}
       {(overdueCount > 0 || todayCount > 0) && (
@@ -899,6 +994,39 @@ function DashboardView({ data, followUps, onGoFollowUps }: { data: any; followUp
           </View>
           <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
         </TouchableOpacity>
+      )}
+
+      {/* pt.130 — Store & Salesperson Leaderboard (Won this month) */}
+      <View style={styles.lbHeaderRow}>
+        <Ionicons name="trophy" size={18} color="#D4AF37" />
+        <Text style={styles.sectionTitle}>Leaderboard · {leaderboard?.month || 'This month'}</Text>
+      </View>
+      {stores.length === 0 ? (
+        <Text style={styles.emptyText}>No leads won yet this month.</Text>
+      ) : (
+        <>
+          <Text style={styles.lbGroupLabel}>Top Stores</Text>
+          {stores.map((s: any, i: number) => (
+            <View key={s.branch} style={styles.lbRow} testID={`crm-lb-store-${s.branch}`}>
+              <Text style={styles.lbRank}>{i + 1}</Text>
+              <Text style={styles.lbName} numberOfLines={1}>{s.branch}</Text>
+              <Text style={styles.lbCount}>{s.won_count} won</Text>
+              <Text style={styles.lbValue}>AED {Math.round(s.won_value).toLocaleString()}</Text>
+            </View>
+          ))}
+          <Text style={[styles.lbGroupLabel, { marginTop: 12 }]}>Top Salespeople</Text>
+          {people.map((p: any, i: number) => (
+            <View key={p.employee_id} style={styles.lbRow} testID={`crm-lb-person-${p.employee_id}`}>
+              <Text style={styles.lbRank}>{i + 1}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.lbName} numberOfLines={1}>{p.name}</Text>
+                <Text style={styles.idleMeta}>{p.branch}</Text>
+              </View>
+              <Text style={styles.lbCount}>{p.won_count} won</Text>
+              <Text style={styles.lbValue}>AED {Math.round(p.won_value).toLocaleString()}</Text>
+            </View>
+          ))}
+        </>
       )}
 
       {data.won_value > 0 && (
@@ -1164,6 +1292,8 @@ const styles = StyleSheet.create({
   headerSub: { fontSize: 12, color: Colors.textSecondary },
   importBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: Colors.primary },
   importSmallBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: Colors.primary },
+  waBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: '#25D366' },
+  waBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   importBtnText: { fontSize: 12, color: Colors.primary, fontWeight: '600' },
   tabBar: { flexDirection: 'row', backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
   tabItem: { flex: 1, alignItems: 'center', paddingVertical: 10, gap: 2, borderBottomWidth: 2, borderBottomColor: 'transparent' },
@@ -1291,4 +1421,20 @@ const styles = StyleSheet.create({
   formInput: { borderWidth: 1, borderColor: Colors.border, borderRadius: 8, padding: 10, fontSize: 14, color: Colors.textPrimary, backgroundColor: Colors.background },
   submitBtn: { backgroundColor: Colors.primary, borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 16 },
   submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  idleAlertCard: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 14, marginBottom: 12 },
+  idleAlertTitle: { fontSize: 15, fontWeight: '800', color: '#B91C1C' },
+  idleAlertSub: { fontSize: 12, color: '#7F1D1D', marginBottom: 8 },
+  idleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#FDE2E2' },
+  idleName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  idleMeta: { fontSize: 11, color: '#94A3B8' },
+  idleDaysBadge: { backgroundColor: '#DC2626', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  idleDaysText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  idleMore: { fontSize: 12, color: '#B91C1C', fontWeight: '700', marginTop: 6 },
+  lbHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 },
+  lbGroupLabel: { fontSize: 12, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', marginTop: 6, marginBottom: 4 },
+  lbRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  lbRank: { width: 20, fontSize: 13, fontWeight: '800', color: '#D4AF37', textAlign: 'center' },
+  lbName: { flex: 1, fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  lbCount: { fontSize: 12, fontWeight: '700', color: '#10B981', minWidth: 52, textAlign: 'right' },
+  lbValue: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, minWidth: 92, textAlign: 'right' },
 });

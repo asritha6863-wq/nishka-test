@@ -518,6 +518,75 @@ async def stale_leads(
     }
 
 
+def _month_bounds(month):
+    """(start_iso, end_exclusive_iso, 'YYYY-MM') for a month in UAE time."""
+    from datetime import date
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    try:
+        if month and len(str(month)) == 7:
+            y, m = int(str(month)[:4]), int(str(month)[5:7])
+        else:
+            y, m = now.year, now.month
+    except Exception:
+        y, m = now.year, now.month
+    start = date(y, m, 1)
+    end = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
+    return start.isoformat(), end.isoformat(), f"{y}-{m:02d}"
+
+
+@router.get("/leaderboard")
+async def crm_leaderboard(
+    employee_id: str = Query(None),
+    month: str = Query(None),
+    branch: str = Query(None),
+):
+    """Store + salesperson leaderboard for leads marked WON in a month — ranked
+    by both count and AED value. Privacy-scoped like every CRM read (incharge =
+    all stores; a director = their store only)."""
+    start, end, label = _month_bounds(month)
+    base = {"stage": "won"}
+    if branch:
+        base["branch"] = branch.upper()
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    if sf:
+        base = {"$and": [base, sf]}
+
+    won = await db[LEADS_COL].find(base, {"_id": 0}).to_list(5000)
+    stores, people = {}, {}
+    total_count, total_value = 0, 0.0
+    for l in won:
+        when = str(l.get("won_date") or l.get("updated_at") or l.get("created_at") or "")[:10]
+        if not when or not (start <= when < end):
+            continue
+        val = float(l.get("estimated_value") or 0)
+        br = (l.get("branch") or "—") or "—"
+        s = stores.setdefault(br, {"branch": br, "won_count": 0, "won_value": 0.0})
+        s["won_count"] += 1
+        s["won_value"] += val
+        pid = str(l.get("assigned_to") or "").strip() or "unassigned"
+        p = people.setdefault(pid, {
+            "employee_id": pid,
+            "name": l.get("assigned_to_name") or ("Unassigned" if pid == "unassigned" else pid),
+            "branch": br,
+            "won_count": 0, "won_value": 0.0,
+        })
+        p["won_count"] += 1
+        p["won_value"] += val
+        total_count += 1
+        total_value += val
+
+    stores_list = sorted(stores.values(), key=lambda x: (x["won_count"], x["won_value"]), reverse=True)
+    people_list = sorted(people.values(), key=lambda x: (x["won_count"], x["won_value"]), reverse=True)[:10]
+    return {
+        "month": label,
+        "stores": stores_list,
+        "salespeople": people_list,
+        "total_won": total_count,
+        "total_value": total_value,
+    }
+
+
 @router.get("/assignable-staff")
 async def assignable_staff(
     employee_id: str = Query(None),
