@@ -9,11 +9,12 @@ import { api } from '../services/api';
 
 import { BackButton } from '../components/BackButton';
 
-type TabKey = 'dashboard' | 'leads' | 'contacts' | 'follow-ups';
+type TabKey = 'dashboard' | 'leads' | 'contacts' | 'occasions' | 'follow-ups';
 const TABS: { key: TabKey; label: string; icon: string }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: 'pulse-outline' },
   { key: 'leads', label: 'Leads', icon: 'funnel-outline' },
   { key: 'contacts', label: 'Contacts', icon: 'people-outline' },
+  { key: 'occasions', label: 'Occasions', icon: 'gift-outline' },
   { key: 'follow-ups', label: 'Follow-ups', icon: 'alarm-outline' },
 ];
 
@@ -432,6 +433,12 @@ export default function CRMPage() {
   const [followUps, setFollowUps] = useState<any>(null);
   const [stale, setStale] = useState<any>(null);
   const [storeIdle, setStoreIdle] = useState<any[]>([]);
+  const [occasions, setOccasions] = useState<any>(null);
+  // Customer import (branch-wise, dedup) modal fields
+  const [importBranch, setImportBranch] = useState('');
+  const [importMonth, setImportMonth] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState('');
   const [staleDays, setStaleDays] = useState(14);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
@@ -469,17 +476,19 @@ export default function CRMPage() {
     const eid = user?.employee_id || '';
     const q = eid ? `employee_id=${encodeURIComponent(eid)}` : '';
     try {
-      const [dashRes, configRes, fuRes, staleRes] = await Promise.all([
+      const [dashRes, configRes, fuRes, staleRes, occRes] = await Promise.all([
         api.get(`/crm/dashboard${q ? '?' + q : ''}`),
         api.get('/crm/config'),
         api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
         api.get(`/crm/stale-leads?days=${staleDays}${q ? '&' + q : ''}`),
+        api.get(`/crm/occasions?days=7${q ? '&' + q : ''}`),
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
       if (configRes.data?.score_cutoffs) _scoreCutoffs = configRes.data.score_cutoffs;
       setFollowUps(fuRes.data);
       setStale(staleRes.data);
+      setOccasions(occRes.data);
 
       const [leadsRes, contactsRes, brRes] = await Promise.all([
         api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
@@ -749,6 +758,39 @@ export default function CRMPage() {
     input.click();
   };
 
+  // Customer import (branch-wise, dedup) — opens a modal to pick store + month first.
+  const openContactsImport = () => {
+    const now = new Date();
+    setImportMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+    setImportBranch('');
+    setImportResult('');
+    setShowImportModal('contacts');
+  };
+
+  const doImportContacts = () => {
+    if (Platform.OS !== 'web') { Alert.alert('Info', 'Import is available on web only'); return; }
+    if (!importBranch) { setImportResult('Please select a store.'); return; }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,.xls,.csv';
+    input.onchange = async (e: any) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('file', file);
+      setImportBusy(true); setImportResult('Uploading & processing…');
+      try {
+        const url = `/crm/import/contacts?created_by=${encodeURIComponent(user?.employee_id || '')}&branch=${encodeURIComponent(importBranch)}&source_month=${encodeURIComponent(importMonth)}`;
+        const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+        const d = res.data;
+        setImportResult(`Imported ${d.created} new customer${d.created === 1 ? '' : 's'}. ${d.existing || 0} already existed, ${d.invalid || 0} invalid (of ${d.total_rows || 0} rows).`);
+        load();
+      } catch (err: any) { setImportResult('Import failed: ' + (err?.response?.data?.detail || err?.message || 'error')); }
+      finally { setImportBusy(false); }
+    };
+    input.click();
+  };
+
   if (loading) {
     return (<SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>);
   }
@@ -777,10 +819,10 @@ export default function CRMPage() {
           <BackButton />
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>CRM</Text>
-            <Text style={styles.headerSub}>Customer Relationship Manager</Text>
+            <Text style={styles.headerSub}>Customer Relationship Management</Text>
           </View>
           {/* Import buttons */}
-          <TouchableOpacity style={styles.importBtn} onPress={() => handleImport('contacts')} testID="import-contacts-btn">
+          <TouchableOpacity style={styles.importBtn} onPress={openContactsImport} testID="import-contacts-btn">
             <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
             <Text style={styles.importBtnText}>Import</Text>
           </TouchableOpacity>
@@ -802,7 +844,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -899,6 +941,8 @@ export default function CRMPage() {
           </View>
         )}
 
+        {tab === 'occasions' && <OccasionsView data={occasions} />}
+
         {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
         <View style={{ height: 80 }} />
@@ -927,6 +971,38 @@ export default function CRMPage() {
             <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 12 }}>We'll auto-fill the phone number and requirement — just add the customer's name.</Text>
             <TouchableOpacity style={styles.submitBtn} onPress={startLeadFromWhatsApp} testID="crm-wa-continue">
               <Text style={styles.submitBtnText}>Continue</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Customer Import Modal — branch-wise, dedup by phone / Identity or National ID */}
+      <Modal visible={showImportModal === 'contacts'} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}><Ionicons name="cloud-upload-outline" size={18} color={Colors.primary} /> Import Customers</Text>
+              <TouchableOpacity onPress={() => setShowImportModal(null)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Upload a store's customer Excel/CSV. Repeat customers (same phone or Identity / National ID) are skipped automatically.</Text>
+            <Text style={styles.formLabel}>Store / Branch *</Text>
+            <View style={styles.chipRow}>
+              {branches.filter((b: any) => b.is_active !== false).map((b: any) => {
+                const on = importBranch === b.branch_id;
+                return (
+                  <TouchableOpacity key={b.branch_id} onPress={() => setImportBranch(b.branch_id)} style={[styles.chip, on && styles.chipActive]} testID={`import-branch-${b.branch_id}`}>
+                    <Text style={[styles.chipText, on && { color: '#fff' }]}>{b.name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.formLabel}>Source month</Text>
+            <TextInput style={styles.formInput} value={importMonth} onChangeText={setImportMonth} placeholder="YYYY-MM" testID="import-month" />
+            {importResult ? (
+              <Text testID="import-result" style={{ fontSize: 12, marginTop: 10, fontWeight: '600', color: importResult.startsWith('Imported') ? '#059669' : (importResult.includes('failed') || importResult.startsWith('Please')) ? '#DC2626' : Colors.textSecondary }}>{importResult}</Text>
+            ) : null}
+            <TouchableOpacity style={[styles.submitBtn, importBusy && { opacity: 0.6 }]} disabled={importBusy} onPress={doImportContacts} testID="import-submit">
+              <Text style={styles.submitBtnText}>{importBusy ? 'Importing…' : 'Choose File & Import'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1258,7 +1334,73 @@ export default function CRMPage() {
 }
 
 // ===== DASHBOARD =====
-function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void }) {
+function OccasionRow({ x }: { x: any }) {
+  const isB = x.occasion_type === 'birthday';
+  const col = isB ? '#8B5CF6' : '#EC4899';
+  return (
+    <View style={styles.occRow} testID={`crm-occasion-row-${x.contact_id}`}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.occName} numberOfLines={1}>{x.name || '-'}</Text>
+        <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.city ? ' · ' + x.city : ''}{x.phone ? ' · ' + x.phone : ''}</Text>
+      </View>
+      <View style={[styles.occBadge, { backgroundColor: col + '22' }]}>
+        <Ionicons name={isB ? 'gift' : 'heart'} size={11} color={col} />
+        <Text style={[styles.occBadgeText, { color: col }]}>{isB ? 'Birthday' : 'Anniversary'}</Text>
+      </View>
+      <View style={{ alignItems: 'flex-end', marginLeft: 8, minWidth: 58 }}>
+        <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
+        {x.phone ? (
+          <TouchableOpacity onPress={() => openWhatsApp(x.phone)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+            <Ionicons name="logo-whatsapp" size={11} color="#fff" />
+            <Text style={styles.occWishText}>Wish</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function OccasionsPanel({ data, onViewAll }: { data: any; onViewAll: () => void }) {
+  const today = data?.today || [];
+  const up = data?.upcoming || [];
+  if (today.length === 0 && up.length === 0) return null;
+  const rows = today.concat(up).slice(0, 5);
+  const extra = (today.length + up.length) - rows.length;
+  return (
+    <View style={styles.occPanel} testID="crm-occasions-panel">
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Ionicons name="gift" size={18} color="#A855F7" />
+          <Text style={styles.occTitle}>Reach out today</Text>
+        </View>
+        <TouchableOpacity onPress={onViewAll} testID="crm-occasions-viewall"><Text style={styles.occViewAll}>View all →</Text></TouchableOpacity>
+      </View>
+      <Text style={styles.occSub}>Customer birthdays & anniversaries today and the next 7 days — send a wish.</Text>
+      {rows.map((x: any, i: number) => <OccasionRow key={`${x.contact_id}-${x.occasion_type}-${i}`} x={x} />)}
+      {extra > 0 && <Text style={styles.occMore}>+{extra} more</Text>}
+    </View>
+  );
+}
+
+function OccasionsView({ data }: { data: any }) {
+  const today = data?.today || [];
+  const up = data?.upcoming || [];
+  return (
+    <View style={styles.section} testID="crm-occasions-view">
+      <View style={styles.occHeaderCard}>
+        <Text style={styles.occTitle}><Ionicons name="gift" size={16} color="#A855F7" /> Reach out today</Text>
+        <Text style={styles.occSub}>Customer birthdays & anniversaries — today and the next 7 days. Send a wish and start a conversation.</Text>
+      </View>
+      <Text style={styles.occSectionLabel}>Today ({today.length})</Text>
+      {today.length === 0 ? <Text style={styles.emptyText}>No birthdays or anniversaries today.</Text> : today.map((x: any, i: number) => <OccasionRow key={`t${i}`} x={x} />)}
+      <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({up.length})</Text>
+      {up.length === 0 ? <Text style={styles.emptyText}>Nothing coming up in the next 7 days.</Text> : up.map((x: any, i: number) => <OccasionRow key={`u${i}`} x={x} />)}
+      <View style={{ height: 60 }} />
+    </View>
+  );
+}
+
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
@@ -1282,6 +1424,9 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
         <View style={[styles.statCard, { borderLeftColor: '#10B981' }]}><Text style={styles.statVal}>{data.won_leads}</Text><Text style={styles.statLabel}>Won</Text></View>
         <View style={[styles.statCard, { borderLeftColor: '#8B5CF6' }]}><Text style={styles.statVal}>{data.total_contacts}</Text><Text style={styles.statLabel}>Contacts</Text></View>
       </View>
+
+      {/* Customer Master — "Reach out today" occasions panel */}
+      {onGoOccasions && <OccasionsPanel data={occasions} onViewAll={onGoOccasions} />}
 
       {/* pt.130 — Idle Leads alert: assigned leads untouched 3+ days */}
       {idle.length > 0 && (
@@ -1819,6 +1964,21 @@ const styles = StyleSheet.create({
   assignStaffName: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   assignStaffMeta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
+  occPanel: { backgroundColor: '#FDF4FF', borderWidth: 1, borderColor: '#F0D9FA', borderRadius: 14, padding: 14, marginBottom: 16 },
+  occTitle: { fontSize: 15, fontWeight: '800', color: '#7E22CE' },
+  occViewAll: { fontSize: 12, fontWeight: '700', color: '#A855F7' },
+  occSub: { fontSize: 11, color: '#6B21A8', marginBottom: 10 },
+  occMore: { fontSize: 12, fontWeight: '700', color: '#7E22CE', marginTop: 6 },
+  occHeaderCard: { backgroundColor: '#FDF4FF', borderWidth: 1, borderColor: '#F0D9FA', borderRadius: 14, padding: 14, marginBottom: 12 },
+  occSectionLabel: { fontSize: 12, fontWeight: '800', textTransform: 'uppercase', color: Colors.textSecondary, marginBottom: 6 },
+  occRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1E8EC' },
+  occName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  occMeta: { fontSize: 11, color: Colors.textSecondary },
+  occBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginLeft: 6 },
+  occBadgeText: { fontSize: 10, fontWeight: '700' },
+  occWhen: { fontSize: 12, fontWeight: '700' },
+  occWishBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#25D366', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginTop: 4 },
+  occWishText: { color: '#fff', fontSize: 10, fontWeight: '700' },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },

@@ -69,6 +69,83 @@ async def _require_admin(employee_id: str):
     return user
 
 
+# ========== CUSTOMER DIRECTORY helpers (import dedupe + occasion reminders) ==========
+
+def _norm_phone(p) -> str:
+    """Digits only, keep the last 9 so numbers match across +country-code variants."""
+    d = re.sub(r"\D", "", str(p or ""))
+    return d[-9:] if len(d) >= 9 else d
+
+
+_DATE_FORMATS = ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
+                 "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y", "%d.%m.%Y", "%Y/%m/%d", "%b %d %Y", "%B %d %Y"]
+
+
+def _parse_date_any(val):
+    """Return (iso_date_or_raw, 'MM-DD' or ''). UAE format DD/MM/YYYY is preferred."""
+    if val is None:
+        return "", ""
+    s = str(val).strip()
+    if not s or s.lower() in ("none", "nan", "-", "0"):
+        return "", ""
+    if " " in s and ":" in s:  # datetime string from openpyxl date cells
+        s = s.split(" ")[0]
+    for f in _DATE_FORMATS:
+        try:
+            d = datetime.strptime(s, f)
+            return d.date().isoformat(), f"{d.month:02d}-{d.day:02d}"
+        except ValueError:
+            continue
+    try:  # excel serial date
+        n = float(s)
+        if 1 < n < 60000:
+            d = datetime(1899, 12, 30) + timedelta(days=int(n))
+            return d.date().isoformat(), f"{d.month:02d}-{d.day:02d}"
+    except (ValueError, TypeError):
+        pass
+    return s, ""
+
+
+def _contact_fields_from(data: dict) -> dict:
+    """Map/normalize the rich customer fields (shared by create + import)."""
+    dob_iso, dob_md = _parse_date_any(data.get("dob"))
+    sd_iso, sd_md = _parse_date_any(data.get("special_day"))
+    phone = str(data.get("phone") or "").strip()
+    return {
+        "first_name": str(data.get("first_name") or "").strip(),
+        "last_name": str(data.get("last_name") or "").strip(),
+        "phone": phone,
+        "phone_norm": _norm_phone(phone),
+        "email": str(data.get("email") or "").strip(),
+        "dob": dob_iso, "dob_md": dob_md,
+        "special_day": sd_iso, "special_day_md": sd_md,
+        "country": str(data.get("country") or "").strip(),
+        "city": str(data.get("city") or "").strip(),
+        "state": str(data.get("state") or "").strip(),
+        "nationality": str(data.get("nationality") or "").strip(),
+        "customer_type": str(data.get("customer_type") or "").strip(),
+        "identity_no": str(data.get("identity_no") or "").strip(),
+        "national_id": str(data.get("national_id") or "").strip(),
+        "trade_no": str(data.get("trade_no") or "").strip(),
+        "nominee": str(data.get("nominee") or "").strip(),
+        "address": str(data.get("address") or data.get("billing_address") or "").strip(),
+    }
+
+
+async def _find_duplicate_contact(phone_norm: str, identity_no: str, national_id: str):
+    """A repeated customer = same phone OR same Identity/National ID."""
+    ors = []
+    if phone_norm:
+        ors.append({"phone_norm": phone_norm})
+    if identity_no:
+        ors.append({"identity_no": identity_no})
+    if national_id:
+        ors.append({"national_id": national_id})
+    if not ors:
+        return None
+    return await db[CONTACTS_COL].find_one({"$or": ors}, {"_id": 0, "contact_id": 1, "name": 1})
+
+
 async def get_store_idle_leads(scope_match: dict = None) -> dict:
     """Transferred leads stuck at a store step longer than its per-step threshold.
     Used by the in-app nudge panel (scoped) and the daily digest (unscoped)."""
@@ -135,7 +212,9 @@ def validate_numeric(value, field: str = "Value"):
 @router.get("/contacts")
 async def list_contacts(
     branch: str = Query(None),
+    country: str = Query(None),
     search: str = Query(None),
+    sort: str = Query("recent"),
     employee_id: str = Query(None),
     skip: int = 0,
     limit: int = 50
@@ -144,11 +223,14 @@ async def list_contacts(
     if branch:
         query["branch"] = branch.upper()
     and_parts = []
+    if country:
+        and_parts.append({"country": {"$regex": f"^{re.escape(country)}$", "$options": "i"}})
     if search:
         and_parts.append({"$or": [
             {"name": {"$regex": search, "$options": "i"}},
             {"phone": {"$regex": search, "$options": "i"}},
             {"email": {"$regex": search, "$options": "i"}},
+            {"identity_no": {"$regex": search, "$options": "i"}},
         ]})
     # Own / Store / All privacy — contacts are owned via created_by.
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
@@ -157,33 +239,49 @@ async def list_contacts(
         and_parts.append(sf)
     if and_parts:
         query["$and"] = and_parts
+    sort_map = {"recent": ("updated_at", -1), "name": ("name", 1), "country": ("country", 1)}
+    sk, sd = sort_map.get(sort, ("updated_at", -1))
     total = await db[CONTACTS_COL].count_documents(query)
-    contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort("updated_at", -1).skip(skip).limit(limit).to_list(limit)
+    contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort(sk, sd).skip(skip).limit(limit).to_list(limit)
     return {"contacts": contacts, "total": total}
+
+
+@router.get("/contacts-countries")
+async def contacts_countries(employee_id: str = Query(None)):
+    """Distinct country list (for the customer-directory filter)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    countries = await db[CONTACTS_COL].distinct("country", sf)
+    return {"countries": sorted([c for c in countries if c])}
 
 
 @router.post("/contacts")
 async def create_contact(data: dict):
     name = validate_name(data.get("name", ""), "Name")
-    phone = validate_phone(data.get("phone", ""))
+    phone = validate_phone(data.get("phone", "")) if data.get("phone") else ""
+
+    extra = _contact_fields_from({**data, "phone": phone})
+    # Reject repeated customers (same phone OR Identity/National ID).
+    dupe = await _find_duplicate_contact(extra["phone_norm"], extra["identity_no"], extra["national_id"])
+    if dupe:
+        raise HTTPException(status_code=409, detail=f"Existing customer — already in the directory as '{dupe.get('name')}'")
 
     now = datetime.now(timezone.utc).isoformat()
     contact = {
         "contact_id": f"C-{int(datetime.now(timezone.utc).timestamp()*1000)}",
         "name": name.upper(),
-        "phone": phone,
-        "email": data.get("email", ""),
         "category": data.get("category", "Individual"),
         "branch": data.get("branch", "").upper(),
-        "address": data.get("address", ""),
         "notes": data.get("notes", ""),
         "tags": data.get("tags", []),
+        "source_month": data.get("source_month", ""),
         "total_purchases": 0,
         "total_value": 0,
         "last_purchase_date": None,
         "created_by": data.get("created_by", ""),
         "created_at": now,
         "updated_at": now,
+        **extra,
     }
     await db[CONTACTS_COL].insert_one(contact)
     contact.pop("_id", None)
@@ -195,10 +293,18 @@ async def update_contact(contact_id: str, data: dict):
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     data.pop("_id", None)
     data.pop("contact_id", None)
-    result = await db[CONTACTS_COL].update_one(
-        {"contact_id": contact_id},
-        {"$set": data}
-    )
+    # Recompute derived fields when the executive edits DOB / anniversary / phone / IDs.
+    if any(k in data for k in ("dob", "special_day", "phone", "first_name", "last_name",
+                               "country", "city", "state", "nationality", "customer_type",
+                               "identity_no", "national_id", "trade_no", "nominee", "billing_address")):
+        existing = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+        if not existing:
+            raise HTTPException(status_code=404, detail="Contact not found")
+        merged = {**existing, **data}
+        data.update(_contact_fields_from(merged))
+    if "name" in data and data["name"]:
+        data["name"] = str(data["name"]).upper()
+    result = await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": data})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Contact not found")
     updated = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
@@ -211,6 +317,47 @@ async def delete_contact(contact_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact not found")
     return {"success": True}
+
+
+@router.get("/occasions")
+async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
+    """Customers to call TODAY (birthday/anniversary) + a heads-up for the next `days` (UAE time).
+    Drives the 'Reach out today' panels so the team can wish customers and start a conversation."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    has_occasion = {"$or": [{"dob_md": {"$nin": ["", None]}}, {"special_day_md": {"$nin": ["", None]}}]}
+    q = {"$and": [has_occasion, sf]} if sf else has_occasion
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(5000)
+
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    md_offset = {}
+    for i in range(0, max(0, days) + 1):
+        d = today + timedelta(days=i)
+        md_offset.setdefault(f"{d.month:02d}-{d.day:02d}", i)
+
+    def _entry(c, md, otype):
+        off = md_offset.get(md)
+        if off is None:
+            return None
+        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "dob", "special_day")}
+        base.update({
+            "occasion_type": otype, "occasion_md": md, "days_until": off,
+            "when": "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days"),
+        })
+        return base
+
+    items = []
+    for c in contacts:
+        for md, otype in [(c.get("dob_md"), "birthday"), (c.get("special_day_md"), "anniversary")]:
+            if md:
+                e = _entry(c, md, otype)
+                if e:
+                    items.append(e)
+    items.sort(key=lambda x: (x["days_until"], (x["name"] or "")))
+    today_list = [x for x in items if x["days_until"] == 0]
+    upcoming = [x for x in items if x["days_until"] > 0]
+    return {"today": today_list, "upcoming": upcoming,
+            "total_today": len(today_list), "total_upcoming": len(upcoming), "date": today.isoformat()}
 
 
 # ========== LEADS ==========
@@ -1137,8 +1284,14 @@ async def contact_detail(contact_id: str):
 # ========== BULK IMPORT ==========
 
 @router.post("/import/contacts")
-async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query("")):
-    """Import contacts from Excel/CSV. Columns: Name, Phone, Email, Category, Branch, Notes"""
+async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
+                               branch: str = Query(""), source_month: str = Query("")):
+    """Import customers from Excel/CSV (branch-wise monthly uploads).
+    Understands the Safari master layout (Name, Contact, Email ID, Identity No.,
+    National ID, Trade No., Special Day, DOB, Customer Type, City, Country,
+    Nationality, Billing Address, State, Nominee). REPEATED customers (same phone
+    OR Identity/National ID — already in the directory or duplicated in the file)
+    are rejected and reported as 'existing'."""
     import openpyxl
     import csv
 
@@ -1146,68 +1299,137 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     now = datetime.now(timezone.utc).isoformat()
     rows = []
 
+    def _is_header_row(cells):
+        """True when a row carries the real column headings (KYC exports prefix
+        several title/branch rows before the actual header)."""
+        low = {str(c or "").strip().lower() for c in cells}
+        known = {"contact", "email id", "email", "identity no.", "identity no",
+                 "national id", "dob", "date of birth", "customer type",
+                 "phone", "mobile", "special day", "nationality"}
+        return "name" in low and bool(low & known)
+
     filename = (file.filename or "").lower()
     if filename.endswith(".xlsx") or filename.endswith(".xls"):
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
         ws = wb.active
         headers = []
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
-            if i == 0:
-                headers = [str(c or "").strip().lower() for c in row]
+        header_found = False
+        for row in ws.iter_rows(values_only=True):
+            if not header_found:
+                # Skip leading title/branch rows until we hit the real header.
+                if _is_header_row(row):
+                    headers = [str(c or "").strip().lower() for c in row]
+                    header_found = True
                 continue
-            if not any(row):
+            if not any(v not in (None, "") for v in row):
                 continue
             d = {}
             for j, val in enumerate(row):
-                if j < len(headers):
-                    d[headers[j]] = str(val or "").strip()
+                if j < len(headers) and headers[j]:
+                    d[headers[j]] = "" if val is None else str(val).strip()
             rows.append(d)
         wb.close()
     elif filename.endswith(".csv"):
         text = content.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
         for row in reader:
-            rows.append({k.strip().lower(): v.strip() for k, v in row.items()})
+            rows.append({(k or "").strip().lower(): (v or "").strip() for k, v in row.items()})
     else:
         raise HTTPException(status_code=400, detail="Unsupported file format. Use .xlsx or .csv")
 
-    created = 0
-    skipped = 0
-    errors = []
+    def pick(row, *aliases):
+        for a in aliases:
+            if a in row and str(row[a]).strip():
+                return str(row[a]).strip()
+        return ""
+
+    # Preload existing dedupe keys once (customer is unique across the directory).
+    existing_phones, existing_ids = set(), set()
+    async for c in db[CONTACTS_COL].find({}, {"_id": 0, "phone_norm": 1, "identity_no": 1, "national_id": 1}):
+        if c.get("phone_norm"):
+            existing_phones.add(c["phone_norm"])
+        for k in ("identity_no", "national_id"):
+            if c.get(k):
+                existing_ids.add(str(c[k]).strip())
+
+    to_insert, existing_hits, invalid = [], [], 0
+    seen_phones, seen_ids = set(), set()
+    br = (branch or "").upper().strip()
+
     for i, row in enumerate(rows):
-        name = (row.get("name") or "").upper().strip()
+        name = pick(row, "name", "customer name", "full name").upper().strip()
+        first = pick(row, "first name", "first_name")
+        last = pick(row, "last name", "last_name")
         if not name:
-            skipped += 1
+            name = (first + " " + last).upper().strip()
+        if not name:
+            invalid += 1
             continue
-        # Check duplicate
-        existing = await db[CONTACTS_COL].find_one({"name": name})
-        if existing:
-            skipped += 1
+        mapped = {
+            "name": name, "first_name": first, "last_name": last,
+            "phone": pick(row, "contact", "phone", "mobile", "phone number", "mobile number"),
+            "email": pick(row, "email id", "email", "email address"),
+            "identity_no": pick(row, "identity no.", "identity no", "identity number", "emirates id", "eid"),
+            "national_id": pick(row, "national id", "national_id"),
+            "trade_no": pick(row, "trade no.", "trade no", "trade license", "trade_no"),
+            "special_day": pick(row, "special day", "anniversary", "special_day"),
+            "dob": pick(row, "dob", "date of birth", "birthday", "birth date"),
+            "customer_type": pick(row, "customer type", "customer_type", "type"),
+            "city": pick(row, "city", "town"),
+            "country": pick(row, "country"),
+            "nationality": pick(row, "nationality"),
+            "billing_address": pick(row, "billing address", "address", "billing_address"),
+            "state": pick(row, "state", "emirate", "region"),
+            "nominee": pick(row, "nominee"),
+        }
+        extra = _contact_fields_from(mapped)
+        pn, idn, nid = extra["phone_norm"], extra["identity_no"], extra["national_id"]
+        id_keys = [x for x in (idn, nid) if x]
+
+        is_dupe = (pn and (pn in existing_phones or pn in seen_phones)) or \
+                  any(k in existing_ids or k in seen_ids for k in id_keys)
+        if is_dupe:
+            existing_hits.append(name)
             continue
+
+        if pn:
+            seen_phones.add(pn)
+        for k in id_keys:
+            seen_ids.add(k)
+
         contact = {
             "contact_id": f"C-{int(datetime.now(timezone.utc).timestamp()*1000)}-{i}",
             "name": name,
-            "phone": row.get("phone", ""),
-            "email": row.get("email", ""),
-            "category": row.get("category", "Individual"),
-            "branch": (row.get("branch") or "").upper(),
-            "address": row.get("address", ""),
-            "notes": row.get("notes", ""),
-            "tags": [],
-            "total_purchases": 0,
-            "total_value": 0,
-            "last_purchase_date": None,
-            "created_by": created_by,
-            "created_at": now,
-            "updated_at": now,
+            "category": mapped.get("customer_type") or "Individual",
+            "branch": br,
+            "source_month": source_month or "",
+            "notes": "", "tags": [],
+            "total_purchases": 0, "total_value": 0, "last_purchase_date": None,
+            "created_by": created_by, "created_at": now, "updated_at": now,
+            **extra,
         }
-        try:
-            await db[CONTACTS_COL].insert_one(contact)
-            created += 1
-        except Exception as e:
-            errors.append(f"Row {i+2}: {str(e)}")
+        to_insert.append(contact)
 
-    return {"created": created, "skipped": skipped, "errors": errors, "total_rows": len(rows)}
+    created = 0
+    errors = []
+    for start in range(0, len(to_insert), 500):
+        chunk = to_insert[start:start + 500]
+        try:
+            await db[CONTACTS_COL].insert_many(chunk, ordered=False)
+            created += len(chunk)
+        except Exception as e:
+            errors.append(str(e)[:200])
+
+    return {
+        "created": created,
+        "skipped": len(existing_hits) + invalid,
+        "existing": len(existing_hits),
+        "existing_sample": existing_hits[:25],
+        "invalid": invalid,
+        "errors": errors,
+        "total_rows": len(rows),
+        "branch": br,
+    }
 
 
 @router.post("/import/leads")

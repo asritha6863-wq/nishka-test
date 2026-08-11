@@ -31,6 +31,8 @@ let _crmWaText = '';
 let _crmLbPeriod = 'month';
 let _crmLbOffset = 0;
 let _crmStoreIdle = [];
+// Customer Master — birthday/anniversary "reach out today" occasions
+let _crmOccasions = null;
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
 function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
 
@@ -57,15 +59,17 @@ function crmLeadAgeDays(l) {
 async function _crmLoadExtras() {
   const eid = encodeURIComponent(_crmEid());
   try {
-    const [alertRes, lbRes, idleRes] = await Promise.all([
+    const [alertRes, lbRes, idleRes, occRes] = await Promise.all([
       fetch(API+'/crm/stale-leads?days=3&employee_id='+eid),
       fetch(API+'/crm/leaderboard?employee_id='+eid+'&period='+_crmLbPeriod+'&offset='+_crmLbOffset),
       fetch(API+'/crm/store-idle?employee_id='+eid),
+      fetch(API+'/crm/occasions?employee_id='+eid+'&days=7'),
     ]);
     const a = await alertRes.json(); _crmAlerts = a.stale || [];
     _crmLeaderboard = await lbRes.json();
     try { const si = await idleRes.json(); _crmStoreIdle = si.leads || []; } catch(e) { _crmStoreIdle = []; }
-  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; }
+    try { _crmOccasions = await occRes.json(); } catch(e) { _crmOccasions = null; }
+  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; _crmOccasions = null; }
 }
 
 async function crmSetLbPeriod(p) {
@@ -131,6 +135,8 @@ function crmRenderPage(c) {
   html += '<button class="btn '+(_crmView==='dashboard'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-dash" onclick="_crmView=\'dashboard\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Dashboard</button>';
   html += '<button class="btn '+(_crmView==='leads'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-leads" onclick="_crmView=\'leads\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Leads ('+_crmLeadsTotal+')</button>';
   html += '<button class="btn '+(_crmView==='contacts'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-contacts" onclick="_crmView=\'contacts\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Contacts ('+_crmContactsTotal+')</button>';
+  var _occToday = (_crmOccasions && _crmOccasions.total_today) || 0;
+  html += '<button class="btn '+(_crmView==='occasions'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-occasions" onclick="_crmView=\'occasions\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Occasions'+(_occToday>0?' <span style="background:#DC2626;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px">'+_occToday+'</span>':'')+'</button>';
   html += '<div style="margin-left:auto;display:flex;gap:6px">';
   html += '<button class="btn btn-primary" data-testid="crm-add-lead" onclick="crmShowLeadModal()" style="padding:7px 16px;font-size:13px">+ New Lead</button>';
   html += '<button class="btn" data-testid="crm-wa-quickadd" onclick="crmShowWhatsApp()" style="padding:7px 14px;font-size:13px;background:#25D366;color:#fff;border:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>From WhatsApp</button>';
@@ -138,12 +144,14 @@ function crmRenderPage(c) {
   if (_crmView === 'leads') {
     html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
   } else if (_crmView === 'contacts') {
+    html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
     html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
   }
   html += '</div></div>';
 
   if (_crmView === 'dashboard') html += crmDashboardView();
   else if (_crmView === 'leads') html += crmLeadsView();
+  else if (_crmView === 'occasions') html += crmOccasionsView();
   else html += crmContactsView();
 
   html += '</div>';
@@ -154,6 +162,9 @@ function crmRenderPage(c) {
 function crmDashboardView() {
   const d = _crmDash;
   let html = '';
+
+  // Customer Master — "Reach out today" (birthdays/anniversaries) panel
+  html += crmOccasionsPanel();
 
   // pt.130 — Idle Leads alert: assigned leads untouched 3+ days
   const alerts = _crmAlerts || [];
@@ -846,6 +857,104 @@ async function crmSaveContact(editId) {
     crmCloseModal();
     await crmReload();
   } catch(e) { alert('Error: '+e.message); }
+}
+
+// ==================== CUSTOMER OCCASIONS (birthdays / anniversaries) ====================
+function crmOccasionRow(x) {
+  var isB = x.occasion_type === 'birthday';
+  var icon = isB ? 'fa-cake-candles' : 'fa-heart';
+  var col = isB ? '#8B5CF6' : '#EC4899';
+  var wa = crmWaLink(x.phone);
+  var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC">';
+  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.city?' · '+x.city:'')+'</div></td>';
+  h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
+  h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
+  h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
+  h += '<td style="padding:8px;text-align:right">'+(wa?'<a href="'+wa+'" target="_blank" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>':'')+'</td>';
+  h += '</tr>';
+  return h;
+}
+
+function crmOccasionsPanel() {
+  var o = _crmOccasions;
+  if (!o) return '';
+  var today = o.today || [], up = o.upcoming || [];
+  if (today.length === 0 && up.length === 0) return '';
+  var h = '<div data-testid="crm-occasions-panel" style="background:#FDF4FF;border:1px solid #F0D9FA;border-radius:12px;padding:16px;margin-bottom:20px">';
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">';
+  h += '<div style="display:flex;align-items:center;gap:8px"><i class="fas fa-gift" style="color:#A855F7;font-size:18px"></i><span style="font-size:16px;font-weight:800;color:#7E22CE">Reach out today</span></div>';
+  h += '<button data-testid="crm-occasions-viewall" onclick="_crmView=\'occasions\';crmRenderPage(document.getElementById(\'content\'))" style="background:none;border:none;color:#A855F7;font-weight:700;font-size:12px;cursor:pointer">View all &rarr;</button></div>';
+  h += '<div style="font-size:12px;color:#6B21A8;margin-bottom:10px">Customer birthdays &amp; anniversaries today and over the next 7 days — send a wish and start a conversation.</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+  var rows = today.concat(up).slice(0, 6);
+  rows.forEach(function(x){ h += crmOccasionRow(x); });
+  h += '</tbody></table>';
+  var extra = (today.length + up.length) - rows.length;
+  if (extra > 0) h += '<div style="font-size:12px;color:#7E22CE;font-weight:700;margin-top:6px">+'+extra+' more</div>';
+  h += '</div>';
+  return h;
+}
+
+function crmOccasionsView() {
+  var o = _crmOccasions;
+  var today = (o && o.today) || [], up = (o && o.upcoming) || [];
+  var h = '<div data-testid="crm-occasions-view">';
+  h += '<div class="card" style="margin-bottom:16px"><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Send a wish and start a conversation.</div></div>';
+  h += '<div class="card" style="margin-bottom:16px"><h4 style="font-size:13px;text-transform:uppercase;color:#DC2626;margin-bottom:8px">Today ('+today.length+')</h4>';
+  if (today.length === 0) h += '<p style="color:#999;font-size:13px">No birthdays or anniversaries today.</p>';
+  else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; today.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
+  h += '</div>';
+  h += '<div class="card"><h4 style="font-size:13px;text-transform:uppercase;color:#B45309;margin-bottom:8px">Next 7 days ('+up.length+')</h4>';
+  if (up.length === 0) h += '<p style="color:#999;font-size:13px">Nothing coming up in the next 7 days.</p>';
+  else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; up.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
+  h += '</div></div>';
+  return h;
+}
+
+// ==================== CUSTOMER IMPORT (branch-wise, dedup by phone / ID) ====================
+function crmShowImportModal() {
+  var now = new Date();
+  var monthDefault = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-import-modal">';
+  h += '<h3 style="margin-bottom:6px;color:#C04365">Import Customers</h3>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:18px">Upload a store\'s customer Excel/CSV. Repeat customers (same phone <b>or</b> Identity / National ID) are skipped automatically.</div>';
+  h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store / Branch *</label>';
+  h += '<select id="crm-import-branch" data-testid="crm-import-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
+  _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
+  h += '</select></div>';
+  h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Source month</label>';
+  h += '<input type="month" id="crm-import-month" data-testid="crm-import-month" value="'+monthDefault+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">File (.xlsx or .csv) *</label>';
+  h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"></div>';
+  h += '<div id="crm-import-result" style="font-size:12px;margin-bottom:12px"></div>';
+  h += '<div style="display:flex;justify-content:flex-end;gap:8px">';
+  h += '<button class="btn btn-outline" onclick="crmCloseModal()">Close</button>';
+  h += '<button class="btn btn-primary" data-testid="crm-import-submit" onclick="crmDoImportContacts()">Import</button>';
+  h += '</div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+
+async function crmDoImportContacts() {
+  var branch = document.getElementById('crm-import-branch').value;
+  var month = document.getElementById('crm-import-month').value || '';
+  var fileEl = document.getElementById('crm-import-file');
+  var resEl = document.getElementById('crm-import-result');
+  if (!branch) { resEl.innerHTML = '<span style="color:#DC2626">Please select a store.</span>'; return; }
+  if (!fileEl.files || !fileEl.files[0]) { resEl.innerHTML = '<span style="color:#DC2626">Please choose a file.</span>'; return; }
+  var fd = new FormData(); fd.append('file', fileEl.files[0]);
+  var btn = document.querySelector('[data-testid="crm-import-submit"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
+  resEl.innerHTML = '<span style="color:#888">Uploading &amp; processing…</span>';
+  try {
+    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month);
+    var res = await fetch(url, { method: 'POST', body: fd });
+    var d = await res.json();
+    if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } return; }
+    resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' new customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.existing || 0) + ' already existed, ' + (d.invalid || 0) + ' invalid (of ' + (d.total_rows || 0) + ' rows).</span>';
+    if (btn) { btn.textContent = 'Done'; btn.disabled = true; }
+    await crmReload();
+  } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
 }
 
 // ==================== HELPERS ====================

@@ -1,60 +1,51 @@
 <analysis>Here is the handover summary based on the provided LLM message history:
 
-**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy. Uniform DD/MM/YYYY format and UAE Timezone. Recent requirements focus on normalizing GCGB data, creating a Dead Stock flag, and extensive enhancements to the CRM module including lead assignment, WhatsApp integration, branch-wise scoping, aging boards, and leaderboards.
+**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, and leaderboards. Recent requirements include integrating a Meta Ads lead lifecycle (MQL -> SQL -> Store Transfer), Lead Scoring, Store-Idle Nudges, and building a robust Customer Master (Contacts) import system with deduplication and birthday/anniversary occasion reminders.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A functional full-stack performance management and CRM app (FastAPI, React Native Expo, Vanilla JS portal). The app features strict RBAC. Data ingestion normalizes GCGB properly. A complete CRM module is live on both mobile and web portals, featuring branch-scoped lead assignment, WhatsApp Quick-Add, Idle Lead Alerts, a multi-period Store/Salesperson Leaderboard (Count and AED Value), and a Lead Aging Board. An Upload Audit Trail exists for stock files.
+**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features a rich Meta-Ads lead schema, automated lead scoring with admin-configurable weights, store-idle email/in-app nudges, WhatsApp integration, and leaderboards. The codebase uses strict RBAC () and dynamic module auto-discovery. 
 
 **Last working item**:
-    - Last item agent was working: The agent just finished implementing and visually verifying the latest CRM enhancements (Month/Quarter leaderboard toggle, Lead Aging Board, and WhatsApp Reply Link) on both the web portal and the mobile app. The UI looks correct and data renders properly based on the screenshots. The agent was just about to clean up the temporary seeded leads and call the  tool.
+    - Last item agent was working: Building the new Customer Master capabilities based on a newly uploaded Safari Mall customer Excel file. The backend logic for  (rejecting duplicates by phone OR Identity No, accepting a Branch ID) and  (fetching Birthdays/Anniversaries for today + next 7 days) was just written. 
     - Status: IN PROGRESS
-    - Agent Testing Done: Y
-    - Which testing method agent to use?: NA (Testing is done via screenshots, but backend manual cleanup is pending).
+    - Agent Testing Done: N (Backend syntax check passed, but actual curl/DB tests pending).
+    - Which testing method agent to use?: Both (Run backend curls with the  file, implement frontend changes, verify via screenshot, then use ).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  Issue 1: Clean up seeded CRM test data and update PRD (P0)
-     - Attempted fixes: Agent seeded test leads to test the Aging Board, but the session ended before cleanup.
-     - Next debug checklist: Check MongoDB  for leads starting with  and delete them to prevent junk data in the environment. Update  with the completed features.
-     - Why fix this issue and what will be achieved with the fix?: Ensures clean data in the environment and accurately reflects the state of the project.
-     - Status: IN PROGRESS
-     - Is recurring issue?: N
-     - Should Test frontend/backend/both after fix?: Backend (via mongo query or curl)
+   None.
 
 **In progress Task List**:
-  Task 1: Complete the Won This Quarter, Lead Aging Board, WhatsApp Reply Link task (P0)
-     - Where to resume: Execute the database cleanup for seeded leads, update , and call the  tool.
-     - What will be achieved with this?: Formalizes the completion of the user's previous request.
-     - Status: TESTING PENDING (Cleanup pending)
-     - Should Test frontend/backend/both after fix?: NA
+  Task 1: Complete Contacts Import + Occasions Feature (P0)
+     - Where to resume: Test the newly added backend endpoints ( and ) using the uploaded Excel file. Then, implement the frontend UI on both the portal () and mobile app ().
+     - What will be achieved with this?: Users can upload monthly branch-wise customer data without duplicating records, and sales teams get an in-app Reach out today panel for customer birthdays and anniversaries. Additionally, rename the header from Customer Relationship Manager to Customer Relationship Management.
+     - Status: IN PROGRESS
+     - Should Test frontend/backend/both after fix?: Both
      - Blocked on something: NA
 
 **Upcoming and Future Tasks**:
     Upcoming Tasks:
-    - Task 1: Anomaly Upload Email (P1) - Email whoever uploads a stock file a recap of flagged rows right after upload.
-    - Task 2: Production Password Policy (P1) - Enforce stronger passwords instead of the date-of-birth default before going live.
-    - Task 3: Daily Digest (P2) - Turn on a morning email to the CRM incharge summarizing new, idle, and won leads (requires email setup on live site).
-    - Task 4: Weekly Target Nudge (P2) - Turn on the automatic weekly email reminding directors about staff still missing targets.
+    - Task 1: Overdue Escalation (P1) - Turn a lead red and ping the store's director automatically once it blows past its idle limit twice.
+    - Task 2: WhatsApp Nudge (P1) - Instead of only email, ping the store executive on WhatsApp when their lead is going cold.
+    - Task 3: Anomaly Upload Email (P2) - Email whoever uploads a stock file a recap of flagged rows right after upload.
+    - Task 4: Production Password Policy (P2) - Enforce stronger passwords instead of the date-of-birth default before going live.
     - Task 5: Fix check-dates Guard (P2) - Turn the admin build-health chip green by resolving the failing date guard.
 
 **Completed work in this session**:
-- Upload Audit Trail (Track who uploaded and deleted stock files) (DONE)
-- CRM Lead Assignment (Store + Person picker) (DONE)
-- CRM Branch-wise visibility (Managers restricted to their own store) (DONE)
-- Lead Status Alerts (In-app idle leads panel) (DONE)
-- WhatsApp Quick-Add (One-tap lead creation prefilled from WA text) (DONE)
-- CRM Web-Portal Access granted to incharge users (, ) (DONE)
-- Store Leaderboard (By Count and AED Value) (DONE)
-- Recently completed: Month/Quarter Leaderboard Switch, Lead Aging Board, WhatsApp Reply Link (DONE - pending cleanup)
+- Cleaned up leftover seeded  leads (DONE)
+- Meta Ads Lead Lifecycle schema upgrade (MQL -> SQL -> Transfer), detailed qualification fields, and dynamic lead scoring (DONE)
+- Meta Webhook endpoint created (Awaiting live Meta credentials) (DONE)
+- Store-Idle Nudge alerts (in-app panel + daily scheduled email digest) (DONE)
+- Admin CRM Settings UI (configurable score weights and idle cutoffs) (DONE)
 
 **Earlier issues found/mentioned but not fixed**:
   None.
 
 **Known issue recurrence from previous fork**:
   - Issue recurrence in previous fork: React Native Web UI element testing: using  instead of  on plain RN  components caused DOM stripping.
-  - Recurrence count: 2
-  - Status: RESOLVED (Always use  for React Native components)
+  - Recurrence count: 3 (Occurred again in this session during testing_agent verification)
+  - Status: RESOLVED (Rule: Always use  for React Native components in , but keep using  for vanilla JS DOM elements in ).
 
 **Code Architecture**:
 -  - FastAPI backend.
@@ -63,78 +54,75 @@
 
 **Key Technical Concepts**:
 - Token-less app relying strictly on RBAC  caller-checks.
-- Dynamic module registry auto-discovers portal components.
-- App utilizes uniform DD/MM/YYYY formatting globally and UAE Timezone constraints.
-- Safety Mode blocks all / destructive writes in the preview environment (handled via ). 
+- Safety Mode blocks all / destructive writes in the preview environment (handled via ). The email SMTP is configured but bypassed gracefully in preview mode.
+- Global CRM settings (weights, cutoffs) are stored in a singleton document in the DB.
 
 **key DB schema**:
-  - : Stores CRM leads (, , , , ).
-  - : Tracks stock file uploads and deletions.
-  - : Contains , , ,  array.
+  - : Stores CRM leads (rich meta schema, , , ).
+  - : Singleton config storing , , and .
+  - : Customer master. Now expects ,  (Special Day), , and .
 
 **changes in tech stack**:
   - None
 
 **All files of reference**:
-  -  (CRM lead endpoints, leaderboards, alerts, scopes)
-  -  (Portal CRM UI, dashboards, pickers)
-  -  (Mobile CRM UI, leaderboards, modals)
-  -  (Upload Audit Trail logic)
-  -  (Upload Audit Portal UI)
-  -  (Branch scoping overrides)
+  -  (Updated extensively with new schemas, settings, and contacts import logic)
+  -  (Portal CRM UI - Needs update for Occasions panel and Import Branch Picker)
+  -  (Mobile CRM UI - Needs update for Occasions panel and Import Branch Picker)
+  -  (Created in this session for complex Meta data types)
+  -  (Created in this session for Webhook)
+  -  (Created in this session)
+  -  (Sample customer data uploaded by user for testing)
 
 **Areas that need refactoring**:
   - None identified.
 
 **key api endpoints**:
-  - 
-  - 
-  - 
-  - 
+  -  (Updated)
+  -  (Newly added)
+  -  (Requires Admin)
 
 **Critical Info for New Agent**:
 - **Test Credentials Update**: Passwords are in . Zeba (149) password is . 
-- **Safety Mode**: Preview backend has a Safety Mode enabled which blocks certain POST/DELETE routes to protect production data. When you need to test deletes, you must either bypass via direct DB query (e.g., ) or understand the HTTP 403 is expected in preview.
-- **Portal Access**: To give a user web-portal access to CRM, they must have  in their user record.
-- **Do not guess URL**: ALWAYS use backend env  for API testing via curl.
+- **Admin Portal Access**: The  user does not have  inside their  array, but they successfully bypass the check because .
+- **Meta Integration**: The webhook is built, but the user explicitly requested to hold off on connecting it live to Meta until later. Do not ask for Meta keys right now.
 
 **documents and test reports created in this job**:
-  -  (Updated)
+  - 
+  - 
   -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages**:
- 1. (User) Requested Upload Audit Trail.
- 2. (Agent) Implemented and verified Audit Trail. Finished task.
- 3. (User) Requested CRM Lead assignment to stores/staff and branch-wise visibility. Clear 2 test leads.
- 4. (Agent) Asked clarifying questions regarding roles and apps.
- 5. (User) Answered: both apps, Dikshita = 038, restrict managers to own store, delete test leads.
- 6. (Agent) Implemented and verified branch scoping and assignment pickers. Finished task.
- 7. (User) Requested Lead Status Alerts, WhatsApp Quick-Add, Store Leaderboards, and Portal Access.
- 8. (Agent) Clarified design choices. (User confirmed in-app alerts, WA extraction/prefill, leaderboard by count/AED, give Zeba/Keerthi access).
- 9. (Agent) Implemented and verified 4 CRM features. Finished task.
- 10. (User) **Pending / Recently Worked On:** Requested Won This Quarter toggle, Lead Aging Board, and WhatsApp Reply Link. (Agent implemented and verified these, but has not yet called ).
+ 1. (Agent) Implemented Meta Ads lifecycle, asked for Meta credentials.
+ 2. (User) Approve workflow, but build schema/import now without connecting Meta live yet. Any CRM user can transfer leads.
+ 3. (Agent) Built and tested Meta schema backend/frontend. Used . Finished task. Suggested next tasks.
+ 4. (User) Picked Idle Store Nudge and Lead Score Tuning.
+ 5. (Agent) Asked for specifics on nudges and tunings.
+ 6. (User) Specified per-step nudges (in-app + daily email) and requested an admin settings screen for score cutoffs.
+ 7. (Agent) Built and tested Store-Idle and Admin Settings. Used . Finished task. Suggested next tasks.
+ 8. (User) Uploaded . Requested existing data duplicate check, DOB/Anniversary notifications, branch uploads.
+ 9. (Agent) Examined file, asked clarification on duplicates, reminder window, and branch association.
+ 10. (User) **Pending / Recently Worked On:** Confirmed duplicate = Phone OR Identity No. Reminders = Today + Next 7 Days in-app. Branch picker on import modal. Rename header to Customer Relationship Management. (Agent started backend implementation, session ended).
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Email endpoints (SMTP configured but requires credentials)
+- Mocked: Meta Webhook (Awaiting credentials), Email SMTP (Mocked in preview via )
 
 **3rd Party Integrations**:
 - Microsoft 365 SMTP (Active) — requires User Credentials
+- Meta Lead Ads (Awaiting User Credentials)
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**:
-  - Testing agent used after significant changes: NO (Self-tested via curl and screenshot tools)
+  - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: None
-  - Known regressions: None
+  - Test files created: , 
+  - Known regressions: React Native  dropping. Use .
 
 **Credentials to test flow**:
 - SuperAdmin:  / 
 - CRM Incharge (Zeba):  / 
 - CRM Incharge (Keerthi):  / 
-- Director (Tharique):  / 
-- Manager (Lakshmanan):  / 
-- Employee (Deekshitha):  / (Check )
 
 **What agent forgot to execute**:
-- The agent seeded CRM leads (e.g. , ) to visually test the Lead Aging Board and Leaderboards, took the screenshots, but the session ended before they could clean up the MongoDB records, update the , and call the  tool.</analysis>
+- The agent was mid-way through implementing the frontend side (portal and mobile) of the Contacts import branch-picker and the Occasion (Birthday/Anniversary) panels. You need to pick up the frontend UI implementation.</analysis>
