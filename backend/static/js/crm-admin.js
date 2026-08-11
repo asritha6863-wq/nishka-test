@@ -16,7 +16,7 @@ const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','I
 let _crmConfig = null;   // /crm/config — stages, store stages, jewelry qualification option lists
 function crmStageLabel(s){ return CRM_STAGE_LABELS[s] || (s?s.charAt(0).toUpperCase()+s.slice(1):'-'); }
 function crmIsTerminal(s){ return s==='converted' || s==='lost'; }
-function crmScoreColor(v){ v=v||0; return v>=70?'#10B981':(v>=40?'#F59E0B':'#EF4444'); }
+function crmScoreColor(v){ v=v||0; var c=(_crmConfig&&_crmConfig.score_cutoffs)||{hot:70,warm:40}; return v>=c.hot?'#10B981':(v>=c.warm?'#F59E0B':'#EF4444'); }
 function crmCanTransfer(){ return true; }  // any CRM user who can see the lead (per user 2026-06)
 
 // pt.129 — Store (branch) + owner assignment for leads.
@@ -27,9 +27,12 @@ let _crmAlerts = [];
 let _crmLeaderboard = null;
 let _crmWaText = '';
 // pt.131 — leaderboard period switch (month/quarter) + aging board + WA reply link
+// pt.132 — store-idle nudge + admin settings
 let _crmLbPeriod = 'month';
 let _crmLbOffset = 0;
+let _crmStoreIdle = [];
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
+function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
 
 // Build a WhatsApp click-to-chat link from a phone number (UAE-aware).
 function crmWaLink(phone) {
@@ -54,13 +57,15 @@ function crmLeadAgeDays(l) {
 async function _crmLoadExtras() {
   const eid = encodeURIComponent(_crmEid());
   try {
-    const [alertRes, lbRes] = await Promise.all([
+    const [alertRes, lbRes, idleRes] = await Promise.all([
       fetch(API+'/crm/stale-leads?days=3&employee_id='+eid),
       fetch(API+'/crm/leaderboard?employee_id='+eid+'&period='+_crmLbPeriod+'&offset='+_crmLbOffset),
+      fetch(API+'/crm/store-idle?employee_id='+eid),
     ]);
     const a = await alertRes.json(); _crmAlerts = a.stale || [];
     _crmLeaderboard = await lbRes.json();
-  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; }
+    try { const si = await idleRes.json(); _crmStoreIdle = si.leads || []; } catch(e) { _crmStoreIdle = []; }
+  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; }
 }
 
 async function crmSetLbPeriod(p) {
@@ -166,6 +171,29 @@ function crmDashboardView() {
     html += '</tbody></table>';
     if (alerts.length > 8) html += '<div style="font-size:12px;color:#B91C1C;font-weight:700;margin-top:6px">+'+(alerts.length-8)+' more</div>';
     html += '</div>';
+  }
+
+  // pt.132 — Store-Idle Nudge: transferred leads stuck at a store step past its limit
+  const sIdle = _crmStoreIdle || [];
+  if (sIdle.length > 0) {
+    html += '<div data-testid="crm-store-idle-alert" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px;margin-bottom:20px">';
+    html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><i class="fas fa-store" style="color:#EA580C;font-size:18px"></i>';
+    html += '<span style="font-size:16px;font-weight:800;color:#9A3412">'+sIdle.length+' transferred lead'+(sIdle.length>1?'s':'')+' going cold at a store</span></div>';
+    html += '<div style="font-size:12px;color:#7C2D12;margin-bottom:10px">Stuck at one store step past its limit — move them forward (send designs, schedule the visit, quote, or close).</div>';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+    sIdle.slice(0,8).forEach(l => {
+      html += '<tr data-testid="crm-store-idle-row-'+l.lead_id+'" style="border-top:1px solid #FDE7CE">';
+      html += '<td style="padding:6px 8px"><a href="#" onclick="crmShowLeadModal(\''+l.lead_id+'\');return false;" style="font-weight:700;color:#1A1A2E;text-decoration:none">'+(l.title||l.contact_name||'-')+'</a><div style="font-size:11px;color:#94A3B8">'+(l.store_stage_label||'-')+' · '+(l.branch||'—')+' · '+(l.assigned_to_name||'Unassigned')+'</div></td>';
+      html += '<td style="padding:6px 8px;text-align:right"><span style="background:#EA580C;color:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">'+(l.idle_days||0)+'d</span><div style="font-size:9px;color:#9A3412">limit '+(l.idle_threshold||0)+'d</div></td></tr>';
+    });
+    html += '</tbody></table>';
+    if (sIdle.length > 8) html += '<div style="font-size:12px;color:#9A3412;font-weight:700;margin-top:6px">+'+(sIdle.length-8)+' more</div>';
+    html += '</div>';
+  }
+
+  // Admin: CRM Settings entry (scoring weights, cutoffs, idle thresholds, digest)
+  if (_crmIsAdmin()) {
+    html += '<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button data-testid="crm-settings-btn" onclick="crmShowSettingsModal()" style="padding:7px 14px;font-size:12px;font-weight:700;background:#1A1A2E;color:#fff;border:none;border-radius:8px;cursor:pointer"><i class="fas fa-sliders" style="margin-right:6px"></i>CRM Settings</button></div>';
   }
 
   // Stats cards
@@ -917,4 +945,95 @@ function crmExportContactsCSV() {
   a.download = 'crm_contacts_'+new Date().toISOString().slice(0,10)+'.csv';
   a.click();
   URL.revokeObjectURL(url);
+}
+
+
+// ===== pt.132 — Admin CRM Settings (scoring weights, cutoffs, store idle days, digest) =====
+async function crmShowSettingsModal() {
+  let s = {};
+  try { const r = await fetch(API+'/crm/settings'); s = await r.json(); } catch(e) { s = {}; }
+  const w = s.score_weights || {budget:35,timeline:25,customer_type:15,investment_occasion:15,contactability:10};
+  const c = s.score_cutoffs || {hot:70,warm:40};
+  const idle = s.store_idle_days || {designs_sent:2,visit_scheduled:3,pricing:1,closing:2};
+  const dg = s.store_idle_digest || {enabled:true,hour_uae:9};
+  const num = (id,val,min,max) => '<input type="number" id="'+id+'" data-testid="'+id+'" value="'+val+'" min="'+(min||0)+'" max="'+(max||100)+'" style="width:70px;padding:7px;border:1px solid #ddd;border-radius:7px;font-size:13px;text-align:center">';
+  const rowW = (k,lbl) => '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0"><span style="font-size:13px;color:#444">'+lbl+'</span>'+num('set-w-'+k,w[k])+'</div>';
+  const rowI = (k,lbl) => '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0"><span style="font-size:13px;color:#444">'+lbl+'</span>'+num('set-i-'+k,idle[k],0,60)+'</div>';
+
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:560px;max-width:96vw;max-height:92vh;overflow-y:auto;padding:26px" data-testid="crm-settings-modal">';
+  html += '<h3 style="margin:0 0 16px;color:#C04365">CRM Settings <span style="font-size:12px;color:#94A3B8;font-weight:500">(admin)</span></h3>';
+
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">Lead Score Weights <span id="set-w-total" style="float:right;color:#64748B;font-weight:600"></span></div>';
+  html += rowW('budget','Budget range')+rowW('timeline','Purchase timeline')+rowW('customer_type','Customer type')+rowW('investment_occasion','Investment / occasion')+rowW('contactability','Contactability');
+  html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Weights are the max points each factor can add. They should total ~100.</div></div>';
+
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">Score Colours (Hot / Warm / Cold)</div>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0"><span style="font-size:13px;color:#444"><b style="color:#10B981">Hot</b> when score &ge;</span>'+num('set-c-hot',c.hot)+'</div>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0"><span style="font-size:13px;color:#444"><b style="color:#F59E0B">Warm</b> when score &ge;</span>'+num('set-c-warm',c.warm)+'</div>';
+  html += '<div style="font-size:11px;color:#94A3B8">Below Warm = Cold (red).</div></div>';
+
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">Store-Idle Nudge — days per step</div>';
+  html += rowI('designs_sent','Designs Sent')+rowI('visit_scheduled','Visit Scheduled')+rowI('pricing','Pricing')+rowI('closing','Closing');
+  html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">A transferred lead stuck at a step longer than this is flagged & emailed.</div></div>';
+
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:8px">Daily Store-Idle Email Digest</div>';
+  html += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:8px"><input type="checkbox" id="set-dg-enabled" data-testid="set-dg-enabled" '+(dg.enabled?'checked':'')+'> Send a daily recap email to owners + oversight</label>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px;color:#444">Send at (UAE hour, 0&ndash;23)</span>'+num('set-dg-hour',dg.hour_uae,0,23)+'</div>';
+  html += '<div style="display:flex;gap:8px;margin-top:10px"><button data-testid="crm-digest-preview" onclick="crmPreviewDigest()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:8px;cursor:pointer">Preview recipients</button>';
+  html += '<button data-testid="crm-digest-send" onclick="crmSendDigestNow()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#334155;color:#fff;border:none;border-radius:8px;cursor:pointer">Send digest now</button></div>';
+  html += '<div id="crm-digest-result" style="font-size:12px;color:#64748B;margin-top:8px"></div></div>';
+
+  html += '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
+  html += '<button class="btn btn-primary" data-testid="crm-settings-save" onclick="crmSaveSettings()">Save Settings</button></div>';
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+  crmUpdateWeightTotal();
+  ['budget','timeline','customer_type','investment_occasion','contactability'].forEach(function(k){ var el=document.getElementById('set-w-'+k); if(el) el.oninput = crmUpdateWeightTotal; });
+}
+function crmUpdateWeightTotal() {
+  var t = ['budget','timeline','customer_type','investment_occasion','contactability'].reduce(function(a,k){ var el=document.getElementById('set-w-'+k); return a + (el?(parseInt(el.value,10)||0):0); }, 0);
+  var el = document.getElementById('set-w-total'); if (el) { el.textContent = 'Total: '+t; el.style.color = (t===100)?'#10B981':'#EA580C'; }
+}
+async function crmSaveSettings() {
+  var gv = function(id){ var e=document.getElementById(id); return e?parseInt(e.value,10)||0:0; };
+  const body = {
+    employee_id: currentUser.employee_id,
+    score_weights: {budget:gv('set-w-budget'),timeline:gv('set-w-timeline'),customer_type:gv('set-w-customer_type'),investment_occasion:gv('set-w-investment_occasion'),contactability:gv('set-w-contactability')},
+    score_cutoffs: {hot:gv('set-c-hot'),warm:gv('set-c-warm')},
+    store_idle_days: {designs_sent:gv('set-i-designs_sent'),visit_scheduled:gv('set-i-visit_scheduled'),pricing:gv('set-i-pricing'),closing:gv('set-i-closing')},
+    store_idle_digest: {enabled: document.getElementById('set-dg-enabled').checked, hour_uae: gv('set-dg-hour')}
+  };
+  try {
+    const res = await fetch(API+'/crm/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }
+    const d = await res.json();
+    crmCloseModal();
+    alert('Settings saved.' + (d.rescored ? ' Re-scored '+d.rescored+' lead(s).' : ''));
+    await crmReload();
+  } catch(e) { alert('Error: '+e.message); }
+}
+async function crmPreviewDigest() {
+  const el = document.getElementById('crm-digest-result'); if (el) el.textContent = 'Loading…';
+  try {
+    const r = await fetch(API+'/crm/store-idle/digest/preview?employee_id='+encodeURIComponent(currentUser.employee_id));
+    const d = await r.json();
+    if (el) el.innerHTML = d.total_idle===0 ? 'No store-idle leads right now — nothing to send.' : (d.total_idle+' idle lead(s) &rarr; '+d.recipients.length+' recipient(s): '+d.recipients.map(function(x){return x.email+' ('+x.kind+')';}).join(', '));
+  } catch(e) { if (el) el.textContent = 'Error: '+e.message; }
+}
+async function crmSendDigestNow() {
+  const el = document.getElementById('crm-digest-result'); if (el) el.textContent = 'Sending…';
+  try {
+    const r = await fetch(API+'/crm/store-idle/send-digest', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({employee_id:currentUser.employee_id})});
+    const d = await r.json();
+    if (el) {
+      if (d.total_idle===0) el.textContent = 'No store-idle leads to email right now.';
+      else if (d.sent>0) el.textContent = 'Sent to '+d.sent+' recipient(s).';
+      else el.innerHTML = 'Attempted '+(d.recipients||0)+' — not delivered here (email is suppressed in the preview environment; it will send on the live site).';
+    }
+  } catch(e) { if (el) el.textContent = 'Error: '+e.message; }
 }

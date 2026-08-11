@@ -23,7 +23,7 @@ from routes import (
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
     email_service, performance_reports, notification_center,
-    hr_scheduler, employee_import, crm, crm_meta, salesperson_aliases, gp_distribution
+    hr_scheduler, employee_import, crm, crm_meta, crm_store_idle_scheduler, salesperson_aliases, gp_distribution
 )
 from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search, otp_auth, incentive_exemptions, incentive_settlements, trusted_devices, category_remap
 
@@ -116,6 +116,7 @@ app.include_router(salesperson_aliases.router)
 app.include_router(gp_distribution.router)
 app.include_router(crm.router)
 app.include_router(crm_meta.router)
+app.include_router(crm_store_idle_scheduler.router)
 app.include_router(analytics_dashboard.router)
 app.include_router(alert_scheduler.router)
 app.include_router(analytics_pdf.router)
@@ -470,6 +471,10 @@ async def startup_db_client():
             # Start alert scheduler (overdue tasks & SLA breach notifications)
             from routes.alert_scheduler import start_alert_scheduler
             start_alert_scheduler()
+
+            # Start CRM Store-Idle daily digest scheduler (polls every minute)
+            from routes.crm_store_idle_scheduler import start_store_idle_scheduler
+            start_store_idle_scheduler()
 
             # Start BioTime sync scheduler (every 10 minutes)
             from routes.biotime_sync import biotime_sync_loop

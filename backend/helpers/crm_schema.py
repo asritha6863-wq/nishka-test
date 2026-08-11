@@ -87,52 +87,52 @@ def normalize_qualification(data: dict) -> dict:
     return q
 
 
-_BUDGET_POINTS = {
-    "Under 5,000": 5, "5,000 - 15,000": 12, "15,000 - 30,000": 20,
-    "30,000 - 75,000": 28, "75,000+": 35,
-}
-_TIMELINE_POINTS = {
-    "Immediate / This week": 25, "This month": 20, "1-3 months": 14,
-    "3-6 months": 8, "Just exploring": 3,
-}
-_CUSTOMER_POINTS = {"VIP": 15, "Repeat / Existing": 12, "Referral": 10, "New": 6}
+DEFAULT_SCORE_WEIGHTS = {"budget": 35, "timeline": 25, "customer_type": 15, "investment_occasion": 15, "contactability": 10}
+DEFAULT_SCORE_CUTOFFS = {"hot": 70, "warm": 40}  # >=hot green · >=warm amber · else red
+# Per store-step idle thresholds (days) — a transferred lead stuck at this step longer is nudged.
+DEFAULT_STORE_IDLE_DAYS = {"designs_sent": 2, "visit_scheduled": 3, "pricing": 1, "closing": 2}
+
+# Fraction (0-1) of each category's weight earned by the chosen option.
+_BUDGET_FRAC = {"Under 5,000": 0.15, "5,000 - 15,000": 0.34, "15,000 - 30,000": 0.57, "30,000 - 75,000": 0.8, "75,000+": 1.0}
+_TIMELINE_FRAC = {"Immediate / This week": 1.0, "This month": 0.8, "1-3 months": 0.56, "3-6 months": 0.32, "Just exploring": 0.12}
+_CUSTOMER_FRAC = {"VIP": 1.0, "Repeat / Existing": 0.8, "Referral": 0.67, "New": 0.4}
 
 
-def compute_lead_score(lead: dict) -> int:
-    """Auto lead score 0-100 from qualification + contactability.
-
-    Budget 35 · Timeline 25 · Customer type 15 · Investment/occasion 15 ·
-    Contactability 10. (Weights approved by the user 2026-06.)
-    """
+def compute_lead_score(lead: dict, weights: dict = None) -> int:
+    """Auto lead score 0-100 from qualification + contactability, using
+    admin-configurable category weights (defaults: Budget 35 · Timeline 25 ·
+    Customer 15 · Investment/Occasion 15 · Contactability 10)."""
     lead = lead or {}
+    w = {**DEFAULT_SCORE_WEIGHTS, **(weights or {})}
     q = lead.get("qualification") or {}
-    score = 0
-    score += _BUDGET_POINTS.get(str(q.get("budget_range") or "").strip(), 0)
-    score += _TIMELINE_POINTS.get(str(q.get("purchase_timeline") or "").strip(), 0)
-    score += _CUSTOMER_POINTS.get(str(q.get("customer_type") or "").strip(), 0)
+    score = 0.0
+    score += w.get("budget", 0) * _BUDGET_FRAC.get(str(q.get("budget_range") or "").strip(), 0)
+    score += w.get("timeline", 0) * _TIMELINE_FRAC.get(str(q.get("purchase_timeline") or "").strip(), 0)
+    score += w.get("customer_type", 0) * _CUSTOMER_FRAC.get(str(q.get("customer_type") or "").strip(), 0)
 
-    invocc = 0
+    invocc = 0.0
     if str(q.get("has_investment_plan") or "").strip().lower() in ("yes", "true", "1"):
-        invocc += 8
+        invocc += 0.53
     occ = str(q.get("occasion") or "").strip().lower()
     if occ and occ not in ("none", "other", "daily wear"):
-        invocc += 7
-    score += min(invocc, 15)
+        invocc += 0.47
+    score += w.get("investment_occasion", 0) * min(invocc, 1.0)
 
-    contact = 0
+    contact = 0.0
     if str(lead.get("contact_phone") or "").strip():
-        contact += 4
+        contact += 0.4
     if str(lead.get("whatsapp_number") or lead.get("contact_phone") or "").strip():
-        contact += 3
+        contact += 0.3
     if str(q.get("preferred_contact_time") or "").strip():
-        contact += 3
-    score += min(contact, 10)
+        contact += 0.3
+    score += w.get("contactability", 0) * min(contact, 1.0)
 
     return max(0, min(100, int(round(score))))
 
 
-def crm_config_payload() -> dict:
+def crm_config_payload(settings: dict = None) -> dict:
     """Everything the frontends need to render lead forms/pipelines."""
+    settings = settings or {}
     return {
         "lead_stages": LEAD_STAGES,
         "stage_labels": STAGE_LABELS,
@@ -143,6 +143,9 @@ def crm_config_payload() -> dict:
         "store_stages": STORE_STAGES,
         "store_stage_labels": STORE_STAGE_LABELS,
         "lead_sources": LEAD_SOURCES,
+        "score_weights": {**DEFAULT_SCORE_WEIGHTS, **(settings.get("score_weights") or {})},
+        "score_cutoffs": {**DEFAULT_SCORE_CUTOFFS, **(settings.get("score_cutoffs") or {})},
+        "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(settings.get("store_idle_days") or {})},
         "options": {
             "jewelry_type": JEWELRY_TYPES,
             "product_category": PRODUCT_CATEGORIES,

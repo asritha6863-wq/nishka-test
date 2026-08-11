@@ -13,6 +13,7 @@ from helpers.module_scope import resolve_module_scope, build_scope_filter
 from helpers.crm_schema import (
     LEAD_STAGES, LEAD_SOURCES, WON_STAGE, TERMINAL_STAGES, OPEN_STAGES,
     STORE_STAGES, STAGE_LABELS, STORE_STAGE_LABELS,
+    DEFAULT_SCORE_WEIGHTS, DEFAULT_SCORE_CUTOFFS, DEFAULT_STORE_IDLE_DAYS,
     compute_lead_score, normalize_qualification, crm_config_payload,
 )
 
@@ -22,6 +23,7 @@ LEADS_COL = "crm_leads"
 ACTIVITIES_COL = "crm_activities"
 PIPELINES_COL = "crm_pipelines"
 ATTACHMENTS_COL = "crm_attachments"
+SETTINGS_COL = "crm_settings"
 SALES_COL = "sales_data"
 
 LEAD_PRIORITIES = ["hot", "warm", "cold"]
@@ -44,6 +46,58 @@ def _history_entry(from_stage, to_stage, by, by_name, reason=""):
         "changed_at": _now_iso(),
         "reason": reason or "",
     }
+
+
+async def get_crm_settings() -> dict:
+    """Admin-tunable CRM config (score weights, score cutoffs, per-step idle days,
+    daily-digest schedule). Falls back to defaults when unset."""
+    doc = await db[SETTINGS_COL].find_one({"_id": "crm_settings"}) or {}
+    return {
+        "score_weights": {**DEFAULT_SCORE_WEIGHTS, **(doc.get("score_weights") or {})},
+        "score_cutoffs": {**DEFAULT_SCORE_CUTOFFS, **(doc.get("score_cutoffs") or {})},
+        "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(doc.get("store_idle_days") or {})},
+        "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
+    }
+
+
+async def _require_admin(employee_id: str):
+    if not employee_id:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    user = await db["users"].find_one({"employee_id": str(employee_id)}, {"_id": 0, "is_admin": 1, "role": 1})
+    if not user or not (user.get("is_admin") or str(user.get("role", "")).lower() in ("superadmin", "admin")):
+        raise HTTPException(status_code=403, detail="Only admins can change CRM settings")
+    return user
+
+
+async def get_store_idle_leads(scope_match: dict = None) -> dict:
+    """Transferred leads stuck at a store step longer than its per-step threshold.
+    Used by the in-app nudge panel (scoped) and the daily digest (unscoped)."""
+    settings = await get_crm_settings()
+    idle_days = settings["store_idle_days"]
+    now_dt = datetime.now(timezone.utc)
+    base = {"transfer.transferred": True, "stage": {"$nin": TERMINAL_STAGES}, "store_stage": {"$in": STORE_STAGES}}
+    if scope_match:
+        base = {"$and": [base, scope_match]}
+    leads = await db[LEADS_COL].find(base, {"_id": 0}).to_list(1000)
+    out = []
+    for lead in leads:
+        ss = lead.get("store_stage")
+        ref = lead.get("store_stage_at") or (lead.get("transfer") or {}).get("transferred_at") or lead.get("updated_at")
+        try:
+            ref_dt = datetime.fromisoformat(str(ref).replace("Z", "+00:00"))
+            if ref_dt.tzinfo is None:
+                ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+            idle = (now_dt - ref_dt).days
+        except Exception:
+            idle = 0
+        threshold = int(idle_days.get(ss, 3))
+        if idle >= threshold:
+            lead["idle_days"] = idle
+            lead["idle_threshold"] = threshold
+            lead["store_stage_label"] = STORE_STAGE_LABELS.get(ss, ss)
+            out.append(lead)
+    out.sort(key=lambda l: (l["idle_days"] - l["idle_threshold"]), reverse=True)
+    return {"leads": out, "total": len(out), "thresholds": idle_days}
 
 # Validation helpers
 NAME_REGEX = re.compile(r'^[A-Za-z\s\.\,\-\']+$')
@@ -252,6 +306,7 @@ async def create_lead(data: dict):
         "design_links": [str(x).strip() for x in (data.get("design_links") or []) if str(x).strip()],
         "attachments": [],
         "store_stage": "",
+        "store_stage_at": None,
         "transfer": {"transferred": False},
         "status_history": [_history_entry(None, stage, created_by, created_by_name, "Lead created")],
         "won_date": None,
@@ -262,11 +317,12 @@ async def create_lead(data: dict):
         "updated_at": now,
     }
     # Auto lead-score (0-100). A caller-supplied score is treated as a manual override.
+    _settings = await get_crm_settings()
     if data.get("lead_score") not in (None, ""):
         lead["lead_score"] = max(0, min(100, int(validate_numeric(data.get("lead_score"), "Lead Score"))))
         lead["lead_score_override"] = True
     else:
-        lead["lead_score"] = compute_lead_score(lead)
+        lead["lead_score"] = compute_lead_score(lead, _settings["score_weights"])
         lead["lead_score_override"] = False
     if stage == WON_STAGE:
         lead["won_date"] = now
@@ -299,8 +355,9 @@ async def update_lead(lead_id: str, data: dict):
         data["lead_score"] = max(0, min(100, int(validate_numeric(data.get("lead_score"), "Lead Score"))))
         data["lead_score_override"] = True
     elif "qualification" in data and not existing.get("lead_score_override"):
+        _settings = await get_crm_settings()
         merged = {**existing, **data}
-        data["lead_score"] = compute_lead_score(merged)
+        data["lead_score"] = compute_lead_score(merged, _settings["score_weights"])
 
     # Stage change → validate, set won_date, log history + activity.
     if "stage" in data and existing.get("stage") != data["stage"]:
@@ -368,6 +425,7 @@ async def transfer_lead(lead_id: str, data: dict):
         "assigned_to": assigned_to,
         "assigned_to_name": assigned_to_name,
         "store_stage": data.get("store_stage") or "designs_sent",
+        "store_stage_at": now,
         "transfer": {
             "transferred": True,
             "transferred_to_branch": branch,
@@ -403,7 +461,7 @@ async def set_store_stage(lead_id: str, data: dict):
     if not existing:
         raise HTTPException(status_code=404, detail="Lead not found")
     now = _now_iso()
-    set_doc = {"store_stage": stage, "updated_at": now}
+    set_doc = {"store_stage": stage, "store_stage_at": now, "updated_at": now}
     if data.get("visit_date"):
         set_doc["visit_date"] = data.get("visit_date")
     await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": set_doc})
@@ -625,10 +683,84 @@ async def crm_dashboard(
 
 @router.get("/config")
 async def crm_config():
-    cfg = crm_config_payload()
+    settings = await get_crm_settings()
+    cfg = crm_config_payload(settings)
     cfg["lead_priorities"] = LEAD_PRIORITIES
     cfg["activity_types"] = ACTIVITY_TYPES
     return cfg
+
+
+@router.get("/settings")
+async def crm_get_settings():
+    """Admin-tunable CRM settings (score weights, score cutoffs, per-step store
+    idle-day thresholds, daily-digest schedule). Read-open; writes are admin-only."""
+    s = await get_crm_settings()
+    s["defaults"] = {
+        "score_weights": DEFAULT_SCORE_WEIGHTS,
+        "score_cutoffs": DEFAULT_SCORE_CUTOFFS,
+        "store_idle_days": DEFAULT_STORE_IDLE_DAYS,
+    }
+    return s
+
+
+@router.put("/settings")
+async def crm_update_settings(data: dict):
+    """Admin-only. Save score weights / cutoffs / per-step idle days / digest
+    schedule, then re-score every lead that is NOT a manual override."""
+    await _require_admin(str(data.get("employee_id") or data.get("updated_by") or ""))
+    update = {}
+    if isinstance(data.get("score_weights"), dict):
+        w = {}
+        for k in DEFAULT_SCORE_WEIGHTS:
+            try:
+                w[k] = max(0, min(100, int(round(float(data["score_weights"].get(k, DEFAULT_SCORE_WEIGHTS[k]))))))
+            except (ValueError, TypeError):
+                w[k] = DEFAULT_SCORE_WEIGHTS[k]
+        update["score_weights"] = w
+    if isinstance(data.get("score_cutoffs"), dict):
+        c = {}
+        for k in DEFAULT_SCORE_CUTOFFS:
+            try:
+                c[k] = max(0, min(100, int(round(float(data["score_cutoffs"].get(k, DEFAULT_SCORE_CUTOFFS[k]))))))
+            except (ValueError, TypeError):
+                c[k] = DEFAULT_SCORE_CUTOFFS[k]
+        update["score_cutoffs"] = c
+    if isinstance(data.get("store_idle_days"), dict):
+        d = {}
+        for k in DEFAULT_STORE_IDLE_DAYS:
+            try:
+                d[k] = max(0, min(60, int(round(float(data["store_idle_days"].get(k, DEFAULT_STORE_IDLE_DAYS[k]))))))
+            except (ValueError, TypeError):
+                d[k] = DEFAULT_STORE_IDLE_DAYS[k]
+        update["store_idle_days"] = d
+    if isinstance(data.get("store_idle_digest"), dict):
+        dg = data["store_idle_digest"]
+        update["store_idle_digest"] = {
+            "enabled": bool(dg.get("enabled", True)),
+            "hour_uae": max(0, min(23, int(dg.get("hour_uae", 9) or 9))),
+        }
+    update["updated_at"] = _now_iso()
+    await db[SETTINGS_COL].update_one({"_id": "crm_settings"}, {"$set": update}, upsert=True)
+
+    # Re-score all non-override leads with the new weights.
+    settings = await get_crm_settings()
+    rescored = 0
+    if "score_weights" in update:
+        async for lead in db[LEADS_COL].find({"$or": [{"lead_score_override": {"$ne": True}}, {"lead_score_override": {"$exists": False}}]}, {"_id": 0}):
+            ns = compute_lead_score(lead, settings["score_weights"])
+            if ns != lead.get("lead_score"):
+                await db[LEADS_COL].update_one({"lead_id": lead["lead_id"]}, {"$set": {"lead_score": ns}})
+                rescored += 1
+    return {"success": True, "settings": settings, "rescored": rescored}
+
+
+@router.get("/store-idle")
+async def crm_store_idle(employee_id: str = Query(None)):
+    """In-app nudge: transferred leads sitting too long at a store step (scoped)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by", "assigned_to"])
+    res = await get_store_idle_leads(sf if sf else None)
+    return res
 
 
 # ========== FOLLOW-UP REMINDERS ==========
@@ -1116,6 +1248,7 @@ async def bulk_import_leads(file: UploadFile = File(...), created_by: str = Quer
     created = 0
     skipped = 0
     errors = []
+    _import_settings = await get_crm_settings()
     for i, row in enumerate(rows):
         title = row.get("title", "").strip()
         contact_name = (row.get("contact_name") or row.get("name") or "").upper().strip()
@@ -1174,7 +1307,7 @@ async def bulk_import_leads(file: UploadFile = File(...), created_by: str = Quer
             "created_at": now,
             "updated_at": now,
         }
-        lead["lead_score"] = compute_lead_score(lead)
+        lead["lead_score"] = compute_lead_score(lead, _import_settings["score_weights"])
         lead["lead_score_override"] = False
         try:
             await db[LEADS_COL].insert_one(lead)

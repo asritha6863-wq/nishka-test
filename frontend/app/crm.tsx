@@ -27,7 +27,8 @@ const STORE_STAGE_LABELS: Record<string, string> = { designs_sent: 'Designs Sent
 const STORE_STAGE_ORDER = ['designs_sent', 'visit_scheduled', 'pricing', 'closing'];
 const stageLabel = (s: string) => STAGE_LABELS[s] || (s ? s.charAt(0).toUpperCase() + s.slice(1) : '-');
 const isTerminalStage = (s: string) => s === 'converted' || s === 'lost';
-const scoreColor = (v: number) => (v >= 70 ? '#10B981' : v >= 40 ? '#F59E0B' : '#EF4444');
+let _scoreCutoffs = { hot: 70, warm: 40 };
+const scoreColor = (v: number) => (v >= _scoreCutoffs.hot ? '#10B981' : v >= _scoreCutoffs.warm ? '#F59E0B' : '#EF4444');
 const attUrl = (u: string) => { if (!u) return ''; if (u.startsWith('http')) return u; const b = (api.defaults?.baseURL || '').replace(/\/api\/?$/, ''); return `${b}${u}`; };
 const EMPTY_QUAL = { jewelry_type: [] as string[], product_category: [] as string[], occasion: '', budget_range: '', purchase_timeline: '', customer_type: '', preferred_metal: '', preferred_contact_method: '', preferred_contact_time: '', preferred_language: '', has_investment_plan: '', wants_us_to_send_designs: '', has_existing_jewellery: '', design_preference: '', special_notes: '' };
 const PRIORITY_COLORS: Record<string, string> = { hot: '#EF4444', warm: '#F59E0B', cold: '#3B82F6' };
@@ -430,6 +431,7 @@ export default function CRMPage() {
   const [config, setConfig] = useState<any>(null);
   const [followUps, setFollowUps] = useState<any>(null);
   const [stale, setStale] = useState<any>(null);
+  const [storeIdle, setStoreIdle] = useState<any[]>([]);
   const [staleDays, setStaleDays] = useState(14);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
@@ -475,6 +477,7 @@ export default function CRMPage() {
       ]);
       setDashboard(dashRes.data);
       setConfig(configRes.data);
+      if (configRes.data?.score_cutoffs) _scoreCutoffs = configRes.data.score_cutoffs;
       setFollowUps(fuRes.data);
       setStale(staleRes.data);
 
@@ -487,11 +490,15 @@ export default function CRMPage() {
       setContacts(contactsRes.data.contacts || []);
       setBranches(Array.isArray(brRes.data) ? brRes.data : []);
 
-      // pt.130 — idle-lead alerts (untouched 3+ days); leaderboard loads separately
+      // pt.130 — idle-lead alerts (untouched 3+ days); pt.132 — store-idle nudge
       try {
-        const alertRes = await api.get(`/crm/stale-leads?days=3${q ? '&' + q : ''}`);
+        const [alertRes, idleRes] = await Promise.all([
+          api.get(`/crm/stale-leads?days=3${q ? '&' + q : ''}`),
+          api.get(`/crm/store-idle${q ? '?' + q : ''}`),
+        ]);
         setIdleAlerts(alertRes.data?.stale || []);
-      } catch { setIdleAlerts([]); }
+        setStoreIdle(idleRes.data?.leads || []);
+      } catch { setIdleAlerts([]); setStoreIdle([]); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -795,7 +802,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -1251,11 +1258,12 @@ export default function CRMPage() {
 }
 
 // ===== DASHBOARD =====
-function DashboardView({ data, followUps, idleAlerts, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps }: { data: any; followUps: any; idleAlerts: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void }) {
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
   const idle = idleAlerts || [];
+  const sIdle = storeIdle || [];
   const stores = leaderboard?.stores || [];
   const people = leaderboard?.salespeople || [];
   // pt.131 — lead aging buckets from open leads
@@ -1293,6 +1301,27 @@ function DashboardView({ data, followUps, idleAlerts, leaderboard, leads, lbPeri
             </View>
           ))}
           {idle.length > 5 && <Text style={styles.idleMore}>+{idle.length - 5} more</Text>}
+        </View>
+      )}
+
+      {/* pt.132 — Store-Idle Nudge: transferred leads stuck at a store step */}
+      {sIdle.length > 0 && (
+        <View style={styles.storeIdleCard} testID="crm-store-idle-alert">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Ionicons name="storefront" size={20} color="#EA580C" />
+            <Text style={styles.storeIdleTitle}>{sIdle.length} lead{sIdle.length > 1 ? 's' : ''} going cold at a store</Text>
+          </View>
+          <Text style={styles.idleAlertSub}>Stuck at one store step past its limit — move them forward.</Text>
+          {sIdle.slice(0, 5).map((l: any) => (
+            <TouchableOpacity key={l.lead_id} style={styles.idleRow} testID={`crm-store-idle-row-${l.lead_id}`} onPress={() => onOpenLead && onOpenLead(l)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.idleName} numberOfLines={1}>{l.title || l.contact_name}</Text>
+                <Text style={styles.idleMeta} numberOfLines={1}>{l.store_stage_label || '-'} · {l.branch || '—'} · {l.assigned_to_name || 'Unassigned'}</Text>
+              </View>
+              <View style={styles.storeIdleDaysBadge}><Text style={styles.idleDaysText}>{l.idle_days}d</Text><Text style={styles.storeIdleLimit}>limit {l.idle_threshold}d</Text></View>
+            </TouchableOpacity>
+          ))}
+          {sIdle.length > 5 && <Text style={styles.storeIdleMore}>+{sIdle.length - 5} more</Text>}
         </View>
       )}
 
@@ -1871,4 +1900,11 @@ const styles = StyleSheet.create({
   histRow: { paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   histTo: { fontSize: 12, fontWeight: '700', color: Colors.text },
   histMeta: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+
+  // Store-idle nudge panel
+  storeIdleCard: { backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA', borderRadius: 12, padding: 14, marginBottom: 16 },
+  storeIdleTitle: { fontSize: 15, fontWeight: '800', color: '#9A3412' },
+  storeIdleDaysBadge: { backgroundColor: '#EA580C', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, alignItems: 'center' },
+  storeIdleLimit: { fontSize: 8, color: '#FFE4CC', marginTop: 1 },
+  storeIdleMore: { fontSize: 12, color: '#9A3412', fontWeight: '700', marginTop: 6 },
 });
