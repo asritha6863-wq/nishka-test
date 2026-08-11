@@ -1,25 +1,49 @@
 """CRM (Customer Relationship Management) Module for Nishka One"""
-from fastapi import APIRouter, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
+from fastapi.responses import Response
 from datetime import datetime, timezone, timedelta
 from database import db
 import re
 import io
+import uuid
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
 
 from helpers.module_scope import resolve_module_scope, build_scope_filter
+from helpers.crm_schema import (
+    LEAD_STAGES, LEAD_SOURCES, WON_STAGE, TERMINAL_STAGES, OPEN_STAGES,
+    STORE_STAGES, STAGE_LABELS, STORE_STAGE_LABELS,
+    compute_lead_score, normalize_qualification, crm_config_payload,
+)
 
 # Collections
 CONTACTS_COL = "crm_contacts"
 LEADS_COL = "crm_leads"
 ACTIVITIES_COL = "crm_activities"
 PIPELINES_COL = "crm_pipelines"
+ATTACHMENTS_COL = "crm_attachments"
 SALES_COL = "sales_data"
 
-LEAD_STAGES = ["new", "contacted", "qualified", "proposal", "negotiation", "won", "lost"]
-LEAD_SOURCES = ["Walk-in", "Referral", "WhatsApp", "Phone", "Social Media", "Website", "Event", "Repeat Customer", "Other"]
 LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB per design photo
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _history_entry(from_stage, to_stage, by, by_name, reason=""):
+    return {
+        "from_stage": from_stage,
+        "to_stage": to_stage,
+        "from_label": STAGE_LABELS.get(from_stage, from_stage),
+        "to_label": STAGE_LABELS.get(to_stage, to_stage),
+        "changed_by": by or "",
+        "changed_by_name": by_name or "",
+        "changed_at": _now_iso(),
+        "reason": reason or "",
+    }
 
 # Validation helpers
 NAME_REGEX = re.compile(r'^[A-Za-z\s\.\,\-\']+$')
@@ -177,6 +201,14 @@ async def list_leads(
     return {"leads": leads, "total": total}
 
 
+@router.get("/leads/{lead_id}")
+async def get_lead(lead_id: str):
+    lead = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    return lead
+
+
 @router.post("/leads")
 async def create_lead(data: dict):
     if not data.get("title"):
@@ -185,16 +217,26 @@ async def create_lead(data: dict):
     contact_phone = validate_phone(data.get("contact_phone", ""))
     estimated_value = validate_numeric(data.get("estimated_value"), "Estimated Value")
 
-    now = datetime.now(timezone.utc).isoformat()
+    stage = (data.get("stage") or "mql").strip().lower()
+    if stage not in LEAD_STAGES:
+        stage = "mql"
+
+    now = _now_iso()
+    created_by = data.get("created_by", "")
+    created_by_name = data.get("created_by_name", "")
+    qualification = normalize_qualification(data.get("qualification") or {})
+    wa = str(data.get("whatsapp_number") or "").strip()
+
     lead = {
         "lead_id": f"L-{int(datetime.now(timezone.utc).timestamp()*1000)}",
         "title": data["title"],
         "contact_name": contact_name.upper(),
         "contact_phone": contact_phone,
+        "whatsapp_number": wa,
         "contact_email": data.get("contact_email", ""),
         "contact_id": data.get("contact_id"),
         "source": data.get("source", "Walk-in"),
-        "stage": data.get("stage", "new"),
+        "stage": stage,
         "priority": data.get("priority", "warm"),
         "branch": data.get("branch", "").upper(),
         "assigned_to": data.get("assigned_to", ""),
@@ -204,13 +246,31 @@ async def create_lead(data: dict):
         "notes": data.get("notes", ""),
         "tags": data.get("tags", []),
         "next_follow_up": data.get("next_follow_up"),
+        # --- Meta Ads lead-capture + jewelry qualification ---
+        "meta_lead_id": data.get("meta_lead_id"),
+        "qualification": qualification,
+        "design_links": [str(x).strip() for x in (data.get("design_links") or []) if str(x).strip()],
+        "attachments": [],
+        "store_stage": "",
+        "transfer": {"transferred": False},
+        "status_history": [_history_entry(None, stage, created_by, created_by_name, "Lead created")],
         "won_date": None,
-        "lost_reason": None,
-        "created_by": data.get("created_by", ""),
-        "created_by_name": data.get("created_by_name", ""),
+        "lost_reason": data.get("lost_reason"),
+        "created_by": created_by,
+        "created_by_name": created_by_name,
         "created_at": now,
         "updated_at": now,
     }
+    # Auto lead-score (0-100). A caller-supplied score is treated as a manual override.
+    if data.get("lead_score") not in (None, ""):
+        lead["lead_score"] = max(0, min(100, int(validate_numeric(data.get("lead_score"), "Lead Score"))))
+        lead["lead_score_override"] = True
+    else:
+        lead["lead_score"] = compute_lead_score(lead)
+        lead["lead_score_override"] = False
+    if stage == WON_STAGE:
+        lead["won_date"] = now
+
     await db[LEADS_COL].insert_one(lead)
     lead.pop("_id", None)
     return lead
@@ -218,33 +278,52 @@ async def create_lead(data: dict):
 
 @router.put("/leads/{lead_id}")
 async def update_lead(lead_id: str, data: dict):
-    now = datetime.now(timezone.utc).isoformat()
-    data["updated_at"] = now
+    now = _now_iso()
     data.pop("_id", None)
     data.pop("lead_id", None)
+    reason = str(data.pop("reason", "") or "")
+    updated_by = data.get("updated_by", "")
+    updated_by_name = data.get("updated_by_name", "") or data.get("assigned_to_name", "")
 
-    # Track stage changes
-    if "stage" in data:
-        existing = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "stage": 1})
-        if existing and existing.get("stage") != data["stage"]:
-            if data["stage"] == "won":
-                data["won_date"] = now
-            # Log stage change as activity
-            activity = {
-                "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
-                "lead_id": lead_id,
-                "type": "other",
-                "title": f"Stage changed: {existing.get('stage', 'unknown')} → {data['stage']}",
-                "notes": "",
-                "done_by": data.get("updated_by", ""),
-                "created_at": now,
-            }
-            await db[ACTIVITIES_COL].insert_one(activity)
+    existing = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    data["updated_at"] = now
+    push = {}
+
+    # Normalize qualification + auto-rescore (unless a manual override is/was set).
+    if "qualification" in data:
+        data["qualification"] = normalize_qualification(data["qualification"])
+    if data.get("lead_score") not in (None, ""):
+        data["lead_score"] = max(0, min(100, int(validate_numeric(data.get("lead_score"), "Lead Score"))))
+        data["lead_score_override"] = True
+    elif "qualification" in data and not existing.get("lead_score_override"):
+        merged = {**existing, **data}
+        data["lead_score"] = compute_lead_score(merged)
+
+    # Stage change → validate, set won_date, log history + activity.
+    if "stage" in data and existing.get("stage") != data["stage"]:
+        new_stage = (data["stage"] or "").strip().lower()
+        if new_stage not in LEAD_STAGES:
+            raise HTTPException(status_code=400, detail=f"Invalid stage '{new_stage}'")
+        data["stage"] = new_stage
+        if new_stage == WON_STAGE:
+            data["won_date"] = now
+        push["status_history"] = _history_entry(existing.get("stage"), new_stage, updated_by, updated_by_name, reason)
+        await db[ACTIVITIES_COL].insert_one({
+            "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
+            "lead_id": lead_id,
+            "type": "other",
+            "title": f"Status: {STAGE_LABELS.get(existing.get('stage'), existing.get('stage'))} → {STAGE_LABELS.get(new_stage, new_stage)}",
+            "notes": reason,
+            "done_by": updated_by,
+            "created_at": now,
+        })
 
     # Track owner (assignment) changes — for the audit trail.
     if "assigned_to" in data:
-        prev = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "assigned_to": 1})
-        if prev and str(prev.get("assigned_to") or "") != str(data.get("assigned_to") or ""):
+        if str(existing.get("assigned_to") or "") != str(data.get("assigned_to") or ""):
             to_name = data.get("assigned_to_name") or data.get("assigned_to") or "unassigned"
             await db[ACTIVITIES_COL].insert_one({
                 "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
@@ -252,24 +331,174 @@ async def update_lead(lead_id: str, data: dict):
                 "type": "other",
                 "title": f"Assigned to {to_name}",
                 "notes": "",
-                "done_by": data.get("updated_by", ""),
+                "done_by": updated_by,
                 "created_at": now,
             })
 
-    result = await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": data})
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Lead not found")
+    update_doc = {"$set": data}
+    if push:
+        update_doc["$push"] = push
+    await db[LEADS_COL].update_one({"lead_id": lead_id}, update_doc)
     updated = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
     return updated
+
+
+@router.put("/leads/{lead_id}/transfer")
+async def transfer_lead(lead_id: str, data: dict):
+    """Mandatory hand-off from central CRM to a STORE + a store executive.
+    Sets branch + owner, flips the transfer flag, seeds the store sub-stage,
+    and records the change in the status history + activity trail."""
+    branch = str(data.get("branch") or "").strip().upper()
+    assigned_to = str(data.get("assigned_to") or "").strip()
+    assigned_to_name = str(data.get("assigned_to_name") or "").strip()
+    by = data.get("updated_by", "")
+    by_name = data.get("updated_by_name", "")
+    if not branch:
+        raise HTTPException(status_code=400, detail="A store (branch) is required to transfer a lead")
+    if not assigned_to:
+        raise HTTPException(status_code=400, detail="A store executive (assignee) is required to transfer a lead")
+
+    existing = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    now = _now_iso()
+    set_doc = {
+        "branch": branch,
+        "assigned_to": assigned_to,
+        "assigned_to_name": assigned_to_name,
+        "store_stage": data.get("store_stage") or "designs_sent",
+        "transfer": {
+            "transferred": True,
+            "transferred_to_branch": branch,
+            "transferred_at": now,
+            "transferred_by": by,
+            "transferred_by_name": by_name,
+        },
+        "updated_at": now,
+    }
+    # Advance an early-stage lead to SQL on transfer if it's still MQL.
+    if existing.get("stage") == "mql":
+        set_doc["stage"] = "sql"
+        push_hist = _history_entry("mql", "sql", by, by_name, f"Transferred to {branch}")
+    else:
+        push_hist = _history_entry(existing.get("stage"), existing.get("stage"), by, by_name, f"Transferred to {branch}")
+    await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": set_doc, "$push": {"status_history": push_hist}})
+    await db[ACTIVITIES_COL].insert_one({
+        "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
+        "lead_id": lead_id, "type": "other",
+        "title": f"Transferred to {branch} · owner {assigned_to_name or assigned_to}",
+        "notes": "", "done_by": by, "created_at": now,
+    })
+    return await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+
+
+@router.put("/leads/{lead_id}/store-stage")
+async def set_store_stage(lead_id: str, data: dict):
+    """Store team progress after transfer: designs_sent → visit_scheduled → pricing → closing."""
+    stage = str(data.get("store_stage") or "").strip()
+    if stage and stage not in STORE_STAGES:
+        raise HTTPException(status_code=400, detail=f"Invalid store stage '{stage}'")
+    existing = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "store_stage": 1})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    now = _now_iso()
+    set_doc = {"store_stage": stage, "updated_at": now}
+    if data.get("visit_date"):
+        set_doc["visit_date"] = data.get("visit_date")
+    await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$set": set_doc})
+    await db[ACTIVITIES_COL].insert_one({
+        "activity_id": f"A-{int(datetime.now(timezone.utc).timestamp()*1000)}",
+        "lead_id": lead_id, "type": "other",
+        "title": f"Store step: {STORE_STAGE_LABELS.get(stage, stage or 'cleared')}",
+        "notes": data.get("note", ""), "done_by": data.get("updated_by", ""), "created_at": now,
+    })
+    return await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
 
 
 @router.delete("/leads/{lead_id}")
 async def delete_lead(lead_id: str):
     result = await db[LEADS_COL].delete_one({"lead_id": lead_id})
     await db[ACTIVITIES_COL].delete_many({"lead_id": lead_id})
+    await db[ATTACHMENTS_COL].delete_many({"lead_id": lead_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Lead not found")
     return {"success": True}
+
+
+# ========== LEAD ATTACHMENTS (customer-shared design photos + links) ==========
+
+_IMG_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+
+@router.post("/leads/{lead_id}/attachments")
+async def upload_lead_attachment(
+    lead_id: str,
+    file: UploadFile = File(...),
+    added_by: str = Form(""),
+    added_by_name: str = Form(""),
+):
+    """Attach a customer-shared design PHOTO to a lead. Stored in MongoDB
+    (works across preview + production, no external cloud account)."""
+    lead = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "lead_id": 1})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large (max 10 MB)")
+    ctype = (file.content_type or "").lower()
+    if ctype not in _IMG_TYPES:
+        raise HTTPException(status_code=415, detail="Only JPG, PNG, WEBP or GIF images are accepted")
+    now = _now_iso()
+    aid = uuid.uuid4().hex
+    await db[ATTACHMENTS_COL].insert_one({
+        "attachment_id": aid, "lead_id": lead_id, "content_type": ctype,
+        "filename": file.filename or f"design-{aid}", "size": len(content),
+        "data": content, "created_at": now,
+    })
+    ref = {
+        "attachment_id": aid, "kind": "photo",
+        "url": f"/api/crm/attachments/{aid}",
+        "filename": file.filename or f"design-{aid}",
+        "content_type": ctype, "added_by": added_by, "added_by_name": added_by_name,
+        "added_at": now,
+    }
+    await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$push": {"attachments": ref}, "$set": {"updated_at": now}})
+    return ref
+
+
+@router.post("/leads/{lead_id}/links")
+async def add_lead_link(lead_id: str, data: dict):
+    """Attach a customer-shared design LINK/URL to a lead."""
+    url = str(data.get("url") or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="A link (URL) is required")
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    lead = await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0, "lead_id": 1})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    now = _now_iso()
+    await db[LEADS_COL].update_one({"lead_id": lead_id}, {"$push": {"design_links": url}, "$set": {"updated_at": now}})
+    return await db[LEADS_COL].find_one({"lead_id": lead_id}, {"_id": 0})
+
+
+@router.get("/attachments/{attachment_id}")
+async def get_lead_attachment(attachment_id: str):
+    doc = await db[ATTACHMENTS_COL].find_one({"attachment_id": attachment_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    data = doc.get("data")
+    if isinstance(data, bytes):
+        raw = data
+    elif hasattr(data, "encode"):
+        raw = data.encode()
+    else:
+        raw = bytes(data)
+    return Response(content=raw, media_type=doc.get("content_type", "image/jpeg"),
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 # ========== ACTIVITIES ==========
@@ -347,7 +576,7 @@ async def crm_dashboard(
 
     # Priority breakdown
     priority_pipeline = [
-        {"$match": {**match, "stage": {"$nin": ["won", "lost"]}}},
+        {"$match": {**match, "stage": {"$nin": TERMINAL_STAGES}}},
         {"$group": {
             "_id": "$priority",
             "count": {"$sum": 1},
@@ -377,9 +606,9 @@ async def crm_dashboard(
     # Totals
     total_leads = await db[LEADS_COL].count_documents(match)
     total_contacts = await db[CONTACTS_COL].count_documents(contacts_match)
-    open_leads = await db[LEADS_COL].count_documents({**match, "stage": {"$nin": ["won", "lost"]}})
-    won_leads = stages.get("won", {}).get("count", 0)
-    won_value = stages.get("won", {}).get("value", 0)
+    open_leads = await db[LEADS_COL].count_documents({**match, "stage": {"$nin": TERMINAL_STAGES}})
+    won_leads = stages.get(WON_STAGE, {}).get("count", 0)
+    won_value = stages.get(WON_STAGE, {}).get("value", 0)
 
     return {
         "total_leads": total_leads,
@@ -396,12 +625,10 @@ async def crm_dashboard(
 
 @router.get("/config")
 async def crm_config():
-    return {
-        "lead_stages": LEAD_STAGES,
-        "lead_sources": LEAD_SOURCES,
-        "lead_priorities": LEAD_PRIORITIES,
-        "activity_types": ACTIVITY_TYPES,
-    }
+    cfg = crm_config_payload()
+    cfg["lead_priorities"] = LEAD_PRIORITIES
+    cfg["activity_types"] = ACTIVITY_TYPES
+    return cfg
 
 
 # ========== FOLLOW-UP REMINDERS ==========
@@ -419,7 +646,7 @@ async def get_follow_ups(
 
     match = {
         "next_follow_up": {"$ne": None, "$exists": True},
-        "stage": {"$nin": ["won", "lost"]}
+        "stage": {"$nin": TERMINAL_STAGES}
     }
     if assigned_to:
         match["assigned_to"] = assigned_to
@@ -479,7 +706,7 @@ async def stale_leads(
     today = today_dt.strftime("%Y-%m-%d")
     cutoff = (today_dt - timedelta(days=days)).strftime("%Y-%m-%d")
 
-    base = {"stage": {"$nin": ["won", "lost"]}}
+    base = {"stage": {"$nin": TERMINAL_STAGES}}
     if branch:
         base["branch"] = branch.upper()
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
@@ -534,17 +761,51 @@ def _month_bounds(month):
     return start.isoformat(), end.isoformat(), f"{y}-{m:02d}"
 
 
+_MON = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _leaderboard_bounds(period, offset):
+    """(start_iso, end_exclusive_iso, label) for a month/quarter shifted by
+    `offset` periods from the current UAE month/quarter (0 = current, -1 = previous)."""
+    from datetime import date
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    try:
+        offset = int(offset)
+    except Exception:
+        offset = 0
+    if period == "quarter":
+        q0 = (now.year * 4) + ((now.month - 1) // 3)   # absolute quarter index
+        qi = q0 + offset
+        y, q = qi // 4, qi % 4
+        sm = q * 3 + 1
+        start = date(y, sm, 1)
+        end = date(y + 1, 1, 1) if q == 3 else date(y, sm + 3, 1)
+        return start.isoformat(), end.isoformat(), f"Q{q + 1} {y}"
+    # month
+    mi = (now.year * 12) + (now.month - 1) + offset
+    y, m = mi // 12, (mi % 12) + 1
+    start = date(y, m, 1)
+    end = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
+    return start.isoformat(), end.isoformat(), f"{_MON[m]} {y}"
+
+
 @router.get("/leaderboard")
 async def crm_leaderboard(
     employee_id: str = Query(None),
     month: str = Query(None),
+    period: str = Query("month"),
+    offset: int = Query(0),
     branch: str = Query(None),
 ):
-    """Store + salesperson leaderboard for leads marked WON in a month — ranked
-    by both count and AED value. Privacy-scoped like every CRM read (incharge =
-    all stores; a director = their store only)."""
-    start, end, label = _month_bounds(month)
-    base = {"stage": "won"}
+    """Store + salesperson leaderboard for leads marked WON in a month or quarter
+    — ranked by both count and AED value. Privacy-scoped like every CRM read
+    (incharge = all stores; a director = their store only). `period`=month|quarter,
+    `offset`=0 current / -1 previous. Legacy `month=YYYY-MM` still honoured."""
+    if month:
+        start, end, label = _month_bounds(month)
+    else:
+        start, end, label = _leaderboard_bounds(period, offset)
+    base = {"stage": WON_STAGE}
     if branch:
         base["branch"] = branch.upper()
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
@@ -580,6 +841,8 @@ async def crm_leaderboard(
     people_list = sorted(people.values(), key=lambda x: (x["won_count"], x["won_value"]), reverse=True)[:10]
     return {
         "month": label,
+        "label": label,
+        "period": ("quarter" if period == "quarter" and not month else "month"),
         "stores": stores_list,
         "salespeople": people_list,
         "total_won": total_count,
@@ -873,16 +1136,21 @@ async def bulk_import_leads(file: UploadFile = File(...), created_by: str = Quer
         priority = row.get("priority", "warm").lower()
         if priority not in LEAD_PRIORITIES:
             priority = "warm"
+        stage = (row.get("stage") or row.get("status") or "mql").strip().lower()
+        if stage not in LEAD_STAGES:
+            stage = "mql"
 
+        qualification = normalize_qualification(row)
         lead = {
             "lead_id": f"L-{int(datetime.now(timezone.utc).timestamp()*1000)}-{i}",
             "title": title,
             "contact_name": contact_name,
             "contact_phone": row.get("contact_phone") or row.get("phone") or "",
+            "whatsapp_number": row.get("whatsapp_number") or row.get("whatsapp") or "",
             "contact_email": row.get("contact_email") or row.get("email") or "",
             "contact_id": None,
             "source": source,
-            "stage": "new",
+            "stage": stage,
             "priority": priority,
             "branch": (row.get("branch") or "").upper(),
             "assigned_to": created_by,
@@ -891,14 +1159,23 @@ async def bulk_import_leads(file: UploadFile = File(...), created_by: str = Quer
             "product_interest": row.get("product_interest") or row.get("interest") or "",
             "notes": row.get("notes", ""),
             "tags": [],
+            "meta_lead_id": row.get("meta_lead_id") or None,
+            "qualification": qualification,
+            "design_links": [],
+            "attachments": [],
+            "store_stage": "",
+            "transfer": {"transferred": False},
+            "status_history": [_history_entry(None, stage, created_by, created_by_name, "Imported")],
             "next_follow_up": None,
-            "won_date": None,
+            "won_date": (now if stage == WON_STAGE else None),
             "lost_reason": None,
             "created_by": created_by,
             "created_by_name": created_by_name,
             "created_at": now,
             "updated_at": now,
         }
+        lead["lead_score"] = compute_lead_score(lead)
+        lead["lead_score_override"] = False
         try:
             await db[LEADS_COL].insert_one(lead)
             created += 1

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, RefreshControl, Modal, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, RefreshControl, Modal, Alert, Platform, Linking, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -18,13 +18,41 @@ const TABS: { key: TabKey; label: string; icon: string }[] = [
 ];
 
 const STAGE_COLORS: Record<string, string> = {
-  new: '#3B82F6', contacted: '#8B5CF6', qualified: '#F59E0B',
-  proposal: '#F97316', negotiation: '#06B6D4', won: '#10B981', lost: '#EF4444',
+  mql: '#6366F1', sql: '#3B82F6', hot: '#EF4444',
+  cold: '#0EA5E9', converted: '#10B981', lost: '#94A3B8',
 };
+const STAGE_LABELS: Record<string, string> = { mql: 'MQL', sql: 'SQL', hot: 'Hot', cold: 'Cold', converted: 'Converted', lost: 'Lost' };
+const STAGE_FULL: Record<string, string> = { mql: 'Marketing Qualified Lead', sql: 'Sales Qualified Lead', hot: 'Hot', cold: 'Cold', converted: 'Converted', lost: 'Lost' };
+const STORE_STAGE_LABELS: Record<string, string> = { designs_sent: 'Designs Sent', visit_scheduled: 'Visit Scheduled', pricing: 'Pricing', closing: 'Closing' };
+const STORE_STAGE_ORDER = ['designs_sent', 'visit_scheduled', 'pricing', 'closing'];
+const stageLabel = (s: string) => STAGE_LABELS[s] || (s ? s.charAt(0).toUpperCase() + s.slice(1) : '-');
+const isTerminalStage = (s: string) => s === 'converted' || s === 'lost';
+const scoreColor = (v: number) => (v >= 70 ? '#10B981' : v >= 40 ? '#F59E0B' : '#EF4444');
+const attUrl = (u: string) => { if (!u) return ''; if (u.startsWith('http')) return u; const b = (api.defaults?.baseURL || '').replace(/\/api\/?$/, ''); return `${b}${u}`; };
+const EMPTY_QUAL = { jewelry_type: [] as string[], product_category: [] as string[], occasion: '', budget_range: '', purchase_timeline: '', customer_type: '', preferred_metal: '', preferred_contact_method: '', preferred_contact_time: '', preferred_language: '', has_investment_plan: '', wants_us_to_send_designs: '', has_existing_jewellery: '', design_preference: '', special_notes: '' };
 const PRIORITY_COLORS: Record<string, string> = { hot: '#EF4444', warm: '#F59E0B', cold: '#3B82F6' };
 
 // Validation helpers
 const isNameValid = (n: string) => /^[A-Za-z\s\.\,\-\']+$/.test(n);
+
+// pt.131 — WhatsApp click-to-chat link (UAE-aware) + open helper
+const waLink = (phone?: string) => {
+  let d = (phone || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('0')) d = '971' + d.slice(1);
+  else if (d.length === 9 && d.startsWith('5')) d = '971' + d;
+  if (d.length < 8) return '';
+  return 'https://wa.me/' + d;
+};
+const openWhatsApp = (phone?: string) => { const l = waLink(phone); if (l) Linking.openURL(l); };
+// Days a lead has been open (since created)
+const leadAgeDays = (l: any) => {
+  const c = l?.created_at || l?.updated_at;
+  if (!c) return 0;
+  const t = new Date(c).getTime();
+  return isNaN(t) ? 0 : Math.max(0, Math.floor((Date.now() - t) / 86400000));
+};
 
 // Phone country codes
 const CRM_COUNTRY_CODES = [
@@ -99,7 +127,7 @@ const CrmPhoneInput = ({ value, onChange, label }: { value: string; onChange: (v
         <TouchableOpacity
           onPress={() => setShowDropdown(!showDropdown)}
           style={{ borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, backgroundColor: '#f8fafc', flexDirection: 'row', alignItems: 'center', minWidth: 95 }}
-          data-testid={`crm-phone-code-${label.toLowerCase().replace(/\s/g, '-')}`}
+          testID={`crm-phone-code-${label.toLowerCase().replace(/\s/g, '-')}`}
         >
           <Text style={{ fontSize: 14, color: '#111', fontWeight: '600' }}>{selectedCode}</Text>
           <Ionicons name="chevron-down" size={14} color="#666" style={{ marginLeft: 4 }} />
@@ -197,7 +225,7 @@ const CrmDatePicker = ({ value, onChange, label }: { value: string; onChange: (v
       <TouchableOpacity
         onPress={() => setShowPicker(!showPicker)}
         style={[styles.formInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0 }]}
-        data-testid={`crm-date-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
+        testID={`crm-date-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
       >
         <Text style={{ fontSize: 14, color: displayValue ? '#111' : '#9ca3af' }}>{displayValue || 'DD/MM/YYYY'}</Text>
         <Ionicons name="calendar-outline" size={18} color="#666" />
@@ -287,7 +315,7 @@ const CrmTimePicker = ({ value, onChange, label }: { value: string; onChange: (v
       <TouchableOpacity
         onPress={() => setShowPicker(!showPicker)}
         style={[styles.formInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0 }]}
-        data-testid={`crm-time-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
+        testID={`crm-time-${label.toLowerCase().replace(/[\s\/()]/g, '-')}`}
       >
         <Text style={{ fontSize: 14, color: value ? '#111' : '#9ca3af' }}>{value || 'Select time'}</Text>
         <Ionicons name="time-outline" size={18} color="#666" />
@@ -338,6 +366,58 @@ const CrmTimePicker = ({ value, onChange, label }: { value: string; onChange: (v
   );
 };
 
+// ===== QUALIFICATION FORM (create-lead jewelry qualification) =====
+function QualForm({ config, value, onChange }: { config: any; value: any; onChange: (q: any) => void }) {
+  const opts = config?.options || {};
+  const toggleMulti = (field: string, v: string) => {
+    const arr = Array.isArray(value[field]) ? [...value[field]] : [];
+    const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v);
+    onChange({ ...value, [field]: arr });
+  };
+  const setOne = (field: string, v: string) => onChange({ ...value, [field]: value[field] === v ? '' : v });
+  const rowMulti = (field: string, label: string) => (
+    <View key={field}>
+      <Text style={styles.formLabel}>{label}</Text>
+      <View style={styles.chipRow}>
+        {(opts[field] || []).map((o: string) => {
+          const on = (value[field] || []).indexOf(o) >= 0;
+          return (<TouchableOpacity key={o} onPress={() => toggleMulti(field, o)} style={[styles.chip, on && styles.chipActive]}><Text style={[styles.chipText, on && { color: '#fff' }]}>{o}</Text></TouchableOpacity>);
+        })}
+      </View>
+    </View>
+  );
+  const rowOne = (field: string, label: string) => (
+    <View key={field}>
+      <Text style={styles.formLabel}>{label}</Text>
+      <View style={styles.chipRow}>
+        {(opts[field] || []).map((o: string) => {
+          const on = value[field] === o;
+          return (<TouchableOpacity key={o} onPress={() => setOne(field, o)} style={[styles.chip, on && styles.chipActive]}><Text style={[styles.chipText, on && { color: '#fff' }]}>{o}</Text></TouchableOpacity>);
+        })}
+      </View>
+    </View>
+  );
+  return (
+    <View style={styles.qualBox}>
+      <Text style={styles.qualHeader}>Jewelry Qualification</Text>
+      {rowMulti('jewelry_type', 'Jewelry Type')}
+      {rowMulti('product_category', 'Product Category')}
+      {rowOne('budget_range', 'Budget Range')}
+      {rowOne('purchase_timeline', 'Purchase Timeline')}
+      {rowOne('customer_type', 'Customer Type')}
+      {rowOne('occasion', 'Occasion')}
+      {rowOne('preferred_metal', 'Preferred Metal')}
+      {rowOne('preferred_contact_time', 'Preferred Time to Contact')}
+      {rowOne('preferred_contact_method', 'Preferred Contact Method')}
+      {rowOne('preferred_language', 'Language')}
+      {rowOne('has_investment_plan', 'Investment Plan?')}
+      {rowOne('wants_us_to_send_designs', 'Wants Us to Send Designs?')}
+      <Text style={styles.formLabel}>Special Notes</Text>
+      <TextInput style={[styles.formInput, { height: 50 }]} value={value.special_notes} onChangeText={(v) => onChange({ ...value, special_notes: v })} multiline placeholder="Any specific requirement…" />
+    </View>
+  );
+}
+
 export default function CRMPage() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
@@ -355,7 +435,12 @@ export default function CRMPage() {
   const [showContactModal, setShowContactModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState<'leads' | 'contacts' | null>(null);
   const [contactDetail, setContactDetail] = useState<any>(null);
-  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
+  const [leadForm, setLeadForm] = useState({ title: '', contact_name: '', contact_phone: '', whatsapp_number: '', stage: 'mql', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
+  const [qualForm, setQualForm] = useState<any>({ ...EMPTY_QUAL });
+  const [detailLead, setDetailLead] = useState<any>(null);
+  const [transferBranch, setTransferBranch] = useState('');
+  const [transferAssignee, setTransferAssignee] = useState<any>(null);
+  const [detailLinkText, setDetailLinkText] = useState('');
   const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', category: 'Individual', notes: '' });
   const [stageFilter, setStageFilter] = useState('all');
   const [ownFilter, setOwnFilter] = useState<'all' | 'assigned' | 'created'>('all');
@@ -373,6 +458,8 @@ export default function CRMPage() {
   // pt.130 — Lead Status Alerts (idle assigned leads), Store Leaderboard, WhatsApp quick-add.
   const [idleAlerts, setIdleAlerts] = useState<any[]>([]);
   const [leaderboard, setLeaderboard] = useState<any>(null);
+  const [lbPeriod, setLbPeriod] = useState<'month' | 'quarter'>('month');
+  const [lbOffset, setLbOffset] = useState(0);
   const [showWaModal, setShowWaModal] = useState(false);
   const [waText, setWaText] = useState('');
 
@@ -400,21 +487,27 @@ export default function CRMPage() {
       setContacts(contactsRes.data.contacts || []);
       setBranches(Array.isArray(brRes.data) ? brRes.data : []);
 
-      // pt.130 — idle-lead alerts (untouched 3+ days) + monthly leaderboard
+      // pt.130 — idle-lead alerts (untouched 3+ days); leaderboard loads separately
       try {
-        const [alertRes, lbRes] = await Promise.all([
-          api.get(`/crm/stale-leads?days=3${q ? '&' + q : ''}`),
-          api.get(`/crm/leaderboard${q ? '?' + q : ''}`),
-        ]);
+        const alertRes = await api.get(`/crm/stale-leads?days=3${q ? '&' + q : ''}`);
         setIdleAlerts(alertRes.data?.stale || []);
-        setLeaderboard(lbRes.data || null);
-      } catch { setIdleAlerts([]); setLeaderboard(null); }
+      } catch { setIdleAlerts([]); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
   }, [user?.employee_id]);
 
   useEffect(() => { load(); }, [load]);
+  // pt.131 — leaderboard month/quarter switch (loads independently of the main list)
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const res = await api.get(`/crm/leaderboard?employee_id=${encodeURIComponent(user?.employee_id || '')}&period=${lbPeriod}&offset=${lbOffset}`);
+      setLeaderboard(res.data || null);
+    } catch { setLeaderboard(null); }
+  }, [user?.employee_id, lbPeriod, lbOffset]);
+  useEffect(() => { loadLeaderboard(); }, [loadLeaderboard]);
+  const navPeriod = (delta: number) => setLbOffset(o => Math.min(0, o + delta));
+  const setPeriod = (p: 'month' | 'quarter') => { setLbPeriod(p); setLbOffset(0); };
   const onRefresh = () => { setRefreshing(true); load(); };
 
   // Stale-window control (7/14/30) — refetch just the stale-leads bucket.
@@ -436,14 +529,17 @@ export default function CRMPage() {
     try {
       await api.post('/crm/leads', {
         ...leadForm, contact_phone: phone, estimated_value: parseFloat(leadForm.estimated_value) || 0,
+        stage: leadForm.stage || 'mql',
+        qualification: qualForm,
         next_follow_up: leadForm.next_follow_up || null,
-        branch: leadForm.branch || user?.branch_id || '', created_by: user?.employee_id,
+        branch: leadForm.branch || '', created_by: user?.employee_id,
         created_by_name: user?.name,
-        assigned_to: leadForm.assigned_to || user?.employee_id,
-        assigned_to_name: leadForm.assigned_to_name || user?.name,
+        assigned_to: leadForm.assigned_to || '',
+        assigned_to_name: leadForm.assigned_to_name || '',
       });
       setShowLeadModal(false);
-      setLeadForm({ title: '', contact_name: '', contact_phone: '', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
+      setLeadForm({ title: '', contact_name: '', contact_phone: '', whatsapp_number: '', stage: 'mql', source: 'Walk-in', priority: 'warm', product_interest: '', estimated_value: '', notes: '', next_follow_up: '', branch: '', assigned_to: '', assigned_to_name: '' });
+      setQualForm({ ...EMPTY_QUAL });
       load();
     } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
   };
@@ -461,7 +557,8 @@ export default function CRMPage() {
   };
   const openLeadModal = () => {
     const b = user?.branch_id || '';
-    setLeadForm(f => ({ ...f, branch: b, assigned_to: '', assigned_to_name: '' }));
+    setLeadForm(f => ({ ...f, whatsapp_number: '', stage: 'mql', branch: b, assigned_to: '', assigned_to_name: '' }));
+    setQualForm({ ...EMPTY_QUAL });
     setShowLeadModal(true);
     loadLeadStaff(b);
   };
@@ -489,10 +586,11 @@ export default function CRMPage() {
     const b = user?.branch_id || '';
     setLeadForm({
       title: requirement ? requirement.slice(0, 60) : 'WhatsApp enquiry',
-      contact_name: '', contact_phone: phone, source: 'WhatsApp', priority: 'warm',
+      contact_name: '', contact_phone: phone, whatsapp_number: phone, stage: 'mql', source: 'WhatsApp', priority: 'warm',
       product_interest: requirement, estimated_value: '', notes: waText.trim(),
       next_follow_up: '', branch: b, assigned_to: '', assigned_to_name: '',
     });
+    setQualForm({ ...EMPTY_QUAL });
     setShowWaModal(false);
     setShowLeadModal(true);
     loadLeadStaff(b);
@@ -512,9 +610,62 @@ export default function CRMPage() {
 
   const updateLeadStage = async (leadId: string, newStage: string) => {
     try {
-      await api.put(`/crm/leads/${leadId}`, { stage: newStage, updated_by: user?.employee_id });
+      await api.put(`/crm/leads/${leadId}`, { stage: newStage, updated_by: user?.employee_id, updated_by_name: user?.name });
       load();
+      if (detailLead && detailLead.lead_id === leadId) refreshDetail(leadId);
     } catch { /* silent */ }
+  };
+
+  // ---- lead detail: refresh, transfer to store, store-stage, attachments ----
+  const refreshDetail = async (leadId: string) => {
+    try { const r = await api.get(`/crm/leads/${leadId}`); setDetailLead(r.data); } catch { /* silent */ }
+  };
+  const openLeadDetail = (lead: any) => {
+    setDetailLead(lead);
+    setTransferBranch(lead.branch || '');
+    setTransferAssignee(lead.assigned_to ? { employee_id: lead.assigned_to, name: lead.assigned_to_name } : null);
+    setDetailLinkText('');
+    if (lead.branch) loadLeadStaff(lead.branch);
+    refreshDetail(lead.lead_id);
+  };
+  const transferLead = async (leadId: string, branch: string, assignedTo: string, assignedName: string) => {
+    if (!branch) { Alert.alert('Store required', 'Pick a store to transfer this lead to.'); return; }
+    if (!assignedTo) { Alert.alert('Owner required', 'Pick a store executive to own this lead.'); return; }
+    try {
+      await api.put(`/crm/leads/${leadId}/transfer`, { branch, assigned_to: assignedTo, assigned_to_name: assignedName, updated_by: user?.employee_id, updated_by_name: user?.name });
+      await refreshDetail(leadId); load();
+    } catch (e: any) { Alert.alert('Error', e?.message || 'Transfer failed'); }
+  };
+  const setStoreStage = async (leadId: string, storeStage: string) => {
+    try {
+      await api.put(`/crm/leads/${leadId}/store-stage`, { store_stage: storeStage, updated_by: user?.employee_id });
+      await refreshDetail(leadId); load();
+    } catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
+  };
+  const addLeadLink = async (leadId: string, url: string) => {
+    if (!url.trim()) return;
+    try { await api.post(`/crm/leads/${leadId}/links`, { url: url.trim() }); await refreshDetail(leadId); load(); }
+    catch (e: any) { Alert.alert('Error', e?.message || 'Failed'); }
+  };
+  const uploadLeadPhoto = (leadId: string) => {
+    try {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = 'image/*';
+      input.onchange = async (e: any) => {
+        const file = e.target.files?.[0]; if (!file) return;
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('added_by', user?.employee_id || '');
+        fd.append('added_by_name', user?.name || '');
+        try {
+          const base = (api.defaults && api.defaults.baseURL) ? api.defaults.baseURL : '';
+          const res = await fetch(`${base}/crm/leads/${leadId}/attachments`, { method: 'POST', body: fd });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); Alert.alert('Error', d.detail || 'Upload failed'); return; }
+          await refreshDetail(leadId); load();
+        } catch (err: any) { Alert.alert('Error', err?.message || 'Upload failed'); }
+      };
+      input.click();
+    } catch { Alert.alert('Not supported', 'Photo upload is available on the web portal / browser.'); }
   };
 
   const setFollowUp = async () => {
@@ -622,7 +773,7 @@ export default function CRMPage() {
             <Text style={styles.headerSub}>Customer Relationship Manager</Text>
           </View>
           {/* Import buttons */}
-          <TouchableOpacity style={styles.importBtn} onPress={() => handleImport('contacts')} data-testid="import-contacts-btn">
+          <TouchableOpacity style={styles.importBtn} onPress={() => handleImport('contacts')} testID="import-contacts-btn">
             <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
             <Text style={styles.importBtnText}>Import</Text>
           </TouchableOpacity>
@@ -631,7 +782,7 @@ export default function CRMPage() {
 
       <View style={styles.tabBar}>
         {TABS.map(t => (
-          <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} data-testid={`crm-tab-${t.key}`}>
+          <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} testID={`crm-tab-${t.key}`}>
             <View style={{ position: 'relative' }}>
               <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
               {t.key === 'follow-ups' && attentionCount > 0 && (
@@ -644,7 +795,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} leaderboard={leaderboard} onGoFollowUps={() => setTab('follow-ups')} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -655,7 +806,7 @@ export default function CRMPage() {
                   <Ionicons name="logo-whatsapp" size={14} color="#fff" />
                   <Text style={styles.waBtnText}>From WhatsApp</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.importSmallBtn} onPress={() => handleImport('leads')} data-testid="import-leads-btn">
+                <TouchableOpacity style={styles.importSmallBtn} onPress={() => handleImport('leads')} testID="import-leads-btn">
                   <Ionicons name="cloud-upload-outline" size={14} color={Colors.primary} />
                   <Text style={[styles.importBtnText, { fontSize: 11 }]}>Import</Text>
                 </TouchableOpacity>
@@ -704,17 +855,17 @@ export default function CRMPage() {
                 const count = branchScoped.filter(l => l.stage === s).length;
                 return (
                   <TouchableOpacity key={s} onPress={() => setStageFilter(s)} style={[styles.pill, stageFilter === s && { ...styles.pillActive, backgroundColor: STAGE_COLORS[s] }]}>
-                    <Text style={[styles.pillText, stageFilter === s && styles.pillTextActive]}>{s.charAt(0).toUpperCase() + s.slice(1)} ({count})</Text>
+                    <Text style={[styles.pillText, stageFilter === s && styles.pillTextActive]}>{stageLabel(s)} ({count})</Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
             {filteredLeads.map(lead => (
               <LeadCard key={lead.lead_id} lead={lead} onStageChange={updateLeadStage} stages={config?.lead_stages || []}
-                onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', note: '' }); setShowFollowUpModal(true); }} onAssign={openAssign} />
+                onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onAssign={openAssign} onOpenDetail={openLeadDetail} />
             ))}
             {filteredLeads.length === 0 && <Text style={styles.emptyText}>No leads found</Text>}
-            <TouchableOpacity style={styles.fab} onPress={openLeadModal} data-testid="crm-add-lead">
+            <TouchableOpacity style={styles.fab} onPress={openLeadModal} testID="crm-add-lead">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -723,7 +874,7 @@ export default function CRMPage() {
         {tab === 'contacts' && (
           <View style={styles.section}>
             {contacts.map(c => (
-              <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} data-testid={`contact-${c.contact_id}`}>
+              <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} testID={`contact-${c.contact_id}`}>
                 <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.contactName}>{c.name}</Text>
@@ -735,7 +886,7 @@ export default function CRMPage() {
               </TouchableOpacity>
             ))}
             {contacts.length === 0 && <Text style={styles.emptyText}>No contacts yet</Text>}
-            <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} data-testid="crm-add-contact">
+            <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} testID="crm-add-contact">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -784,10 +935,11 @@ export default function CRMPage() {
             </View>
             <ScrollView style={{ maxHeight: 400 }}>
               <Text style={styles.formLabel}>Title *</Text>
-              <TextInput style={styles.formInput} value={leadForm.title} onChangeText={v => setLeadForm({ ...leadForm, title: v })} placeholder="e.g. Gold necklace inquiry" data-testid="lead-title" />
+              <TextInput style={styles.formInput} value={leadForm.title} onChangeText={v => setLeadForm({ ...leadForm, title: v })} placeholder="e.g. Gold necklace inquiry" testID="lead-title" />
               <Text style={styles.formLabel}>Contact Name *</Text>
-              <TextInput style={styles.formInput} value={leadForm.contact_name} onChangeText={v => setLeadForm({ ...leadForm, contact_name: v })} autoCapitalize="characters" data-testid="lead-contact-name" />
+              <TextInput style={styles.formInput} value={leadForm.contact_name} onChangeText={v => setLeadForm({ ...leadForm, contact_name: v })} autoCapitalize="characters" testID="lead-contact-name" />
               <CrmPhoneInput label="Contact Phone" value={leadForm.contact_phone} onChange={v => setLeadForm({ ...leadForm, contact_phone: v })} />
+              <CrmPhoneInput label="WhatsApp Number" value={leadForm.whatsapp_number} onChange={v => setLeadForm({ ...leadForm, whatsapp_number: v })} />
               <Text style={styles.formLabel}>Source</Text>
               <View style={styles.chipRow}>
                 {(config?.lead_sources || []).map((s: string) => (
@@ -804,7 +956,15 @@ export default function CRMPage() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={styles.formLabel}>Store *</Text>
+              <Text style={styles.formLabel}>Status</Text>
+              <View style={styles.chipRow}>
+                {(config?.lead_stages || []).map((s: string) => (
+                  <TouchableOpacity key={s} onPress={() => setLeadForm({ ...leadForm, stage: s })} style={[styles.chip, leadForm.stage === s && { backgroundColor: STAGE_COLORS[s], borderColor: STAGE_COLORS[s] }]} testID={`lead-stage-${s}`}>
+                    <Text style={[styles.chipText, leadForm.stage === s && { color: '#fff' }]}>{stageLabel(s)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.formLabel}>Store</Text>
               <View style={styles.chipRow}>
                 {branches.map((b: any) => (
                   <TouchableOpacity key={b.branch_id} onPress={() => selectLeadBranch(b.branch_id)} style={[styles.chip, leadForm.branch === b.branch_id && styles.chipActive]} testID={`lead-branch-${b.branch_id}`}>
@@ -831,10 +991,11 @@ export default function CRMPage() {
               <Text style={styles.formLabel}>Estimated Value (AED)</Text>
               <TextInput style={styles.formInput} value={leadForm.estimated_value} onChangeText={v => setLeadForm({ ...leadForm, estimated_value: v })} keyboardType="numeric" />
               <CrmDatePicker label="Next Follow-up Date" value={leadForm.next_follow_up} onChange={v => setLeadForm({ ...leadForm, next_follow_up: v })} />
+              <QualForm config={config} value={qualForm} onChange={setQualForm} />
               <Text style={styles.formLabel}>Notes</Text>
               <TextInput style={[styles.formInput, { height: 60 }]} value={leadForm.notes} onChangeText={v => setLeadForm({ ...leadForm, notes: v })} multiline />
             </ScrollView>
-            <TouchableOpacity style={styles.submitBtn} onPress={createLead} data-testid="submit-lead">
+            <TouchableOpacity style={styles.submitBtn} onPress={createLead} testID="submit-lead">
               <Text style={styles.submitBtnText}>Create Lead</Text>
             </TouchableOpacity>
           </View>
@@ -850,7 +1011,7 @@ export default function CRMPage() {
               <TouchableOpacity onPress={() => setShowContactModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
             <Text style={styles.formLabel}>Name *</Text>
-            <TextInput style={styles.formInput} value={contactForm.name} onChangeText={v => setContactForm({ ...contactForm, name: v })} autoCapitalize="characters" data-testid="contact-name" />
+            <TextInput style={styles.formInput} value={contactForm.name} onChangeText={v => setContactForm({ ...contactForm, name: v })} autoCapitalize="characters" testID="contact-name" />
             <CrmPhoneInput label="Phone" value={contactForm.phone} onChange={v => setContactForm({ ...contactForm, phone: v })} />
             <Text style={styles.formLabel}>Email</Text>
             <TextInput style={styles.formInput} value={contactForm.email} onChangeText={v => setContactForm({ ...contactForm, email: v })} keyboardType="email-address" />
@@ -864,7 +1025,7 @@ export default function CRMPage() {
             </View>
             <Text style={styles.formLabel}>Notes</Text>
             <TextInput style={[styles.formInput, { height: 60 }]} value={contactForm.notes} onChangeText={v => setContactForm({ ...contactForm, notes: v })} multiline />
-            <TouchableOpacity style={styles.submitBtn} onPress={createContact} data-testid="submit-contact">
+            <TouchableOpacity style={styles.submitBtn} onPress={createContact} testID="submit-contact">
               <Text style={styles.submitBtnText}>Create Contact</Text>
             </TouchableOpacity>
           </View>
@@ -885,7 +1046,7 @@ export default function CRMPage() {
               <Text style={styles.formLabel}>Note</Text>
               <TextInput style={[styles.formInput, { height: 50 }]} value={followUpForm.note} onChangeText={v => setFollowUpForm({ ...followUpForm, note: v })} placeholder="Reminder note..." multiline />
             </ScrollView>
-            <TouchableOpacity style={styles.submitBtn} onPress={setFollowUp} data-testid="submit-followup">
+            <TouchableOpacity style={styles.submitBtn} onPress={setFollowUp} testID="submit-followup">
               <Text style={styles.submitBtnText}>Set Reminder</Text>
             </TouchableOpacity>
           </View>
@@ -940,21 +1101,174 @@ export default function CRMPage() {
           </View>
         </View>
       </Modal>
+
+      {/* Lead Detail Modal — qualification, store hand-off, store progress, designs */}
+      <Modal visible={!!detailLead} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '90%' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>{detailLead?.title || 'Lead'}</Text>
+              <TouchableOpacity onPress={() => setDetailLead(null)} testID="crm-detail-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            {detailLead && (
+            <ScrollView nestedScrollEnabled>
+              {/* Score + status */}
+              <View style={styles.detailTopRow}>
+                <View style={[styles.detailScore, { borderColor: scoreColor(detailLead.lead_score || 0) }]}>
+                  <Text style={[styles.detailScoreNum, { color: scoreColor(detailLead.lead_score || 0) }]}>{detailLead.lead_score || 0}</Text>
+                  <Text style={styles.detailScoreLbl}>{detailLead.lead_score_override ? 'Manual' : 'Auto'} score</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <View style={[styles.stageBadge, { backgroundColor: STAGE_COLORS[detailLead.stage] || '#888', alignSelf: 'flex-start' }]}><Text style={styles.stageBadgeText}>{STAGE_FULL[detailLead.stage] || detailLead.stage}</Text></View>
+                  <Text style={styles.detailMeta}>{detailLead.contact_name}{detailLead.contact_phone ? ` · ${detailLead.contact_phone}` : ''}</Text>
+                  <Text style={styles.detailMeta}>Owner: {detailLead.assigned_to_name || 'Unassigned'}{detailLead.branch ? ` · ${detailLead.branch}` : ''}</Text>
+                  <Text style={styles.detailMeta}>Source: {detailLead.source || '-'}</Text>
+                </View>
+              </View>
+
+              {/* Change status */}
+              <Text style={styles.detailSectionTitle}>Change Status</Text>
+              <View style={styles.chipRow}>
+                {(config?.lead_stages || []).filter((s: string) => s !== detailLead.stage).map((s: string) => (
+                  <TouchableOpacity key={s} onPress={() => updateLeadStage(detailLead.lead_id, s)} style={[styles.stageChip, { borderColor: STAGE_COLORS[s] }]} testID={`crm-detail-stage-${s}`}>
+                    <Text style={[styles.stageChipText, { color: STAGE_COLORS[s] }]}>{stageLabel(s)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Transfer to store */}
+              <Text style={styles.detailSectionTitle}><Ionicons name="storefront-outline" size={13} color={Colors.primary} /> Store Hand-off {detailLead.transfer?.transferred ? '· Transferred' : '· Not transferred'}</Text>
+              {detailLead.transfer?.transferred && (
+                <Text style={styles.detailMeta}>To {detailLead.transfer.transferred_to_branch || detailLead.branch}{detailLead.transfer.transferred_by_name ? ` by ${detailLead.transfer.transferred_by_name}` : ''} · {fmtDateDMY(detailLead.transfer.transferred_at)}</Text>
+              )}
+              <Text style={styles.detailMini}>Store</Text>
+              <View style={styles.chipRow}>
+                {branches.map((b: any) => (
+                  <TouchableOpacity key={b.branch_id} onPress={() => { setTransferBranch(b.branch_id); setTransferAssignee(null); loadLeadStaff(b.branch_id); }} style={[styles.chip, transferBranch === b.branch_id && styles.chipActive]} testID={`crm-transfer-branch-${b.branch_id}`}>
+                    <Text style={[styles.chipText, transferBranch === b.branch_id && { color: '#fff' }]}>{b.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.detailMini}>Store Executive</Text>
+              {leadStaffLoading ? <Text style={styles.detailMeta}>Loading staff…</Text> : (
+                <View style={styles.chipRow}>
+                  {leadStaff.map((s: any) => (
+                    <TouchableOpacity key={s.employee_id} onPress={() => setTransferAssignee(s)} style={[styles.chip, transferAssignee?.employee_id === s.employee_id && styles.chipActive]} testID={`crm-transfer-assignee-${s.employee_id}`}>
+                      <Text style={[styles.chipText, transferAssignee?.employee_id === s.employee_id && { color: '#fff' }]}>{s.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {leadStaff.length === 0 && <Text style={styles.detailMeta}>Pick a store to load staff.</Text>}
+                </View>
+              )}
+              <TouchableOpacity style={styles.transferBtn} onPress={() => transferLead(detailLead.lead_id, transferBranch, transferAssignee?.employee_id, transferAssignee?.name)} testID="crm-transfer-confirm">
+                <Ionicons name="swap-horizontal" size={15} color="#fff" />
+                <Text style={styles.transferBtnText}>{detailLead.transfer?.transferred ? 'Re-transfer to Store' : 'Transfer to Store'}</Text>
+              </TouchableOpacity>
+
+              {/* Store progress */}
+              <Text style={styles.detailSectionTitle}>Store Progress</Text>
+              <View style={styles.chipRow}>
+                {STORE_STAGE_ORDER.map((ss) => {
+                  const on = detailLead.store_stage === ss;
+                  return (
+                    <TouchableOpacity key={ss} onPress={() => setStoreStage(detailLead.lead_id, ss)} style={[styles.chip, on && { backgroundColor: '#10B981', borderColor: '#10B981' }]} testID={`crm-store-stage-${ss}`}>
+                      <Text style={[styles.chipText, on && { color: '#fff' }]}>{STORE_STAGE_LABELS[ss]}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Qualification */}
+              {detailLead.qualification && (
+                <>
+                  <Text style={styles.detailSectionTitle}>Jewelry Qualification</Text>
+                  {(() => {
+                    const q = detailLead.qualification || {};
+                    const rows: [string, string][] = [];
+                    const push = (l: string, v: any) => { const val = Array.isArray(v) ? v.join(', ') : v; if (val) rows.push([l, String(val)]); };
+                    push('Jewelry Type', q.jewelry_type); push('Product', q.product_category); push('Budget', q.budget_range);
+                    push('Timeline', q.purchase_timeline); push('Customer', q.customer_type); push('Occasion', q.occasion);
+                    push('Metal', q.preferred_metal); push('Purity', q.preferred_purity); push('Contact time', q.preferred_contact_time);
+                    push('Contact via', q.preferred_contact_method); push('Language', q.preferred_language);
+                    push('Investment plan', q.has_investment_plan); push('Wants designs', q.wants_us_to_send_designs);
+                    push('Design pref', q.design_preference); push('Notes', q.special_notes);
+                    return rows.length ? rows.map(([l, v]) => (
+                      <View key={l} style={styles.qualDetailRow}><Text style={styles.qualDetailKey}>{l}</Text><Text style={styles.qualDetailVal}>{v}</Text></View>
+                    )) : <Text style={styles.detailMeta}>No qualification captured yet.</Text>;
+                  })()}
+                </>
+              )}
+
+              {/* Attachments */}
+              <Text style={styles.detailSectionTitle}><Ionicons name="images-outline" size={13} color={Colors.primary} /> Customer Designs</Text>
+              <View style={styles.attachThumbRow}>
+                {(detailLead.attachments || []).map((a: any) => (
+                  <TouchableOpacity key={a.attachment_id} onPress={() => Linking.openURL(attUrl(a.url))} testID={`crm-attach-${a.attachment_id}`}>
+                    <Image source={{ uri: attUrl(a.url) }} style={styles.attachThumb} />
+                  </TouchableOpacity>
+                ))}
+                {(detailLead.design_links || []).map((u: string, i: number) => (
+                  <TouchableOpacity key={'lnk' + i} onPress={() => Linking.openURL(u)} style={styles.linkChip} testID={`crm-attach-link-${i}`}>
+                    <Ionicons name="link-outline" size={13} color="#4361EE" />
+                    <Text style={styles.linkChipText} numberOfLines={1}>{u.replace(/^https?:\/\//, '')}</Text>
+                  </TouchableOpacity>
+                ))}
+                {!(detailLead.attachments || []).length && !(detailLead.design_links || []).length && <Text style={styles.detailMeta}>No photos or links yet.</Text>}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TouchableOpacity style={styles.uploadBtn} onPress={() => uploadLeadPhoto(detailLead.lead_id)} testID="crm-upload-photo">
+                  <Ionicons name="cloud-upload-outline" size={14} color="#fff" />
+                  <Text style={styles.uploadBtnText}>Upload Photo</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                <TextInput style={[styles.formInput, { flex: 1, marginBottom: 0 }]} value={detailLinkText} onChangeText={setDetailLinkText} placeholder="Paste design link (URL)" testID="crm-detail-link-input" />
+                <TouchableOpacity style={styles.addLinkBtn} onPress={() => { addLeadLink(detailLead.lead_id, detailLinkText); setDetailLinkText(''); }} testID="crm-detail-add-link">
+                  <Text style={styles.uploadBtnText}>Add</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Status history */}
+              {(detailLead.status_history || []).length > 0 && (
+                <>
+                  <Text style={styles.detailSectionTitle}>Status History</Text>
+                  {(detailLead.status_history || []).slice().reverse().map((h: any, i: number) => (
+                    <View key={i} style={styles.histRow}>
+                      <Text style={styles.histTo}>{h.to_label || h.to_stage}{h.from_label ? `  ← ${h.from_label}` : ''}</Text>
+                      <Text style={styles.histMeta}>{(h.changed_by_name || h.changed_by || '')} · {fmtDateDMY(h.changed_at)}{h.reason ? ` · ${h.reason}` : ''}</Text>
+                    </View>
+                  ))}
+                </>
+              )}
+              <View style={{ height: 20 }} />
+            </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 // ===== DASHBOARD =====
-function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps }: { data: any; followUps: any; idleAlerts: any[]; leaderboard: any; onGoFollowUps: () => void }) {
+function DashboardView({ data, followUps, idleAlerts, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps }: { data: any; followUps: any; idleAlerts: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
   const idle = idleAlerts || [];
   const stores = leaderboard?.stores || [];
   const people = leaderboard?.salespeople || [];
+  // pt.131 — lead aging buckets from open leads
+  const openLeads = (leads || []).filter((l: any) => !isTerminalStage(l.stage));
+  const ageBuckets = [
+    { key: 'fresh', label: 'Fresh', sub: '0–2d', color: '#10B981', min: 0, max: 2 },
+    { key: 'watch', label: 'Watch', sub: '3–7d', color: '#F59E0B', min: 3, max: 7 },
+    { key: 'aging', label: 'Aging', sub: '8–14d', color: '#F97316', min: 8, max: 14 },
+    { key: 'cold', label: 'Going Cold', sub: '15+d', color: '#EF4444', min: 15, max: 999999 },
+  ].map(b => ({ ...b, items: openLeads.filter((l: any) => { const d = leadAgeDays(l); return d >= b.min && d <= b.max; }).sort((a: any, c: any) => leadAgeDays(c) - leadAgeDays(a)) }));
   return (
     <View style={styles.section}>
-      <View style={styles.statsRow} data-testid="crm-dashboard-stats">
+      <View style={styles.statsRow} testID="crm-dashboard-stats">
         <View style={[styles.statCard, { borderLeftColor: '#3B82F6' }]}><Text style={styles.statVal}>{data.total_leads}</Text><Text style={styles.statLabel}>Total Leads</Text></View>
         <View style={[styles.statCard, { borderLeftColor: '#F59E0B' }]}><Text style={styles.statVal}>{data.open_leads}</Text><Text style={styles.statLabel}>Open</Text></View>
         <View style={[styles.statCard, { borderLeftColor: '#10B981' }]}><Text style={styles.statVal}>{data.won_leads}</Text><Text style={styles.statLabel}>Won</Text></View>
@@ -984,7 +1298,7 @@ function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps
 
       {/* Follow-up Alert */}
       {(overdueCount > 0 || todayCount > 0) && (
-        <TouchableOpacity style={styles.followUpAlert} onPress={onGoFollowUps} data-testid="followup-alert">
+        <TouchableOpacity style={styles.followUpAlert} onPress={onGoFollowUps} testID="followup-alert">
           <Ionicons name="alarm" size={22} color={overdueCount > 0 ? '#EF4444' : '#F59E0B'} />
           <View style={{ flex: 1 }}>
             <Text style={styles.followUpAlertTitle}>
@@ -996,13 +1310,27 @@ function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps
         </TouchableOpacity>
       )}
 
-      {/* pt.130 — Store & Salesperson Leaderboard (Won this month) */}
+      {/* pt.130/131 — Leaderboard with Month/Quarter switch */}
       <View style={styles.lbHeaderRow}>
         <Ionicons name="trophy" size={18} color="#D4AF37" />
-        <Text style={styles.sectionTitle}>Leaderboard · {leaderboard?.month || 'This month'}</Text>
+        <Text style={[styles.sectionTitle, { flex: 1 }]}>Leaderboard · Won</Text>
+      </View>
+      <View style={styles.lbControls}>
+        <View style={styles.lbToggle}>
+          {(['month', 'quarter'] as const).map(p => (
+            <TouchableOpacity key={p} onPress={() => onSetPeriod(p)} style={[styles.lbToggleBtn, lbPeriod === p && styles.lbToggleBtnActive]} testID={`crm-lb-${p}`}>
+              <Text style={[styles.lbToggleText, lbPeriod === p && { color: '#fff' }]}>{p === 'month' ? 'Month' : 'Quarter'}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={styles.lbNav}>
+          <TouchableOpacity onPress={() => onNavPeriod(-1)} style={styles.lbNavBtn} testID="crm-lb-prev"><Ionicons name="chevron-back" size={16} color={Colors.text} /></TouchableOpacity>
+          <Text style={styles.lbNavLabel} testID="crm-lb-label">{leaderboard?.label || leaderboard?.month || '—'}</Text>
+          <TouchableOpacity onPress={() => onNavPeriod(1)} disabled={lbOffset >= 0} style={[styles.lbNavBtn, lbOffset >= 0 && { opacity: 0.4 }]} testID="crm-lb-next"><Ionicons name="chevron-forward" size={16} color={Colors.text} /></TouchableOpacity>
+        </View>
       </View>
       {stores.length === 0 ? (
-        <Text style={styles.emptyText}>No leads won yet this month.</Text>
+        <Text style={styles.emptyText}>No leads won in this period.</Text>
       ) : (
         <>
           <Text style={styles.lbGroupLabel}>Top Stores</Text>
@@ -1029,6 +1357,39 @@ function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps
         </>
       )}
 
+      {/* pt.131 — Lead Aging Board: open leads by how long they've been open */}
+      <View style={[styles.lbHeaderRow, { marginTop: 18 }]}>
+        <Ionicons name="hourglass-outline" size={18} color="#F59E0B" />
+        <Text style={styles.sectionTitle}>Lead Aging</Text>
+      </View>
+      {openLeads.length === 0 ? (
+        <Text style={styles.emptyText}>No open leads.</Text>
+      ) : (
+        <View style={styles.ageRow}>
+          {ageBuckets.map(b => (
+            <View key={b.key} style={[styles.ageCol, { borderTopColor: b.color }]} testID={`crm-aging-col-${b.key}`}>
+              <Text style={[styles.ageCount, { color: b.color }]}>{b.items.length}</Text>
+              <Text style={styles.ageLabel}>{b.label}</Text>
+              <Text style={styles.ageSub}>{b.sub}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {ageBuckets.filter(b => (b.key === 'aging' || b.key === 'cold') && b.items.length > 0).map(b => (
+        <View key={'list-' + b.key} style={{ marginTop: 8 }}>
+          <Text style={[styles.lbGroupLabel, { color: b.color }]}>{b.label} ({b.sub})</Text>
+          {b.items.slice(0, 6).map((l: any) => (
+            <View key={l.lead_id} style={styles.idleRow} testID={`crm-aging-lead-${l.lead_id}`}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.idleName} numberOfLines={1}>{l.title || l.contact_name}</Text>
+                <Text style={styles.idleMeta} numberOfLines={1}>{(l.assigned_to_name || 'Unassigned')} · {l.branch || '—'}</Text>
+              </View>
+              <View style={[styles.idleDaysBadge, { backgroundColor: b.color }]}><Text style={styles.idleDaysText}>{leadAgeDays(l)}d open</Text></View>
+            </View>
+          ))}
+        </View>
+      ))}
+
       {data.won_value > 0 && (
         <View style={styles.wonValueCard}>
           <Ionicons name="trophy" size={24} color="#D4AF37" />
@@ -1040,7 +1401,7 @@ function DashboardView({ data, followUps, idleAlerts, leaderboard, onGoFollowUps
       {Object.entries(data.stages || {}).map(([stage, info]: [string, any]) => (
         <View key={stage} style={styles.pipelineRow}>
           <View style={[styles.stageDot, { backgroundColor: STAGE_COLORS[stage] || '#888' }]} />
-          <Text style={styles.pipelineStage}>{stage.charAt(0).toUpperCase() + stage.slice(1)}</Text>
+          <Text style={styles.pipelineStage}>{STAGE_FULL[stage] || stageLabel(stage)}</Text>
           <Text style={styles.pipelineCount}>{info.count}</Text>
           <Text style={styles.pipelineValue}>AED {info.value.toLocaleString()}</Text>
         </View>
@@ -1159,7 +1520,7 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
             <Text style={[styles.sectionTitle, { marginTop: 12 }]}>Purchase History</Text>
             {ps.total_purchases > 0 ? (
               <>
-                <View style={styles.purchaseSummary} data-testid="purchase-summary">
+                <View style={styles.purchaseSummary} testID="purchase-summary">
                   <View style={styles.purchaseStat}><Text style={styles.purchaseStatVal}>{ps.total_purchases}</Text><Text style={styles.purchaseStatLabel}>Purchases</Text></View>
                   <View style={styles.purchaseStat}><Text style={[styles.purchaseStatVal, { color: '#10B981' }]}>AED {ps.total_value?.toLocaleString()}</Text><Text style={styles.purchaseStatLabel}>Total Value</Text></View>
                 </View>
@@ -1212,14 +1573,14 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
 }
 
 // ===== LEAD CARD =====
-function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate, onAssign }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[]; onSetFollowUp?: (id: string) => void; showFollowUpDate?: boolean; onAssign?: (lead: any) => void }) {
+function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate, onAssign, onOpenDetail }: { lead: any; onStageChange: (id: string, stage: string) => void; stages: string[]; onSetFollowUp?: (id: string) => void; showFollowUpDate?: boolean; onAssign?: (lead: any) => void; onOpenDetail?: (lead: any) => void }) {
   const [expanded, setExpanded] = useState(false);
   const stageColor = STAGE_COLORS[lead.stage] || '#888';
   const priorityColor = PRIORITY_COLORS[lead.priority] || '#888';
   const ownerLabel = lead.assigned_to_name || lead.assigned_to || 'Unassigned';
 
   return (
-    <View style={[styles.leadCard, { borderLeftColor: stageColor }]} data-testid={`lead-${lead.lead_id}`}>
+    <View style={[styles.leadCard, { borderLeftColor: stageColor }]} testID={`lead-${lead.lead_id}`}>
       <TouchableOpacity onPress={() => setExpanded(!expanded)} activeOpacity={0.8}>
         <View style={styles.leadHeader}>
           <View style={{ flex: 1 }}>
@@ -1232,8 +1593,14 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
             )}
           </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <View style={[styles.stageBadge, { backgroundColor: stageColor }]}><Text style={styles.stageBadgeText}>{lead.stage?.toUpperCase()}</Text></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {typeof lead.lead_score === 'number' && (
+                <View style={[styles.scoreBadge, { backgroundColor: scoreColor(lead.lead_score) + '22' }]} testID={`lead-score-${lead.lead_id}`}><Text style={[styles.scoreBadgeText, { color: scoreColor(lead.lead_score) }]}>{lead.lead_score}{lead.lead_score_override ? '*' : ''}</Text></View>
+              )}
+              <View style={[styles.stageBadge, { backgroundColor: stageColor }]}><Text style={styles.stageBadgeText}>{stageLabel(lead.stage)}</Text></View>
+            </View>
             <View style={[styles.priorityBadge, { backgroundColor: priorityColor + '20', borderColor: priorityColor }]}><Text style={[styles.priorityBadgeText, { color: priorityColor }]}>{lead.priority?.toUpperCase()}</Text></View>
+            {lead.store_stage ? <Text style={styles.storeStageText}>{STORE_STAGE_LABELS[lead.store_stage] || lead.store_stage}</Text> : null}
           </View>
         </View>
         {lead.estimated_value > 0 && <Text style={styles.leadValue}>AED {lead.estimated_value.toLocaleString()}</Text>}
@@ -1245,10 +1612,18 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
           <Text style={styles.assignOwner} numberOfLines={1}>
             <Ionicons name="person-outline" size={12} color={Colors.textSecondary} /> {ownerLabel}{lead.branch ? ` · ${lead.branch}` : ''}
           </Text>
-          <TouchableOpacity style={styles.assignBtn} onPress={() => onAssign(lead)} testID={`crm-assign-btn-${lead.lead_id}`}>
-            <Ionicons name="person-add-outline" size={13} color="#fff" />
-            <Text style={styles.assignBtnText}>Assign owner</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {waLink(lead.contact_phone) ? (
+              <TouchableOpacity style={styles.waLeadBtn} onPress={() => openWhatsApp(lead.contact_phone)} testID={`crm-wa-reply-${lead.lead_id}`}>
+                <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+                <Text style={styles.assignBtnText}>WhatsApp</Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity style={styles.assignBtn} onPress={() => onAssign(lead)} testID={`crm-assign-btn-${lead.lead_id}`}>
+              <Ionicons name="person-add-outline" size={13} color="#fff" />
+              <Text style={styles.assignBtnText}>Assign owner</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
@@ -1259,10 +1634,22 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
           {lead.notes ? <Text style={styles.leadExpandedLabel}>Notes: {lead.notes}</Text> : null}
 
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            {waLink(lead.contact_phone) ? (
+              <TouchableOpacity style={[styles.actionChip, { borderColor: '#25D366' }]} onPress={() => openWhatsApp(lead.contact_phone)} testID={`crm-wa-reply-exp-${lead.lead_id}`}>
+                <Ionicons name="logo-whatsapp" size={14} color="#25D366" />
+                <Text style={{ fontSize: 11, color: '#128C7E', fontWeight: '600' }}>WhatsApp</Text>
+              </TouchableOpacity>
+            ) : null}
             {onSetFollowUp && (
-              <TouchableOpacity style={styles.actionChip} onPress={() => onSetFollowUp(lead.lead_id)} data-testid={`followup-btn-${lead.lead_id}`}>
+              <TouchableOpacity style={styles.actionChip} onPress={() => onSetFollowUp(lead.lead_id)} testID={`followup-btn-${lead.lead_id}`}>
                 <Ionicons name="alarm-outline" size={14} color={Colors.primary} />
                 <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '600' }}>Follow-up</Text>
+              </TouchableOpacity>
+            )}
+            {onOpenDetail && (
+              <TouchableOpacity style={styles.actionChip} onPress={() => onOpenDetail(lead)} testID={`crm-detail-btn-${lead.lead_id}`}>
+                <Ionicons name="reader-outline" size={14} color={Colors.primary} />
+                <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '600' }}>Details</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -1271,7 +1658,7 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
           <View style={styles.chipRow}>
             {stages.filter(s => s !== lead.stage).map(s => (
               <TouchableOpacity key={s} onPress={() => onStageChange(lead.lead_id, s)} style={[styles.stageChip, { borderColor: STAGE_COLORS[s] }]}>
-                <Text style={[styles.stageChipText, { color: STAGE_COLORS[s] }]}>{s}</Text>
+                <Text style={[styles.stageChipText, { color: STAGE_COLORS[s] }]}>{stageLabel(s)}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1431,10 +1818,57 @@ const styles = StyleSheet.create({
   idleDaysText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   idleMore: { fontSize: 12, color: '#B91C1C', fontWeight: '700', marginTop: 6 },
   lbHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 },
+  lbControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 },
+  lbToggle: { flexDirection: 'row', borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: Colors.border },
+  lbToggleBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#fff' },
+  lbToggleBtnActive: { backgroundColor: Colors.primary },
+  lbToggleText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  lbNav: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lbNavBtn: { width: 30, height: 30, borderRadius: 8, borderWidth: 1, borderColor: Colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  lbNavLabel: { fontSize: 13, fontWeight: '800', color: Colors.text, minWidth: 78, textAlign: 'center' },
+  ageRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  ageCol: { flex: 1, backgroundColor: '#F8FAFC', borderRadius: 10, borderTopWidth: 3, paddingVertical: 10, paddingHorizontal: 6, alignItems: 'center' },
+  ageCount: { fontSize: 22, fontWeight: '800' },
+  ageLabel: { fontSize: 11, fontWeight: '800', color: Colors.text, marginTop: 2, textAlign: 'center' },
+  ageSub: { fontSize: 9, color: Colors.textSecondary, marginTop: 1 },
+  waLeadBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#25D366', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   lbGroupLabel: { fontSize: 12, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', marginTop: 6, marginBottom: 4 },
   lbRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   lbRank: { width: 20, fontSize: 13, fontWeight: '800', color: '#D4AF37', textAlign: 'center' },
   lbName: { flex: 1, fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
   lbCount: { fontSize: 12, fontWeight: '700', color: '#10B981', minWidth: 52, textAlign: 'right' },
   lbValue: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, minWidth: 92, textAlign: 'right' },
+
+  // Lead score + store-stage badges
+  scoreBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
+  scoreBadgeText: { fontSize: 11, fontWeight: '800' },
+  storeStageText: { fontSize: 10, color: '#64748B', marginTop: 3, fontWeight: '600' },
+
+  // Qualification form
+  qualBox: { backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#EEF2F7', padding: 10, marginTop: 6, marginBottom: 6 },
+  qualHeader: { fontSize: 13, fontWeight: '800', color: Colors.primary, marginBottom: 4 },
+
+  // Lead detail modal
+  detailTopRow: { flexDirection: 'row', gap: 12, marginBottom: 10 },
+  detailScore: { width: 74, borderWidth: 2, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+  detailScoreNum: { fontSize: 24, fontWeight: '800' },
+  detailScoreLbl: { fontSize: 9, color: Colors.textSecondary },
+  detailMeta: { fontSize: 12, color: Colors.textSecondary, marginTop: 3 },
+  detailSectionTitle: { fontSize: 13, fontWeight: '800', color: Colors.text, marginTop: 14, marginBottom: 6 },
+  detailMini: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary, marginTop: 6, marginBottom: 3 },
+  transferBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: Colors.primary, borderRadius: 10, paddingVertical: 10, marginTop: 10 },
+  transferBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  qualDetailRow: { flexDirection: 'row', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  qualDetailKey: { width: 110, fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
+  qualDetailVal: { flex: 1, fontSize: 12, color: Colors.text },
+  attachThumbRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  attachThumb: { width: 64, height: 64, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB' },
+  linkChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#EEF2FF', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, maxWidth: 180 },
+  linkChipText: { fontSize: 12, color: '#4361EE', maxWidth: 140 },
+  uploadBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#334155', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  uploadBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  addLinkBtn: { backgroundColor: '#4361EE', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  histRow: { paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  histTo: { fontSize: 12, fontWeight: '700', color: Colors.text },
+  histMeta: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
 });

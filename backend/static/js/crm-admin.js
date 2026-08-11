@@ -6,9 +6,18 @@ let _crmContacts = [];
 let _crmLeadsTotal = 0;
 let _crmContactsTotal = 0;
 
-const CRM_STAGES = {new:'#6B7280',contacted:'#3B82F6',qualified:'#8B5CF6',proposal:'#F59E0B',negotiation:'#EC4899',won:'#10B981',lost:'#EF4444'};
+const CRM_STAGES = {mql:'#6366F1',sql:'#3B82F6',hot:'#EF4444',cold:'#0EA5E9',converted:'#10B981',lost:'#94A3B8'};
+const CRM_STAGE_LABELS = {mql:'MQL',sql:'SQL',hot:'Hot',cold:'Cold',converted:'Converted',lost:'Lost'};
+const CRM_STAGE_FULL = {mql:'Marketing Qualified Lead',sql:'Sales Qualified Lead',hot:'Hot',cold:'Cold',converted:'Converted',lost:'Lost'};
+const CRM_STORE_STAGES = {designs_sent:'Designs Sent',visit_scheduled:'Visit Scheduled',pricing:'Pricing',closing:'Closing'};
+const CRM_STORE_ORDER = ['designs_sent','visit_scheduled','pricing','closing'];
 const CRM_PRIORITIES = {hot:'#EF4444',warm:'#F59E0B',cold:'#6B7280'};
-const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','Exhibition','Phone Call','Other'];
+const CRM_SOURCES = ['Walk-in','Referral','Website','Social Media','WhatsApp','Instagram','Facebook','Meta Ads','Exhibition','Phone Call','Other'];
+let _crmConfig = null;   // /crm/config — stages, store stages, jewelry qualification option lists
+function crmStageLabel(s){ return CRM_STAGE_LABELS[s] || (s?s.charAt(0).toUpperCase()+s.slice(1):'-'); }
+function crmIsTerminal(s){ return s==='converted' || s==='lost'; }
+function crmScoreColor(v){ v=v||0; return v>=70?'#10B981':(v>=40?'#F59E0B':'#EF4444'); }
+function crmCanTransfer(){ return true; }  // any CRM user who can see the lead (per user 2026-06)
 
 // pt.129 — Store (branch) + owner assignment for leads.
 let _crmBranches = [];      // active stores for the Store picker / branch filter
@@ -17,18 +26,56 @@ let _crmAssignStaff = [];   // staff of the currently-selected store (assignee p
 let _crmAlerts = [];
 let _crmLeaderboard = null;
 let _crmWaText = '';
+// pt.131 — leaderboard period switch (month/quarter) + aging board + WA reply link
+let _crmLbPeriod = 'month';
+let _crmLbOffset = 0;
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
+
+// Build a WhatsApp click-to-chat link from a phone number (UAE-aware).
+function crmWaLink(phone) {
+  var d = (phone || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.indexOf('00') === 0) d = d.slice(2);
+  if (d.length === 10 && d.indexOf('0') === 0) d = '971' + d.slice(1);   // 05xxxxxxxx
+  else if (d.length === 9 && d.indexOf('5') === 0) d = '971' + d;        // 5xxxxxxxx
+  if (d.length < 8) return '';
+  return 'https://wa.me/' + d;
+}
+
+// Days a lead has been open (since created).
+function crmLeadAgeDays(l) {
+  var c = l.created_at || l.updated_at;
+  if (!c) return 0;
+  var t = new Date(c).getTime();
+  if (isNaN(t)) return 0;
+  return Math.max(0, Math.floor((Date.now() - t) / 86400000));
+}
 
 async function _crmLoadExtras() {
   const eid = encodeURIComponent(_crmEid());
   try {
     const [alertRes, lbRes] = await Promise.all([
       fetch(API+'/crm/stale-leads?days=3&employee_id='+eid),
-      fetch(API+'/crm/leaderboard?employee_id='+eid),
+      fetch(API+'/crm/leaderboard?employee_id='+eid+'&period='+_crmLbPeriod+'&offset='+_crmLbOffset),
     ]);
     const a = await alertRes.json(); _crmAlerts = a.stale || [];
     _crmLeaderboard = await lbRes.json();
   } catch(e) { _crmAlerts = []; _crmLeaderboard = null; }
+}
+
+async function crmSetLbPeriod(p) {
+  if (_crmLbPeriod === p) return;
+  _crmLbPeriod = p; _crmLbOffset = 0;
+  await _crmLoadExtras();
+  crmRenderPage(document.getElementById('content'));
+}
+async function crmLbNav(delta) {
+  var next = _crmLbOffset + delta;
+  if (next > 0) next = 0;   // never go into the future
+  if (next === _crmLbOffset) return;
+  _crmLbOffset = next;
+  await _crmLoadExtras();
+  crmRenderPage(document.getElementById('content'));
 }
 
 // Date formatting helper: YYYY-MM-DD → DD/MM/YYYY
@@ -46,11 +93,12 @@ function crmAutoPhone(phone) { var p = phone.trim().replace(/\s/g,''); if (p && 
 async function renderCRMAdmin(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading CRM...</p></div>';
   try {
-    const [dashRes, leadsRes, contactsRes, brRes] = await Promise.all([
+    const [dashRes, leadsRes, contactsRes, brRes, cfgRes] = await Promise.all([
       fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/contacts?limit=200&employee_id='+encodeURIComponent(_crmEid())),
-      fetch(API+'/branches')
+      fetch(API+'/branches'),
+      fetch(API+'/crm/config')
     ]);
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
@@ -61,6 +109,7 @@ async function renderCRMAdmin(c) {
     _crmContactsTotal = ct.total || 0;
     try { _crmBranches = await brRes.json(); } catch(e) { _crmBranches = []; }
     if (!Array.isArray(_crmBranches)) _crmBranches = [];
+    try { _crmConfig = await cfgRes.json(); } catch(e) { _crmConfig = null; }
     await _crmLoadExtras();
   } catch(e) {
     c.innerHTML = '<div class="card"><h3 style="color:red">Error loading CRM</h3><p>'+e.message+'</p></div>';
@@ -141,7 +190,7 @@ function crmDashboardView() {
     const pct = Math.round(count/totalLeads*100);
     const color = CRM_STAGES[stage] || '#999';
     html += '<div style="display:flex;align-items:center;margin-bottom:8px">';
-    html += '<span style="width:90px;font-size:12px;text-transform:capitalize;font-weight:600;color:'+color+'">'+stage+'</span>';
+    html += '<span style="width:100px;font-size:12px;font-weight:600;color:'+color+'">'+crmStageLabel(stage)+'</span>';
     html += '<div style="flex:1;background:#f0f0f0;border-radius:4px;height:22px;margin:0 10px;position:relative"><div style="background:'+color+';height:100%;border-radius:4px;width:'+pct+'%;min-width:2px"></div></div>';
     html += '<span style="font-size:12px;font-weight:600;width:30px;text-align:right">'+count+'</span>';
     html += '<span style="font-size:11px;color:#888;width:80px;text-align:right">'+value.toLocaleString()+' AED</span>';
@@ -167,13 +216,23 @@ function crmDashboardView() {
   });
   html += '</div></div>';
 
-  // pt.130 — Store & Salesperson Leaderboard (Won this month)
+  // pt.130/131 — Store & Salesperson Leaderboard (Won) with month/quarter switch
   const lb = _crmLeaderboard || {};
   const stores = lb.stores || [];
   const people = lb.salespeople || [];
-  html += '<div class="card" data-testid="crm-leaderboard" style="margin-bottom:20px"><h3 style="font-size:15px;margin-bottom:12px;color:#C04365"><i class="fas fa-trophy" style="color:#D4AF37;margin-right:6px"></i>Leaderboard — Won this month ('+(lb.month||'')+')</h3>';
+  const _mBtn = (p, lbl) => '<button data-testid="crm-lb-'+p+'" onclick="crmSetLbPeriod(\''+p+'\')" style="padding:4px 12px;font-size:12px;font-weight:700;border:1px solid #E5E7EB;cursor:pointer;background:'+(_crmLbPeriod===p?'#C04365':'#fff')+';color:'+(_crmLbPeriod===p?'#fff':'#555')+'">'+lbl+'</button>';
+  html += '<div class="card" data-testid="crm-leaderboard" style="margin-bottom:20px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">';
+  html += '<h3 style="font-size:15px;color:#C04365;margin:0"><i class="fas fa-trophy" style="color:#D4AF37;margin-right:6px"></i>Leaderboard — Won</h3>';
+  html += '<div style="display:flex;align-items:center;gap:10px">';
+  html += '<div style="display:inline-flex;border-radius:6px;overflow:hidden">'+_mBtn('month','Month')+_mBtn('quarter','Quarter')+'</div>';
+  html += '<div style="display:inline-flex;align-items:center;gap:6px">';
+  html += '<button data-testid="crm-lb-prev" onclick="crmLbNav(-1)" style="width:28px;height:28px;border:1px solid #E5E7EB;background:#fff;border-radius:6px;cursor:pointer">‹</button>';
+  html += '<span data-testid="crm-lb-label" style="font-size:13px;font-weight:700;color:#1A1A2E;min-width:74px;text-align:center">'+(lb.label||lb.month||'')+'</span>';
+  html += '<button data-testid="crm-lb-next" onclick="crmLbNav(1)" '+(_crmLbOffset>=0?'disabled':'')+' style="width:28px;height:28px;border:1px solid #E5E7EB;background:'+(_crmLbOffset>=0?'#F3F4F6':'#fff')+';border-radius:6px;cursor:'+(_crmLbOffset>=0?'not-allowed':'pointer')+'">›</button>';
+  html += '</div></div></div>';
   if (stores.length === 0) {
-    html += '<p style="color:#999;font-size:13px">No leads won yet this month.</p>';
+    html += '<p style="color:#999;font-size:13px">No leads won in this period.</p>';
   } else {
     html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
     // Stores
@@ -202,6 +261,33 @@ function crmDashboardView() {
   }
   html += '</div>';
 
+  // pt.131 — Lead Aging Board: open leads grouped by how long they've been open
+  const _openLeads = (_crmLeads || []).filter(l => !crmIsTerminal(l.stage));
+  const _ageBuckets = [
+    { key: 'fresh', label: 'Fresh', sub: '0–2 days', color: '#10B981', min: 0, max: 2 },
+    { key: 'watch', label: 'Watch', sub: '3–7 days', color: '#F59E0B', min: 3, max: 7 },
+    { key: 'aging', label: 'Aging', sub: '8–14 days', color: '#F97316', min: 8, max: 14 },
+    { key: 'cold', label: 'Going Cold', sub: '15+ days', color: '#EF4444', min: 15, max: 99999 },
+  ];
+  html += '<div class="card" data-testid="crm-aging-board" style="margin-bottom:20px"><h3 style="font-size:15px;margin-bottom:12px;color:#C04365"><i class="fas fa-hourglass-half" style="margin-right:6px;color:#F59E0B"></i>Lead Aging Board <span style="font-size:12px;font-weight:400;color:#888">— open leads by how long they\'ve been open</span></h3>';
+  html += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">';
+  _ageBuckets.forEach(b => {
+    const items = _openLeads.filter(l => { const d = crmLeadAgeDays(l); return d >= b.min && d <= b.max; })
+                            .sort((a, c) => crmLeadAgeDays(c) - crmLeadAgeDays(a));
+    html += '<div data-testid="crm-aging-col-'+b.key+'" style="background:#F8FAFC;border-radius:10px;border-top:3px solid '+b.color+';padding:10px;min-height:80px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-weight:800;font-size:13px;color:'+b.color+'">'+b.label+'</span><span style="font-weight:800;font-size:15px;color:'+b.color+'">'+items.length+'</span></div>';
+    html += '<div style="font-size:10px;color:#94A3B8;margin-bottom:6px">'+b.sub+'</div>';
+    items.slice(0, 6).forEach(l => {
+      html += '<div style="background:#fff;border:1px solid #EEF2F7;border-radius:6px;padding:6px 8px;margin-bottom:5px">';
+      html += '<div style="font-size:12px;font-weight:700;color:#1A1A2E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+(l.title||l.contact_name||'-')+'</div>';
+      html += '<div style="font-size:10px;color:#94A3B8">'+(l.assigned_to_name||'Unassigned')+' · '+(l.branch||'—')+' · '+crmLeadAgeDays(l)+'d</div></div>';
+    });
+    if (items.length > 6) html += '<div style="font-size:10px;color:'+b.color+';font-weight:700">+'+(items.length-6)+' more</div>';
+    if (items.length === 0) html += '<div style="font-size:11px;color:#CBD5E1">None</div>';
+    html += '</div>';
+  });
+  html += '</div></div>';
+
   return html;
 }
 
@@ -217,7 +303,7 @@ function crmLeadsView() {
   html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center">';
   html += '<input type="text" id="crm-lead-search" data-testid="crm-lead-search" placeholder="Search leads..." oninput="crmFilterLeads()" style="padding:7px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:200px">';
   html += '<select id="crm-lead-stage" onchange="crmFilterLeads()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Stages</option>';
-  Object.keys(CRM_STAGES).forEach(s => { html += '<option value="'+s+'">'+s.charAt(0).toUpperCase()+s.slice(1)+'</option>'; });
+  Object.keys(CRM_STAGES).forEach(s => { html += '<option value="'+s+'">'+crmStageLabel(s)+'</option>'; });
   html += '</select>';
   html += '<select id="crm-lead-priority" onchange="crmFilterLeads()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Priorities</option>';
   ['hot','warm','cold'].forEach(p => { html += '<option value="'+p+'">'+p.charAt(0).toUpperCase()+p.slice(1)+'</option>'; });
@@ -230,27 +316,32 @@ function crmLeadsView() {
 
   // Table
   html += '<div class="card" style="overflow-x:auto"><table id="crm-leads-table" style="width:100%;border-collapse:collapse;font-size:13px" data-testid="crm-leads-table">';
-  html += '<tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Lead</th><th style="padding:10px 8px;text-align:left">Contact</th><th style="padding:10px 8px;text-align:left">Store</th><th style="padding:10px 8px;text-align:left">Owner</th><th style="padding:10px 8px;text-align:left">Source</th><th style="padding:10px 8px;text-align:left">Stage</th><th style="padding:10px 8px;text-align:left">Priority</th><th style="padding:10px 8px;text-align:left">Value</th><th style="padding:10px 8px;text-align:left">Follow-up</th><th style="padding:10px 8px;text-align:left">Actions</th></tr>';
+  html += '<tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Lead</th><th style="padding:10px 8px;text-align:left">Contact</th><th style="padding:10px 8px;text-align:left">Store</th><th style="padding:10px 8px;text-align:left">Owner</th><th style="padding:10px 8px;text-align:left">Source</th><th style="padding:10px 8px;text-align:left">Stage</th><th style="padding:10px 8px;text-align:left">Priority</th><th style="padding:10px 8px;text-align:left">Value</th><th style="padding:10px 8px;text-align:left">Score</th><th style="padding:10px 8px;text-align:left">Follow-up</th><th style="padding:10px 8px;text-align:left">Actions</th></tr>';
   _crmLeads.forEach(l => {
     const sColor = CRM_STAGES[l.stage] || '#999';
     const pColor = CRM_PRIORITIES[l.priority] || '#999';
-    const overdue = l.next_follow_up && l.next_follow_up < new Date().toISOString().slice(0,10) && !['won','lost'].includes(l.stage);
+    const overdue = l.next_follow_up && l.next_follow_up < new Date().toISOString().slice(0,10) && !crmIsTerminal(l.stage);
     html += '<tr data-search="'+((l.title||'')+' '+(l.contact_name||'')+' '+(l.contact_phone||'')+' '+(l.source||'')+' '+(l.stage||'')+' '+(l.priority||'')+' '+(l.branch||'')+' '+(l.assigned_to_name||'')).toLowerCase()+'" data-stage="'+(l.stage||'')+'" data-priority="'+(l.priority||'')+'" data-branch="'+(l.branch||'')+'" style="border-bottom:1px solid #f0f0f0">';
     html += '<td style="padding:8px"><div style="font-weight:600">'+l.title+'</div><div style="font-size:11px;color:#888">'+l.lead_id+'</div></td>';
     html += '<td style="padding:8px"><div>'+l.contact_name+'</div><div style="font-size:11px;color:#888">'+(l.contact_phone||'-')+'</div></td>';
     html += '<td style="padding:8px;font-size:12px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:#EEF2FF;color:#4361EE;font-weight:600">'+(l.branch||'-')+'</span></td>';
     html += '<td style="padding:8px;font-size:12px">'+(l.assigned_to_name || '<span style="color:#EF4444">Unassigned</span>')+'</td>';
     html += '<td style="padding:8px;font-size:12px">'+(l.source||'-')+'</td>';
-    html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+sColor+'20;color:'+sColor+';font-weight:600;text-transform:capitalize">'+l.stage+'</span></td>';
+    var _ss = (l.store_stage && CRM_STORE_STAGES[l.store_stage]) ? '<div style="font-size:9px;color:#64748B;margin-top:3px">'+CRM_STORE_STAGES[l.store_stage]+'</div>' : '';
+    html += '<td style="padding:8px"><span title="'+(CRM_STAGE_FULL[l.stage]||l.stage)+'" style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+sColor+'20;color:'+sColor+';font-weight:700">'+crmStageLabel(l.stage)+'</span>'+_ss+'</td>';
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:capitalize">'+l.priority+'</span></td>';
     html += '<td style="padding:8px;font-weight:600">'+(l.estimated_value?l.estimated_value.toLocaleString()+' AED':'-')+'</td>';
+    var _sc = (typeof l.lead_score==='number')?l.lead_score:0; var _scC = crmScoreColor(_sc);
+    html += '<td style="padding:8px"><span data-testid="crm-lead-score-'+l.lead_id+'" title="'+(l.lead_score_override?'Manual override':'Auto score')+'" style="display:inline-block;min-width:30px;text-align:center;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:800;background:'+_scC+'22;color:'+_scC+'">'+_sc+(l.lead_score_override?'*':'')+'</span></td>';
     html += '<td style="padding:8px;font-size:12px;'+(overdue?'color:#EF4444;font-weight:600':'')+'">'+crmFmtDate(l.next_follow_up)+'</td>';
     html += '<td style="padding:8px"><div style="display:flex;gap:4px">';
-    html += '<button class="btn btn-info" onclick="crmShowLeadModal(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
+    var _wa = crmWaLink(l.contact_phone);
+    if (_wa) html += '<a href="'+_wa+'" target="_blank" data-testid="crm-wa-reply-'+l.lead_id+'" title="Message on WhatsApp" style="padding:3px 8px;font-size:11px;background:#25D366;color:#fff;border-radius:4px;text-decoration:none;display:inline-flex;align-items:center"><i class="fab fa-whatsapp"></i></a>';
+    html += '<button class="btn btn-info" onclick="crmShowLeadModal(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px">Open</button>';
     html += '<button onclick="crmDeleteLead(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
     html += '</div></td></tr>';
   });
-  if (_crmLeads.length === 0) html += '<tr><td colspan="10" style="padding:30px;text-align:center;color:#999">No leads found</td></tr>';
+  if (_crmLeads.length === 0) html += '<tr><td colspan="11" style="padding:30px;text-align:center;color:#999">No leads found</td></tr>';
   html += '</table></div>';
 
   return html;
@@ -364,72 +455,145 @@ function crmStartWaLead() {
 }
 
 // ==================== LEAD MODAL ====================
+// ---- qualification form helpers (options come from /crm/config) ----
+function _crmOpts(field){ return (_crmConfig && _crmConfig.options && _crmConfig.options[field]) ? _crmConfig.options[field] : []; }
+function _crmSel(id, field, val, blank){
+  var o = _crmOpts(field); val = val || '';
+  var h = '<select id="'+id+'" data-testid="'+id+'" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  if (blank!==false) h += '<option value="">—</option>';
+  o.forEach(function(x){ h += '<option value="'+x.replace(/"/g,'&quot;')+'" '+((val===x)?'selected':'')+'>'+x+'</option>'; });
+  h += '</select>';
+  return h;
+}
+function _crmChips(field, cls, arr){
+  arr = arr||[]; var o = _crmOpts(field);
+  var h = '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+  o.forEach(function(x){
+    var on = arr.indexOf(x)>=0;
+    h += '<label class="'+cls+(on?' on':'')+'" data-val="'+x.replace(/"/g,'&quot;')+'" onclick="crmChipToggle(this)" style="cursor:pointer;user-select:none;padding:5px 10px;border:1px solid #ddd;border-radius:999px;font-size:12px;background:'+(on?'#C04365':'#fff')+';color:'+(on?'#fff':'#555')+'">'+x+'</label>';
+  });
+  return h + '</div>';
+}
+function crmChipToggle(el){ el.classList.toggle('on'); var on=el.classList.contains('on'); el.style.background=on?'#C04365':'#fff'; el.style.color=on?'#fff':'#555'; }
+function _crmChipVals(cls){ var v=[]; document.querySelectorAll('.'+cls+'.on').forEach(function(el){ v.push(el.getAttribute('data-val')); }); return v; }
+function _crmLbl(t){ return '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">'+t+'</label>'; }
+
 function crmShowLeadModal(editId, prefill) {
   const lead = editId ? _crmLeads.find(l => l.lead_id === editId) : null;
   const pf = prefill || {};
+  const q = (lead && lead.qualification) ? lead.qualification : {};
+  const esc = function(s){ return (s||'').replace(/"/g,'&quot;'); };
 
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
-  html += '<div style="background:#fff;border-radius:14px;width:600px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-lead-modal">';
-  html += '<h3 style="margin-bottom:18px;color:#C04365">'+(lead?'Edit Lead':'Create New Lead')+'</h3>';
+  html += '<div style="background:#fff;border-radius:14px;width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;padding:26px" data-testid="crm-lead-modal">';
 
-  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Lead Title *</label>';
-  html += '<input type="text" id="crm-l-title" data-testid="crm-l-title" value="'+(lead?lead.title.replace(/"/g,'&quot;'):((pf.title||'').replace(/"/g,'&quot;')))+'" placeholder="e.g. Gold necklace inquiry" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+  // Header + score
+  html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">';
+  html += '<h3 style="margin:0;color:#C04365">'+(lead?'Lead — '+crmStageLabel(lead.stage):'Create New Lead')+'</h3>';
+  if (lead) { var sc=lead.lead_score||0, scC=crmScoreColor(sc);
+    html += '<div style="text-align:center"><div data-testid="crm-modal-score" style="font-size:22px;font-weight:800;color:'+scC+'">'+sc+'<span style="font-size:12px;color:#94A3B8">/100</span></div><div style="font-size:10px;color:#94A3B8">'+(lead.lead_score_override?'Manual':'Auto')+' score</div></div>'; }
+  html += '</div>';
 
-  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Contact Name *</label>';
-  html += '<input type="text" id="crm-l-name" value="'+(lead?lead.contact_name.replace(/"/g,'&quot;'):'')+'" placeholder="Customer name" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Phone</label>';
-  html += '<input type="text" id="crm-l-phone" value="'+(lead?(lead.contact_phone||''):(pf.contact_phone||''))+'" placeholder="+971..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
-
-  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Email</label>';
-  html += '<input type="email" id="crm-l-email" value="'+(lead?lead.contact_email||'':'')+'" placeholder="Email" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Source</label>';
-  html += '<select id="crm-l-source" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
-  var _srcSel = lead ? lead.source : (pf.source || '');
-  CRM_SOURCES.forEach(s => { html += '<option value="'+s+'" '+((_srcSel===s)?'selected':'')+'>'+s+'</option>'; });
+  // Basic
+  html += '<div style="margin-bottom:12px">'+_crmLbl('Lead Title *')+'<input type="text" id="crm-l-title" data-testid="crm-l-title" value="'+(lead?esc(lead.title):esc(pf.title||''))+'" placeholder="e.g. Gold necklace inquiry" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px">';
+  html += '<div style="flex:1">'+_crmLbl('Contact Name *')+'<input type="text" id="crm-l-name" data-testid="crm-l-contact" value="'+(lead?esc(lead.contact_name):'')+'" placeholder="Customer name" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="flex:1">'+_crmLbl('Phone')+'<input type="text" id="crm-l-phone" data-testid="crm-l-phone" value="'+(lead?(lead.contact_phone||''):(pf.contact_phone||''))+'" placeholder="+971..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px">';
+  html += '<div style="flex:1">'+_crmLbl('WhatsApp Number')+'<input type="text" id="crm-l-wa" value="'+(lead?(lead.whatsapp_number||''):'')+'" placeholder="+971..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="flex:1">'+_crmLbl('Email')+'<input type="email" id="crm-l-email" value="'+(lead?esc(lead.contact_email):'')+'" placeholder="Email" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px">';
+  html += '<div style="flex:1">'+_crmLbl('Source')+'<select id="crm-l-source" data-testid="crm-l-source" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  var _srcSel = lead ? lead.source : (pf.source || ''); (_crmConfig&&_crmConfig.lead_sources?_crmConfig.lead_sources:CRM_SOURCES).forEach(s => { html += '<option value="'+s+'" '+((_srcSel===s)?'selected':'')+'>'+s+'</option>'; });
+  html += '</select></div>';
+  html += '<div style="flex:1">'+_crmLbl('Status')+'<select id="crm-l-stage" data-testid="crm-l-stage" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  Object.keys(CRM_STAGES).forEach(s => { html += '<option value="'+s+'" '+((lead?lead.stage:'mql')===s?'selected':'')+'>'+CRM_STAGE_FULL[s]+'</option>'; });
   html += '</select></div></div>';
 
-  // pt.129 — Store (branch) + follow-up owner
+  // Store + owner
   var _defBranch = (lead && lead.branch) ? lead.branch : ((typeof currentUser!=='undefined'&&currentUser) ? (currentUser.branch_id||'') : '');
-  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store *</label>';
-  html += '<select id="crm-l-branch" data-testid="crm-l-branch" onchange="crmOnLeadBranchChange()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
-  var _brSeen = {};
-  _crmBranches.forEach(function(b){ _brSeen[b.branch_id]=1; html += '<option value="'+b.branch_id+'" '+(_defBranch===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px">';
+  html += '<div style="flex:1">'+_crmLbl('Store')+'<select id="crm-l-branch" data-testid="crm-l-branch" onchange="crmOnLeadBranchChange()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Not transferred —</option>';
+  var _brSeen = {}; _crmBranches.forEach(function(b){ _brSeen[b.branch_id]=1; html += '<option value="'+b.branch_id+'" '+(_defBranch===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
   if (_defBranch && !_brSeen[_defBranch]) html += '<option value="'+_defBranch+'" selected>'+_defBranch+'</option>';
   html += '</select></div>';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign To (follow-up owner)</label>';
-  html += '<select id="crm-l-assignee" data-testid="crm-l-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Loading staff…</option></select></div></div>';
+  html += '<div style="flex:1">'+_crmLbl('Store Executive (owner)')+'<select id="crm-l-assignee" data-testid="crm-l-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Loading staff…</option></select></div></div>';
 
-  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Stage</label>';
-  html += '<select id="crm-l-stage" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
-  Object.keys(CRM_STAGES).forEach(s => { html += '<option value="'+s+'" '+((lead?lead.stage:'new')===s?'selected':'')+'>'+s.charAt(0).toUpperCase()+s.slice(1)+'</option>'; });
-  html += '</select></div>';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Priority</label>';
-  html += '<select id="crm-l-priority" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+  // Transfer + store stage (existing lead only)
+  if (lead) {
+    var tr = lead.transfer || {};
+    html += '<div style="background:#F8FAFC;border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">';
+    html += '<div style="font-size:12px;font-weight:800;color:#334155"><i class="fas fa-store" style="margin-right:6px;color:#C04365"></i>Store hand-off</div>';
+    html += '<button data-testid="crm-transfer-btn" onclick="crmTransferLead(\''+lead.lead_id+'\')" style="padding:6px 14px;font-size:12px;font-weight:700;background:#C04365;color:#fff;border:none;border-radius:8px;cursor:pointer">'+(tr.transferred?'Re-transfer':'Transfer to Store')+'</button>';
+    html += '</div>';
+    if (tr.transferred) html += '<div style="font-size:11px;color:#64748B;margin-top:6px">Transferred to <b>'+(tr.transferred_to_branch||lead.branch||'-')+'</b>'+(tr.transferred_by_name?(' by '+tr.transferred_by_name):'')+' · '+crmFmtDate(tr.transferred_at)+'</div>';
+    else html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Pick a Store + Store Executive above, then Transfer. Store team can then progress the lead.</div>';
+    // store-stage tracker
+    html += '<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap" data-testid="crm-store-stage-tracker">';
+    CRM_STORE_ORDER.forEach(function(ss){ var on = lead.store_stage===ss;
+      html += '<button data-testid="crm-store-stage-'+ss+'" onclick="crmSetStoreStage(\''+lead.lead_id+'\',\''+ss+'\')" style="padding:5px 10px;font-size:11px;font-weight:700;border:1px solid '+(on?'#10B981':'#ddd')+';border-radius:999px;cursor:pointer;background:'+(on?'#10B981':'#fff')+';color:'+(on?'#fff':'#555')+'">'+CRM_STORE_STAGES[ss]+'</button>';
+    });
+    html += '</div></div>';
+  }
+
+  // Deal basics
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px">';
+  html += '<div style="flex:1">'+_crmLbl('Priority')+'<select id="crm-l-priority" data-testid="crm-l-priority" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
   ['hot','warm','cold'].forEach(p => { html += '<option value="'+p+'" '+((lead?lead.priority:'warm')===p?'selected':'')+'>'+p.charAt(0).toUpperCase()+p.slice(1)+'</option>'; });
-  html += '</select></div></div>';
+  html += '</select></div>';
+  html += '<div style="flex:1">'+_crmLbl('Estimated Value (AED)')+'<input type="number" id="crm-l-value" value="'+(lead?lead.estimated_value||'':'')+'" placeholder="0" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="flex:1">'+_crmLbl('Next Follow-up')+'<input type="date" id="crm-l-followup" value="'+(lead?(lead.next_follow_up||''):'')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
 
-  html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Estimated Value (AED)</label>';
-  html += '<input type="number" id="crm-l-value" value="'+(lead?lead.estimated_value||'':'')+'" placeholder="0" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
-  html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Next Follow-up</label>';
-  html += '<input type="date" id="crm-l-followup" value="'+(lead?lead.next_follow_up||'':'')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  // Qualification section
+  html += '<details '+(lead?'open':'')+' style="margin-bottom:12px;border:1px solid #EEF2F7;border-radius:10px;padding:10px 12px"><summary style="cursor:pointer;font-weight:800;color:#C04365;font-size:13px">Jewelry Qualification</summary><div style="margin-top:12px">';
+  html += '<div style="margin-bottom:10px">'+_crmLbl('Jewelry Type')+_crmChips('jewelry_type','crm-chip-jt',q.jewelry_type)+'</div>';
+  html += '<div style="margin-bottom:10px">'+_crmLbl('Product Category')+_crmChips('product_category','crm-chip-pc',q.product_category)+'</div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Occasion')+_crmSel('crm-q-occasion','occasion',q.occasion)+'</div><div style="flex:1">'+_crmLbl('Budget Range')+_crmSel('crm-q-budget_range','budget_range',q.budget_range)+'</div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Purchase Timeline')+_crmSel('crm-q-purchase_timeline','purchase_timeline',q.purchase_timeline)+'</div><div style="flex:1">'+_crmLbl('Customer Type')+_crmSel('crm-q-customer_type','customer_type',q.customer_type)+'</div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Preferred Metal')+_crmSel('crm-q-preferred_metal','preferred_metal',q.preferred_metal)+'</div><div style="flex:1">'+_crmLbl('Preferred Purity')+_crmSel('crm-q-preferred_purity','preferred_purity',q.preferred_purity)+'</div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Preferred Contact Method')+_crmSel('crm-q-preferred_contact_method','preferred_contact_method',q.preferred_contact_method)+'</div><div style="flex:1">'+_crmLbl('Preferred Time to Contact')+_crmSel('crm-q-preferred_contact_time','preferred_contact_time',q.preferred_contact_time)+'</div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Preferred Language')+_crmSel('crm-q-preferred_language','preferred_language',q.preferred_language)+'</div><div style="flex:1">'+_crmLbl('Investment Plan?')+_crmSel('crm-q-has_investment_plan','has_investment_plan',q.has_investment_plan)+'</div></div>';
+  html += '<div style="display:flex;gap:12px;margin-bottom:10px"><div style="flex:1">'+_crmLbl('Wants Us to Send Designs?')+_crmSel('crm-q-wants_us_to_send_designs','wants_us_to_send_designs',q.wants_us_to_send_designs)+'</div><div style="flex:1">'+_crmLbl('Has Existing Jewellery?')+_crmSel('crm-q-has_existing_jewellery','has_existing_jewellery',q.has_existing_jewellery)+'</div></div>';
+  html += '<div style="margin-bottom:10px">'+_crmLbl('Nearest Store / Location')+'<input type="text" id="crm-q-nearest_store_location" value="'+esc(q.nearest_store_location)+'" placeholder="e.g. Karama" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="margin-bottom:10px">'+_crmLbl('Design Preference')+'<input type="text" id="crm-q-design_preference" value="'+esc(q.design_preference)+'" placeholder="e.g. Antique, minimal" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div>'+_crmLbl('Special Notes')+'<textarea id="crm-q-special_notes" rows="2" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(q.special_notes||'')+'</textarea></div>';
+  html += '</div></details>';
 
-  html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Product Interest</label>';
-  html += '<input type="text" id="crm-l-product" value="'+(lead?(lead.product_interest||''):((pf.product_interest||'').replace(/"/g,'&quot;')))+'" placeholder="e.g. Gold necklace, diamond ring" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  // Product interest + score override + notes
+  html += '<div style="display:flex;gap:12px;margin-bottom:12px"><div style="flex:2">'+_crmLbl('Product Interest')+'<input type="text" id="crm-l-product" value="'+(lead?esc(lead.product_interest):esc(pf.product_interest||''))+'" placeholder="e.g. Gold necklace" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="flex:1">'+_crmLbl('Lead Score (override)')+'<input type="number" min="0" max="100" id="crm-l-score" data-testid="crm-l-score" value="'+((lead&&lead.lead_score_override)?lead.lead_score:'')+'" placeholder="'+(lead?('auto '+(lead.lead_score||0)):'auto')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  html += '<div style="margin-bottom:14px">'+_crmLbl('Notes')+'<textarea id="crm-l-notes" data-testid="crm-l-notes" rows="2" placeholder="Additional notes..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(lead?(lead.notes||''):(pf.notes||''))+'</textarea></div>';
 
-  html += '<div style="margin-bottom:18px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Notes</label>';
-  html += '<textarea id="crm-l-notes" rows="2" placeholder="Additional notes..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(lead?(lead.notes||''):(pf.notes||''))+'</textarea></div>';
+  // Attachments (existing lead only)
+  if (lead) {
+    html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px" data-testid="crm-attachments">';
+    html += '<div style="font-size:12px;font-weight:800;color:#334155;margin-bottom:8px"><i class="fas fa-paperclip" style="margin-right:6px;color:#C04365"></i>Customer-shared designs</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px" data-testid="crm-attach-thumbs">';
+    (lead.attachments||[]).forEach(function(a){ html += '<a href="'+a.url+'" target="_blank" title="'+esc(a.filename)+'"><img src="'+a.url+'" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #E5E7EB"></a>'; });
+    (lead.design_links||[]).forEach(function(u){ html += '<a href="'+u+'" target="_blank" style="display:inline-flex;align-items:center;gap:5px;padding:8px 10px;background:#EEF2FF;color:#4361EE;border-radius:8px;font-size:12px;text-decoration:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><i class="fas fa-link"></i>'+u.replace(/^https?:\/\//,'')+'</a>'; });
+    if (!(lead.attachments||[]).length && !(lead.design_links||[]).length) html += '<span style="font-size:12px;color:#94A3B8">No photos or links yet.</span>';
+    html += '</div>';
+    html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">';
+    html += '<input type="file" id="crm-att-file" data-testid="crm-att-file" accept="image/*" style="font-size:12px">';
+    html += '<button data-testid="crm-att-upload" onclick="crmUploadAttachment(\''+lead.lead_id+'\')" style="padding:6px 12px;font-size:12px;font-weight:700;background:#334155;color:#fff;border:none;border-radius:8px;cursor:pointer">Upload Photo</button>';
+    html += '<input type="text" id="crm-att-link" data-testid="crm-att-link" placeholder="Paste design link (URL)" style="flex:1;min-width:160px;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12px">';
+    html += '<button data-testid="crm-att-addlink" onclick="crmAddLink(\''+lead.lead_id+'\')" style="padding:6px 12px;font-size:12px;font-weight:700;background:#4361EE;color:#fff;border:none;border-radius:8px;cursor:pointer">Add Link</button>';
+    html += '</div></div>';
+
+    // Status history timeline
+    var hist = lead.status_history || [];
+    if (hist.length) {
+      html += '<details style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:800;color:#334155;font-size:12px">Status history ('+hist.length+')</summary><div style="margin-top:8px">';
+      hist.slice().reverse().forEach(function(h){ html += '<div style="font-size:12px;padding:5px 0;border-bottom:1px solid #F1F5F9"><b>'+(h.to_label||h.to_stage)+'</b> <span style="color:#94A3B8">'+(h.from_label?('← '+h.from_label):'')+'</span><div style="font-size:10px;color:#94A3B8">'+(h.changed_by_name||h.changed_by||'')+' · '+crmFmtDate(h.changed_at)+(h.reason?(' · '+h.reason):'')+'</div></div>'; });
+      html += '</div></details>';
+    }
+  }
 
   html += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   html += '<button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
-  html += '<button class="btn btn-primary" data-testid="crm-l-save" onclick="crmSaveLead('+(editId?'\''+editId+'\'':'null')+')">'+(lead?'Update':'Create Lead')+'</button>';
-  html += '</div>';
-
-  html += '</div></div>';
+  html += '<button class="btn btn-primary" data-testid="crm-l-save" onclick="crmSaveLead('+(editId?'\''+editId+'\'':'null')+')">'+(lead?'Save Changes':'Create Lead')+'</button>';
+  html += '</div></div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
   crmLoadAssignStaff(_defBranch, lead ? (lead.assigned_to||'') : '');
 }
@@ -459,6 +623,29 @@ function crmOnLeadBranchChange() {
   crmLoadAssignStaff(b ? b.value : '', '');
 }
 
+function _crmGatherQual() {
+  var g = function(id){ var e=document.getElementById(id); return e?e.value.trim():''; };
+  return {
+    jewelry_type: _crmChipVals('crm-chip-jt'),
+    product_category: _crmChipVals('crm-chip-pc'),
+    occasion: g('crm-q-occasion'),
+    budget_range: g('crm-q-budget_range'),
+    purchase_timeline: g('crm-q-purchase_timeline'),
+    customer_type: g('crm-q-customer_type'),
+    preferred_metal: g('crm-q-preferred_metal'),
+    preferred_purity: g('crm-q-preferred_purity'),
+    preferred_contact_method: g('crm-q-preferred_contact_method'),
+    preferred_contact_time: g('crm-q-preferred_contact_time'),
+    preferred_language: g('crm-q-preferred_language'),
+    has_investment_plan: g('crm-q-has_investment_plan'),
+    wants_us_to_send_designs: g('crm-q-wants_us_to_send_designs'),
+    has_existing_jewellery: g('crm-q-has_existing_jewellery'),
+    nearest_store_location: g('crm-q-nearest_store_location'),
+    design_preference: g('crm-q-design_preference'),
+    special_notes: g('crm-q-special_notes'),
+  };
+}
+
 async function crmSaveLead(editId) {
   const title = document.getElementById('crm-l-title').value.trim();
   const name = document.getElementById('crm-l-name').value.trim();
@@ -466,8 +653,10 @@ async function crmSaveLead(editId) {
   if (!crmIsNameValid(name)) return alert('Contact Name must contain only letters (no numbers)');
   var phone = document.getElementById('crm-l-phone').value.trim();
   if (phone) { phone = crmAutoPhone(phone); if (!crmIsPhoneValid(phone)) return alert('Phone must be valid with country code (e.g. +971501234567)'); }
+  var wa = document.getElementById('crm-l-wa').value.trim(); if (wa) wa = crmAutoPhone(wa);
   var valStr = document.getElementById('crm-l-value').value;
   if (valStr && isNaN(parseFloat(valStr))) return alert('Estimated Value must be a number');
+  var scEl = document.getElementById('crm-l-score'); var scoreStr = scEl ? scEl.value.trim() : '';
 
   const brSel = document.getElementById('crm-l-branch');
   const aSel = document.getElementById('crm-l-assignee');
@@ -478,6 +667,7 @@ async function crmSaveLead(editId) {
     title: title,
     contact_name: name,
     contact_phone: phone || null,
+    whatsapp_number: wa || '',
     contact_email: document.getElementById('crm-l-email').value.trim() || null,
     source: document.getElementById('crm-l-source').value,
     stage: document.getElementById('crm-l-stage').value,
@@ -486,12 +676,16 @@ async function crmSaveLead(editId) {
     next_follow_up: document.getElementById('crm-l-followup').value || null,
     product_interest: document.getElementById('crm-l-product').value.trim() || null,
     notes: document.getElementById('crm-l-notes').value.trim() || null,
+    qualification: _crmGatherQual(),
     created_by: currentUser.employee_id,
     created_by_name: currentUser.name,
-    branch: (brSel ? brSel.value : (currentUser.branch_id || '')) || null,
+    updated_by: currentUser.employee_id,
+    updated_by_name: currentUser.name,
+    branch: (brSel ? brSel.value : (currentUser.branch_id || '')) || '',
     assigned_to: aId || '',
     assigned_to_name: aName || ''
   };
+  if (scoreStr !== '') body.lead_score = parseInt(scoreStr, 10);
 
   try {
     let res;
@@ -503,6 +697,55 @@ async function crmSaveLead(editId) {
     if (!res.ok) { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); return; }
     crmCloseModal();
     await crmReload();
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+// ---- store hand-off + store-stage + attachments ----
+async function crmTransferLead(leadId) {
+  const brSel = document.getElementById('crm-l-branch');
+  const aSel = document.getElementById('crm-l-assignee');
+  const branch = brSel ? brSel.value : '';
+  const aId = aSel ? aSel.value : '';
+  const aName = (aSel && aSel.selectedOptions[0]) ? (aSel.selectedOptions[0].getAttribute('data-name') || '') : '';
+  if (!branch) return alert('Pick a Store above before transferring.');
+  if (!aId) return alert('Pick a Store Executive (owner) above before transferring.');
+  if (!confirm('Transfer this lead to '+branch+' → '+(aName||aId)+'?')) return;
+  try {
+    const res = await fetch(API+'/crm/leads/'+leadId+'/transfer', {method:'PUT', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({branch:branch, assigned_to:aId, assigned_to_name:aName, updated_by:currentUser.employee_id, updated_by_name:currentUser.name})});
+    if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }
+    crmCloseModal(); await crmReload(); crmShowLeadModal(leadId);
+  } catch(e) { alert('Error: '+e.message); }
+}
+async function crmSetStoreStage(leadId, stage) {
+  try {
+    const res = await fetch(API+'/crm/leads/'+leadId+'/store-stage', {method:'PUT', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({store_stage:stage, updated_by:currentUser.employee_id})});
+    if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }
+    crmCloseModal(); await crmReload(); crmShowLeadModal(leadId);
+  } catch(e) { alert('Error: '+e.message); }
+}
+async function crmUploadAttachment(leadId) {
+  const f = document.getElementById('crm-att-file');
+  if (!f || !f.files || !f.files[0]) return alert('Choose an image first.');
+  const fd = new FormData();
+  fd.append('file', f.files[0]);
+  fd.append('added_by', currentUser.employee_id);
+  fd.append('added_by_name', currentUser.name || '');
+  try {
+    const res = await fetch(API+'/crm/leads/'+leadId+'/attachments', {method:'POST', body: fd});
+    if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Upload failed')); }
+    crmCloseModal(); await crmReload(); crmShowLeadModal(leadId);
+  } catch(e) { alert('Error: '+e.message); }
+}
+async function crmAddLink(leadId) {
+  const el = document.getElementById('crm-att-link');
+  const url = el ? el.value.trim() : '';
+  if (!url) return alert('Paste a link first.');
+  try {
+    const res = await fetch(API+'/crm/leads/'+leadId+'/links', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({url:url})});
+    if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }
+    crmCloseModal(); await crmReload(); crmShowLeadModal(leadId);
   } catch(e) { alert('Error: '+e.message); }
 }
 
