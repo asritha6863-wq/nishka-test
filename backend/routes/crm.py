@@ -77,6 +77,25 @@ def _norm_phone(p) -> str:
     return d[-9:] if len(d) >= 9 else d
 
 
+def _clean_phone(raw) -> str:
+    """Normalize a messy source phone (e.g. 'United Arab Emirates561658652',
+    '0501234567', '971...') into '+<digits>'. Strips any text, drops a UAE trunk
+    0, prepends 971 for bare 9-digit UAE mobiles, and returns '' when no usable
+    number (9-15 digits) can be recovered."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if not d:
+        return ""
+    if d.startswith("00"):
+        d = d[2:]
+    if len(d) == 10 and d.startswith("0"):
+        d = d[1:]                       # drop UAE trunk 0 → 9 digits
+    if len(d) == 9 and d.startswith("5"):
+        d = "971" + d                   # bare UAE mobile → add country code
+    if len(d) < 9 or len(d) > 15:
+        return ""                       # unrecoverable / junk
+    return "+" + d
+
+
 _DATE_FORMATS = ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
                  "%m/%d/%Y", "%d-%b-%Y", "%d %b %Y", "%d.%m.%Y", "%Y/%m/%d", "%b %d %Y", "%B %d %Y"]
 
@@ -110,7 +129,11 @@ def _contact_fields_from(data: dict) -> dict:
     """Map/normalize the rich customer fields (shared by create + import)."""
     dob_iso, dob_md = _parse_date_any(data.get("dob"))
     sd_iso, sd_md = _parse_date_any(data.get("special_day"))
-    phone = str(data.get("phone") or "").strip()
+    # Many ERP exports duplicate the DOB into the "Special Day" column — treat a
+    # special day as an anniversary ONLY when it actually differs from the DOB.
+    if sd_iso and dob_iso and sd_iso == dob_iso:
+        sd_iso, sd_md = "", ""
+    phone = _clean_phone(data.get("phone"))
     return {
         "first_name": str(data.get("first_name") or "").strip(),
         "last_name": str(data.get("last_name") or "").strip(),
@@ -317,6 +340,26 @@ async def delete_contact(contact_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact not found")
     return {"success": True}
+
+
+@router.post("/contacts/clear")
+async def clear_contacts(data: dict):
+    """Bulk-clear the customer directory. Scoped to CRM managers/admins
+    (all-access). Pass `branch` to wipe one store, or omit it + confirm
+    'YES-CLEAR-ALL' to wipe everything. Uses POST (not DELETE) so it also works
+    in the read-only preview. Returns the number deleted."""
+    employee_id = str(data.get("employee_id") or data.get("created_by") or "")
+    scope, _ = await resolve_module_scope(db, employee_id, "crm")
+    if scope != "all":
+        raise HTTPException(status_code=403, detail="Only CRM managers/admins can clear the customer directory")
+    branch = str(data.get("branch") or "").strip().upper()
+    if branch:
+        res = await db[CONTACTS_COL].delete_many({"branch": branch})
+        return {"deleted": res.deleted_count, "scope": branch}
+    if str(data.get("confirm") or "") != "YES-CLEAR-ALL":
+        raise HTTPException(status_code=400, detail="Confirmation 'YES-CLEAR-ALL' required to clear the whole directory")
+    res = await db[CONTACTS_COL].delete_many({})
+    return {"deleted": res.deleted_count, "scope": "ALL"}
 
 
 @router.get("/occasions")
@@ -1285,13 +1328,17 @@ async def contact_detail(contact_id: str):
 
 @router.post("/import/contacts")
 async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
-                               branch: str = Query(""), source_month: str = Query("")):
+                               branch: str = Query(""), source_month: str = Query(""),
+                               replace: bool = Query(True)):
     """Import customers from Excel/CSV (branch-wise monthly uploads).
     Understands the Safari master layout (Name, Contact, Email ID, Identity No.,
     National ID, Trade No., Special Day, DOB, Customer Type, City, Country,
-    Nationality, Billing Address, State, Nominee). REPEATED customers (same phone
-    OR Identity/National ID — already in the directory or duplicated in the file)
-    are rejected and reported as 'existing'."""
+    Nationality, Billing Address, State, Nominee). Phones are auto-cleaned and
+    a Special Day that merely duplicates the DOB is ignored. When `replace` is
+    true (default) and a branch is given, that store's existing customers are
+    wiped first so a corrected file can be re-uploaded. REPEATED customers (same
+    phone OR Identity/National ID — still in the directory or duplicated in the
+    file) are skipped and reported as 'existing'."""
     import openpyxl
     import csv
 
@@ -1343,6 +1390,14 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
                 return str(row[a]).strip()
         return ""
 
+    # Replace mode: wipe this store's existing customers first so a corrected
+    # file can be re-uploaded cleanly (avoids the "rows already exist" wall).
+    br = (branch or "").upper().strip()
+    replaced_count = 0
+    if replace and br:
+        rdel = await db[CONTACTS_COL].delete_many({"branch": br})
+        replaced_count = rdel.deleted_count
+
     # Preload existing dedupe keys once (customer is unique across the directory).
     existing_phones, existing_ids = set(), set()
     async for c in db[CONTACTS_COL].find({}, {"_id": 0, "phone_norm": 1, "identity_no": 1, "national_id": 1}):
@@ -1354,7 +1409,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
 
     to_insert, existing_hits, invalid = [], [], 0
     seen_phones, seen_ids = set(), set()
-    br = (branch or "").upper().strip()
+    phone_missing = 0
 
     for i, row in enumerate(rows):
         name = pick(row, "name", "customer name", "full name").upper().strip()
@@ -1385,6 +1440,8 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         extra = _contact_fields_from(mapped)
         pn, idn, nid = extra["phone_norm"], extra["identity_no"], extra["national_id"]
         id_keys = [x for x in (idn, nid) if x]
+        if not extra["phone"]:
+            phone_missing += 1
 
         is_dupe = (pn and (pn in existing_phones or pn in seen_phones)) or \
                   any(k in existing_ids or k in seen_ids for k in id_keys)
@@ -1426,6 +1483,8 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         "existing": len(existing_hits),
         "existing_sample": existing_hits[:25],
         "invalid": invalid,
+        "phone_missing": phone_missing,
+        "replaced": replaced_count,
         "errors": errors,
         "total_rows": len(rows),
         "branch": br,

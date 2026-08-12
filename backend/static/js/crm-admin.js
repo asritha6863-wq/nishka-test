@@ -146,6 +146,7 @@ function crmRenderPage(c) {
   } else if (_crmView === 'contacts') {
     html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
     html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
+    html += '<button class="btn btn-outline" data-testid="crm-clear-contacts" onclick="crmShowClearModal()" style="padding:7px 14px;font-size:13px;border-color:#EF4444;color:#EF4444" title="Delete customers"><i class="fas fa-trash" style="margin-right:5px"></i>Clear</button>';
   }
   html += '</div></div>';
 
@@ -865,12 +866,16 @@ function crmOccasionRow(x) {
   var icon = isB ? 'fa-cake-candles' : 'fa-heart';
   var col = isB ? '#8B5CF6' : '#EC4899';
   var wa = crmWaLink(x.phone);
+  var tel = (x.phone || '').replace(/[^\d+]/g, '');
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC">';
   h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.city?' · '+x.city:'')+'</div></td>';
   h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
   h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
-  h += '<td style="padding:8px;text-align:right">'+(wa?'<a href="'+wa+'" target="_blank" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>':'')+'</td>';
+  h += '<td style="padding:8px;text-align:right;white-space:nowrap">';
+  if (tel) h += '<a href="tel:'+tel+'" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
+  if (wa) h += '<a href="'+wa+'" target="_blank" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
+  h += '</td>';
   h += '</tr>';
   return h;
 }
@@ -918,7 +923,7 @@ function crmShowImportModal() {
   var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
   h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-import-modal">';
   h += '<h3 style="margin-bottom:6px;color:#C04365">Import Customers</h3>';
-  h += '<div style="font-size:12px;color:#888;margin-bottom:18px">Upload a store\'s customer Excel/CSV. Repeat customers (same phone <b>or</b> Identity / National ID) are skipped automatically.</div>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:18px">Upload a store\'s customer Excel/CSV. <b>Re-importing REPLACES all existing customers for the selected store</b> — so fix your sheet and upload again anytime. Repeat customers (same phone <b>or</b> Identity / National ID) are skipped; phone numbers are auto-cleaned; a Special Day that equals the DOB is ignored.</div>';
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store / Branch *</label>';
   h += '<select id="crm-import-branch" data-testid="crm-import-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
   _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
@@ -947,14 +952,66 @@ async function crmDoImportContacts() {
   if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
   resEl.innerHTML = '<span style="color:#888">Uploading &amp; processing…</span>';
   try {
-    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month);
+    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month) + '&replace=true';
     var res = await fetch(url, { method: 'POST', body: fd });
     var d = await res.json();
     if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } return; }
-    resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' new customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.existing || 0) + ' already existed, ' + (d.invalid || 0) + ' invalid (of ' + (d.total_rows || 0) + ' rows).</span>';
+    resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.replaced ? d.replaced + ' replaced · ' : '') + (d.existing || 0) + ' duplicate' + ((d.existing||0)===1?'':'s') + ' skipped · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows).</span>';
     if (btn) { btn.textContent = 'Done'; btn.disabled = true; }
     await crmReload();
   } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
+}
+
+// ==================== CLEAR CUSTOMERS (bulk delete — all or one store) ====================
+function crmShowClearModal() {
+  var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-clear-modal">';
+  h += '<h3 style="margin-bottom:6px;color:#DC2626"><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>Clear Customers</h3>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:16px">Permanently delete customers from the directory. This cannot be undone.</div>';
+  h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#333;margin-bottom:8px"><input type="radio" name="crm-clr-mode" value="branch" checked onchange="crmClearModeToggle()" data-testid="crm-clear-mode-branch"> Delete a specific store\'s customers</label>';
+  h += '<select id="crm-clear-branch" data-testid="crm-clear-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;margin-bottom:14px"><option value="">— Select a store —</option>';
+  _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
+  h += '</select>';
+  h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#B91C1C;margin-bottom:8px"><input type="radio" name="crm-clr-mode" value="all" onchange="crmClearModeToggle()" data-testid="crm-clear-mode-all"> Delete ALL customers</label>';
+  h += '<div id="crm-clear-all-box" style="display:none;margin-bottom:14px"><input type="text" id="crm-clear-confirm" data-testid="crm-clear-confirm" placeholder="Type YES-CLEAR-ALL to confirm" style="width:100%;padding:10px;border:1px solid #EF4444;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '<div id="crm-clear-result" style="font-size:12px;margin-bottom:12px"></div>';
+  h += '<div style="display:flex;justify-content:flex-end;gap:8px">';
+  h += '<button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
+  h += '<button class="btn" data-testid="crm-clear-submit" onclick="crmDoClear()" style="background:#EF4444;color:#fff;border:none">Delete</button>';
+  h += '</div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+
+function crmClearModeToggle() {
+  var mode = document.querySelector('input[name="crm-clr-mode"]:checked').value;
+  document.getElementById('crm-clear-all-box').style.display = (mode === 'all') ? 'block' : 'none';
+  document.getElementById('crm-clear-branch').style.display = (mode === 'branch') ? 'block' : 'none';
+}
+
+async function crmDoClear() {
+  var mode = document.querySelector('input[name="crm-clr-mode"]:checked').value;
+  var resEl = document.getElementById('crm-clear-result');
+  var body = { employee_id: _crmEid() };
+  if (mode === 'branch') {
+    body.branch = document.getElementById('crm-clear-branch').value;
+    if (!body.branch) { resEl.innerHTML = '<span style="color:#DC2626">Please select a store.</span>'; return; }
+    if (!confirm('Delete ALL customers for ' + body.branch + '? This cannot be undone.')) return;
+  } else {
+    body.confirm = document.getElementById('crm-clear-confirm').value.trim();
+    if (body.confirm !== 'YES-CLEAR-ALL') { resEl.innerHTML = '<span style="color:#DC2626">Type YES-CLEAR-ALL to confirm.</span>'; return; }
+    if (!confirm('Delete the ENTIRE customer directory? This cannot be undone.')) return;
+  }
+  var btn = document.querySelector('[data-testid="crm-clear-submit"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Deleting…'; }
+  resEl.innerHTML = '<span style="color:#888">Deleting…</span>';
+  try {
+    var res = await fetch(API + '/crm/contacts/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await res.json();
+    if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Delete'; } return; }
+    resEl.innerHTML = '<span style="color:#059669;font-weight:700">Deleted ' + d.deleted + ' customer' + (d.deleted === 1 ? '' : 's') + ' (' + d.scope + ').</span>';
+    if (btn) { btn.textContent = 'Done'; }
+    await crmReload();
+  } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Delete'; } }
 }
 
 // ==================== HELPERS ====================

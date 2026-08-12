@@ -439,6 +439,13 @@ export default function CRMPage() {
   const [importMonth, setImportMonth] = useState('');
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState('');
+  // Bulk-clear customers (managers/admins)
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearMode, setClearMode] = useState<'branch' | 'all'>('branch');
+  const [clearBranch, setClearBranch] = useState('');
+  const [clearConfirm, setClearConfirm] = useState('');
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearResult, setClearResult] = useState('');
   const [staleDays, setStaleDays] = useState(14);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
@@ -780,10 +787,10 @@ export default function CRMPage() {
       formData.append('file', file);
       setImportBusy(true); setImportResult('Uploading & processing…');
       try {
-        const url = `/crm/import/contacts?created_by=${encodeURIComponent(user?.employee_id || '')}&branch=${encodeURIComponent(importBranch)}&source_month=${encodeURIComponent(importMonth)}`;
+        const url = `/crm/import/contacts?created_by=${encodeURIComponent(user?.employee_id || '')}&branch=${encodeURIComponent(importBranch)}&source_month=${encodeURIComponent(importMonth)}&replace=true`;
         const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
         const d = res.data;
-        setImportResult(`Imported ${d.created} new customer${d.created === 1 ? '' : 's'}. ${d.existing || 0} already existed, ${d.invalid || 0} invalid (of ${d.total_rows || 0} rows).`);
+        setImportResult(`Imported ${d.created} customer${d.created === 1 ? '' : 's'}. ${d.replaced ? d.replaced + ' replaced · ' : ''}${d.existing || 0} duplicate${(d.existing || 0) === 1 ? '' : 's'} skipped · ${d.phone_missing || 0} without a valid phone (of ${d.total_rows || 0} rows).`);
         load();
       } catch (err: any) { setImportResult('Import failed: ' + (err?.response?.data?.detail || err?.message || 'error')); }
       finally { setImportBusy(false); }
@@ -791,11 +798,33 @@ export default function CRMPage() {
     input.click();
   };
 
+  const openClearModal = () => { setClearMode('branch'); setClearBranch(''); setClearConfirm(''); setClearResult(''); setShowClearModal(true); };
+  const doClear = async () => {
+    const body: any = { employee_id: user?.employee_id };
+    if (clearMode === 'branch') {
+      if (!clearBranch) { setClearResult('Please select a store.'); return; }
+      body.branch = clearBranch;
+    } else {
+      if (clearConfirm.trim() !== 'YES-CLEAR-ALL') { setClearResult('Type YES-CLEAR-ALL to confirm.'); return; }
+      body.confirm = clearConfirm.trim();
+    }
+    setClearBusy(true); setClearResult('Deleting…');
+    try {
+      const res = await api.post('/crm/contacts/clear', body);
+      const d = res.data;
+      setClearResult(`Deleted ${d.deleted} customer${d.deleted === 1 ? '' : 's'} (${d.scope}).`);
+      load();
+    } catch (err: any) { setClearResult('Failed: ' + (err?.response?.data?.detail || err?.message || 'error')); }
+    finally { setClearBusy(false); }
+  };
+
   if (loading) {
     return (<SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>);
   }
 
   const eid = user?.employee_id;
+  const _crmRole = String((user as any)?.role || '').toLowerCase();
+  const canManage = !!((user as any)?.is_admin || (user as any)?.crm_view_all || ['superadmin', 'admin', 'coo', 'md', 'chairman', 'ceo', 'hr', 'manager'].includes(_crmRole));
   const myAssignedCount = leads.filter(l => l.assigned_to === eid).length;
   const myCreatedCount = leads.filter(l => l.created_by === eid).length;
   const ownScoped = ownFilter === 'assigned'
@@ -922,6 +951,14 @@ export default function CRMPage() {
 
         {tab === 'contacts' && (
           <View style={styles.section}>
+            {canManage && (
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 8 }}>
+                <TouchableOpacity onPress={openClearModal} style={styles.clearBtn} testID="crm-clear-contacts">
+                  <Ionicons name="trash-outline" size={14} color="#EF4444" />
+                  <Text style={styles.clearBtnText}>Clear customers</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             {contacts.map(c => (
               <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} testID={`contact-${c.contact_id}`}>
                 <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
@@ -984,7 +1021,7 @@ export default function CRMPage() {
               <Text style={styles.modalTitle}><Ionicons name="cloud-upload-outline" size={18} color={Colors.primary} /> Import Customers</Text>
               <TouchableOpacity onPress={() => setShowImportModal(null)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
-            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Upload a store's customer Excel/CSV. Repeat customers (same phone or Identity / National ID) are skipped automatically.</Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Upload a store's customer Excel/CSV. Re-importing REPLACES all existing customers for the selected store, so you can fix your sheet and upload again anytime. Duplicates (same phone or Identity/National ID) are skipped, phones are auto-cleaned, and a Special Day that equals the DOB is ignored.</Text>
             <Text style={styles.formLabel}>Store / Branch *</Text>
             <View style={styles.chipRow}>
               {branches.filter((b: any) => b.is_active !== false).map((b: any) => {
@@ -1007,6 +1044,52 @@ export default function CRMPage() {
           </View>
         </View>
       </Modal>
+
+      {/* Clear Customers Modal — bulk delete (all or one store) */}
+      <Modal visible={showClearModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}><Ionicons name="trash-outline" size={18} color="#EF4444" /> Clear Customers</Text>
+              <TouchableOpacity onPress={() => setShowClearModal(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 8 }}>Permanently delete customers from the directory. This cannot be undone.</Text>
+            <View style={styles.chipRow}>
+              <TouchableOpacity onPress={() => setClearMode('branch')} style={[styles.chip, clearMode === 'branch' && styles.chipActive]} testID="crm-clear-mode-branch">
+                <Text style={[styles.chipText, clearMode === 'branch' && { color: '#fff' }]}>A specific store</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setClearMode('all')} style={[styles.chip, clearMode === 'all' && { backgroundColor: '#EF4444', borderColor: '#EF4444' }]} testID="crm-clear-mode-all">
+                <Text style={[styles.chipText, clearMode === 'all' && { color: '#fff' }]}>ALL customers</Text>
+              </TouchableOpacity>
+            </View>
+            {clearMode === 'branch' ? (
+              <>
+                <Text style={styles.formLabel}>Store / Branch</Text>
+                <View style={styles.chipRow}>
+                  {branches.filter((b: any) => b.is_active !== false).map((b: any) => {
+                    const on = clearBranch === b.branch_id;
+                    return (
+                      <TouchableOpacity key={b.branch_id} onPress={() => setClearBranch(b.branch_id)} style={[styles.chip, on && styles.chipActive]} testID={`crm-clear-branch-${b.branch_id}`}>
+                        <Text style={[styles.chipText, on && { color: '#fff' }]}>{b.name}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.formLabel}>Type YES-CLEAR-ALL to confirm</Text>
+                <TextInput style={styles.formInput} value={clearConfirm} onChangeText={setClearConfirm} placeholder="Type the phrase above…" autoCapitalize="characters" testID="crm-clear-confirm" />
+              </>
+            )}
+            {clearResult ? <Text testID="crm-clear-result" style={{ fontSize: 12, marginTop: 10, fontWeight: '600', color: clearResult.startsWith('Deleted') ? '#059669' : '#DC2626' }}>{clearResult}</Text> : null}
+            <TouchableOpacity style={[styles.submitBtn, { backgroundColor: '#EF4444' }, clearBusy && { opacity: 0.6 }]} disabled={clearBusy} onPress={doClear} testID="crm-clear-submit">
+              <Text style={styles.submitBtnText}>{clearBusy ? 'Deleting…' : 'Delete'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
 
       {/* Add Lead Modal */}
       <Modal visible={showLeadModal} transparent animationType="slide">
@@ -1350,10 +1433,16 @@ function OccasionRow({ x }: { x: any }) {
       <View style={{ alignItems: 'flex-end', marginLeft: 8, minWidth: 58 }}>
         <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
         {x.phone ? (
-          <TouchableOpacity onPress={() => openWhatsApp(x.phone)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
-            <Ionicons name="logo-whatsapp" size={11} color="#fff" />
-            <Text style={styles.occWishText}>Wish</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
+            <TouchableOpacity onPress={() => Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, ''))} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
+              <Ionicons name="call" size={11} color="#fff" />
+              <Text style={styles.occWishText}>Call</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => openWhatsApp(x.phone)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+              <Ionicons name="logo-whatsapp" size={11} color="#fff" />
+              <Text style={styles.occWishText}>Wish</Text>
+            </TouchableOpacity>
+          </View>
         ) : null}
       </View>
     </View>
@@ -1978,6 +2067,9 @@ const styles = StyleSheet.create({
   occBadgeText: { fontSize: 10, fontWeight: '700' },
   occWhen: { fontSize: 12, fontWeight: '700' },
   occWishBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#25D366', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginTop: 4 },
+  occCallBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#3B82F6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginTop: 4 },
+  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#EF4444' },
+  clearBtnText: { color: '#EF4444', fontSize: 12, fontWeight: '700' },
   occWishText: { color: '#fff', fontSize: 10, fontWeight: '700' },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
