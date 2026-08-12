@@ -1015,6 +1015,14 @@ async def upload_and_save(
         await db[SALES_COLLECTION].create_index("sales_person")
         await db[SALES_COLLECTION].create_index([("date", 1), ("branch", 1)])
 
+        # Refresh CRM customer purchase totals (sales file carries the customer
+        # name in `invoice_no`; link it to the customer master). Non-fatal.
+        try:
+            from routes.crm import recompute_contact_purchases
+            await recompute_contact_purchases()
+        except Exception as _e:
+            logger.warning(f"[excel-upload] purchase resync skipped: {_e}")
+
         # pt.37 — per-column health summary (blank%/numeric%) + drift warnings.
         column_health = []
         warnings = []

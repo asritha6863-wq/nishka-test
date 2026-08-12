@@ -155,6 +155,7 @@ function crmRenderPage(c) {
     html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
   } else if (_crmView === 'contacts') {
     html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
+    html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
     html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
     html += '<button class="btn btn-outline" data-testid="crm-clear-contacts" onclick="crmShowClearModal()" style="padding:7px 14px;font-size:13px;border-color:#EF4444;color:#EF4444" title="Delete customers"><i class="fas fa-trash" style="margin-right:5px"></i>Clear</button>';
   }
@@ -1262,6 +1263,18 @@ function crmDownloadImportReport() {
   a.click(); URL.revokeObjectURL(url);
 }
 
+
+async function crmSyncPurchases(btn) {
+  var orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin" style="margin-right:5px"></i>Syncing…'; }
+  try {
+    var res = await fetch(API + '/crm/contacts/recompute-purchases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _crmEid() }) });
+    var d = await res.json();
+    if (!res.ok) { alert('Sync failed: ' + (d.detail || 'error')); }
+    else { alert('Purchase totals synced.\n' + d.matched + ' of ' + d.contacts_updated + ' customers matched to sales · total AED ' + (d.total_value || 0).toLocaleString()); await crmLoadContactsPage(); }
+  } catch (e) { alert('Sync failed: ' + e.message); }
+  if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+}
 
 async function crmExportContactsCSV() {
   // Export ALL customers matching the current search + store + occasion filters (across all pages).

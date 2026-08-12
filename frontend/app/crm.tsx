@@ -1064,8 +1064,8 @@ export default function CRMPage() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.contactName}>{c.name}</Text>
                   {c.phone ? <Text style={styles.contactMeta}>{c.phone}</Text> : null}
-                  {c.email ? <Text style={styles.contactMeta}>{c.email}</Text> : null}
-                  {c.branch ? <Text style={styles.contactBranch}>{c.branch} | {c.category}</Text> : null}
+                  {c.branch ? <Text style={styles.contactBranch}>{c.branch}{c.nationality ? ' · ' + c.nationality : ''}</Text> : null}
+                  {c.total_value > 0 ? <Text style={styles.contactValue}>AED {Number(c.total_value).toLocaleString()} · {c.total_purchases || 0} visit{(c.total_purchases || 0) === 1 ? '' : 's'}</Text> : null}
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
               </TouchableOpacity>
@@ -1990,7 +1990,7 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
                   <View key={i} style={styles.purchaseRow}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.purchaseDate}>{fmtDateDMY(p.date)} | {p.branch}</Text>
-                      <Text style={styles.purchaseInv}>Invoice: {p.invoice_no} | {p.items} item(s) | {p.gross_wt}gm</Text>
+                      <Text style={styles.purchaseInv}>{p.items} item(s) · {p.gross_wt}gm{p.categories?.length ? ' · ' + p.categories.join(', ') : ''}</Text>
                     </View>
                     <Text style={styles.purchaseAmount}>AED {p.total_amount?.toLocaleString()}</Text>
                   </View>
@@ -2197,6 +2197,7 @@ const styles = StyleSheet.create({
   contactName: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   contactMeta: { fontSize: 12, color: Colors.textSecondary },
   contactBranch: { fontSize: 11, color: Colors.primary, marginTop: 2 },
+  contactValue: { fontSize: 12, color: '#059669', fontWeight: '700', marginTop: 3 },
 
   // Detail modal
   detailSection: { backgroundColor: Colors.background, borderRadius: 10, padding: 12, marginBottom: 12 },

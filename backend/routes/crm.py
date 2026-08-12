@@ -25,6 +25,7 @@ PIPELINES_COL = "crm_pipelines"
 ATTACHMENTS_COL = "crm_attachments"
 SETTINGS_COL = "crm_settings"
 SALES_COL = "sales_data"
+SALES_INVOICES_COL = "sales_invoices"
 
 LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
@@ -1337,16 +1338,15 @@ async def contact_detail(contact_id: str):
     # Search sales data by customer name (fuzzy match)
     purchase_history = []
     purchase_summary = {"total_purchases": 0, "total_value": 0, "branches": set(), "categories": {}}
-    name = contact.get("name", "").upper().strip()
+    name = (contact.get("name") or "").strip()
     if name:
-        # Search sales_data by customer/sales_person name match
+        # In the sales upload the customer name is stored in `invoice_no`. Match it
+        # regardless of internal spacing, then roll up per visit (date + branch).
+        pattern = "^" + r"\s+".join(re.escape(p) for p in name.split() if p) + "$"
         sales_pipeline = [
-            {"$match": {"$or": [
-                {"customer_name": {"$regex": name, "$options": "i"}},
-                {"bill_to_name": {"$regex": name, "$options": "i"}},
-            ]}},
+            {"$match": {"invoice_no": {"$regex": pattern, "$options": "i"}}},
             {"$group": {
-                "_id": {"date": "$date", "invoice": "$invoice_no", "branch": "$branch"},
+                "_id": {"date": "$date", "branch": "$branch"},
                 "items": {"$sum": 1},
                 "total_amount": {"$sum": "$sales_amount"},
                 "net_amount": {"$sum": "$net_amount"},
@@ -1354,26 +1354,26 @@ async def contact_detail(contact_id: str):
                 "gross_wt": {"$sum": "$gross_wt"},
             }},
             {"$sort": {"_id.date": -1}},
-            {"$limit": 50}
+            {"$limit": 100}
         ]
         try:
-            purchases = await db[SALES_COL].aggregate(sales_pipeline).to_list(50)
+            purchases = await db[SALES_INVOICES_COL].aggregate(sales_pipeline).to_list(100)
             for p in purchases:
                 purchase_history.append({
                     "date": p["_id"]["date"],
-                    "invoice_no": p["_id"]["invoice"],
                     "branch": p["_id"]["branch"],
                     "items": p["items"],
                     "total_amount": round(p["total_amount"], 2),
                     "net_amount": round(p["net_amount"], 2),
-                    "categories": p["categories"],
+                    "categories": [c for c in p["categories"] if c],
                     "gross_wt": round(p["gross_wt"], 3),
                 })
                 purchase_summary["total_purchases"] += 1
-                purchase_summary["total_value"] += p["total_amount"]
+                purchase_summary["total_value"] += p["net_amount"]
                 purchase_summary["branches"].add(p["_id"]["branch"])
                 for cat in p["categories"]:
-                    purchase_summary["categories"][cat] = purchase_summary["categories"].get(cat, 0) + 1
+                    if cat:
+                        purchase_summary["categories"][cat] = purchase_summary["categories"].get(cat, 0) + 1
         except Exception:
             pass
 
@@ -1390,6 +1390,73 @@ async def contact_detail(contact_id: str):
 
 
 # ========== BULK IMPORT ==========
+
+def _norm_name(s):
+    return re.sub(r"\s+", " ", (s or "").strip()).upper()
+
+
+import asyncio
+_recompute_lock = asyncio.Lock()
+
+
+async def recompute_contact_purchases():
+    """Link the customer master to the sales upload: the sales file stores the
+    customer name in `invoice_no`. Sum each customer's net sales (returns count
+    as negatives) and stamp total_value / total_purchases (distinct visit days)
+    / last_purchase_date onto the matching contact (exact name match).
+    Serialised via a single-flight lock so overlapping triggers (upload +
+    manual Sync) don't race the bulk write."""
+    async with _recompute_lock:
+        return await _recompute_contact_purchases_inner()
+
+
+async def _recompute_contact_purchases_inner():
+    from pymongo import UpdateOne
+    agg = {}
+    cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "net_amount": 1, "is_return": 1, "date": 1})
+    async for d in cur:
+        nm = _norm_name(d.get("invoice_no"))
+        if not nm:
+            continue
+        v = d.get("net_amount") or 0
+        if d.get("is_return"):
+            v = -abs(v)
+        e = agg.setdefault(nm, {"val": 0.0, "dates": set()})
+        e["val"] += v
+        if d.get("date"):
+            e["dates"].add(d.get("date"))
+
+    ops, matched, total_val = [], 0, 0.0
+    now = _now_iso()
+    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1}):
+        e = agg.get(_norm_name(ct.get("name")))
+        if e:
+            tv = round(e["val"], 2)
+            matched += 1
+            total_val += tv
+            ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
+                "total_value": tv, "total_purchases": len(e["dates"]),
+                "last_purchase_date": (max(e["dates"]) if e["dates"] else ""),
+                "purchases_synced_at": now,
+            }}))
+        else:
+            ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
+                "total_value": 0, "total_purchases": 0, "purchases_synced_at": now,
+            }}))
+    for i in range(0, len(ops), 500):
+        await db[CONTACTS_COL].bulk_write(ops[i:i + 500], ordered=False)
+    return {"contacts_updated": len(ops), "matched": matched,
+            "total_value": round(total_val, 2), "sales_customers": len(agg)}
+
+
+@router.post("/contacts/recompute-purchases")
+async def recompute_purchases(data: dict):
+    """Admin/CRM manager: re-link customers to sales and refresh purchase totals."""
+    scope, _ = await resolve_module_scope(db, str(data.get("employee_id") or ""), "crm")
+    if scope != "all":
+        raise HTTPException(status_code=403, detail="Only CRM managers/admins can sync purchases")
+    return await recompute_contact_purchases()
+
 
 @router.post("/import/contacts")
 async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
@@ -1556,6 +1623,13 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         except Exception as e:
             errors.append(str(e)[:200])
 
+    # Link newly-imported customers to their sales history (purchase totals).
+    purchases = {}
+    try:
+        purchases = await recompute_contact_purchases()
+    except Exception as e:
+        errors.append("purchase-sync: " + str(e)[:150])
+
     return {
         "created": created,
         "skipped": len(existing_hits) + invalid,
@@ -1568,6 +1642,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         "errors": errors,
         "total_rows": len(rows),
         "branch": br,
+        "purchases_matched": purchases.get("matched", 0),
     }
 
 
