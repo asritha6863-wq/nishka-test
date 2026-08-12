@@ -434,6 +434,10 @@ export default function CRMPage() {
   const [stale, setStale] = useState<any>(null);
   const [storeIdle, setStoreIdle] = useState<any[]>([]);
   const [occasions, setOccasions] = useState<any>(null);
+  const [occNeedsOnly, setOccNeedsOnly] = useState(false);
+  const [showBulkWish, setShowBulkWish] = useState(false);
+  const [bulkStore, setBulkStore] = useState('');
+  const [bulkIdx, setBulkIdx] = useState(0);
   // Customer import (branch-wise, dedup) modal fields
   const [importBranch, setImportBranch] = useState('');
   const [importMonth, setImportMonth] = useState('');
@@ -866,6 +870,27 @@ export default function CRMPage() {
     loadContactsPage(0, contactSearch, next);
   };
 
+  const markWished = async (contactId: string, otype: string, wished: boolean, channel: string) => {
+    try {
+      const res = await api.post('/crm/occasions/wish', { contact_id: contactId, occasion_type: otype, employee_id: user?.employee_id, wished, channel });
+      setOccasions((prev: any) => {
+        if (!prev) return prev;
+        const upd = (arr: any[]) => (arr || []).map((it: any) => (it.contact_id === contactId && it.occasion_type === otype) ? { ...it, wished: res.data.wished, wished_by_name: res.data.by_name || '' } : it);
+        const today = upd(prev.today);
+        return { ...prev, today, upcoming: upd(prev.upcoming), today_wished: today.filter((i: any) => i.wished).length, today_pending: today.filter((i: any) => !i.wished).length };
+      });
+    } catch (e) { /* silent */ }
+  };
+  const bulkPending = (): any[] => ((occasions?.today || []) as any[]).filter((x) => !x.wished && x.phone && (!bulkStore || (x.branch || '') === bulkStore));
+  const openBulkWish = () => { setBulkStore(''); setBulkIdx(0); setShowBulkWish(true); };
+  const bulkSend = async () => {
+    const q = bulkPending();
+    if (!q.length) return;
+    const x = q[Math.min(bulkIdx, q.length - 1)];
+    openWhatsApp(x.phone, x.wish_message);
+    await markWished(x.contact_id, x.occasion_type, true, 'whatsapp');
+  };
+
   if (loading) {
     return (<SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>);
   }
@@ -921,7 +946,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -1063,7 +1088,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'occasions' && <OccasionsView data={occasions} />}
+        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} />}
 
         {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
@@ -1181,6 +1206,60 @@ export default function CRMPage() {
         </View>
       </Modal>
 
+
+      {/* Bulk Wish — guided one-at-a-time queue for today's pending greetings */}
+      <Modal visible={showBulkWish} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}><Ionicons name="logo-whatsapp" size={18} color="#128C7E" /> Bulk Wish — Today</Text>
+              <TouchableOpacity onPress={() => setShowBulkWish(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 10 }}>WhatsApp opens one chat at a time. Pick a store, then send each greeting in one tap — we mark them wished and move to the next.</Text>
+            {(() => {
+              const todayAll: any[] = (occasions?.today || []).filter((x: any) => !x.wished && x.phone);
+              const storeCounts: Record<string, number> = {};
+              todayAll.forEach((x: any) => { const b = x.branch || '—'; storeCounts[b] = (storeCounts[b] || 0) + 1; });
+              const q = bulkPending();
+              const idx = Math.min(bulkIdx, Math.max(0, q.length - 1));
+              const cur = q[idx];
+              return (
+                <>
+                  <View style={styles.chipRow}>
+                    <TouchableOpacity onPress={() => { setBulkStore(''); setBulkIdx(0); }} style={[styles.chip, bulkStore === '' && styles.chipActive]} testID="crm-bulk-store-all">
+                      <Text style={[styles.chipText, bulkStore === '' && { color: '#fff' }]}>All stores</Text>
+                    </TouchableOpacity>
+                    {Object.keys(storeCounts).sort().map((s) => (
+                      <TouchableOpacity key={s} onPress={() => { setBulkStore(s); setBulkIdx(0); }} style={[styles.chip, bulkStore === s && styles.chipActive]} testID={`crm-bulk-store-${s}`}>
+                        <Text style={[styles.chipText, bulkStore === s && { color: '#fff' }]}>{s} ({storeCounts[s]})</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {q.length === 0 || !cur ? (
+                    <View style={{ alignItems: 'center', padding: 20 }} testID="crm-bulk-done">
+                      <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
+                      <Text style={{ color: '#16A34A', fontWeight: '700', marginTop: 8, textAlign: 'center' }}>All caught up — no pending greetings{bulkStore ? ' for ' + bulkStore : ''}.</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={styles.bulkCard}>
+                        <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '700', marginBottom: 4 }} testID="crm-bulk-progress">Customer {idx + 1} of {q.length} pending</Text>
+                        <Text style={{ fontWeight: '800', fontSize: 15, color: Colors.textPrimary }}>{cur.name}</Text>
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 6 }}>{cur.branch || '—'} · {cur.occasion_type === 'birthday' ? 'Birthday' : 'Anniversary'} · {cur.phone}</Text>
+                        <Text style={styles.bulkMsg}>{cur.wish_message}</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity onPress={() => setBulkIdx(idx + 1)} style={styles.bulkSkipBtn} testID="crm-bulk-skip"><Text style={styles.bulkSkipText}>Skip</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={bulkSend} style={styles.bulkSendBtn} testID="crm-bulk-send"><Ionicons name="logo-whatsapp" size={14} color="#fff" /><Text style={styles.bulkSendText}>Open &amp; mark wished →</Text></TouchableOpacity>
+                      </View>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+          </View>
+        </View>
+      </Modal>
 
       {/* Add Lead Modal */}
       <Modal visible={showLeadModal} transparent animationType="slide">
@@ -1508,14 +1587,15 @@ export default function CRMPage() {
 }
 
 // ===== DASHBOARD =====
-function OccasionRow({ x }: { x: any }) {
+function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: string, wished: boolean, channel: string) => void }) {
   const isB = x.occasion_type === 'birthday';
   const col = isB ? '#8B5CF6' : '#EC4899';
   return (
-    <View style={styles.occRow} testID={`crm-occasion-row-${x.contact_id}`}>
+    <View style={[styles.occRow, x.wished && { backgroundColor: '#F0FDF4' }]} testID={`crm-occasion-row-${x.contact_id}`}>
       <View style={{ flex: 1 }}>
         <Text style={styles.occName} numberOfLines={1}>{x.name || '-'}</Text>
-        <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.city ? ' · ' + x.city : ''}{x.phone ? ' · ' + x.phone : ''}</Text>
+        {x.wished ? <Text style={styles.occWished} numberOfLines={1}>✓ Wished{x.wished_by_name ? ' by ' + x.wished_by_name : ''}</Text> : null}
+        <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' + x.phone : ''}</Text>
       </View>
       <View style={[styles.occBadge, { backgroundColor: col + '22' }]}>
         <Ionicons name={isB ? 'gift' : 'heart'} size={11} color={col} />
@@ -1525,22 +1605,26 @@ function OccasionRow({ x }: { x: any }) {
         <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
         {x.phone ? (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
-            <TouchableOpacity onPress={() => Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, ''))} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); onMark && onMark(x.contact_id, x.occasion_type, true, 'call'); }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
               <Ionicons name="call" size={11} color="#fff" />
               <Text style={styles.occWishText}>Call</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => openWhatsApp(x.phone, x.wish_message)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { openWhatsApp(x.phone, x.wish_message); onMark && onMark(x.contact_id, x.occasion_type, true, 'whatsapp'); }} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
               <Ionicons name="logo-whatsapp" size={11} color="#fff" />
               <Text style={styles.occWishText}>Wish</Text>
             </TouchableOpacity>
           </View>
         ) : null}
+        <TouchableOpacity onPress={() => onMark && onMark(x.contact_id, x.occasion_type, !x.wished, 'manual')} style={[styles.occMarkBtn, x.wished && styles.occMarkBtnOn]} testID={`crm-occasion-wished-${x.contact_id}`}>
+          <Ionicons name="checkmark" size={11} color={x.wished ? '#fff' : '#16A34A'} />
+          <Text style={[styles.occMarkText, x.wished && { color: '#fff' }]}>{x.wished ? 'Wished' : 'Mark'}</Text>
+        </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-function OccasionsPanel({ data, onViewAll }: { data: any; onViewAll: () => void }) {
+function OccasionsPanel({ data, onViewAll, onMark }: { data: any; onViewAll: () => void; onMark?: any }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
   if (today.length === 0 && up.length === 0) return null;
@@ -1556,31 +1640,45 @@ function OccasionsPanel({ data, onViewAll }: { data: any; onViewAll: () => void 
         <TouchableOpacity onPress={onViewAll} testID="crm-occasions-viewall"><Text style={styles.occViewAll}>View all →</Text></TouchableOpacity>
       </View>
       <Text style={styles.occSub}>Customer birthdays & anniversaries today and the next 7 days — send a wish.</Text>
-      {rows.map((x: any, i: number) => <OccasionRow key={`${x.contact_id}-${x.occasion_type}-${i}`} x={x} />)}
+      {rows.map((x: any, i: number) => <OccasionRow key={`${x.contact_id}-${x.occasion_type}-${i}`} x={x} onMark={onMark} />)}
       {extra > 0 && <Text style={styles.occMore}>+{extra} more</Text>}
     </View>
   );
 }
 
-function OccasionsView({ data }: { data: any }) {
+function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
+  const wished = data?.today_wished || 0;
+  const pending = data?.today_pending ?? today.length;
+  const todayShown = needsOnly ? today.filter((x: any) => !x.wished) : today;
   return (
     <View style={styles.section} testID="crm-occasions-view">
       <View style={styles.occHeaderCard}>
         <Text style={styles.occTitle}><Ionicons name="gift" size={16} color="#A855F7" /> Reach out today</Text>
-        <Text style={styles.occSub}>Customer birthdays & anniversaries — today and the next 7 days. Send a wish and start a conversation.</Text>
+        <Text style={styles.occSub}>Tapping Call or Wish marks the customer as wished. Directors & CRM heads can see who's been reached.</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID="crm-occ-wished-count">{wished} wished</Text>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }} testID="crm-occ-pending-count">{pending} pending</Text>
+          <TouchableOpacity onPress={onToggleNeeds} style={[styles.occFilterChip, needsOnly && { backgroundColor: '#FEF2F2', borderColor: '#DC2626' }]} testID="crm-occ-needs-toggle">
+            <Text style={[styles.occFilterChipText, needsOnly && { color: '#DC2626' }]}>{needsOnly ? 'Needs greeting ✓' : 'Needs greeting only'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={onBulkWish} style={styles.bulkWishBtn} testID="crm-bulk-wish-btn">
+            <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+            <Text style={styles.bulkWishText}>Bulk Wish</Text>
+          </TouchableOpacity>
+        </View>
       </View>
-      <Text style={styles.occSectionLabel}>Today ({today.length})</Text>
-      {today.length === 0 ? <Text style={styles.emptyText}>No birthdays or anniversaries today.</Text> : today.map((x: any, i: number) => <OccasionRow key={`t${i}`} x={x} />)}
+      <Text style={styles.occSectionLabel}>Today ({todayShown.length}{needsOnly ? ' pending' : ''})</Text>
+      {todayShown.length === 0 ? <Text style={styles.emptyText}>{needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.'}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} />)}
       <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({up.length})</Text>
-      {up.length === 0 ? <Text style={styles.emptyText}>Nothing coming up in the next 7 days.</Text> : up.map((x: any, i: number) => <OccasionRow key={`u${i}`} x={x} />)}
+      {up.length === 0 ? <Text style={styles.emptyText}>Nothing coming up in the next 7 days.</Text> : up.map((x: any, i: number) => <OccasionRow key={`u${x.contact_id}${i}`} x={x} onMark={onMark} />)}
       <View style={{ height: 60 }} />
     </View>
   );
 }
 
-function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void }) {
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
@@ -1606,7 +1704,7 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
       </View>
 
       {/* Customer Master — "Reach out today" occasions panel */}
-      {onGoOccasions && <OccasionsPanel data={occasions} onViewAll={onGoOccasions} />}
+      {onGoOccasions && <OccasionsPanel data={occasions} onViewAll={onGoOccasions} onMark={onMarkWished} />}
 
       {/* pt.130 — Idle Leads alert: assigned leads untouched 3+ days */}
       {idle.length > 0 && (
@@ -2182,6 +2280,18 @@ const styles = StyleSheet.create({
   reportDlBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, backgroundColor: '#EEF2FF' },
   reportDlText: { color: '#4361EE', fontSize: 12, fontWeight: '700' },
   occWishText: { color: '#fff', fontSize: 10, fontWeight: '700' },
+  occWished: { color: '#16A34A', fontSize: 11, fontWeight: '700', marginTop: 1 },
+  occMarkBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderColor: '#16A34A', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginTop: 4 },
+  occMarkBtnOn: { backgroundColor: '#16A34A' },
+  occMarkText: { color: '#16A34A', fontSize: 10, fontWeight: '700' },
+  bulkWishBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#25D366', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  bulkWishText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  bulkCard: { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 10, padding: 14, marginBottom: 12 },
+  bulkMsg: { fontSize: 12, color: '#334155', backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, padding: 8 },
+  bulkSkipBtn: { paddingHorizontal: 16, paddingVertical: 11, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB' },
+  bulkSkipText: { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
+  bulkSendBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#25D366', paddingVertical: 11, borderRadius: 8 },
+  bulkSendText: { color: '#fff', fontSize: 13, fontWeight: '800' },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },

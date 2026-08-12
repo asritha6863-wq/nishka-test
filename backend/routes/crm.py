@@ -395,6 +395,7 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     templates = settings["wish_templates"]
 
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    year = str(today.year)
     md_offset = {}
     for i in range(0, max(0, days) + 1):
         d = today + timedelta(days=i)
@@ -404,13 +405,17 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
         off = md_offset.get(md)
         if off is None:
             return None
-        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "dob", "special_day")}
+        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day")}
         nm = (c.get("name") or "").strip()
         first = nm.split()[0].title() if nm else "there"
+        wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
         base.update({
             "occasion_type": otype, "occasion_md": md, "days_until": off,
             "when": "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days"),
             "wish_message": (templates.get(otype) or "").replace("{name}", first),
+            "wished": bool(wrec),
+            "wished_by_name": wrec.get("by_name", ""),
+            "wished_at": wrec.get("at", ""),
         })
         return base
 
@@ -425,7 +430,35 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     today_list = [x for x in items if x["days_until"] == 0]
     upcoming = [x for x in items if x["days_until"] > 0]
     return {"today": today_list, "upcoming": upcoming,
-            "total_today": len(today_list), "total_upcoming": len(upcoming), "date": today.isoformat()}
+            "total_today": len(today_list), "total_upcoming": len(upcoming),
+            "today_wished": sum(1 for x in today_list if x["wished"]),
+            "today_pending": sum(1 for x in today_list if not x["wished"]),
+            "date": today.isoformat()}
+
+
+@router.post("/occasions/wish")
+async def mark_wished(data: dict):
+    """Toggle a customer's 'wished' status for an occasion (this year). Marked by
+    tapping Wish/Call or an explicit toggle; store directors + CRM heads see who
+    reached out. Idempotent per (contact, occasion, year)."""
+    contact_id = str(data.get("contact_id") or "")
+    otype = str(data.get("occasion_type") or "")
+    employee_id = str(data.get("employee_id") or "")
+    wished = data.get("wished", True)
+    if not contact_id or otype not in ("birthday", "anniversary"):
+        raise HTTPException(status_code=400, detail="contact_id and a valid occasion_type are required")
+    year = str((datetime.now(timezone.utc) + timedelta(hours=4)).year)
+    field = f"wished.{otype}.{year}"
+    if wished:
+        u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+        rec = {"by": employee_id, "by_name": u.get("name") or employee_id,
+               "at": _now_iso(), "channel": str(data.get("channel") or "")}
+        r = await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {field: rec}})
+        if r.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Contact not found")
+        return {"wished": True, **rec}
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {field: ""}})
+    return {"wished": False}
 
 
 # ========== LEADS ==========
