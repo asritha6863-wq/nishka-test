@@ -33,18 +33,28 @@ let _crmLbOffset = 0;
 let _crmStoreIdle = [];
 // Customer Master — birthday/anniversary "reach out today" occasions
 let _crmOccasions = null;
+// Contacts server-side search + paging
+let _crmContactSearch = '';
+let _crmContactOccasion = '';
+let _crmContactBranchFilter = '';
+let _crmContactSkip = 0;
+const _CRM_CONTACT_PAGE = 50;
+let _crmContactSearchTimer = null;
+let _crmImportReport = [];
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
 function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
 
-// Build a WhatsApp click-to-chat link from a phone number (UAE-aware).
-function crmWaLink(phone) {
+// Build a WhatsApp click-to-chat link from a phone number (UAE-aware), with an optional prefilled message.
+function crmWaLink(phone, text) {
   var d = (phone || '').replace(/\D/g, '');
   if (!d) return '';
   if (d.indexOf('00') === 0) d = d.slice(2);
   if (d.length === 10 && d.indexOf('0') === 0) d = '971' + d.slice(1);   // 05xxxxxxxx
   else if (d.length === 9 && d.indexOf('5') === 0) d = '971' + d;        // 5xxxxxxxx
   if (d.length < 8) return '';
-  return 'https://wa.me/' + d;
+  var url = 'https://wa.me/' + d;
+  if (text) url += '?text=' + encodeURIComponent(text);
+  return url;
 }
 
 // Days a lead has been open (since created).
@@ -105,7 +115,7 @@ async function renderCRMAdmin(c) {
     const [dashRes, leadsRes, contactsRes, brRes, cfgRes] = await Promise.all([
       fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
-      fetch(API+'/crm/contacts?limit=200&employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/contacts?limit='+_CRM_CONTACT_PAGE+'&skip=0&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/branches'),
       fetch(API+'/crm/config')
     ]);
@@ -188,15 +198,19 @@ function crmDashboardView() {
   // pt.132 — Store-Idle Nudge: transferred leads stuck at a store step past its limit
   const sIdle = _crmStoreIdle || [];
   if (sIdle.length > 0) {
+    const escCount = sIdle.filter(l => l.escalated).length;
     html += '<div data-testid="crm-store-idle-alert" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px;margin-bottom:20px">';
     html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><i class="fas fa-store" style="color:#EA580C;font-size:18px"></i>';
-    html += '<span style="font-size:16px;font-weight:800;color:#9A3412">'+sIdle.length+' transferred lead'+(sIdle.length>1?'s':'')+' going cold at a store</span></div>';
-    html += '<div style="font-size:12px;color:#7C2D12;margin-bottom:10px">Stuck at one store step past its limit — move them forward (send designs, schedule the visit, quote, or close).</div>';
+    html += '<span style="font-size:16px;font-weight:800;color:#9A3412">'+sIdle.length+' transferred lead'+(sIdle.length>1?'s':'')+' going cold at a store</span>';
+    if (escCount > 0) html += '<span data-testid="crm-store-overdue-count" style="background:#DC2626;color:#fff;border-radius:999px;padding:2px 10px;font-size:11px;font-weight:800;margin-left:4px">'+escCount+' OVERDUE</span>';
+    html += '</div>';
+    html += '<div style="font-size:12px;color:#7C2D12;margin-bottom:10px">Stuck at one store step past its limit — move them forward (send designs, schedule the visit, quote, or close). <b style="color:#B91C1C">OVERDUE</b> leads (past twice the limit) auto-notify the store director.</div>';
     html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
     sIdle.slice(0,8).forEach(l => {
-      html += '<tr data-testid="crm-store-idle-row-'+l.lead_id+'" style="border-top:1px solid #FDE7CE">';
-      html += '<td style="padding:6px 8px"><a href="#" onclick="crmShowLeadModal(\''+l.lead_id+'\');return false;" style="font-weight:700;color:#1A1A2E;text-decoration:none">'+(l.title||l.contact_name||'-')+'</a><div style="font-size:11px;color:#94A3B8">'+(l.store_stage_label||'-')+' · '+(l.branch||'—')+' · '+(l.assigned_to_name||'Unassigned')+'</div></td>';
-      html += '<td style="padding:6px 8px;text-align:right"><span style="background:#EA580C;color:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">'+(l.idle_days||0)+'d</span><div style="font-size:9px;color:#9A3412">limit '+(l.idle_threshold||0)+'d</div></td></tr>';
+      var esc = !!l.escalated;
+      html += '<tr data-testid="crm-store-idle-row-'+l.lead_id+'" style="border-top:1px solid #FDE7CE;'+(esc?'background:#FEF2F2':'')+'">';
+      html += '<td style="padding:6px 8px;'+(esc?'border-left:3px solid #DC2626':'')+'"><a href="#" onclick="crmShowLeadModal(\''+l.lead_id+'\');return false;" style="font-weight:700;color:#1A1A2E;text-decoration:none">'+(l.title||l.contact_name||'-')+'</a>'+(esc?' <span data-testid="crm-overdue-badge-'+l.lead_id+'" style="background:#DC2626;color:#fff;border-radius:4px;padding:1px 6px;font-size:9px;font-weight:800;vertical-align:middle">OVERDUE</span>':'')+'<div style="font-size:11px;color:#94A3B8">'+(l.store_stage_label||'-')+' · '+(l.branch||'—')+' · '+(l.assigned_to_name||'Unassigned')+'</div></td>';
+      html += '<td style="padding:6px 8px;text-align:right"><span style="background:'+(esc?'#DC2626':'#EA580C')+';color:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">'+(l.idle_days||0)+'d</span><div style="font-size:9px;color:#9A3412">limit '+(l.idle_threshold||0)+'d</div></td></tr>';
     });
     html += '</tbody></table>';
     if (sIdle.length > 8) html += '<div style="font-size:12px;color:#9A3412;font-weight:700;margin-top:6px">+'+(sIdle.length-8)+' more</div>';
@@ -407,55 +421,94 @@ function crmFilterLeads() {
   if (el) el.textContent = count + ' of ' + _crmLeads.length + ' leads';
 }
 
-// ==================== CONTACTS VIEW ====================
-function crmContactsView() {
-  let html = '';
+// ==================== CONTACTS VIEW (server-side search + paging) ====================
+function crmContactRowsHtml() {
+  if (!_crmContacts.length) return '<tr><td colspan="8" style="padding:30px;text-align:center;color:#999">No contacts found</td></tr>';
+  var catColors = {regular:'#6B7280',vip:'#D4AF37',wholesale:'#8B5CF6',corporate:'#3B82F6',other:'#999'};
+  var h = '';
+  _crmContacts.forEach(function(ct){
+    var cColor = catColors[ct.category] || '#999';
+    h += '<tr data-testid="crm-contact-row-'+ct.contact_id+'" style="border-bottom:1px solid #f0f0f0">';
+    h += '<td style="padding:8px"><div style="font-weight:600">'+(ct.name||'-')+'</div><div style="font-size:11px;color:#888">'+ct.contact_id+'</div></td>';
+    h += '<td style="padding:8px">'+(ct.phone||'-')+'</td>';
+    h += '<td style="padding:8px;font-size:12px">'+(ct.email||'-')+'</td>';
+    h += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+cColor+'20;color:'+cColor+';font-weight:600;text-transform:capitalize">'+(ct.category||'regular')+'</span></td>';
+    h += '<td style="padding:8px;font-size:12px">'+(ct.branch||'-')+'</td>';
+    h += '<td style="padding:8px;text-align:center;font-weight:600">'+(ct.total_purchases||0)+'</td>';
+    h += '<td style="padding:8px;font-weight:600">'+(ct.total_value?ct.total_value.toLocaleString()+' AED':'0 AED')+'</td>';
+    h += '<td style="padding:8px"><div style="display:flex;gap:4px">';
+    h += '<button class="btn btn-info" onclick="crmShowContactModal(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
+    h += '<button onclick="crmDeleteContact(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
+    h += '</div></td></tr>';
+  });
+  return h;
+}
 
+function crmContactPagerHtml() {
+  var from = _crmContactsTotal ? _crmContactSkip + 1 : 0;
+  var to = Math.min(_crmContactSkip + _CRM_CONTACT_PAGE, _crmContactsTotal);
+  var prevOff = _crmContactSkip <= 0;
+  var nextOff = to >= _crmContactsTotal;
+  var h = '<span style="font-size:12px;color:#888">'+from+'–'+to+' of '+_crmContactsTotal+'</span>';
+  h += '<button data-testid="crm-contact-prev" onclick="crmContactsPage(-1)" '+(prevOff?'disabled':'')+' style="margin-left:10px;padding:5px 12px;font-size:12px;border:1px solid #ddd;border-radius:6px;background:'+(prevOff?'#F3F4F6':'#fff')+';cursor:'+(prevOff?'not-allowed':'pointer')+'">‹ Prev</button>';
+  h += '<button data-testid="crm-contact-next" onclick="crmContactsPage(1)" '+(nextOff?'disabled':'')+' style="margin-left:6px;padding:5px 12px;font-size:12px;border:1px solid #ddd;border-radius:6px;background:'+(nextOff?'#F3F4F6':'#fff')+';cursor:'+(nextOff?'not-allowed':'pointer')+'">Next ›</button>';
+  return h;
+}
+
+function crmContactsView() {
+  var html = '';
   html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center">';
-  html += '<input type="text" id="crm-contact-search" data-testid="crm-contact-search" placeholder="Search contacts..." oninput="crmFilterContacts()" style="padding:7px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:200px">';
-  html += '<select id="crm-contact-cat" onchange="crmFilterContacts()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Categories</option>';
-  ['regular','vip','wholesale','corporate','other'].forEach(c => { html += '<option value="'+c+'">'+c.charAt(0).toUpperCase()+c.slice(1)+'</option>'; });
+  html += '<input type="text" id="crm-contact-search" data-testid="crm-contact-search" value="'+(_crmContactSearch||'').replace(/"/g,'&quot;')+'" placeholder="Search name, phone, email, ID…" oninput="crmContactsSearchInput(this.value)" style="padding:7px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:230px">';
+  html += '<select id="crm-contact-branch" data-testid="crm-contact-branch-filter" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Stores</option>';
+  _crmBranches.forEach(function(b){ html += '<option value="'+b.branch_id+'" '+(_crmContactBranchFilter===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
   html += '</select>';
-  html += '<span style="font-size:12px;color:#888;margin-left:auto" id="crm-contact-count">'+_crmContacts.length+' contacts</span>';
+  html += '<select id="crm-contact-occasion" data-testid="crm-contact-occasion" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  [['','All customers'],['birthday','Has birthday'],['anniversary','Has anniversary'],['upcoming','Occasion in 7 days']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactOccasion===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
+  html += '</select>';
+  html += '<span data-testid="crm-contact-count" id="crm-contact-count" style="font-size:12px;color:#888;margin-left:auto">'+_crmContactsTotal+' contacts</span>';
   html += '</div>';
 
-  html += '<div class="card" style="overflow-x:auto"><table id="crm-contacts-table" style="width:100%;border-collapse:collapse;font-size:13px" data-testid="crm-contacts-table">';
-  html += '<tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Name</th><th style="padding:10px 8px;text-align:left">Phone</th><th style="padding:10px 8px;text-align:left">Email</th><th style="padding:10px 8px;text-align:left">Category</th><th style="padding:10px 8px;text-align:left">Branch</th><th style="padding:10px 8px;text-align:left">Purchases</th><th style="padding:10px 8px;text-align:left">Total Value</th><th style="padding:10px 8px;text-align:left">Actions</th></tr>';
-  _crmContacts.forEach(ct => {
-    const catColors = {regular:'#6B7280',vip:'#D4AF37',wholesale:'#8B5CF6',corporate:'#3B82F6',other:'#999'};
-    const cColor = catColors[ct.category] || '#999';
-    html += '<tr data-search="'+((ct.name||'')+' '+(ct.phone||'')+' '+(ct.email||'')+' '+(ct.category||'')+' '+(ct.branch||'')).toLowerCase()+'" data-cat="'+(ct.category||'')+'" style="border-bottom:1px solid #f0f0f0">';
-    html += '<td style="padding:8px"><div style="font-weight:600">'+ct.name+'</div><div style="font-size:11px;color:#888">'+ct.contact_id+'</div></td>';
-    html += '<td style="padding:8px">'+(ct.phone||'-')+'</td>';
-    html += '<td style="padding:8px;font-size:12px">'+(ct.email||'-')+'</td>';
-    html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+cColor+'20;color:'+cColor+';font-weight:600;text-transform:capitalize">'+(ct.category||'regular')+'</span></td>';
-    html += '<td style="padding:8px;font-size:12px">'+(ct.branch||'-')+'</td>';
-    html += '<td style="padding:8px;text-align:center;font-weight:600">'+(ct.total_purchases||0)+'</td>';
-    html += '<td style="padding:8px;font-weight:600">'+(ct.total_value?ct.total_value.toLocaleString()+' AED':'0 AED')+'</td>';
-    html += '<td style="padding:8px"><div style="display:flex;gap:4px">';
-    html += '<button class="btn btn-info" onclick="crmShowContactModal(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
-    html += '<button onclick="crmDeleteContact(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
-    html += '</div></td></tr>';
-  });
-  if (_crmContacts.length === 0) html += '<tr><td colspan="8" style="padding:30px;text-align:center;color:#999">No contacts found</td></tr>';
-  html += '</table></div>';
-
+  html += '<div class="card" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="crm-contacts-table">';
+  html += '<thead><tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Name</th><th style="padding:10px 8px;text-align:left">Phone</th><th style="padding:10px 8px;text-align:left">Email</th><th style="padding:10px 8px;text-align:left">Category</th><th style="padding:10px 8px;text-align:left">Branch</th><th style="padding:10px 8px;text-align:left">Purchases</th><th style="padding:10px 8px;text-align:left">Total Value</th><th style="padding:10px 8px;text-align:left">Actions</th></tr></thead>';
+  html += '<tbody id="crm-contacts-tbody">'+crmContactRowsHtml()+'</tbody></table></div>';
+  html += '<div id="crm-contact-pager" style="display:flex;align-items:center;justify-content:flex-end;margin-top:12px">'+crmContactPagerHtml()+'</div>';
   return html;
 }
 
-function crmFilterContacts() {
-  const q = (document.getElementById('crm-contact-search').value||'').toLowerCase().trim();
-  const cat = document.getElementById('crm-contact-cat').value;
-  let count = 0;
-  document.querySelectorAll('#crm-contacts-table tr[data-search]').forEach(row => {
-    const text = row.getAttribute('data-search');
-    const rc = row.getAttribute('data-cat');
-    const show = (!q || text.includes(q)) && (!cat || rc === cat);
-    row.style.display = show ? '' : 'none';
-    if (show) count++;
-  });
-  const el = document.getElementById('crm-contact-count');
-  if (el) el.textContent = count + ' of ' + _crmContacts.length + ' contacts';
+async function crmLoadContactsPage() {
+  var p = new URLSearchParams({ employee_id: _crmEid(), limit: _CRM_CONTACT_PAGE, skip: _crmContactSkip });
+  if (_crmContactSearch) p.set('search', _crmContactSearch);
+  if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
+  if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);
+  try {
+    var r = await fetch(API+'/crm/contacts?'+p.toString());
+    var d = await r.json();
+    _crmContacts = d.contacts || [];
+    _crmContactsTotal = d.total || 0;
+  } catch(e) { _crmContacts = []; _crmContactsTotal = 0; }
+  var tb = document.getElementById('crm-contacts-tbody'); if (tb) tb.innerHTML = crmContactRowsHtml();
+  var pg = document.getElementById('crm-contact-pager'); if (pg) pg.innerHTML = crmContactPagerHtml();
+  var cc = document.getElementById('crm-contact-count'); if (cc) cc.textContent = _crmContactsTotal + ' contacts';
+}
+
+function crmContactsSearchInput(v) {
+  _crmContactSearch = v; _crmContactSkip = 0;
+  clearTimeout(_crmContactSearchTimer);
+  _crmContactSearchTimer = setTimeout(crmLoadContactsPage, 350);
+}
+function crmContactsFilter() {
+  var occ = document.getElementById('crm-contact-occasion'); var br = document.getElementById('crm-contact-branch');
+  _crmContactOccasion = occ ? occ.value : '';
+  _crmContactBranchFilter = br ? br.value : '';
+  _crmContactSkip = 0;
+  crmLoadContactsPage();
+}
+function crmContactsPage(dir) {
+  var ns = _crmContactSkip + dir * _CRM_CONTACT_PAGE;
+  if (ns < 0) ns = 0;
+  if (ns >= _crmContactsTotal) return;
+  _crmContactSkip = ns;
+  crmLoadContactsPage();
 }
 
 // ==================== WHATSAPP QUICK-ADD (pt.130) ====================
@@ -865,7 +918,7 @@ function crmOccasionRow(x) {
   var isB = x.occasion_type === 'birthday';
   var icon = isB ? 'fa-cake-candles' : 'fa-heart';
   var col = isB ? '#8B5CF6' : '#EC4899';
-  var wa = crmWaLink(x.phone);
+  var wa = crmWaLink(x.phone, x.wish_message);
   var tel = (x.phone || '').replace(/[^\d+]/g, '');
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC">';
   h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.city?' · '+x.city:'')+'</div></td>';
@@ -957,6 +1010,8 @@ async function crmDoImportContacts() {
     var d = await res.json();
     if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } return; }
     resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.replaced ? d.replaced + ' replaced · ' : '') + (d.existing || 0) + ' duplicate' + ((d.existing||0)===1?'':'s') + ' skipped · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows).</span>';
+    _crmImportReport = d.report || [];
+    if (_crmImportReport.length) resEl.innerHTML += '<div style="margin-top:8px"><button data-testid="crm-import-report-dl" onclick="crmDownloadImportReport()" style="padding:5px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:7px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Download report (' + _crmImportReport.length + ' rows)</button></div>';
     if (btn) { btn.textContent = 'Done'; btn.disabled = true; }
     await crmReload();
   } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
@@ -1022,10 +1077,14 @@ function crmCloseModal() {
 
 async function crmReload() {
   try {
+    var _cp = new URLSearchParams({ employee_id: _crmEid(), limit: _CRM_CONTACT_PAGE, skip: _crmContactSkip });
+    if (_crmContactSearch) _cp.set('search', _crmContactSearch);
+    if (_crmContactBranchFilter) _cp.set('branch', _crmContactBranchFilter);
+    if (_crmContactOccasion) _cp.set('occasion', _crmContactOccasion);
     const [dashRes, leadsRes, contactsRes] = await Promise.all([
       fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
-      fetch(API+'/crm/contacts?limit=200&employee_id='+encodeURIComponent(_crmEid()))
+      fetch(API+'/crm/contacts?'+_cp.toString())
     ]);
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
@@ -1085,6 +1144,22 @@ function crmExportLeadsCSV() {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+function crmDownloadImportReport() {
+  if (!_crmImportReport || !_crmImportReport.length) return;
+  var headers = ['Row','Name','Phone (source)','Phone (cleaned)','Identity No','National ID','Status','Reason'];
+  var rows = _crmImportReport.map(function(r){
+    return [r.row, '"'+(r.name||'').replace(/"/g,'""')+'"', '"'+(r.phone||'').replace(/"/g,'""')+'"',
+            r.cleaned_phone||'', r.identity_no||'', r.national_id||'', r.status||'', '"'+(r.reason||'').replace(/"/g,'""')+'"'].join(',');
+  });
+  var csv = [headers.join(',')].concat(rows).join('\n');
+  var blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = 'crm_import_report_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click(); URL.revokeObjectURL(url);
+}
+
 
 function crmExportContactsCSV() {
   if (_crmContacts.length === 0) return alert('No contacts to export');
@@ -1154,6 +1229,16 @@ async function crmShowSettingsModal() {
   html += '<button data-testid="crm-digest-send" onclick="crmSendDigestNow()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#334155;color:#fff;border:none;border-radius:8px;cursor:pointer">Send digest now</button></div>';
   html += '<div id="crm-digest-result" style="font-size:12px;color:#64748B;margin-top:8px"></div></div>';
 
+  var wt = s.wish_templates || {};
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:8px">Occasion Auto-Wish messages</div>';
+  html += '<div style="font-size:11px;color:#94A3B8;margin-bottom:8px">Pre-filled WhatsApp greeting for the one-tap "Wish" button. Use <code>{name}</code> for the customer\'s first name.</div>';
+  html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Birthday</label>';
+  html += '<textarea id="set-wish-birthday" data-testid="set-wish-birthday" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:10px">'+((wt.birthday||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Anniversary</label>';
+  html += '<textarea id="set-wish-anniversary" data-testid="set-wish-anniversary" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+((wt.anniversary||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '</div>';
+
   html += '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
   html += '<button class="btn btn-primary" data-testid="crm-settings-save" onclick="crmSaveSettings()">Save Settings</button></div>';
   html += '</div></div>';
@@ -1172,7 +1257,11 @@ async function crmSaveSettings() {
     score_weights: {budget:gv('set-w-budget'),timeline:gv('set-w-timeline'),customer_type:gv('set-w-customer_type'),investment_occasion:gv('set-w-investment_occasion'),contactability:gv('set-w-contactability')},
     score_cutoffs: {hot:gv('set-c-hot'),warm:gv('set-c-warm')},
     store_idle_days: {designs_sent:gv('set-i-designs_sent'),visit_scheduled:gv('set-i-visit_scheduled'),pricing:gv('set-i-pricing'),closing:gv('set-i-closing')},
-    store_idle_digest: {enabled: document.getElementById('set-dg-enabled').checked, hour_uae: gv('set-dg-hour')}
+    store_idle_digest: {enabled: document.getElementById('set-dg-enabled').checked, hour_uae: gv('set-dg-hour')},
+    wish_templates: {
+      birthday: (document.getElementById('set-wish-birthday')||{}).value || '',
+      anniversary: (document.getElementById('set-wish-anniversary')||{}).value || ''
+    }
   };
   try {
     const res = await fetch(API+'/crm/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});

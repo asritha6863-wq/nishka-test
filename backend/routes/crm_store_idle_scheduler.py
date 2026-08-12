@@ -57,6 +57,18 @@ async def _oversight_emails() -> list:
     return sorted(emails)
 
 
+async def _director_for_branch(branch: str):
+    """Return (director_id, email) for a store from the branches collection."""
+    if not branch:
+        return "", ""
+    b = await db["branches"].find_one(
+        {"$or": [{"branch_id": branch}, {"name": branch}, {"branch_name": branch}]},
+        {"_id": 0, "director_id": 1},
+    ) or {}
+    did = str(b.get("director_id") or "")
+    return did, await _email_for(did)
+
+
 def _rows_html(leads: list) -> str:
     rows = ""
     for i, l in enumerate(leads):
@@ -160,7 +172,74 @@ async def fire_digest(force: bool = False) -> dict:
         await record_fire_result(FIRE_LOG, "day_key", day_key,
                                  [r["email"] for r in digest["recipients"]], sent > 0,
                                  "; ".join(str(f) for f in failures)[:300])
-    return {"sent": sent, "total_idle": digest["total_idle"], "recipients": len(digest["recipients"]), "failures": failures}
+    esc = await fire_escalations(force)
+    return {"sent": sent, "total_idle": digest["total_idle"], "recipients": len(digest["recipients"]), "failures": failures, "escalations": esc}
+
+
+ESC_FIRE_LOG = "crm_escalation_fire_log"
+
+
+def _wrap_escalation(branch: str, leads: list) -> str:
+    return (
+        '<html><body style="font-family:Arial,sans-serif;color:#1F2937;line-height:1.55;padding:18px 0">'
+        '<div style="max-width:680px;margin:0 auto">'
+        '<h2 style="margin:0 0 4px;color:#B91C1C">Nishka One · OVERDUE Lead Escalation</h2>'
+        f'<div style="color:#6B7280;font-size:12px;margin-bottom:12px">{branch} · {_now_uae().strftime("%d/%m/%Y %H:%M")} GST</div>'
+        '<div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:12px;color:#991B1B;font-size:13px;margin-bottom:14px">'
+        'These leads have sat at a store step for <b>more than twice</b> their limit. As the store director, please step in and move them forward today.</div>'
+        f'{_rows_html(leads)}'
+        '</div></body></html>'
+    )
+
+
+async def build_escalations() -> dict:
+    """Leads idle >= 2x their per-step limit, grouped by store, to notify each
+    store's director. Only leads not yet notified are actionable."""
+    res = await get_store_idle_leads(None)
+    escalated = [l for l in res["leads"] if l.get("escalated")]
+    pending = [l for l in escalated if not l.get("escalation_notified_at")]
+    by_branch: dict = {}
+    for l in pending:
+        by_branch.setdefault((l.get("branch") or "").upper(), []).append(l)
+    recipients = []
+    for branch, leads in by_branch.items():
+        did, em = await _director_for_branch(branch)
+        if em:
+            recipients.append({
+                "email": em, "director_id": did, "branch": branch, "count": len(leads),
+                "lead_ids": [l.get("lead_id") for l in leads],
+                "subject": f"[Nishka] OVERDUE — {len(leads)} lead(s) at {branch} need your attention",
+                "html": _wrap_escalation(branch, leads),
+            })
+    return {"total_escalated": len(escalated), "pending": len(pending),
+            "escalated_leads": escalated, "recipients": recipients}
+
+
+async def fire_escalations(force: bool = False) -> dict:
+    """Mark escalated leads on their docs and email each store's director once."""
+    data = await build_escalations()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    esc_ids = [l.get("lead_id") for l in data["escalated_leads"]]
+    # Keep the persisted `escalated` flag in sync (drives the red badge in lists).
+    if esc_ids:
+        await db["crm_leads"].update_many({"lead_id": {"$in": esc_ids}}, {"$set": {"escalated": True}})
+    await db["crm_leads"].update_many({"escalated": True, "lead_id": {"$nin": esc_ids}}, {"$set": {"escalated": False}})
+
+    sent, failures, notified_ids = 0, [], []
+    for r in data["recipients"]:
+        try:
+            out = await send_email([r["email"]], r["subject"], r["html"])
+            if out.get("success"):
+                sent += 1
+                notified_ids += r["lead_ids"]
+            else:
+                failures.append({"to": r["email"], "error": out.get("error") or out.get("reason")})
+        except Exception as e:
+            failures.append({"to": r["email"], "error": str(e)})
+    if notified_ids:
+        await db["crm_leads"].update_many({"lead_id": {"$in": notified_ids}}, {"$set": {"escalation_notified_at": now_iso}})
+    return {"total_escalated": data["total_escalated"], "pending": data["pending"],
+            "recipients": len(data["recipients"]), "sent": sent, "failures": failures}
 
 
 async def _loop():
@@ -201,3 +280,19 @@ async def send_digest_now(data: dict):
     """Admin: send the store-idle digest right now (respects SMTP config; suppressed in preview)."""
     await _require_admin(str(data.get("employee_id") or ""))
     return await fire_digest(force=True)
+
+
+@router.get("/escalations/preview")
+async def escalations_preview(employee_id: str = Query(...)):
+    """Admin: see which stores' directors would be pinged about OVERDUE (2x-idle) leads."""
+    await _require_admin(employee_id)
+    d = await build_escalations()
+    return {"total_escalated": d["total_escalated"], "pending": d["pending"],
+            "recipients": [{"email": r["email"], "director_id": r["director_id"], "branch": r["branch"], "count": r["count"]} for r in d["recipients"]]}
+
+
+@router.post("/send-escalations")
+async def send_escalations_now(data: dict):
+    """Admin: run the OVERDUE escalation now — mark escalated leads and email each store's director."""
+    await _require_admin(str(data.get("employee_id") or ""))
+    return await fire_escalations(force=True)

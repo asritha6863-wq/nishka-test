@@ -30,6 +30,11 @@ LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB per design photo
 
+DEFAULT_WISH_TEMPLATES = {
+    "birthday": "Dear {name}, warmest birthday wishes from all of us at Nishka Jewellery! 🎉 May your day sparkle as bright as you do. We'd love to welcome you to the store for a special treat.",
+    "anniversary": "Dear {name}, happy anniversary from Nishka Jewellery! 💛 Wishing you many more years of togetherness — come celebrate with something special from us.",
+}
+
 
 def _now_iso():
     return datetime.now(timezone.utc).isoformat()
@@ -57,6 +62,7 @@ async def get_crm_settings() -> dict:
         "score_cutoffs": {**DEFAULT_SCORE_CUTOFFS, **(doc.get("score_cutoffs") or {})},
         "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(doc.get("store_idle_days") or {})},
         "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
+        "wish_templates": {**DEFAULT_WISH_TEMPLATES, **(doc.get("wish_templates") or {})},
     }
 
 
@@ -194,10 +200,12 @@ async def get_store_idle_leads(scope_match: dict = None) -> dict:
         if idle >= threshold:
             lead["idle_days"] = idle
             lead["idle_threshold"] = threshold
+            lead["escalation_threshold"] = threshold * 2
+            lead["escalated"] = idle >= threshold * 2
             lead["store_stage_label"] = STORE_STAGE_LABELS.get(ss, ss)
             out.append(lead)
-    out.sort(key=lambda l: (l["idle_days"] - l["idle_threshold"]), reverse=True)
-    return {"leads": out, "total": len(out), "thresholds": idle_days}
+    out.sort(key=lambda l: (l.get("escalated", False), l["idle_days"] - l["idle_threshold"]), reverse=True)
+    return {"leads": out, "total": len(out), "escalated": sum(1 for l in out if l.get("escalated")), "thresholds": idle_days}
 
 # Validation helpers
 NAME_REGEX = re.compile(r'^[A-Za-z\s\.\,\-\']+$')
@@ -237,6 +245,7 @@ async def list_contacts(
     branch: str = Query(None),
     country: str = Query(None),
     search: str = Query(None),
+    occasion: str = Query(None),
     sort: str = Query("recent"),
     employee_id: str = Query(None),
     skip: int = 0,
@@ -255,6 +264,14 @@ async def list_contacts(
             {"email": {"$regex": search, "$options": "i"}},
             {"identity_no": {"$regex": search, "$options": "i"}},
         ]})
+    if occasion == "birthday":
+        and_parts.append({"dob_md": {"$nin": ["", None]}})
+    elif occasion == "anniversary":
+        and_parts.append({"special_day_md": {"$nin": ["", None]}})
+    elif occasion == "upcoming":
+        _today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+        _mds = [f"{(_today + timedelta(days=i)).month:02d}-{(_today + timedelta(days=i)).day:02d}" for i in range(0, 8)]
+        and_parts.append({"$or": [{"dob_md": {"$in": _mds}}, {"special_day_md": {"$in": _mds}}]})
     # Own / Store / All privacy — contacts are owned via created_by.
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"])
@@ -265,7 +282,9 @@ async def list_contacts(
     sort_map = {"recent": ("updated_at", -1), "name": ("name", 1), "country": ("country", 1)}
     sk, sd = sort_map.get(sort, ("updated_at", -1))
     total = await db[CONTACTS_COL].count_documents(query)
-    contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort(sk, sd).skip(skip).limit(limit).to_list(limit)
+    # Stable tie-breaker on contact_id so skip-based paging never overlaps when
+    # many rows share the same sort value (e.g. bulk imports set one updated_at).
+    contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort([(sk, sd), ("contact_id", 1)]).skip(skip).limit(limit).to_list(limit)
     return {"contacts": contacts, "total": total}
 
 
@@ -372,6 +391,9 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     q = {"$and": [has_occasion, sf]} if sf else has_occasion
     contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(5000)
 
+    settings = await get_crm_settings()
+    templates = settings["wish_templates"]
+
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     md_offset = {}
     for i in range(0, max(0, days) + 1):
@@ -383,9 +405,12 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
         if off is None:
             return None
         base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "dob", "special_day")}
+        nm = (c.get("name") or "").strip()
+        first = nm.split()[0].title() if nm else "there"
         base.update({
             "occasion_type": otype, "occasion_md": md, "days_until": off,
             "when": "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days"),
+            "wish_message": (templates.get(otype) or "").replace("{name}", first),
         })
         return base
 
@@ -889,6 +914,7 @@ async def crm_get_settings():
         "score_weights": DEFAULT_SCORE_WEIGHTS,
         "score_cutoffs": DEFAULT_SCORE_CUTOFFS,
         "store_idle_days": DEFAULT_STORE_IDLE_DAYS,
+        "wish_templates": DEFAULT_WISH_TEMPLATES,
     }
     return s
 
@@ -928,6 +954,12 @@ async def crm_update_settings(data: dict):
         update["store_idle_digest"] = {
             "enabled": bool(dg.get("enabled", True)),
             "hour_uae": max(0, min(23, int(dg.get("hour_uae", 9) or 9))),
+        }
+    if isinstance(data.get("wish_templates"), dict):
+        wt = data["wish_templates"]
+        update["wish_templates"] = {
+            "birthday": (str(wt.get("birthday") or "").strip() or DEFAULT_WISH_TEMPLATES["birthday"])[:1000],
+            "anniversary": (str(wt.get("anniversary") or "").strip() or DEFAULT_WISH_TEMPLATES["anniversary"])[:1000],
         }
     update["updated_at"] = _now_iso()
     await db[SETTINGS_COL].update_one({"_id": "crm_settings"}, {"$set": update}, upsert=True)
@@ -1410,6 +1442,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     to_insert, existing_hits, invalid = [], [], 0
     seen_phones, seen_ids = set(), set()
     phone_missing = 0
+    report = []  # per-row outcomes for the downloadable duplicate/skip report
 
     for i, row in enumerate(rows):
         name = pick(row, "name", "customer name", "full name").upper().strip()
@@ -1419,6 +1452,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
             name = (first + " " + last).upper().strip()
         if not name:
             invalid += 1
+            report.append({"row": i + 1, "name": "", "phone": "", "identity_no": "", "national_id": "", "status": "Skipped", "reason": "Missing customer name"})
             continue
         mapped = {
             "name": name, "first_name": first, "last_name": last,
@@ -1440,14 +1474,26 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         extra = _contact_fields_from(mapped)
         pn, idn, nid = extra["phone_norm"], extra["identity_no"], extra["national_id"]
         id_keys = [x for x in (idn, nid) if x]
+        report_row = {"row": i + 1, "name": name, "phone": mapped.get("phone", ""),
+                      "cleaned_phone": extra["phone"], "identity_no": idn, "national_id": nid}
+
+        dupe_reason = ""
+        if pn and pn in existing_phones:
+            dupe_reason = "Already in directory (phone)"
+        elif pn and pn in seen_phones:
+            dupe_reason = "Duplicate phone within this file"
+        elif any(k in existing_ids for k in id_keys):
+            dupe_reason = "Already in directory (Identity/National ID)"
+        elif any(k in seen_ids for k in id_keys):
+            dupe_reason = "Duplicate Identity/National ID within this file"
+        if dupe_reason:
+            existing_hits.append(name)
+            report.append({**report_row, "status": "Skipped", "reason": dupe_reason})
+            continue
+
         if not extra["phone"]:
             phone_missing += 1
-
-        is_dupe = (pn and (pn in existing_phones or pn in seen_phones)) or \
-                  any(k in existing_ids or k in seen_ids for k in id_keys)
-        if is_dupe:
-            existing_hits.append(name)
-            continue
+            report.append({**report_row, "status": "Imported", "reason": "No valid phone number"})
 
         if pn:
             seen_phones.add(pn)
@@ -1485,6 +1531,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         "invalid": invalid,
         "phone_missing": phone_missing,
         "replaced": replaced_count,
+        "report": report[:5000],
         "errors": errors,
         "total_rows": len(rows),
         "branch": br,

@@ -47,7 +47,7 @@ const waLink = (phone?: string) => {
   if (d.length < 8) return '';
   return 'https://wa.me/' + d;
 };
-const openWhatsApp = (phone?: string) => { const l = waLink(phone); if (l) Linking.openURL(l); };
+const openWhatsApp = (phone?: string, text?: string) => { const l = waLink(phone); if (l) Linking.openURL(l + (text ? '?text=' + encodeURIComponent(text) : '')); };
 // Days a lead has been open (since created)
 const leadAgeDays = (l: any) => {
   const c = l?.created_at || l?.updated_at;
@@ -439,6 +439,14 @@ export default function CRMPage() {
   const [importMonth, setImportMonth] = useState('');
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState('');
+  const [importReport, setImportReport] = useState<any[]>([]);
+  // Contacts server-side search + paging
+  const CONTACT_PAGE = 50;
+  const [contactsTotal, setContactsTotal] = useState(0);
+  const [contactSearch, setContactSearch] = useState('');
+  const [contactOccasion, setContactOccasion] = useState('');
+  const [contactSkip, setContactSkip] = useState(0);
+  const contactSearchTimer = React.useRef<any>(null);
   // Bulk-clear customers (managers/admins)
   const [showClearModal, setShowClearModal] = useState(false);
   const [clearMode, setClearMode] = useState<'branch' | 'all'>('branch');
@@ -499,11 +507,13 @@ export default function CRMPage() {
 
       const [leadsRes, contactsRes, brRes] = await Promise.all([
         api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
-        api.get(`/crm/contacts?limit=200${q ? '&' + q : ''}`),
+        api.get(`/crm/contacts?limit=${CONTACT_PAGE}&skip=0${q ? '&' + q : ''}`),
         api.get('/branches'),
       ]);
       setLeads(leadsRes.data.leads || []);
       setContacts(contactsRes.data.contacts || []);
+      setContactsTotal(contactsRes.data.total || 0);
+      setContactSkip(0);
       setBranches(Array.isArray(brRes.data) ? brRes.data : []);
 
       // pt.130 — idle-lead alerts (untouched 3+ days); pt.132 — store-idle nudge
@@ -791,6 +801,7 @@ export default function CRMPage() {
         const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
         const d = res.data;
         setImportResult(`Imported ${d.created} customer${d.created === 1 ? '' : 's'}. ${d.replaced ? d.replaced + ' replaced · ' : ''}${d.existing || 0} duplicate${(d.existing || 0) === 1 ? '' : 's'} skipped · ${d.phone_missing || 0} without a valid phone (of ${d.total_rows || 0} rows).`);
+        setImportReport(d.report || []);
         load();
       } catch (err: any) { setImportResult('Import failed: ' + (err?.response?.data?.detail || err?.message || 'error')); }
       finally { setImportBusy(false); }
@@ -816,6 +827,43 @@ export default function CRMPage() {
       load();
     } catch (err: any) { setClearResult('Failed: ' + (err?.response?.data?.detail || err?.message || 'error')); }
     finally { setClearBusy(false); }
+  };
+
+  const downloadImportReport = () => {
+    if (Platform.OS !== 'web' || !importReport.length) return;
+    const headers = ['Row', 'Name', 'Phone (source)', 'Phone (cleaned)', 'Identity No', 'National ID', 'Status', 'Reason'];
+    const esc = (v: any) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [headers.join(',')].concat(importReport.map((r: any) => [r.row, esc(r.name), esc(r.phone), r.cleaned_phone || '', r.identity_no || '', r.national_id || '', r.status || '', esc(r.reason)].join(',')));
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'crm_import_report_' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.click(); URL.revokeObjectURL(url);
+  };
+
+  const loadContactsPage = async (skip = 0, search = contactSearch, occ = contactOccasion) => {
+    const params = new URLSearchParams();
+    params.set('limit', String(CONTACT_PAGE));
+    params.set('skip', String(skip));
+    if (user?.employee_id) params.set('employee_id', user.employee_id);
+    if (search) params.set('search', search);
+    if (occ) params.set('occasion', occ);
+    try {
+      const res = await api.get(`/crm/contacts?${params.toString()}`);
+      setContacts(res.data.contacts || []);
+      setContactsTotal(res.data.total || 0);
+      setContactSkip(skip);
+    } catch { /* silent */ }
+  };
+  const onContactSearch = (v: string) => {
+    setContactSearch(v);
+    if (contactSearchTimer.current) clearTimeout(contactSearchTimer.current);
+    contactSearchTimer.current = setTimeout(() => loadContactsPage(0, v, contactOccasion), 350);
+  };
+  const setOccasionFilter = (occ: string) => {
+    const next = contactOccasion === occ ? '' : occ;
+    setContactOccasion(next);
+    loadContactsPage(0, contactSearch, next);
   };
 
   if (loading) {
@@ -951,14 +999,40 @@ export default function CRMPage() {
 
         {tab === 'contacts' && (
           <View style={styles.section}>
+            <View style={styles.contactSearchRow}>
+              <Ionicons name="search" size={16} color={Colors.textSecondary} />
+              <TextInput
+                style={styles.contactSearchInput}
+                value={contactSearch}
+                onChangeText={onContactSearch}
+                placeholder="Search name, phone, email, ID…"
+                placeholderTextColor={Colors.textSecondary}
+                testID="crm-contact-search"
+              />
+              {contactSearch ? (
+                <TouchableOpacity onPress={() => onContactSearch('')} testID="crm-contact-search-clear"><Ionicons name="close-circle" size={16} color={Colors.textSecondary} /></TouchableOpacity>
+              ) : null}
+            </View>
+            <View style={styles.occFilterRow}>
+              {[['birthday', 'Birthday'], ['anniversary', 'Anniversary'], ['upcoming', 'Next 7 days']].map(([k, lbl]) => {
+                const on = contactOccasion === k;
+                return (
+                  <TouchableOpacity key={k} onPress={() => setOccasionFilter(k)} style={[styles.occFilterChip, on && styles.occFilterChipOn]} testID={`crm-contact-occasion-${k}`}>
+                    <Text style={[styles.occFilterChipText, on && { color: '#fff' }]}>{lbl}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             {canManage && (
-              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>
                 <TouchableOpacity onPress={openClearModal} style={styles.clearBtn} testID="crm-clear-contacts">
                   <Ionicons name="trash-outline" size={14} color="#EF4444" />
                   <Text style={styles.clearBtnText}>Clear customers</Text>
                 </TouchableOpacity>
               </View>
             )}
+            {!canManage && <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>}
             {contacts.map(c => (
               <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} testID={`contact-${c.contact_id}`}>
                 <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
@@ -971,7 +1045,18 @@ export default function CRMPage() {
                 <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
               </TouchableOpacity>
             ))}
-            {contacts.length === 0 && <Text style={styles.emptyText}>No contacts yet</Text>}
+            {contacts.length === 0 && <Text style={styles.emptyText}>No customers found</Text>}
+            {contactsTotal > CONTACT_PAGE && (
+              <View style={styles.pagerRow}>
+                <TouchableOpacity disabled={contactSkip <= 0} onPress={() => loadContactsPage(Math.max(0, contactSkip - CONTACT_PAGE))} style={[styles.pagerBtn, contactSkip <= 0 && styles.pagerBtnOff]} testID="crm-contact-prev">
+                  <Text style={[styles.pagerBtnText, contactSkip <= 0 && { color: '#B0B0C0' }]}>‹ Prev</Text>
+                </TouchableOpacity>
+                <Text style={styles.pagerLabel}>{contactsTotal ? contactSkip + 1 : 0}–{Math.min(contactSkip + CONTACT_PAGE, contactsTotal)} of {contactsTotal}</Text>
+                <TouchableOpacity disabled={contactSkip + CONTACT_PAGE >= contactsTotal} onPress={() => loadContactsPage(contactSkip + CONTACT_PAGE)} style={[styles.pagerBtn, (contactSkip + CONTACT_PAGE >= contactsTotal) && styles.pagerBtnOff]} testID="crm-contact-next">
+                  <Text style={[styles.pagerBtnText, (contactSkip + CONTACT_PAGE >= contactsTotal) && { color: '#B0B0C0' }]}>Next ›</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} testID="crm-add-contact">
               <Ionicons name="add" size={28} color="#fff" />
             </TouchableOpacity>
@@ -1037,6 +1122,12 @@ export default function CRMPage() {
             <TextInput style={styles.formInput} value={importMonth} onChangeText={setImportMonth} placeholder="YYYY-MM" testID="import-month" />
             {importResult ? (
               <Text testID="import-result" style={{ fontSize: 12, marginTop: 10, fontWeight: '600', color: importResult.startsWith('Imported') ? '#059669' : (importResult.includes('failed') || importResult.startsWith('Please')) ? '#DC2626' : Colors.textSecondary }}>{importResult}</Text>
+            ) : null}
+            {importReport.length > 0 && Platform.OS === 'web' ? (
+              <TouchableOpacity onPress={downloadImportReport} style={styles.reportDlBtn} testID="import-report-dl">
+                <Ionicons name="download-outline" size={14} color="#4361EE" />
+                <Text style={styles.reportDlText}>Download report ({importReport.length} rows)</Text>
+              </TouchableOpacity>
             ) : null}
             <TouchableOpacity style={[styles.submitBtn, importBusy && { opacity: 0.6 }]} disabled={importBusy} onPress={doImportContacts} testID="import-submit">
               <Text style={styles.submitBtnText}>{importBusy ? 'Importing…' : 'Choose File & Import'}</Text>
@@ -1438,7 +1529,7 @@ function OccasionRow({ x }: { x: any }) {
               <Ionicons name="call" size={11} color="#fff" />
               <Text style={styles.occWishText}>Call</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => openWhatsApp(x.phone)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => openWhatsApp(x.phone, x.wish_message)} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
               <Ionicons name="logo-whatsapp" size={11} color="#fff" />
               <Text style={styles.occWishText}>Wish</Text>
             </TouchableOpacity>
@@ -1541,18 +1632,24 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
       {/* pt.132 — Store-Idle Nudge: transferred leads stuck at a store step */}
       {sIdle.length > 0 && (
         <View style={styles.storeIdleCard} testID="crm-store-idle-alert">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
             <Ionicons name="storefront" size={20} color="#EA580C" />
             <Text style={styles.storeIdleTitle}>{sIdle.length} lead{sIdle.length > 1 ? 's' : ''} going cold at a store</Text>
+            {sIdle.filter((l: any) => l.escalated).length > 0 && (
+              <View style={styles.overduePill} testID="crm-store-overdue-count"><Text style={styles.overduePillText}>{sIdle.filter((l: any) => l.escalated).length} OVERDUE</Text></View>
+            )}
           </View>
-          <Text style={styles.idleAlertSub}>Stuck at one store step past its limit — move them forward.</Text>
+          <Text style={styles.idleAlertSub}>Stuck at one store step past its limit — move them forward. OVERDUE leads (past twice the limit) auto-notify the store director.</Text>
           {sIdle.slice(0, 5).map((l: any) => (
-            <TouchableOpacity key={l.lead_id} style={styles.idleRow} testID={`crm-store-idle-row-${l.lead_id}`} onPress={() => onOpenLead && onOpenLead(l)}>
+            <TouchableOpacity key={l.lead_id} style={[styles.idleRow, l.escalated && styles.idleRowEscalated]} testID={`crm-store-idle-row-${l.lead_id}`} onPress={() => onOpenLead && onOpenLead(l)}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.idleName} numberOfLines={1}>{l.title || l.contact_name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.idleName} numberOfLines={1}>{l.title || l.contact_name}</Text>
+                  {l.escalated && <View style={styles.overdueBadge} testID={`crm-overdue-badge-${l.lead_id}`}><Text style={styles.overdueBadgeText}>OVERDUE</Text></View>}
+                </View>
                 <Text style={styles.idleMeta} numberOfLines={1}>{l.store_stage_label || '-'} · {l.branch || '—'} · {l.assigned_to_name || 'Unassigned'}</Text>
               </View>
-              <View style={styles.storeIdleDaysBadge}><Text style={styles.idleDaysText}>{l.idle_days}d</Text><Text style={styles.storeIdleLimit}>limit {l.idle_threshold}d</Text></View>
+              <View style={[styles.storeIdleDaysBadge, l.escalated && { backgroundColor: '#DC2626' }]}><Text style={styles.idleDaysText}>{l.idle_days}d</Text><Text style={styles.storeIdleLimit}>limit {l.idle_threshold}d</Text></View>
             </TouchableOpacity>
           ))}
           {sIdle.length > 5 && <Text style={styles.storeIdleMore}>+{sIdle.length - 5} more</Text>}
@@ -2070,6 +2167,20 @@ const styles = StyleSheet.create({
   occCallBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#3B82F6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginTop: 4 },
   clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#EF4444' },
   clearBtnText: { color: '#EF4444', fontSize: 12, fontWeight: '700' },
+  contactSearchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 10 },
+  contactSearchInput: { flex: 1, fontSize: 14, color: Colors.textPrimary, padding: 0 },
+  occFilterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
+  occFilterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },
+  occFilterChipOn: { backgroundColor: '#A855F7', borderColor: '#A855F7' },
+  occFilterChipText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  contactTotalText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginBottom: 8 },
+  pagerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 12, marginBottom: 4 },
+  pagerBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },
+  pagerBtnOff: { backgroundColor: '#F3F4F6' },
+  pagerBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
+  pagerLabel: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
+  reportDlBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, backgroundColor: '#EEF2FF' },
+  reportDlText: { color: '#4361EE', fontSize: 12, fontWeight: '700' },
   occWishText: { color: '#fff', fontSize: 10, fontWeight: '700' },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
@@ -2159,4 +2270,9 @@ const styles = StyleSheet.create({
   storeIdleDaysBadge: { backgroundColor: '#EA580C', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, alignItems: 'center' },
   storeIdleLimit: { fontSize: 8, color: '#FFE4CC', marginTop: 1 },
   storeIdleMore: { fontSize: 12, color: '#9A3412', fontWeight: '700', marginTop: 6 },
+  overduePill: { backgroundColor: '#DC2626', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2 },
+  overduePillText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  overdueBadge: { backgroundColor: '#DC2626', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 },
+  overdueBadgeText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  idleRowEscalated: { backgroundColor: '#FEF2F2', borderLeftWidth: 3, borderLeftColor: '#DC2626', borderRadius: 6 },
 });
