@@ -48,6 +48,18 @@ const waLink = (phone?: string) => {
   return 'https://wa.me/' + d;
 };
 const openWhatsApp = (phone?: string, text?: string) => { const l = waLink(phone); if (l) Linking.openURL(l + (text ? '?text=' + encodeURIComponent(text) : '')); };
+// Cross-platform confirm/alert (RN Alert.alert is a no-op on react-native-web)
+const uiConfirm = (title: string, message: string, onConfirm: () => void) => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.confirm(message ? `${title}\n\n${message}` : title)) onConfirm();
+  } else {
+    Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: 'OK', onPress: onConfirm }]);
+  }
+};
+const uiAlert = (title: string, message?: string) => {
+  if (Platform.OS === 'web') { if (typeof window !== 'undefined') window.alert(message ? `${title}\n\n${message}` : title); }
+  else Alert.alert(title, message || '');
+};
 // Days a lead has been open (since created)
 const leadAgeDays = (l: any) => {
   const c = l?.created_at || l?.updated_at;
@@ -506,6 +518,15 @@ export default function CRMPage() {
   const [unmatchedSkip, setUnmatchedSkip] = useState(0);
   const [unmatchedTotal, setUnmatchedTotal] = useState(0);
   const [unmatchedLoading, setUnmatchedLoading] = useState(false);
+  // pt.140 — tier alerts, campaign log, auto-match, milestone follow-up
+  const [tierChanges, setTierChanges] = useState<any>(null);
+  const [offerCampaign, setOfferCampaign] = useState<any>(null);
+  const [offerTab, setOfferTab] = useState<'send' | 'log'>('send');
+  const [autoLinkPct, setAutoLinkPct] = useState(90);
+  const [autoLinking, setAutoLinking] = useState(false);
+  const [followupModal, setFollowupModal] = useState<{ id: string; name: string } | null>(null);
+  const [followupNote, setFollowupNote] = useState('');
+  const [followupDate, setFollowupDate] = useState('');
 
   const load = useCallback(async () => {
     const eid = user?.employee_id || '';
@@ -553,6 +574,7 @@ export default function CRMPage() {
         setMilestones(msRes.data);
         setVipLb(vlbRes.data);
       } catch { setMilestones(null); setVipLb(null); }
+      try { const tc = await api.get(`/crm/tier-changes${q ? '?' + q : ''}`); setTierChanges(tc.data); } catch { setTierChanges(null); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -921,18 +943,19 @@ export default function CRMPage() {
     loadVipLb(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`);
   };
 
-  // pt.139 — VIP outreach guided queue
+  // pt.139/140 — VIP outreach guided queue + campaign log
   const openVipOffer = async () => {
     const eid = user?.employee_id || '';
     try {
-      const [lr, sr] = await Promise.all([
-        api.get(`/crm/contacts?segment=vip&sort=value&limit=1000${eid ? '&employee_id=' + encodeURIComponent(eid) : ''}`),
+      const [camp, sr] = await Promise.all([
+        api.get(`/crm/offer-campaign${eid ? '?employee_id=' + encodeURIComponent(eid) : ''}`),
         api.get('/crm/settings'),
       ]);
-      const list = (lr.data.contacts || []).filter((c: any) => c.phone);
-      if (!list.length) { Alert.alert('No VIP customers', 'No VIP customers with a phone number in your view.'); return; }
+      if ((camp.data?.vip_total || 0) === 0) { uiAlert('No VIP customers', 'No VIP customers in your view yet.'); return; }
+      setOfferCampaign(camp.data);
       setOfferText(sr.data?.offer_template || '');
-      setOfferQueue(list); setOfferIdx(0); setOfferModal(true);
+      const pending = (camp.data.pending || []).filter((c: any) => c.phone);
+      setOfferQueue(pending); setOfferIdx(0); setOfferTab('send'); setOfferModal(true);
     } catch { /* silent */ }
   };
   const offerMsgFor = (c: any) => {
@@ -945,8 +968,55 @@ export default function CRMPage() {
     try { await api.post('/crm/contacts/offer-sent', { contact_id: c.contact_id, employee_id: user?.employee_id }); } catch { /* silent */ }
     setTimeout(() => setOfferIdx(i => i + 1), 300);
   };
+  const toggleReplied = async (cid: string, replied: boolean) => {
+    try {
+      await api.post('/crm/contacts/offer-replied', { contact_id: cid, employee_id: user?.employee_id, replied });
+      const eid = user?.employee_id || '';
+      const camp = await api.get(`/crm/offer-campaign${eid ? '?employee_id=' + encodeURIComponent(eid) : ''}`);
+      setOfferCampaign(camp.data);
+    } catch { /* silent */ }
+  };
 
-  // pt.139 — unmatched cleanup
+  // pt.140 — tier-change alerts
+  const ackTierChanges = async (eventKey?: string) => {
+    try {
+      await api.post('/crm/tier-changes/ack', eventKey ? { employee_id: user?.employee_id, event_key: eventKey } : { employee_id: user?.employee_id, all: true });
+      const eid = user?.employee_id || '';
+      const tc = await api.get(`/crm/tier-changes${eid ? '?employee_id=' + encodeURIComponent(eid) : ''}`);
+      setTierChanges(tc.data);
+    } catch { /* silent */ }
+  };
+
+  // pt.140 — milestone follow-up
+  const saveFollowup = async () => {
+    if (!followupModal || !followupNote.trim()) { uiAlert('Note required', 'Please enter a follow-up note.'); return; }
+    try {
+      await api.post(`/crm/contacts/${followupModal.id}/followup`, { employee_id: user?.employee_id, note: followupNote.trim(), date: followupDate });
+      setFollowupModal(null); setFollowupNote(''); setFollowupDate('');
+      load();
+    } catch (e: any) { uiAlert('Error', e?.response?.data?.detail || 'Failed to save'); }
+  };
+
+  // pt.140 — auto-link strong matches
+  const autoLink = async () => {
+    setAutoLinking(true);
+    const eid = user?.employee_id || '';
+    try {
+      const pre = await api.post('/crm/contacts/auto-link', { employee_id: eid, preview: true, threshold: autoLinkPct });
+      setAutoLinking(false);
+      if (!pre.data.count) { uiAlert('No strong matches', `No customers have a ${autoLinkPct}%+ confident match right now.`); return; }
+      const sample = (pre.data.sample || []).slice(0, 5).map((s: any) => `• ${s.name} → ${s.sales_name} (${s.match_pct}%)`).join('\n');
+      uiConfirm(`Link ${pre.data.count} customer(s)?`, `${pre.data.count} customer(s) have a ${autoLinkPct}%+ match. Link them all as aliases (keeping their real names)?\n\n${sample}${pre.data.count > 5 ? '\n…and more' : ''}`, async () => {
+        try {
+          const c = await api.post('/crm/contacts/auto-link', { employee_id: eid, preview: false, threshold: autoLinkPct });
+          uiAlert('Done', `Linked ${c.data.linked} customer(s)${c.data.tier_upgrades ? ` · ${c.data.tier_upgrades} new VIP/Elite` : ''}.`);
+          loadUnmatched(0);
+        } catch (e: any) { uiAlert('Error', e?.response?.data?.detail || 'Failed'); }
+      });
+    } catch (e: any) { setAutoLinking(false); uiAlert('Error', e?.response?.data?.detail || 'Failed'); }
+  };
+
+  // pt.140 — unmatched cleanup
   const openUnmatched = () => { setUnmatchedModal(true); loadUnmatched(0); };
   const loadUnmatched = async (skip = 0) => {
     setUnmatchedLoading(true);
@@ -959,7 +1029,7 @@ export default function CRMPage() {
   };
   const linkSales = async (cid: string, salesName: string, mode: string) => {
     try { await api.post(`/crm/contacts/${cid}/link-sales`, { employee_id: user?.employee_id, sales_name: salesName, mode }); loadUnmatched(unmatchedSkip); }
-    catch (e: any) { Alert.alert('Error', e?.response?.data?.detail || 'Failed to link'); }
+    catch (e: any) { uiAlert('Error', e?.response?.data?.detail || 'Failed to link'); }
   };
   const dismissUnmatched = async (cid: string) => {
     try { await api.post(`/crm/contacts/${cid}/dismiss-unmatched`, { employee_id: user?.employee_id, ignored: true }); loadUnmatched(unmatchedSkip); } catch { /* silent */ }
@@ -1041,7 +1111,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} milestones={milestones} vipLb={vipLb} onNavVipLbMonth={navVipLbMonth} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} milestones={milestones} vipLb={vipLb} onNavVipLbMonth={navVipLbMonth} tierChanges={tierChanges} onAckTier={ackTierChanges} onLogFollowup={(id: string, name: string) => { setFollowupModal({ id, name }); setFollowupNote(''); setFollowupDate(''); }} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -1240,36 +1310,77 @@ export default function CRMPage() {
               <TouchableOpacity onPress={() => setOfferModal(false)} testID="crm-vip-offer-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
             <ScrollView>
-              <Text style={styles.offerHint}>Send a personalised WhatsApp offer to each VIP customer, one at a time. Edit the message, send, then it advances.</Text>
-              <Text style={styles.formLabel}>Offer message ({'{name}'} = first name)</Text>
-              <TextInput style={[styles.formInput, { height: 90, textAlignVertical: 'top' }]} value={offerText} onChangeText={setOfferText} multiline placeholder="Offer message…" testID="crm-vip-offer-text" />
-              {offerIdx >= offerQueue.length ? (
-                <View style={styles.offerDone}><Ionicons name="checkmark-circle" size={28} color="#16A34A" /><Text style={styles.offerDoneTxt}>All done — reached {offerQueue.length} VIP customers!</Text></View>
+              {offerCampaign && (
+                <View style={styles.offerStatsRow} testID="crm-offer-stats">
+                  <View style={[styles.offerStat, { backgroundColor: '#F0FDF4' }]}><Text style={[styles.offerStatNum, { color: '#16A34A' }]}>{offerCampaign.sent_count}</Text><Text style={styles.offerStatLbl}>Messaged</Text></View>
+                  <View style={[styles.offerStat, { backgroundColor: '#EFF6FF' }]}><Text style={[styles.offerStatNum, { color: '#2563EB' }]}>{offerCampaign.replied_count}</Text><Text style={styles.offerStatLbl}>Replied</Text></View>
+                  <View style={[styles.offerStat, { backgroundColor: '#FEF3C7' }]}><Text style={[styles.offerStatNum, { color: '#B45309' }]}>{offerCampaign.pending_count}</Text><Text style={styles.offerStatLbl}>Pending</Text></View>
+                </View>
+              )}
+              <View style={styles.offerTabRow}>
+                <TouchableOpacity onPress={() => setOfferTab('send')} style={[styles.offerTab, offerTab === 'send' && styles.offerTabOn]} testID="crm-offer-tab-send"><Text style={[styles.offerTabTxt, offerTab === 'send' && { color: '#fff' }]}>Send queue ({offerQueue.length})</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => setOfferTab('log')} style={[styles.offerTab, offerTab === 'log' && styles.offerTabOn]} testID="crm-offer-tab-log"><Text style={[styles.offerTabTxt, offerTab === 'log' && { color: '#fff' }]}>Campaign log</Text></TouchableOpacity>
+              </View>
+              {offerTab === 'send' ? (
+                <>
+                  <Text style={styles.formLabel}>Offer message ({'{name}'} = first name)</Text>
+                  <TextInput style={[styles.formInput, { height: 84, textAlignVertical: 'top' }]} value={offerText} onChangeText={setOfferText} multiline placeholder="Offer message…" testID="crm-vip-offer-text" />
+                  {offerQueue.length === 0 ? (
+                    <View style={styles.offerDone}><Ionicons name="checkmark-circle" size={28} color="#16A34A" /><Text style={styles.offerDoneTxt}>Every VIP has been messaged this month. Nice work!</Text></View>
+                  ) : offerIdx >= offerQueue.length ? (
+                    <View style={styles.offerDone}><Ionicons name="checkmark-circle" size={28} color="#16A34A" /><Text style={styles.offerDoneTxt}>All done — reached {offerQueue.length} VIP customers!</Text></View>
+                  ) : (
+                    (() => {
+                      const c = offerQueue[offerIdx];
+                      return (
+                        <View style={styles.offerCard} testID="crm-vip-offer-card">
+                          <Text style={styles.offerCounter}>Customer {offerIdx + 1} of {offerQueue.length} pending</Text>
+                          <View style={styles.contactNameRow}>
+                            <Text style={styles.offerName}>{c.name}</Text>
+                            <View style={styles.vipBadge}><Text style={styles.vipBadgeText}>★ {c.vip_tier || 'VIP'}</Text></View>
+                          </View>
+                          <Text style={styles.offerMeta}>{c.phone} · {c.branch || '—'}</Text>
+                          <Text style={styles.offerValue}>{crmMoney(c.total_value)} lifetime</Text>
+                          <View style={styles.offerPreview}><Text style={styles.offerPreviewTxt}>{offerMsgFor(c)}</Text></View>
+                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                            <TouchableOpacity style={styles.offerSendBtn} onPress={() => sendOffer(c)} testID="crm-vip-offer-send">
+                              <Ionicons name="logo-whatsapp" size={16} color="#fff" />
+                              <Text style={styles.offerSendTxt}>Send & next</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.offerSkipBtn} onPress={() => setOfferIdx(i => i + 1)} testID="crm-vip-offer-skip">
+                              <Text style={styles.offerSkipTxt}>Skip</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    })()
+                  )}
+                </>
               ) : (
-                (() => {
-                  const c = offerQueue[offerIdx];
-                  return (
-                    <View style={styles.offerCard} testID="crm-vip-offer-card">
-                      <Text style={styles.offerCounter}>Customer {offerIdx + 1} of {offerQueue.length}</Text>
-                      <View style={styles.contactNameRow}>
-                        <Text style={styles.offerName}>{c.name}</Text>
-                        <View style={styles.vipBadge}><Text style={styles.vipBadgeText}>★ {c.vip_tier || 'VIP'}</Text></View>
+                <View testID="crm-offer-log">
+                  {[['replied', '✓ Replied', '#2563EB', true], ['sent', 'Messaged — awaiting reply', '#16A34A', true], ['pending', 'Not yet messaged', '#B45309', false]].map(([key, label, color, withReply]: any) => {
+                    const list = (offerCampaign?.[key] || []).slice(0, 40);
+                    if (!list.length) return null;
+                    return (
+                      <View key={key}>
+                        <Text style={[styles.offerLogGroup, { color }]}>{label} ({(offerCampaign?.[key] || []).length})</Text>
+                        {list.map((c: any) => (
+                          <View key={c.contact_id} style={styles.offerLogRow} testID={`crm-offer-log-${c.contact_id}`}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.offerLogName} numberOfLines={1}>{c.name} <Text style={styles.offerLogTier}>{c.vip_tier || 'VIP'}</Text></Text>
+                              <Text style={styles.offerLogMeta}>{c.offer?.by_name ? 'by ' + c.offer.by_name : ''}{c.offer?.replied ? ' · replied' : ''}</Text>
+                            </View>
+                            {withReply && (c.offer?.replied ? (
+                              <TouchableOpacity onPress={() => toggleReplied(c.contact_id, false)} style={styles.unreplyBtn} testID={`crm-offer-unreply-${c.contact_id}`}><Text style={styles.unreplyTxt}>Undo</Text></TouchableOpacity>
+                            ) : (
+                              <TouchableOpacity onPress={() => toggleReplied(c.contact_id, true)} style={styles.replyBtn} testID={`crm-offer-reply-${c.contact_id}`}><Text style={styles.replyTxt}>Mark replied</Text></TouchableOpacity>
+                            ))}
+                          </View>
+                        ))}
                       </View>
-                      <Text style={styles.offerMeta}>{c.phone} · {c.branch || '—'}</Text>
-                      <Text style={styles.offerValue}>{crmMoney(c.total_value)} lifetime{c.last_offer ? ' · ✓ offer already sent' : ''}</Text>
-                      <View style={styles.offerPreview}><Text style={styles.offerPreviewTxt}>{offerMsgFor(c)}</Text></View>
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <TouchableOpacity style={styles.offerSendBtn} onPress={() => sendOffer(c)} testID="crm-vip-offer-send">
-                          <Ionicons name="logo-whatsapp" size={16} color="#fff" />
-                          <Text style={styles.offerSendTxt}>Send & next</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.offerSkipBtn} onPress={() => setOfferIdx(i => i + 1)} testID="crm-vip-offer-skip">
-                          <Text style={styles.offerSkipTxt}>Skip</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })()
+                    );
+                  })}
+                </View>
               )}
               <View style={{ height: 30 }} />
             </ScrollView>
@@ -1287,6 +1398,20 @@ export default function CRMPage() {
             </View>
             <ScrollView>
               <Text style={styles.offerHint}>These customers have no purchases linked from the sales upload — usually a small name difference. Pick the correct sales record to link their spend, or mark as no match.</Text>
+              <View style={styles.autoLinkBar}>
+                <Ionicons name="flash" size={15} color="#4361EE" />
+                <Text style={styles.autoLinkLbl}>Auto-link at</Text>
+                <View style={styles.autoLinkPctRow}>
+                  {[95, 90, 85, 80].map(p => (
+                    <TouchableOpacity key={p} onPress={() => setAutoLinkPct(p)} style={[styles.autoLinkPct, autoLinkPct === p && styles.autoLinkPctOn]} testID={`crm-autolink-pct-${p}`}>
+                      <Text style={[styles.autoLinkPctTxt, autoLinkPct === p && { color: '#fff' }]}>{p}%+</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity onPress={autoLink} disabled={autoLinking} style={styles.autoLinkBtn} testID="crm-autolink-btn">
+                  <Text style={styles.autoLinkBtnTxt}>{autoLinking ? '…' : 'Auto-link all'}</Text>
+                </TouchableOpacity>
+              </View>
               {unmatchedLoading ? (
                 <ActivityIndicator color={Colors.primary} style={{ marginVertical: 20 }} />
               ) : unmatched.length === 0 ? (
@@ -1314,7 +1439,7 @@ export default function CRMPage() {
                           <TouchableOpacity onPress={() => linkSales(c.contact_id, s.sales_name, 'alias')} style={styles.linkBtn} testID={`crm-unmatched-link-${c.contact_id}-${si}`}>
                             <Text style={styles.linkBtnTxt}>Link</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity onPress={() => Alert.alert('Rename customer?', `Rename this customer to "${s.sales_name}"?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Rename', onPress: () => linkSales(c.contact_id, s.sales_name, 'rename') }])} style={styles.renameBtn} testID={`crm-unmatched-rename-${c.contact_id}-${si}`}>
+                          <TouchableOpacity onPress={() => uiConfirm('Rename customer?', `Rename this customer to "${s.sales_name}"?`, () => linkSales(c.contact_id, s.sales_name, 'rename'))} style={styles.renameBtn} testID={`crm-unmatched-rename-${c.contact_id}-${si}`}>
                             <Text style={styles.renameBtnTxt}>Rename</Text>
                           </TouchableOpacity>
                         </View>
@@ -1329,6 +1454,28 @@ export default function CRMPage() {
               )}
               <View style={{ height: 30 }} />
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* pt.140 — Milestone follow-up log */}
+      <Modal visible={!!followupModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '60%' }]} testID="crm-followup-modal">
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>Log follow-up</Text>
+                <Text style={styles.offerMeta}>{followupModal?.name}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setFollowupModal(null)} testID="crm-followup-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <Text style={styles.formLabel}>Note</Text>
+            <TextInput style={[styles.formInput, { height: 74, textAlignVertical: 'top' }]} value={followupNote} onChangeText={setFollowupNote} multiline placeholder="e.g. Call about the new bridal collection" testID="crm-followup-note" />
+            <Text style={styles.formLabel}>Reminder date (optional, YYYY-MM-DD)</Text>
+            <TextInput style={styles.formInput} value={followupDate} onChangeText={setFollowupDate} placeholder="2026-08-20" testID="crm-followup-date" />
+            <TouchableOpacity style={styles.followupSaveBtn} onPress={saveFollowup} testID="crm-followup-save">
+              <Text style={styles.followupSaveTxt}>Save follow-up</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -1948,7 +2095,7 @@ function VipLeaderboardPanel({ lb, onNavMonth }: { lb: any; onNavMonth?: (d: num
   );
 }
 
-function MilestonesPanel({ ms }: { ms: any }) {
+function MilestonesPanel({ ms, onLogFollowup }: { ms: any; onLogFollowup?: (id: string, name: string) => void }) {
   if (!ms || !(ms.milestones && ms.milestones.length)) return null;
   return (
     <View style={styles.milestoneCard} testID="crm-milestones-panel">
@@ -1960,13 +2107,12 @@ function MilestonesPanel({ ms }: { ms: any }) {
       {ms.milestones.slice(0, 6).map((m: any) => (
         <View key={m.contact_id} style={styles.milestoneRow} testID={`crm-milestone-row-${m.contact_id}`}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.milestoneName} numberOfLines={1}>{m.name}</Text>
-            <Text style={styles.milestoneMeta} numberOfLines={1}>{m.branch || '—'}{m.nationality ? ' · ' + m.nationality : ''}</Text>
+            <Text style={styles.milestoneName} numberOfLines={1}>{m.name}{m.has_followup ? '  ✓' : ''}</Text>
+            <Text style={styles.milestoneMeta} numberOfLines={1}>{crmMoney(m.total_value)} → {m.next_tier} · {crmMoney(m.gap)} to go</Text>
           </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={styles.milestoneTierTxt}>{crmMoney(m.total_value)} → {m.next_tier}</Text>
-            <Text style={styles.milestoneGapTxt}>{crmMoney(m.gap)} to go</Text>
-          </View>
+          <TouchableOpacity onPress={() => onLogFollowup && onLogFollowup(m.contact_id, m.name)} style={styles.followupBtn} testID={`crm-followup-btn-${m.contact_id}`}>
+            <Ionicons name="clipboard" size={15} color="#065F46" />
+          </TouchableOpacity>
           {m.phone ? (
             <TouchableOpacity onPress={() => openWhatsApp(m.phone, '')} style={styles.milestoneWaBtn} testID={`crm-milestone-wa-${m.contact_id}`}>
               <Ionicons name="logo-whatsapp" size={16} color="#fff" />
@@ -1979,7 +2125,32 @@ function MilestonesPanel({ ms }: { ms: any }) {
   );
 }
 
-function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished, milestones, vipLb, onNavVipLbMonth }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any; milestones?: any; vipLb?: any; onNavVipLbMonth?: (d: number) => void }) {
+function TierChangesPanel({ tc, onAck }: { tc: any; onAck?: (key?: string) => void }) {
+  if (!tc || !(tc.changes && tc.changes.length)) return null;
+  return (
+    <View style={styles.tierCard} testID="crm-tier-changes-panel">
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+          <Ionicons name="trending-up" size={18} color="#DB2777" />
+          <Text style={styles.tierTitle}>{tc.changes.length} new tier upgrade{tc.changes.length > 1 ? 's' : ''}</Text>
+        </View>
+        <TouchableOpacity onPress={() => onAck && onAck()} style={styles.tierAckAll} testID="crm-tier-ack-all"><Text style={styles.tierAckAllTxt}>Dismiss all</Text></TouchableOpacity>
+      </View>
+      <Text style={styles.tierSub}>Customers who crossed into a higher tier after the latest sales upload.</Text>
+      {tc.changes.slice(0, 10).map((e: any) => (
+        <View key={e.event_key} style={styles.tierRow} testID={`crm-tier-change-${e.contact_id}`}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.tierName} numberOfLines={1}>{e.name}</Text>
+            <Text style={styles.tierMeta}>{e.branch || '—'} · {e.from_tier || '—'} → {e.to_tier} · {crmMoney(e.value)}</Text>
+          </View>
+          <TouchableOpacity onPress={() => onAck && onAck(e.event_key)} testID={`crm-tier-dismiss-${e.contact_id}`} style={styles.tierDismiss}><Ionicons name="close" size={16} color="#9D174D" /></TouchableOpacity>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished, milestones, vipLb, onNavVipLbMonth, tierChanges, onAckTier, onLogFollowup }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any; milestones?: any; vipLb?: any; onNavVipLbMonth?: (d: number) => void; tierChanges?: any; onAckTier?: (key?: string) => void; onLogFollowup?: (id: string, name: string) => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
@@ -2007,11 +2178,14 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
       {/* Customer Master — "Reach out today" occasions panel */}
       {onGoOccasions && <OccasionsPanel data={occasions} onViewAll={onGoOccasions} onMark={onMarkWished} />}
 
+      {/* pt.140 — Tier change alerts */}
+      <TierChangesPanel tc={tierChanges} onAck={onAckTier} />
+
       {/* pt.139 — Store VIP leaderboard */}
       <VipLeaderboardPanel lb={vipLb} onNavMonth={onNavVipLbMonth} />
 
       {/* pt.139 — Spend milestones */}
-      <MilestonesPanel ms={milestones} />
+      <MilestonesPanel ms={milestones} onLogFollowup={onLogFollowup} />
 
       {/* pt.130 — Idle Leads alert: assigned leads untouched 3+ days */}
       {idle.length > 0 && (
@@ -2693,6 +2867,43 @@ const styles = StyleSheet.create({
   renameBtn: { borderWidth: 1, borderColor: '#C04365', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6 },
   renameBtnTxt: { fontSize: 11, fontWeight: '700', color: '#C04365' },
   suggestNone: { fontSize: 12, color: '#94A3B8', fontStyle: 'italic', marginTop: 4 },
+  tierCard: { backgroundColor: '#FDF2F8', borderWidth: 1, borderColor: '#FBCFE8', borderRadius: 12, padding: 14, marginBottom: 16 },
+  tierTitle: { fontSize: 15, fontWeight: '800', color: '#9D174D' },
+  tierSub: { fontSize: 11, color: '#9D174D', marginBottom: 8 },
+  tierAckAll: { paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: '#F9A8D4', borderRadius: 6, backgroundColor: '#fff' },
+  tierAckAllTxt: { fontSize: 11, fontWeight: '700', color: '#9D174D' },
+  tierRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#FBCFE8' },
+  tierName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  tierMeta: { fontSize: 11, color: '#94A3B8' },
+  tierDismiss: { padding: 4 },
+  followupBtn: { backgroundColor: '#D1FAE5', borderRadius: 6, padding: 6 },
+  offerStatsRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  offerStat: { flex: 1, borderRadius: 8, padding: 8, alignItems: 'center' },
+  offerStatNum: { fontSize: 16, fontWeight: '800' },
+  offerStatLbl: { fontSize: 9, color: '#64748B', textTransform: 'uppercase', fontWeight: '700' },
+  offerTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  offerTab: { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#fff', alignItems: 'center' },
+  offerTabOn: { backgroundColor: '#C04365', borderColor: '#C04365' },
+  offerTabTxt: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  offerLogGroup: { fontSize: 12, fontWeight: '800', marginTop: 8, marginBottom: 2 },
+  offerLogRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  offerLogName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  offerLogTier: { fontSize: 9, fontWeight: '800', color: '#B45309' },
+  offerLogMeta: { fontSize: 11, color: '#94A3B8' },
+  replyBtn: { backgroundColor: '#2563EB', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  replyTxt: { fontSize: 11, fontWeight: '700', color: '#fff' },
+  unreplyBtn: { borderWidth: 1, borderColor: Colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  unreplyTxt: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
+  autoLinkBar: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', backgroundColor: '#EEF2FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: 10, padding: 10, marginBottom: 12 },
+  autoLinkLbl: { fontSize: 12, fontWeight: '700', color: '#3730A3' },
+  autoLinkPctRow: { flexDirection: 'row', gap: 4 },
+  autoLinkPct: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: '#C7D2FE', backgroundColor: '#fff' },
+  autoLinkPctOn: { backgroundColor: '#4361EE', borderColor: '#4361EE' },
+  autoLinkPctTxt: { fontSize: 11, fontWeight: '700', color: '#4361EE' },
+  autoLinkBtn: { backgroundColor: '#4361EE', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  autoLinkBtnTxt: { fontSize: 12, fontWeight: '700', color: '#fff' },
+  followupSaveBtn: { backgroundColor: '#065F46', borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 14 },
+  followupSaveTxt: { fontSize: 14, fontWeight: '700', color: '#fff' },
   contactTotalText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginBottom: 8 },
   pagerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 12, marginBottom: 4 },
   pagerBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },

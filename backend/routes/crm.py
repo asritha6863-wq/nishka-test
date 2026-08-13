@@ -26,6 +26,7 @@ ATTACHMENTS_COL = "crm_attachments"
 SETTINGS_COL = "crm_settings"
 SALES_COL = "sales_data"
 SALES_INVOICES_COL = "sales_invoices"
+TIER_EVENTS_COL = "crm_tier_events"
 
 LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
@@ -66,6 +67,26 @@ def _vip_tier_for(value, tiers):
 
 def _now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _uae_now():
+    return datetime.now(timezone.utc) + timedelta(hours=4)
+
+
+def _uae_month():
+    n = _uae_now()
+    return f"{n.year}-{n.month:02d}"
+
+
+def _tier_rank(label, tiers):
+    """Rank of a tier label within tiers (ascending by min_value). '' = -1."""
+    if not label:
+        return -1
+    ordered = sorted((tiers or []), key=lambda x: x.get("min_value") or 0)
+    for i, t in enumerate(ordered):
+        if (t.get("label") or "") == label:
+            return i
+    return -1
 
 
 def _history_entry(from_stage, to_stage, by, by_name, reason=""):
@@ -1526,7 +1547,8 @@ async def _recompute_contact_purchases_inner():
 
     ops, matched, total_val = [], 0, 0.0
     now = _now_iso()
-    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1}):
+    tier_events = []
+    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1, "vip_tier": 1, "branch": 1}):
         keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
         val, dates, found = 0.0, set(), False
         for k in keys:
@@ -1535,14 +1557,20 @@ async def _recompute_contact_purchases_inner():
                 found = True
                 val += e["val"]
                 dates |= e["dates"]
+        old_tier = ct.get("vip_tier") or ""
         if found:
             tv = round(val, 2)
             matched += 1
             total_val += tv
+            new_tier = _vip_tier_for(tv, tiers)
+            if _tier_rank(new_tier, tiers) > _tier_rank(old_tier, tiers):
+                tier_events.append({"contact_id": ct["contact_id"], "name": ct.get("name") or "",
+                                    "branch": ct.get("branch") or "", "from_tier": old_tier,
+                                    "to_tier": new_tier, "value": tv, "at": now, "acknowledged": False})
             ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
                 "total_value": tv, "total_purchases": len(dates),
                 "last_purchase_date": (max(dates) if dates else ""),
-                "purchase_matched": True, "vip_tier": _vip_tier_for(tv, tiers),
+                "purchase_matched": True, "vip_tier": new_tier,
                 "purchases_synced_at": now,
             }}))
         else:
@@ -1553,8 +1581,10 @@ async def _recompute_contact_purchases_inner():
             }}))
     for i in range(0, len(ops), 500):
         await db[CONTACTS_COL].bulk_write(ops[i:i + 500], ordered=False)
+    if tier_events:
+        await db[TIER_EVENTS_COL].insert_many(tier_events)
     return {"contacts_updated": len(ops), "matched": matched,
-            "unmatched": len(ops) - matched,
+            "unmatched": len(ops) - matched, "tier_upgrades": len(tier_events),
             "total_value": round(total_val, 2), "sales_customers": len(agg)}
 
 
@@ -1643,11 +1673,12 @@ async def _assert_contact_in_scope(contact, employee_id):
 
 
 async def _stamp_one_contact(contact_id):
-    """Refresh purchase totals + VIP tier for a single contact (name + aliases)."""
+    """Refresh purchase totals + VIP tier for a single contact (name + aliases).
+    Records a tier-upgrade event if linking bumps the customer into a higher tier."""
     agg, _ = await _sales_name_aggregate()
     settings = await get_crm_settings()
     tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
-    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "name": 1, "sales_name_aliases": 1})
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "name": 1, "sales_name_aliases": 1, "vip_tier": 1, "branch": 1})
     if not ct:
         return None
     keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
@@ -1659,12 +1690,18 @@ async def _stamp_one_contact(contact_id):
             val += e["val"]
             dates |= e["dates"]
     now = _now_iso()
+    old_tier = ct.get("vip_tier") or ""
     if found:
         tv = round(val, 2)
+        new_tier = _vip_tier_for(tv, tiers)
         upd = {"total_value": tv, "total_purchases": len(dates),
                "last_purchase_date": (max(dates) if dates else ""),
-               "purchase_matched": True, "vip_tier": _vip_tier_for(tv, tiers),
+               "purchase_matched": True, "vip_tier": new_tier,
                "purchases_synced_at": now}
+        if _tier_rank(new_tier, tiers) > _tier_rank(old_tier, tiers):
+            await db[TIER_EVENTS_COL].insert_one({
+                "contact_id": contact_id, "name": ct.get("name") or "", "branch": ct.get("branch") or "",
+                "from_tier": old_tier, "to_tier": new_tier, "value": tv, "at": now, "acknowledged": False})
     else:
         upd = {"total_value": 0, "total_purchases": 0, "purchase_matched": False,
                "vip_tier": "", "purchases_synced_at": now}
@@ -1733,24 +1770,199 @@ async def dismiss_unmatched(contact_id: str, data: dict):
 
 @router.post("/contacts/offer-sent")
 async def mark_offer_sent(data: dict):
-    """Mark that a VIP offer was sent to a customer (VIP outreach queue). Toggle."""
+    """Mark that a VIP offer was sent to a customer this month (VIP outreach queue)."""
     contact_id = str(data.get("contact_id") or "")
     employee_id = str(data.get("employee_id") or "")
     sent = data.get("sent", True)
     if not contact_id:
         raise HTTPException(status_code=400, detail="contact_id is required")
-    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1, "last_offer": 1})
     if not ct:
         raise HTTPException(status_code=404, detail="Contact not found")
     await _assert_contact_in_scope(ct, employee_id)
     if sent:
         u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+        month = _uae_month()
+        prev = ct.get("last_offer") or {}
         rec = {"by": employee_id, "by_name": u.get("name") or employee_id, "at": _now_iso(),
-               "channel": str(data.get("channel") or "whatsapp")}
+               "month": month, "channel": str(data.get("channel") or "whatsapp"),
+               # keep an existing reply mark only if it was for the same month
+               "replied": bool(prev.get("replied")) if prev.get("month") == month else False}
+        if prev.get("month") == month and prev.get("replied"):
+            rec["replied_at"] = prev.get("replied_at")
+            rec["replied_by"] = prev.get("replied_by")
         await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"last_offer": rec}})
         return {"offer_sent": True, **rec}
     await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {"last_offer": ""}})
     return {"offer_sent": False}
+
+
+@router.post("/contacts/offer-replied")
+async def mark_offer_replied(data: dict):
+    """Toggle the manual 'customer replied' flag on this month's offer."""
+    contact_id = str(data.get("contact_id") or "")
+    employee_id = str(data.get("employee_id") or "")
+    replied = bool(data.get("replied", True))
+    if not contact_id:
+        raise HTTPException(status_code=400, detail="contact_id is required")
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1, "last_offer": 1})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    if not ct.get("last_offer"):
+        raise HTTPException(status_code=400, detail="No offer has been sent to this customer yet")
+    u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+    upd = {"last_offer.replied": replied}
+    if replied:
+        upd["last_offer.replied_at"] = _now_iso()
+        upd["last_offer.replied_by"] = u.get("name") or employee_id
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": upd})
+    return {"success": True, "replied": replied}
+
+
+@router.get("/offer-campaign")
+async def offer_campaign(employee_id: str = Query(None), month: str = Query(None)):
+    """VIP offer campaign log for a month: who was messaged (by whom), who replied,
+    and who is still pending — so no VIP is messaged twice."""
+    if not month:
+        month = _uae_month()
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    q = {"vip_tier": {"$nin": ["", None]}}
+    if sf:
+        q = {"$and": [q, sf]}
+    vips = await db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1,
+                                          "branch": 1, "vip_tier": 1, "total_value": 1, "last_offer": 1}).to_list(2000)
+    sent, replied, pending = [], [], []
+    for c in vips:
+        lo = c.get("last_offer") or {}
+        if lo.get("month") == month:
+            c["offer"] = lo
+            (replied if lo.get("replied") else sent).append(c)
+        else:
+            pending.append(c)
+    return {"month": month, "vip_total": len(vips),
+            "sent_count": len(sent) + len(replied), "replied_count": len(replied), "pending_count": len(pending),
+            "sent": sent, "replied": replied, "pending": pending}
+
+
+@router.post("/contacts/auto-link")
+async def auto_link_strong_matches(data: dict):
+    """Bulk-link every unmatched customer whose top fuzzy sales suggestion meets a
+    confidence threshold (default 90%). preview=True returns the count + a sample
+    without writing; otherwise links them (alias mode) and refreshes tiers."""
+    employee_id = str(data.get("employee_id") or "")
+    preview = bool(data.get("preview", False))
+    try:
+        threshold = int(data.get("threshold") or 90)
+    except (TypeError, ValueError):
+        threshold = 90
+    threshold = max(70, min(100, threshold))
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    if scope != "all" and preview is False:
+        # branch/own users can auto-link only within their scope; still allowed
+        pass
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    and_parts = [
+        {"$or": [{"purchase_matched": False}, {"purchase_matched": {"$exists": False}}]},
+        {"unmatched_ignored": {"$ne": True}},
+    ]
+    if sf:
+        and_parts.append(sf)
+    query = {"$and": and_parts}
+    agg, token_index = await _sales_name_aggregate()
+    settings = await get_crm_settings()
+    tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
+    matches, sample = [], []
+    async for ct in db[CONTACTS_COL].find(query, {"_id": 0, "contact_id": 1, "name": 1, "vip_tier": 1, "branch": 1}):
+        sugg = _suggest_sales_matches(ct.get("name"), agg, token_index, top=1, min_pct=threshold)
+        if sugg:
+            matches.append((ct, sugg[0]))
+            if len(sample) < 12:
+                sample.append({"name": ct.get("name"), "sales_name": sugg[0]["sales_name"],
+                               "match_pct": sugg[0]["match_pct"], "total_value": sugg[0]["total_value"]})
+    if preview:
+        return {"preview": True, "threshold": threshold, "count": len(matches), "sample": sample}
+    from pymongo import UpdateOne
+    ops, events, now = [], [], _now_iso()
+    for ct, s in matches:
+        e = agg.get(_norm_name(s["sales_name"]))
+        if not e:
+            continue
+        tv = round(e["val"], 2)
+        new_tier = _vip_tier_for(tv, tiers)
+        old_tier = ct.get("vip_tier") or ""
+        ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {
+            "$addToSet": {"sales_name_aliases": s["sales_name"].upper()},
+            "$set": {"total_value": tv, "total_purchases": len(e["dates"]),
+                     "last_purchase_date": (max(e["dates"]) if e["dates"] else ""),
+                     "purchase_matched": True, "vip_tier": new_tier,
+                     "unmatched_ignored": False, "purchases_synced_at": now, "updated_at": now}}))
+        if _tier_rank(new_tier, tiers) > _tier_rank(old_tier, tiers):
+            events.append({"contact_id": ct["contact_id"], "name": ct.get("name") or "", "branch": ct.get("branch") or "",
+                           "from_tier": old_tier, "to_tier": new_tier, "value": tv, "at": now, "acknowledged": False})
+    for i in range(0, len(ops), 500):
+        await db[CONTACTS_COL].bulk_write(ops[i:i + 500], ordered=False)
+    if events:
+        await db[TIER_EVENTS_COL].insert_many(events)
+    return {"preview": False, "threshold": threshold, "linked": len(ops), "tier_upgrades": len(events)}
+
+
+@router.get("/tier-changes")
+async def tier_changes(employee_id: str = Query(None), limit: int = 50):
+    """Recent unacknowledged VIP/Elite tier upgrades (privacy-scoped by store)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    q = {"acknowledged": {"$ne": True}}
+    if scope == "branch" and branches:
+        q["branch"] = {"$in": list(branches)}
+    elif scope == "own":
+        q["_never_"] = True  # own-scope users don't get store-wide tier alerts
+    events = await db[TIER_EVENTS_COL].find(q, {"_id": 0}).sort([("at", -1)]).limit(limit).to_list(limit)
+    # tag each event with an id for ack (use contact_id + at as stable key)
+    for e in events:
+        e["event_key"] = f"{e.get('contact_id')}|{e.get('at')}"
+    return {"changes": events, "total": len(events)}
+
+
+@router.post("/tier-changes/ack")
+async def ack_tier_changes(data: dict):
+    """Acknowledge/dismiss tier-change alerts (one via event_key, or all=true)."""
+    employee_id = str(data.get("employee_id") or "")
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    match = {"acknowledged": {"$ne": True}}
+    if scope == "branch" and branches:
+        match["branch"] = {"$in": list(branches)}
+    if data.get("all"):
+        res = await db[TIER_EVENTS_COL].update_many(match, {"$set": {"acknowledged": True}})
+        return {"success": True, "acknowledged": res.modified_count}
+    key = str(data.get("event_key") or "")
+    if "|" in key:
+        cid, at = key.split("|", 1)
+        match["contact_id"] = cid
+        match["at"] = at
+        await db[TIER_EVENTS_COL].update_many(match, {"$set": {"acknowledged": True}})
+    return {"success": True}
+
+
+@router.post("/contacts/{contact_id}/followup")
+async def log_contact_followup(contact_id: str, data: dict):
+    """Log a follow-up note (+ optional reminder date) on a customer, e.g. from a
+    spend-milestone nudge."""
+    employee_id = str(data.get("employee_id") or "")
+    note = str(data.get("note") or "").strip()
+    date = str(data.get("date") or "").strip()  # YYYY-MM-DD (optional)
+    if not note:
+        raise HTTPException(status_code=400, detail="A follow-up note is required")
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+    rec = {"note": note, "date": date, "by": employee_id, "by_name": u.get("name") or employee_id, "at": _now_iso()}
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {
+        "$push": {"followups": {"$each": [rec], "$position": 0, "$slice": 50}},
+        "$set": {"next_followup": date or "", "updated_at": _now_iso()}})
+    return {"success": True, **rec}
 
 
 @router.get("/milestones")
@@ -1767,7 +1979,8 @@ async def spend_milestones(employee_id: str = Query(None), limit: int = 200):
         q = {"$and": [q, sf]}
     items = []
     async for ct in db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1,
-                                              "branch": 1, "total_value": 1, "vip_tier": 1, "nationality": 1}):
+                                              "branch": 1, "total_value": 1, "vip_tier": 1, "nationality": 1,
+                                              "next_followup": 1, "followups": 1}):
         tv = ct.get("total_value") or 0
         nxt = next((t for t in tiers if (t.get("min_value") or 0) > tv), None)
         if not nxt:
@@ -1778,6 +1991,9 @@ async def spend_milestones(employee_id: str = Query(None), limit: int = 200):
             ct["next_tier"] = nxt["label"]
             ct["next_tier_min"] = nxt["min_value"]
             ct["gap"] = gapv
+            fups = ct.pop("followups", None) or []
+            ct["last_followup"] = fups[0] if fups else None
+            ct["has_followup"] = bool(fups)
             items.append(ct)
     items.sort(key=lambda x: x["gap"])
     return {"milestones": items[:limit], "total": len(items), "gap": gap}
