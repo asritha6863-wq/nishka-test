@@ -42,6 +42,16 @@ DEFAULT_VIP_TIERS = [
     {"label": "Elite", "min_value": 50000},
 ]
 
+# How close (AED) a customer must be to the next VIP tier to surface as a
+# "spend milestone" nudge (admin-tunable).
+DEFAULT_MILESTONE_GAP = 5000
+
+# Editable WhatsApp offer message for the VIP outreach queue ({name} = first name).
+DEFAULT_OFFER_TEMPLATE = (
+    "Dear {name}, as one of our most valued customers at Nishka Jewellery we'd love to "
+    "share an exclusive offer with you. Please visit us — we have something special reserved just for you. 💛"
+)
+
 
 def _vip_tier_for(value, tiers):
     """Return the highest tier label a spend value qualifies for, else ''."""
@@ -82,6 +92,8 @@ async def get_crm_settings() -> dict:
         "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
         "wish_templates": {**DEFAULT_WISH_TEMPLATES, **(doc.get("wish_templates") or {})},
         "vip_tiers": doc.get("vip_tiers") or DEFAULT_VIP_TIERS,
+        "milestone_gap": doc["milestone_gap"] if isinstance(doc.get("milestone_gap"), (int, float)) else DEFAULT_MILESTONE_GAP,
+        "offer_template": doc.get("offer_template") or DEFAULT_OFFER_TEMPLATE,
     }
 
 
@@ -1036,6 +1048,13 @@ async def crm_update_settings(data: dict):
                 tiers.append({"label": label, "min_value": round(mv, 2)})
         tiers.sort(key=lambda x: x["min_value"])
         update["vip_tiers"] = tiers or DEFAULT_VIP_TIERS
+    if "milestone_gap" in data:
+        try:
+            update["milestone_gap"] = max(0, round(float(data.get("milestone_gap") or 0), 2))
+        except (TypeError, ValueError):
+            update["milestone_gap"] = DEFAULT_MILESTONE_GAP
+    if "offer_template" in data:
+        update["offer_template"] = (str(data.get("offer_template") or "").strip() or DEFAULT_OFFER_TEMPLATE)[:1000]
     update["updated_at"] = _now_iso()
     await db[SETTINGS_COL].update_one({"_id": "crm_settings"}, {"$set": update}, upsert=True)
 
@@ -1507,15 +1526,22 @@ async def _recompute_contact_purchases_inner():
 
     ops, matched, total_val = [], 0, 0.0
     now = _now_iso()
-    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1}):
-        e = agg.get(_norm_name(ct.get("name")))
-        if e:
-            tv = round(e["val"], 2)
+    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1}):
+        keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
+        val, dates, found = 0.0, set(), False
+        for k in keys:
+            e = agg.get(k)
+            if e:
+                found = True
+                val += e["val"]
+                dates |= e["dates"]
+        if found:
+            tv = round(val, 2)
             matched += 1
             total_val += tv
             ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
-                "total_value": tv, "total_purchases": len(e["dates"]),
-                "last_purchase_date": (max(e["dates"]) if e["dates"] else ""),
+                "total_value": tv, "total_purchases": len(dates),
+                "last_purchase_date": (max(dates) if dates else ""),
                 "purchase_matched": True, "vip_tier": _vip_tier_for(tv, tiers),
                 "purchases_synced_at": now,
             }}))
@@ -1539,6 +1565,252 @@ async def recompute_purchases(data: dict):
     if scope != "all":
         raise HTTPException(status_code=403, detail="Only CRM managers/admins can sync purchases")
     return await recompute_contact_purchases()
+
+
+# ========== UNMATCHED CLEANUP (link customers to sales records) ==========
+
+import difflib
+from collections import Counter
+
+_sales_cache = {"at": 0.0, "agg": None, "token_index": None}
+
+
+async def _sales_name_aggregate():
+    """Normalized sales-customer-name → {display, val (net of returns), dates}.
+    The sales upload stores the customer name in `invoice_no`. Cached 5 min
+    (sales data only changes on upload)."""
+    import time
+    now = time.time()
+    if _sales_cache["agg"] is not None and (now - _sales_cache["at"]) < 300:
+        return _sales_cache["agg"], _sales_cache["token_index"]
+    agg = {}
+    cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "net_amount": 1, "is_return": 1, "date": 1})
+    async for d in cur:
+        raw = (d.get("invoice_no") or "").strip()
+        nm = _norm_name(raw)
+        if not nm:
+            continue
+        v = d.get("net_amount") or 0
+        if d.get("is_return"):
+            v = -abs(v)
+        e = agg.setdefault(nm, {"display": raw, "val": 0.0, "dates": set()})
+        e["val"] += v
+        if d.get("date"):
+            e["dates"].add(d.get("date"))
+    token_index = {}
+    for nm in agg:
+        for t in set(tok for tok in nm.split() if len(tok) >= 2):
+            token_index.setdefault(t, []).append(nm)
+    _sales_cache.update({"at": now, "agg": agg, "token_index": token_index})
+    return agg, token_index
+
+
+def _suggest_sales_matches(contact_name, agg, token_index, top=3, min_pct=60):
+    cnm = _norm_name(contact_name)
+    if not cnm:
+        return []
+    ctoks = [t for t in cnm.split() if len(t) >= 2]
+    cc = Counter()
+    for t in ctoks:
+        for nm in token_index.get(t, []):
+            cc[nm] += 1
+    scored = []
+    for nm, _ in cc.most_common(60):
+        ratio = difflib.SequenceMatcher(None, cnm, nm).ratio()
+        scored.append((ratio, nm))
+    scored.sort(reverse=True)
+    out = []
+    for ratio, nm in scored[:top]:
+        pct = round(ratio * 100)
+        if pct < min_pct:
+            continue
+        e = agg[nm]
+        out.append({"sales_name": e["display"], "match_pct": pct,
+                    "total_value": round(e["val"], 2), "visits": len(e["dates"])})
+    return out
+
+
+async def _assert_contact_in_scope(contact, employee_id):
+    scope, branches = await resolve_module_scope(db, str(employee_id or ""), "crm")
+    if scope == "all":
+        return
+    bset = [str(b).upper() for b in (branches or [])]
+    if scope == "branch" and (contact.get("branch") or "").upper() in bset:
+        return
+    if scope == "own" and (contact.get("created_by") or "") == str(employee_id or ""):
+        return
+    raise HTTPException(status_code=403, detail="You don't have access to this customer")
+
+
+async def _stamp_one_contact(contact_id):
+    """Refresh purchase totals + VIP tier for a single contact (name + aliases)."""
+    agg, _ = await _sales_name_aggregate()
+    settings = await get_crm_settings()
+    tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "name": 1, "sales_name_aliases": 1})
+    if not ct:
+        return None
+    keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
+    val, dates, found = 0.0, set(), False
+    for k in keys:
+        e = agg.get(k)
+        if e:
+            found = True
+            val += e["val"]
+            dates |= e["dates"]
+    now = _now_iso()
+    if found:
+        tv = round(val, 2)
+        upd = {"total_value": tv, "total_purchases": len(dates),
+               "last_purchase_date": (max(dates) if dates else ""),
+               "purchase_matched": True, "vip_tier": _vip_tier_for(tv, tiers),
+               "purchases_synced_at": now}
+    else:
+        upd = {"total_value": 0, "total_purchases": 0, "purchase_matched": False,
+               "vip_tier": "", "purchases_synced_at": now}
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": upd})
+    return upd
+
+
+@router.get("/contacts/unmatched")
+async def unmatched_contacts(employee_id: str = Query(None), skip: int = 0, limit: int = 25):
+    """Customers with no purchase match in the sales upload, each with up to 3
+    suggested sales-record matches (fuzzy name similarity) to link their spend."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    and_parts = [
+        {"$or": [{"purchase_matched": False}, {"purchase_matched": {"$exists": False}}]},
+        {"unmatched_ignored": {"$ne": True}},
+    ]
+    if sf:
+        and_parts.append(sf)
+    query = {"$and": and_parts}
+    total = await db[CONTACTS_COL].count_documents(query)
+    contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort([("name", 1), ("contact_id", 1)]).skip(skip).limit(limit).to_list(limit)
+    agg, token_index = await _sales_name_aggregate()
+    for ct in contacts:
+        ct["suggestions"] = _suggest_sales_matches(ct.get("name"), agg, token_index)
+    return {"contacts": contacts, "total": total, "skip": skip, "limit": limit}
+
+
+@router.post("/contacts/{contact_id}/link-sales")
+async def link_contact_sales(contact_id: str, data: dict):
+    """Link an unmatched customer to a sales-record name. mode='alias' keeps the
+    real name and adds a hidden sales alias; mode='rename' renames the customer to
+    the sales record. Then refreshes that customer's purchase totals + VIP tier."""
+    employee_id = str(data.get("employee_id") or "")
+    sales_name = str(data.get("sales_name") or "").strip()
+    mode = str(data.get("mode") or "alias").lower()
+    if not sales_name:
+        raise HTTPException(status_code=400, detail="sales_name is required")
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    if mode == "rename":
+        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {
+            "name": sales_name.upper(), "unmatched_ignored": False, "updated_at": _now_iso()}})
+    else:
+        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {
+            "$addToSet": {"sales_name_aliases": sales_name.upper()},
+            "$set": {"unmatched_ignored": False, "updated_at": _now_iso()}})
+    upd = await _stamp_one_contact(contact_id)
+    return {"success": True, "mode": mode, "sales_name": sales_name.upper(), **(upd or {})}
+
+
+@router.post("/contacts/{contact_id}/dismiss-unmatched")
+async def dismiss_unmatched(contact_id: str, data: dict):
+    """Hide a customer from the unmatched-cleanup list (no likely sales match)."""
+    employee_id = str(data.get("employee_id") or "")
+    ignored = bool(data.get("ignored", True))
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"unmatched_ignored": ignored, "updated_at": _now_iso()}})
+    return {"success": True, "ignored": ignored}
+
+
+@router.post("/contacts/offer-sent")
+async def mark_offer_sent(data: dict):
+    """Mark that a VIP offer was sent to a customer (VIP outreach queue). Toggle."""
+    contact_id = str(data.get("contact_id") or "")
+    employee_id = str(data.get("employee_id") or "")
+    sent = data.get("sent", True)
+    if not contact_id:
+        raise HTTPException(status_code=400, detail="contact_id is required")
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    if sent:
+        u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+        rec = {"by": employee_id, "by_name": u.get("name") or employee_id, "at": _now_iso(),
+               "channel": str(data.get("channel") or "whatsapp")}
+        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"last_offer": rec}})
+        return {"offer_sent": True, **rec}
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {"last_offer": ""}})
+    return {"offer_sent": False}
+
+
+@router.get("/milestones")
+async def spend_milestones(employee_id: str = Query(None), limit: int = 200):
+    """Customers within `milestone_gap` AED of their next VIP tier — nudge the
+    team to encourage one more purchase (privacy-scoped)."""
+    settings = await get_crm_settings()
+    tiers = sorted(settings.get("vip_tiers") or DEFAULT_VIP_TIERS, key=lambda t: t.get("min_value") or 0)
+    gap = settings.get("milestone_gap") or DEFAULT_MILESTONE_GAP
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    q = {"total_value": {"$gt": 0}}
+    if sf:
+        q = {"$and": [q, sf]}
+    items = []
+    async for ct in db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1,
+                                              "branch": 1, "total_value": 1, "vip_tier": 1, "nationality": 1}):
+        tv = ct.get("total_value") or 0
+        nxt = next((t for t in tiers if (t.get("min_value") or 0) > tv), None)
+        if not nxt:
+            continue
+        gapv = round((nxt["min_value"] or 0) - tv, 2)
+        if 0 < gapv <= gap:
+            ct["current_tier"] = ct.get("vip_tier") or ""
+            ct["next_tier"] = nxt["label"]
+            ct["next_tier_min"] = nxt["min_value"]
+            ct["gap"] = gapv
+            items.append(ct)
+    items.sort(key=lambda x: x["gap"])
+    return {"milestones": items[:limit], "total": len(items), "gap": gap}
+
+
+@router.get("/vip-leaderboard")
+async def vip_leaderboard(employee_id: str = Query(None), month: str = Query(None)):
+    """Per-store VIP customer leaderboard: all-time VIP/Elite counts + value, plus
+    'new-active' VIPs whose most recent purchase falls in the selected month."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    q = {"vip_tier": {"$nin": ["", None]}}
+    if sf:
+        q = {"$and": [q, sf]}
+    if not month:
+        now = datetime.now(timezone.utc) + timedelta(hours=4)
+        month = f"{now.year}-{now.month:02d}"
+    stores = {}
+    async for ct in db[CONTACTS_COL].find(q, {"_id": 0, "branch": 1, "vip_tier": 1, "total_value": 1, "last_purchase_date": 1}):
+        b = (ct.get("branch") or "—")
+        s = stores.setdefault(b, {"branch": b, "vip_count": 0, "elite_count": 0, "total_value": 0.0, "month_count": 0})
+        s["vip_count"] += 1
+        s["total_value"] += ct.get("total_value") or 0
+        if (ct.get("vip_tier") or "").lower() == "elite":
+            s["elite_count"] += 1
+        if str(ct.get("last_purchase_date") or "")[:7] == month:
+            s["month_count"] += 1
+    rows = sorted(stores.values(), key=lambda x: (-x["month_count"], -x["vip_count"]))
+    for r in rows:
+        r["total_value"] = round(r["total_value"], 2)
+    return {"month": month, "stores": rows,
+            "total_vips": sum(r["vip_count"] for r in rows),
+            "total_new_month": sum(r["month_count"] for r in rows)}
 
 
 @router.post("/import/contacts")

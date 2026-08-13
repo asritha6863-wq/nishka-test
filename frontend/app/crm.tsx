@@ -493,6 +493,20 @@ export default function CRMPage() {
   const [showWaModal, setShowWaModal] = useState(false);
   const [waText, setWaText] = useState('');
 
+  // pt.139 — VIP leaderboard + spend milestones + VIP outreach + unmatched cleanup
+  const [milestones, setMilestones] = useState<any>(null);
+  const [vipLb, setVipLb] = useState<any>(null);
+  const [vipLbMonth, setVipLbMonth] = useState<string>('');
+  const [offerModal, setOfferModal] = useState(false);
+  const [offerQueue, setOfferQueue] = useState<any[]>([]);
+  const [offerIdx, setOfferIdx] = useState(0);
+  const [offerText, setOfferText] = useState('');
+  const [unmatchedModal, setUnmatchedModal] = useState(false);
+  const [unmatched, setUnmatched] = useState<any[]>([]);
+  const [unmatchedSkip, setUnmatchedSkip] = useState(0);
+  const [unmatchedTotal, setUnmatchedTotal] = useState(0);
+  const [unmatchedLoading, setUnmatchedLoading] = useState(false);
+
   const load = useCallback(async () => {
     const eid = user?.employee_id || '';
     const q = eid ? `employee_id=${encodeURIComponent(eid)}` : '';
@@ -531,6 +545,14 @@ export default function CRMPage() {
         setIdleAlerts(alertRes.data?.stale || []);
         setStoreIdle(idleRes.data?.leads || []);
       } catch { setIdleAlerts([]); setStoreIdle([]); }
+      try {
+        const [msRes, vlbRes] = await Promise.all([
+          api.get(`/crm/milestones${q ? '?' + q : ''}`),
+          api.get(`/crm/vip-leaderboard${q ? '?' + q : ''}`),
+        ]);
+        setMilestones(msRes.data);
+        setVipLb(vlbRes.data);
+      } catch { setMilestones(null); setVipLb(null); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -883,6 +905,66 @@ export default function CRMPage() {
     loadContactsPage(0, contactSearch, contactOccasion, contactSegment, srt);
   };
 
+  // pt.139 — VIP leaderboard month nav
+  const loadVipLb = async (month?: string) => {
+    const eid = user?.employee_id || '';
+    const parts: string[] = [];
+    if (eid) parts.push(`employee_id=${encodeURIComponent(eid)}`);
+    if (month) parts.push(`month=${month}`);
+    try { const r = await api.get(`/crm/vip-leaderboard${parts.length ? '?' + parts.join('&') : ''}`); setVipLb(r.data); if (month) setVipLbMonth(month); } catch { /* silent */ }
+  };
+  const navVipLbMonth = (delta: number) => {
+    const m = vipLb?.month; if (!m) return;
+    const [y, mo] = m.split('-').map((x: string) => parseInt(x, 10));
+    const dt = new Date(y, mo - 1 + delta, 1);
+    if (dt > new Date()) return;
+    loadVipLb(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  // pt.139 — VIP outreach guided queue
+  const openVipOffer = async () => {
+    const eid = user?.employee_id || '';
+    try {
+      const [lr, sr] = await Promise.all([
+        api.get(`/crm/contacts?segment=vip&sort=value&limit=1000${eid ? '&employee_id=' + encodeURIComponent(eid) : ''}`),
+        api.get('/crm/settings'),
+      ]);
+      const list = (lr.data.contacts || []).filter((c: any) => c.phone);
+      if (!list.length) { Alert.alert('No VIP customers', 'No VIP customers with a phone number in your view.'); return; }
+      setOfferText(sr.data?.offer_template || '');
+      setOfferQueue(list); setOfferIdx(0); setOfferModal(true);
+    } catch { /* silent */ }
+  };
+  const offerMsgFor = (c: any) => {
+    const first = ((c?.name || '').trim().split(/\s+/)[0] || '');
+    const cap = first ? first.charAt(0) + first.slice(1).toLowerCase() : '';
+    return (offerText || '').replace(/\{name\}/g, cap);
+  };
+  const sendOffer = async (c: any) => {
+    openWhatsApp(c.phone, offerMsgFor(c));
+    try { await api.post('/crm/contacts/offer-sent', { contact_id: c.contact_id, employee_id: user?.employee_id }); } catch { /* silent */ }
+    setTimeout(() => setOfferIdx(i => i + 1), 300);
+  };
+
+  // pt.139 — unmatched cleanup
+  const openUnmatched = () => { setUnmatchedModal(true); loadUnmatched(0); };
+  const loadUnmatched = async (skip = 0) => {
+    setUnmatchedLoading(true);
+    const eid = user?.employee_id || '';
+    try {
+      const r = await api.get(`/crm/contacts/unmatched?skip=${skip}&limit=15${eid ? '&employee_id=' + encodeURIComponent(eid) : ''}`);
+      setUnmatched(r.data.contacts || []); setUnmatchedTotal(r.data.total || 0); setUnmatchedSkip(skip);
+    } catch { setUnmatched([]); setUnmatchedTotal(0); }
+    setUnmatchedLoading(false);
+  };
+  const linkSales = async (cid: string, salesName: string, mode: string) => {
+    try { await api.post(`/crm/contacts/${cid}/link-sales`, { employee_id: user?.employee_id, sales_name: salesName, mode }); loadUnmatched(unmatchedSkip); }
+    catch (e: any) { Alert.alert('Error', e?.response?.data?.detail || 'Failed to link'); }
+  };
+  const dismissUnmatched = async (cid: string) => {
+    try { await api.post(`/crm/contacts/${cid}/dismiss-unmatched`, { employee_id: user?.employee_id, ignored: true }); loadUnmatched(unmatchedSkip); } catch { /* silent */ }
+  };
+
   const markWished = async (contactId: string, otype: string, wished: boolean, channel: string) => {
     try {
       const res = await api.post('/crm/occasions/wish', { contact_id: contactId, occasion_type: otype, employee_id: user?.employee_id, wished, channel });
@@ -959,7 +1041,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} milestones={milestones} vipLb={vipLb} onNavVipLbMonth={navVipLbMonth} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -1082,6 +1164,16 @@ export default function CRMPage() {
                 );
               })}
             </ScrollView>
+            <View style={styles.crmActionRow}>
+              <TouchableOpacity onPress={openVipOffer} style={styles.vipOfferBtn} testID="crm-vip-offer-btn">
+                <Ionicons name="gift" size={14} color="#B45309" />
+                <Text style={styles.vipOfferBtnTxt}>VIP Offer</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={openUnmatched} style={styles.fixMatchBtn} testID="crm-fix-matches-btn">
+                <Ionicons name="git-network" size={14} color="#4361EE" />
+                <Text style={styles.fixMatchBtnTxt}>Fix matches</Text>
+              </TouchableOpacity>
+            </View>
             {canManage && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>
@@ -1138,6 +1230,108 @@ export default function CRMPage() {
 
       {/* Contact Detail Modal */}
       <ContactDetailModal detail={contactDetail} onClose={() => setContactDetail(null)} />
+
+      {/* pt.139 — VIP Offer guided outreach queue */}
+      <Modal visible={offerModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '85%' }]} testID="crm-vip-offer-modal">
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>⭐ VIP Offer Outreach</Text>
+              <TouchableOpacity onPress={() => setOfferModal(false)} testID="crm-vip-offer-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <ScrollView>
+              <Text style={styles.offerHint}>Send a personalised WhatsApp offer to each VIP customer, one at a time. Edit the message, send, then it advances.</Text>
+              <Text style={styles.formLabel}>Offer message ({'{name}'} = first name)</Text>
+              <TextInput style={[styles.formInput, { height: 90, textAlignVertical: 'top' }]} value={offerText} onChangeText={setOfferText} multiline placeholder="Offer message…" testID="crm-vip-offer-text" />
+              {offerIdx >= offerQueue.length ? (
+                <View style={styles.offerDone}><Ionicons name="checkmark-circle" size={28} color="#16A34A" /><Text style={styles.offerDoneTxt}>All done — reached {offerQueue.length} VIP customers!</Text></View>
+              ) : (
+                (() => {
+                  const c = offerQueue[offerIdx];
+                  return (
+                    <View style={styles.offerCard} testID="crm-vip-offer-card">
+                      <Text style={styles.offerCounter}>Customer {offerIdx + 1} of {offerQueue.length}</Text>
+                      <View style={styles.contactNameRow}>
+                        <Text style={styles.offerName}>{c.name}</Text>
+                        <View style={styles.vipBadge}><Text style={styles.vipBadgeText}>★ {c.vip_tier || 'VIP'}</Text></View>
+                      </View>
+                      <Text style={styles.offerMeta}>{c.phone} · {c.branch || '—'}</Text>
+                      <Text style={styles.offerValue}>{crmMoney(c.total_value)} lifetime{c.last_offer ? ' · ✓ offer already sent' : ''}</Text>
+                      <View style={styles.offerPreview}><Text style={styles.offerPreviewTxt}>{offerMsgFor(c)}</Text></View>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity style={styles.offerSendBtn} onPress={() => sendOffer(c)} testID="crm-vip-offer-send">
+                          <Ionicons name="logo-whatsapp" size={16} color="#fff" />
+                          <Text style={styles.offerSendTxt}>Send & next</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.offerSkipBtn} onPress={() => setOfferIdx(i => i + 1)} testID="crm-vip-offer-skip">
+                          <Text style={styles.offerSkipTxt}>Skip</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })()
+              )}
+              <View style={{ height: 30 }} />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* pt.139 — Unmatched Cleanup: link customers to sales records */}
+      <Modal visible={unmatchedModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '88%' }]} testID="crm-unmatched-modal">
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Unmatched Customers</Text>
+              <TouchableOpacity onPress={() => setUnmatchedModal(false)} testID="crm-unmatched-close"><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
+            </View>
+            <ScrollView>
+              <Text style={styles.offerHint}>These customers have no purchases linked from the sales upload — usually a small name difference. Pick the correct sales record to link their spend, or mark as no match.</Text>
+              {unmatchedLoading ? (
+                <ActivityIndicator color={Colors.primary} style={{ marginVertical: 20 }} />
+              ) : unmatched.length === 0 ? (
+                <Text style={styles.offerDoneTxt}>Nothing left to review — every customer is linked or dismissed. 🎉</Text>
+              ) : (
+                <>
+                  <Text style={styles.unmatchedCount}>{unmatchedTotal} unmatched · showing {unmatchedSkip + 1}–{unmatchedSkip + unmatched.length}</Text>
+                  {unmatched.map(c => (
+                    <View key={c.contact_id} style={styles.unmatchedRow} testID={`crm-unmatched-row-${c.contact_id}`}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.unmatchedName}>{c.name}</Text>
+                          <Text style={styles.unmatchedMeta}>{c.phone || '—'} · {c.branch || '—'}{c.nationality ? ' · ' + c.nationality : ''}</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => dismissUnmatched(c.contact_id)} style={styles.noMatchBtn} testID={`crm-unmatched-dismiss-${c.contact_id}`}>
+                          <Text style={styles.noMatchTxt}>No match</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {(c.suggestions && c.suggestions.length) ? c.suggestions.map((s: any, si: number) => (
+                        <View key={si} style={styles.suggestRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.suggestName}>{s.sales_name} <Text style={styles.suggestPct}>{s.match_pct}%</Text></Text>
+                            <Text style={styles.suggestVal}>{crmMoney(s.total_value)} · {s.visits} visit(s)</Text>
+                          </View>
+                          <TouchableOpacity onPress={() => linkSales(c.contact_id, s.sales_name, 'alias')} style={styles.linkBtn} testID={`crm-unmatched-link-${c.contact_id}-${si}`}>
+                            <Text style={styles.linkBtnTxt}>Link</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => Alert.alert('Rename customer?', `Rename this customer to "${s.sales_name}"?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Rename', onPress: () => linkSales(c.contact_id, s.sales_name, 'rename') }])} style={styles.renameBtn} testID={`crm-unmatched-rename-${c.contact_id}-${si}`}>
+                            <Text style={styles.renameBtnTxt}>Rename</Text>
+                          </TouchableOpacity>
+                        </View>
+                      )) : <Text style={styles.suggestNone}>No likely sales match found — mark as no match.</Text>}
+                    </View>
+                  ))}
+                  <View style={styles.pagerRow}>
+                    <TouchableOpacity disabled={unmatchedSkip <= 0} onPress={() => loadUnmatched(Math.max(0, unmatchedSkip - 15))} style={[styles.pagerBtn, unmatchedSkip <= 0 && styles.pagerBtnOff]} testID="crm-unmatched-prev"><Text style={styles.pagerBtnText}>‹ Prev</Text></TouchableOpacity>
+                    <TouchableOpacity disabled={unmatchedSkip + 15 >= unmatchedTotal} onPress={() => loadUnmatched(unmatchedSkip + 15)} style={[styles.pagerBtn, (unmatchedSkip + 15 >= unmatchedTotal) && styles.pagerBtnOff]} testID="crm-unmatched-next"><Text style={styles.pagerBtnText}>Next ›</Text></TouchableOpacity>
+                  </View>
+                </>
+              )}
+              <View style={{ height: 30 }} />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* pt.130 — WhatsApp Quick-Add: paste an enquiry (or skip) → pre-filled lead */}
       <Modal visible={showWaModal} transparent animationType="slide">
@@ -1719,7 +1913,73 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: {
   );
 }
 
-function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any }) {
+function crmMoney(v: number) { return 'AED ' + Math.round(v || 0).toLocaleString(); }
+function crmMonthLabel(m?: string) { if (!m) return ''; const p = m.split('-'); const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return (names[parseInt(p[1], 10) - 1] || '') + ' ' + p[0]; }
+
+function VipLeaderboardPanel({ lb, onNavMonth }: { lb: any; onNavMonth?: (d: number) => void }) {
+  if (!lb || !(lb.stores && lb.stores.length)) return null;
+  return (
+    <View style={styles.vipLbCard} testID="crm-vip-lb-panel">
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Ionicons name="trophy" size={18} color="#D4AF37" />
+          <Text style={styles.vipLbTitle}>Store VIP Leaderboard</Text>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity onPress={() => onNavMonth && onNavMonth(-1)} style={styles.vipLbNavBtn} testID="crm-viplb-prev"><Text style={styles.vipLbNavTxt}>‹</Text></TouchableOpacity>
+          <Text style={styles.vipLbMonth} testID="crm-viplb-month">{crmMonthLabel(lb.month)}</Text>
+          <TouchableOpacity onPress={() => onNavMonth && onNavMonth(1)} style={styles.vipLbNavBtn} testID="crm-viplb-next"><Text style={styles.vipLbNavTxt}>›</Text></TouchableOpacity>
+        </View>
+      </View>
+      <Text style={styles.vipLbSub}>Ranked by new-active VIPs in {crmMonthLabel(lb.month)}, then all-time VIP count.</Text>
+      {lb.stores.map((s: any, i: number) => (
+        <View key={s.branch} style={styles.vipLbRow} testID={`crm-viplb-store-${(s.branch || '').replace(/\s+/g, '_')}`}>
+          <Text style={styles.vipLbRank}>{i + 1}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.vipLbStore}>{s.branch || '—'}</Text>
+            <Text style={styles.vipLbMeta}>{s.vip_count} VIP · {s.elite_count} Elite · {crmMoney(s.total_value)}</Text>
+          </View>
+          <View style={[styles.vipLbMonthBadge, s.month_count > 0 ? { backgroundColor: '#16A34A' } : { backgroundColor: '#E5E7EB' }]}>
+            <Text style={[styles.vipLbMonthBadgeTxt, s.month_count > 0 ? { color: '#fff' } : { color: '#6B7280' }]}>+{s.month_count}</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function MilestonesPanel({ ms }: { ms: any }) {
+  if (!ms || !(ms.milestones && ms.milestones.length)) return null;
+  return (
+    <View style={styles.milestoneCard} testID="crm-milestones-panel">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <Ionicons name="ribbon" size={18} color="#059669" />
+        <Text style={styles.milestoneTitle}>{ms.total} near the next VIP tier</Text>
+      </View>
+      <Text style={styles.milestoneSub}>Within {crmMoney(ms.gap)} of the next tier — one more purchase gets them there.</Text>
+      {ms.milestones.slice(0, 6).map((m: any) => (
+        <View key={m.contact_id} style={styles.milestoneRow} testID={`crm-milestone-row-${m.contact_id}`}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.milestoneName} numberOfLines={1}>{m.name}</Text>
+            <Text style={styles.milestoneMeta} numberOfLines={1}>{m.branch || '—'}{m.nationality ? ' · ' + m.nationality : ''}</Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.milestoneTierTxt}>{crmMoney(m.total_value)} → {m.next_tier}</Text>
+            <Text style={styles.milestoneGapTxt}>{crmMoney(m.gap)} to go</Text>
+          </View>
+          {m.phone ? (
+            <TouchableOpacity onPress={() => openWhatsApp(m.phone, '')} style={styles.milestoneWaBtn} testID={`crm-milestone-wa-${m.contact_id}`}>
+              <Ionicons name="logo-whatsapp" size={16} color="#fff" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ))}
+      {ms.milestones.length > 6 && <Text style={styles.milestoneMore}>+{ms.milestones.length - 6} more</Text>}
+    </View>
+  );
+}
+
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished, milestones, vipLb, onNavVipLbMonth }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any; milestones?: any; vipLb?: any; onNavVipLbMonth?: (d: number) => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
@@ -1746,6 +2006,12 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
 
       {/* Customer Master — "Reach out today" occasions panel */}
       {onGoOccasions && <OccasionsPanel data={occasions} onViewAll={onGoOccasions} onMark={onMarkWished} />}
+
+      {/* pt.139 — Store VIP leaderboard */}
+      <VipLeaderboardPanel lb={vipLb} onNavMonth={onNavVipLbMonth} />
+
+      {/* pt.139 — Spend milestones */}
+      <MilestonesPanel ms={milestones} />
 
       {/* pt.130 — Idle Leads alert: assigned leads untouched 3+ days */}
       {idle.length > 0 && (
@@ -2371,6 +2637,62 @@ const styles = StyleSheet.create({
   trendStat: { flex: 1, backgroundColor: '#fff', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: Colors.border },
   trendStatLbl: { fontSize: 9, color: '#94A3B8', textTransform: 'uppercase', fontWeight: '700' },
   trendStatVal: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  crmActionRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  vipOfferBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#F1D08A', backgroundColor: '#FFFBEB' },
+  vipOfferBtnTxt: { fontSize: 12, fontWeight: '700', color: '#B45309' },
+  fixMatchBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#C7D2FE', backgroundColor: '#EEF2FF' },
+  fixMatchBtnTxt: { fontSize: 12, fontWeight: '700', color: '#4361EE' },
+  vipLbCard: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCE7B0', borderRadius: 12, padding: 14, marginBottom: 16 },
+  vipLbTitle: { fontSize: 15, fontWeight: '800', color: '#92400E' },
+  vipLbNavBtn: { paddingHorizontal: 9, paddingVertical: 3, borderWidth: 1, borderColor: '#F1D08A', borderRadius: 6, backgroundColor: '#fff' },
+  vipLbNavTxt: { fontSize: 14, fontWeight: '700', color: '#92400E' },
+  vipLbMonth: { fontSize: 12, fontWeight: '700', color: '#92400E', minWidth: 66, textAlign: 'center' },
+  vipLbSub: { fontSize: 11, color: '#92400E', marginBottom: 8 },
+  vipLbRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#FCE7B0' },
+  vipLbRank: { fontSize: 14, fontWeight: '800', color: '#B45309', width: 18 },
+  vipLbStore: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  vipLbMeta: { fontSize: 11, color: '#94A3B8' },
+  vipLbMonthBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2 },
+  vipLbMonthBadgeTxt: { fontSize: 11, fontWeight: '800' },
+  milestoneCard: { backgroundColor: '#EFFDF5', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 12, padding: 14, marginBottom: 16 },
+  milestoneTitle: { fontSize: 15, fontWeight: '800', color: '#065F46' },
+  milestoneSub: { fontSize: 11, color: '#047857', marginBottom: 8 },
+  milestoneRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#C6F0D6' },
+  milestoneName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  milestoneMeta: { fontSize: 11, color: '#94A3B8' },
+  milestoneTierTxt: { fontSize: 12, fontWeight: '700', color: '#065F46' },
+  milestoneGapTxt: { fontSize: 11, fontWeight: '800', color: '#DC2626' },
+  milestoneWaBtn: { backgroundColor: '#25D366', borderRadius: 6, padding: 6 },
+  milestoneMore: { fontSize: 12, fontWeight: '700', color: '#065F46', marginTop: 6 },
+  offerHint: { fontSize: 12, color: Colors.textSecondary, marginBottom: 10 },
+  offerDone: { alignItems: 'center', paddingVertical: 24, gap: 8 },
+  offerDoneTxt: { fontSize: 14, fontWeight: '700', color: '#16A34A', textAlign: 'center' },
+  offerCard: { borderWidth: 1, borderColor: Colors.border, borderRadius: 10, padding: 14, backgroundColor: Colors.background, marginTop: 8 },
+  offerCounter: { fontSize: 12, color: Colors.textSecondary, marginBottom: 6 },
+  offerName: { fontSize: 15, fontWeight: '800', color: Colors.textPrimary },
+  offerMeta: { fontSize: 12, color: Colors.textSecondary, marginBottom: 2 },
+  offerValue: { fontSize: 12, color: '#059669', fontWeight: '700', marginBottom: 10 },
+  offerPreview: { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 8, padding: 10, marginBottom: 12 },
+  offerPreviewTxt: { fontSize: 13, color: '#166534' },
+  offerSendBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#25D366', borderRadius: 8, paddingVertical: 11 },
+  offerSendTxt: { fontSize: 13, fontWeight: '700', color: '#fff' },
+  offerSkipBtn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 8, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#fff' },
+  offerSkipTxt: { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
+  unmatchedCount: { fontSize: 12, color: Colors.textSecondary, marginBottom: 8 },
+  unmatchedRow: { borderWidth: 1, borderColor: Colors.border, borderRadius: 10, padding: 12, marginBottom: 10 },
+  unmatchedName: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary },
+  unmatchedMeta: { fontSize: 11, color: '#94A3B8' },
+  noMatchBtn: { paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: Colors.border, borderRadius: 6, backgroundColor: '#fff' },
+  noMatchTxt: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
+  suggestRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.background, borderRadius: 8, padding: 8, marginTop: 6 },
+  suggestName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  suggestPct: { fontSize: 10, fontWeight: '700', color: '#4361EE' },
+  suggestVal: { fontSize: 11, color: '#059669', fontWeight: '700' },
+  linkBtn: { backgroundColor: '#C04365', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  linkBtnTxt: { fontSize: 11, fontWeight: '700', color: '#fff' },
+  renameBtn: { borderWidth: 1, borderColor: '#C04365', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6 },
+  renameBtnTxt: { fontSize: 11, fontWeight: '700', color: '#C04365' },
+  suggestNone: { fontSize: 12, color: '#94A3B8', fontStyle: 'italic', marginTop: 4 },
   contactTotalText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginBottom: 8 },
   pagerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 12, marginBottom: 4 },
   pagerBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },

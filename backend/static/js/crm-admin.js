@@ -31,6 +31,16 @@ let _crmWaText = '';
 let _crmLbPeriod = 'month';
 let _crmLbOffset = 0;
 let _crmStoreIdle = [];
+// pt.139 — VIP outreach + spend milestones + store VIP leaderboard + unmatched cleanup
+let _crmMilestones = null;
+let _crmVipLb = null;
+let _crmVipLbMonth = '';
+let _crmVipOfferQueue = [];
+let _crmVipOfferIdx = 0;
+let _crmUnmatched = [];
+let _crmUnmatchedSkip = 0;
+let _crmUnmatchedTotal = 0;
+let _crmOfferTemplate = '';
 // Customer Master — birthday/anniversary "reach out today" occasions
 let _crmOccasions = null;
 // Contacts server-side search + paging
@@ -81,7 +91,16 @@ async function _crmLoadExtras() {
     _crmLeaderboard = await lbRes.json();
     try { const si = await idleRes.json(); _crmStoreIdle = si.leads || []; } catch(e) { _crmStoreIdle = []; }
     try { _crmOccasions = await occRes.json(); } catch(e) { _crmOccasions = null; }
-  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; _crmOccasions = null; }
+    try {
+      const [msRes, vlbRes] = await Promise.all([
+        fetch(API+'/crm/milestones?employee_id='+eid),
+        fetch(API+'/crm/vip-leaderboard?employee_id='+eid+(_crmVipLbMonth?'&month='+_crmVipLbMonth:'')),
+      ]);
+      _crmMilestones = await msRes.json();
+      _crmVipLb = await vlbRes.json();
+      if (_crmVipLb && _crmVipLb.month) _crmVipLbMonth = _crmVipLb.month;
+    } catch(e) { _crmMilestones = null; _crmVipLb = null; }
+  } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; _crmOccasions = null; _crmMilestones = null; _crmVipLb = null; }
 }
 
 async function crmSetLbPeriod(p) {
@@ -158,6 +177,8 @@ function crmRenderPage(c) {
   } else if (_crmView === 'contacts') {
     html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
     html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
+    html += '<button class="btn btn-outline" data-testid="crm-vip-offer-btn" onclick="crmShowVipOffer()" style="padding:7px 14px;font-size:13px;border-color:#D4AF37;color:#B45309" title="Send a WhatsApp offer to VIP customers"><i class="fas fa-crown" style="margin-right:5px"></i>VIP Offer</button>';
+    html += '<button class="btn btn-outline" data-testid="crm-fix-matches-btn" onclick="crmShowUnmatched()" style="padding:7px 14px;font-size:13px;border-color:#4361EE;color:#4361EE" title="Review &amp; link unmatched customers to sales records"><i class="fas fa-link" style="margin-right:5px"></i>Fix matches</button>';
     html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
     html += '<button class="btn btn-outline" data-testid="crm-clear-contacts" onclick="crmShowClearModal()" style="padding:7px 14px;font-size:13px;border-color:#EF4444;color:#EF4444" title="Delete customers"><i class="fas fa-trash" style="margin-right:5px"></i>Clear</button>';
   }
@@ -179,6 +200,10 @@ function crmDashboardView() {
 
   // Customer Master — "Reach out today" (birthdays/anniversaries) panel
   html += crmOccasionsPanel();
+
+  // pt.139 — VIP leaderboard + spend milestones panels
+  html += crmVipLbPanel();
+  html += crmMilestonesPanel();
 
   // pt.130 — Idle Leads alert: assigned leads untouched 3+ days
   const alerts = _crmAlerts || [];
@@ -1015,6 +1040,173 @@ function crmOccasionRow(x) {
   return h;
 }
 
+// ==================== VIP LEADERBOARD + SPEND MILESTONES + OUTREACH + CLEANUP (pt.139) ====================
+function crmMoney(v){ return 'AED ' + Math.round(v||0).toLocaleString(); }
+function crmMonthLabel(m){ if(!m) return ''; var p=m.split('-'); var names=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return (names[parseInt(p[1],10)-1]||'')+' '+p[0]; }
+
+function crmVipLbPanel() {
+  var lb = _crmVipLb;
+  if (!lb || !(lb.stores && lb.stores.length)) return '';
+  var h = '<div data-testid="crm-vip-lb-panel" style="background:#FFFBEB;border:1px solid #FCE7B0;border-radius:12px;padding:16px;margin-bottom:20px">';
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">';
+  h += '<div style="display:flex;align-items:center;gap:8px"><i class="fas fa-crown" style="color:#D4AF37;font-size:18px"></i><span style="font-size:16px;font-weight:800;color:#92400E">Store VIP Leaderboard</span><span style="font-size:12px;color:#B45309">'+lb.total_vips+' VIP customers</span></div>';
+  h += '<div style="display:flex;align-items:center;gap:6px"><button data-testid="crm-viplb-prev" onclick="crmVipLbNav(-1)" style="padding:4px 9px;font-size:12px;border:1px solid #F1D08A;border-radius:6px;background:#fff;cursor:pointer">‹</button>';
+  h += '<span data-testid="crm-viplb-month" style="font-size:12px;font-weight:700;color:#92400E;min-width:78px;text-align:center">'+crmMonthLabel(lb.month)+'</span>';
+  h += '<button data-testid="crm-viplb-next" onclick="crmVipLbNav(1)" style="padding:4px 9px;font-size:12px;border:1px solid #F1D08A;border-radius:6px;background:#fff;cursor:pointer">›</button></div></div>';
+  h += '<div style="font-size:12px;color:#92400E;margin-bottom:10px">Ranked by <b>new-active VIPs in '+crmMonthLabel(lb.month)+'</b> (customers whose latest purchase was that month), then all-time VIP count.</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;color:#92400E"><th style="padding:6px 8px">#</th><th style="padding:6px 8px">Store</th><th style="padding:6px 8px;text-align:center">New this month</th><th style="padding:6px 8px;text-align:center">VIP total</th><th style="padding:6px 8px;text-align:center">Elite</th><th style="padding:6px 8px;text-align:right">VIP value</th></tr></thead><tbody>';
+  lb.stores.forEach(function(s,i){
+    h += '<tr data-testid="crm-viplb-store-'+(s.branch||'').replace(/\s+/g,'_')+'" style="border-top:1px solid #FCE7B0">';
+    h += '<td style="padding:6px 8px;font-weight:800;color:#B45309">'+(i+1)+'</td>';
+    h += '<td style="padding:6px 8px;font-weight:700;color:#1A1A2E">'+(s.branch||'—')+'</td>';
+    h += '<td style="padding:6px 8px;text-align:center"><span style="background:'+(s.month_count>0?'#16A34A':'#E5E7EB')+';color:'+(s.month_count>0?'#fff':'#6B7280')+';border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">+'+s.month_count+'</span></td>';
+    h += '<td style="padding:6px 8px;text-align:center;font-weight:700">'+s.vip_count+'</td>';
+    h += '<td style="padding:6px 8px;text-align:center;color:#B45309;font-weight:700">'+s.elite_count+'</td>';
+    h += '<td style="padding:6px 8px;text-align:right;font-weight:700">'+crmMoney(s.total_value)+'</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  return h;
+}
+async function crmVipLbNav(delta){
+  var m = _crmVipLbMonth || (_crmVipLb && _crmVipLb.month); if(!m) return;
+  var p = m.split('-'); var dt = new Date(parseInt(p[0],10), parseInt(p[1],10)-1+delta, 1);
+  if (dt > new Date()) return;   // no future
+  _crmVipLbMonth = dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
+  await _crmLoadExtras();
+  crmRenderPage(document.getElementById('content'));
+}
+
+function crmMilestonesPanel() {
+  var ms = _crmMilestones;
+  if (!ms || !(ms.milestones && ms.milestones.length)) return '';
+  var items = ms.milestones;
+  var h = '<div data-testid="crm-milestones-panel" style="background:#EFFDF5;border:1px solid #BBF7D0;border-radius:12px;padding:16px;margin-bottom:20px">';
+  h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><i class="fas fa-bullseye" style="color:#059669;font-size:18px"></i><span style="font-size:16px;font-weight:800;color:#065F46">'+ms.total+' customer'+(ms.total>1?'s':'')+' near the next VIP tier</span></div>';
+  h += '<div style="font-size:12px;color:#047857;margin-bottom:10px">Within '+crmMoney(ms.gap)+' of the next tier — one more purchase gets them there. Reach out with a reason to visit.</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+  items.slice(0,8).forEach(function(m){
+    var wa = crmWaLink(m.phone,'');
+    h += '<tr data-testid="crm-milestone-row-'+m.contact_id+'" style="border-top:1px solid #C6F0D6">';
+    h += '<td style="padding:6px 8px"><div style="font-weight:700;color:#1A1A2E">'+(m.name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(m.branch||'—')+(m.nationality?' · '+m.nationality:'')+'</div></td>';
+    h += '<td style="padding:6px 8px;text-align:right"><div style="font-size:12px;color:#065F46;font-weight:700">'+crmMoney(m.total_value)+' → '+m.next_tier+'</div><div style="font-size:11px;color:#DC2626;font-weight:800">'+crmMoney(m.gap)+' to go</div></td>';
+    h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap">'+(wa?'<a href="'+wa+'" target="_blank" data-testid="crm-milestone-wa-'+m.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp"></i></a>':'')+'</td></tr>';
+  });
+  h += '</tbody></table>';
+  if (items.length > 8) h += '<div style="font-size:12px;color:#065F46;font-weight:700;margin-top:6px">+'+(items.length-8)+' more</div>';
+  h += '</div>';
+  return h;
+}
+
+// ---- VIP Outreach (guided one-at-a-time WhatsApp offer queue) ----
+async function crmShowVipOffer() {
+  var eid = encodeURIComponent(_crmEid());
+  var list = [];
+  try { var r = await fetch(API+'/crm/contacts?segment=vip&sort=value&limit=1000&employee_id='+eid); var d = await r.json(); list = (d.contacts||[]).filter(function(c){ return c.phone; }); } catch(e) {}
+  if (!list.length) return alert('No VIP customers with a phone number in your view.');
+  try { var sr = await fetch(API+'/crm/settings'); var s = await sr.json(); _crmOfferTemplate = s.offer_template || ''; } catch(e) {}
+  _crmVipOfferQueue = list; _crmVipOfferIdx = 0;
+  var html = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:520px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:26px" data-testid="crm-vip-offer-modal">';
+  html += '<h3 style="margin:0 0 6px;color:#C04365"><i class="fas fa-crown" style="color:#D4AF37;margin-right:6px"></i>VIP Offer Outreach <span style="font-size:12px;color:#94A3B8;font-weight:500">('+list.length+' VIPs)</span></h3>';
+  html += '<div style="font-size:12px;color:#64748B;margin-bottom:12px">Send a personalised WhatsApp offer to each VIP customer, one at a time. Edit the message, send, and it advances. Only CRM staff see these customers.</div>';
+  html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Offer message (<code>{name}</code> = first name)</label>';
+  html += '<textarea id="crm-vip-offer-text" data-testid="crm-vip-offer-text" rows="4" oninput="crmVipOfferRender()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:12px">'+((_crmOfferTemplate||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '<div id="crm-vip-offer-body"></div>';
+  html += '<div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn btn-outline" onclick="crmCloseModal()">Close</button></div>';
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+  crmVipOfferRender();
+}
+function crmVipOfferMsg(c){ var t = (document.getElementById('crm-vip-offer-text')||{}).value || _crmOfferTemplate || ''; var first = ((c.name||'').trim().split(/\s+/)[0]||''); first = first ? first.charAt(0)+first.slice(1).toLowerCase() : ''; return t.replace(/\{name\}/g, first); }
+function crmVipOfferRender() {
+  var el = document.getElementById('crm-vip-offer-body'); if (!el) return;
+  var q = _crmVipOfferQueue, i = _crmVipOfferIdx;
+  if (i >= q.length) { el.innerHTML = '<div style="text-align:center;padding:20px;color:#16A34A;font-weight:700"><i class="fas fa-circle-check" style="font-size:24px;margin-bottom:8px;display:block"></i>All done — reached '+q.length+' VIP customers!</div>'; return; }
+  var c = q[i];
+  var msg = crmVipOfferMsg(c);
+  var wa = crmWaLink(c.phone, msg);
+  var h = '<div data-testid="crm-vip-offer-card" style="border:1px solid #EEF2F7;border-radius:10px;padding:14px;background:#FCFCFD">';
+  h += '<div style="font-size:12px;color:#94A3B8;margin-bottom:6px">Customer '+(i+1)+' of '+q.length+'</div>';
+  h += '<div style="font-weight:800;font-size:15px;color:#1A1A2E">'+(c.name||'-')+' <span style="background:#D4AF37;color:#4A2F00;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:800">★ '+(c.vip_tier||'VIP')+'</span></div>';
+  h += '<div style="font-size:12px;color:#64748B;margin-bottom:2px">'+(c.phone||'')+' · '+(c.branch||'—')+'</div>';
+  h += '<div style="font-size:12px;color:#059669;font-weight:700;margin-bottom:10px">'+crmMoney(c.total_value)+' lifetime'+(c.last_offer?' · <span style="color:#16A34A">✓ offer already sent</span>':'')+'</div>';
+  h += '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px;font-size:13px;color:#166534;margin-bottom:12px;white-space:pre-wrap">'+msg.replace(/</g,'&lt;')+'</div>';
+  h += '<div style="display:flex;gap:8px">';
+  if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmVipOfferSent()" data-testid="crm-vip-offer-send" style="flex:1;text-align:center;background:#25D366;color:#fff;padding:10px;border-radius:8px;font-size:13px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Send &amp; next</a>';
+  h += '<button onclick="crmVipOfferSkip()" data-testid="crm-vip-offer-skip" style="padding:10px 16px;border-radius:8px;font-size:13px;font-weight:700;border:1px solid #ddd;background:#fff;cursor:pointer">Skip</button>';
+  h += '</div></div>';
+  el.innerHTML = h;
+}
+async function crmVipOfferSent() {
+  var c = _crmVipOfferQueue[_crmVipOfferIdx];
+  if (c) { try { await fetch(API+'/crm/contacts/offer-sent', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contact_id:c.contact_id,employee_id:_crmEid()})}); c.last_offer = true; } catch(e){} }
+  setTimeout(function(){ _crmVipOfferIdx++; crmVipOfferRender(); }, 400);
+}
+function crmVipOfferSkip() { _crmVipOfferIdx++; crmVipOfferRender(); }
+
+// ---- Unmatched Cleanup (link customers to sales records) ----
+async function crmShowUnmatched() {
+  _crmUnmatchedSkip = 0;
+  var html = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  html += '<div style="background:#fff;border-radius:14px;width:720px;max-width:97vw;max-height:92vh;overflow-y:auto;padding:26px" data-testid="crm-unmatched-modal">';
+  html += '<h3 style="margin:0 0 6px;color:#C04365"><i class="fas fa-link-slash" style="margin-right:6px"></i>Unmatched Customers</h3>';
+  html += '<div style="font-size:12px;color:#64748B;margin-bottom:14px">These customers have no purchases linked from the sales upload — usually a small name spelling difference. Pick the correct sales record to link their spend, or mark as no match.</div>';
+  html += '<div id="crm-unmatched-body"><div style="text-align:center;padding:20px;color:#999"><div class="spinner"></div>Loading…</div></div>';
+  html += '<div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn btn-outline" onclick="crmCloseModal()">Close</button></div>';
+  html += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+  crmUnmatchedLoad();
+}
+async function crmUnmatchedLoad() {
+  var el = document.getElementById('crm-unmatched-body'); if (!el) return;
+  el.innerHTML = '<div style="text-align:center;padding:20px;color:#999"><div class="spinner"></div>Loading…</div>';
+  try { var r = await fetch(API+'/crm/contacts/unmatched?employee_id='+encodeURIComponent(_crmEid())+'&skip='+_crmUnmatchedSkip+'&limit=15'); var d = await r.json(); _crmUnmatched = d.contacts || []; _crmUnmatchedTotal = d.total || 0; } catch(e) { _crmUnmatched = []; _crmUnmatchedTotal = 0; }
+  crmUnmatchedRender();
+}
+function crmUnmatchedRender() {
+  var el = document.getElementById('crm-unmatched-body'); if (!el) return;
+  if (!_crmUnmatched.length) { el.innerHTML = '<div style="text-align:center;padding:20px;color:#16A34A;font-weight:700">Nothing left to review — every customer is linked or dismissed. 🎉</div>'; return; }
+  var h = '<div style="font-size:12px;color:#888;margin-bottom:10px">'+_crmUnmatchedTotal+' unmatched · showing '+(_crmUnmatchedSkip+1)+'–'+(_crmUnmatchedSkip+_crmUnmatched.length)+'</div>';
+  _crmUnmatched.forEach(function(c){
+    h += '<div data-testid="crm-unmatched-row-'+c.contact_id+'" style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:10px">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div><div style="font-weight:800;color:#1A1A2E">'+(c.name||'-')+'</div><div style="font-size:11px;color:#94A3B8">'+(c.phone||'—')+' · '+(c.branch||'—')+(c.nationality?' · '+c.nationality:'')+'</div></div>';
+    h += '<button onclick="crmUnmatchedDismiss(\''+c.contact_id+'\')" data-testid="crm-unmatched-dismiss-'+c.contact_id+'" style="padding:4px 10px;font-size:11px;font-weight:700;border:1px solid #ddd;background:#fff;border-radius:6px;cursor:pointer;color:#64748B">No match</button></div>';
+    if (c.suggestions && c.suggestions.length) {
+      c.suggestions.forEach(function(s,si){
+        var sn = (s.sales_name||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+        h += '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#F8FAFC;border-radius:8px;margin-top:6px">';
+        h += '<div style="font-size:13px"><span style="font-weight:700;color:#1A1A2E">'+s.sales_name+'</span> <span style="background:#EEF2FF;color:#4361EE;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700">'+s.match_pct+'% match</span><div style="font-size:11px;color:#059669;font-weight:700">'+crmMoney(s.total_value)+' · '+s.visits+' visit(s)</div></div>';
+        h += '<div style="display:flex;gap:6px">';
+        h += '<button onclick="crmUnmatchedLink(\''+c.contact_id+'\',\''+sn+'\',\'alias\',this)" data-testid="crm-unmatched-link-'+c.contact_id+'-'+si+'" style="padding:5px 10px;font-size:11px;font-weight:700;border:none;background:#C04365;color:#fff;border-radius:6px;cursor:pointer">Link</button>';
+        h += '<button onclick="crmUnmatchedLink(\''+c.contact_id+'\',\''+sn+'\',\'rename\',this)" data-testid="crm-unmatched-rename-'+c.contact_id+'-'+si+'" title="Rename this customer to the sales name" style="padding:5px 10px;font-size:11px;font-weight:700;border:1px solid #C04365;background:#fff;color:#C04365;border-radius:6px;cursor:pointer">Rename</button>';
+        h += '</div></div>';
+      });
+    } else {
+      h += '<div style="font-size:12px;color:#94A3B8;font-style:italic;margin-top:4px">No likely sales match found — mark as no match.</div>';
+    }
+    h += '</div>';
+  });
+  h += '<div style="display:flex;justify-content:center;gap:10px;margin-top:6px">';
+  h += '<button data-testid="crm-unmatched-prev" onclick="crmUnmatchedPage(-1)" '+(_crmUnmatchedSkip<=0?'disabled':'')+' style="padding:5px 12px;font-size:12px;border:1px solid #ddd;border-radius:6px;background:'+(_crmUnmatchedSkip<=0?'#F3F4F6':'#fff')+'">‹ Prev</button>';
+  h += '<button data-testid="crm-unmatched-next" onclick="crmUnmatchedPage(1)" '+((_crmUnmatchedSkip+15>=_crmUnmatchedTotal)?'disabled':'')+' style="padding:5px 12px;font-size:12px;border:1px solid #ddd;border-radius:6px;background:'+((_crmUnmatchedSkip+15>=_crmUnmatchedTotal)?'#F3F4F6':'#fff')+'">Next ›</button>';
+  h += '</div>';
+  el.innerHTML = h;
+}
+function crmUnmatchedPage(dir){ var ns=_crmUnmatchedSkip+dir*15; if(ns<0)ns=0; if(ns>=_crmUnmatchedTotal)return; _crmUnmatchedSkip=ns; crmUnmatchedLoad(); }
+async function crmUnmatchedLink(cid, salesName, mode, btn) {
+  if (mode==='rename' && !confirm('Rename this customer to "'+salesName+'"? This changes the customer\'s display name.')) return;
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    var r = await fetch(API+'/crm/contacts/'+cid+'/link-sales', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:_crmEid(),sales_name:salesName,mode:mode})});
+    var d = await r.json();
+    if (!r.ok) { alert('Error: '+(d.detail||'Failed')); if(btn){btn.disabled=false;btn.textContent='Link';} return; }
+    crmUnmatchedLoad();
+  } catch(e) { alert('Error: '+e.message); }
+}
+async function crmUnmatchedDismiss(cid) {
+  try { await fetch(API+'/crm/contacts/'+cid+'/dismiss-unmatched', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:_crmEid(),ignored:true})}); crmUnmatchedLoad(); } catch(e) { alert('Error: '+e.message); }
+}
+
 function crmOccasionsPanel() {
   var o = _crmOccasions;
   if (!o) return '';
@@ -1434,6 +1626,17 @@ async function crmShowSettingsModal() {
   });
   html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Customers are auto-tagged with the highest tier they qualify for the next time you run <b>Sync purchases</b> (Contacts tab).</div></div>';
 
+  var mgap = (typeof s.milestone_gap === 'number') ? s.milestone_gap : 5000;
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">Spend Milestone Nudge</div>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0"><span style="font-size:13px;color:#444">Flag customers within (AED) of the next tier</span><input type="number" id="set-milestone-gap" data-testid="set-milestone-gap" value="'+mgap+'" min="0" step="500" style="width:120px;padding:7px;border:1px solid #ddd;border-radius:7px;font-size:13px;text-align:right"></div>';
+  html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Shows on the Dashboard so the team can nudge one more purchase to reach the next VIP tier.</div></div>';
+
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">VIP Offer Message</div>';
+  html += '<div style="font-size:11px;color:#94A3B8;margin-bottom:8px">Default WhatsApp message for the VIP Offer outreach queue. Use <code>{name}</code> for the customer\'s first name.</div>';
+  html += '<textarea id="set-offer-template" data-testid="set-offer-template" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+((s.offer_template||'').replace(/</g,'&lt;'))+'</textarea></div>';
+
   html += '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
   html += '<button class="btn btn-primary" data-testid="crm-settings-save" onclick="crmSaveSettings()">Save Settings</button></div>';
   html += '</div></div>';
@@ -1465,6 +1668,8 @@ async function crmSaveSettings() {
     if (lbl && mv > 0) vipTiers.push({ label: lbl, min_value: mv });
   }
   if (vipTiers.length) body.vip_tiers = vipTiers;
+  var mg = document.getElementById('set-milestone-gap'); if (mg) body.milestone_gap = parseFloat(mg.value || 0) || 0;
+  var ot = document.getElementById('set-offer-template'); if (ot) body.offer_template = ot.value || '';
   try {
     const res = await fetch(API+'/crm/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
     if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }
