@@ -28,6 +28,8 @@ let _st_audit = [];            // pt.128 — upload/delete change log events
 let _st_audit_counts = { upload: 0, delete: 0 };
 let _stv_branches = [];        // branch list for the upload picker
 let _stv_branch = '';          // selected branch for upload
+let _st_annualised = false;    // pt.130 — value view: show turn as a full-year projection
+let _st_inception = '';        // pt.130 — earliest daily-stock date in scope (for 'Till Date')
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
@@ -171,6 +173,13 @@ async function renderStockTurn(c) {
           <button onclick="_st_unit='wt';_stRender()" data-testid="st-unit-wt" id="st-unit-wt" style="padding:6px 14px;border:none;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;background:${_st_unit === 'wt' ? '#fff' : 'transparent'};color:${_st_unit === 'wt' ? '#C04365' : '#8A6B75'}">Weight (g)</button>
           <button onclick="_st_unit='pcs';_stRender()" data-testid="st-unit-pcs" id="st-unit-pcs" style="padding:6px 14px;border:none;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;background:${_st_unit === 'pcs' ? '#fff' : 'transparent'};color:${_st_unit === 'pcs' ? '#C04365' : '#8A6B75'}">Pieces</button>
         </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center" data-testid="st-quick-ranges">
+          <span style="font-size:11px;color:#64748B;font-weight:700">Quick:</span>
+          <button data-testid="st-range-till-date" onclick="_stQuickRange('till-date')" style="padding:6px 12px;border:1px solid #4338CA;border-radius:999px;background:#EEF2FF;color:#4338CA;font-size:11px;font-weight:800;cursor:pointer">Till Date</button>
+          <button data-testid="st-range-ytd" onclick="_stQuickRange('ytd')" style="padding:6px 12px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;color:#475569;font-size:11px;font-weight:700;cursor:pointer">This Year</button>
+          <button data-testid="st-range-this-month" onclick="_stQuickRange('this-month')" style="padding:6px 12px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;color:#475569;font-size:11px;font-weight:700;cursor:pointer">This Month</button>
+          <button data-testid="st-range-last-month" onclick="_stQuickRange('last-month')" style="padding:6px 12px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;color:#475569;font-size:11px;font-weight:700;cursor:pointer">Last Month</button>
+        </div>
         <select data-testid="st-branch" onchange="_st_branch=this.value;_stRender()" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px"><option value="all">All Branches</option></select>
         <span id="st-upload-msg" data-testid="st-upload-msg" style="font-size:12px;color:#15803D"></span>
       </div>
@@ -181,6 +190,29 @@ async function renderStockTurn(c) {
     </div>
   `;
   if (_st_valueMode) { _stvEnter(); } else { _stLoad(); }
+}
+
+// pt.130 — quick date ranges incl. 'Till Date' (inception → today).
+async function _stQuickRange(kind) {
+  const n = new Date();
+  const today = _stISO(n);
+  if (kind === 'this-month') { _st_from = _stISO(new Date(n.getFullYear(), n.getMonth(), 1)); _st_to = today; }
+  else if (kind === 'last-month') { _st_from = _stISO(new Date(n.getFullYear(), n.getMonth() - 1, 1)); _st_to = _stISO(new Date(n.getFullYear(), n.getMonth(), 0)); }
+  else if (kind === 'ytd') { _st_from = _stISO(new Date(n.getFullYear(), 0, 1)); _st_to = today; }
+  else if (kind === 'till-date') {
+    if (!_st_inception) {
+      try {
+        const r = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/range?employee_id=' + encodeURIComponent(_stEid()));
+        const j = await r.json();
+        _st_inception = j.first_date || '';
+      } catch (e) { /* ignore */ }
+    }
+    _st_from = _st_inception || _stISO(new Date(n.getFullYear(), 0, 1));
+    _st_to = today;
+  }
+  const fi = document.querySelector('[data-testid="st-from"]'); if (fi) fi.value = _st_from;
+  const ti = document.querySelector('[data-testid="st-to"]'); if (ti) ti.value = _st_to;
+  if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
 }
 
 // ============ pt.126 — Value / Weight Stock Turn (daily current stock) =======
@@ -241,6 +273,8 @@ function _stvExport(fmt) {
 function _stvRender() {
   const wrap = document.getElementById('stv-wrap'); if (!wrap) return;
   const d = _stv_data || { branches: [] };
+  const annF = (_st_annualised && d.calendar_days) ? (365 / d.calendar_days) : 1;
+  const annSuffix = _st_annualised ? '×/yr' : '×';
   const brOpts = _stv_branches.map(b => `<option value="${b}" ${b === _stv_branch ? 'selected' : ''}>${b}</option>`).join('');
   let html = `
     <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#3730A3;font-size:12px">
@@ -269,6 +303,7 @@ function _stvRender() {
   } else {
     html += `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-bottom:10px" data-testid="stv-export-bar">
       <span style="font-size:11px;color:#64748B;margin-right:auto">🟢 Healthy · 🟡 Watch · 🔴 Slow (cutoffs: value ≥${(d.health_thresholds&&d.health_thresholds.value.green)||'—'}× / weight ≥${(d.health_thresholds&&d.health_thresholds.weight.green)||'—'}×)</span>
+      <button onclick="_st_annualised=!_st_annualised;_stvRender()" data-testid="stv-annualise-toggle" id="stv-annualise-toggle" title="Project the turn to a full-year equivalent: (sold ÷ days in range) × 365 ÷ average stock. Lets you compare periods of different lengths." style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_annualised ? '#4338CA' : '#EEF2FF'};color:${_st_annualised ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-calendar-day" style="margin-right:5px"></i>Annualised /yr ${_st_annualised ? 'ON' : 'OFF'}</button>
       <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
     </div>`;
@@ -299,13 +334,13 @@ function _stvRender() {
       const avg = isVal ? ('AED ' + _stvFmtVal(cat.avg_stock)) : _stvFmtWt(cat.avg_stock);
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
-        : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn).toFixed(2) + '×</span>'; })();
+        : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
       const wt2 = cat.has_weight_turn
         ? ((cat.weight_turn === null || cat.weight_turn === undefined)
             ? '<span style="color:#9CA3AF" title="No ' + (cat.weight_unit === 'ct' ? 'carat' : 'weight') + ' stock uploaded for this category in the range">—</span>'
-            : (() => { const h = _stvHealth(cat.weight_health); return '<span data-health="' + (cat.weight_health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px" title="Sold ' + _stvFmtWt(cat.weight_sale) + ' ' + cat.weight_unit + ' · avg stock ' + _stvFmtWt(cat.weight_avg_stock) + ' ' + cat.weight_unit + '">' + Number(cat.weight_turn).toFixed(2) + '× <span style="font-weight:600;font-size:10px;opacity:.8">' + cat.weight_unit + '</span></span>'; })())
+            : (() => { const h = _stvHealth(cat.weight_health); return '<span data-health="' + (cat.weight_health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px" title="Sold ' + _stvFmtWt(cat.weight_sale) + ' ' + cat.weight_unit + ' · avg stock ' + _stvFmtWt(cat.weight_avg_stock) + ' ' + cat.weight_unit + '">' + Number(cat.weight_turn * annF).toFixed(2) + annSuffix + ' <span style="font-weight:600;font-size:10px;opacity:.8">' + cat.weight_unit + '</span></span>'; })())
         : '<span style="color:#CBD5E1">—</span>';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
         <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${deadPill}${noStock}</td>

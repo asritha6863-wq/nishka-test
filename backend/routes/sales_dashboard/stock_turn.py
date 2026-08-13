@@ -1825,6 +1825,25 @@ async def stock_turn_value_report(
     }
 
 
+@router.get("/stock-turn/daily-stock/range")
+async def daily_stock_range(employee_id: str = Query(..., description="Caller — drives branch scope")):
+    """Earliest & latest daily-stock snapshot date in the caller's scope — used
+    by the 'Till Date' quick range (inception → today)."""
+    final, _ = await _stock_scope(employee_id, None)
+    q: Dict = {}
+    if final is not None:
+        q["branch"] = {"$in": [normalize_branch(b) for b in final]}
+    first = await db[DAILY_STOCK_COL].find(q, {"_id": 0, "date": 1}).sort("date", 1).limit(1).to_list(1)
+    last = await db[DAILY_STOCK_COL].find(q, {"_id": 0, "date": 1}).sort("date", -1).limit(1).to_list(1)
+    fd = first[0]["date"] if first else None
+    ld = last[0]["date"] if last else None
+    return {
+        "first_date": fd, "last_date": ld,
+        "first_display": _iso_to_ddmmyyyy(fd) if fd else None,
+        "last_display": _iso_to_ddmmyyyy(ld) if ld else None,
+    }
+
+
 @router.get("/stock-turn/value-report/export")
 async def export_value_report(
     employee_id: str = Query(...),

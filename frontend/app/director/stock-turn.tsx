@@ -139,6 +139,7 @@ function productFlags(p: ProductRow, unit: 'wt' | 'pcs', goal: number, overMargi
 function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string; toISO: string }) {
   const [loading, setLoading] = useState(true);
   const [vd, setVd] = useState<any>(null);
+  const [ann, setAnn] = useState(false);  // pt.130 — annualise the turn to a full-year projection
 
   useEffect(() => {
     let alive = true;
@@ -174,6 +175,8 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
   const branches = (vd && vd.branches) || [];
   const ht = (vd && vd.health_thresholds) || null;
+  const annF = (ann && vd?.calendar_days) ? 365 / vd.calendar_days : 1;
+  const annSfx = ann ? '×/yr' : '×';
 
   return (
     <View testID="st-value-view">
@@ -187,6 +190,10 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
       {branches.length > 0 && (
         <View style={styles.stvExportBar}>
           <Text style={styles.stvLegend}>🟢 Healthy · 🟡 Watch · 🔴 Slow{ht ? `  (val ≥${ht.value.green}× · wt ≥${ht.weight.green}×)` : ''}</Text>
+          <TouchableOpacity style={[styles.stvExportBtn, ann && { backgroundColor: '#4338CA', borderColor: '#4338CA' }]} onPress={() => setAnn((v) => !v)} testID="st-value-annualise-toggle">
+            <Ionicons name="calendar-outline" size={13} color={ann ? '#fff' : '#4338CA'} />
+            <Text style={[styles.stvExportTxt, { color: ann ? '#fff' : '#4338CA' }]}>/yr</Text>
+          </TouchableOpacity>
           <TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('xlsx')} testID="st-value-export-xlsx">
             <Ionicons name="document-outline" size={13} color="#15803D" />
             <Text style={[styles.stvExportTxt, { color: '#15803D' }]}>Excel</Text>
@@ -244,7 +251,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                       style={[styles.stvTurnPill, hc ? { backgroundColor: hc.bg, color: hc.fg } : { backgroundColor: '#F1F5F9', color: '#4338CA' }]}
                       testID={`st-value-turn-${b.branch}-${c.code}`}
                     >
-                      {Number(c.turn).toFixed(2)}×
+                      {Number(c.turn * annF).toFixed(2)}{annSfx}
                     </Text>
                   )}
                   {c.has_weight_turn ? (
@@ -255,7 +262,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                         style={[styles.stvWtTurnPill, whc ? { backgroundColor: whc.bg, color: whc.fg } : { backgroundColor: '#EEF2FF', color: '#4338CA' }]}
                         testID={`st-value-wtturn-${b.branch}-${c.code}`}
                       >
-                        {Number(c.weight_turn).toFixed(2)}× {c.weight_unit}
+                        {Number(c.weight_turn * annF).toFixed(2)}{annSfx} {c.weight_unit}
                       </Text>
                     )
                   ) : null}
@@ -281,6 +288,7 @@ export default function StockTurnPage() {
   const [fromText, setFromText] = useState(isoToDisplayDate(PRESETS[1].range()[0]));
   const [toText, setToText] = useState(isoToDisplayDate(PRESETS[1].range()[1]));
   const [activePreset, setActivePreset] = useState('last-month');
+  const [inceptionISO, setInceptionISO] = useState('');
   const [unit, setUnit] = useState<'wt' | 'pcs'>('wt');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -381,6 +389,21 @@ export default function StockTurnPage() {
   const applyPreset = (p: typeof PRESETS[number]) => {
     const [f, t] = p.range();
     setFromISO(f); setToISO(t); setFromText(isoToDisplayDate(f)); setToText(isoToDisplayDate(t)); setActivePreset(p.key);
+  };
+
+  // pt.130 — 'Till Date' = first day stock was ever uploaded (in scope) → today.
+  const applyTillDate = async () => {
+    let f = inceptionISO;
+    if (!f) {
+      try {
+        const r = await api.get('/sales-dashboard/stock-turn/daily-stock/range', { params: { employee_id: eid } });
+        f = r.data?.first_date || '';
+        if (f) setInceptionISO(f);
+      } catch { /* ignore */ }
+    }
+    const today = iso(new Date());
+    if (!f) f = `${new Date().getFullYear()}-01-01`;
+    setFromISO(f); setToISO(today); setFromText(isoToDisplayDate(f)); setToText(isoToDisplayDate(today)); setActivePreset('till-date');
   };
 
   const applyRange = () => {
@@ -563,6 +586,14 @@ export default function StockTurnPage() {
               <Text style={[styles.chipTxt, activePreset === p.key && styles.chipTxtActive]}>{p.label}</Text>
             </TouchableOpacity>
           ))}
+          <TouchableOpacity
+            key="till-date"
+            style={[styles.chip, activePreset === 'till-date' && styles.chipActive]}
+            onPress={applyTillDate}
+            testID="st-preset-till-date"
+          >
+            <Text style={[styles.chipTxt, activePreset === 'till-date' && styles.chipTxtActive]}>Till Date</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Custom range */}
