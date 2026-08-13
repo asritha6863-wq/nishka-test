@@ -21,6 +21,7 @@ function crmCanTransfer(){ return true; }  // any CRM user who can see the lead 
 
 // pt.129 — Store (branch) + owner assignment for leads.
 let _crmBranches = [];      // active stores for the Store picker / branch filter
+let _crmMyScope = null;     // pt.142 — current user's CRM scope (all | branch)
 let _crmAssignStaff = [];   // staff of the currently-selected store (assignee picker)
 // pt.130 — idle-lead alerts + monthly leaderboard + WhatsApp quick-add
 let _crmAlerts = [];
@@ -44,6 +45,7 @@ let _crmOfferTemplate = '';
 let _crmTierChanges = null;
 let _crmAutoLinkPct = 90;
 let _crmOfferCampaign = null;
+let _crmFollowupsDue = null;
 // Customer Master — birthday/anniversary "reach out today" occasions
 let _crmOccasions = null;
 // Contacts server-side search + paging
@@ -103,7 +105,8 @@ async function _crmLoadExtras() {
       _crmVipLb = await vlbRes.json();
       if (_crmVipLb && _crmVipLb.month) _crmVipLbMonth = _crmVipLb.month;
       try { const tcRes = await fetch(API+'/crm/tier-changes?employee_id='+eid); _crmTierChanges = await tcRes.json(); } catch(e) { _crmTierChanges = null; }
-    } catch(e) { _crmMilestones = null; _crmVipLb = null; _crmTierChanges = null; }
+      try { const fdRes = await fetch(API+'/crm/followups-due?employee_id='+eid); _crmFollowupsDue = await fdRes.json(); } catch(e) { _crmFollowupsDue = null; }
+    } catch(e) { _crmMilestones = null; _crmVipLb = null; _crmTierChanges = null; _crmFollowupsDue = null; }
   } catch(e) { _crmAlerts = []; _crmLeaderboard = null; _crmStoreIdle = []; _crmOccasions = null; _crmMilestones = null; _crmVipLb = null; }
 }
 
@@ -137,12 +140,13 @@ function crmAutoPhone(phone) { var p = phone.trim().replace(/\s/g,''); if (p && 
 async function renderCRMAdmin(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading CRM...</p></div>';
   try {
-    const [dashRes, leadsRes, contactsRes, brRes, cfgRes] = await Promise.all([
+    const [dashRes, leadsRes, contactsRes, brRes, cfgRes, scopeRes] = await Promise.all([
       fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/contacts?limit='+_CRM_CONTACT_PAGE+'&skip=0&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/branches'),
-      fetch(API+'/crm/config')
+      fetch(API+'/crm/config'),
+      fetch(API+'/crm/my-scope?employee_id='+encodeURIComponent(_crmEid()))
     ]);
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
@@ -154,6 +158,13 @@ async function renderCRMAdmin(c) {
     try { _crmBranches = await brRes.json(); } catch(e) { _crmBranches = []; }
     if (!Array.isArray(_crmBranches)) _crmBranches = [];
     try { _crmConfig = await cfgRes.json(); } catch(e) { _crmConfig = null; }
+    try { _crmMyScope = await scopeRes.json(); } catch(e) { _crmMyScope = null; }
+    // pt.142 — a store-scoped CRM user only ever works with their own store(s):
+    // restrict every store dropdown (import / clear / filters) to those stores.
+    if (_crmMyScope && _crmMyScope.scope === 'branch') {
+      var _allow = (_crmMyScope.branches || []).map(function(b){ return String(b).toUpperCase(); });
+      _crmBranches = _crmBranches.filter(function(b){ return _allow.indexOf(String(b.branch_id||'').toUpperCase()) >= 0; });
+    }
     await _crmLoadExtras();
   } catch(e) {
     c.innerHTML = '<div class="card"><h3 style="color:red">Error loading CRM</h3><p>'+e.message+'</p></div>';
@@ -205,7 +216,8 @@ function crmDashboardView() {
   // Customer Master — "Reach out today" (birthdays/anniversaries) panel
   html += crmOccasionsPanel();
 
-  // pt.139 — VIP leaderboard + spend milestones panels
+  // pt.139/140/141 — VIP leaderboard + spend milestones + tier alerts + follow-up reminders
+  html += crmFollowupsDuePanel();
   html += crmTierChangesPanel();
   html += crmVipLbPanel();
   html += crmMilestonesPanel();
@@ -936,8 +948,34 @@ async function crmLoadContactTrend(contactId) {
   try {
     var r = await fetch(API+'/crm/contacts/'+encodeURIComponent(contactId)+'/detail');
     var d = await r.json();
-    el.innerHTML = crmTrendHtml(d.purchase_trend, d.purchase_summary, (d.contact||{}).vip_tier);
+    var c = d.contact || {};
+    var h = crmTrendHtml(d.purchase_trend, d.purchase_summary, c.vip_tier);
+    h += crmOfferHistoryHtml(c.offer_history);
+    h += crmFollowupsHtml(c.followups);
+    el.innerHTML = h;
   } catch(e) { el.innerHTML = '<div style="font-size:12px;color:#999">Purchase trend unavailable</div>'; }
+}
+function crmOfferHistoryHtml(hist) {
+  hist = hist || [];
+  if (!hist.length) return '';
+  var h = '<div data-testid="crm-c-offer-history" style="margin-top:12px;border-top:1px dashed #E5E7EB;padding-top:10px"><div style="font-weight:800;font-size:12px;color:#334155;margin-bottom:6px">VIP Offer History</div>';
+  hist.slice(0,8).forEach(function(o){
+    var when = (o.at||'').slice(0,10);
+    h += '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0"><span style="color:#475569">'+when+' · '+(o.by_name||'')+'</span><span style="font-weight:700;color:'+(o.replied?'#2563EB':'#16A34A')+'">'+(o.replied?'✓ replied':'sent')+'</span></div>';
+  });
+  h += '</div>';
+  return h;
+}
+function crmFollowupsHtml(fups) {
+  fups = fups || [];
+  if (!fups.length) return '';
+  var h = '<div data-testid="crm-c-followups" style="margin-top:12px;border-top:1px dashed #E5E7EB;padding-top:10px"><div style="font-weight:800;font-size:12px;color:#334155;margin-bottom:6px">Follow-ups</div>';
+  fups.slice(0,6).forEach(function(f){
+    var when = (f.at||'').slice(0,10);
+    h += '<div style="font-size:12px;padding:4px 0;border-bottom:1px solid #F1F5F9"><div style="color:#1A1A2E">'+((f.note||'').replace(/</g,'&lt;'))+'</div><div style="font-size:11px;color:#94A3B8">'+when+' · '+(f.by_name||'')+(f.date?' · reminder '+f.date:'')+'</div></div>';
+  });
+  h += '</div>';
+  return h;
 }
 
 function crmTrendHtml(pt, ps, vipTier) {
@@ -1106,6 +1144,37 @@ function crmMilestonesPanel() {
   return h;
 }
 
+// ---- Follow-up Reminders (today's / overdue to-do) ----
+function crmFollowupsDuePanel() {
+  var fd = _crmFollowupsDue;
+  if (!fd || !(fd.due && fd.due.length)) return '';
+  var h = '<div data-testid="crm-followups-due-panel" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:12px;padding:16px;margin-bottom:20px">';
+  h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><i class="fas fa-bell" style="color:#2563EB;font-size:18px"></i><span style="font-size:16px;font-weight:800;color:#1E40AF">'+fd.total+' follow-up'+(fd.total>1?'s':'')+' due today</span></div>';
+  h += '<div style="font-size:12px;color:#1D4ED8;margin-bottom:10px">Reminders you set on customers that are due or overdue. Reach out, then mark done.</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+  fd.due.slice(0,10).forEach(function(m){
+    var wa = crmWaLink(m.phone,'');
+    h += '<tr data-testid="crm-followup-due-'+m.contact_id+'" style="border-top:1px solid #DBEAFE">';
+    h += '<td style="padding:6px 8px"><div style="font-weight:700;color:#1A1A2E">'+(m.name||'-')+(m.vip_tier?' <span style="background:#D4AF37;color:#4A2F00;border-radius:999px;padding:0 6px;font-size:9px;font-weight:800">'+m.vip_tier+'</span>':'')+'</div><div style="font-size:11px;color:#64748B">'+(m.note||'').replace(/</g,'&lt;')+'</div></td>';
+    h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap"><span style="font-size:11px;font-weight:700;color:'+(m.overdue?'#DC2626':'#2563EB')+'">'+(m.overdue?'Overdue · ':'')+(m.next_followup||'')+'</span></td>';
+    h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap">';
+    h += (wa?'<a href="'+wa+'" target="_blank" data-testid="crm-followup-wa-'+m.contact_id+'" style="background:#25D366;color:#fff;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:5px"><i class="fab fa-whatsapp"></i></a>':'');
+    h += '<button onclick="crmFollowupDone(\''+m.contact_id+'\')" data-testid="crm-followup-done-'+m.contact_id+'" style="background:#2563EB;color:#fff;padding:4px 10px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">Done</button>';
+    h += '</td></tr>';
+  });
+  h += '</tbody></table>';
+  if (fd.due.length > 10) h += '<div style="font-size:12px;color:#1E40AF;font-weight:700;margin-top:6px">+'+(fd.due.length-10)+' more</div>';
+  h += '</div>';
+  return h;
+}
+async function crmFollowupDone(cid) {
+  try {
+    await fetch(API+'/crm/contacts/'+cid+'/followup-done', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:_crmEid()})});
+    await _crmLoadExtras();
+    crmRenderPage(document.getElementById('content'));
+  } catch(e) { alert('Error: '+e.message); }
+}
+
 // ---- Tier Change Alerts ----
 function crmTierChangesPanel() {
   var tc = _crmTierChanges;
@@ -1210,7 +1279,7 @@ function crmOfferTab(which) {
 function crmOfferLogRender() {
   var el = document.getElementById('crm-offer-log-wrap'); if (!el || !_crmOfferCampaign) return;
   var camp = _crmOfferCampaign;
-  var h = '';
+  var h = '<div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button onclick="crmExportCampaign()" data-testid="crm-campaign-export" style="padding:6px 12px;font-size:12px;font-weight:700;border:1px solid #C04365;background:#fff;color:#C04365;border-radius:6px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button></div>';
   function grp(title, list, color, withReply) {
     if (!list.length) return '';
     var s = '<div style="font-size:12px;font-weight:800;color:'+color+';margin:8px 0 4px">'+title+' ('+list.length+')</div>';
@@ -1231,6 +1300,20 @@ function crmOfferLogRender() {
   h += grp('Not yet messaged', camp.pending.slice(0,50), '#B45309', false);
   if (!h) h = '<div style="text-align:center;padding:20px;color:#94A3B8">No VIP customers in your view yet.</div>';
   el.innerHTML = h;
+}
+function crmExportCampaign() {
+  var camp = _crmOfferCampaign; if (!camp) return;
+  var rows = [['Name','Phone','Store','Tier','Status','Sent by','Sent at','Month']];
+  function push(list, status){ (list||[]).forEach(function(c){ var o=c.offer||{}; rows.push([c.name||'', "'"+(c.phone||''), c.branch||'', c.vip_tier||'', status, o.by_name||'', (o.at||'').slice(0,10), o.month||camp.month||'']); }); }
+  push(camp.replied, 'Replied');
+  push(camp.sent, 'Messaged');
+  push(camp.pending, 'Pending');
+  var csv = rows.map(function(r){ return r.map(function(x){ return '"'+String(x).replace(/"/g,'""')+'"'; }).join(','); }).join('\n');
+  var blob = new Blob([csv], {type:'text/csv'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'crm-vip-campaign-'+(camp.month||'')+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
 }
 async function crmToggleReplied(cid, replied) {
   try {
@@ -1512,7 +1595,7 @@ async function crmDoImportContacts() {
     resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.replaced ? d.replaced + ' replaced · ' : '') + (d.existing || 0) + ' duplicate' + ((d.existing||0)===1?'':'s') + ' skipped · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows).</span>';
     _crmImportReport = d.report || [];
     if (_crmImportReport.length) resEl.innerHTML += '<div style="margin-top:8px"><button data-testid="crm-import-report-dl" onclick="crmDownloadImportReport()" style="padding:5px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:7px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Download report (' + _crmImportReport.length + ' rows)</button></div>';
-    if (btn) { btn.textContent = 'Done'; btn.disabled = true; }
+    if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.classList.remove('btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
     await crmReload();
   } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
 }
@@ -1527,8 +1610,10 @@ function crmShowClearModal() {
   h += '<select id="crm-clear-branch" data-testid="crm-clear-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;margin-bottom:14px"><option value="">— Select a store —</option>';
   _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
   h += '</select>';
-  h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#B91C1C;margin-bottom:8px"><input type="radio" name="crm-clr-mode" value="all" onchange="crmClearModeToggle()" data-testid="crm-clear-mode-all"> Delete ALL customers</label>';
-  h += '<div id="crm-clear-all-box" style="display:none;margin-bottom:14px"><input type="text" id="crm-clear-confirm" data-testid="crm-clear-confirm" placeholder="Type YES-CLEAR-ALL to confirm" style="width:100%;padding:10px;border:1px solid #EF4444;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  if (!_crmMyScope || _crmMyScope.can_clear_all) {
+    h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#B91C1C;margin-bottom:8px"><input type="radio" name="crm-clr-mode" value="all" onchange="crmClearModeToggle()" data-testid="crm-clear-mode-all"> Delete ALL customers</label>';
+    h += '<div id="crm-clear-all-box" style="display:none;margin-bottom:14px"><input type="text" id="crm-clear-confirm" data-testid="crm-clear-confirm" placeholder="Type YES-CLEAR-ALL to confirm" style="width:100%;padding:10px;border:1px solid #EF4444;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  }
   h += '<div id="crm-clear-result" style="font-size:12px;margin-bottom:12px"></div>';
   h += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   h += '<button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
@@ -1539,8 +1624,10 @@ function crmShowClearModal() {
 
 function crmClearModeToggle() {
   var mode = document.querySelector('input[name="crm-clr-mode"]:checked').value;
-  document.getElementById('crm-clear-all-box').style.display = (mode === 'all') ? 'block' : 'none';
-  document.getElementById('crm-clear-branch').style.display = (mode === 'branch') ? 'block' : 'none';
+  var allBox = document.getElementById('crm-clear-all-box');
+  if (allBox) allBox.style.display = (mode === 'all') ? 'block' : 'none';
+  var brBox = document.getElementById('crm-clear-branch');
+  if (brBox) brBox.style.display = (mode === 'branch') ? 'block' : 'none';
 }
 
 async function crmDoClear() {
@@ -1564,7 +1651,7 @@ async function crmDoClear() {
     var d = await res.json();
     if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Delete'; } return; }
     resEl.innerHTML = '<span style="color:#059669;font-weight:700">Deleted ' + d.deleted + ' customer' + (d.deleted === 1 ? '' : 's') + ' (' + d.scope + ').</span>';
-    if (btn) { btn.textContent = 'Done'; }
+    if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.classList.remove('btn-danger', 'btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
     await crmReload();
   } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Delete'; } }
 }

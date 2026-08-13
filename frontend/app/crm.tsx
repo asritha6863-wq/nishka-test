@@ -520,6 +520,7 @@ export default function CRMPage() {
   const [unmatchedLoading, setUnmatchedLoading] = useState(false);
   // pt.140 — tier alerts, campaign log, auto-match, milestone follow-up
   const [tierChanges, setTierChanges] = useState<any>(null);
+  const [followupsDue, setFollowupsDue] = useState<any>(null);
   const [offerCampaign, setOfferCampaign] = useState<any>(null);
   const [offerTab, setOfferTab] = useState<'send' | 'log'>('send');
   const [autoLinkPct, setAutoLinkPct] = useState(90);
@@ -575,6 +576,7 @@ export default function CRMPage() {
         setVipLb(vlbRes.data);
       } catch { setMilestones(null); setVipLb(null); }
       try { const tc = await api.get(`/crm/tier-changes${q ? '?' + q : ''}`); setTierChanges(tc.data); } catch { setTierChanges(null); }
+      try { const fd = await api.get(`/crm/followups-due${q ? '?' + q : ''}`); setFollowupsDue(fd.data); } catch { setFollowupsDue(null); }
     } catch { /* silent */ }
     setLoading(false);
     setRefreshing(false);
@@ -987,6 +989,11 @@ export default function CRMPage() {
     } catch { /* silent */ }
   };
 
+  // pt.141 — complete a follow-up reminder
+  const followupDone = async (cid: string) => {
+    try { await api.post(`/crm/contacts/${cid}/followup-done`, { employee_id: user?.employee_id }); load(); } catch { /* silent */ }
+  };
+
   // pt.140 — milestone follow-up
   const saveFollowup = async () => {
     if (!followupModal || !followupNote.trim()) { uiAlert('Note required', 'Please enter a follow-up note.'); return; }
@@ -1111,7 +1118,7 @@ export default function CRMPage() {
       </View>
 
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} milestones={milestones} vipLb={vipLb} onNavVipLbMonth={navVipLbMonth} tierChanges={tierChanges} onAckTier={ackTierChanges} onLogFollowup={(id: string, name: string) => { setFollowupModal({ id, name }); setFollowupNote(''); setFollowupDate(''); }} />}
+        {tab === 'dashboard' && <DashboardView data={dashboard} followUps={followUps} idleAlerts={idleAlerts} storeIdle={storeIdle} leaderboard={leaderboard} leads={leads} lbPeriod={lbPeriod} lbOffset={lbOffset} onSetPeriod={setPeriod} onNavPeriod={navPeriod} onGoFollowUps={() => setTab('follow-ups')} onOpenLead={openLeadDetail} occasions={occasions} onGoOccasions={() => setTab('occasions')} onMarkWished={markWished} milestones={milestones} vipLb={vipLb} onNavVipLbMonth={navVipLbMonth} tierChanges={tierChanges} onAckTier={ackTierChanges} onLogFollowup={(id: string, name: string) => { setFollowupModal({ id, name }); setFollowupNote(''); setFollowupDate(''); }} followupsDue={followupsDue} onFollowupDone={followupDone} />}
 
         {tab === 'leads' && (
           <View style={styles.section}>
@@ -2125,6 +2132,37 @@ function MilestonesPanel({ ms, onLogFollowup }: { ms: any; onLogFollowup?: (id: 
   );
 }
 
+function FollowupsDuePanel({ fd, onDone }: { fd: any; onDone?: (id: string) => void }) {
+  if (!fd || !(fd.due && fd.due.length)) return null;
+  return (
+    <View style={styles.followDueCard} testID="crm-followups-due-panel">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <Ionicons name="notifications" size={18} color="#2563EB" />
+        <Text style={styles.followDueTitle}>{fd.total} follow-up{fd.total > 1 ? 's' : ''} due today</Text>
+      </View>
+      <Text style={styles.followDueSub}>Reminders you set — reach out, then mark done.</Text>
+      {fd.due.slice(0, 8).map((m: any) => (
+        <View key={m.contact_id} style={styles.followDueRow} testID={`crm-followup-due-${m.contact_id}`}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.followDueName} numberOfLines={1}>{m.name}</Text>
+            {m.note ? <Text style={styles.followDueNote} numberOfLines={1}>{m.note}</Text> : null}
+            <Text style={[styles.followDueDate, m.overdue && { color: '#DC2626' }]}>{m.overdue ? 'Overdue · ' : ''}{m.next_followup}</Text>
+          </View>
+          {m.phone ? (
+            <TouchableOpacity onPress={() => openWhatsApp(m.phone, '')} style={styles.followDueWa} testID={`crm-followup-wa-${m.contact_id}`}>
+              <Ionicons name="logo-whatsapp" size={16} color="#fff" />
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity onPress={() => onDone && onDone(m.contact_id)} style={styles.followDueDone} testID={`crm-followup-done-${m.contact_id}`}>
+            <Text style={styles.followDueDoneTxt}>Done</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+      {fd.due.length > 8 && <Text style={styles.milestoneMore}>+{fd.due.length - 8} more</Text>}
+    </View>
+  );
+}
+
 function TierChangesPanel({ tc, onAck }: { tc: any; onAck?: (key?: string) => void }) {
   if (!tc || !(tc.changes && tc.changes.length)) return null;
   return (
@@ -2150,7 +2188,7 @@ function TierChangesPanel({ tc, onAck }: { tc: any; onAck?: (key?: string) => vo
   );
 }
 
-function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished, milestones, vipLb, onNavVipLbMonth, tierChanges, onAckTier, onLogFollowup }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any; milestones?: any; vipLb?: any; onNavVipLbMonth?: (d: number) => void; tierChanges?: any; onAckTier?: (key?: string) => void; onLogFollowup?: (id: string, name: string) => void }) {
+function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, leads, lbPeriod, lbOffset, onSetPeriod, onNavPeriod, onGoFollowUps, onOpenLead, occasions, onGoOccasions, onMarkWished, milestones, vipLb, onNavVipLbMonth, tierChanges, onAckTier, onLogFollowup, followupsDue, onFollowupDone }: { data: any; followUps: any; idleAlerts: any[]; storeIdle: any[]; leaderboard: any; leads: any[]; lbPeriod: 'month' | 'quarter'; lbOffset: number; onSetPeriod: (p: 'month' | 'quarter') => void; onNavPeriod: (d: number) => void; onGoFollowUps: () => void; onOpenLead?: (lead: any) => void; occasions?: any; onGoOccasions?: () => void; onMarkWished?: any; milestones?: any; vipLb?: any; onNavVipLbMonth?: (d: number) => void; tierChanges?: any; onAckTier?: (key?: string) => void; onLogFollowup?: (id: string, name: string) => void; followupsDue?: any; onFollowupDone?: (id: string) => void }) {
   if (!data) return null;
   const overdueCount = followUps?.total_overdue || 0;
   const todayCount = followUps?.total_today || 0;
@@ -2180,6 +2218,9 @@ function DashboardView({ data, followUps, idleAlerts, storeIdle, leaderboard, le
 
       {/* pt.140 — Tier change alerts */}
       <TierChangesPanel tc={tierChanges} onAck={onAckTier} />
+
+      {/* pt.141 — Follow-up reminders due */}
+      <FollowupsDuePanel fd={followupsDue} onDone={onFollowupDone} />
 
       {/* pt.139 — Store VIP leaderboard */}
       <VipLeaderboardPanel lb={vipLb} onNavMonth={onNavVipLbMonth} />
@@ -2516,6 +2557,32 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
               </>
             ) : (
               <Text style={styles.emptyText}>No purchase history found</Text>
+            )}
+
+            {/* pt.141 — VIP offer history */}
+            {(c.offer_history || []).length > 0 && (
+              <View testID="crm-c-offer-history">
+                <Text style={[styles.sectionTitle, { marginTop: 12 }]}>VIP Offer History</Text>
+                {(c.offer_history || []).slice(0, 8).map((o: any, i: number) => (
+                  <View key={i} style={styles.offerHistRow}>
+                    <Text style={styles.offerHistWhen}>{(o.at || '').slice(0, 10)} · {o.by_name || ''}</Text>
+                    <Text style={[styles.offerHistStatus, { color: o.replied ? '#2563EB' : '#16A34A' }]}>{o.replied ? '✓ replied' : 'sent'}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* pt.141 — follow-ups logged */}
+            {(c.followups || []).length > 0 && (
+              <View testID="crm-c-followups">
+                <Text style={[styles.sectionTitle, { marginTop: 12 }]}>Follow-ups</Text>
+                {(c.followups || []).slice(0, 6).map((f: any, i: number) => (
+                  <View key={i} style={styles.followHistRow}>
+                    <Text style={styles.followHistNote}>{f.note}</Text>
+                    <Text style={styles.followHistMeta}>{(f.at || '').slice(0, 10)} · {f.by_name || ''}{f.date ? ' · reminder ' + f.date : ''}</Text>
+                  </View>
+                ))}
+              </View>
             )}
 
             {/* Linked Leads */}
@@ -2904,6 +2971,22 @@ const styles = StyleSheet.create({
   autoLinkBtnTxt: { fontSize: 12, fontWeight: '700', color: '#fff' },
   followupSaveBtn: { backgroundColor: '#065F46', borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 14 },
   followupSaveTxt: { fontSize: 14, fontWeight: '700', color: '#fff' },
+  followDueCard: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 12, padding: 14, marginBottom: 16 },
+  followDueTitle: { fontSize: 15, fontWeight: '800', color: '#1E40AF' },
+  followDueSub: { fontSize: 11, color: '#1D4ED8', marginBottom: 8 },
+  followDueRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#DBEAFE' },
+  followDueName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  followDueNote: { fontSize: 11, color: '#64748B' },
+  followDueDate: { fontSize: 11, fontWeight: '700', color: '#2563EB' },
+  followDueWa: { backgroundColor: '#25D366', borderRadius: 6, padding: 6 },
+  followDueDone: { backgroundColor: '#2563EB', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  followDueDoneTxt: { fontSize: 11, fontWeight: '700', color: '#fff' },
+  offerHistRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  offerHistWhen: { fontSize: 12, color: '#475569' },
+  offerHistStatus: { fontSize: 12, fontWeight: '700' },
+  followHistRow: { paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  followHistNote: { fontSize: 13, color: '#1A1A2E' },
+  followHistMeta: { fontSize: 11, color: '#94A3B8' },
   contactTotalText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginBottom: 8 },
   pagerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 12, marginBottom: 4 },
   pagerBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },

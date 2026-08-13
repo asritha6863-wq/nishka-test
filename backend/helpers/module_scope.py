@@ -62,7 +62,7 @@ async def resolve_module_scope(
 
     user = await db.users.find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "role": 1, "crm_view_all": 1, "can_view_all_branches": 1},
+        {"_id": 0, "role": 1, "crm_view_all": 1, "can_view_all_branches": 1, "crm_branches": 1},
     )
     if not user:
         return ("own", None)
@@ -84,6 +84,16 @@ async def resolve_module_scope(
         # explicitly granted view_all still sees everything.
         if not (module == "crm" and role == "manager" and not view_all):
             return ("all", None)
+
+    # pt.142 — per-user CRM store assignment: any user (even a plain employee)
+    # can be scoped to specific store(s) for the CRM module via `crm_branches`
+    # (set in the Permission Center) — WITHOUT changing their global role.
+    if module == "crm" and not view_all:
+        cb = user.get("crm_branches") or []
+        if cb:
+            from helpers.branch_scope import normalize_branch
+            norm = [normalize_branch(b) for b in cb if b]
+            return ("branch", [b for b in norm if b])
 
     if role in BRANCH_SCOPE_ROLES or (module == "crm" and role == "manager"):
         branches = await get_user_allowed_branches(db, employee_id)

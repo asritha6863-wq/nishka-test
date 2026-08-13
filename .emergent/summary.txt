@@ -1,25 +1,31 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, and leaderboards. Recent requirements include integrating a Meta Ads lead lifecycle (MQL -> SQL -> Store Transfer), Lead Scoring, Store-Idle Nudges, building a robust Customer Master (Contacts) import system with deduplication, birthday/anniversary occasion reminders, purchase value tracking by customer name matching with sales upload, Unmatched Customers List, Top Customers View, VIP Auto-Tag, and Purchase Trend.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, leaderboards, and Customer Master (Contacts). Recent requirements include: Store-wise occasion wishes, Offer History per customer, Follow-up Reminders dashboard, Campaign Export, and a fix for the Done switch in the import contacts modal.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features Contacts (Customer Master) with deduplication, occasions reminders (birthdays/anniversaries with WhatsApp Wish integration), purchase value tracking from sales invoices, VIP auto-tagging based on purchase value, and purchase trends.
+**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features Contacts with deduplication, purchase tracking, VIP auto-tagging, Unmatched list, Spend milestones, Tier-change alerts, and guided WhatsApp VIP outreach. Contacts and occasions are now successfully restricted by store (branch) using RBAC.
 
 **Last working item**:
-    - Last item agent was working: Implementing Unmatched Customers List, Top Customers View, VIP Auto-Tag, and Purchase Trend.
+    - Last item agent was working: Reviewing testing agent results for Phase 2 CRM enhancements (Offer History, Follow-up Reminders dashboard, and Campaign Export button) and cleaning up seeded QA test data.
     - Status: IN PROGRESS
-    - Agent Testing Done: N (Backend tested via curl, frontend implementation started).
-    - Which testing method agent to use?: Both (Test frontend via screenshot tool, then  for full validation).
+    - Agent Testing Done: Y (Testing agent called, report generated but not yet reviewed)
+    - Which testing method agent to use?: NA (testing agent already generated , next agent must read it)
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-None.
+  Issue 1: Clean up seeded QA test data
+     - Attempted fixes: Agent seeded 2 follow-ups and 2 offers for user 149/038 to allow the testing agent to verify UI panels. This test data must be removed from the live database. 
+     - Next debug checklist: Revert the QA items created by  on contacts , , , and .
+     - Why fix this issue and what will be achieved with the fix?: Ensures live customer data does not contain dummy test records.
+     - Status: IN PROGRESS
+     - Is recurring issue?: N
+     - Should Test frontend/backend/both after fix?: Backend (verify via curl/python)
 
 **In progress Task List**:
-  - Task 1: Complete VIP Auto-Tag, Top Customers View, Purchase Trend, and Unmatched Customers features (P0)
-     - Where to resume: The agent has modified the backend and the portal () state/fetch logic. Need to finish the portal UI (rendering the VIP badges, settings for VIP tiers, purchase trend in the portal contact modal) and then implement the mobile UI () for the same features (VIP badges, filter segments, purchase trend in the mobile detail modal).
-     - What will be achieved with this?: Users can filter contacts by VIP or Unmatched segments, sort by purchase value, see VIP badges on contact cards, configure VIP tiers in CRM settings, and view a monthly purchase trend chart on the contact detail modal.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix?: Both
+  - Task 1: Complete Phase 2 CRM Enhancements
+     - Where to resume: Read . Act on any issues flagged by the testing agent for the Offer History, Follow-up Reminders, and Campaign Export features. If passing, update PRD and finish the task.
+     - What will be achieved with this?: Finalizes the requested CRM capabilities and allows the manager to track/export VIP campaigns.
+     - Status: TESTING PENDING
+     - Should Test frontend/backend/both after fix?: NA (Depends on test report results)
      - Blocked on something: NA
 
 **Upcoming and Future Tasks**
@@ -28,48 +34,49 @@ None.
     - Task 2: Fix check-dates Guard (P2) - Turn the admin build-health chip green by resolving the failing date guard.
 
 **Completed work in this session**
-- Branch-wise Contacts Import with idempotency, duplicate reporting, and replace support (DONE)
-- Reach out today occasions panel (dashboard + occasions tab) with WhatsApp Wish auto-filling, tracking, and guided bulk-wish queue (DONE)
-- Contacts Search & Paging with occasion filtering and filtered export (DONE)
-- Overdue Escalation (Store-idle leads turn red + email director + manual note logging) (DONE)
-- Replaced cryptic internal C-ID with nationality in the UI (DONE)
-- Linked sales upload () to contacts by name, showing total purchase value, visits, and last purchase date (DONE)
-- Hid obsolete CRM Customers module to avoid confusion (DONE)
+- CRM Customer Master UI for VIP Auto-Tag, Top Customers, Purchase Trend, Unmatched List (DONE)
+- Unmatched Cleanup (Alias linking) + Spend Milestones config + Store VIP Leaderboard (DONE)
+- VIP Outreach + Guided Offer Campaign Log + Auto-Match Confident + Tier Change Alerts + Milestone Target follow-ups (DONE)
+- Cross-platform  and  helper for React Native Web (DONE)
+- Fixed bug: Done button disabled state in Import/Clear Contacts modals (DONE)
+- Store-wise scoped CRM access via RBAC Permission Center (DONE)
+- Phase 2 CRM enhancements: Offer History, Follow-up Reminders panel, Campaign Export CSV (Implementation DONE, testing pending review)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: 
-    1. React Native Web UI element testing: using  instead of  on plain RN  components caused DOM stripping.
-    2. Pagination overlap due to non-unique sort keys.
-  - Recurrence count: 3 (Occurred again in this session during testing_agent verification)
-  - Status: RESOLVED (Rule: Always use  for React Native components in , but keep using  for vanilla JS DOM elements in . Rule: Always use a tie-breaker like  when sorting with skip/limit).
+  - Issue recurrence in previous fork: React Native  acts as a no-op on the web platform, causing dialogs (like Auto-Match Confident) to fail silently.
+  - Recurrence count: 1
+  - Status: RESOLVED (Rule: Always use the newly created  and  cross-platform helper functions defined in  for web-compatible alerts/dialogs).
 
 **Code Architecture**
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal.
+-  - Manages branch/store RBAC visibility logic.
 
 **Key Technical Concepts**
 - Token-less app relying strictly on RBAC  caller-checks.
-- Safety Mode blocks all / destructive writes in the preview environment (handled via ). The email SMTP is configured but bypassed gracefully in preview mode.
-- Global CRM settings (weights, cutoffs, wish_templates, vip_tiers) are stored in a singleton document in the DB.
+- Mobile Web UI uses custom / helpers.
+- Store-scoping is handled by resolving  in user  via .
 
 **key DB schema**
   - : Stores CRM leads.
-  - : Singleton config storing , , , , .
-  - : Customer master. Includes , , , .
-  - : Raw sales upload data. Customer names are stored in the  field. Value is in .
+  - : Singleton config storing weights, , , etc.
+  - : Customer master. Stores aliases, purchase history, , , and .
+  - : Tracks  and .
 
 **changes in tech stack**
   - None
 
 **All files of reference** 
-  -  (Updated extensively)
-  -  (Updated)
-  -  (Portal CRM UI - Partially updated for VIP/Trend)
-  -  (Mobile CRM UI - Needs update for VIP/Trend)
+  -  
+  -  (Updated to enforce branch checking)
+  -  (Updated with new panels and export CSV)
+  -  (Updated to include CRM Store Access mapping)
+  -  (Updated with new panels, modals, and cross-platform UI helpers)
+  -  (Updated passwords and store assignment matrix)
 
 **Areas that need refactoring**: 
 None identified.
@@ -79,36 +86,32 @@ None identified.
   - 
   - 
   - 
+  - 
 
 **Critical Info for New Agent** 
-- **Test Credentials Update**: Passwords are in . Zeba (149) password is . 
-- **Admin Portal Access**: The  user does not have  inside their  array, but they successfully bypass the check because .
-- **Sales Data mapping**: The customer name in  is stored in the  field.
-- **Pagination**: When paginating, use a secondary sort key (like ) to avoid overlap.
+- **Test Credentials Update**: Passwords and assigned stores are in . Zeba (149) has 'all' store access. Deekshitha (038) is restricted strictly to 'KARAMA' branch. Deekshitha's actual password is .
+- **Empty Dict Truthiness Bug**: When extracting only nested fields (), MongoDB returns an empty dict  if the field is missing. Direct  checks will falsely fail. Use  or check .
+- **Alert.alert on Web**: Standard  does not work on React Native Expo Web. You MUST use the / custom implementation found in  for mobile dialogs.
 
 **documents and test reports created in this job** 
+  -  through  (Iteration 338 is latest and unread)
   - 
-  - 
-  - 
-  - 
-  - 
-  -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
- 1. (Agent) Finished Contacts Import + Occasions feature. Verified via testing_agent.
- 2. (User) Reported bug: unable to delete customer database, which module to upload to (CRM or CRM Customers?), missing call button alongside WhatsApp wish, inability to correct data via re-upload, and DOB same as anniversary in the data.
- 3. (Agent) Fixed all issues (added clear-all endpoints, hid old CRM Customers module, added Call button, allowed replace on import, cleaned phone numbers, fixed anniversary deduplication). Verified via testing_agent.
- 4. (User) Requested: Duplicate Report, Occasion Auto-Wish, Overdue Escalation, Contacts Search & Paging.
- 5. (Agent) Clarified requirements via ask_human. Implemented and verified via testing_agent.
- 6. (User) Requested: Hide C- ID, Filtered Export, Wish Sent Tracking, Bulk Wish.
- 7. (Agent) Clarified Bulk Wish limitations via ask_human (suggested guided queue). Implemented and verified via testing_agent.
- 8. (User) Asked why customer purchase value isn't showing from sales upload.
- 9. (Agent) Linked  (using  as name) to , added Sync purchases and displayed Total Value. Verified via testing_agent.
- 10. (User) **Pending / Recently Worked On:** Requested: Unmatched Customers List, Top Customers View, VIP Auto-Tag, Purchase Trend. (Agent modified backend and started portal JS updates, but task is pending).
+ 1. (Agent) Completed backend setup for Phase 1 store-scoping.
+ 2. (Agent) Identified empty dict query bug resulting in 'User not found'. Fixed and verified store scoping logic.
+ 3. (Agent) Updated Permission Center UI for CRM Store Access. Validated.
+ 4. (Agent) Resolved lockout limits for test users. Updated . Tested complete RBAC pipeline via testing_agent.
+ 5. (Agent) Began Phase 2 CRM enhancements. Updated backend routes (, , ).
+ 6. (Agent) Updated portal () UI with Followups panel and Campaign Export.
+ 7. (Agent) Updated mobile () UI with Followups panel and Detail modal sections.
+ 8. (Agent) Seeded QA test data to populate Phase 2 panels for testing.
+ 9. (Agent) Called testing agent for Phase 2 regression.
+ 10. (Pending) Review , address any failures, clean up seeded data, and finish the job.
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Email SMTP (Mocked in preview via )
+- Mocked: Email SMTP (Mocked in preview via ),  POST request mocked during frontend tests to prevent destructive overwriting of actual branch DB.
 
 **3rd Party Integrations** 
 - Microsoft 365 SMTP (Active) — requires User Credentials
@@ -118,22 +121,27 @@ None identified.
 **Testing status**
   - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: , , , , 
-  - Known regressions: Pagination overlap fixed by adding secondary sort key. React Native testID dropping fixed.
+  - Test files created:  through 
+  - Known regressions:  bug fixed.
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- CRM Incharge (Zeba):  / 
-- CRM Incharge (Keerthi):  / 
+- Zeba (All Stores):  / 
+- Deekshitha (Karama Store Only):  / 
 
 **What agent forgot to execute**
-- The agent was in the middle of updating the portal UI () for the VIP badges, Unmatched segments, and Purchase Trend features. The agent also needs to update the mobile UI () to support these features before finishing and testing.
+- The agent seeded QA test data () for Follow-ups and Offer History just before running . The agent did not get a chance to remove this dummy data from the database.
+- The agent did not review  or call the  tool.
 
 **Debugging checklist for current issue**
-    Issue: Complete VIP Auto-Tag, Top Customers View, Purchase Trend, and Unmatched Customers features
+    Issue: Complete Phase 2 CRM Enhancements & DB Cleanup
+    
+    Database to check:
+    - Revert the dummy follow-up and offer-history items placed on contacts , , , and  in the  collection.
 
-    Frontend files to check: 
-    -  (Add VIP badge to contact rows, update settings modal to include VIP Tiers, add compact purchase trend to the contact edit modal).
-    -  (Add VIP badge, segment filters (VIP/Unmatched), sort options, and the monthly purchase trend chart in the contact detail modal).
-
-    Backend files to check: None. Backend was completed and tested via curl.</analysis>
+    Checklist:
+    1. Read 
+    2. Fix any frontend/backend flags mentioned in the report.
+    3. Clean up the database dummy records.
+    4. Ensure  is fully updated.
+    5. Call .</analysis>

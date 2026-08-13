@@ -12,7 +12,8 @@
 | Chairman | 001 | 21051983 | HO | NISHIN THASLIM — DOB 21/05/1983 |
 | CRM Incharge | 149 | 12121999 | HO | ZEBA NAFEESA — role=employee, `crm_view_all=True` → sees ALL branches' leads. DOB 12/12/1999. pt.130: now has `portal_access=['crm-admin']` → can log into the WEB PORTAL (CRM module only) AND use the mobile app. |
 | CRM Incharge | 064 | 14051991 | HO | KEERTHI MOHAN — role=employee, `crm_view_all=True` → all-branch CRM view. DOB 14/05/1991. pt.130: `portal_access=['crm-admin']` (web portal CRM). |
-| CRM Assignee (ref) | 038 | 19061999? | KARAMA | DEEKSHITHA PRABHU — role=employee. Example lead assignee ("Dikshita"). Sees only leads assigned to / created by her (own scope). |
+| CRM Store-Scoped (KARAMA) | 038 | 30031996 | KARAMA | DEEKSHITHA PRABHU — role=employee. **pt.142:** `crm_branches=['KARAMA']` + `portal_access=['crm-admin']` → in CRM she sees ONLY KARAMA customers/occasions/wishes and can import/sync/clear only KARAMA. DOB 30/03/1996 → `30031996` (earlier docs wrongly said `19061999`). |
+| CRM Store-Scoped (BARSHA) | 142 | 07102003 | BARSHA | SANNA — role=employee. **pt.142:** `crm_branches=['BARSHA']` + `portal_access=['crm-admin']` → CRM scoped to BARSHA only. DOB 07/10/2003 → `07102003`. |
 | COO | 006 | 01061985 | HO | VIBIN — DOB 01/06/1985 |
 | COO | 007 | 25101986 | HO | JAVEED — DOB 25/10/1986 (was `1`) |
 | Director | 043 | 30101990 | KARAMA | DOB 30/10/1990 (branch now KARAMA per HR sheet) |
@@ -60,7 +61,7 @@ the top-fading row (sub_brand `—`, collection `GENERIC`).
 
 ## API Testing
 - Base URL: Check EXPO_PUBLIC_BACKEND_URL in /app/frontend/.env
-- **IMPORTANT (fork env, 2026-06-18 part 4):** This fork's LIVE preview URL is **`https://performance-master-2.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN` + the pod's `preview_endpoint`; verified `/api/health`=200, `/api/branches`=200). `EXPO_PUBLIC_BACKEND_URL` in `frontend/.env` correctly points here and the app uses it. (`REACT_APP_BACKEND_URL` still shows the dead old-fork `nishka-pdf-debug` but is only a fallback and unused since EXPO_PUBLIC is set.) Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / pod `preview_endpoint` if unsure.
+- **IMPORTANT (fork env, 2026-06-18 part 4):** This fork's LIVE preview URL is **`https://jewel-crm-portal.preview.emergentagent.com`** (matches `EXPO_TUNNEL_SUBDOMAIN` + the pod's `preview_endpoint`; verified `/api/health`=200, `/api/branches`=200). `EXPO_PUBLIC_BACKEND_URL` in `frontend/.env` correctly points here and the app uses it. (`REACT_APP_BACKEND_URL` still shows the dead old-fork `nishka-pdf-debug` but is only a fallback and unused since EXPO_PUBLIC is set.) Each fork gets a new subdomain — re-read `frontend/.env` `EXPO_PUBLIC_BACKEND_URL` / pod `preview_endpoint` if unsure.
 
 > **SAFARI BRANCH CANONICAL NAME (2026-06-22):** The Safari branch is now ONE canonical name **"SAFARI MALL"** (short) everywhere — data + alias maps + masters code all migrated from the legacy "SAFARI MALL-SHARJAH". Director 043 / Manager 021. If any "SAFARI MALL-SHARJAH" resurfaces, re-run `python scripts/migrate_safari_canonical.py --commit`. Short-name display on production requires a REDEPLOY.
 

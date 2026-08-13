@@ -428,10 +428,20 @@ async def clear_contacts(data: dict):
     'YES-CLEAR-ALL' to wipe everything. Uses POST (not DELETE) so it also works
     in the read-only preview. Returns the number deleted."""
     employee_id = str(data.get("employee_id") or data.get("created_by") or "")
-    scope, _ = await resolve_module_scope(db, employee_id, "crm")
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    branch = str(data.get("branch") or "").strip().upper()
+    if scope == "branch":
+        # Store-scoped users may clear ONLY their assigned store(s).
+        from helpers.branch_scope import normalize_branch
+        allowed = {normalize_branch(b) for b in (branches or [])}
+        if not branch:
+            raise HTTPException(status_code=400, detail="Select your store to clear its customers")
+        if normalize_branch(branch) not in allowed:
+            raise HTTPException(status_code=403, detail="You can only clear your own store's customers")
+        res = await db[CONTACTS_COL].delete_many({"branch": branch})
+        return {"deleted": res.deleted_count, "scope": branch}
     if scope != "all":
         raise HTTPException(status_code=403, detail="Only CRM managers/admins can clear the customer directory")
-    branch = str(data.get("branch") or "").strip().upper()
     if branch:
         res = await db[CONTACTS_COL].delete_many({"branch": branch})
         return {"deleted": res.deleted_count, "scope": branch}
@@ -439,6 +449,64 @@ async def clear_contacts(data: dict):
         raise HTTPException(status_code=400, detail="Confirmation 'YES-CLEAR-ALL' required to clear the whole directory")
     res = await db[CONTACTS_COL].delete_many({})
     return {"deleted": res.deleted_count, "scope": "ALL"}
+
+
+@router.get("/my-scope")
+async def crm_my_scope(employee_id: str = Query(None)):
+    """The current user's CRM scope — drives portal UI gating (store-locked
+    import/clear, hide clear-all for store users)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    return {"scope": scope,
+            "branches": list(branches or []) if scope == "branch" else [],
+            "is_all": scope == "all",
+            "can_clear_all": scope == "all",
+            "can_manage": scope in ("all", "branch")}
+
+
+@router.get("/user-scope/{target_id}")
+async def crm_get_user_scope(target_id: str, employee_id: str = Query(None)):
+    """Read a user's CRM store access (Permission Center). Admin-only."""
+    caller_scope, _ = await resolve_module_scope(db, employee_id, "crm")
+    if caller_scope != "all":
+        raise HTTPException(status_code=403, detail="Only CRM admins can view CRM store access")
+    u = await db["users"].find_one({"employee_id": target_id},
+                                   {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
+                                    "crm_view_all": 1, "crm_branches": 1, "portal_access": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"employee_id": target_id, "name": u.get("name"), "role": u.get("role"),
+            "crm_view_all": bool(u.get("crm_view_all")),
+            "crm_branches": u.get("crm_branches") or [],
+            "has_portal_crm": "crm-admin" in (u.get("portal_access") or [])}
+
+
+@router.post("/user-scope")
+async def crm_set_user_scope(data: dict):
+    """Assign a user's CRM store access (Permission Center). Admin-only.
+    crm_view_all=true → sees all stores; else crm_branches = the store(s) they
+    manage. Grants portal CRM access automatically when any access is given."""
+    caller = str(data.get("employee_id") or "")
+    caller_scope, _ = await resolve_module_scope(db, caller, "crm")
+    if caller_scope != "all":
+        raise HTTPException(status_code=403, detail="Only CRM admins can set CRM store access")
+    target = str(data.get("target_employee_id") or "")
+    if not target:
+        raise HTTPException(status_code=400, detail="target_employee_id required")
+    existing = await db["users"].find_one({"employee_id": target}, {"_id": 0, "portal_access": 1})
+    if existing is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    view_all = bool(data.get("crm_view_all"))
+    from helpers.branch_scope import normalize_branch
+    cb = sorted({normalize_branch(b) for b in (data.get("crm_branches") or []) if b and normalize_branch(b)})
+    upd = {"crm_view_all": view_all, "crm_branches": ([] if view_all else cb)}
+    pa = list(existing.get("portal_access") or [])
+    has_crm_access = view_all or bool(cb)
+    if has_crm_access and "crm-admin" not in pa:
+        pa.append("crm-admin")
+        upd["portal_access"] = pa
+    await db["users"].update_one({"employee_id": target}, {"$set": upd})
+    return {"success": True, "crm_view_all": view_all,
+            "crm_branches": upd["crm_branches"], "portal_crm": has_crm_access}
 
 
 @router.get("/occasions")
@@ -1516,18 +1584,19 @@ import asyncio
 _recompute_lock = asyncio.Lock()
 
 
-async def recompute_contact_purchases():
+async def recompute_contact_purchases(branch_filter=None):
     """Link the customer master to the sales upload: the sales file stores the
     customer name in `invoice_no`. Sum each customer's net sales (returns count
     as negatives) and stamp total_value / total_purchases (distinct visit days)
     / last_purchase_date onto the matching contact (exact name match).
     Serialised via a single-flight lock so overlapping triggers (upload +
-    manual Sync) don't race the bulk write."""
+    manual Sync) don't race the bulk write. `branch_filter` (list) limits the
+    refresh to specific store(s) for store-scoped CRM users."""
     async with _recompute_lock:
-        return await _recompute_contact_purchases_inner()
+        return await _recompute_contact_purchases_inner(branch_filter)
 
 
-async def _recompute_contact_purchases_inner():
+async def _recompute_contact_purchases_inner(branch_filter=None):
     from pymongo import UpdateOne
     settings = await get_crm_settings()
     tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
@@ -1548,7 +1617,11 @@ async def _recompute_contact_purchases_inner():
     ops, matched, total_val = [], 0, 0.0
     now = _now_iso()
     tier_events = []
-    async for ct in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1, "vip_tier": 1, "branch": 1}):
+    _cq = {}
+    if branch_filter:
+        from helpers.branch_scope import branch_match_regex
+        _cq = {"$or": [{"branch": branch_match_regex(b)} for b in branch_filter]}
+    async for ct in db[CONTACTS_COL].find(_cq, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1, "vip_tier": 1, "branch": 1}):
         keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
         val, dates, found = 0.0, set(), False
         for k in keys:
@@ -1590,11 +1663,14 @@ async def _recompute_contact_purchases_inner():
 
 @router.post("/contacts/recompute-purchases")
 async def recompute_purchases(data: dict):
-    """Admin/CRM manager: re-link customers to sales and refresh purchase totals."""
-    scope, _ = await resolve_module_scope(db, str(data.get("employee_id") or ""), "crm")
-    if scope != "all":
-        raise HTTPException(status_code=403, detail="Only CRM managers/admins can sync purchases")
-    return await recompute_contact_purchases()
+    """Admin/CRM manager: re-link customers to sales and refresh purchase totals.
+    Store-scoped CRM users refresh only their assigned store(s)."""
+    scope, branches = await resolve_module_scope(db, str(data.get("employee_id") or ""), "crm")
+    if scope == "all":
+        return await recompute_contact_purchases()
+    if scope == "branch" and branches:
+        return await recompute_contact_purchases(branch_filter=branches)
+    raise HTTPException(status_code=403, detail="You don't have access to sync purchases")
 
 
 # ========== UNMATCHED CLEANUP (link customers to sales records) ==========
@@ -1791,7 +1867,10 @@ async def mark_offer_sent(data: dict):
         if prev.get("month") == month and prev.get("replied"):
             rec["replied_at"] = prev.get("replied_at")
             rec["replied_by"] = prev.get("replied_by")
-        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"last_offer": rec}})
+        hist = {"at": rec["at"], "by_name": rec["by_name"], "month": month, "channel": rec["channel"], "replied": False}
+        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {
+            "$set": {"last_offer": rec},
+            "$push": {"offer_history": {"$each": [hist], "$position": 0, "$slice": 60}}})
         return {"offer_sent": True, **rec}
     await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {"last_offer": ""}})
     return {"offer_sent": False}
@@ -1805,7 +1884,7 @@ async def mark_offer_replied(data: dict):
     replied = bool(data.get("replied", True))
     if not contact_id:
         raise HTTPException(status_code=400, detail="contact_id is required")
-    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1, "last_offer": 1})
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1, "last_offer": 1, "offer_history": 1})
     if not ct:
         raise HTTPException(status_code=404, detail="Contact not found")
     await _assert_contact_in_scope(ct, employee_id)
@@ -1817,6 +1896,13 @@ async def mark_offer_replied(data: dict):
         upd["last_offer.replied_at"] = _now_iso()
         upd["last_offer.replied_by"] = u.get("name") or employee_id
     await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": upd})
+    # reflect the reply on the most recent offer_history entry (index 0)
+    hist = ct.get("offer_history") or []
+    if hist:
+        h0 = {**hist[0], "replied": replied}
+        if replied:
+            h0["replied_at"] = _now_iso()
+        await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"offer_history.0": h0}})
     return {"success": True, "replied": replied}
 
 
@@ -1965,6 +2051,40 @@ async def log_contact_followup(contact_id: str, data: dict):
     return {"success": True, **rec}
 
 
+@router.get("/followups-due")
+async def followups_due(employee_id: str = Query(None), limit: int = 100):
+    """Today's & overdue follow-up reminders (privacy-scoped) — dashboard to-do."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    today = _uae_now().strftime("%Y-%m-%d")
+    q = {"next_followup": {"$nin": ["", None], "$lte": today}}
+    if sf:
+        q = {"$and": [q, sf]}
+    items = []
+    async for ct in db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1,
+                                              "branch": 1, "next_followup": 1, "followups": 1,
+                                              "total_value": 1, "vip_tier": 1}).sort([("next_followup", 1)]).limit(limit):
+        fups = ct.pop("followups", None) or []
+        ct["note"] = (fups[0].get("note") if fups else "") or ""
+        ct["overdue"] = ct.get("next_followup", "") < today
+        items.append(ct)
+    return {"due": items, "total": len(items), "today": today}
+
+
+@router.post("/contacts/{contact_id}/followup-done")
+async def complete_followup(contact_id: str, data: dict):
+    """Mark a follow-up complete — clears the reminder date."""
+    employee_id = str(data.get("employee_id") or "")
+    ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "branch": 1})
+    if not ct:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    await _assert_contact_in_scope(ct, employee_id)
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {"next_followup": "", "updated_at": _now_iso()}})
+    return {"success": True}
+
+
+
+
 @router.get("/milestones")
 async def spend_milestones(employee_id: str = Query(None), limit: int = 200):
     """Customers within `milestone_gap` AED of their next VIP tier — nudge the
@@ -2044,6 +2164,16 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     file) are skipped and reported as 'existing'."""
     import openpyxl
     import csv
+
+    # pt.142 — store-scoped CRM users may import only into their own store.
+    _scope, _branches = await resolve_module_scope(db, created_by, "crm")
+    if _scope == "branch":
+        from helpers.branch_scope import normalize_branch
+        _allowed = {normalize_branch(b) for b in (_branches or [])}
+        if not branch:
+            raise HTTPException(status_code=400, detail="Select your store before importing")
+        if normalize_branch(branch) not in _allowed:
+            raise HTTPException(status_code=403, detail="You can only import into your own store")
 
     content = await file.read()
     now = datetime.now(timezone.utc).isoformat()

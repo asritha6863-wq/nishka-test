@@ -745,12 +745,14 @@ async function _svSelectEmployee(eid) {
   container.innerHTML = '<div style="text-align:center;padding:20px"><div class="spinner"></div></div>';
   
   try {
-    const [branchRes, userRes] = await Promise.all([
+    const [branchRes, userRes, crmScopeRes] = await Promise.all([
       fetch(API+'/branches'),
-      fetch(API+'/users/'+eid)
+      fetch(API+'/users/'+eid),
+      fetch(API+'/crm/user-scope/'+eid+'?employee_id='+(currentUser?.employee_id||'superadmin'))
     ]);
     const branches = await branchRes.json();
     const userData = await userRes.json();
+    let crmScope = {}; try { crmScope = await crmScopeRes.json(); } catch(e) { crmScope = {}; }
     
     const roleColor = UPC_ROLE_COLORS[userData.role] || '#6B7280';
     const assignedBranches = userData.assigned_branches || [];
@@ -795,7 +797,26 @@ async function _svSelectEmployee(eid) {
     html += '<button data-testid="sv-select-all" onclick="_svSelectAll(true)" style="padding:10px 16px;border:1px solid #22c55e;border-radius:8px;background:#f0fdf4;color:#22c55e;font-size:12px;font-weight:600;cursor:pointer">Select All</button>';
     html += '<button data-testid="sv-clear-all" onclick="_svSelectAll(false)" style="padding:10px 16px;border:1px solid #DC2626;border-radius:8px;background:#FEF2F2;color:#DC2626;font-size:12px;font-weight:600;cursor:pointer">Clear All</button>';
     html += '</div>';
-    
+
+    // pt.142 — CRM Store Access (Customer Master, Occasions & Wishes)
+    const crmViewAll = !!(crmScope && crmScope.crm_view_all);
+    const crmBranches = ((crmScope && crmScope.crm_branches) || []).map(x => x.toUpperCase());
+    html += '<div style="margin-top:20px;border-top:1px solid #E5E7EB;padding-top:14px">';
+    html += '<div style="font-size:12px;font-weight:700;color:#9D174D;margin-bottom:4px"><i class="fas fa-address-book" style="margin-right:5px"></i>CRM Store Access — Customer Master, Occasions &amp; Wishes</div>';
+    html += '<div style="font-size:11px;color:#6B7280;margin-bottom:8px">Controls which store\'s customers and birthday/anniversary wishes this person sees and manages in the CRM. Store-scoped users can only import/sync/clear their own store.</div>';
+    html += '<label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer"><input type="checkbox" id="sv-crm-viewall" data-testid="sv-crm-viewall" '+(crmViewAll?'checked':'')+' onchange="_svToggleCrmAll(this.checked)" style="width:16px;height:16px;accent-color:#9D174D"><span style="font-size:12px;font-weight:600;color:#1E293B">See ALL stores in CRM (head office / CRM incharge)</span></label>';
+    html += '<div id="sv-crm-branches" style="display:'+(crmViewAll?'none':'grid')+';grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
+    branches.forEach(b => {
+      const bId = (b.branch_id || b.name || '').toUpperCase();
+      const checked = crmBranches.includes(bId);
+      html += '<label style="display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:6px;cursor:pointer;border:1.5px solid '+(checked?'#9D174D':'#E5E7EB')+';background:'+(checked?'#FDF2F8':'#fff')+'">';
+      html += '<input type="checkbox" data-testid="sv-crm-branch-'+bId+'" data-crmbranch="'+bId+'" '+(checked?'checked':'')+' style="width:16px;height:16px;accent-color:#9D174D">';
+      html += '<span style="font-size:12px;color:#1E293B">'+b.name+'</span></label>';
+    });
+    html += '</div>';
+    html += '<button data-testid="sv-crm-save-btn" onclick="_svSaveCrmScope(\''+eid+'\')" style="margin-top:10px;padding:10px 24px;background:#9D174D;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save CRM Access</button>';
+    html += '</div>';
+
     container.innerHTML = html;
   } catch(e) {
     container.innerHTML = '<p style="color:#EF4444;padding:16px">Error: '+e.message+'</p>';
@@ -803,7 +824,27 @@ async function _svSelectEmployee(eid) {
 }
 
 function _svSelectAll(checked) {
-  document.querySelectorAll('#sv-emp-detail input[type=checkbox]:not(:disabled)').forEach(cb => cb.checked = checked);
+  document.querySelectorAll('#sv-emp-detail input[data-branch]:not(:disabled)').forEach(cb => cb.checked = checked);
+}
+
+function _svToggleCrmAll(checked) {
+  const g = document.getElementById('sv-crm-branches');
+  if (g) g.style.display = checked ? 'none' : 'grid';
+}
+
+async function _svSaveCrmScope(eid) {
+  const viewAll = !!(document.getElementById('sv-crm-viewall') || {}).checked;
+  const cb = [];
+  document.querySelectorAll('#sv-emp-detail input[data-crmbranch]').forEach(x => { if (x.checked) cb.push(x.getAttribute('data-crmbranch')); });
+  try {
+    const res = await fetch(API+'/crm/user-scope', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: (currentUser?.employee_id || 'superadmin'), target_employee_id: eid, crm_view_all: viewAll, crm_branches: cb })
+    });
+    const d = await res.json();
+    if (res.ok) alert('CRM access saved for ' + eid + ': ' + (viewAll ? 'ALL stores' : (cb.length ? cb.join(', ') : 'none — no CRM access')));
+    else alert('Error: ' + (d.detail || 'Failed to save'));
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 async function _svSaveBranches(eid, ownBranch) {
