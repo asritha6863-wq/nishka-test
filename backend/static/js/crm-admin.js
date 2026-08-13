@@ -40,6 +40,8 @@ let _crmContactBranchFilter = '';
 let _crmContactSkip = 0;
 const _CRM_CONTACT_PAGE = 50;
 let _crmContactSearchTimer = null;
+let _crmContactSort = 'recent';
+let _crmContactSegment = '';
 let _crmImportReport = [];
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
 function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
@@ -430,7 +432,7 @@ function crmContactRowsHtml() {
   _crmContacts.forEach(function(ct){
     var cColor = catColors[ct.category] || '#999';
     h += '<tr data-testid="crm-contact-row-'+ct.contact_id+'" style="border-bottom:1px solid #f0f0f0">';
-    h += '<td style="padding:8px"><div style="font-weight:600">'+(ct.name||'-')+'</div><div style="font-size:11px;color:#888">'+(ct.nationality||'—')+'</div></td>';
+    h += '<td style="padding:8px"><div style="font-weight:600">'+(ct.name||'-')+(ct.vip_tier?' <span data-testid="crm-vip-badge-'+ct.contact_id+'" style="background:linear-gradient(135deg,#FBBF24,#D4AF37);color:#4A2F00;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:800;vertical-align:middle;box-shadow:0 1px 2px rgba(212,175,55,.4)">★ '+ct.vip_tier+'</span>':'')+'</div><div style="font-size:11px;color:#888">'+(ct.nationality||'—')+'</div></td>';
     h += '<td style="padding:8px">'+(ct.phone||'-')+'</td>';
     h += '<td style="padding:8px;font-size:12px">'+(ct.email||'-')+'</td>';
     h += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+cColor+'20;color:'+cColor+';font-weight:600;text-transform:capitalize">'+(ct.category||'regular')+'</span></td>';
@@ -466,6 +468,12 @@ function crmContactsView() {
   html += '<select id="crm-contact-occasion" data-testid="crm-contact-occasion" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   [['','All customers'],['birthday','Has birthday'],['anniversary','Has anniversary'],['upcoming','Occasion in 7 days']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactOccasion===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
   html += '</select>';
+  html += '<select id="crm-contact-segment" data-testid="crm-contact-segment" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  [['','All segments'],['vip','⭐ VIP customers'],['buyers','Buyers (have purchases)'],['unmatched','Unmatched (no sales yet)']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSegment===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
+  html += '</select>';
+  html += '<select id="crm-contact-sort" data-testid="crm-contact-sort" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  [['recent','Recently updated'],['value','Highest value'],['visits','Most visits'],['name','Name A–Z'],['country','Country']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSort===o[0]?'selected':'')+'>Sort: '+o[1]+'</option>'; });
+  html += '</select>';
   html += '<span data-testid="crm-contact-count" id="crm-contact-count" style="font-size:12px;color:#888;margin-left:auto">'+_crmContactsTotal+' contacts</span>';
   html += '</div>';
 
@@ -481,6 +489,8 @@ async function crmLoadContactsPage() {
   if (_crmContactSearch) p.set('search', _crmContactSearch);
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
   if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);
+  if (_crmContactSegment) p.set('segment', _crmContactSegment);
+  if (_crmContactSort) p.set('sort', _crmContactSort);
   try {
     var r = await fetch(API+'/crm/contacts?'+p.toString());
     var d = await r.json();
@@ -499,8 +509,11 @@ function crmContactsSearchInput(v) {
 }
 function crmContactsFilter() {
   var occ = document.getElementById('crm-contact-occasion'); var br = document.getElementById('crm-contact-branch');
+  var seg = document.getElementById('crm-contact-segment'); var srt = document.getElementById('crm-contact-sort');
   _crmContactOccasion = occ ? occ.value : '';
   _crmContactBranchFilter = br ? br.value : '';
+  _crmContactSegment = seg ? seg.value : '';
+  _crmContactSort = srt ? srt.value : 'recent';
   _crmContactSkip = 0;
   crmLoadContactsPage();
 }
@@ -874,6 +887,10 @@ function crmShowContactModal(editId) {
   html += '<div style="margin-bottom:18px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Notes</label>';
   html += '<textarea id="crm-c-notes" rows="2" placeholder="Notes..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(ct?ct.notes||'':'')+'</textarea></div>';
 
+  if (ct) {
+    html += '<div id="crm-c-trend" data-testid="crm-c-trend" style="margin-bottom:18px;border:1px solid #EEF2F7;border-radius:10px;padding:12px;min-height:40px"><div style="font-size:12px;color:#999">Loading purchase trend…</div></div>';
+  }
+
   html += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   html += '<button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
   html += '<button class="btn btn-primary" data-testid="crm-c-save" onclick="crmSaveContact('+(editId?'\''+editId+'\'':'null')+')">'+(ct?'Update':'Create Contact')+'</button>';
@@ -881,6 +898,43 @@ function crmShowContactModal(editId) {
 
   html += '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
+  if (editId) crmLoadContactTrend(editId);
+}
+
+async function crmLoadContactTrend(contactId) {
+  var el = document.getElementById('crm-c-trend'); if (!el) return;
+  try {
+    var r = await fetch(API+'/crm/contacts/'+encodeURIComponent(contactId)+'/detail');
+    var d = await r.json();
+    el.innerHTML = crmTrendHtml(d.purchase_trend, d.purchase_summary, (d.contact||{}).vip_tier);
+  } catch(e) { el.innerHTML = '<div style="font-size:12px;color:#999">Purchase trend unavailable</div>'; }
+}
+
+function crmTrendHtml(pt, ps, vipTier) {
+  pt = pt || {}; ps = ps || {};
+  if (!ps.total_purchases) return '<div style="font-size:12px;color:#94A3B8">No purchases matched from the sales upload yet. Run <b>Sync purchases</b> after the latest sales file to link this customer.</div>';
+  var months = pt.monthly || [];
+  var maxV = 0; months.forEach(function(m){ if ((m.value||0) > maxV) maxV = m.value; });
+  var mlabels = ['J','F','M','A','M','J','J','A','S','O','N','D'];
+  var bars = '';
+  months.forEach(function(m,i){
+    var v = m.value||0;
+    var ht = maxV>0 ? Math.max(2, Math.round((Math.max(v,0)/maxV)*58)) : 2;
+    var col = v>0 ? '#C04365' : '#E5E7EB';
+    bars += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px" title="'+mlabels[i]+': AED '+Math.round(v).toLocaleString()+'"><div style="width:68%;height:'+ht+'px;background:'+col+';border-radius:3px 3px 0 0"></div><span style="font-size:9px;color:#94A3B8">'+mlabels[i]+'</span></div>';
+  });
+  var ty = pt.this_year||0, ly = pt.last_year||0;
+  var delta = ly>0 ? Math.round(((ty-ly)/ly)*100) : (ty>0?100:0);
+  var dcol = delta>=0 ? '#16A34A' : '#DC2626';
+  var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><span style="font-weight:800;font-size:12px;color:#334155">Purchase Trend <span style="font-weight:500;color:#94A3B8">('+(pt.monthly_year||'')+')</span></span>'+(vipTier?'<span style="background:linear-gradient(135deg,#FBBF24,#D4AF37);color:#4A2F00;border-radius:999px;padding:2px 10px;font-size:10px;font-weight:800">★ '+vipTier+'</span>':'')+'</div>';
+  h += '<div style="display:flex;align-items:flex-end;gap:2px;height:74px;margin-bottom:8px">'+bars+'</div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  h += '<div style="flex:1;min-width:80px;background:#F8FAFC;border-radius:8px;padding:8px"><div style="font-size:10px;color:#94A3B8;text-transform:uppercase">'+(pt.this_year_label||'This yr')+'</div><div style="font-size:14px;font-weight:800;color:#1A1A2E">AED '+Math.round(ty).toLocaleString()+'</div></div>';
+  h += '<div style="flex:1;min-width:80px;background:#F8FAFC;border-radius:8px;padding:8px"><div style="font-size:10px;color:#94A3B8;text-transform:uppercase">'+(pt.last_year_label||'Last yr')+'</div><div style="font-size:14px;font-weight:800;color:#1A1A2E">AED '+Math.round(ly).toLocaleString()+'</div></div>';
+  h += '<div style="flex:1;min-width:70px;background:#F8FAFC;border-radius:8px;padding:8px"><div style="font-size:10px;color:#94A3B8;text-transform:uppercase">YoY</div><div style="font-size:14px;font-weight:800;color:'+dcol+'">'+(delta>=0?'+':'')+delta+'%</div></div>';
+  h += '</div>';
+  h += '<div style="margin-top:8px;font-size:11px;color:#64748B">Lifetime: <b style="color:#1A1A2E">AED '+Math.round(ps.total_value||0).toLocaleString()+'</b> · '+(ps.total_purchases||0)+' visit(s)</div>';
+  return h;
 }
 
 async function crmSaveContact(editId) {
@@ -1282,6 +1336,8 @@ async function crmExportContactsCSV() {
   if (_crmContactSearch) p.set('search', _crmContactSearch);
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
   if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);
+  if (_crmContactSegment) p.set('segment', _crmContactSegment);
+  if (_crmContactSort) p.set('sort', _crmContactSort);
   var list = [];
   try { var r = await fetch(API+'/crm/contacts?'+p.toString()); var d = await r.json(); list = d.contacts || []; } catch(e) { return alert('Export failed: '+e.message); }
   if (list.length === 0) return alert('No contacts match the current filters');
@@ -1364,6 +1420,20 @@ async function crmShowSettingsModal() {
   html += '<textarea id="set-wish-anniversary" data-testid="set-wish-anniversary" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+((wt.anniversary||'').replace(/</g,'&lt;'))+'</textarea>';
   html += '</div>';
 
+  var vt = (s.vip_tiers && s.vip_tiers.length) ? s.vip_tiers : [{label:'VIP',min_value:25000},{label:'Elite',min_value:50000}];
+  window._crmVipTierCount = vt.length;
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:6px">VIP Tiers <span style="font-size:11px;color:#94A3B8;font-weight:500">(by lifetime purchase value, AED)</span></div>';
+  vt.forEach(function(t,i){
+    html += '<div style="display:flex;gap:8px;align-items:center;padding:4px 0">';
+    html += '<span style="color:#D4AF37;font-size:14px">★</span>';
+    html += '<input type="text" id="set-vip-label-'+i+'" data-testid="set-vip-label-'+i+'" value="'+((t.label||'').replace(/"/g,'&quot;'))+'" placeholder="Tier name" style="flex:1;padding:7px;border:1px solid #ddd;border-radius:7px;font-size:13px">';
+    html += '<span style="font-size:12px;color:#64748B">&ge; AED</span>';
+    html += '<input type="number" id="set-vip-min-'+i+'" data-testid="set-vip-min-'+i+'" value="'+(t.min_value||0)+'" min="0" step="1000" style="width:120px;padding:7px;border:1px solid #ddd;border-radius:7px;font-size:13px;text-align:right">';
+    html += '</div>';
+  });
+  html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Customers are auto-tagged with the highest tier they qualify for the next time you run <b>Sync purchases</b> (Contacts tab).</div></div>';
+
   html += '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="crmCloseModal()">Cancel</button>';
   html += '<button class="btn btn-primary" data-testid="crm-settings-save" onclick="crmSaveSettings()">Save Settings</button></div>';
   html += '</div></div>';
@@ -1388,6 +1458,13 @@ async function crmSaveSettings() {
       anniversary: (document.getElementById('set-wish-anniversary')||{}).value || ''
     }
   };
+  var vipTiers = [];
+  for (var vi = 0; vi < (window._crmVipTierCount || 0); vi++) {
+    var lbl = ((document.getElementById('set-vip-label-'+vi)||{}).value || '').trim();
+    var mv = parseFloat((document.getElementById('set-vip-min-'+vi)||{}).value || 0) || 0;
+    if (lbl && mv > 0) vipTiers.push({ label: lbl, min_value: mv });
+  }
+  if (vipTiers.length) body.vip_tiers = vipTiers;
   try {
     const res = await fetch(API+'/crm/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
     if (!res.ok) { const d = await res.json(); return alert('Error: '+(d.detail||'Failed')); }

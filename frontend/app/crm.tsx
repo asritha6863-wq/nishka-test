@@ -449,6 +449,8 @@ export default function CRMPage() {
   const [contactsTotal, setContactsTotal] = useState(0);
   const [contactSearch, setContactSearch] = useState('');
   const [contactOccasion, setContactOccasion] = useState('');
+  const [contactSegment, setContactSegment] = useState('');
+  const [contactSort, setContactSort] = useState('recent');
   const [contactSkip, setContactSkip] = useState(0);
   const contactSearchTimer = React.useRef<any>(null);
   // Bulk-clear customers (managers/admins)
@@ -845,13 +847,15 @@ export default function CRMPage() {
     a.click(); URL.revokeObjectURL(url);
   };
 
-  const loadContactsPage = async (skip = 0, search = contactSearch, occ = contactOccasion) => {
+  const loadContactsPage = async (skip = 0, search = contactSearch, occ = contactOccasion, seg = contactSegment, srt = contactSort) => {
     const params = new URLSearchParams();
     params.set('limit', String(CONTACT_PAGE));
     params.set('skip', String(skip));
     if (user?.employee_id) params.set('employee_id', user.employee_id);
     if (search) params.set('search', search);
     if (occ) params.set('occasion', occ);
+    if (seg) params.set('segment', seg);
+    if (srt) params.set('sort', srt);
     try {
       const res = await api.get(`/crm/contacts?${params.toString()}`);
       setContacts(res.data.contacts || []);
@@ -862,12 +866,21 @@ export default function CRMPage() {
   const onContactSearch = (v: string) => {
     setContactSearch(v);
     if (contactSearchTimer.current) clearTimeout(contactSearchTimer.current);
-    contactSearchTimer.current = setTimeout(() => loadContactsPage(0, v, contactOccasion), 350);
+    contactSearchTimer.current = setTimeout(() => loadContactsPage(0, v, contactOccasion, contactSegment, contactSort), 350);
   };
   const setOccasionFilter = (occ: string) => {
     const next = contactOccasion === occ ? '' : occ;
     setContactOccasion(next);
-    loadContactsPage(0, contactSearch, next);
+    loadContactsPage(0, contactSearch, next, contactSegment, contactSort);
+  };
+  const setSegmentFilter = (seg: string) => {
+    const next = contactSegment === seg ? '' : seg;
+    setContactSegment(next);
+    loadContactsPage(0, contactSearch, contactOccasion, next, contactSort);
+  };
+  const setSortOption = (srt: string) => {
+    setContactSort(srt);
+    loadContactsPage(0, contactSearch, contactOccasion, contactSegment, srt);
   };
 
   const markWished = async (contactId: string, otype: string, wished: boolean, channel: string) => {
@@ -1048,6 +1061,27 @@ export default function CRMPage() {
                 );
               })}
             </View>
+            <View style={styles.occFilterRow}>
+              {[['vip', '⭐ VIP'], ['buyers', 'Buyers'], ['unmatched', 'Unmatched']].map(([k, lbl]) => {
+                const on = contactSegment === k;
+                return (
+                  <TouchableOpacity key={k} onPress={() => setSegmentFilter(k)} style={[styles.segChip, on && styles.segChipOn]} testID={`crm-contact-segment-${k}`}>
+                    <Text style={[styles.segChipText, on && { color: '#fff' }]}>{lbl}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sortRow} contentContainerStyle={{ gap: 6, paddingRight: 12 }}>
+              <Text style={styles.sortLabel}>Sort</Text>
+              {[['recent', 'Recent'], ['value', 'Highest value'], ['visits', 'Most visits'], ['name', 'Name A–Z'], ['country', 'Country']].map(([k, lbl]) => {
+                const on = contactSort === k;
+                return (
+                  <TouchableOpacity key={k} onPress={() => setSortOption(k)} style={[styles.sortChip, on && styles.sortChipOn]} testID={`crm-contact-sort-${k}`}>
+                    <Text style={[styles.sortChipText, on && { color: '#fff' }]}>{lbl}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
             {canManage && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>
@@ -1062,7 +1096,14 @@ export default function CRMPage() {
               <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} testID={`contact-${c.contact_id}`}>
                 <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.contactName}>{c.name}</Text>
+                  <View style={styles.contactNameRow}>
+                    <Text style={styles.contactName}>{c.name}</Text>
+                    {c.vip_tier ? (
+                      <View style={styles.vipBadge} testID={`crm-vip-badge-${c.contact_id}`}>
+                        <Text style={styles.vipBadgeText}>★ {c.vip_tier}</Text>
+                      </View>
+                    ) : null}
+                  </View>
                   {c.phone ? <Text style={styles.contactMeta}>{c.phone}</Text> : null}
                   {c.branch ? <Text style={styles.contactBranch}>{c.branch}{c.nationality ? ' · ' + c.nationality : ''}</Text> : null}
                   {c.total_value > 0 ? <Text style={styles.contactValue}>AED {Number(c.total_value).toLocaleString()} · {c.total_purchases || 0} visit{(c.total_purchases || 0) === 1 ? '' : 's'}</Text> : null}
@@ -1954,6 +1995,38 @@ function FollowUpsView({ data, stale, staleDays, onChangeStaleDays, onSetFollowU
 }
 
 // ===== CONTACT DETAIL MODAL =====
+function PurchaseTrend({ pt }: { pt: any }) {
+  if (!pt || !(pt.monthly && pt.monthly.length)) return null;
+  const months = pt.monthly || [];
+  const maxV = Math.max(...months.map((m: any) => m.value || 0), 0);
+  const mlabels = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  const ty = pt.this_year || 0, ly = pt.last_year || 0;
+  const delta = ly > 0 ? Math.round(((ty - ly) / ly) * 100) : (ty > 0 ? 100 : 0);
+  const dcol = delta >= 0 ? '#16A34A' : '#DC2626';
+  return (
+    <View style={styles.trendBox} testID="crm-purchase-trend">
+      <Text style={styles.trendTitle}>Purchase Trend ({pt.monthly_year || ''})</Text>
+      <View style={styles.trendBars}>
+        {months.map((m: any, i: number) => {
+          const v = m.value || 0;
+          const h = maxV > 0 ? Math.max(3, Math.round((Math.max(v, 0) / maxV) * 56)) : 3;
+          return (
+            <View key={i} style={styles.trendBarCol}>
+              <View style={[styles.trendBar, { height: h, backgroundColor: v > 0 ? Colors.primary : '#E5E7EB' }]} />
+              <Text style={styles.trendBarLabel}>{mlabels[i]}</Text>
+            </View>
+          );
+        })}
+      </View>
+      <View style={styles.trendStatsRow}>
+        <View style={styles.trendStat}><Text style={styles.trendStatLbl}>{pt.this_year_label || 'This yr'}</Text><Text style={styles.trendStatVal}>AED {Math.round(ty).toLocaleString()}</Text></View>
+        <View style={styles.trendStat}><Text style={styles.trendStatLbl}>{pt.last_year_label || 'Last yr'}</Text><Text style={styles.trendStatVal}>AED {Math.round(ly).toLocaleString()}</Text></View>
+        <View style={styles.trendStat}><Text style={styles.trendStatLbl}>YoY</Text><Text style={[styles.trendStatVal, { color: dcol }]}>{delta >= 0 ? '+' : ''}{delta}%</Text></View>
+      </View>
+    </View>
+  );
+}
+
 function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => void }) {
   if (!detail) return null;
   const c = detail.contact || {};
@@ -1963,7 +2036,10 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
       <View style={styles.modalOverlay}>
         <View style={[styles.modalContent, { maxHeight: '85%' }]}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{c.name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Text style={styles.modalTitle}>{c.name}</Text>
+              {c.vip_tier ? <View style={styles.vipBadge} testID="crm-detail-vip-badge"><Text style={styles.vipBadgeText}>★ {c.vip_tier}</Text></View> : null}
+            </View>
             <TouchableOpacity onPress={onClose}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
           </View>
           <ScrollView>
@@ -1984,6 +2060,8 @@ function ContactDetailModal({ detail, onClose }: { detail: any; onClose: () => v
                 </View>
                 {ps.branches?.length > 0 && <Text style={styles.purchaseMeta}>Branches: {ps.branches.join(', ')}</Text>}
                 {Object.keys(ps.categories || {}).length > 0 && <Text style={styles.purchaseMeta}>Categories: {Object.entries(ps.categories).map(([k, v]) => `${k} (${v})`).join(', ')}</Text>}
+
+                <PurchaseTrend pt={detail.purchase_trend} />
 
                 {/* Purchase list */}
                 {(detail.purchase_history || []).slice(0, 15).map((p: any, i: number) => (
@@ -2272,6 +2350,27 @@ const styles = StyleSheet.create({
   occFilterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },
   occFilterChipOn: { backgroundColor: '#A855F7', borderColor: '#A855F7' },
   occFilterChipText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  segChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },
+  segChipOn: { backgroundColor: '#C04365', borderColor: '#C04365' },
+  segChipText: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
+  sortRow: { flexDirection: 'row', marginBottom: 10 },
+  sortLabel: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary, alignSelf: 'center', marginRight: 4, textTransform: 'uppercase' },
+  sortChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },
+  sortChipOn: { backgroundColor: '#1A1A2E', borderColor: '#1A1A2E' },
+  sortChipText: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
+  contactNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  vipBadge: { backgroundColor: '#D4AF37', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  vipBadgeText: { fontSize: 10, fontWeight: '800', color: '#4A2F00' },
+  trendBox: { backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, marginTop: 10, marginBottom: 6, borderWidth: 1, borderColor: Colors.border },
+  trendTitle: { fontSize: 12, fontWeight: '800', color: '#334155', marginBottom: 10 },
+  trendBars: { flexDirection: 'row', alignItems: 'flex-end', height: 72, gap: 3, marginBottom: 10 },
+  trendBarCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
+  trendBar: { width: '70%', borderTopLeftRadius: 3, borderTopRightRadius: 3 },
+  trendBarLabel: { fontSize: 8, color: '#94A3B8' },
+  trendStatsRow: { flexDirection: 'row', gap: 8 },
+  trendStat: { flex: 1, backgroundColor: '#fff', borderRadius: 8, padding: 8, borderWidth: 1, borderColor: Colors.border },
+  trendStatLbl: { fontSize: 9, color: '#94A3B8', textTransform: 'uppercase', fontWeight: '700' },
+  trendStatVal: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
   contactTotalText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600', marginBottom: 8 },
   pagerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 12, marginBottom: 4 },
   pagerBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#fff' },

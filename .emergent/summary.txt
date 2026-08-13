@@ -1,128 +1,139 @@
-<analysis>Here is the handover summary based on the provided LLM message history:
-
-**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, and leaderboards. Recent requirements include integrating a Meta Ads lead lifecycle (MQL -> SQL -> Store Transfer), Lead Scoring, Store-Idle Nudges, and building a robust Customer Master (Contacts) import system with deduplication and birthday/anniversary occasion reminders.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, and leaderboards. Recent requirements include integrating a Meta Ads lead lifecycle (MQL -> SQL -> Store Transfer), Lead Scoring, Store-Idle Nudges, building a robust Customer Master (Contacts) import system with deduplication, birthday/anniversary occasion reminders, purchase value tracking by customer name matching with sales upload, Unmatched Customers List, Top Customers View, VIP Auto-Tag, and Purchase Trend.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features a rich Meta-Ads lead schema, automated lead scoring with admin-configurable weights, store-idle email/in-app nudges, WhatsApp integration, and leaderboards. The codebase uses strict RBAC () and dynamic module auto-discovery. 
+**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features Contacts (Customer Master) with deduplication, occasions reminders (birthdays/anniversaries with WhatsApp Wish integration), purchase value tracking from sales invoices, VIP auto-tagging based on purchase value, and purchase trends.
 
 **Last working item**:
-    - Last item agent was working: Building the new Customer Master capabilities based on a newly uploaded Safari Mall customer Excel file. The backend logic for  (rejecting duplicates by phone OR Identity No, accepting a Branch ID) and  (fetching Birthdays/Anniversaries for today + next 7 days) was just written. 
+    - Last item agent was working: Implementing Unmatched Customers List, Top Customers View, VIP Auto-Tag, and Purchase Trend.
     - Status: IN PROGRESS
-    - Agent Testing Done: N (Backend syntax check passed, but actual curl/DB tests pending).
-    - Which testing method agent to use?: Both (Run backend curls with the  file, implement frontend changes, verify via screenshot, then use ).
+    - Agent Testing Done: N (Backend tested via curl, frontend implementation started).
+    - Which testing method agent to use?: Both (Test frontend via screenshot tool, then  for full validation).
     - User Testing Done: N
 
-**All Pending/In progress Issue list**:
-   None.
+**All Pending/In progress Issue list**:  
+None.
 
 **In progress Task List**:
-  Task 1: Complete Contacts Import + Occasions Feature (P0)
-     - Where to resume: Test the newly added backend endpoints ( and ) using the uploaded Excel file. Then, implement the frontend UI on both the portal () and mobile app ().
-     - What will be achieved with this?: Users can upload monthly branch-wise customer data without duplicating records, and sales teams get an in-app Reach out today panel for customer birthdays and anniversaries. Additionally, rename the header from Customer Relationship Manager to Customer Relationship Management.
+  - Task 1: Complete VIP Auto-Tag, Top Customers View, Purchase Trend, and Unmatched Customers features (P0)
+     - Where to resume: The agent has modified the backend and the portal () state/fetch logic. Need to finish the portal UI (rendering the VIP badges, settings for VIP tiers, purchase trend in the portal contact modal) and then implement the mobile UI () for the same features (VIP badges, filter segments, purchase trend in the mobile detail modal).
+     - What will be achieved with this?: Users can filter contacts by VIP or Unmatched segments, sort by purchase value, see VIP badges on contact cards, configure VIP tiers in CRM settings, and view a monthly purchase trend chart on the contact detail modal.
      - Status: IN PROGRESS
      - Should Test frontend/backend/both after fix?: Both
      - Blocked on something: NA
 
-**Upcoming and Future Tasks**:
-    Upcoming Tasks:
-    - Task 1: Overdue Escalation (P1) - Turn a lead red and ping the store's director automatically once it blows past its idle limit twice.
-    - Task 2: WhatsApp Nudge (P1) - Instead of only email, ping the store executive on WhatsApp when their lead is going cold.
-    - Task 3: Anomaly Upload Email (P2) - Email whoever uploads a stock file a recap of flagged rows right after upload.
-    - Task 4: Production Password Policy (P2) - Enforce stronger passwords instead of the date-of-birth default before going live.
-    - Task 5: Fix check-dates Guard (P2) - Turn the admin build-health chip green by resolving the failing date guard.
+**Upcoming and Future Tasks**
+  Future Tasks:
+    - Task 1: Production Password Policy (P2) - Enforce stronger passwords instead of the date-of-birth default before going live.
+    - Task 2: Fix check-dates Guard (P2) - Turn the admin build-health chip green by resolving the failing date guard.
 
-**Completed work in this session**:
-- Cleaned up leftover seeded  leads (DONE)
-- Meta Ads Lead Lifecycle schema upgrade (MQL -> SQL -> Transfer), detailed qualification fields, and dynamic lead scoring (DONE)
-- Meta Webhook endpoint created (Awaiting live Meta credentials) (DONE)
-- Store-Idle Nudge alerts (in-app panel + daily scheduled email digest) (DONE)
-- Admin CRM Settings UI (configurable score weights and idle cutoffs) (DONE)
+**Completed work in this session**
+- Branch-wise Contacts Import with idempotency, duplicate reporting, and replace support (DONE)
+- Reach out today occasions panel (dashboard + occasions tab) with WhatsApp Wish auto-filling, tracking, and guided bulk-wish queue (DONE)
+- Contacts Search & Paging with occasion filtering and filtered export (DONE)
+- Overdue Escalation (Store-idle leads turn red + email director + manual note logging) (DONE)
+- Replaced cryptic internal C-ID with nationality in the UI (DONE)
+- Linked sales upload () to contacts by name, showing total purchase value, visits, and last purchase date (DONE)
+- Hid obsolete CRM Customers module to avoid confusion (DONE)
 
-**Earlier issues found/mentioned but not fixed**:
-  None.
+**Earlier issues found/mentioned but not fixed**
+None.
 
-**Known issue recurrence from previous fork**:
-  - Issue recurrence in previous fork: React Native Web UI element testing: using  instead of  on plain RN  components caused DOM stripping.
+**Known issue recurrence from previous fork**
+  - Issue recurrence in previous fork: 
+    1. React Native Web UI element testing: using  instead of  on plain RN  components caused DOM stripping.
+    2. Pagination overlap due to non-unique sort keys.
   - Recurrence count: 3 (Occurred again in this session during testing_agent verification)
-  - Status: RESOLVED (Rule: Always use  for React Native components in , but keep using  for vanilla JS DOM elements in ).
+  - Status: RESOLVED (Rule: Always use  for React Native components in , but keep using  for vanilla JS DOM elements in . Rule: Always use a tie-breaker like  when sorting with skip/limit).
 
-**Code Architecture**:
+**Code Architecture**
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal.
 
-**Key Technical Concepts**:
+**Key Technical Concepts**
 - Token-less app relying strictly on RBAC  caller-checks.
 - Safety Mode blocks all / destructive writes in the preview environment (handled via ). The email SMTP is configured but bypassed gracefully in preview mode.
-- Global CRM settings (weights, cutoffs) are stored in a singleton document in the DB.
+- Global CRM settings (weights, cutoffs, wish_templates, vip_tiers) are stored in a singleton document in the DB.
 
-**key DB schema**:
-  - : Stores CRM leads (rich meta schema, , , ).
-  - : Singleton config storing , , and .
-  - : Customer master. Now expects ,  (Special Day), , and .
+**key DB schema**
+  - : Stores CRM leads.
+  - : Singleton config storing , , , , .
+  - : Customer master. Includes , , , .
+  - : Raw sales upload data. Customer names are stored in the  field. Value is in .
 
-**changes in tech stack**:
+**changes in tech stack**
   - None
 
-**All files of reference**:
-  -  (Updated extensively with new schemas, settings, and contacts import logic)
-  -  (Portal CRM UI - Needs update for Occasions panel and Import Branch Picker)
-  -  (Mobile CRM UI - Needs update for Occasions panel and Import Branch Picker)
-  -  (Created in this session for complex Meta data types)
-  -  (Created in this session for Webhook)
-  -  (Created in this session)
-  -  (Sample customer data uploaded by user for testing)
-
-**Areas that need refactoring**:
-  - None identified.
-
-**key api endpoints**:
+**All files of reference** 
+  -  (Updated extensively)
   -  (Updated)
-  -  (Newly added)
-  -  (Requires Admin)
+  -  (Portal CRM UI - Partially updated for VIP/Trend)
+  -  (Mobile CRM UI - Needs update for VIP/Trend)
 
-**Critical Info for New Agent**:
+**Areas that need refactoring**: 
+None identified.
+
+**key api endpoints**
+  - 
+  - 
+  - 
+  - 
+
+**Critical Info for New Agent** 
 - **Test Credentials Update**: Passwords are in . Zeba (149) password is . 
 - **Admin Portal Access**: The  user does not have  inside their  array, but they successfully bypass the check because .
-- **Meta Integration**: The webhook is built, but the user explicitly requested to hold off on connecting it live to Meta until later. Do not ask for Meta keys right now.
+- **Sales Data mapping**: The customer name in  is stored in the  field.
+- **Pagination**: When paginating, use a secondary sort key (like ) to avoid overlap.
 
-**documents and test reports created in this job**:
+**documents and test reports created in this job** 
+  - 
+  - 
+  - 
   - 
   - 
   -  (Updated)
 
-**Last 10 User Messages and any pending HUMAN messages**:
- 1. (Agent) Implemented Meta Ads lifecycle, asked for Meta credentials.
- 2. (User) Approve workflow, but build schema/import now without connecting Meta live yet. Any CRM user can transfer leads.
- 3. (Agent) Built and tested Meta schema backend/frontend. Used . Finished task. Suggested next tasks.
- 4. (User) Picked Idle Store Nudge and Lead Score Tuning.
- 5. (Agent) Asked for specifics on nudges and tunings.
- 6. (User) Specified per-step nudges (in-app + daily email) and requested an admin settings screen for score cutoffs.
- 7. (Agent) Built and tested Store-Idle and Admin Settings. Used . Finished task. Suggested next tasks.
- 8. (User) Uploaded . Requested existing data duplicate check, DOB/Anniversary notifications, branch uploads.
- 9. (Agent) Examined file, asked clarification on duplicates, reminder window, and branch association.
- 10. (User) **Pending / Recently Worked On:** Confirmed duplicate = Phone OR Identity No. Reminders = Today + Next 7 Days in-app. Branch picker on import modal. Rename header to Customer Relationship Management. (Agent started backend implementation, session ended).
+**Last 10 User Messages and any pending HUMAN messages** 
+ 1. (Agent) Finished Contacts Import + Occasions feature. Verified via testing_agent.
+ 2. (User) Reported bug: unable to delete customer database, which module to upload to (CRM or CRM Customers?), missing call button alongside WhatsApp wish, inability to correct data via re-upload, and DOB same as anniversary in the data.
+ 3. (Agent) Fixed all issues (added clear-all endpoints, hid old CRM Customers module, added Call button, allowed replace on import, cleaned phone numbers, fixed anniversary deduplication). Verified via testing_agent.
+ 4. (User) Requested: Duplicate Report, Occasion Auto-Wish, Overdue Escalation, Contacts Search & Paging.
+ 5. (Agent) Clarified requirements via ask_human. Implemented and verified via testing_agent.
+ 6. (User) Requested: Hide C- ID, Filtered Export, Wish Sent Tracking, Bulk Wish.
+ 7. (Agent) Clarified Bulk Wish limitations via ask_human (suggested guided queue). Implemented and verified via testing_agent.
+ 8. (User) Asked why customer purchase value isn't showing from sales upload.
+ 9. (Agent) Linked  (using  as name) to , added Sync purchases and displayed Total Value. Verified via testing_agent.
+ 10. (User) **Pending / Recently Worked On:** Requested: Unmatched Customers List, Top Customers View, VIP Auto-Tag, Purchase Trend. (Agent modified backend and started portal JS updates, but task is pending).
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Meta Webhook (Awaiting credentials), Email SMTP (Mocked in preview via )
+- Mocked: Email SMTP (Mocked in preview via )
 
-**3rd Party Integrations**:
+**3rd Party Integrations** 
 - Microsoft 365 SMTP (Active) — requires User Credentials
 - Meta Lead Ads (Awaiting User Credentials)
 - Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
-**Testing status**:
+**Testing status**
   - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created: , 
-  - Known regressions: React Native  dropping. Use .
+  - Test files created: , , , , 
+  - Known regressions: Pagination overlap fixed by adding secondary sort key. React Native testID dropping fixed.
 
-**Credentials to test flow**:
+**Credentials to test flow:**
 - SuperAdmin:  / 
 - CRM Incharge (Zeba):  / 
 - CRM Incharge (Keerthi):  / 
 
-**What agent forgot to execute**:
-- The agent was mid-way through implementing the frontend side (portal and mobile) of the Contacts import branch-picker and the Occasion (Birthday/Anniversary) panels. You need to pick up the frontend UI implementation.</analysis>
+**What agent forgot to execute**
+- The agent was in the middle of updating the portal UI () for the VIP badges, Unmatched segments, and Purchase Trend features. The agent also needs to update the mobile UI () to support these features before finishing and testing.
+
+**Debugging checklist for current issue**
+    Issue: Complete VIP Auto-Tag, Top Customers View, Purchase Trend, and Unmatched Customers features
+
+    Frontend files to check: 
+    -  (Add VIP badge to contact rows, update settings modal to include VIP Tiers, add compact purchase trend to the contact edit modal).
+    -  (Add VIP badge, segment filters (VIP/Unmatched), sort options, and the monthly purchase trend chart in the contact detail modal).
+
+    Backend files to check: None. Backend was completed and tested via curl.</analysis>

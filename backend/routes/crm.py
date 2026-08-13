@@ -36,6 +36,23 @@ DEFAULT_WISH_TEMPLATES = {
     "anniversary": "Dear {name}, happy anniversary from Nishka Jewellery! 💛 Wishing you many more years of togetherness — come celebrate with something special from us.",
 }
 
+# VIP tiers by lifetime purchase value (AED). Highest matching tier wins.
+DEFAULT_VIP_TIERS = [
+    {"label": "VIP", "min_value": 25000},
+    {"label": "Elite", "min_value": 50000},
+]
+
+
+def _vip_tier_for(value, tiers):
+    """Return the highest tier label a spend value qualifies for, else ''."""
+    best = ""
+    best_min = -1
+    for t in (tiers or []):
+        mv = t.get("min_value") or 0
+        if value >= mv and mv >= best_min:
+            best, best_min = (t.get("label") or ""), mv
+    return best
+
 
 def _now_iso():
     return datetime.now(timezone.utc).isoformat()
@@ -64,6 +81,7 @@ async def get_crm_settings() -> dict:
         "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(doc.get("store_idle_days") or {})},
         "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
         "wish_templates": {**DEFAULT_WISH_TEMPLATES, **(doc.get("wish_templates") or {})},
+        "vip_tiers": doc.get("vip_tiers") or DEFAULT_VIP_TIERS,
     }
 
 
@@ -247,6 +265,7 @@ async def list_contacts(
     country: str = Query(None),
     search: str = Query(None),
     occasion: str = Query(None),
+    segment: str = Query(None),
     sort: str = Query("recent"),
     employee_id: str = Query(None),
     skip: int = 0,
@@ -273,6 +292,12 @@ async def list_contacts(
         _today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
         _mds = [f"{(_today + timedelta(days=i)).month:02d}-{(_today + timedelta(days=i)).day:02d}" for i in range(0, 8)]
         and_parts.append({"$or": [{"dob_md": {"$in": _mds}}, {"special_day_md": {"$in": _mds}}]})
+    if segment == "vip":
+        and_parts.append({"vip_tier": {"$nin": ["", None]}})
+    elif segment == "unmatched":
+        and_parts.append({"$or": [{"purchase_matched": False}, {"purchase_matched": {"$exists": False}}]})
+    elif segment == "buyers":
+        and_parts.append({"total_value": {"$gt": 0}})
     # Own / Store / All privacy — contacts are owned via created_by.
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"])
@@ -280,7 +305,8 @@ async def list_contacts(
         and_parts.append(sf)
     if and_parts:
         query["$and"] = and_parts
-    sort_map = {"recent": ("updated_at", -1), "name": ("name", 1), "country": ("country", 1)}
+    sort_map = {"recent": ("updated_at", -1), "name": ("name", 1), "country": ("country", 1),
+                "value": ("total_value", -1), "visits": ("total_purchases", -1)}
     sk, sd = sort_map.get(sort, ("updated_at", -1))
     total = await db[CONTACTS_COL].count_documents(query)
     # Stable tie-breaker on contact_id so skip-based paging never overlaps when
@@ -949,6 +975,7 @@ async def crm_get_settings():
         "score_cutoffs": DEFAULT_SCORE_CUTOFFS,
         "store_idle_days": DEFAULT_STORE_IDLE_DAYS,
         "wish_templates": DEFAULT_WISH_TEMPLATES,
+        "vip_tiers": DEFAULT_VIP_TIERS,
     }
     return s
 
@@ -995,6 +1022,20 @@ async def crm_update_settings(data: dict):
             "birthday": (str(wt.get("birthday") or "").strip() or DEFAULT_WISH_TEMPLATES["birthday"])[:1000],
             "anniversary": (str(wt.get("anniversary") or "").strip() or DEFAULT_WISH_TEMPLATES["anniversary"])[:1000],
         }
+    if isinstance(data.get("vip_tiers"), list):
+        tiers = []
+        for t in data["vip_tiers"]:
+            if not isinstance(t, dict):
+                continue
+            label = str(t.get("label") or "").strip()[:40]
+            try:
+                mv = float(t.get("min_value") or 0)
+            except (TypeError, ValueError):
+                mv = 0
+            if label and mv > 0:
+                tiers.append({"label": label, "min_value": round(mv, 2)})
+        tiers.sort(key=lambda x: x["min_value"])
+        update["vip_tiers"] = tiers or DEFAULT_VIP_TIERS
     update["updated_at"] = _now_iso()
     await db[SETTINGS_COL].update_one({"_id": "crm_settings"}, {"$set": update}, upsert=True)
 
@@ -1380,12 +1421,48 @@ async def contact_detail(contact_id: str):
     purchase_summary["total_value"] = round(purchase_summary.get("total_value", 0), 2)
     purchase_summary["branches"] = list(purchase_summary.get("branches", set()))
 
+    # Spend trend — per-year totals (year-over-year auto-fills as older sales
+    # files are uploaded) + a monthly breakdown for the latest year with data.
+    purchase_trend = {"by_year": {}, "monthly": [], "monthly_year": "", "this_year": 0, "last_year": 0}
+    if name:
+        try:
+            pattern = "^" + r"\s+".join(re.escape(p) for p in name.split() if p) + "$"
+            rows = await db[SALES_INVOICES_COL].find(
+                {"invoice_no": {"$regex": pattern, "$options": "i"}},
+                {"_id": 0, "date": 1, "net_amount": 1, "is_return": 1}
+            ).to_list(20000)
+            by_year, by_ym = {}, {}
+            for r in rows:
+                dt = str(r.get("date") or "")
+                y, m = dt[:4], dt[5:7]
+                v = r.get("net_amount") or 0
+                if r.get("is_return"):
+                    v = -abs(v)
+                if y:
+                    by_year[y] = by_year.get(y, 0) + v
+                    if m:
+                        by_ym.setdefault(y, {})[m] = by_ym.setdefault(y, {}).get(m, 0) + v
+            cur_year = (datetime.now(timezone.utc) + timedelta(hours=4)).year
+            this_y, last_y = str(cur_year), str(cur_year - 1)
+            monthly_year = this_y if by_ym.get(this_y) else (max(by_ym.keys()) if by_ym else this_y)
+            purchase_trend = {
+                "by_year": {y: round(v, 2) for y, v in sorted(by_year.items())},
+                "this_year": round(by_year.get(this_y, 0), 2),
+                "last_year": round(by_year.get(last_y, 0), 2),
+                "this_year_label": this_y, "last_year_label": last_y,
+                "monthly_year": monthly_year,
+                "monthly": [{"month": f"{i:02d}", "value": round(by_ym.get(monthly_year, {}).get(f"{i:02d}", 0), 2)} for i in range(1, 13)],
+            }
+        except Exception:
+            pass
+
     return {
         "contact": contact,
         "leads": linked_leads,
         "activities": activities,
         "purchase_history": purchase_history,
         "purchase_summary": purchase_summary,
+        "purchase_trend": purchase_trend,
     }
 
 
@@ -1412,6 +1489,8 @@ async def recompute_contact_purchases():
 
 async def _recompute_contact_purchases_inner():
     from pymongo import UpdateOne
+    settings = await get_crm_settings()
+    tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
     agg = {}
     cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "net_amount": 1, "is_return": 1, "date": 1})
     async for d in cur:
@@ -1437,15 +1516,19 @@ async def _recompute_contact_purchases_inner():
             ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
                 "total_value": tv, "total_purchases": len(e["dates"]),
                 "last_purchase_date": (max(e["dates"]) if e["dates"] else ""),
+                "purchase_matched": True, "vip_tier": _vip_tier_for(tv, tiers),
                 "purchases_synced_at": now,
             }}))
         else:
             ops.append(UpdateOne({"contact_id": ct["contact_id"]}, {"$set": {
-                "total_value": 0, "total_purchases": 0, "purchases_synced_at": now,
+                "total_value": 0, "total_purchases": 0,
+                "purchase_matched": False, "vip_tier": "",
+                "purchases_synced_at": now,
             }}))
     for i in range(0, len(ops), 500):
         await db[CONTACTS_COL].bulk_write(ops[i:i + 500], ordered=False)
     return {"contacts_updated": len(ops), "matched": matched,
+            "unmatched": len(ops) - matched,
             "total_value": round(total_val, 2), "sales_customers": len(agg)}
 
 
