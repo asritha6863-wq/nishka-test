@@ -522,7 +522,8 @@ export default function CRMPage() {
   const [tierChanges, setTierChanges] = useState<any>(null);
   const [followupsDue, setFollowupsDue] = useState<any>(null);
   const [offerCampaign, setOfferCampaign] = useState<any>(null);
-  const [offerTab, setOfferTab] = useState<'send' | 'log'>('send');
+  const [offerTab, setOfferTab] = useState<'send' | 'log' | 'analytics'>('send');
+  const [offerAnalytics, setOfferAnalytics] = useState<any>(null);
   const [autoLinkPct, setAutoLinkPct] = useState(90);
   const [autoLinking, setAutoLinking] = useState(false);
   const [followupModal, setFollowupModal] = useState<{ id: string; name: string } | null>(null);
@@ -957,7 +958,7 @@ export default function CRMPage() {
       setOfferCampaign(camp.data);
       setOfferText(sr.data?.offer_template || '');
       const pending = (camp.data.pending || []).filter((c: any) => c.phone);
-      setOfferQueue(pending); setOfferIdx(0); setOfferTab('send'); setOfferModal(true);
+      setOfferQueue(pending); setOfferIdx(0); setOfferTab('send'); setOfferAnalytics(null); setOfferModal(true);
     } catch { /* silent */ }
   };
   const offerMsgFor = (c: any) => {
@@ -976,6 +977,16 @@ export default function CRMPage() {
       const eid = user?.employee_id || '';
       const camp = await api.get(`/crm/offer-campaign${eid ? '?employee_id=' + encodeURIComponent(eid) : ''}`);
       setOfferCampaign(camp.data);
+      setOfferAnalytics(null);
+    } catch { /* silent */ }
+  };
+  const loadOfferAnalytics = async () => {
+    setOfferTab('analytics');
+    if (offerAnalytics) return;
+    try {
+      const eid = user?.employee_id || '';
+      const r = await api.get(`/crm/campaign-analytics?months=12${eid ? '&employee_id=' + encodeURIComponent(eid) : ''}`);
+      setOfferAnalytics(r.data);
     } catch { /* silent */ }
   };
 
@@ -1325,8 +1336,9 @@ export default function CRMPage() {
                 </View>
               )}
               <View style={styles.offerTabRow}>
-                <TouchableOpacity onPress={() => setOfferTab('send')} style={[styles.offerTab, offerTab === 'send' && styles.offerTabOn]} testID="crm-offer-tab-send"><Text style={[styles.offerTabTxt, offerTab === 'send' && { color: '#fff' }]}>Send queue ({offerQueue.length})</Text></TouchableOpacity>
-                <TouchableOpacity onPress={() => setOfferTab('log')} style={[styles.offerTab, offerTab === 'log' && styles.offerTabOn]} testID="crm-offer-tab-log"><Text style={[styles.offerTabTxt, offerTab === 'log' && { color: '#fff' }]}>Campaign log</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => setOfferTab('send')} style={[styles.offerTab, offerTab === 'send' && styles.offerTabOn]} testID="crm-offer-tab-send"><Text style={[styles.offerTabTxt, offerTab === 'send' && { color: '#fff' }]}>Send ({offerQueue.length})</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => setOfferTab('log')} style={[styles.offerTab, offerTab === 'log' && styles.offerTabOn]} testID="crm-offer-tab-log"><Text style={[styles.offerTabTxt, offerTab === 'log' && { color: '#fff' }]}>Log</Text></TouchableOpacity>
+                <TouchableOpacity onPress={loadOfferAnalytics} style={[styles.offerTab, offerTab === 'analytics' && styles.offerTabOn]} testID="crm-offer-tab-analytics"><Text style={[styles.offerTabTxt, offerTab === 'analytics' && { color: '#fff' }]}>Analytics</Text></TouchableOpacity>
               </View>
               {offerTab === 'send' ? (
                 <>
@@ -1363,7 +1375,7 @@ export default function CRMPage() {
                     })()
                   )}
                 </>
-              ) : (
+              ) : offerTab === 'log' ? (
                 <View testID="crm-offer-log">
                   {[['replied', '✓ Replied', '#2563EB', true], ['sent', 'Messaged — awaiting reply', '#16A34A', true], ['pending', 'Not yet messaged', '#B45309', false]].map(([key, label, color, withReply]: any) => {
                     const list = (offerCampaign?.[key] || []).slice(0, 40);
@@ -1387,6 +1399,35 @@ export default function CRMPage() {
                       </View>
                     );
                   })}
+                </View>
+              ) : (
+                <View testID="crm-offer-analytics">
+                  {(() => {
+                    const a = offerAnalytics;
+                    if (!a) return <View style={styles.offerDone}><Text style={styles.offerDoneTxt}>Loading analytics…</Text></View>;
+                    if (!a.months || !a.months.length) return <View style={styles.offerDone} testID="crm-analytics-empty"><Ionicons name="bar-chart-outline" size={26} color="#94A3B8" /><Text style={styles.offerDoneTxt}>No campaign activity yet. Once you message VIPs, each month's reply-rate and revenue will show here.</Text></View>;
+                    return (
+                      <>
+                        <View style={styles.offerStatsRow} testID="crm-analytics-summary">
+                          <View style={[styles.offerStat, { backgroundColor: '#EFF6FF' }]}><Text style={[styles.offerStatNum, { color: '#2563EB' }]}>{a.overall_reply_rate}%</Text><Text style={styles.offerStatLbl}>Reply rate</Text></View>
+                          <View style={[styles.offerStat, { backgroundColor: '#F0FDF4' }]}><Text style={[styles.offerStatNum, { color: '#16A34A', fontSize: 13 }]}>{crmMoney(a.total_revenue)}</Text><Text style={styles.offerStatLbl}>Revenue</Text></View>
+                        </View>
+                        {a.months.slice().reverse().map((m: any) => {
+                          const rr = m.reply_rate || 0;
+                          const rrColor = rr >= 50 ? '#16A34A' : (rr >= 25 ? '#B45309' : '#DC2626');
+                          return (
+                            <View key={m.month} style={styles.analyticsRow} testID={`crm-analytics-row-${m.month}`}>
+                              <Text style={styles.analyticsMonth}>{crmMonthLabel(m.month)}</Text>
+                              <Text style={styles.analyticsCell}>{m.messaged} msg · {m.replied} rep</Text>
+                              <Text style={[styles.analyticsRate, { color: rrColor }]} testID={`crm-analytics-reply-rate-${m.month}`}>{rr}%</Text>
+                              <Text style={styles.analyticsRev} testID={`crm-analytics-revenue-${m.month}`}>{crmMoney(m.revenue)}</Text>
+                            </View>
+                          );
+                        })}
+                        <Text style={styles.analyticsFoot}>Revenue = net sales from messaged VIPs during that campaign month.</Text>
+                      </>
+                    );
+                  })()}
                 </View>
               )}
               <View style={{ height: 30 }} />
@@ -2949,6 +2990,12 @@ const styles = StyleSheet.create({
   offerStatNum: { fontSize: 16, fontWeight: '800' },
   offerStatLbl: { fontSize: 9, color: '#64748B', textTransform: 'uppercase', fontWeight: '700' },
   offerTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  analyticsRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  analyticsMonth: { flex: 1.2, fontSize: 12, fontWeight: '700', color: '#1A1A2E' },
+  analyticsCell: { flex: 1.6, fontSize: 11, color: '#64748B' },
+  analyticsRate: { flex: 0.8, fontSize: 12, fontWeight: '800', textAlign: 'right' },
+  analyticsRev: { flex: 1.4, fontSize: 11, fontWeight: '700', color: '#16A34A', textAlign: 'right' },
+  analyticsFoot: { fontSize: 10, color: '#94A3B8', marginTop: 8 },
   offerTab: { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#fff', alignItems: 'center' },
   offerTabOn: { backgroundColor: '#C04365', borderColor: '#C04365' },
   offerTabTxt: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },

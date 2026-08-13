@@ -168,6 +168,36 @@ async def update_lockout_settings(config: dict):
     )
     return {"message": "Lockout settings updated successfully", "config": config}
 
+# ============ Password Policy (pt.142) ============
+
+@router.get("/settings/password-policy")
+async def get_password_policy():
+    """Current DOB-default enforcement state."""
+    doc = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
+    cfg = (doc or {}).get("config") or {}
+    return {
+        "enforce_dob_change": bool(cfg.get("enforce_dob_change", False)),
+        "updated_at": (doc or {}).get("updated_at"),
+        "updated_by": cfg.get("updated_by"),
+    }
+
+@router.put("/settings/password-policy")
+async def update_password_policy(payload: dict):
+    """Toggle 'force staff off their DOB default at login'. SuperAdmin or HR only."""
+    requested_by = str(payload.get("requested_by") or "")
+    requester = await db.users.find_one({"employee_id": requested_by})
+    role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or role in {"superadmin", "hr"}):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or HR can change the password policy")
+    enforce = bool(payload.get("enforce_dob_change"))
+    cfg = {"enforce_dob_change": enforce, "updated_by": requested_by}
+    await db.settings.update_one(
+        {"setting_type": "password_policy"},
+        {"$set": {"setting_type": "password_policy", "config": cfg, "updated_at": datetime.utcnow()}},
+        upsert=True,
+    )
+    return {"message": "Password policy updated", "enforce_dob_change": enforce}
+
 # ============ Document Expiry Settings APIs ============
 
 DEFAULT_DOC_EXPIRY_SETTINGS = {

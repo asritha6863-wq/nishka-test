@@ -1932,6 +1932,78 @@ async def offer_campaign(employee_id: str = Query(None), month: str = Query(None
             "sent": sent, "replied": replied, "pending": pending}
 
 
+@router.get("/campaign-analytics")
+async def campaign_analytics(employee_id: str = Query(None), months: int = Query(12)):
+    """Per-month VIP offer campaign analytics — reply-rate + revenue by month, so a
+    manager can see which months' campaigns landed best. Driven by each VIP's
+    `offer_history` (+ `last_offer`); revenue = net sales (from sales_invoices) that
+    the messaged VIPs made during that same campaign month."""
+    from collections import defaultdict
+    months = max(1, min(24, int(months or 12)))
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    q = {"vip_tier": {"$nin": ["", None]}}
+    if sf:
+        q = {"$and": [q, sf]}
+    vips = await db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1,
+                                           "last_offer": 1, "offer_history": 1}).to_list(5000)
+    msg = defaultdict(set)          # month -> set(contact_id) messaged
+    rep = defaultdict(set)          # month -> set(contact_id) replied
+    names_by_month = defaultdict(set)   # month -> set(normalized customer name)
+    for c in vips:
+        cid = c.get("contact_id")
+        nm = _norm_name(c.get("name"))
+        entries = list(c.get("offer_history") or [])
+        lo = c.get("last_offer") or {}
+        if lo.get("month"):
+            entries.append(lo)
+        for e in entries:
+            m = e.get("month")
+            if not m:
+                continue
+            msg[m].add(cid)
+            names_by_month[m].add(nm)
+            if e.get("replied"):
+                rep[m].add(cid)
+    # Keep the most recent `months` campaign months that actually have activity.
+    active_months = sorted(msg.keys(), reverse=True)[:months]
+    month_set = set(active_months)
+    # Revenue: single scan of sales_invoices, summing net sales of targeted VIPs
+    # whose invoice month == the campaign month they were messaged in.
+    revenue = defaultdict(float)
+    if month_set:
+        cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "net_amount": 1,
+                                               "is_return": 1, "date": 1})
+        async for d in cur:
+            m = str(d.get("date") or "")[:7]
+            if m not in month_set:
+                continue
+            if _norm_name(d.get("invoice_no")) not in names_by_month.get(m, ()):
+                continue
+            v = d.get("net_amount") or 0
+            revenue[m] += (-v if d.get("is_return") else v)
+    rows = []
+    for m in sorted(active_months):  # chronological for the chart/table
+        messaged = len(msg[m])
+        replied = len(rep[m])
+        rows.append({
+            "month": m,
+            "messaged": messaged,
+            "replied": replied,
+            "reply_rate": round(replied / messaged * 100, 1) if messaged else 0.0,
+            "revenue": round(revenue.get(m, 0.0), 2),
+        })
+    tot_msg = sum(r["messaged"] for r in rows)
+    tot_rep = sum(r["replied"] for r in rows)
+    return {
+        "months": rows,
+        "total_messaged": tot_msg,
+        "total_replied": tot_rep,
+        "overall_reply_rate": round(tot_rep / tot_msg * 100, 1) if tot_msg else 0.0,
+        "total_revenue": round(sum(r["revenue"] for r in rows), 2),
+    }
+
+
 @router.post("/contacts/auto-link")
 async def auto_link_strong_matches(data: dict):
     """Bulk-link every unmatched customer whose top fuzzy sales suggestion meets a

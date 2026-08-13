@@ -843,6 +843,10 @@ async function renderSettings(c) {
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #DC3545" id="lockout-settings-card"><h3 style="color:#DC3545;margin:0 0 8px">Account Lockout Settings</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure automatic account lockout to protect against brute-force login attacks. Accounts are temporarily locked after exceeding the maximum failed attempts within the time window.</p>';
     html += '<div id="lockout-fields"><p style="color:#999">Loading...</p></div></div>';
+    // Password Policy card (pt.142)
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #0EA5E9" id="password-policy-card" data-testid="password-policy-card"><h3 style="color:#0EA5E9;margin:0 0 8px">Password Policy</h3>';
+    html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Stop staff keeping their birthday (date-of-birth) default. When enforcement is ON, anyone who logs in still using their DOB default is required to set a new strong password before continuing. New passwords must be at least 8 characters with an UPPERCASE letter, a lowercase letter, a number and a special character; the DOB default and all-numeric passwords are always rejected. Controlled by SuperAdmin or HR.</p>';
+    html += '<div id="password-policy-fields"><p style="color:#999">Loading...</p></div></div>';
     // Session & Security (idle auto-logout + force logout all) card
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #7C3AED" id="session-settings-card"><h3 style="color:#7C3AED;margin:0 0 8px">Session &amp; Security</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Control how long an idle browser stays signed in, and force every user to re-login (e.g. after a company-wide password change). Changing the idle timeout does NOT log anyone out — it applies on each device\'s next check.</p>';
@@ -861,6 +865,7 @@ async function renderSettings(c) {
     // Load all settings after render
     loadDocExpirySettings();
     loadLockoutSettings();
+    loadPasswordPolicy();
     loadSessionSettings();
     loadGeneralSettings();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
@@ -1017,6 +1022,34 @@ async function saveLockoutSettings() {
     const res = await fetch(API+'/settings/lockout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
     if(res.ok) { alert('Lockout settings saved!'); loadLockoutSettings(); }
     else alert('Error saving settings');
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function loadPasswordPolicy() {
+  try {
+    const res = await fetch(API+'/settings/password-policy');
+    const cfg = await res.json();
+    const on = !!cfg.enforce_dob_change;
+    let html = '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">';
+    html += '<div style="flex:1;min-width:220px"><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Force staff off their birthday default at login</label>';
+    html += '<span style="font-size:11px;color:#999">Detected automatically on login. Staff still using their DOB password must set a new strong one before continuing.</span></div>';
+    html += '<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="pp-enforce" '+(on?'checked':'')+' style="width:18px;height:18px" data-testid="pp-enforce-toggle"><span id="pp-enforce-label" style="font-weight:700;color:'+(on?'#16A34A':'#DC2626')+'">'+(on?'ON — enforced':'OFF — not enforced')+'</span></label>';
+    html += '</div>';
+    if (cfg.updated_by) html += '<p style="font-size:11px;color:#999;margin-top:10px" data-testid="pp-updated-by">Last changed by '+cfg.updated_by+'</p>';
+    html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end"><button class="btn btn-primary" onclick="savePasswordPolicy()" data-testid="pp-save-btn">Save Password Policy</button></div>';
+    document.getElementById('password-policy-fields').innerHTML = html;
+    var cb = document.getElementById('pp-enforce');
+    if (cb) cb.addEventListener('change', function(){ var l=document.getElementById('pp-enforce-label'); if(l){ l.textContent = cb.checked?'ON — enforced':'OFF — not enforced'; l.style.color = cb.checked?'#16A34A':'#DC2626'; } });
+  } catch(e) { document.getElementById('password-policy-fields').innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
+}
+
+async function savePasswordPolicy() {
+  var enforce = !!document.getElementById('pp-enforce').checked;
+  var by = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+  try {
+    const res = await fetch(API+'/settings/password-policy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enforce_dob_change:enforce, requested_by:by})});
+    if(res.ok) { alert('Password policy saved!'); loadPasswordPolicy(); }
+    else { const d = await res.json(); alert('Error: '+((d.detail && d.detail.message)||d.detail||'Save failed — only SuperAdmin or HR can change this.')); }
   } catch(e) { alert('Error: '+e.message); }
 }
 

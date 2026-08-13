@@ -207,6 +207,15 @@ async def verify_otp(body: OtpVerify, request: Request = None):
                         details="Account is disabled (OTP login)", ip_address=_client_ip(request))
         raise HTTPException(403, "Your account has been disabled. Please contact your administrator.")
 
+    # pt.142 — password policy: force DOB-default users to change on OTP login too.
+    _must_change = user.get("must_change_password", False)
+    if not _must_change:
+        from helpers.auth import still_on_dob_default
+        _pol = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
+        if _pol and (_pol.get("config") or {}).get("enforce_dob_change") and still_on_dob_default(user.get("password"), user.get("date_of_birth")):
+            _must_change = True
+            await db.users.update_one({"employee_id": otp["employee_id"]}, {"$set": {"must_change_password": True}})
+
     user["id"] = str(user["_id"])
     user.pop("_id", None)
     user.pop("password", None)
@@ -222,6 +231,6 @@ async def verify_otp(body: OtpVerify, request: Request = None):
     return {
         "user": user,
         "message": "Login successful",
-        "must_change_password": user.get("must_change_password", False),
+        "must_change_password": _must_change,
         "session_policy": policy,
     }

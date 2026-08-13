@@ -29,6 +29,7 @@ from helpers.incentive_exempt import (
 from helpers.permissions import verify_permission, is_full_access
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
 from helpers.gp_expr import GUARDED_RAW_GP_EXPR
+from helpers.date_format import fmt_range
 
 router = APIRouter(prefix="/api/incentive-exemptions", tags=["Incentive Exemptions"])
 logger = logging.getLogger(__name__)
@@ -331,7 +332,7 @@ async def promotion_expenses(
     date_filter: Dict = {}
     if date_from and date_to:
         date_filter = {"$gte": date_from, "$lte": date_to}
-        period_label = f"{date_from} → {date_to}"
+        period_label = fmt_range(date_from, date_to)
     elif year and month:
         last = calendar.monthrange(year, month)[1]
         date_filter = {"$gte": f"{year}-{month:02d}-01", "$lte": f"{year}-{month:02d}-{last}"}

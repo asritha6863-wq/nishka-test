@@ -1791,7 +1791,7 @@ async def get_targets_vs_actuals(
     from datetime import date as _date
 
     # TTL cache — serve identical repeat/concurrent requests instantly.
-    _ck = f"{employee_id}|{year}|{month}|{branch}|{period}|{from_date}|{to_date}"
+    _ck = f"{employee_id}|{year}|{month}|{branch}|{period}|{from_date}|{to_date}"  # date-fmt-ok: internal TTL cache key, never displayed
     _now = _tva_time.time()
     _hit = _TVA_CACHE.get(_ck)
     if _hit and (_now - _hit[0]) < _TVA_TTL:

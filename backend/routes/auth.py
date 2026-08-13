@@ -10,7 +10,7 @@ import os
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob
+from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob, still_on_dob_default, is_weak_new_password
 from helpers.audit import log_audit
 
 router = APIRouter(prefix="/api", tags=["Auth"])
@@ -113,6 +113,7 @@ async def login(credentials: UserLogin, request: Request = None):
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
     
     user["id"] = str(user["_id"])
+    _stored_hash = user["password"]
     user.pop("_id")
     user.pop("password")
     
@@ -130,6 +131,17 @@ async def login(credentials: UserLogin, request: Request = None):
     
     # Include must_change_password flag in response
     must_change = user.get("must_change_password", False)
+
+    # pt.142 — Password policy: when go-live enforcement is ON, force any staff
+    # still using their DOB/birthday default to set a strong password first.
+    if not must_change:
+        _pol = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
+        if _pol and (_pol.get("config") or {}).get("enforce_dob_change") and still_on_dob_default(_stored_hash, user.get("date_of_birth")):
+            must_change = True
+            await db.users.update_one(
+                {"employee_id": credentials.employee_id},
+                {"$set": {"must_change_password": True}},
+            )
 
     # Token-less session epoch: client stores this stamp and is forced to
     # re-login whenever the global force_logout_at changes (v213.139).
@@ -416,6 +428,11 @@ async def change_password(request: PasswordChangeRequest):
             status_code=400, 
             detail={"message": "Password does not meet requirements", "errors": validation["errors"]}
         )
+
+    # pt.142 — never allow the DOB/birthday default or an all-numeric password
+    _weak = is_weak_new_password(request.new_password, user.get("date_of_birth"))
+    if _weak:
+        raise HTTPException(status_code=400, detail={"message": _weak, "errors": [_weak]})
     
     # Update password and clear the force change flag
     await db.users.update_one(

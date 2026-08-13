@@ -3,6 +3,7 @@ import bcrypt
 import re
 import secrets
 import string
+import hmac
 
 
 def hash_password(password: str) -> str:
@@ -107,3 +108,47 @@ def generate_temporary_password() -> str:
     secrets.SystemRandom().shuffle(password_list)
     
     return ''.join(password_list)
+
+
+# ---------------------------------------------------------------------------
+# pt.142 — Password policy: stop staff keeping their DOB/birthday default.
+# ---------------------------------------------------------------------------
+def is_dob_default(password: str, date_of_birth) -> bool:
+    """True when `password` (plaintext) exactly equals the user's DOB-derived
+    default (DDMMYYYY). The no-DOB fallback ('1') is NOT treated as a DOB lock."""
+    if not password:
+        return False
+    dob_default = default_password_from_dob(date_of_birth)
+    if dob_default == DEFAULT_PASSWORD_FALLBACK:
+        return False
+    return hmac.compare_digest(str(password), str(dob_default))
+
+
+def still_on_dob_default(password_hash: str, date_of_birth) -> bool:
+    """True when the STORED bcrypt hash still verifies against the DOB default —
+    i.e. the user never changed their birthday password. Works for both the
+    password and the OTP login paths (no plaintext needed). Verifies a candidate
+    plaintext against the stored hash (the correct bcrypt way — never compares
+    two hashes)."""
+    if not password_hash:
+        return False
+    dob_default = default_password_from_dob(date_of_birth)
+    if dob_default == DEFAULT_PASSWORD_FALLBACK:
+        return False
+    try:
+        return verify_password(dob_default, password_hash)
+    except Exception:
+        return False
+
+
+def is_weak_new_password(new_password: str, date_of_birth):
+    """Reject disallowed new passwords. Returns a human-readable reason string
+    when the password is not allowed, or None when it is acceptable. Blocks the
+    DOB/birthday default and any all-numeric password."""
+    if not new_password:
+        return "Password is required"
+    if new_password.isdigit():
+        return "Password cannot be all numbers"
+    if is_dob_default(new_password, date_of_birth):
+        return "Password cannot be your date of birth"
+    return None

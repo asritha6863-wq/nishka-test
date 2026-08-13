@@ -1250,31 +1250,59 @@ async function crmShowVipOffer() {
   html += '<div style="flex:1;background:#EFF6FF;border-radius:8px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:#2563EB">'+camp.replied_count+'</div><div style="font-size:10px;color:#1E40AF;text-transform:uppercase">Replied</div></div>';
   html += '<div style="flex:1;background:#FEF3C7;border-radius:8px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:#B45309">'+camp.pending_count+'</div><div style="font-size:10px;color:#92400E;text-transform:uppercase">Pending</div></div>';
   html += '</div>';
-  html += '<div style="display:flex;gap:8px;margin-bottom:12px"><button id="crm-offer-tab-send" data-testid="crm-offer-tab-send" onclick="crmOfferTab(\'send\')" style="flex:1;padding:8px;border-radius:8px;border:none;background:#C04365;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Send queue ('+pending.length+')</button>';
-  html += '<button id="crm-offer-tab-log" data-testid="crm-offer-tab-log" onclick="crmOfferTab(\'log\')" style="flex:1;padding:8px;border-radius:8px;border:1px solid #ddd;background:#fff;color:#64748B;font-size:13px;font-weight:700;cursor:pointer">Campaign log</button></div>';
+  html += '<div style="display:flex;gap:6px;margin-bottom:12px"><button id="crm-offer-tab-send" data-testid="crm-offer-tab-send" onclick="crmOfferTab(\'send\')" style="flex:1;padding:8px 4px;border-radius:8px;border:none;background:#C04365;color:#fff;font-size:12px;font-weight:700;cursor:pointer">Send queue ('+pending.length+')</button>';
+  html += '<button id="crm-offer-tab-log" data-testid="crm-offer-tab-log" onclick="crmOfferTab(\'log\')" style="flex:1;padding:8px 4px;border-radius:8px;border:1px solid #ddd;background:#fff;color:#64748B;font-size:12px;font-weight:700;cursor:pointer">Campaign log</button>';
+  html += '<button id="crm-offer-tab-analytics" data-testid="crm-offer-tab-analytics" onclick="crmOfferTab(\'analytics\')" style="flex:1;padding:8px 4px;border-radius:8px;border:1px solid #ddd;background:#fff;color:#64748B;font-size:12px;font-weight:700;cursor:pointer">Analytics</button></div>';
   html += '<div id="crm-offer-send-wrap">';
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Offer message (<code>{name}</code> = first name)</label>';
   html += '<textarea id="crm-vip-offer-text" data-testid="crm-vip-offer-text" rows="3" oninput="crmVipOfferRender()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:12px">'+((_crmOfferTemplate||'').replace(/</g,'&lt;'))+'</textarea>';
   html += '<div id="crm-vip-offer-body"></div></div>';
   html += '<div id="crm-offer-log-wrap" style="display:none"></div>';
+  html += '<div id="crm-offer-analytics-wrap" style="display:none"></div>';
   html += '<div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn btn-outline" onclick="crmCloseModal()">Close</button></div>';
   html += '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
   crmVipOfferRender();
 }
 function crmOfferTab(which) {
-  var sw=document.getElementById('crm-offer-send-wrap'), lw=document.getElementById('crm-offer-log-wrap');
-  var sb=document.getElementById('crm-offer-tab-send'), lb=document.getElementById('crm-offer-tab-log');
-  if (which==='log') {
-    sw.style.display='none'; lw.style.display='block';
-    sb.style.background='#fff'; sb.style.color='#64748B'; sb.style.border='1px solid #ddd';
-    lb.style.background='#C04365'; lb.style.color='#fff'; lb.style.border='none';
-    crmOfferLogRender();
-  } else {
-    sw.style.display='block'; lw.style.display='none';
-    lb.style.background='#fff'; lb.style.color='#64748B'; lb.style.border='1px solid #ddd';
-    sb.style.background='#C04365'; sb.style.color='#fff'; sb.style.border='none';
+  var wraps={send:'crm-offer-send-wrap',log:'crm-offer-log-wrap',analytics:'crm-offer-analytics-wrap'};
+  var btns={send:'crm-offer-tab-send',log:'crm-offer-tab-log',analytics:'crm-offer-tab-analytics'};
+  Object.keys(wraps).forEach(function(k){
+    var w=document.getElementById(wraps[k]); if(w) w.style.display=(k===which?'block':'none');
+    var b=document.getElementById(btns[k]); if(b){ if(k===which){ b.style.background='#C04365'; b.style.color='#fff'; b.style.border='none'; } else { b.style.background='#fff'; b.style.color='#64748B'; b.style.border='1px solid #ddd'; } }
+  });
+  if (which==='log') crmOfferLogRender();
+  else if (which==='analytics') crmOfferAnalyticsRender();
+}
+async function crmOfferAnalyticsRender() {
+  var el = document.getElementById('crm-offer-analytics-wrap'); if (!el) return;
+  el.innerHTML = '<div style="text-align:center;padding:18px;color:#94A3B8">Loading analytics…</div>';
+  var data = null;
+  try { var r = await fetch(API+'/crm/campaign-analytics?employee_id='+encodeURIComponent(_crmEid())+'&months=12'); data = await r.json(); } catch(e) {}
+  if (!data || !data.months || !data.months.length) {
+    el.innerHTML = '<div data-testid="crm-analytics-empty" style="text-align:center;padding:24px;color:#94A3B8">No campaign activity yet. Once you start messaging VIPs, each month\'s reply-rate and revenue will show here.</div>';
+    return;
   }
+  var maxRev = Math.max.apply(null, data.months.map(function(m){return m.revenue||0;}).concat([1]));
+  var h = '<div data-testid="crm-analytics-summary" style="display:flex;gap:8px;margin-bottom:12px">';
+  h += '<div style="flex:1;background:#EFF6FF;border-radius:8px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:#2563EB">'+data.overall_reply_rate+'%</div><div style="font-size:10px;color:#1E40AF;text-transform:uppercase">Overall reply rate</div></div>';
+  h += '<div style="flex:1;background:#F0FDF4;border-radius:8px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:#16A34A">'+Math.round(data.total_revenue||0).toLocaleString()+' AED</div><div style="font-size:10px;color:#065F46;text-transform:uppercase">Total revenue</div></div>';
+  h += '</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748B"><th style="padding:4px 6px;text-align:left">Month</th><th style="padding:4px 6px;text-align:right">Msg</th><th style="padding:4px 6px;text-align:right">Rep</th><th style="padding:4px 6px;text-align:right">Reply rate</th><th style="padding:4px 6px;text-align:right">Revenue</th></tr></thead><tbody>';
+  data.months.slice().reverse().forEach(function(m){
+    var rr = m.reply_rate||0; var rrColor = rr>=50?'#16A34A':(rr>=25?'#B45309':'#DC2626');
+    var revW = Math.max(2, Math.round((m.revenue||0)/maxRev*100));
+    h += '<tr data-testid="crm-analytics-row-'+m.month+'" style="border-top:1px solid #F1F5F9">';
+    h += '<td style="padding:6px">'+crmMonthLabel(m.month)+'</td>';
+    h += '<td style="padding:6px;text-align:right">'+m.messaged+'</td>';
+    h += '<td style="padding:6px;text-align:right">'+m.replied+'</td>';
+    h += '<td style="padding:6px;text-align:right" data-testid="crm-analytics-reply-rate-'+m.month+'"><span style="font-weight:800;color:'+rrColor+'">'+rr+'%</span></td>';
+    h += '<td style="padding:6px;text-align:right" data-testid="crm-analytics-revenue-'+m.month+'"><div style="display:flex;align-items:center;justify-content:flex-end;gap:6px"><span style="height:6px;width:'+revW+'px;max-width:60px;background:#16A34A;border-radius:3px;display:inline-block"></span><span>'+Math.round(m.revenue||0).toLocaleString()+'</span></div></td>';
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  h += '<div style="font-size:10px;color:#94A3B8;margin-top:8px">Revenue = net sales from the messaged VIPs during that campaign month.</div>';
+  el.innerHTML = h;
 }
 function crmOfferLogRender() {
   var el = document.getElementById('crm-offer-log-wrap'); if (!el || !_crmOfferCampaign) return;
