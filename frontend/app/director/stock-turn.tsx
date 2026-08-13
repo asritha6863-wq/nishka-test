@@ -181,7 +181,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
         <Ionicons name="cash-outline" size={16} color="#4338CA" />
         <Text style={styles.valBannerTxt}>
           New model: Studded = Cost of Sale ÷ Avg Stock Value. Gold = Sale Gross Wt ÷ Avg Stock Gross Wt.
-          Avg Stock = sum of your uploaded daily snapshots ÷ the number of days you uploaded per category ({vd?.from_display} → {vd?.to_display}).
+          Avg Stock = sum of your uploaded daily snapshots ÷ the number of days you uploaded per category ({vd?.from_display} → {vd?.to_display}). Diamond, Precious &amp; Uncut also show a second weight turn (Diamond in carats; Precious &amp; Uncut in grams).
         </Text>
       </View>
       {branches.length > 0 && (
@@ -220,6 +220,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
           {(b.categories || []).map((c: any) => {
             const isVal = c.basis === 'value';
             const hc = c.turn == null ? null : HEALTH[c.health];
+            const whc = c.weight_turn == null ? null : HEALTH[c.weight_health];
             return (
               <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
                 <View style={{ flex: 2 }}>
@@ -235,7 +236,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
-                <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                <View style={{ flex: 1.2, alignItems: 'flex-end' }}>
                   {c.turn == null ? (
                     <Text style={[styles.prodTurn, { color: '#9CA3AF' }]} testID={`st-value-turn-${b.branch}-${c.code}`}>—</Text>
                   ) : (
@@ -246,6 +247,18 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                       {Number(c.turn).toFixed(2)}×
                     </Text>
                   )}
+                  {c.has_weight_turn ? (
+                    c.weight_turn == null ? (
+                      <Text style={styles.stvWtTurnDash} testID={`st-value-wtturn-${b.branch}-${c.code}`}>— {c.weight_unit}</Text>
+                    ) : (
+                      <Text
+                        style={[styles.stvWtTurnPill, whc ? { backgroundColor: whc.bg, color: whc.fg } : { backgroundColor: '#EEF2FF', color: '#4338CA' }]}
+                        testID={`st-value-wtturn-${b.branch}-${c.code}`}
+                      >
+                        {Number(c.weight_turn).toFixed(2)}× {c.weight_unit}
+                      </Text>
+                    )
+                  ) : null}
                 </View>
               </View>
             );
@@ -1148,6 +1161,8 @@ const styles = StyleSheet.create({
   stvExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: '#fff' },
   stvExportTxt: { fontSize: 11, fontWeight: '800' },
   stvTurnPill: { fontSize: 12, fontWeight: '800', borderRadius: 999, paddingVertical: 2, paddingHorizontal: 9, overflow: 'hidden', textAlign: 'center' },
+  stvWtTurnPill: { fontSize: 10.5, fontWeight: '800', borderRadius: 999, paddingVertical: 1, paddingHorizontal: 7, overflow: 'hidden', textAlign: 'center', marginTop: 3 },
+  stvWtTurnDash: { fontSize: 10, fontWeight: '700', color: '#9CA3AF', marginTop: 3 },
   stvDeadBadge: { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 4, paddingVertical: 1, paddingHorizontal: 5, marginLeft: 6 },
   stvDeadBadgeTxt: { fontSize: 8, fontWeight: '800', color: '#B91C1C', letterSpacing: 0.3 },
   stvDeadBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 10, padding: 12, marginBottom: 14 },

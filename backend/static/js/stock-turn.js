@@ -130,6 +130,7 @@ function _stBullionNote(cat, wt) {
 }
 
 async function renderStockTurn(c) {
+  if (!c) return;
   if (!_st_from || !_st_to) {
     const n = new Date();
     const s = new Date(n.getFullYear(), n.getMonth() - 1, 1);
@@ -243,7 +244,7 @@ function _stvRender() {
   const brOpts = _stv_branches.map(b => `<option value="${b}" ${b === _stv_branch ? 'selected' : ''}>${b}</option>`).join('');
   let html = `
     <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#3730A3;font-size:12px">
-      <b>New model (daily current stock):</b> Studded (Diamond / Precious / Uncut / Platinum) = <b>Cost of Sale ÷ Average Stock Value</b>. Gold (Jewellery, Coins &amp; Bars) = <b>Sale Gross Wt ÷ Average Stock Gross Wt</b>. Average Stock = sum of your uploaded daily snapshots ÷ <b>the number of days you uploaded</b> for that category (${d.from_display || ''} → ${d.to_display || ''}). Upload more days for a truer average. Raw ratio, not annualised.
+      <b>New model (daily current stock):</b> Studded (Diamond / Precious / Uncut / Platinum) = <b>Cost of Sale ÷ Average Stock Value</b>. Gold (Jewellery, Coins &amp; Bars) = <b>Sale Gross Wt ÷ Average Stock Gross Wt</b>. Average Stock = sum of your uploaded daily snapshots ÷ <b>the number of days you uploaded</b> for that category (${d.from_display || ''} → ${d.to_display || ''}). Upload more days for a truer average. Raw ratio, not annualised.<br><b>Diamond, Precious &amp; Uncut</b> also show a second <b>weight rotation</b> beside their value turn — Diamond in <b>carats</b>, Precious &amp; Uncut in <b>grams</b> = Sale weight ÷ Average stock weight.
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:14px">
       <div style="font-size:13px;font-weight:800;color:#1A1A2E;width:100%">Upload Daily Current Stock</div>
@@ -289,6 +290,7 @@ function _stvRender() {
           <th style="padding:8px 12px;text-align:right">Total Stock</th>
           <th style="padding:8px 12px;text-align:right">Avg Stock</th>
           <th style="padding:8px 12px;text-align:right">Stock Turn</th>
+          <th style="padding:8px 12px;text-align:right">Carat / Wt&nbsp;Turn</th>
         </tr></thead><tbody>`;
     (b.categories || []).forEach(cat => {
       const isVal = cat.basis === 'value';
@@ -300,6 +302,11 @@ function _stvRender() {
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn).toFixed(2) + '×</span>'; })();
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
+      const wt2 = cat.has_weight_turn
+        ? ((cat.weight_turn === null || cat.weight_turn === undefined)
+            ? '<span style="color:#9CA3AF" title="No ' + (cat.weight_unit === 'ct' ? 'carat' : 'weight') + ' stock uploaded for this category in the range">—</span>'
+            : (() => { const h = _stvHealth(cat.weight_health); return '<span data-health="' + (cat.weight_health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px" title="Sold ' + _stvFmtWt(cat.weight_sale) + ' ' + cat.weight_unit + ' · avg stock ' + _stvFmtWt(cat.weight_avg_stock) + ' ' + cat.weight_unit + '">' + Number(cat.weight_turn).toFixed(2) + '× <span style="font-weight:600;font-size:10px;opacity:.8">' + cat.weight_unit + '</span></span>'; })())
+        : '<span style="color:#CBD5E1">—</span>';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
         <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${deadPill}${noStock}</td>
         <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
@@ -307,6 +314,7 @@ function _stvRender() {
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
         <td style="padding:8px 12px">${avg}${cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded for this category">· ${cat.snapshot_days} day${cat.snapshot_days === 1 ? '' : 's'}</span>` : ''}</td>
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}</td>
+        <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
       </tr>`;
     });
     html += '</tbody></table></div>';

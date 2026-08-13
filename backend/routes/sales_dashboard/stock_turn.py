@@ -1176,6 +1176,13 @@ DAILY_STOCK_COL = "stock_daily_snapshots"
 STUDDED_CODES = {"DJW", "PRJW", "UDJW", "PTJW"}
 GOLD_CODES = {"GJW", "GCGB"}
 DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
+# pt.129 (user Aug 2026) — Diamond, Precious & Uncut ALSO get a weight/carat
+# rotation shown BESIDE their existing value turn. Diamond is measured in CARATS
+# (diamond stone weight); Precious & Uncut in GRAMS (the source data carries no
+# carat figure for Precious/Uncut on either the sales or the stock side).
+# Platinum (PTJW) stays VALUE-ONLY. Gold (GJW/GCGB) is weight-only as before.
+WEIGHT_ALSO_CODES = {"DJW", "PRJW", "UDJW"}
+CARAT_WEIGHT_CODES = {"DJW"}
 _DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
 
 # pt.127 — Upload History access carve-outs (user request 2026-06):
@@ -1708,13 +1715,15 @@ async def stock_turn_value_report(
             "_id": {"branch": "$branch", "at": "$_eff"},
             "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
             "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
         }},
     ]):
         b = normalize_branch(r["_id"].get("branch") or "")
         code = (r["_id"].get("at") or "").upper()
         if not b:
             continue
-        sales[(b, code)] = {"cost": round(r.get("cost") or 0, 2), "gross_wt": round(r.get("gross_wt") or 0, 3)}
+        sales[(b, code)] = {"cost": round(r.get("cost") or 0, 2), "gross_wt": round(r.get("gross_wt") or 0, 3),
+                            "carat": round(r.get("carat") or 0, 3)}
 
     snap_match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if final is not None:
@@ -1723,9 +1732,10 @@ async def stock_turn_value_report(
     async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0}):
         b = normalize_branch(d.get("branch") or "")
         code = (d.get("article_type") or "").upper()
-        s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "dates": set()})
+        s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
         s["value"] += float(d.get("purchase_amount") or 0)
         s["wt"] += float(d.get("gross_wt") or 0)
+        s["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
         s["dates"].add(d.get("date"))
 
     per_branch: Dict[str, list] = {}
@@ -1755,6 +1765,31 @@ async def stock_turn_value_report(
         # pt.126.11 — DEAD STOCK: the category is holding average stock in the
         # window but sold NOTHING (turn == 0). Flag it for management review.
         dead_stock = bool(avg > 0 and (sale_metric or 0) <= 0)
+        # pt.129 — SECOND metric for Diamond/Precious/Uncut: a weight/carat
+        # rotation alongside their value turn. Numerator = actual sales weight
+        # (net of returns); denominator = Σ daily stock ÷ days uploaded.
+        weight_block: Dict = {"has_weight_turn": False}
+        if code in WEIGHT_ALSO_CODES:
+            if code in CARAT_WEIGHT_CODES:
+                w_sale = sv.get("carat", 0.0)
+                w_stock_sum = sn.get("carat", 0.0)
+                w_unit = "ct"
+            else:
+                w_sale = sv.get("gross_wt", 0.0)
+                w_stock_sum = wt_sum
+                w_unit = "g"
+            w_avg = round(w_stock_sum / snap_days, 3) if snap_days else 0.0
+            w_turn = round(w_sale / w_avg, 2) if w_avg > 0 else None
+            weight_block = {
+                "has_weight_turn": True,
+                "weight_unit": w_unit,
+                "weight_sale": round(w_sale, 3),
+                "weight_stock_sum": round(w_stock_sum, 3),
+                "weight_avg_stock": w_avg,
+                "weight_turn": w_turn,
+                "weight_health": _turn_health(w_turn, "weight", settings),
+                "weight_dead_stock": bool(w_avg > 0 and (w_sale or 0) <= 0),
+            }
         per_branch.setdefault(b, []).append({
             "code": code, "category": _cat_label(code), "basis": basis,
             "unit": "AED" if basis == "value" else "g",
@@ -1763,6 +1798,7 @@ async def stock_turn_value_report(
             "avg_stock": avg, "turn": turn, "health": _turn_health(turn, basis, settings),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
+            **weight_block,
         })
 
     branches_out = []
@@ -1803,10 +1839,22 @@ async def export_value_report(
         employee_id=employee_id, from_date=from_date, to_date=to_date, branch=branch,
     )
     period = f"{data.get('from_display', '')} → {data.get('to_display', '')}  ·  {data.get('calendar_days', 0)} calendar days"
-    HEAD = ["Branch", "Category", "Basis", "Sale (period)", "Total Stock", "Avg Stock", "Stock Turn", "Health"]
+    HEAD = ["Branch", "Category", "Basis", "Sale (period)", "Total Stock", "Avg Stock", "Stock Turn", "Health",
+            "Wt/Ct Sold", "Wt/Ct Avg Stock", "Wt/Ct Turn"]
 
     def _basis_label(c):
         return "VALUE" if c.get("basis") == "value" else "WEIGHT"
+
+    def _wt2_sold(c):
+        return "" if not c.get("has_weight_turn") else f"{round(c.get('weight_sale') or 0, 2):,} {c.get('weight_unit', '')}"
+
+    def _wt2_avg(c):
+        return "" if not c.get("has_weight_turn") else f"{round(c.get('weight_avg_stock') or 0, 2):,} {c.get('weight_unit', '')}"
+
+    def _wt2_turn(c):
+        if not c.get("has_weight_turn"):
+            return ""
+        return "—" if c.get("weight_turn") is None else f"{c['weight_turn']:.2f}× {c.get('weight_unit', '')}"
 
     def _sale_str(c):
         return (f"AED {round(c.get('sale_metric') or 0):,}" if c.get("basis") == "value"
@@ -1843,11 +1891,12 @@ async def export_value_report(
                 r = len(table_rows)
                 table_rows.append([b["branch"], c["category"], _basis_label(c), _sale_str(c),
                                    _stock_str(c, "stock_sum"), _stock_str(c, "avg_stock"),
-                                   _turn_str(c), _HEALTH_LABEL.get(c.get("health"), "—")])
+                                   _turn_str(c), _HEALTH_LABEL.get(c.get("health"), "—"),
+                                   _wt2_sold(c), _wt2_avg(c), _wt2_turn(c)])
                 if c.get("health"):
                     health_cells.append((r, c["health"]))
         if len(table_rows) == 1:
-            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", ""])
+            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", "", "", ""])
         t = Table(table_rows, repeatRows=1, hAlign="LEFT")
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
@@ -1889,12 +1938,13 @@ async def export_value_report(
                        round(c.get("sale_metric") or 0, 2), round(c.get("stock_sum") or 0, 2),
                        round(c.get("avg_stock") or 0, 2),
                        ("" if c.get("turn") is None else round(c["turn"], 2)),
-                       _HEALTH_LABEL.get(c.get("health"), "—")])
+                       _HEALTH_LABEL.get(c.get("health"), "—"),
+                       _wt2_sold(c), _wt2_avg(c), _wt2_turn(c)])
             if c.get("health"):
                 ws.cell(row=r, column=8).fill = _HEALTH_FILL[c["health"]]
             r += 1
     ws.freeze_panes = "A2"
-    for col, w in zip("ABCDEFGH", [16, 22, 8, 16, 16, 16, 12, 10]):
+    for col, w in zip("ABCDEFGHIJK", [16, 22, 8, 16, 16, 16, 12, 10, 16, 16, 14]):
         ws.column_dimensions[col].width = w
     try:
         from helpers.excel_branding import brand_workbook
