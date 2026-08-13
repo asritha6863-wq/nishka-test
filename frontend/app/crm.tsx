@@ -2076,6 +2076,50 @@ function OccasionsPanel({ data, onViewAll, onMark }: { data: any; onViewAll: () 
   );
 }
 
+function WishingReportCard({ today }: { today: any[] }) {
+  if (!today || !today.length) return null;
+  const stores: Record<string, { total: number; wished: number; pending: number; wishers: Record<string, number> }> = {};
+  today.forEach((x: any) => {
+    const b = x.branch || '—';
+    const s = stores[b] || (stores[b] = { total: 0, wished: 0, pending: 0, wishers: {} });
+    s.total++;
+    if (x.wished) { s.wished++; const w = x.wished_by_name || '—'; s.wishers[w] = (s.wishers[w] || 0) + 1; }
+    else s.pending++;
+  });
+  const branches = Object.keys(stores).sort();
+  const totWished = today.filter((x: any) => x.wished).length;
+  return (
+    <View style={styles.wishRptCard} testID="crm-wishing-report-card">
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <Text style={styles.wishRptTitle}><Ionicons name="clipboard" size={15} color="#9D174D" /> Daily Wishing Report</Text>
+          <Text style={styles.wishRptSub}>Did we wish everyone today? By store. Directors also get this by email each evening.</Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={styles.wishRptBig} testID="crm-wish-total">{totWished}/{today.length}</Text>
+          <Text style={styles.wishRptBigLbl}>WISHED</Text>
+        </View>
+      </View>
+      {branches.map((b) => {
+        const s = stores[b];
+        const pct = s.total ? Math.round(s.wished / s.total * 100) : 0;
+        const col = pct >= 90 ? '#16A34A' : (pct >= 50 ? '#D97706' : '#DC2626');
+        const wishers = Object.keys(s.wishers).map((k) => `${k} (${s.wishers[k]})`).join(', ');
+        return (
+          <View key={b} style={styles.wishRptRow} testID={`crm-wish-store-${b.replace(/\s+/g, '_')}`}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={styles.wishRptStore}>{b}{s.pending === 0 ? ' ✓' : ''}</Text>
+              <Text style={[styles.wishRptCount, { color: col }]}>{s.wished}/{s.total} · {pct}%{s.pending ? ` · ${s.pending} pending` : ''}</Text>
+            </View>
+            <View style={styles.wishRptBarBg}><View style={[styles.wishRptBarFill, { width: `${pct}%`, backgroundColor: col }]} /></View>
+            {wishers ? <Text style={styles.wishRptWishers}>Wished by: {wishers}</Text> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
@@ -2099,6 +2143,7 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: {
           </TouchableOpacity>
         </View>
       </View>
+      <WishingReportCard today={today} />
       <Text style={styles.occSectionLabel}>Today ({todayShown.length}{needsOnly ? ' pending' : ''})</Text>
       {todayShown.length === 0 ? <Text style={styles.emptyText}>{needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.'}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} />)}
       <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({up.length})</Text>
@@ -2990,6 +3035,17 @@ const styles = StyleSheet.create({
   offerStatNum: { fontSize: 16, fontWeight: '800' },
   offerStatLbl: { fontSize: 9, color: '#64748B', textTransform: 'uppercase', fontWeight: '700' },
   offerTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  wishRptCard: { backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: '#9D174D', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 },
+  wishRptTitle: { fontSize: 14, fontWeight: '800', color: '#9D174D' },
+  wishRptSub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
+  wishRptBig: { fontSize: 20, fontWeight: '800', color: '#9D174D' },
+  wishRptBigLbl: { fontSize: 9, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.5 },
+  wishRptRow: { marginTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 8 },
+  wishRptStore: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  wishRptCount: { fontSize: 12, fontWeight: '700' },
+  wishRptBarBg: { height: 7, backgroundColor: '#F3F4F6', borderRadius: 5, overflow: 'hidden', marginTop: 5 },
+  wishRptBarFill: { height: 7, borderRadius: 5 },
+  wishRptWishers: { fontSize: 10, color: '#64748B', marginTop: 4 },
   analyticsRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   analyticsMonth: { flex: 1.2, fontSize: 12, fontWeight: '700', color: '#1A1A2E' },
   analyticsCell: { flex: 1.6, fontSize: 11, color: '#64748B' },

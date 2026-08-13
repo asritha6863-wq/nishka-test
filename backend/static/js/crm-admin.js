@@ -1489,6 +1489,42 @@ function crmOccasionsPanel() {
   return h;
 }
 
+function crmWishingReportCard() {
+  var today = (_crmOccasions && _crmOccasions.today) || [];
+  if (!today.length) return '';
+  var stores = {};
+  today.forEach(function(x){
+    var b = x.branch || '—';
+    var s = stores[b] || (stores[b] = { total: 0, wished: 0, pending: 0, wishers: {} });
+    s.total++;
+    if (x.wished) { s.wished++; var w = x.wished_by_name || '—'; s.wishers[w] = (s.wishers[w] || 0) + 1; }
+    else s.pending++;
+  });
+  var branches = Object.keys(stores).sort();
+  var tot = today.length, totWished = today.filter(function(x){ return x.wished; }).length;
+  var h = '<div class="card" style="margin-bottom:16px;border-left:4px solid #9D174D" data-testid="crm-wishing-report-card">';
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">';
+  h += '<div><h3 style="font-size:15px;color:#9D174D;margin-bottom:2px"><i class="fas fa-clipboard-check" style="margin-right:6px"></i>Daily Wishing Report — Today</h3><div style="font-size:12px;color:#888">Did we wish everyone today? Progress by store. Store directors also get this by email each evening.</div></div>';
+  h += '<div style="text-align:right"><div style="font-size:18px;font-weight:800;color:#9D174D" data-testid="crm-wish-total">'+totWished+' / '+tot+'</div><div style="font-size:10px;color:#888;text-transform:uppercase">wished today</div></div>';
+  h += '</div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:#64748B;text-align:left"><th style="padding:6px 8px">Store</th><th style="padding:6px 8px">Progress</th><th style="padding:6px 8px;text-align:right">Wished</th><th style="padding:6px 8px;text-align:right">Pending</th><th style="padding:6px 8px">Wished by</th></tr></thead><tbody>';
+  branches.forEach(function(b){
+    var s = stores[b];
+    var pct = s.total ? Math.round(s.wished / s.total * 100) : 0;
+    var col = pct >= 90 ? '#16A34A' : (pct >= 50 ? '#D97706' : '#DC2626');
+    var wishers = Object.keys(s.wishers).map(function(k){ return k + ' (' + s.wishers[k] + ')'; }).join(', ') || '—';
+    h += '<tr data-testid="crm-wish-store-'+b+'" style="border-top:1px solid #F1F5F9">';
+    h += '<td style="padding:6px 8px;font-weight:700">'+b+(s.pending === 0 ? ' <span style="color:#16A34A" title="All wished">✓</span>' : '')+'</td>';
+    h += '<td style="padding:6px 8px"><div style="height:8px;width:110px;background:#F3F4F6;border-radius:6px;overflow:hidden;display:inline-block;vertical-align:middle"><div style="height:8px;width:'+pct+'%;background:'+col+'"></div></div> <span style="font-weight:700;color:'+col+';font-size:12px;margin-left:6px">'+pct+'%</span></td>';
+    h += '<td style="padding:6px 8px;text-align:right;font-weight:700;color:#16A34A">'+s.wished+'</td>';
+    h += '<td style="padding:6px 8px;text-align:right;font-weight:700;color:'+(s.pending ? '#DC2626' : '#16A34A')+'">'+s.pending+'</td>';
+    h += '<td style="padding:6px 8px;color:#64748B;font-size:11px">'+wishers+'</td>';
+    h += '</tr>';
+  });
+  h += '</tbody></table></div>';
+  return h;
+}
+
 function crmOccasionsView() {
   var o = _crmOccasions;
   var today = (o && o.today) || [], up = (o && o.upcoming) || [];
@@ -1502,6 +1538,7 @@ function crmOccasionsView() {
   h += '<button data-testid="crm-occ-needs-toggle" onclick="_crmOccNeedsOnly=!_crmOccNeedsOnly;crmRenderPage(document.getElementById(\'content\'))" style="padding:6px 12px;font-size:12px;font-weight:700;border-radius:7px;border:1px solid '+(_crmOccNeedsOnly?'#DC2626':'#ddd')+';background:'+(_crmOccNeedsOnly?'#FEF2F2':'#fff')+';color:'+(_crmOccNeedsOnly?'#DC2626':'#555')+';cursor:pointer">'+(_crmOccNeedsOnly?'Showing needs-greeting':'Needs greeting only')+'</button>';
   h += '<button data-testid="crm-bulk-wish-btn" onclick="crmShowBulkWish()" style="padding:6px 14px;font-size:12px;font-weight:700;border-radius:7px;border:none;background:#25D366;color:#fff;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Bulk Wish</button>';
   h += '</div></div></div>';
+  h += crmWishingReportCard();
   h += '<div class="card" style="margin-bottom:16px"><h4 style="font-size:13px;text-transform:uppercase;color:#DC2626;margin-bottom:8px">Today ('+todayShown.length+(_crmOccNeedsOnly?' pending':'')+')</h4>';
   if (todayShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccNeedsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.')+'</p>';
   else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; todayShown.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }

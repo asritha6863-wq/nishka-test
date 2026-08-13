@@ -111,6 +111,7 @@ async def get_crm_settings() -> dict:
         "score_cutoffs": {**DEFAULT_SCORE_CUTOFFS, **(doc.get("score_cutoffs") or {})},
         "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(doc.get("store_idle_days") or {})},
         "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
+        "wishing_report": {"enabled": True, "hour_uae": 21, **(doc.get("wishing_report") or {})},
         "wish_templates": {**DEFAULT_WISH_TEMPLATES, **(doc.get("wish_templates") or {})},
         "vip_tiers": doc.get("vip_tiers") or DEFAULT_VIP_TIERS,
         "milestone_gap": doc["milestone_gap"] if isinstance(doc.get("milestone_gap"), (int, float)) else DEFAULT_MILESTONE_GAP,
@@ -515,12 +516,6 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     Drives the 'Reach out today' panels so the team can wish customers and start a conversation."""
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
-    has_occasion = {"$or": [{"dob_md": {"$nin": ["", None]}}, {"special_day_md": {"$nin": ["", None]}}]}
-    q = {"$and": [has_occasion, sf]} if sf else has_occasion
-    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(5000)
-
-    settings = await get_crm_settings()
-    templates = settings["wish_templates"]
 
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     year = str(today.year)
@@ -528,6 +523,15 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     for i in range(0, max(0, days) + 1):
         d = today + timedelta(days=i)
         md_offset.setdefault(f"{d.month:02d}-{d.day:02d}", i)
+    # Query ONLY the customers whose birthday/anniversary falls in this window
+    # (DB-side match on month-day), so no occasion is ever missed behind a scan cap.
+    window_mds = list(md_offset.keys())
+    occ_q = {"$or": [{"dob_md": {"$in": window_mds}}, {"special_day_md": {"$in": window_mds}}]}
+    q = {"$and": [occ_q, sf]} if sf else occ_q
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+
+    settings = await get_crm_settings()
+    templates = settings["wish_templates"]
 
     def _entry(c, md, otype):
         off = md_offset.get(md)
@@ -587,6 +591,66 @@ async def mark_wished(data: dict):
         return {"wished": True, **rec}
     await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {field: ""}})
     return {"wished": False}
+
+
+async def compute_wishing_report(sf: dict = None) -> dict:
+    """Today's birthday/anniversary wishing progress, grouped by store. `sf` is an
+    optional Mongo scope filter (None = all stores). Powers the director 'Daily
+    Wishing Report' card + the evening email digest."""
+    from collections import defaultdict
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    year = str(today.year)
+    md_today = f"{today.month:02d}-{today.day:02d}"
+    # DB-side match on today's month-day only (uncapped, exact counts).
+    occ_q = {"$or": [{"dob_md": md_today}, {"special_day_md": md_today}]}
+    q = {"$and": [occ_q, sf]} if sf else occ_q
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+
+    stores: dict = defaultdict(lambda: {"total": 0, "wished": 0, "pending_list": [], "wishers": defaultdict(int)})
+    for c in contacts:
+        for md, otype in [(c.get("dob_md"), "birthday"), (c.get("special_day_md"), "anniversary")]:
+            if md != md_today:
+                continue
+            s = stores[(c.get("branch") or "—")]
+            s["total"] += 1
+            wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
+            if wrec:
+                s["wished"] += 1
+                s["wishers"][wrec.get("by_name") or wrec.get("by") or "—"] += 1
+            else:
+                nm = (c.get("name") or "").strip()
+                s["pending_list"].append({
+                    "contact_id": c.get("contact_id"), "name": nm or "Customer",
+                    "phone": c.get("phone") or "", "occasion_type": otype,
+                })
+
+    out = []
+    for br in sorted(stores.keys()):
+        s = stores[br]
+        pending = len(s["pending_list"])
+        out.append({
+            "branch": br, "total": s["total"], "wished": s["wished"], "pending": pending,
+            "wished_pct": round(s["wished"] / s["total"] * 100) if s["total"] else 0,
+            "all_done": pending == 0 and s["total"] > 0,
+            "pending_list": s["pending_list"],
+            "wishers": sorted([{"by_name": k, "count": v} for k, v in s["wishers"].items()], key=lambda x: -x["count"]),
+        })
+    tot = sum(x["total"] for x in out)
+    tw = sum(x["wished"] for x in out)
+    return {
+        "date": today.isoformat(), "date_display": today.strftime("%d/%m/%Y"),
+        "stores": out,
+        "totals": {"total": tot, "wished": tw, "pending": tot - tw,
+                   "wished_pct": round(tw / tot * 100) if tot else 0},
+    }
+
+
+@router.get("/wishing-report")
+async def crm_wishing_report(employee_id: str = Query(None)):
+    """Store-scoped daily wishing report for the caller (director / CRM head)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    return await compute_wishing_report(sf or None)
 
 
 # ========== LEADS ==========
