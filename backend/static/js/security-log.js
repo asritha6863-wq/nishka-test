@@ -66,14 +66,16 @@ function secLogHtml(d) {
       h += '<td style="padding:8px 10px;white-space:nowrap">' + secLogFmt(r.at) + '</td>';
       h += '<td style="padding:8px 10px;font-weight:600">' + secLogEsc(r.name || 'Unknown') + '</td>';
       h += '<td style="padding:8px 10px;color:#64748B">' + secLogEsc(r.employee_id || '—') + '</td>';
-      h += '<td style="padding:8px 10px"><span style="background:#FEE2E2;color:#B91C1C;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700">' + secLogEsc(r.method || 'unknown') + '</span></td>';
+      var _pc = (r.method === 'possible-capture');
+      var _pill = _pc ? 'background:#FEF3C7;color:#B45309' : 'background:#FEE2E2;color:#B91C1C';
+      h += '<td style="padding:8px 10px"><span style="' + _pill + ';border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700">' + secLogEsc(r.method || 'unknown') + '</span></td>';
       h += '<td style="padding:8px 10px;color:#475569">' + secLogEsc(r.platform || '—') + '</td>';
       h += '<td style="padding:8px 10px;color:#64748B;font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + secLogEsc(r.page || '—') + '</td>';
       h += '</tr>';
     });
   }
   h += '</tbody></table></div>';
-  h += '<div style="font-size:11px;color:#94A3B8;margin-top:10px">Showing ' + rows.length + ' event(s). Web/OS screenshots cannot be fully blocked — these are detected attempts (PrintScreen, print/save, right-click, native capture) that were warned + logged.</div>';
+  h += '<div style="font-size:11px;color:#94A3B8;margin-top:10px">Showing ' + rows.length + ' event(s). Web/OS screenshots cannot be fully blocked — these are detected attempts (PrintScreen, print/save, right-click, native capture) that were warned + logged. <b>possible-capture</b> (amber) = the window lost focus — a likely snip / OS screenshot — so we log <b>who was on screen</b> even though the capture itself can\'t be blocked.</div>';
   h += '</div>';
   window._secLogRows = rows;
   return h;

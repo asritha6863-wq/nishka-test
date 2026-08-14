@@ -130,14 +130,14 @@ export default function SecurityLogScreen() {
               <View key={i} style={styles.row} testID={`sec-log-row-${i}`}>
                 <View style={styles.rowTop}>
                   <Text style={styles.rowName}>{r.name || 'Unknown'}{r.employee_id ? ` · ${r.employee_id}` : ''}</Text>
-                  <View style={styles.methodPill}><Text style={styles.methodPillText}>{r.method || 'unknown'}</Text></View>
+                  <View style={[styles.methodPill, r.method === 'possible-capture' && styles.methodPillAmber]}><Text style={[styles.methodPillText, r.method === 'possible-capture' && styles.methodPillTextAmber]}>{r.method || 'unknown'}</Text></View>
                 </View>
                 <Text style={styles.rowMeta}>{fmtAt(r.at)} GST · {r.platform || '—'}</Text>
                 {!!r.page && <Text style={styles.rowPage} numberOfLines={1}>{r.page}</Text>}
               </View>
             ))
           )}
-          <Text style={styles.footNote}>Web/OS screenshots cannot be fully blocked — these are detected attempts (PrintScreen, print/save, right-click, native capture) that were warned and logged.</Text>
+          <Text style={styles.footNote}>Web/OS screenshots cannot be fully blocked — these are detected attempts (PrintScreen, print/save, right-click, native capture) that were warned and logged. "possible-capture" (amber) = the window lost focus (a likely snip/OS screenshot) — we log who was on screen even though the capture itself can't be blocked.</Text>
           <View style={{ height: 30 }} />
         </ScrollView>
       )}
@@ -172,6 +172,8 @@ const styles = StyleSheet.create({
   rowName: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
   methodPill: { backgroundColor: '#FEE2E2', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
   methodPillText: { color: '#B91C1C', fontSize: 11, fontWeight: '700' },
+  methodPillAmber: { backgroundColor: '#FEF3C7' },
+  methodPillTextAmber: { color: '#B45309' },
   rowMeta: { fontSize: 12, color: '#64748B', marginTop: 4 },
   rowPage: { fontSize: 11, color: '#94A3B8', marginTop: 3 },
   footNote: { fontSize: 11, color: '#94A3B8', marginTop: 14, lineHeight: 16 },

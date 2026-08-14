@@ -48,12 +48,51 @@
 
   function log(method) {
     warn();
+    postEvent(method);
+  }
+
+  // Silent backend log (no warning banner) — used for the best-effort
+  // "possible capture" trail on focus loss.
+  function postEvent(method) {
     try {
       fetch(API_BASE + '/api/security/screenshot-attempt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ employee_id: eid(), name: ename(), method: method, platform: 'web-portal', page: location.pathname + location.hash })
       }).catch(function () {});
     } catch (e) {}
+  }
+  var _lastCap = 0;
+  function logPossibleCapture() {
+    if (!enabled || !eid()) return;
+    var now = Date.now();
+    if (now - _lastCap < 20000) return;   // throttle: focus loss is common
+    _lastCap = now;
+    postEvent('possible-capture');
+  }
+
+  // Visible tiled watermark (ID + name + timestamp) so any leaked screenshot —
+  // including OS snip tools we can't block — is traceable to the person.
+  function fmtNow() {
+    var d = new Date(); function p(n){ return (n < 10 ? '0' : '') + n; }
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function ensureWatermark() {
+    var id = eid();
+    var wm = document.getElementById('ss-watermark');
+    if (!id) { if (wm) wm.remove(); return; }
+    var label = (id + ' \u00b7 ' + (ename() || '') + ' \u00b7 ' + fmtNow()).replace(/[&<>"']/g, '');
+    if (wm && wm.getAttribute('data-label') === label) return;   // unchanged → skip rebuild
+    if (!wm) {
+      wm = document.createElement('div');
+      wm.id = 'ss-watermark';
+      wm.setAttribute('data-testid', 'ss-watermark');
+      wm.style.cssText = 'position:fixed;top:-25%;left:-25%;right:-25%;bottom:-25%;z-index:2147482000;pointer-events:none;overflow:hidden;display:flex;flex-wrap:wrap;align-content:flex-start;justify-content:space-around;transform:rotate(-24deg)';
+      document.body.appendChild(wm);
+    }
+    wm.setAttribute('data-label', label);
+    var cell = '<span style="width:320px;text-align:center;margin:30px 8px;font:700 11px sans-serif;letter-spacing:.5px;color:#7A7A7A;opacity:.11;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + label + '</span>';
+    var cells = ''; for (var i = 0; i < 120; i++) cells += cell;
+    wm.innerHTML = cells;
   }
 
   function onKeyDown(e) {
@@ -75,12 +114,14 @@
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('keyup', onKeyUp, true);
     document.addEventListener('contextmenu', onCtx, true);
-    window.addEventListener('blur', function () { blurNow(true); });
+    window.addEventListener('blur', function () { blurNow(true); logPossibleCapture(); });
     window.addEventListener('focus', function () { blurNow(false); });
     document.addEventListener('visibilitychange', function () { blurNow(document.hidden); });
     var st = document.createElement('style');
     st.innerHTML = '@media print { body { display:none !important; } } body { -webkit-user-select:none; user-select:none; } input,textarea,[contenteditable] { -webkit-user-select:text; user-select:text; }';
     document.head.appendChild(st);
+    ensureWatermark();
+    setInterval(ensureWatermark, 2500);
   }
 
   // Honour the admin toggle, then arm.

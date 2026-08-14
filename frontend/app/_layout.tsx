@@ -1,5 +1,5 @@
 import { Stack } from 'expo-router';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList } from 'react-native';
 import { useFonts } from 'expo-font';
@@ -104,10 +104,7 @@ function RootLayoutInner() {
   }, []);
 
   // Notify + blur + log a detected screenshot/capture attempt
-  const notifyScreenshot = useCallback((method: string) => {
-    setSsWarn(true); setSsBlur(true);
-    setTimeout(() => setSsWarn(false), 3500);
-    setTimeout(() => setSsBlur(false), 1000);
+  const postScreenshotEvent = useCallback((method: string) => {
     try {
       fetch(`${apiBase}/api/security/screenshot-attempt`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -118,7 +115,26 @@ function RootLayoutInner() {
         }),
       }).catch(() => {});
     } catch { /* silent */ }
-  }, [user]);
+  }, [user, apiBase]);
+
+  const notifyScreenshot = useCallback((method: string) => {
+    setSsWarn(true); setSsBlur(true);
+    setTimeout(() => setSsWarn(false), 3500);
+    setTimeout(() => setSsBlur(false), 1000);
+    postScreenshotEvent(method);
+  }, [postScreenshotEvent]);
+
+  // Best-effort "possible capture" trail: browsers can't see OS snipping tools
+  // (Win+Shift+S) — but they steal window focus. On focus loss we SILENTLY log
+  // WHO was on screen (throttled, no warning banner) so admins can trace a
+  // likely capture in the Security Log. The visible watermark does the rest.
+  const lastCaptureLogRef = useRef(0);
+  const logPossibleCapture = useCallback(() => {
+    const now = Date.now();
+    if (now - lastCaptureLogRef.current < 20000) return;
+    lastCaptureLogRef.current = now;
+    postScreenshotEvent('possible-capture');
+  }, [postScreenshotEvent]);
   
   // Load Ionicons font
   const [fontsLoaded, fontError] = useFonts({
@@ -185,8 +201,9 @@ function RootLayoutInner() {
       document.addEventListener('keyup', handleKeyUp);
 
       // Hide content whenever the window loses focus (a common moment for external
-      // screenshot / snipping tools). Clears the instant focus returns.
-      const onHide = () => setSsBlur(true);
+      // screenshot / snipping tools). Clears the instant focus returns. Also logs
+      // a best-effort "possible capture" so admins see WHO was on screen.
+      const onHide = () => { setSsBlur(true); logPossibleCapture(); };
       const onShow = () => setSsBlur(false);
       window.addEventListener('blur', onHide);
       window.addEventListener('focus', onShow);
@@ -209,7 +226,7 @@ function RootLayoutInner() {
         if (style.parentNode) document.head.removeChild(style);
       };
     }
-  }, [ssEnabled, notifyScreenshot]);
+  }, [ssEnabled, notifyScreenshot, logPossibleCapture]);
 
   // Update watermark timestamp every minute
   useEffect(() => {
@@ -310,21 +327,11 @@ function RootLayoutInner() {
       {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
       {Platform.OS === 'web' && user && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">
-          {/* Top-left watermark */}
-          <View style={[styles.watermarkItem, styles.watermarkTopLeft]}>
-            <Text style={styles.watermarkText}>{user.employee_id}</Text>
-            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
-          </View>
-          {/* Center watermark */}
-          <View style={[styles.watermarkItem, styles.watermarkCenter]}>
-            <Text style={styles.watermarkText}>{user.employee_id}</Text>
-            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
-          </View>
-          {/* Bottom-right watermark */}
-          <View style={[styles.watermarkItem, styles.watermarkBottomRight]}>
-            <Text style={styles.watermarkText}>{user.employee_id}</Text>
-            <Text style={styles.watermarkTime}>{formatTimestamp()}</Text>
-          </View>
+          {Array.from({ length: 96 }).map((_, i) => (
+            <Text key={i} style={styles.wmTile} numberOfLines={1}>
+              {user.employee_id} · {user.display_name || user.name} · {formatTimestamp()}
+            </Text>
+          ))}
         </View>
       )}
     </View>
@@ -360,44 +367,33 @@ const styles = StyleSheet.create({
     width: 100,
     height: 100,
   },
-  // User Employee ID + Timestamp Watermark - Subtle scattered
+  // User Employee ID + name + timestamp watermark — tiled across the whole
+  // screen so any leaked screenshot (incl. OS snip tools we cannot block) is
+  // instantly traceable to the person who took it. Web only, logged-in only.
   userWatermarkContainer: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    top: '-25%',
+    left: '-25%',
+    right: '-25%',
+    bottom: '-25%',
     zIndex: 9999,
     overflow: 'hidden',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'flex-start',
+    justifyContent: 'space-around',
+    transform: [{ rotate: '-24deg' }],
   },
-  watermarkItem: {
-    position: 'absolute',
-    alignItems: 'center',
-    transform: [{ rotate: '-25deg' }],
-    opacity: 0.04,
-  },
-  watermarkTopLeft: {
-    top: '15%',
-    left: '10%',
-  },
-  watermarkCenter: {
-    top: '45%',
-    left: '40%',
-  },
-  watermarkBottomRight: {
-    bottom: '20%',
-    right: '15%',
-  },
-  watermarkText: {
+  wmTile: {
+    width: 320,
+    textAlign: 'center',
+    marginVertical: 30,
+    marginHorizontal: 8,
     fontSize: 11,
-    fontWeight: '600',
-    color: '#666',
-    letterSpacing: 1,
-  },
-  watermarkTime: {
-    fontSize: 8,
-    color: '#666',
-    marginTop: 2,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    color: '#7A7A7A',
+    opacity: 0.11,
   },
 });
 
