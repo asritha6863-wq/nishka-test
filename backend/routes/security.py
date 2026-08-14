@@ -187,6 +187,50 @@ async def repeat_offenders(employee_id: str = Query(...)):
     }
 
 
+@router.get("/attempt-trends")
+async def attempt_trends(employee_id: str = Query(...), weeks: int = Query(6)):
+    """Admins + directors — weekly screenshot/capture attempt counts, split by
+    store, for the trend chart. Branch is resolved from the attempter's user
+    record (events don't carry a branch)."""
+    if not await _can_view_security(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    weeks = max(1, min(12, int(weeks or 6)))
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.date()
+    start_iso = (now - timedelta(days=weeks * 7)).isoformat()
+    events = await db[EVENTS_COL].find(
+        {"type": "screenshot_attempt", "at": {"$gte": start_iso}},
+        {"_id": 0, "employee_id": 1, "at": 1},
+    ).to_list(50000)
+    eids = list({e.get("employee_id") for e in events if e.get("employee_id")})
+    branch_map = {}
+    if eids:
+        async for u in db["users"].find(
+            {"employee_id": {"$in": eids}},
+            {"_id": 0, "employee_id": 1, "branch_id": 1, "branch": 1, "store": 1},
+        ):
+            branch_map[u["employee_id"]] = u.get("branch_id") or u.get("branch") or u.get("store") or "Unassigned"
+    counts, week_totals = {}, [0] * weeks
+    for e in events:
+        try:
+            ed = datetime.fromisoformat(e.get("at")).date()
+        except (TypeError, ValueError):
+            continue
+        wfn = max(0, (today - ed).days) // 7
+        if wfn >= weeks:
+            continue
+        idx = (weeks - 1) - wfn
+        br = branch_map.get(e.get("employee_id")) or "Unassigned"
+        counts.setdefault(br, [0] * weeks)
+        counts[br][idx] += 1
+        week_totals[idx] += 1
+    labels = [(today - timedelta(days=(((weeks - 1) - i) * 7 + 6))).strftime("%d/%m") for i in range(weeks)]
+    branches = [{"branch": b, "total": sum(v), "weekly": v} for b, v in counts.items()]
+    branches.sort(key=lambda x: -x["total"])
+    return {"weeks": weeks, "labels": labels, "week_totals": week_totals,
+            "branches": branches, "total": sum(week_totals)}
+
+
 @router.get("/screenshot-attempts")
 async def list_screenshot_attempts(
     employee_id: str = Query(...),

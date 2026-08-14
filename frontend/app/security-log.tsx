@@ -24,6 +24,7 @@ export default function SecurityLogScreen() {
   const [q, setQ] = useState('');
   const [method, setMethod] = useState('');
   const [platform, setPlatform] = useState('');
+  const [trends, setTrends] = useState<any>(null);
   const searchTimer = React.useRef<any>(null);
 
   const load = useCallback(async (opts?: { q?: string; method?: string; platform?: string }) => {
@@ -35,6 +36,7 @@ export default function SecurityLogScreen() {
     try {
       const res = await api.get('/security/screenshot-attempts', { params });
       setData(res.data); setForbidden(false);
+      try { const tr = await api.get('/security/attempt-trends', { params: { employee_id: user?.employee_id || '', weeks: 6 } }); setTrends(tr.data); } catch { /* keep prior */ }
     } catch (e: any) {
       if (e?.response?.status === 403) setForbidden(true);
       setData(null);
@@ -79,6 +81,34 @@ export default function SecurityLogScreen() {
           <View style={styles.statsCard} testID="security-log-page">
             <Text style={styles.statsText}><Text style={styles.statsNum}>{data?.total_all || 0}</Text> total · <Text style={[styles.statsNum, { color: '#EF4444' }]}>{data?.last_24h || 0}</Text> in last 24h</Text>
           </View>
+
+          {trends && trends.total > 0 && (
+            <View style={styles.trendCard} testID="sec-log-trends">
+              <Text style={styles.trendTitle}>Attempt trends · last {trends.weeks} weeks</Text>
+              <View style={styles.trendBars}>
+                {(trends.week_totals || []).map((v: number, i: number) => {
+                  const max = Math.max(...(trends.week_totals || [1]), 1);
+                  return (
+                    <View key={i} style={styles.trendCol}>
+                      <Text style={styles.trendVal}>{v}</Text>
+                      <View style={[styles.trendBar, { height: Math.max(4, Math.round((v / max) * 64)) }]} />
+                      <Text style={styles.trendLabel}>{trends.labels[i]}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+              {(trends.branches || []).slice(0, 4).map((b: any, i: number) => {
+                const maxB = Math.max(...(trends.branches || []).map((x: any) => x.total), 1);
+                return (
+                  <View key={i} style={styles.trendBranchRow}>
+                    <Text style={styles.trendBranchName} numberOfLines={1}>{b.branch}</Text>
+                    <View style={styles.trendBranchTrack}><View style={[styles.trendBranchFill, { width: `${Math.round((b.total / maxB) * 100)}%` }]} /></View>
+                    <Text style={styles.trendBranchVal}>{b.total}</Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
 
           {/* Search */}
           <View style={styles.searchWrap}>
@@ -156,6 +186,18 @@ const styles = StyleSheet.create({
   statsCard: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 12 },
   statsText: { fontSize: 13, color: '#7F1D1D' },
   statsNum: { fontWeight: '800', color: '#1F2937' },
+  trendCard: { backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderLeftWidth: 4, borderLeftColor: '#6366F1', borderRadius: 12, padding: 12, marginBottom: 12 },
+  trendTitle: { fontSize: 13, fontWeight: '800', color: '#334155', marginBottom: 10 },
+  trendBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 92, marginBottom: 6 },
+  trendCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
+  trendVal: { fontSize: 10, fontWeight: '700', color: '#4338CA', marginBottom: 2 },
+  trendBar: { width: '80%', maxWidth: 34, backgroundColor: '#6366F1', borderTopLeftRadius: 5, borderTopRightRadius: 5 },
+  trendLabel: { fontSize: 9, color: '#94A3B8', marginTop: 3 },
+  trendBranchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 5 },
+  trendBranchName: { width: 96, fontSize: 12, color: '#475569' },
+  trendBranchTrack: { flex: 1, height: 12, backgroundColor: '#EEF2F7', borderRadius: 6, overflow: 'hidden' },
+  trendBranchFill: { height: '100%', backgroundColor: '#6366F1' },
+  trendBranchVal: { width: 28, textAlign: 'right', fontSize: 12, fontWeight: '700', color: '#4338CA' },
   searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 12, marginBottom: 12 },
   searchInput: { flex: 1, paddingVertical: 10, fontSize: 14, color: Colors.textPrimary },
   chipSection: { marginBottom: 10 },

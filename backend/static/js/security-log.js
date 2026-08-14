@@ -28,6 +28,7 @@ async function secLogLoad(c) {
   // Config + repeat offenders (best-effort — don't block the table if they fail)
   try { var cr = await fetch(API + '/security/config'); window._secCfg = cr.ok ? await cr.json() : {}; } catch (e) { window._secCfg = {}; }
   try { var orr = await fetch(API + '/security/repeat-offenders?employee_id=' + encodeURIComponent(eid)); window._secOff = orr.ok ? await orr.json() : { offenders: [] }; } catch (e) { window._secOff = { offenders: [] }; }
+  try { var tr = await fetch(API + '/security/attempt-trends?employee_id=' + encodeURIComponent(eid) + '&weeks=6'); window._secTrends = tr.ok ? await tr.json() : null; } catch (e) { window._secTrends = null; }
   c.innerHTML = secLogHtml(d);
 }
 
@@ -54,8 +55,14 @@ function secLogSettingsHtml() {
   var h = '<div class="card" data-testid="sec-log-settings" style="margin-bottom:14px;border-left:4px solid #6366F1">';
   h += '<div style="font-weight:800;color:#4338CA;font-size:13px;margin-bottom:10px"><i class="fas fa-sliders" style="margin-right:6px"></i>Protection Settings <span style="font-weight:500;color:#94A3B8">(admin)</span></div>';
   h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:12px"><input type="checkbox" id="sec-cfg-enabled" data-testid="sec-cfg-enabled" ' + (on ? 'checked' : '') + '> Screenshot protection ON (detect, blur, warn, log)</label>';
-  h += '<div style="margin-bottom:12px"><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:4px">Watermark strength: <span id="sec-cfg-op-val" style="color:#4338CA">' + Math.round(op * 100) + '%</span></label>';
-  h += '<input type="range" id="sec-cfg-opacity" data-testid="sec-cfg-opacity" min="3" max="40" value="' + Math.round(op * 100) + '" style="width:260px" oninput="document.getElementById(\'sec-cfg-op-val\').textContent=this.value+\'%\'"></div>';
+  var presets = [{ k: 'Subtle', v: 0.06 }, { k: 'Balanced', v: 0.12 }, { k: 'Bold', v: 0.22 }];
+  h += '<div style="margin-bottom:12px"><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:6px">Watermark strength <span style="color:#94A3B8;font-weight:500">(one tap — saves instantly)</span></label>';
+  h += '<div style="display:flex;gap:8px" data-testid="sec-wm-presets">';
+  presets.forEach(function (p) {
+    var active = Math.abs(op - p.v) < 0.03;
+    h += '<button data-testid="sec-wm-preset-' + p.k.toLowerCase() + '" onclick="secSetWatermarkPreset(' + p.v + ')" style="flex:1;padding:9px 6px;border-radius:8px;border:2px solid ' + (active ? '#6366F1' : '#E2E8F0') + ';background:' + (active ? '#EEF2FF' : '#fff') + ';color:' + (active ? '#4338CA' : '#475569') + ';font-weight:' + (active ? '800' : '600') + ';font-size:13px;cursor:pointer">' + p.k + '</button>';
+  });
+  h += '</div><div style="font-size:11px;color:#94A3B8;margin-top:5px">Subtle = barely visible · Balanced = recommended · Bold = strong deterrent. Current: ' + Math.round(op * 100) + '%.</div></div>';
   h += '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">';
   h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Alert after (attempts)</label><input type="number" id="sec-cfg-threshold" data-testid="sec-cfg-threshold" value="' + th + '" min="1" max="50" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
   h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Within (days)</label><input type="number" id="sec-cfg-window" data-testid="sec-cfg-window" value="' + wd + '" min="1" max="90" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
@@ -70,7 +77,6 @@ async function secSaveConfig() {
   var body = {
     employee_id: eid,
     enabled: (document.getElementById('sec-cfg-enabled') || {}).checked,
-    watermark_opacity: (parseInt((document.getElementById('sec-cfg-opacity') || {}).value, 10) || 11) / 100,
     repeat_offender_threshold: parseInt((document.getElementById('sec-cfg-threshold') || {}).value, 10) || 3,
     repeat_offender_window_days: parseInt((document.getElementById('sec-cfg-window') || {}).value, 10) || 7
   };
@@ -79,9 +85,49 @@ async function secSaveConfig() {
     var res = await fetch(API + '/security/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     var d = await res.json();
     if (!res.ok) { if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Error: ' + (d.detail || 'Failed'); } return; }
-    if (msg) { msg.style.color = '#10B981'; msg.textContent = 'Saved. Watermark updates on next page load.'; }
+    if (msg) { msg.style.color = '#10B981'; msg.textContent = 'Saved.'; }
     window._secCfg = d;
   } catch (e) { if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Error: ' + e.message; } }
+}
+async function secSetWatermarkPreset(op) {
+  var eid = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+  try {
+    var res = await fetch(API + '/security/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: eid, watermark_opacity: op }) });
+    var d = await res.json();
+    if (res.ok) { window._secCfg = d; renderSecurityLog(document.getElementById('content')); }
+    else { alert('Error: ' + (d.detail || 'Failed')); }
+  } catch (e) { alert('Error: ' + e.message); }
+}
+function secLogTrendsHtml() {
+  var t = window._secTrends;
+  if (!t || !(t.total > 0)) return '';
+  var maxW = Math.max.apply(null, (t.week_totals || []).concat([1]));
+  var h = '<div class="card" data-testid="sec-log-trends" style="margin-bottom:14px;border-left:4px solid #6366F1">';
+  h += '<div style="font-weight:800;color:#334155;font-size:13px;margin-bottom:2px"><i class="fas fa-chart-column" style="margin-right:6px;color:#6366F1"></i>Attempt Trends <span style="font-weight:500;color:#94A3B8">(last ' + t.weeks + ' weeks · ' + t.total + ' events)</span></div>';
+  h += '<div style="font-size:11px;color:#94A3B8;margin-bottom:10px">Screenshot &amp; capture attempts per week (incl. focus-loss). Spot spikes and risky branches.</div>';
+  h += '<div style="display:flex;align-items:flex-end;gap:10px;height:110px;padding:0 4px 4px">';
+  for (var i = 0; i < t.weeks; i++) {
+    var val = t.week_totals[i]; var ph = Math.max(3, Math.round((val / maxW) * 88));
+    h += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%">';
+    h += '<div style="font-size:11px;font-weight:700;color:#4338CA;margin-bottom:2px">' + val + '</div>';
+    h += '<div title="' + val + ' attempts" style="width:100%;max-width:44px;height:' + ph + 'px;background:linear-gradient(180deg,#818CF8,#4F46E5);border-radius:6px 6px 0 0"></div>';
+    h += '<div style="font-size:10px;color:#94A3B8;margin-top:4px">' + t.labels[i] + '</div></div>';
+  }
+  h += '</div>';
+  var top = (t.branches || []).slice(0, 6);
+  var maxB = Math.max.apply(null, top.map(function (b) { return b.total; }).concat([1]));
+  if (top.length) {
+    h += '<div style="font-size:12px;font-weight:700;color:#334155;margin:12px 0 6px">By store</div>';
+    top.forEach(function (b) {
+      var bw = Math.round((b.total / maxB) * 100);
+      h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">';
+      h += '<div style="width:130px;font-size:12px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + secLogEsc(b.branch) + '</div>';
+      h += '<div style="flex:1;background:#EEF2F7;border-radius:6px;height:14px;overflow:hidden"><div style="width:' + bw + '%;height:100%;background:#6366F1"></div></div>';
+      h += '<div style="width:34px;text-align:right;font-size:12px;font-weight:700;color:#4338CA">' + b.total + '</div></div>';
+    });
+  }
+  h += '</div>';
+  return h;
 }
 
 function secLogEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
@@ -96,7 +142,7 @@ function secLogHtml(d) {
   var rows = d.attempts || [];
   var methodOpts = ['<option value="">All methods</option>'].concat((d.methods || []).map(function (m) { return '<option value="' + secLogEsc(m) + '"' + (_secLog.method === m ? ' selected' : '') + '>' + secLogEsc(m) + '</option>'; })).join('');
   var platOpts = ['<option value="">All platforms</option>'].concat((d.platforms || []).map(function (p) { return '<option value="' + secLogEsc(p) + '"' + (_secLog.platform === p ? ' selected' : '') + '>' + secLogEsc(p) + '</option>'; })).join('');
-  var h = secLogOffendersHtml() + secLogSettingsHtml() + '<div class="card" data-testid="security-log-page" style="border-left:4px solid #EF4444">';
+  var h = secLogOffendersHtml() + secLogSettingsHtml() + secLogTrendsHtml() + '<div class="card" data-testid="security-log-page" style="border-left:4px solid #EF4444">';
   h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:6px">';
   h += '<div><h3 style="color:#EF4444;margin:0 0 2px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><div style="font-size:12px;color:#888">Blocked screenshot / capture attempts · <b>' + (d.total_all || 0) + '</b> total · <b style="color:#EF4444">' + (d.last_24h || 0) + '</b> in last 24h.</div></div>';
   h += '<button class="btn" onclick="secLogExport()" data-testid="sec-log-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';
