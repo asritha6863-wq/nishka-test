@@ -2035,11 +2035,11 @@ function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: strin
         <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
         {x.phone ? (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
-            <TouchableOpacity onPress={() => { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); onMark && onMark(x.contact_id, x.occasion_type, true, 'call'); }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); uiConfirm('Confirm wish', `Did you reach ${x.name || 'this customer'} to wish them ${x.occasion_type === 'birthday' ? 'a happy birthday' : 'a happy anniversary'}?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'call')); }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
               <Ionicons name="call" size={11} color="#fff" />
               <Text style={styles.occWishText}>Call</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { openWhatsApp(x.phone, x.wish_message); onMark && onMark(x.contact_id, x.occasion_type, true, 'whatsapp'); }} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { openWhatsApp(x.phone, x.wish_message); uiConfirm('Confirm wish', `Did you send the ${x.occasion_type === 'birthday' ? 'birthday' : 'anniversary'} wish to ${x.name || 'this customer'} on WhatsApp?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'whatsapp')); }} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
               <Ionicons name="logo-whatsapp" size={11} color="#fff" />
               <Text style={styles.occWishText}>Wish</Text>
             </TouchableOpacity>
@@ -2130,7 +2130,7 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: {
     <View style={styles.section} testID="crm-occasions-view">
       <View style={styles.occHeaderCard}>
         <Text style={styles.occTitle}><Ionicons name="gift" size={16} color="#A855F7" /> Reach out today</Text>
-        <Text style={styles.occSub}>Tapping Call or Wish marks the customer as wished. Directors & CRM heads can see who's been reached.</Text>
+        <Text style={styles.occSub}>Tap Call or Wish, then confirm you sent it to mark the customer as wished (or use Mark to set it manually). Directors & CRM heads can see who's been reached.</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID="crm-occ-wished-count">{wished} wished</Text>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }} testID="crm-occ-pending-count">{pending} pending</Text>

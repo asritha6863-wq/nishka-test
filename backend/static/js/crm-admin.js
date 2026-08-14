@@ -1061,6 +1061,25 @@ async function crmSetWished(contactId, otype, wished, channel) {
 }
 function crmMarkWished(contactId, otype, channel) { crmSetWished(contactId, otype, true, channel); }
 function crmToggleWished(contactId, otype, curStr) { crmSetWished(contactId, otype, curStr !== 'true', 'manual'); }
+// pt.131 — Call/Wish OPEN the channel (via the link) then confirm before marking
+// green, so a customer is only "wished" when a message was actually sent.
+function crmConfirmWish(contactId, otype, channel) {
+  setTimeout(function(){
+    var name = 'this customer';
+    if (_crmOccasions) {
+      ['today', 'upcoming'].forEach(function(k){
+        (_crmOccasions[k] || []).forEach(function(it){
+          if (it.contact_id === contactId && it.occasion_type === otype && it.name) name = it.name;
+        });
+      });
+    }
+    var msg = channel === 'call'
+      ? ('Did you reach ' + name + ' to wish them?\n\nTap OK to mark them as wished.')
+      : ('Did you send the wish to ' + name + ' on WhatsApp?\n\nTap OK to mark them as wished.');
+    if (confirm(msg)) crmSetWished(contactId, otype, true, channel);
+  }, 500);
+  return true;
+}
 
 function crmOccasionRow(x) {
   var isB = x.occasion_type === 'birthday';
@@ -1075,8 +1094,8 @@ function crmOccasionRow(x) {
   h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
   h += '<td style="padding:8px;text-align:right;white-space:nowrap">';
-  if (tel) h += '<a href="tel:'+tel+'" onclick="crmMarkWished('+cid+',\'call\')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
-  if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmMarkWished('+cid+',\'whatsapp\')" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
+  if (tel) h += '<a href="tel:'+tel+'" onclick="crmConfirmWish('+cid+',\'call\')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
+  if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmConfirmWish('+cid+',\'whatsapp\')" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
   h += '<button onclick="crmToggleWished(\''+x.contact_id+'\',\''+x.occasion_type+'\',\''+(x.wished?'true':'false')+'\')" data-testid="crm-occasion-wished-'+x.contact_id+'" title="'+(x.wished?'Mark as not wished':'Mark as wished')+'" style="background:'+(x.wished?'#16A34A':'#fff')+';color:'+(x.wished?'#fff':'#16A34A')+';border:1px solid #16A34A;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-check" style="margin-right:3px"></i>'+(x.wished?'Wished':'Mark')+'</button>';
   h += '</td>';
   h += '</tr>';
@@ -1532,7 +1551,7 @@ function crmOccasionsView() {
   var todayShown = _crmOccNeedsOnly ? today.filter(function(x){ return !x.wished; }) : today;
   var h = '<div data-testid="crm-occasions-view">';
   h += '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">';
-  h += '<div><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Tapping Call or Wish marks the customer as wished.</div></div>';
+  h += '<div><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Tap Call or Wish, then confirm you sent it to mark the customer as wished. Or use Mark to set it manually.</div></div>';
   h += '<div style="display:flex;align-items:center;gap:8px">';
   h += '<span data-testid="crm-occ-wished-count" style="font-size:12px;color:#16A34A;font-weight:700">'+wishedCount+' wished</span><span style="color:#ccc">·</span><span data-testid="crm-occ-pending-count" style="font-size:12px;color:#DC2626;font-weight:700">'+pendingCount+' pending</span>';
   h += '<button data-testid="crm-occ-needs-toggle" onclick="_crmOccNeedsOnly=!_crmOccNeedsOnly;crmRenderPage(document.getElementById(\'content\'))" style="padding:6px 12px;font-size:12px;font-weight:700;border-radius:7px;border:1px solid '+(_crmOccNeedsOnly?'#DC2626':'#ddd')+';background:'+(_crmOccNeedsOnly?'#FEF2F2':'#fff')+';color:'+(_crmOccNeedsOnly?'#DC2626':'#555')+';cursor:pointer">'+(_crmOccNeedsOnly?'Showing needs-greeting':'Needs greeting only')+'</button>';
