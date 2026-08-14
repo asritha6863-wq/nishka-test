@@ -1081,6 +1081,12 @@ function crmConfirmWish(contactId, otype, channel) {
   return true;
 }
 
+function crmTierBadge(t) {
+  if (t === 'Elite') return ' <span data-testid="crm-tier-elite" style="background:#FEF3C7;color:#B45309;border:1px solid #FCD34D;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-crown" style="margin-right:3px"></i>Elite</span>';
+  if (t === 'VIP') return ' <span data-testid="crm-tier-vip" style="background:#EDE9FE;color:#6D28D9;border:1px solid #C4B5FD;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-star" style="margin-right:3px"></i>VIP</span>';
+  return '';
+}
+
 function crmOccasionRow(x) {
   var isB = x.occasion_type === 'birthday';
   var icon = isB ? 'fa-cake-candles' : 'fa-heart';
@@ -1089,7 +1095,7 @@ function crmOccasionRow(x) {
   var tel = (x.phone || '').replace(/[^\d+]/g, '');
   var cid = "'" + x.contact_id + "','" + x.occasion_type + "'";
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC;'+(x.wished?'background:#F0FDF4':'')+'">';
-  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
+  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
   h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
   h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';

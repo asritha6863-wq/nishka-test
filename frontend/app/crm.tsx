@@ -2023,7 +2023,14 @@ function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: strin
   return (
     <View style={[styles.occRow, x.wished && { backgroundColor: '#F0FDF4' }]} testID={`crm-occasion-row-${x.contact_id}`}>
       <View style={{ flex: 1 }}>
-        <Text style={styles.occName} numberOfLines={1}>{x.name || '-'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+          <Text style={styles.occName} numberOfLines={1}>{x.name || '-'}</Text>
+          {x.vip_tier === 'Elite' ? (
+            <View style={[styles.occTier, { backgroundColor: '#FEF3C7', borderColor: '#FCD34D' }]} testID="crm-tier-elite"><Ionicons name="ribbon" size={9} color="#B45309" /><Text style={[styles.occTierTxt, { color: '#B45309' }]}>Elite</Text></View>
+          ) : x.vip_tier === 'VIP' ? (
+            <View style={[styles.occTier, { backgroundColor: '#EDE9FE', borderColor: '#C4B5FD' }]} testID="crm-tier-vip"><Ionicons name="star" size={9} color="#6D28D9" /><Text style={[styles.occTierTxt, { color: '#6D28D9' }]}>VIP</Text></View>
+          ) : null}
+        </View>
         {x.wished ? <Text style={styles.occWished} numberOfLines={1}>✓ Wished{x.wished_by_name ? ' by ' + x.wished_by_name : ''}</Text> : null}
         <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' + x.phone : ''}</Text>
       </View>
@@ -3035,6 +3042,8 @@ const styles = StyleSheet.create({
   offerStatNum: { fontSize: 16, fontWeight: '800' },
   offerStatLbl: { fontSize: 9, color: '#64748B', textTransform: 'uppercase', fontWeight: '700' },
   offerTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  occTier: { flexDirection: 'row', alignItems: 'center', gap: 2, borderWidth: 1, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, marginLeft: 6 },
+  occTierTxt: { fontSize: 9.5, fontWeight: '800' },
   wishRptCard: { backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: '#9D174D', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 },
   wishRptTitle: { fontSize: 14, fontWeight: '800', color: '#9D174D' },
   wishRptSub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },

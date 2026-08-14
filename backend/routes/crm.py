@@ -537,7 +537,7 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
         off = md_offset.get(md)
         if off is None:
             return None
-        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day")}
+        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value")}
         nm = (c.get("name") or "").strip()
         first = nm.split()[0].title() if nm else "there"
         wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
@@ -558,7 +558,10 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
                 e = _entry(c, md, otype)
                 if e:
                     items.append(e)
-    items.sort(key=lambda x: (x["days_until"], (x["name"] or "")))
+    # Sort: soonest first, then Elite → VIP → others (prioritise high-value
+    # customers for greetings), then by name.
+    _tier_rank = {"Elite": 0, "VIP": 1}
+    items.sort(key=lambda x: (x["days_until"], _tier_rank.get(x.get("vip_tier") or "", 2), (x["name"] or "")))
     today_list = [x for x in items if x["days_until"] == 0]
     upcoming = [x for x in items if x["days_until"] > 0]
     return {"today": today_list, "upcoming": upcoming,
@@ -622,6 +625,7 @@ async def compute_wishing_report(sf: dict = None) -> dict:
                 s["pending_list"].append({
                     "contact_id": c.get("contact_id"), "name": nm or "Customer",
                     "phone": c.get("phone") or "", "occasion_type": otype,
+                    "vip_tier": c.get("vip_tier") or "",
                 })
 
     out = []

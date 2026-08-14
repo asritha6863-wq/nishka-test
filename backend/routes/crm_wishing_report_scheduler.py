@@ -75,16 +75,24 @@ def _store_block(s: dict) -> str:
     bar_color = "#16A34A" if pct >= 90 else ("#D97706" if pct >= 50 else "#DC2626")
     pending_rows = ""
     for p in s.get("pending_list", []):
+        tier = p.get("vip_tier") or ""
+        tier_cell = ""
+        if tier == "Elite":
+            tier_cell = '<span style="background:#FEF3C7;color:#B45309;border-radius:8px;padding:1px 6px;font-size:11px;font-weight:700">★ Elite</span>'
+        elif tier == "VIP":
+            tier_cell = '<span style="background:#EDE9FE;color:#6D28D9;border-radius:8px;padding:1px 6px;font-size:11px;font-weight:700">VIP</span>'
         pending_rows += (
             f'<tr><td style="padding:5px 10px">{p.get("name")}</td>'
+            f'<td style="padding:5px 10px">{tier_cell}</td>'
             f'<td style="padding:5px 10px">{_OCC_LABEL.get(p.get("occasion_type"), p.get("occasion_type"))}</td>'
             f'<td style="padding:5px 10px;color:#6B7280">{p.get("phone") or "—"}</td></tr>'
         )
     pending_tbl = (
         '<div style="margin-top:8px"><div style="font-size:12px;font-weight:700;color:#B91C1C;margin-bottom:4px">'
         f'⚠️ Not wished yet ({s.get("pending")}) — please follow up</div>'
-        '<table style="border-collapse:collapse;font-size:12px;width:100%;max-width:520px;border:1px solid #FCA5A5">'
+        '<table style="border-collapse:collapse;font-size:12px;width:100%;max-width:560px;border:1px solid #FCA5A5">'
         '<thead><tr style="background:#FEF2F2;color:#991B1B"><th style="padding:6px 10px;text-align:left">Customer</th>'
+        '<th style="padding:6px 10px;text-align:left">Tier</th>'
         '<th style="padding:6px 10px;text-align:left">Occasion</th><th style="padding:6px 10px;text-align:left">Phone</th></tr></thead>'
         f'<tbody>{pending_rows}</tbody></table></div>'
     ) if s.get("pending_list") else '<div style="margin-top:8px;color:#16A34A;font-weight:700;font-size:13px">✓ All customers wished today — great work!</div>'
