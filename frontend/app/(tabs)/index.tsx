@@ -132,6 +132,12 @@ const PLATFORM_MODULES = [
     color: '#0D9488', route: '/director/stock-turn', 
     roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.75
   },
+  {
+    key: 'security-log', icon: 'shield-checkmark-outline', title: 'Security Log',
+    description: 'Blocked screenshot attempts — who, when & where',
+    color: '#EF4444', route: '/security-log',
+    roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.78
+  },
   { 
     key: 'incentive-audit', icon: 'shield-checkmark-outline', title: 'Incentive Audit', 
     description: 'Retroactive top-up owed (pieces fix)',

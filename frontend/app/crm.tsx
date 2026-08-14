@@ -2259,13 +2259,19 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vip
   const missedShown = vipF((missed?.missed || []) as any[]);
   return (
     <View style={styles.section} testID="crm-occasions-view">
-      {nudge?.nudge_active && nudge?.total > 0 ? (
-        <View style={styles.nudgeBanner} testID="crm-wisher-nudge">
+      {nudge?.total > 0 && (nudge?.escalation_active || nudge?.nudge_active) ? (
+        <View style={nudge?.escalation_active ? styles.escBanner : styles.nudgeBanner} testID={nudge?.escalation_active ? 'crm-wisher-escalation' : 'crm-wisher-nudge'}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 }}>
-            <Ionicons name="notifications" size={15} color="#B45309" />
-            <Text style={styles.nudgeTitle}>Wisher nudge — {nudge.total} VIP/Elite still to wish today</Text>
+            <Ionicons name={nudge?.escalation_active ? 'alert-circle' : 'notifications'} size={15} color={nudge?.escalation_active ? '#B91C1C' : '#B45309'} />
+            <Text style={nudge?.escalation_active ? styles.escTitle : styles.nudgeTitle}>
+              {nudge?.escalation_active
+                ? `Escalation — ${nudge.total} VIP/Elite still unwished at 6 PM`
+                : `Wisher nudge — ${nudge.total} VIP/Elite still to wish today`}
+            </Text>
           </View>
-          <Text style={styles.nudgeSub}>Please reach out before end of day: {(nudge.items || []).slice(0, 6).map((x: any) => x.name).join(', ')}{(nudge.items || []).length > 6 ? ` +${nudge.items.length - 6} more` : ''}</Text>
+          <Text style={nudge?.escalation_active ? styles.escSub : styles.nudgeSub}>
+            {nudge?.escalation_active ? 'Store directors have been alerted. ' : ''}Please reach out before end of day: {(nudge.items || []).slice(0, 6).map((x: any) => x.name).join(', ')}{(nudge.items || []).length > 6 ? ` +${nudge.items.length - 6} more` : ''}
+          </Text>
         </View>
       ) : null}
       <View style={styles.occHeaderCard}>
@@ -3086,6 +3092,9 @@ const styles = StyleSheet.create({
   nudgeBanner: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderLeftWidth: 4, borderLeftColor: '#F59E0B', borderRadius: 12, padding: 12, marginBottom: 12 },
   nudgeTitle: { fontSize: 13, fontWeight: '800', color: '#B45309' },
   nudgeSub: { fontSize: 12, color: '#92400E', lineHeight: 16 },
+  escBanner: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderLeftWidth: 4, borderLeftColor: '#DC2626', borderRadius: 12, padding: 12, marginBottom: 12 },
+  escTitle: { fontSize: 13, fontWeight: '800', color: '#B91C1C' },
+  escSub: { fontSize: 12, color: '#991B1B', lineHeight: 16 },
   occBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginLeft: 6 },
   occBadgeText: { fontSize: 10, fontWeight: '700' },
   occWhen: { fontSize: 12, fontWeight: '700' },

@@ -23,6 +23,8 @@ export function SessionGuard() {
   const recordActivity = useAuthStore((s) => s.recordActivity);
   const idleMinRef = useRef<number>(DEFAULT_IDLE_MIN);
   const checkingRef = useRef(false);
+  const appVersionRef = useRef<string | null>(null);
+  const updatingRef = useRef(false);
   const logoutReason = useAuthStore((s) => s.logoutReason);
   const pathname = usePathname();
 
@@ -30,7 +32,7 @@ export function SessionGuard() {
     // Capture the reason in a module-level holder FIRST — it survives logout()'s
     // localStorage.clear(), navigation, and login remounts, so the login screen
     // shows the one-time banner. Store + URL param are belt-and-suspenders.
-    setPendingLogoutReason(reason as 'forced' | 'inactivity');
+    setPendingLogoutReason(reason as 'forced' | 'inactivity' | 'updated');
     try { useAuthStore.getState().setLogoutReason(reason); } catch {}
     await logout();
     try { router.replace({ pathname: '/login', params: { reason } }); } catch {}
@@ -56,6 +58,28 @@ export function SessionGuard() {
         const res = await api.get('/auth/session-policy');
         const policy = res.data || {};
         if (policy.idle_timeout_minutes) idleMinRef.current = Number(policy.idle_timeout_minutes);
+        // App-update detection → hard reload to fetch the fresh build (web) +
+        // re-login. Capture the version once per page load; a change means a
+        // new deploy is live. Frozen to "preview" server-side in the preview
+        // pod, so this never fires during development.
+        const ver = policy.app_version || null;
+        if (ver) {
+          if (appVersionRef.current == null) {
+            appVersionRef.current = ver;
+          } else if (ver !== appVersionRef.current && !updatingRef.current) {
+            updatingRef.current = true;
+            await forceOut('updated');
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+              try {
+                if (sessionStorage.getItem('app_update_reloaded') !== ver) {
+                  sessionStorage.setItem('app_update_reloaded', ver);
+                  window.location.reload();
+                }
+              } catch { try { window.location.reload(); } catch {} }
+            }
+            return;
+          }
+        }
         const epoch = policy.force_logout_at || null;
         let stamp = useAuthStore.getState().sessionPolicyStamp;
         if (stamp == null) {
@@ -125,6 +149,8 @@ export function SessionGuard() {
         <Text style={sgStyles.text} testID="logout-note" data-testid="logout-note">
           {logoutReason === 'inactivity'
             ? `You were signed out after ${mins} minutes of inactivity. Please log in again.`
+            : logoutReason === 'updated'
+            ? 'Nishka One was just updated. Please log in again to load the latest version.'
             : 'Your session has ended. Please log in again with your password.'}
         </Text>
       </View>

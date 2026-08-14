@@ -127,6 +127,8 @@ async def get_crm_settings() -> dict:
         "store_idle_days": {**DEFAULT_STORE_IDLE_DAYS, **(doc.get("store_idle_days") or {})},
         "store_idle_digest": {"enabled": True, "hour_uae": 9, **(doc.get("store_idle_digest") or {})},
         "wishing_report": {"enabled": True, "hour_uae": 21, **(doc.get("wishing_report") or {})},
+        "wisher_nudge": {"enabled": True, "hour_uae": 16, **(doc.get("wisher_nudge") or {})},
+        "wisher_escalation": {"enabled": True, "hour_uae": 18, **(doc.get("wisher_escalation") or {})},
         "wish_templates": {**DEFAULT_WISH_TEMPLATES, **(doc.get("wish_templates") or {})},
         "vip_tiers": doc.get("vip_tiers") or DEFAULT_VIP_TIERS,
         "milestone_gap": doc["milestone_gap"] if isinstance(doc.get("milestone_gap"), (int, float)) else DEFAULT_MILESTONE_GAP,
@@ -877,6 +879,13 @@ async def crm_wisher_nudge(employee_id: str = Query(None)):
     now = datetime.now(timezone.utc) + timedelta(hours=4)
     data["nudge_active"] = bool(cfg.get("enabled", True)) and now.hour >= hour and data["total"] > 0
     data["nudge_hour"] = hour
+    # pt.153 — 6 PM escalation (director + oversight second reminder). When the
+    # escalation hour has passed and VIP/Elite are still unwished, the in-app
+    # banner switches to the stronger red "escalation" variant.
+    esc = settings.get("wisher_escalation") or {}
+    esc_hour = int(esc.get("hour_uae", 18))
+    data["escalation_active"] = bool(esc.get("enabled", True)) and now.hour >= esc_hour and data["total"] > 0
+    data["escalation_hour"] = esc_hour
     return data
 
 

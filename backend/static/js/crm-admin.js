@@ -1675,9 +1675,16 @@ function crmOccasionsView() {
 // pt.151 — Wisher Nudge banner: afternoon reminder for still-unwished VIP/Elite.
 function crmNudgeBanner() {
   var n = _crmNudge;
-  if (!n || !n.nudge_active || !(n.total > 0)) return '';
+  if (!n || !(n.total > 0) || !(n.nudge_active || n.escalation_active)) return '';
   var names = (n.items || []).slice(0, 6).map(function(x){ return x.name; }).join(', ');
   var more = (n.items || []).length > 6 ? ' +' + ((n.items || []).length - 6) + ' more' : '';
+  // pt.153 — 6 PM escalation switches the banner to the stronger red variant.
+  if (n.escalation_active) {
+    var he = '<div class="card" data-testid="crm-wisher-escalation" style="margin-bottom:16px;background:#FEF2F2;border:1px solid #FCA5A5;border-left:4px solid #DC2626">';
+    he += '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px;margin-bottom:4px"><i class="fas fa-triangle-exclamation"></i>Escalation — ' + n.total + ' VIP/Elite still unwished at 6 PM</div>';
+    he += '<div style="font-size:12px;color:#991B1B">Store directors have been alerted. Please ensure they are wished before end of day: ' + names + more + '</div></div>';
+    return he;
+  }
   var h = '<div class="card" data-testid="crm-wisher-nudge" style="margin-bottom:16px;background:#FFFBEB;border:1px solid #FDE68A;border-left:4px solid #F59E0B">';
   h += '<div style="display:flex;align-items:center;gap:8px;color:#B45309;font-weight:800;font-size:13px;margin-bottom:4px"><i class="fas fa-bell"></i>Wisher nudge — ' + n.total + ' VIP/Elite still to wish today</div>';
   h += '<div style="font-size:12px;color:#92400E">Please reach out before end of day: ' + names + more + '</div></div>';

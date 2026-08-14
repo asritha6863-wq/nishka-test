@@ -23,7 +23,7 @@ from routes import (
     profile_requests, masters, attendance, shifts, payroll,
     erp_integration, sales_entries, excel_upload, sales_dashboard,
     email_service, performance_reports, notification_center,
-    hr_scheduler, employee_import, crm, crm_meta, crm_store_idle_scheduler, crm_wishing_report_scheduler, crm_wisher_nudge_scheduler, salesperson_aliases, gp_distribution
+    hr_scheduler, employee_import, crm, crm_meta, crm_store_idle_scheduler, crm_wishing_report_scheduler, crm_wisher_nudge_scheduler, crm_wisher_escalation_scheduler, salesperson_aliases, gp_distribution
 )
 from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search, otp_auth, incentive_exemptions, incentive_settlements, trusted_devices, category_remap, security
 
@@ -120,6 +120,7 @@ app.include_router(crm_meta.router)
 app.include_router(crm_store_idle_scheduler.router)
 app.include_router(crm_wishing_report_scheduler.router)
 app.include_router(crm_wisher_nudge_scheduler.router)
+app.include_router(crm_wisher_escalation_scheduler.router)
 app.include_router(analytics_dashboard.router)
 app.include_router(alert_scheduler.router)
 app.include_router(analytics_pdf.router)
@@ -486,6 +487,11 @@ async def startup_db_client():
             # Start CRM Wisher Nudge scheduler (afternoon VIP/Elite reminder, polls every minute)
             from routes.crm_wisher_nudge_scheduler import start_wisher_nudge_scheduler
             start_wisher_nudge_scheduler()
+
+            # Start CRM Wisher Escalation scheduler (6 PM director + oversight
+            # second reminder for still-unwished VIP/Elite, polls every minute)
+            from routes.crm_wisher_escalation_scheduler import start_wisher_escalation_scheduler
+            start_wisher_escalation_scheduler()
 
             # Ensure CRM occasion-query indexes exist (dob_md / special_day_md)
             from routes.crm import ensure_crm_indexes

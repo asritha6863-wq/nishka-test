@@ -279,6 +279,7 @@ function RootLayoutInner() {
         <Stack.Screen name="tickets/[ticket_id]" />
         <Stack.Screen name="employee-feedback" />
         <Stack.Screen name="change-password" />
+        <Stack.Screen name="security-log" />
         <Stack.Screen name="faq" />
       </Stack>
 

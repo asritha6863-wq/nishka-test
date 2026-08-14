@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -14,6 +14,23 @@ from helpers.auth import hash_password, verify_password, validate_password_stren
 from helpers.audit import log_audit
 
 router = APIRouter(prefix="/api", tags=["Auth"])
+
+# ---------------------------------------------------------------------------
+# App version / auto-update (pt.153). The client captures `app_version` on load
+# and hard-reloads whenever it changes → everyone lands on the freshest build
+# and re-logs in. Value = process boot time in production (changes on every
+# deploy); frozen to "preview" in the SAFETY_MODE preview pod so dev hot-reloads
+# never sign anyone out. Admins can also force a bump (POST /auth/push-app-update).
+# ---------------------------------------------------------------------------
+_SAFETY_MODE = os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes")
+_APP_BOOT_VERSION = datetime.now(timezone.utc).isoformat()
+
+
+def _compute_app_version(cfg: dict) -> str:
+    if _SAFETY_MODE:
+        return "preview"
+    manual = (cfg or {}).get("app_version_manual") or ""
+    return f"{_APP_BOOT_VERSION}::{manual}" if manual else _APP_BOOT_VERSION
 
 
 class UserLogin(BaseModel):
@@ -184,13 +201,15 @@ async def _load_or_init_session_policy() -> dict:
     return {
         "force_logout_at": cfg.get("force_logout_at"),
         "idle_timeout_minutes": int(cfg.get("idle_timeout_minutes", DEFAULT_IDLE_TIMEOUT_MINUTES)),
+        "app_version": _compute_app_version(cfg),
     }
 
 
 @router.get("/auth/session-policy")
-async def get_session_policy():
+async def get_session_policy(response: Response):
     """Public: the app polls this on launch/focus/interval to enforce the
-    session epoch + idle timeout. No PII is returned."""
+    session epoch + idle timeout + app-version auto-update. No PII is returned."""
+    response.headers["Cache-Control"] = "no-store"
     return await _load_or_init_session_policy()
 
 
@@ -223,6 +242,42 @@ async def force_logout_all(req: ForceLogoutAllRequest, request: Request):
         employee_id=req.requested_by,
         action="force_logout_all",
         details=f"Global forced re-login triggered (epoch={now_iso})",
+        ip_address=real_ip,
+    )
+    return await _load_or_init_session_policy()
+
+
+class PushAppUpdateRequest(BaseModel):
+    requested_by: str
+    force_relogin: bool = True
+
+
+@router.post("/auth/push-app-update")
+async def push_app_update(req: PushAppUpdateRequest, request: Request):
+    """Admin: bump the app-version stamp so EVERY open app hard-reloads onto the
+    latest build (and, when force_relogin, re-logs in) on its next poll. Use this
+    after deploying a new release. Automatic detection already covers the common
+    case (production boot version changes on each deploy); this is the manual
+    'push update to everyone' override."""
+    requester = await db.users.find_one({"employee_id": req.requested_by})
+    _role = (requester or {}).get("role", "").strip().lower()
+    if not requester or not (requester.get("is_admin") or _role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+        raise HTTPException(status_code=403, detail="Only admins can push an app update")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    set_cfg = {"config.app_version_manual": now_iso}
+    if req.force_relogin:
+        set_cfg["config.force_logout_at"] = now_iso
+    await db.settings.update_one(
+        {"setting_type": "session_policy"},
+        {"$set": set_cfg},
+        upsert=True,
+    )
+    real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
+    await log_audit(
+        employee_id=req.requested_by,
+        action="push_app_update",
+        details=f"App update pushed (version={now_iso}, force_relogin={req.force_relogin})",
         ip_address=real_ip,
     )
     return await _load_or_init_session_policy()

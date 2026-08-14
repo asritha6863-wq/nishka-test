@@ -1,82 +1,74 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, leaderboards, and Customer Master (Contacts). Recent requirements include: Store-wise occasion wishes, Offer History per customer, Follow-up Reminders dashboard, Campaign Export, and a fix for the Done switch in the import contacts modal.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, leaderboards, Customer Master, Occasions (wishing), and Stock Turn analytics. Recent requirements requested by the user: Auto-logout users on app update to ensure they load a fresh page, a Security Log page to review blocked screenshot attempts, and a 6 PM Nudge Escalation to alert store directors of unwished VIP/Elite customers.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile, Vanilla JS admin portal). The CRM features Contacts with deduplication, purchase tracking, VIP auto-tagging, Unmatched list, Spend milestones, Tier-change alerts, and guided WhatsApp VIP outreach. Contacts and occasions are now successfully restricted by store (branch) using RBAC.
+**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile web, Vanilla JS admin portal). Recent heavy implementations include: robust CRM Privacy (Full view vs Wishing-only view), 3-way Call Outcomes (Reached, No-Answer, Cancel), Missed-Wish Catch-up list, Wisher Leaderboards, Month-vs-Month Stock Turn trends, Upload Reminders for stock files, hidden phone numbers in the Occasions list, manual-tick-only wish marking, anti-screenshot protection (blur, warning, logging), and a 4 PM Wisher Nudge for unwished VIPs.
 
 **Last working item**:
-    - Last item agent was working: Reviewing testing agent results for Phase 2 CRM enhancements (Offer History, Follow-up Reminders dashboard, and Campaign Export button) and cleaning up seeded QA test data.
+    - Last item agent was working: Implementing the Auto-logout on App Update feature. The agent was investigating the existing session mechanisms to force client invalidation and ensure a fresh code fetch (analyzing  and ).
     - Status: IN PROGRESS
-    - Agent Testing Done: Y (Testing agent called, report generated but not yet reviewed)
-    - Which testing method agent to use?: NA (testing agent already generated , next agent must read it)
+    - Agent Testing Done: N
+    - Which testing method agent to use?: testing_agent (Testing session/auth changes and new backend routes requires comprehensive e2e verification).
     - User Testing Done: N
 
-**All Pending/In progress Issue list**:  
-  Issue 1: Clean up seeded QA test data
-     - Attempted fixes: Agent seeded 2 follow-ups and 2 offers for user 149/038 to allow the testing agent to verify UI panels. This test data must be removed from the live database. 
-     - Next debug checklist: Revert the QA items created by  on contacts , , , and .
-     - Why fix this issue and what will be achieved with the fix?: Ensures live customer data does not contain dummy test records.
-     - Status: IN PROGRESS
-     - Is recurring issue?: N
-     - Should Test frontend/backend/both after fix?: Backend (verify via curl/python)
+**All Pending/In progress Issue list**:
+No pending bugs. All previous tasks and bug fixes were resolved and thoroughly tested.
 
 **In progress Task List**:
-  - Task 1: Complete Phase 2 CRM Enhancements
-     - Where to resume: Read . Act on any issues flagged by the testing agent for the Offer History, Follow-up Reminders, and Campaign Export features. If passing, update PRD and finish the task.
-     - What will be achieved with this?: Finalizes the requested CRM capabilities and allows the manager to track/export VIP campaigns.
-     - Status: TESTING PENDING
-     - Should Test frontend/backend/both after fix?: NA (Depends on test report results)
+  - Task 1: Auto-logout on App Update
+     - Where to resume: The agent just read  and . You need to implement a mechanism (potentially leveraging the existing  logic or a new versioning mechanism) that forces clients to log out and refresh the page when a new app update is deployed.
+     - What will be achieved with this?: Prevents users from getting stuck on cached, outdated versions of the frontend.
+     - Status: IN PROGRESS
+     - Should Test frontend/backend/both after fix?: Both (use ).
      - Blocked on something: NA
 
-**Upcoming and Future Tasks**
-  Future Tasks:
-    - Task 1: Production Password Policy (P2) - Enforce stronger passwords instead of the date-of-birth default before going live.
-    - Task 2: Fix check-dates Guard (P2) - Turn the admin build-health chip green by resolving the failing date guard.
+**Upcoming and Future Tasks**:
+  Upcoming Tasks:
+    - Task 1: Security Log Page (P0) - Add an admin screen listing every screenshot attempt (who, when, which page) with filters, pulling from the newly created  collection.
+    - Task 2: Nudge Escalation (P0) - If a VIP/Elite is still unwished by 6 PM UAE time, alert the store director as a second reminder (similar to the 4 PM Wisher Nudge).
 
 **Completed work in this session**
-- CRM Customer Master UI for VIP Auto-Tag, Top Customers, Purchase Trend, Unmatched List (DONE)
-- Unmatched Cleanup (Alias linking) + Spend Milestones config + Store VIP Leaderboard (DONE)
-- VIP Outreach + Guided Offer Campaign Log + Auto-Match Confident + Tier Change Alerts + Milestone Target follow-ups (DONE)
-- Cross-platform  and  helper for React Native Web (DONE)
-- Fixed bug: Done button disabled state in Import/Clear Contacts modals (DONE)
-- Store-wise scoped CRM access via RBAC Permission Center (DONE)
-- Phase 2 CRM enhancements: Offer History, Follow-up Reminders panel, Campaign Export CSV (Implementation DONE, testing pending review)
+- Completed 4 Occasions Enhancements: VIP-Only Filter, Priority Wish Line (Elite template), Spend on Card, and Gate Bulk Wish. (DONE)
+- Implemented CRM Privacy (wishing-only vs full CRM access) via Permission Center toggle. (DONE)
+- Implemented 3-way call outcome (Reached, No-answer, Cancel) & Missed-Wish Catch-up list. (DONE)
+- Implemented Wisher Leaderboard. (DONE)
+- Implemented Stock Turn Month-vs-Month view and Upload Reminders. (DONE)
+- Fully hid customer phone numbers on the front page, requiring a tap on Call/Wish to reveal. (DONE)
+- Refactored wishing behavior so Call/WhatsApp buttons NEVER auto-mark as wished; only the explicit tick does. (DONE)
+- Implemented Screenshot protection across Web and Mobile (detects print screen, blurs screen, shows warning, and logs to backend). (DONE)
+- Implemented 4 PM Wisher Nudge (in-app banner + email digest). (DONE)
+- Added MongoDB indexes (, ) for query performance. (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None.
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: React Native  acts as a no-op on the web platform, causing dialogs (like Auto-Match Confident) to fail silently.
-  - Recurrence count: 1
-  - Status: RESOLVED (Rule: Always use the newly created  and  cross-platform helper functions defined in  for web-compatible alerts/dialogs).
+None. 
 
 **Code Architecture**
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal.
--  - Manages branch/store RBAC visibility logic.
 
 **Key Technical Concepts**
-- Token-less app relying strictly on RBAC  caller-checks.
-- Mobile Web UI uses custom / helpers.
-- Store-scoping is handled by resolving  in user  via .
+- Scheduled internal tasks use  background threads (e.g., , ).
+- Role-Based Access Control (RBAC) relies heavily on  and .
+- Mobile screens are built with Expo router; Admin portal relies on vanilla JS fetching from .
+- The  component polls  to handle remote session invalidation.
 
 **key DB schema**
-  - : Stores CRM leads.
-  - : Singleton config storing weights, , , etc.
-  - : Customer master. Stores aliases, purchase history, , , and .
-  - : Tracks  and .
+  - : Customer master tracking , , , , , .
+  - : Central configuration logic (stores , , ).
+  - : Newly created collection capturing screenshot attempts (, , , , ).
 
 **changes in tech stack**
   - None
 
 **All files of reference** 
-  -  
-  -  (Updated to enforce branch checking)
-  -  (Updated with new panels and export CSV)
-  -  (Updated to include CRM Store Access mapping)
-  -  (Updated with new panels, modals, and cross-platform UI helpers)
-  -  (Updated passwords and store assignment matrix)
+  -  &  (For the Auto-logout feature)
+  -  (For querying security logs)
+  -  &  (Screenshot protection logic)
+  -  (Base to build the 6 PM Nudge Escalation)
 
 **Areas that need refactoring**: 
 None identified.
@@ -85,33 +77,31 @@ None identified.
   - 
   - 
   - 
-  - 
-  - 
 
 **Critical Info for New Agent** 
-- **Test Credentials Update**: Passwords and assigned stores are in . Zeba (149) has 'all' store access. Deekshitha (038) is restricted strictly to 'KARAMA' branch. Deekshitha's actual password is .
-- **Empty Dict Truthiness Bug**: When extracting only nested fields (), MongoDB returns an empty dict  if the field is missing. Direct  checks will falsely fail. Use  or check .
-- **Alert.alert on Web**: Standard  does not work on React Native Expo Web. You MUST use the / custom implementation found in  for mobile dialogs.
+- **Session invalidation:** The backend already has a  variable in  which  listens to. The request to log out users on update so they fetch a fresh page might just need a streamlined way to trigger this mechanism (or verify it forces a hard reload  upon logout).
+- **Screenshot Logging:** Logging was implemented in the previous session (writes to ). You just need to build the UI (Task 1) to view these logs.
+- **Nudge Escalation:** The 4 PM nudge scheduler already exists (). You will need to build the 6 PM iteration that escalates specifically to Store Directors.
 
 **documents and test reports created in this job** 
-  -  through  (Iteration 338 is latest and unread)
-  - 
+  -  to 
+  -  (Updated)
 
 **Last 10 User Messages and any pending HUMAN messages** 
- 1. (Agent) Completed backend setup for Phase 1 store-scoping.
- 2. (Agent) Identified empty dict query bug resulting in 'User not found'. Fixed and verified store scoping logic.
- 3. (Agent) Updated Permission Center UI for CRM Store Access. Validated.
- 4. (Agent) Resolved lockout limits for test users. Updated . Tested complete RBAC pipeline via testing_agent.
- 5. (Agent) Began Phase 2 CRM enhancements. Updated backend routes (, , ).
- 6. (Agent) Updated portal () UI with Followups panel and Campaign Export.
- 7. (Agent) Updated mobile () UI with Followups panel and Detail modal sections.
- 8. (Agent) Seeded QA test data to populate Phase 2 panels for testing.
- 9. (Agent) Called testing agent for Phase 2 regression.
- 10. (Pending) Review , address any failures, clean up seeded data, and finish the job.
+1. (User) Asked about auto-marking behavior and handling unconnected calls. Provided 5 tasks: CRM privacy, Month-vs-Month Turn, Missed-wish catch-up, Wisher Leaderboard, Upload Reminder.
+2. (Agent) Used  to confirm details (3-way call outcome, privacy rules).
+3. (User) Confirmed CRM privacy (directors full, normal wishing only), 3-way call outcome, and execution order.
+4. (Agent) Built and tested all 5 phases. Finished task.
+5. (User) New requests: Fully hide customer mobile numbers, ensure calls/WA don't auto-mark (only the tick), protect against screenshots, add a 1-tap Access toggle, and create an afternoon Wisher Nudge.
+6. (Agent) Used  to align on screenshot protection limitations and Nudge details.
+7. (User) Approved UI hints for hidden phones, 4 PM nudge via email/in-app, and screenshot alerts for both platforms.
+8. (Agent) Implemented and verified all features. Added DB indices for performance optimization. Finished task.
+9. (User) **[LATEST]** Provided 3 new requirements: Auto-logout on new updates to force fresh page loads, a Security Log page for screenshot attempts, and a 6 PM Nudge Escalation for directors.
+10. (Agent) Explored  and  before handoff.
 
 **Project Health Check:**
 - Broken: None
-- Mocked: Email SMTP (Mocked in preview via ),  POST request mocked during frontend tests to prevent destructive overwriting of actual branch DB.
+- Mocked: Email SMTP (Mocked in preview via )
 
 **3rd Party Integrations** 
 - Microsoft 365 SMTP (Active) — requires User Credentials
@@ -122,26 +112,24 @@ None identified.
   - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created:  through 
-  - Known regressions:  bug fixed.
+  - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- Zeba (All Stores):  / 
-- Deekshitha (Karama Store Only):  / 
+- Zeba (All Stores - Full Access):  / 
+- Deekshitha (Karama Store - Wishing Only):  /  
 
 **What agent forgot to execute**
-- The agent seeded QA test data () for Follow-ups and Offer History just before running . The agent did not get a chance to remove this dummy data from the database.
-- The agent did not review  or call the  tool.
+- The agent just started investigating the newest user requests (auto-logout, security logs, nudge escalation) and halted before implementing them. All are pending for the new agent.
 
 **Debugging checklist for current issue**
-    Issue: Complete Phase 2 CRM Enhancements & DB Cleanup
+    Issue: Implement Auto-logout on update.
     
-    Database to check:
-    - Revert the dummy follow-up and offer-history items placed on contacts , , , and  in the  collection.
+    Frontend files to check: 
+    -  (Ensure that when a logout is forced, the frontend conducts a hard reload or cache clear instead of just clearing local state, preventing cached pages from persisting).
+    -  / portal HTML headers (Check how portal handles session termination).
+  
+    Backend files to check:
+    -  ( handles the remote logout broadcast).
 
-    Checklist:
-    1. Read 
-    2. Fix any frontend/backend flags mentioned in the report.
-    3. Clean up the database dummy records.
-    4. Ensure  is fully updated.
-    5. Call .</analysis>
+    force_logout_at</analysis>

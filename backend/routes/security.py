@@ -8,6 +8,7 @@ notification, and exposes an admin toggle to turn the protection on/off.
 """
 from fastapi import APIRouter, HTTPException, Query, Request
 from datetime import datetime, timezone, timedelta
+import re
 from database import db
 
 router = APIRouter(prefix="/api/security", tags=["Security"])
@@ -26,6 +27,21 @@ async def _is_admin(employee_id: str) -> bool:
         return False
     u = await db["users"].find_one({"employee_id": str(employee_id)}, {"_id": 0, "is_admin": 1, "role": 1})
     return bool(u and (u.get("is_admin") or str(u.get("role", "")).lower() in ("superadmin", "admin")))
+
+
+async def _can_view_security(employee_id: str) -> bool:
+    """Admins AND senior/director roles may review the Security Log (screenshot
+    attempts). Changing the protection config stays admin-only (_is_admin)."""
+    if not employee_id:
+        return False
+    u = await db["users"].find_one({"employee_id": str(employee_id)}, {"_id": 0, "is_admin": 1, "role": 1})
+    if not u:
+        return False
+    role = str(u.get("role", "")).lower()
+    return bool(u.get("is_admin") or role in (
+        "superadmin", "admin", "coo", "hr", "chairman", "md",
+        "director", "cluster_director", "zonal_director",
+    ))
 
 
 @router.get("/config")
@@ -76,12 +92,45 @@ async def log_screenshot_attempt(data: dict, request: Request):
 
 
 @router.get("/screenshot-attempts")
-async def list_screenshot_attempts(employee_id: str = Query(...), limit: int = Query(100)):
-    """Admin — recent screenshot attempts (for the notification / audit view)."""
-    if not await _is_admin(employee_id):
-        raise HTTPException(status_code=403, detail="Only admins can view security events")
-    rows = await db[EVENTS_COL].find({"type": "screenshot_attempt"}, {"_id": 0}).sort("at", -1).limit(min(limit, 500)).to_list(min(limit, 500))
+async def list_screenshot_attempts(
+    employee_id: str = Query(...),
+    limit: int = Query(200),
+    q: str = Query(None),
+    method: str = Query(None),
+    platform: str = Query(None),
+    date_from: str = Query(None),
+    date_to: str = Query(None),
+):
+    """Admins + senior/director roles — screenshot attempts for the Security Log,
+    with optional filters (search by staff/page, method, platform, date range).
+    `at` is stored as a UAE wall-clock ISO string so the YYYY-MM-DD prefixes
+    sort/compare correctly for the date-range filter."""
+    if not await _can_view_security(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    query = {"type": "screenshot_attempt"}
+    if q:
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        query["$or"] = [{"employee_id": rx}, {"name": rx}, {"page": rx}]
+    if method:
+        query["method"] = method
+    if platform:
+        query["platform"] = platform
+    if date_from or date_to:
+        rng = {}
+        if date_from:
+            rng["$gte"] = f"{date_from}T00:00:00"
+        if date_to:
+            # 'z' sorts after any same-day '+00:00' offset → inclusive end of day.
+            rng["$lte"] = f"{date_to}T23:59:59.999999z"
+        query["at"] = rng
+    lim = min(int(limit or 200), 1000)
+    rows = await db[EVENTS_COL].find(query, {"_id": 0}).sort("at", -1).limit(lim).to_list(lim)
     # unseen count in the last 24h helps the admin badge
     day_ago = (datetime.now(timezone.utc) + timedelta(hours=4) - timedelta(days=1)).isoformat()
     recent = [r for r in rows if (r.get("at") or "") >= day_ago]
-    return {"attempts": rows, "total": len(rows), "last_24h": len(recent)}
+    methods = await db[EVENTS_COL].distinct("method", {"type": "screenshot_attempt"})
+    platforms = await db[EVENTS_COL].distinct("platform", {"type": "screenshot_attempt"})
+    total_all = await db[EVENTS_COL].count_documents({"type": "screenshot_attempt"})
+    return {"attempts": rows, "total": len(rows), "total_all": total_all, "last_24h": len(recent),
+            "methods": sorted([m for m in methods if m]),
+            "platforms": sorted([p for p in platforms if p])}

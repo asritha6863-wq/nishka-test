@@ -1069,6 +1069,10 @@ async function loadSessionSettings() {
     html += '<label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px;color:#B91C1C">Force all users to re-login</label>';
     html += '<p style="font-size:12px;color:#666;margin:0 0 10px">Immediately signs out EVERY user on their next check (within ~1 minute). Use this after a company-wide password reset.</p>';
     html += '<button class="btn" style="background:#DC2626;color:#fff" onclick="forceLogoutAll()">Force Logout All Users</button></div>';
+    html += '<div style="margin-top:14px;padding-top:14px;border-top:1px dashed #DDD6FE">';
+    html += '<label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px;color:#0EA5E9">Push app update to everyone</label>';
+    html += '<p style="font-size:12px;color:#666;margin:0 0 10px">After deploying a new version, tap this to make every open app hard-reload onto the latest build and log in again (within ~1 minute). New deploys are also detected automatically.</p>';
+    html += '<button class="btn" style="background:#0EA5E9;color:#fff" onclick="pushAppUpdate()" data-testid="push-app-update-btn"><i class="fas fa-rotate" style="margin-right:6px"></i>Push App Update to Everyone</button></div>';
     document.getElementById('session-fields').innerHTML = html;
   } catch(e) { document.getElementById('session-fields').innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
 }
@@ -1089,6 +1093,15 @@ async function forceLogoutAll() {
     const res = await fetch(API+'/auth/force-logout-all',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requested_by: currentUser.employee_id})});
     if(res.ok) { alert('All users will be required to log in again on their next check.'); }
     else { const d = await res.json(); alert('Error: '+(d.detail||'Failed')); }
+  } catch(e) { alert('Error: '+e.message); }
+}
+
+async function pushAppUpdate() {
+  if(!confirm('Push the latest app version to everyone? Every open app will hard-reload to the newest version and users must log in again (within ~1 minute).')) return;
+  try {
+    const res = await fetch(API+'/auth/push-app-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requested_by: currentUser.employee_id, force_relogin:true})});
+    if(res.ok) { alert('App update pushed. All open apps will reload to the latest version and re-login shortly.'); }
+    else { const d = await res.json(); alert('Error: '+(d.detail||'Failed — only admins can push an app update.')); }
   } catch(e) { alert('Error: '+e.message); }
 }
 
