@@ -278,6 +278,72 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   );
 }
 
+// pt.149 — Month-vs-Month: each category's annualised rotation this month vs last.
+function MonthTrendView({ eid, branchFilter }: { eid: string; branchFilter: string }) {
+  const [loading, setLoading] = useState(true);
+  const [td, setTd] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await api.get('/sales-dashboard/stock-turn/month-compare', {
+          params: { employee_id: eid, ...(branchFilter && branchFilter !== 'all' ? { branch: branchFilter } : {}) },
+        });
+        if (alive) setTd(res.data);
+      } catch (e) {
+        if (alive) setTd({ categories: [] });
+      } finally { if (alive) setLoading(false); }
+    })();
+    return () => { alive = false; };
+  }, [eid, branchFilter]);
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
+  const cats = (td && td.categories) || [];
+  const fmtT = (v: any) => (v === null || v === undefined) ? '—' : Number(v).toFixed(2) + '×';
+  return (
+    <View testID="st-trend-view">
+      <View style={styles.trendBanner}>
+        <Ionicons name="trending-up-outline" size={18} color="#7E22CE" />
+        <Text style={styles.trendBannerTxt}>Rotation this month ({mLabel(td?.this_month)}, till date) vs last month ({mLabel(td?.last_month)}). Bigger swings first.</Text>
+      </View>
+      {cats.length === 0 ? (
+        <View style={styles.center}><Text style={styles.empty} testID="st-trend-empty">No category data to compare yet. Upload daily current stock so rotation can be computed.</Text></View>
+      ) : (
+        <View style={styles.trendCard}>
+          <View style={styles.trendHeadRow}>
+            <Text style={[styles.trendHcell, { flex: 2 }]}>Category</Text>
+            <Text style={[styles.trendHcell, { flex: 1, textAlign: 'right' }]}>Last</Text>
+            <Text style={[styles.trendHcell, { flex: 1, textAlign: 'right' }]}>This</Text>
+            <Text style={[styles.trendHcell, { flex: 1.1, textAlign: 'right' }]}>Trend</Text>
+          </View>
+          {cats.map((c: any) => {
+            const meta = c.trend === 'up' ? { ic: 'arrow-up', col: '#15803D', bg: '#DCFCE7' } : c.trend === 'down' ? { ic: 'arrow-down', col: '#B91C1C', bg: '#FEE2E2' } : { ic: 'remove', col: '#64748B', bg: '#F1F5F9' };
+            return (
+              <View key={c.category} style={styles.trendRow} testID={`st-trend-row-${c.category}`}>
+                <View style={{ flex: 2 }}>
+                  <Text style={styles.trendCat} numberOfLines={1}>{c.category}</Text>
+                  <Text style={styles.trendUnit}>{c.is_value_cat ? 'value turn' : (c.unit === 'ct' ? 'carat turn' : 'weight turn')}</Text>
+                </View>
+                <Text style={[styles.trendVal, { flex: 1 }]}>{fmtT(c.last_turn)}</Text>
+                <Text style={[styles.trendVal, { flex: 1, fontWeight: '800', color: Colors.textPrimary }]}>{fmtT(c.this_turn)}</Text>
+                <View style={{ flex: 1.1, alignItems: 'flex-end' }}>
+                  <View style={[styles.trendPill, { backgroundColor: meta.bg }]}>
+                    <Ionicons name={meta.ic as any} size={11} color={meta.col} />
+                    <Text style={[styles.trendPillTxt, { color: meta.col }]}>{c.delta === null ? '—' : (c.delta > 0 ? '+' : '') + Number(c.delta).toFixed(2)}</Text>
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
+      <View style={{ height: 40 }} />
+    </View>
+  );
+}
+function mLabel(m?: string) { if (!m) return ''; const p = m.split('-'); const n = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return (n[parseInt(p[1], 10) - 1] || '') + ' ' + p[0]; }
+
+
 
 export default function StockTurnPage() {
   const user = useAuthStore((s) => s.user);
@@ -295,6 +361,7 @@ export default function StockTurnPage() {
   const [alertsMode, setAlertsMode] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [valueMode, setValueMode] = useState(false);  // pt.126 — daily-stock value/weight turn
+  const [trendMode, setTrendMode] = useState(false);   // pt.149 — month-vs-month rotation trends
   const [compareCategory, setCompareCategory] = useState<string>('');
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
@@ -304,6 +371,7 @@ export default function StockTurnPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string>('');
+  const [uploadStatus, setUploadStatus] = useState<any>(null);
 
   // pt.106 — Turn Goals editor (admin only).
   const role = (user?.role || '').toLowerCase();
@@ -376,6 +444,10 @@ export default function StockTurnPage() {
         pmap[`${b.branch}::${c.category}`] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
       }));
       setPrevTurn(pmap);
+      try {
+        const us = await api.get('/sales-dashboard/stock-turn/upload-status', { params: { employee_id: eid } });
+        setUploadStatus(us.data);
+      } catch { setUploadStatus(null); }
     } catch {
       setData(null);
     } finally {
@@ -707,11 +779,19 @@ export default function StockTurnPage() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.compareBtn, valueMode && { backgroundColor: '#4338CA', borderColor: '#4338CA' }]}
-            onPress={() => { setValueMode((v) => !v); setAlertsMode(false); setCompareMode(false); }}
+            onPress={() => { setValueMode((v) => !v); setAlertsMode(false); setCompareMode(false); setTrendMode(false); }}
             testID="st-value-toggle"
           >
             <Ionicons name="cash-outline" size={15} color={valueMode ? '#fff' : '#4338CA'} />
             <Text style={[styles.compareBtnTxt, { color: valueMode ? '#fff' : '#4338CA' }]}>Value Turn</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.compareBtn, trendMode && { backgroundColor: '#7E22CE', borderColor: '#7E22CE' }]}
+            onPress={() => { setTrendMode((v) => !v); setValueMode(false); setAlertsMode(false); setCompareMode(false); }}
+            testID="st-trend-toggle"
+          >
+            <Ionicons name="trending-up-outline" size={15} color={trendMode ? '#fff' : '#7E22CE'} />
+            <Text style={[styles.compareBtnTxt, { color: trendMode ? '#fff' : '#7E22CE' }]}>Trends</Text>
           </TouchableOpacity>
           {isGoalAdmin && (
             <TouchableOpacity style={styles.goalsBtn} onPress={openGoals} testID="st-goals-btn">
@@ -754,10 +834,26 @@ export default function StockTurnPage() {
 
         {uploadMsg ? <Text style={styles.uploadMsg} testID="st-upload-msg">{uploadMsg}</Text> : null}
 
+        {/* pt.149 — Upload reminder: branches behind on daily-stock uploads */}
+        {!valueMode && uploadStatus?.stale_count > 0 && (
+          <View style={styles.uploadReminder} testID="st-upload-reminder">
+            <Text style={styles.uploadReminderTitle}><Ionicons name="notifications" size={13} color="#B91C1C" /> Upload reminder — {uploadStatus.stale_count} branch{uploadStatus.stale_count === 1 ? '' : 'es'} behind</Text>
+            <Text style={styles.uploadReminderSub}>No daily current-stock file in over {uploadStatus.stale_days} days. Nudge them so average-stock &amp; turn stay accurate.</Text>
+            <View style={styles.uploadChipWrap}>
+              {(uploadStatus.stale_branches || []).map((r: any) => (
+                <View key={r.branch} style={styles.uploadChip} testID={`st-upload-stale-${r.branch}`}>
+                  <Text style={styles.uploadChipTxt}>{r.branch} · {r.never ? 'never uploaded' : `${r.days_since}d ago`}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
         {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} />}
+        {trendMode && <MonthTrendView eid={eid} branchFilter={branchFilter} />}
 
         {/* Branch filter */}
-        {!valueMode && branches.length > 1 && (
+        {!valueMode && !trendMode && branches.length > 1 && (
           <View style={styles.chipRow}>
             <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} testID="st-branch-all">
               <Text style={[styles.bchipTxt, branchFilter === 'all' && styles.bchipTxtActive]}>All Branches</Text>
@@ -770,7 +866,7 @@ export default function StockTurnPage() {
           </View>
         )}
 
-        {!valueMode && (loading ? (
+        {!valueMode && !trendMode && (loading ? (
           <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
         ) : !data || branches.length === 0 ? (
           <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
@@ -1065,6 +1161,17 @@ export default function StockTurnPage() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
+  trendBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FaF5FF', borderWidth: 1, borderColor: '#E9D5FF', borderRadius: 12, padding: 12, marginBottom: 12 },
+  trendBannerTxt: { flex: 1, fontSize: 12, color: '#6B21A8', lineHeight: 17 },
+  trendCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border, overflow: 'hidden' },
+  trendHeadRow: { flexDirection: 'row', backgroundColor: '#F8FAFC', paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  trendHcell: { fontSize: 11, fontWeight: '800', color: '#64748B', textTransform: 'uppercase' },
+  trendRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  trendCat: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  trendUnit: { fontSize: 10.5, color: '#94A3B8' },
+  trendVal: { fontSize: 13, color: '#475569', textAlign: 'right' },
+  trendPill: { flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  trendPillTxt: { fontSize: 11, fontWeight: '800' },
   topbar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10 },
   title: { fontSize: 22, fontWeight: '800', color: Colors.primaryDark },
   subtitle: { fontSize: 12, color: '#94A3B8', marginTop: 1 },
@@ -1151,6 +1258,12 @@ const styles = StyleSheet.create({
   cmpCell: { alignItems: 'center', justifyContent: 'center', paddingVertical: 12, marginVertical: 3, marginHorizontal: 2, borderRadius: 6 },
   cmpTurn: { fontSize: 13, fontWeight: '800' },
   uploadMsg: { fontSize: 12, color: '#15803D', backgroundColor: '#DCFCE7', borderRadius: 8, padding: 8, marginBottom: 10 },
+  uploadReminder: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderLeftWidth: 4, borderLeftColor: '#EF4444', borderRadius: 10, padding: 12, marginBottom: 12 },
+  uploadReminderTitle: { fontSize: 13, fontWeight: '800', color: '#B91C1C' },
+  uploadReminderSub: { fontSize: 12, color: '#7F1D1D', marginTop: 3, marginBottom: 6, lineHeight: 16 },
+  uploadChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  uploadChip: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
+  uploadChipTxt: { fontSize: 11, fontWeight: '700', color: '#B91C1C' },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FEF9C3', borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#FDE68A' },
   bannerTxt: { flex: 1, fontSize: 12, color: '#854D0E', lineHeight: 17 },
   branchCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, marginBottom: 12 },

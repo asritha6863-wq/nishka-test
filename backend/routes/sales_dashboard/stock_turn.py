@@ -539,6 +539,89 @@ async def get_stock_turn_report(
 
 
 # ---------------------------------------------------------------------------
+# MONTH-vs-MONTH — per-category rotation this month against last month.
+# ---------------------------------------------------------------------------
+def _aggregate_categories(payload: dict) -> dict:
+    """Roll a report payload up to a scope-wide per-category view (turn is
+    re-derived from summed sales/avg, never averaged across branches)."""
+    days = payload.get("days") or 1
+    agg: Dict[str, dict] = {}
+    for b in payload.get("branches", []):
+        for c in b.get("categories", []):
+            cat = c["category"]
+            a = agg.setdefault(cat, {"category": cat, "unit": c.get("unit"), "is_value_cat": c.get("is_value_cat"),
+                                     "sales_wt": 0.0, "avg_stock_wt": 0.0, "sales_pcs": 0.0, "avg_stock_pcs": 0.0,
+                                     "sold_cost": 0.0, "avg_stock_cost": 0.0})
+            a["sales_wt"] += c.get("sales_wt") or 0
+            a["avg_stock_wt"] += c.get("avg_stock_wt") or 0
+            a["sales_pcs"] += c.get("sales_pcs") or 0
+            a["avg_stock_pcs"] += c.get("avg_stock_pcs") or 0
+            a["sold_cost"] += c.get("sold_cost") or 0
+            a["avg_stock_cost"] += c.get("avg_stock_cost") or 0
+    for a in agg.values():
+        if a["is_value_cat"]:
+            a["turn"] = round(_annualized(a["sold_cost"], days) / a["avg_stock_cost"], 2) if a["avg_stock_cost"] > 0 else None
+        else:
+            a["turn"] = _turn(a["sales_wt"], days, a["avg_stock_wt"])
+        a["turn_pcs"] = _turn(a["sales_pcs"], days, a["avg_stock_pcs"])
+        a["sales_wt"] = round(a["sales_wt"], 3)
+    return agg
+
+
+@router.get("/stock-turn/month-compare")
+async def stock_turn_month_compare(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    branch: Optional[str] = Query(None),
+    month: Optional[str] = Query(None, description="YYYY-MM; defaults to current UAE month"),
+):
+    """Each category's annualised rotation THIS month vs LAST month + the trend."""
+    from datetime import date as _date
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    if month and re.match(r"^\d{4}-\d{2}$", month):
+        yr, mo = int(month[:4]), int(month[5:7])
+    else:
+        yr, mo = today.year, today.month
+    first_this = _date(yr, mo, 1)
+    if (yr, mo) == (today.year, today.month):
+        end_this = today  # till-date within the running month
+    else:
+        nxt = _date(yr + (1 if mo == 12 else 0), 1 if mo == 12 else mo + 1, 1)
+        end_this = nxt - timedelta(days=1)
+    lm_year, lm_month = (yr - 1, 12) if mo == 1 else (yr, mo - 1)
+    first_last = _date(lm_year, lm_month, 1)
+    nxt_last = _date(lm_year + (1 if lm_month == 12 else 0), 1 if lm_month == 12 else lm_month + 1, 1)
+    end_last = nxt_last - timedelta(days=1)
+
+    rep_this = await get_stock_turn_report(employee_id, first_this.isoformat(), end_this.isoformat(), branch, None)
+    rep_last = await get_stock_turn_report(employee_id, first_last.isoformat(), end_last.isoformat(), branch, None)
+    agg_this, agg_last = _aggregate_categories(rep_this), _aggregate_categories(rep_last)
+    rows = []
+    for cat in sorted(set(agg_this) | set(agg_last)):
+        t, l = agg_this.get(cat), agg_last.get(cat)
+        ref = t or l
+        this_turn = (t or {}).get("turn")
+        last_turn = (l or {}).get("turn")
+        delta = round(this_turn - last_turn, 2) if (this_turn is not None and last_turn is not None) else None
+        trend = "flat"
+        if delta is not None:
+            trend = "up" if delta > 0.05 else ("down" if delta < -0.05 else "flat")
+        rows.append({
+            "category": cat, "unit": ref.get("unit"), "is_value_cat": ref.get("is_value_cat"),
+            "this_turn": this_turn, "last_turn": last_turn,
+            "this_turn_pcs": (t or {}).get("turn_pcs"), "last_turn_pcs": (l or {}).get("turn_pcs"),
+            "this_sales_wt": (t or {}).get("sales_wt", 0), "last_sales_wt": (l or {}).get("sales_wt", 0),
+            "delta": delta, "trend": trend,
+        })
+    rows.sort(key=lambda r: (r["delta"] is None, -abs(r["delta"]) if r["delta"] is not None else 0, r["category"]))
+    return {
+        "this_month": f"{yr:04d}-{mo:02d}", "last_month": f"{lm_year:04d}-{lm_month:02d}",
+        "this_range": {"from": first_this.isoformat(), "to": end_this.isoformat()},
+        "last_range": {"from": first_last.isoformat(), "to": end_last.isoformat()},
+        "categories": rows,
+    }
+
+
+# ---------------------------------------------------------------------------
 # SETTINGS — configurable turn goals (admins set; mobile reads).
 # ---------------------------------------------------------------------------
 @router.get("/stock-turn/settings")
@@ -1842,6 +1925,45 @@ async def daily_stock_range(employee_id: str = Query(..., description="Caller �
         "first_display": _iso_to_ddmmyyyy(fd) if fd else None,
         "last_display": _iso_to_ddmmyyyy(ld) if ld else None,
     }
+
+
+@router.get("/stock-turn/upload-status")
+async def stock_upload_status(employee_id: str = Query(..., description="Caller — drives branch scope"),
+                              stale_days: int = Query(3, description="Flag branches with no upload in this many days")):
+    """Per-branch last daily-stock upload + staleness, to nudge branches that
+    haven't uploaded recently so the average-stock (and turn) stays accurate."""
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None:
+        branch_names = sorted(final)
+    else:
+        masters = await db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}},
+                                        {"_id": 0, "value": 1}).to_list(1000)
+        names = {normalize_branch(m.get("value") or "") for m in masters}
+        names.discard("")
+        if not names:  # fall back to whatever has ever uploaded
+            names = {normalize_branch(n) for n in await db[DAILY_STOCK_COL].distinct("branch") if n}
+        branch_names = sorted(names)
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    rows = []
+    for b in branch_names:
+        last = await db[DAILY_STOCK_COL].find({"branch": b}, {"_id": 0, "date": 1}).sort("date", -1).limit(1).to_list(1)
+        ld = last[0]["date"] if last else None
+        days_since = None
+        if ld:
+            try:
+                days_since = (today - datetime.fromisoformat(str(ld)[:10]).date()).days
+            except ValueError:
+                days_since = None
+        never = ld is None
+        stale = never or (days_since is not None and days_since > stale_days)
+        rows.append({"branch": b, "last_upload": ld,
+                     "last_upload_display": _iso_to_ddmmyyyy(ld) if ld else None,
+                     "days_since": days_since, "stale": stale, "never": never})
+    rows.sort(key=lambda r: (10 ** 9 if r["never"] else (r["days_since"] or 0)), reverse=True)
+    stale_rows = [r for r in rows if r["stale"]]
+    return {"stale_days": stale_days, "today": today.isoformat(),
+            "branches": rows, "stale_branches": stale_rows,
+            "stale_count": len(stale_rows), "total_branches": len(rows)}
 
 
 @router.get("/stock-turn/value-report/export")

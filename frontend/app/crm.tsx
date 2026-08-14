@@ -439,6 +439,7 @@ export default function CRMPage() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const [tab, setTab] = useState<TabKey>('dashboard');
+  const [crmAccess, setCrmAccess] = useState<'full' | 'wishing'>('full');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboard, setDashboard] = useState<any>(null);
@@ -449,6 +450,9 @@ export default function CRMPage() {
   const [stale, setStale] = useState<any>(null);
   const [storeIdle, setStoreIdle] = useState<any[]>([]);
   const [occasions, setOccasions] = useState<any>(null);
+  const [missed, setMissed] = useState<any>(null);
+  const [wisherLb, setWisherLb] = useState<any>(null);
+  const [callOutcome, setCallOutcome] = useState<{ contactId: string; otype: string; name: string } | null>(null);
   const [occNeedsOnly, setOccNeedsOnly] = useState(false);
   const [occVipOnly, setOccVipOnly] = useState(false);
   const [showBulkWish, setShowBulkWish] = useState(false);
@@ -538,19 +542,38 @@ export default function CRMPage() {
     const eid = user?.employee_id || '';
     const q = eid ? `employee_id=${encodeURIComponent(eid)}` : '';
     try {
-      const [dashRes, configRes, fuRes, staleRes, occRes] = await Promise.all([
-        api.get(`/crm/dashboard${q ? '?' + q : ''}`),
+      // pt.149 — resolve CRM access level first (full vs wishing-only) to gate tabs.
+      let accessLevel: 'full' | 'wishing' = 'full';
+      try {
+        const accRes = await api.get(`/crm/access${q ? '?' + q : ''}`);
+        accessLevel = accRes.data?.wishing_only ? 'wishing' : 'full';
+      } catch { accessLevel = 'full'; }
+      setCrmAccess(accessLevel);
+      if (accessLevel === 'wishing') setTab('occasions');
+
+      const [configRes, occRes] = await Promise.all([
         api.get('/crm/config'),
-        api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
-        api.get(`/crm/stale-leads?days=${staleDays}${q ? '&' + q : ''}`),
         api.get(`/crm/occasions?days=7${q ? '&' + q : ''}`),
       ]);
-      setDashboard(dashRes.data);
       setConfig(configRes.data);
       if (configRes.data?.score_cutoffs) _scoreCutoffs = configRes.data.score_cutoffs;
+      setOccasions(occRes.data);
+      try { const mRes = await api.get(`/crm/occasions/missed?days=3${q ? '&' + q : ''}`); setMissed(mRes.data); } catch { setMissed(null); }
+      try { const wlRes = await api.get(`/crm/wisher-leaderboard${q ? '?' + q : ''}`); setWisherLb(wlRes.data); } catch { setWisherLb(null); }
+
+      // Wishing-only executives get ONLY the Occasions view — skip the
+      // dashboard / leads / contacts directory fetches entirely (also avoids the
+      // 403 the directory endpoint now returns for them).
+      if (accessLevel !== 'full') { setLoading(false); setRefreshing(false); return; }
+
+      const [dashRes, fuRes, staleRes] = await Promise.all([
+        api.get(`/crm/dashboard${q ? '?' + q : ''}`),
+        api.get(`/crm/follow-ups${q ? '?' + q : ''}`),
+        api.get(`/crm/stale-leads?days=${staleDays}${q ? '&' + q : ''}`),
+      ]);
+      setDashboard(dashRes.data);
       setFollowUps(fuRes.data);
       setStale(staleRes.data);
-      setOccasions(occRes.data);
 
       const [leadsRes, contactsRes, brRes] = await Promise.all([
         api.get(`/crm/leads?limit=200${q ? '&' + q : ''}`),
@@ -1060,11 +1083,41 @@ export default function CRMPage() {
   const markWished = async (contactId: string, otype: string, wished: boolean, channel: string) => {
     try {
       const res = await api.post('/crm/occasions/wish', { contact_id: contactId, occasion_type: otype, employee_id: user?.employee_id, wished, channel });
+      const upd = (arr: any[]) => (arr || []).map((it: any) => (it.contact_id === contactId && it.occasion_type === otype) ? { ...it, wished: res.data.wished, wished_by_name: res.data.by_name || '', attempt_count: res.data.wished ? 0 : it.attempt_count } : it);
       setOccasions((prev: any) => {
         if (!prev) return prev;
-        const upd = (arr: any[]) => (arr || []).map((it: any) => (it.contact_id === contactId && it.occasion_type === otype) ? { ...it, wished: res.data.wished, wished_by_name: res.data.by_name || '' } : it);
         const today = upd(prev.today);
         return { ...prev, today, upcoming: upd(prev.upcoming), today_wished: today.filter((i: any) => i.wished).length, today_pending: today.filter((i: any) => !i.wished).length };
+      });
+      // A wished customer drops out of the missed catch-up list.
+      setMissed((prev: any) => prev ? { ...prev, missed: (prev.missed || []).filter((it: any) => !(it.contact_id === contactId && it.occasion_type === otype && res.data.wished)) } : prev);
+    } catch (e) { /* silent */ }
+  };
+  // pt.149 — 3-way call outcome. Opens the dialer, then the parent shows a modal
+  // (Reached / No answer / Cancel). 'no_answer' logs a "tried, didn't connect"
+  // attempt so the customer isn't lost; the WhatsApp Wish stays as a fallback.
+  const openCallOutcome = (x: any) => {
+    Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, ''));
+    setTimeout(() => setCallOutcome({ contactId: x.contact_id, otype: x.occasion_type, name: x.name || 'this customer' }), 400);
+  };
+  const markCallAttempt = async (contactId: string, otype: string, outcome: string) => {
+    setCallOutcome(null);
+    try {
+      const res = await api.post('/crm/occasions/call-attempt', { contact_id: contactId, occasion_type: otype, employee_id: user?.employee_id, outcome });
+      const upd = (arr: any[]) => (arr || []).map((it: any) => {
+        if (it.contact_id !== contactId || it.occasion_type !== otype) return it;
+        if (outcome === 'reached') return { ...it, wished: true, wished_by_name: res.data.by_name || '', attempt_count: 0, attempt_outcome: '' };
+        return { ...it, attempt_count: res.data.attempt_count || ((it.attempt_count || 0) + 1), attempt_outcome: 'no_answer' };
+      });
+      setOccasions((prev: any) => {
+        if (!prev) return prev;
+        const today = upd(prev.today);
+        return { ...prev, today, upcoming: upd(prev.upcoming), today_wished: today.filter((i: any) => i.wished).length, today_pending: today.filter((i: any) => !i.wished).length };
+      });
+      setMissed((prev: any) => {
+        if (!prev) return prev;
+        if (outcome === 'reached') return { ...prev, missed: (prev.missed || []).filter((it: any) => !(it.contact_id === contactId && it.occasion_type === otype)) };
+        return { ...prev, missed: upd(prev.missed) };
       });
     } catch (e) { /* silent */ }
   };
@@ -1114,16 +1167,18 @@ export default function CRMPage() {
             <Text style={styles.headerTitle}>CRM</Text>
             <Text style={styles.headerSub}>Customer Relationship Management</Text>
           </View>
-          {/* Import buttons */}
-          <TouchableOpacity style={styles.importBtn} onPress={openContactsImport} testID="import-contacts-btn">
-            <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
-            <Text style={styles.importBtnText}>Import</Text>
-          </TouchableOpacity>
+          {/* Import buttons — full-access CRM only (directors / CRM heads) */}
+          {crmAccess === 'full' && (
+            <TouchableOpacity style={styles.importBtn} onPress={openContactsImport} testID="import-contacts-btn">
+              <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
+              <Text style={styles.importBtnText}>Import</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
       <View style={styles.tabBar}>
-        {TABS.map(t => (
+        {TABS.filter(t => crmAccess === 'full' || t.key === 'occasions').map(t => (
           <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} testID={`crm-tab-${t.key}`}>
             <View style={{ position: 'relative' }}>
               <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
@@ -1317,7 +1372,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} vipOnly={occVipOnly} onToggleVip={() => setOccVipOnly(v => !v)} />}
+        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} vipOnly={occVipOnly} onToggleVip={() => setOccVipOnly(v => !v)} missed={missed} onCallOutcome={openCallOutcome} wisherLb={wisherLb} />}
 
         {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
@@ -1646,6 +1701,26 @@ export default function CRMPage() {
 
 
       {/* Bulk Wish — guided one-at-a-time queue for today's pending greetings */}
+      {/* pt.149 — Call outcome (Reached / No answer / Cancel) */}
+      <Modal visible={!!callOutcome} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: undefined }]} testID="crm-call-outcome-modal">
+            <Text style={styles.modalTitle}><Ionicons name="call" size={16} color="#3B82F6" /> Call outcome</Text>
+            <Text style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 6, marginBottom: 16 }}>Did you reach <Text style={{ fontWeight: '800', color: Colors.textPrimary }}>{callOutcome?.name}</Text> to wish them?</Text>
+            <TouchableOpacity onPress={() => callOutcome && markCallAttempt(callOutcome.contactId, callOutcome.otype, 'reached')} style={styles.callReachedBtn} testID="crm-call-reached">
+              <Ionicons name="checkmark" size={15} color="#fff" /><Text style={styles.callReachedText}>Reached &amp; wished</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => callOutcome && markCallAttempt(callOutcome.contactId, callOutcome.otype, 'no_answer')} style={styles.callNoAnswerBtn} testID="crm-call-noanswer">
+              <Ionicons name="close-circle" size={15} color="#C2410C" /><Text style={styles.callNoAnswerText}>No answer / didn't connect</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setCallOutcome(null)} style={styles.callCancelBtn} testID="crm-call-cancel">
+              <Text style={styles.callCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+
       <Modal visible={showBulkWish} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent} testID="crm-bulk-wish-modal">
@@ -2029,7 +2104,7 @@ export default function CRMPage() {
 }
 
 // ===== DASHBOARD =====
-function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: string, wished: boolean, channel: string) => void }) {
+function OccasionRow({ x, onMark, onCallOutcome }: { x: any; onMark?: (id: string, otype: string, wished: boolean, channel: string) => void; onCallOutcome?: (x: any) => void }) {
   const isB = x.occasion_type === 'birthday';
   const col = isB ? '#8B5CF6' : '#EC4899';
   return (
@@ -2048,6 +2123,9 @@ function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: strin
           {x.is_priority_wish ? (
             <View style={[styles.occTier, { backgroundColor: '#FDF2F8', borderColor: '#FBCFE8' }]} testID={`crm-priority-tag-${x.contact_id}`}><Ionicons name="sparkles" size={9} color="#BE185D" /><Text style={[styles.occTierTxt, { color: '#BE185D' }]}>Priority</Text></View>
           ) : null}
+          {!x.wished && x.attempt_count > 0 ? (
+            <View style={[styles.occTier, { backgroundColor: '#FFF7ED', borderColor: '#FED7AA' }]} testID={`crm-tried-tag-${x.contact_id}`}><Ionicons name="close-circle" size={9} color="#C2410C" /><Text style={[styles.occTierTxt, { color: '#C2410C' }]}>Tried {x.attempt_count}× · no answer</Text></View>
+          ) : null}
         </View>
         {x.wished ? <Text style={styles.occWished} numberOfLines={1}>✓ Wished{x.wished_by_name ? ' by ' + x.wished_by_name : ''}</Text> : null}
         <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' + x.phone : ''}</Text>
@@ -2060,7 +2138,7 @@ function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: strin
         <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
         {x.phone ? (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
-            <TouchableOpacity onPress={() => { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); uiConfirm('Confirm wish', `Did you reach ${x.name || 'this customer'} to wish them ${x.occasion_type === 'birthday' ? 'a happy birthday' : 'a happy anniversary'}?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'call')); }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { if (onCallOutcome) { onCallOutcome(x); } else { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); uiConfirm('Confirm wish', `Did you reach ${x.name || 'this customer'} to wish them?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'call')); } }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
               <Ionicons name="call" size={11} color="#fff" />
               <Text style={styles.occWishText}>Call</Text>
             </TouchableOpacity>
@@ -2145,7 +2223,33 @@ function WishingReportCard({ today }: { today: any[] }) {
   );
 }
 
-function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vipOnly, onToggleVip }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void; vipOnly?: boolean; onToggleVip?: () => void }) {
+function WisherLeaderboard({ data }: { data: any }) {
+  const rows = data?.wishers || [];
+  if (!rows.length) return null;
+  return (
+    <View style={styles.wisherCard} testID="crm-wisher-lb-card">
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+        <Text style={styles.wisherTitle}><Ionicons name="trophy" size={13} color="#D4AF37" /> Wisher Leaderboard · {crmMonthLabel(data?.month)}</Text>
+        <Text style={styles.wisherSub}>{data?.totals?.on_time || 0} on-time of {data?.totals?.wished || 0}</Text>
+      </View>
+      {rows.map((r: any) => (
+        <View key={r.by || r.rank} style={styles.wisherRow} testID={`crm-wisher-row-${r.by || r.rank}`}>
+          <Text style={styles.wisherRank}>{r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : '#' + r.rank}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.wisherName} numberOfLines={1}>{r.by_name}</Text>
+            {r.branches && r.branches.length ? <Text style={styles.wisherBranch} numberOfLines={1}>{r.branches.join(', ')}</Text> : null}
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <View style={styles.wisherPill}><Text style={styles.wisherPillTxt}>{r.on_time} on-time</Text></View>
+            <Text style={styles.wisherMeta}>{r.total} total · {r.on_time_pct}%{r.late > 0 ? ` · ${r.late} late` : ''}</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vipOnly, onToggleVip, missed, onCallOutcome, wisherLb }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void; vipOnly?: boolean; onToggleVip?: () => void; missed?: any; onCallOutcome?: (x: any) => void; wisherLb?: any }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
   const wished = data?.today_wished || 0;
@@ -2153,6 +2257,7 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vip
   const vipF = (arr: any[]) => vipOnly ? arr.filter((x: any) => (x.vip_tier || '').trim()) : arr;
   const todayShown = vipF(needsOnly ? today.filter((x: any) => !x.wished) : today);
   const upShown = vipF(up);
+  const missedShown = vipF((missed?.missed || []) as any[]);
   return (
     <View style={styles.section} testID="crm-occasions-view">
       <View style={styles.occHeaderCard}>
@@ -2175,10 +2280,18 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vip
         </View>
       </View>
       <WishingReportCard today={today} />
+      <WisherLeaderboard data={wisherLb} />
+      {missedShown.length > 0 ? (
+        <View style={styles.missedCard} testID="crm-missed-card">
+          <Text style={styles.missedTitle}><Ionicons name="time" size={13} color="#B45309" /> Missed — wish belatedly ({missedShown.length})</Text>
+          <Text style={styles.missedSub}>Birthdays/anniversaries in the last few days no one wished yet.</Text>
+          {missedShown.map((x: any, i: number) => <OccasionRow key={`m${x.contact_id}${i}`} x={x} onMark={onMark} onCallOutcome={onCallOutcome} />)}
+        </View>
+      ) : null}
       <Text style={styles.occSectionLabel}>Today ({todayShown.length}{needsOnly ? ' pending' : ''}{vipOnly ? ' VIP/Elite' : ''})</Text>
-      {todayShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && today.length ? 'No VIP/Elite customers to wish today.' : (needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.')}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} />)}
+      {todayShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && today.length ? 'No VIP/Elite customers to wish today.' : (needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.')}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} onCallOutcome={onCallOutcome} />)}
       <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({upShown.length}{vipOnly ? ' VIP/Elite' : ''})</Text>
-      {upShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && up.length ? 'No VIP/Elite customers coming up in the next 7 days.' : 'Nothing coming up in the next 7 days.'}</Text> : upShown.map((x: any, i: number) => <OccasionRow key={`u${x.contact_id}${i}`} x={x} onMark={onMark} />)}
+      {upShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && up.length ? 'No VIP/Elite customers coming up in the next 7 days.' : 'Nothing coming up in the next 7 days.'}</Text> : upShown.map((x: any, i: number) => <OccasionRow key={`u${x.contact_id}${i}`} x={x} onMark={onMark} onCallOutcome={onCallOutcome} />)}
       <View style={{ height: 60 }} />
     </View>
   );
@@ -3068,6 +3181,25 @@ const styles = StyleSheet.create({
   offerTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   occTier: { flexDirection: 'row', alignItems: 'center', gap: 2, borderWidth: 1, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, marginLeft: 6 },
   occTierTxt: { fontSize: 9.5, fontWeight: '800' },
+  missedCard: { backgroundColor: '#FFFDF7', borderWidth: 1, borderColor: '#FDE68A', borderLeftWidth: 4, borderLeftColor: '#F59E0B', borderRadius: 12, padding: 12, marginBottom: 14 },
+  missedTitle: { fontSize: 13, fontWeight: '800', color: '#B45309', textTransform: 'uppercase' },
+  missedSub: { fontSize: 11, color: '#94A3B8', marginTop: 2, marginBottom: 6 },
+  wisherCard: { backgroundColor: '#FaF5FF', borderWidth: 1, borderColor: '#E9D5FF', borderLeftWidth: 4, borderLeftColor: '#A855F7', borderRadius: 12, padding: 12, marginBottom: 14 },
+  wisherTitle: { fontSize: 13, fontWeight: '800', color: '#7E22CE', textTransform: 'uppercase' },
+  wisherSub: { fontSize: 11, color: '#94A3B8' },
+  wisherRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#F1E8EC' },
+  wisherRank: { width: 30, fontSize: 15, fontWeight: '800', color: '#7E22CE' },
+  wisherName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
+  wisherBranch: { fontSize: 11, color: '#94A3B8' },
+  wisherPill: { backgroundColor: '#F3E8FF', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2 },
+  wisherPillTxt: { fontSize: 11, fontWeight: '800', color: '#7E22CE' },
+  wisherMeta: { fontSize: 11, color: '#64748B', marginTop: 2 },
+  callReachedBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#16A34A', paddingVertical: 12, borderRadius: 9, marginBottom: 8 },
+  callReachedText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  callNoAnswerBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA', paddingVertical: 12, borderRadius: 9, marginBottom: 8 },
+  callNoAnswerText: { color: '#C2410C', fontWeight: '800', fontSize: 13 },
+  callCancelBtn: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E5E7EB', paddingVertical: 10, borderRadius: 9 },
+  callCancelText: { color: '#64748B', fontWeight: '700', fontSize: 13 },
   wishRptCard: { backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: '#9D174D', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, elevation: 1 },
   wishRptTitle: { fontSize: 14, fontWeight: '800', color: '#9D174D' },
   wishRptSub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },

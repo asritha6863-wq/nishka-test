@@ -131,6 +131,46 @@ async def _require_admin(employee_id: str):
     return user
 
 
+# pt.149 — CRM access level. Store directors / heads / CRM incharges / admins get
+# the FULL CRM (Dashboard, Leads, Contacts directory, Occasions). CRM executives
+# and managers get a WISHING-ONLY view (birthday/anniversary wishes for their
+# store — no browsing the customer directory or lead pipeline). An admin can
+# force either level per user via `crm_access_override` (Permission Center).
+CRM_FULL_ACCESS_ROLES = {"superadmin", "admin", "coo", "md", "chairman", "ceo",
+                         "hr", "director", "cluster_director", "zonal_director"}
+
+
+async def resolve_crm_access(employee_id: str) -> str:
+    """Return 'full' or 'wishing' for a CRM user."""
+    if not employee_id:
+        return "full"
+    u = await db["users"].find_one(
+        {"employee_id": str(employee_id)},
+        {"_id": 0, "role": 1, "is_admin": 1, "crm_view_all": 1,
+         "can_view_all_branches": 1, "crm_access_override": 1},
+    )
+    if not u:
+        return "wishing"
+    ov = str(u.get("crm_access_override") or "").lower()
+    if ov in ("full", "wishing"):
+        return ov
+    role = str(u.get("role") or "").lower()
+    if (u.get("is_admin") or u.get("crm_view_all") or u.get("can_view_all_branches")
+            or role in CRM_FULL_ACCESS_ROLES):
+        return "full"
+    return "wishing"
+
+
+@router.get("/access")
+async def crm_access(employee_id: str = Query(None)):
+    """Which CRM areas the caller may see — drives tab gating on both frontends."""
+    lvl = await resolve_crm_access(employee_id)
+    full = lvl == "full"
+    return {"access_level": lvl, "wishing_only": not full,
+            "can_see_dashboard": full, "can_see_leads": full,
+            "can_see_contacts": full, "can_see_occasions": True}
+
+
 # ========== CUSTOMER DIRECTORY helpers (import dedupe + occasion reminders) ==========
 
 def _norm_phone(p) -> str:
@@ -308,6 +348,10 @@ async def list_contacts(
     skip: int = 0,
     limit: int = 50
 ):
+    # pt.149 privacy — wishing-only users (CRM executives / managers) cannot
+    # browse the customer directory; they use the Occasions view instead.
+    if await resolve_crm_access(employee_id) != "full":
+        raise HTTPException(status_code=403, detail="Contact directory is limited to store directors and CRM heads")
     query = {}
     if branch:
         query["branch"] = branch.upper()
@@ -475,12 +519,15 @@ async def crm_get_user_scope(target_id: str, employee_id: str = Query(None)):
         raise HTTPException(status_code=403, detail="Only CRM admins can view CRM store access")
     u = await db["users"].find_one({"employee_id": target_id},
                                    {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
-                                    "crm_view_all": 1, "crm_branches": 1, "portal_access": 1})
+                                    "crm_view_all": 1, "crm_branches": 1, "portal_access": 1,
+                                    "crm_access_override": 1})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     return {"employee_id": target_id, "name": u.get("name"), "role": u.get("role"),
             "crm_view_all": bool(u.get("crm_view_all")),
             "crm_branches": u.get("crm_branches") or [],
+            "crm_access_override": (str(u.get("crm_access_override") or "").lower() or "auto"),
+            "crm_access_effective": await resolve_crm_access(target_id),
             "has_portal_crm": "crm-admin" in (u.get("portal_access") or [])}
 
 
@@ -503,14 +550,52 @@ async def crm_set_user_scope(data: dict):
     from helpers.branch_scope import normalize_branch
     cb = sorted({normalize_branch(b) for b in (data.get("crm_branches") or []) if b and normalize_branch(b)})
     upd = {"crm_view_all": view_all, "crm_branches": ([] if view_all else cb)}
+    # pt.149 — optional CRM access-level override: 'full' | 'wishing' | 'auto'
+    unset = {}
+    if "crm_access" in data:
+        lvl = str(data.get("crm_access") or "").lower()
+        if lvl in ("full", "wishing"):
+            upd["crm_access_override"] = lvl
+        else:  # 'auto' / anything else → clear the override (role-based default)
+            unset["crm_access_override"] = ""
     pa = list(existing.get("portal_access") or [])
     has_crm_access = view_all or bool(cb)
     if has_crm_access and "crm-admin" not in pa:
         pa.append("crm-admin")
         upd["portal_access"] = pa
-    await db["users"].update_one({"employee_id": target}, {"$set": upd})
+    mongo_op = {"$set": upd}
+    if unset:
+        mongo_op["$unset"] = unset
+    await db["users"].update_one({"employee_id": target}, mongo_op)
     return {"success": True, "crm_view_all": view_all,
-            "crm_branches": upd["crm_branches"], "portal_crm": has_crm_access}
+            "crm_branches": upd["crm_branches"], "portal_crm": has_crm_access,
+            "crm_access_effective": await resolve_crm_access(target)}
+
+
+def _occasion_entry(c, md, otype, days_until, when_label, year, templates):
+    """Shared builder for an occasion row (today/upcoming AND missed). Includes
+    the VIP-aware wish message, wished status, and call-attempt (no-answer) state."""
+    base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value", "total_purchases")}
+    nm = (c.get("name") or "").strip()
+    first = nm.split()[0].title() if nm else "there"
+    wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
+    arec = ((c.get("call_attempts") or {}).get(otype) or {}).get(year) or {}
+    is_priority = bool((c.get("vip_tier") or "").strip())
+    tkey = f"{otype}_priority" if is_priority and templates.get(f"{otype}_priority") else otype
+    base.update({
+        "occasion_type": otype, "occasion_md": md, "days_until": days_until,
+        "when": when_label,
+        "wish_message": (templates.get(tkey) or "").replace("{name}", first),
+        "is_priority_wish": is_priority,
+        "wished": bool(wrec),
+        "wished_by_name": wrec.get("by_name", ""),
+        "wished_at": wrec.get("at", ""),
+        "attempt_count": int(arec.get("count") or 0),
+        "attempt_outcome": arec.get("outcome") or "",
+        "attempt_at": arec.get("at", ""),
+        "attempt_by_name": arec.get("by_name", ""),
+    })
+    return base
 
 
 @router.get("/occasions")
@@ -540,24 +625,8 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
         off = md_offset.get(md)
         if off is None:
             return None
-        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value", "total_purchases")}
-        nm = (c.get("name") or "").strip()
-        first = nm.split()[0].title() if nm else "there"
-        wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
-        # Priority (warmer) line for our most valued customers — any VIP tier
-        # (VIP or Elite) gets it; everyone else gets the standard template.
-        is_priority = bool((c.get("vip_tier") or "").strip())
-        tkey = f"{otype}_priority" if is_priority and templates.get(f"{otype}_priority") else otype
-        base.update({
-            "occasion_type": otype, "occasion_md": md, "days_until": off,
-            "when": "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days"),
-            "wish_message": (templates.get(tkey) or "").replace("{name}", first),
-            "is_priority_wish": is_priority,
-            "wished": bool(wrec),
-            "wished_by_name": wrec.get("by_name", ""),
-            "wished_at": wrec.get("at", ""),
-        })
-        return base
+        when = "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days")
+        return _occasion_entry(c, md, otype, off, when, year, templates)
 
     items = []
     for c in contacts:
@@ -570,9 +639,17 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     # customers for greetings), then by name.
     _tier_rank = {"Elite": 0, "VIP": 1}
     items.sort(key=lambda x: (x["days_until"], _tier_rank.get(x.get("vip_tier") or "", 2), (x["name"] or "")))
+    # pt.149 privacy — wishing-only users (CRM executives / managers) may greet
+    # customers and see the VIP/Elite badge, but NOT the lifetime spend figures.
+    access = await resolve_crm_access(employee_id)
+    if access != "full":
+        for x in items:
+            x["total_value"] = None
+            x["total_purchases"] = None
     today_list = [x for x in items if x["days_until"] == 0]
     upcoming = [x for x in items if x["days_until"] > 0]
     return {"today": today_list, "upcoming": upcoming,
+            "access_level": access,
             "total_today": len(today_list), "total_upcoming": len(upcoming),
             "today_wished": sum(1 for x in today_list if x["wished"]),
             "today_pending": sum(1 for x in today_list if not x["wished"]),
@@ -596,12 +673,90 @@ async def mark_wished(data: dict):
         u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
         rec = {"by": employee_id, "by_name": u.get("name") or employee_id,
                "at": _now_iso(), "channel": str(data.get("channel") or "")}
-        r = await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {field: rec}})
+        # Marking wished clears any prior "no answer" call-attempt flag.
+        r = await db[CONTACTS_COL].update_one({"contact_id": contact_id},
+                                              {"$set": {field: rec}, "$unset": {f"call_attempts.{otype}.{year}": ""}})
         if r.matched_count == 0:
             raise HTTPException(status_code=404, detail="Contact not found")
         return {"wished": True, **rec}
     await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$unset": {field: ""}})
     return {"wished": False}
+
+
+@router.post("/occasions/call-attempt")
+async def mark_call_attempt(data: dict):
+    """Record a call outcome when wishing by phone. `outcome='reached'` marks the
+    customer wished; `outcome='no_answer'` logs a 'tried, didn't connect' attempt
+    (amber) with a running count so nobody is lost — the team can retry or switch
+    to WhatsApp. Idempotent-ish: no_answer increments the counter."""
+    contact_id = str(data.get("contact_id") or "")
+    otype = str(data.get("occasion_type") or "")
+    employee_id = str(data.get("employee_id") or "")
+    outcome = str(data.get("outcome") or "no_answer").lower()
+    if not contact_id or otype not in ("birthday", "anniversary"):
+        raise HTTPException(status_code=400, detail="contact_id and a valid occasion_type are required")
+    year = str((datetime.now(timezone.utc) + timedelta(hours=4)).year)
+    u = await db["users"].find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+    if outcome == "reached":
+        rec = {"by": employee_id, "by_name": u.get("name") or employee_id, "at": _now_iso(), "channel": "call"}
+        r = await db[CONTACTS_COL].update_one({"contact_id": contact_id},
+                                              {"$set": {f"wished.{otype}.{year}": rec},
+                                               "$unset": {f"call_attempts.{otype}.{year}": ""}})
+        if r.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Contact not found")
+        return {"wished": True, "outcome": "reached", **rec}
+    # no_answer — read current count, bump it, store the latest attempt.
+    doc = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0, "call_attempts": 1})
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    prev = (((doc.get("call_attempts") or {}).get(otype) or {}).get(year) or {})
+    count = int(prev.get("count") or 0) + 1
+    arec = {"count": count, "outcome": "no_answer", "at": _now_iso(),
+            "by": employee_id, "by_name": u.get("name") or employee_id}
+    await db[CONTACTS_COL].update_one({"contact_id": contact_id}, {"$set": {f"call_attempts.{otype}.{year}": arec}})
+    return {"wished": False, "outcome": "no_answer", "attempt_count": count, **arec}
+
+
+@router.get("/occasions/missed")
+async def crm_occasions_missed(employee_id: str = Query(None), days: int = Query(3)):
+    """Catch-up list — birthdays/anniversaries in the last `days` (default 3, to
+    cover a weekend) that were NEVER wished. Lets the team wish belatedly so no
+    valued customer slips through. Same privacy scope + spend-hiding as /occasions."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    year = str(today.year)
+    md_back = {}
+    for i in range(1, max(1, days) + 1):
+        d = today - timedelta(days=i)
+        md_back.setdefault(f"{d.month:02d}-{d.day:02d}", i)
+    window_mds = list(md_back.keys())
+    occ_q = {"$or": [{"dob_md": {"$in": window_mds}}, {"special_day_md": {"$in": window_mds}}]}
+    q = {"$and": [occ_q, sf]} if sf else occ_q
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    settings = await get_crm_settings()
+    templates = settings["wish_templates"]
+    access = await resolve_crm_access(employee_id)
+    items = []
+    for c in contacts:
+        for md, otype in [(c.get("dob_md"), "birthday"), (c.get("special_day_md"), "anniversary")]:
+            if not md or md not in md_back:
+                continue
+            back = md_back[md]
+            e = _occasion_entry(c, md, otype, -back,
+                                "Yesterday" if back == 1 else f"{back} days ago",
+                                year, templates)
+            if e["wished"]:
+                continue  # already greeted — not missed
+            items.append(e)
+    _tier_rank = {"Elite": 0, "VIP": 1}
+    items.sort(key=lambda x: (x["days_until"] * -1, _tier_rank.get(x.get("vip_tier") or "", 2), (x["name"] or "")))
+    if access != "full":
+        for x in items:
+            x["total_value"] = None
+            x["total_purchases"] = None
+    return {"missed": items, "total_missed": len(items),
+            "access_level": access, "date": today.isoformat()}
 
 
 async def compute_wishing_report(sf: dict = None) -> dict:
@@ -663,6 +818,71 @@ async def crm_wishing_report(employee_id: str = Query(None)):
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
     return await compute_wishing_report(sf or None)
+
+
+@router.get("/wisher-leaderboard")
+async def crm_wisher_leaderboard(employee_id: str = Query(None), month: str = Query(None)):
+    """Rank staff for a month by how many customers they wished — and how many of
+    those were ON TIME (on/before the occasion day) vs belated. Gamifies the
+    greeting habit. Scope-aware (own store for directors/executives, all for CRM heads)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    mth = month if (month and re.match(r"^\d{4}-\d{2}$", month)) else _uae_month()
+    yr, mo = int(mth[:4]), int(mth[5:7])
+    # Only contacts whose occasion falls in that month could have been wished then.
+    month_mds = [f"{mo:02d}-{d:02d}" for d in range(1, 32)]
+    occ_q = {"$or": [{"dob_md": {"$in": month_mds}}, {"special_day_md": {"$in": month_mds}}]}
+    q = {"$and": [occ_q, sf]} if sf else occ_q
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0, "dob_md": 1, "special_day_md": 1, "wished": 1, "branch": 1}).to_list(20000)
+    from collections import defaultdict
+    stats = defaultdict(lambda: {"by": "", "by_name": "", "total": 0, "on_time": 0, "late": 0, "branches": set()})
+    for c in contacts:
+        for md, otype in [(c.get("dob_md"), "birthday"), (c.get("special_day_md"), "anniversary")]:
+            if not md or md not in month_mds:
+                continue
+            wrec = ((c.get("wished") or {}).get(otype) or {}).get(str(yr)) or {}
+            if not wrec:
+                continue
+            at = wrec.get("at")
+            if not at:
+                continue
+            try:
+                wished_dt = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+                wished_date = (wished_dt + timedelta(hours=4)).date() if wished_dt.tzinfo else wished_dt.date()
+            except (ValueError, TypeError):
+                continue
+            # Only count wishes actually made in the requested month.
+            if not (wished_date.year == yr and wished_date.month == mo):
+                continue
+            try:
+                occ_date = datetime(yr, int(md[:2]), int(md[3:5])).date()
+            except ValueError:
+                continue
+            by = wrec.get("by") or wrec.get("by_name") or "—"
+            s = stats[by]
+            s["by"] = wrec.get("by") or ""
+            s["by_name"] = wrec.get("by_name") or wrec.get("by") or "—"
+            s["total"] += 1
+            if wished_date <= occ_date:
+                s["on_time"] += 1
+            else:
+                s["late"] += 1
+            if c.get("branch"):
+                s["branches"].add(c.get("branch"))
+    rows = []
+    for s in stats.values():
+        rows.append({"by": s["by"], "by_name": s["by_name"], "total": s["total"],
+                     "on_time": s["on_time"], "late": s["late"],
+                     "on_time_pct": round(s["on_time"] / s["total"] * 100) if s["total"] else 0,
+                     "branches": sorted(s["branches"])})
+    rows.sort(key=lambda x: (-x["on_time"], -x["total"], x["by_name"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return {"month": mth, "wishers": rows,
+            "totals": {"wishers": len(rows),
+                       "wished": sum(r["total"] for r in rows),
+                       "on_time": sum(r["on_time"] for r in rows),
+                       "late": sum(r["late"] for r in rows)}}
 
 
 # ========== LEADS ==========

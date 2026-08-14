@@ -18,6 +18,8 @@ let _st_over = 0;              // overstock if avg > proposal by this %
 let _st_prev = {};             // branch::category -> previous-period turn {wt, pcs}
 // pt.126 — Value/Weight Stock Turn from daily current-stock uploads
 let _st_valueMode = false;     // true → show the new daily-stock value/weight turn
+let _st_trend = false;         // pt.149 — month-vs-month rotation trends view
+let _st_uploadStatus = null;   // pt.149 — per-branch upload staleness (reminder)
 let _stv_data = null;          // value-report payload
 let _stv_snaps = [];           // uploaded daily snapshots
 let _stv_snaps_total_files = 0;
@@ -164,6 +166,7 @@ async function renderStockTurn(c) {
         <button onclick="_st_alerts=!_st_alerts;_st_compare=false;_stRender()" data-testid="st-alerts-toggle" id="st-alerts-toggle" style="padding:8px 14px;border:1px solid #FDE68A;border-radius:6px;background:#FEF3C7;color:#B45309;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>Alerts</button>
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
         <button onclick="_stvToggle()" data-testid="stv-toggle" id="stv-toggle" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_valueMode ? '#4338CA' : '#EEF2FF'};color:${_st_valueMode ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-coins" style="margin-right:5px"></i>Value Turn</button>
+        <button onclick="_stTrendToggle()" data-testid="st-trend-toggle" id="st-trend-toggle" style="padding:8px 14px;border:1px solid #E9D5FF;border-radius:6px;background:${_st_trend ? '#7E22CE' : '#FaF5FF'};color:${_st_trend ? '#fff' : '#7E22CE'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-arrow-trend-up" style="margin-right:5px"></i>Trends</button>
         ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-sliders" style="margin-right:5px"></i>Turn Goals</button>` : ''}
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
@@ -213,6 +216,61 @@ async function _stQuickRange(kind) {
   const fi = document.querySelector('[data-testid="st-from"]'); if (fi) fi.value = _st_from;
   const ti = document.querySelector('[data-testid="st-to"]'); if (ti) ti.value = _st_to;
   if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
+}
+
+// pt.149 — Upload reminder banner: nudge branches behind on daily-stock uploads.
+function _stUploadReminderHtml() {
+  var us = _st_uploadStatus;
+  if (!us || !us.stale_count) return '';
+  var chips = (us.stale_branches || []).map(function(r) {
+    var lbl = r.never ? 'never uploaded' : (r.days_since + 'd ago');
+    return '<span data-testid="st-upload-stale-' + r.branch + '" style="background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;margin:2px">' + r.branch + ' · ' + lbl + '</span>';
+  }).join('');
+  return '<div data-testid="st-upload-reminder" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #EF4444;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-bell"></i>Upload reminder — ' + us.stale_count + ' branch' + (us.stale_count === 1 ? '' : 'es') + ' behind</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin-bottom:6px">No daily current-stock file in over ' + us.stale_days + ' days. Nudge them so the average-stock &amp; turn stay accurate.</div>'
+    + '<div style="display:flex;flex-wrap:wrap">' + chips + '</div></div>';
+}
+
+// ============ pt.149 — Month-vs-Month rotation trends ========================
+async function _stTrendToggle() {
+  _st_trend = !_st_trend; _st_alerts = false; _st_compare = false;
+  const btn = document.getElementById('st-trend-toggle');
+  if (btn) { btn.style.background = _st_trend ? '#7E22CE' : '#FaF5FF'; btn.style.color = _st_trend ? '#fff' : '#7E22CE'; }
+  const sum = document.getElementById('st-summary'); if (sum && _st_trend) sum.innerHTML = '';
+  if (_st_trend) { await _stTrendRender(); } else { _stRender(); }
+}
+function _stML(m) { if (!m) return ''; var p = m.split('-'); var n = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return (n[parseInt(p[1], 10) - 1] || '') + ' ' + p[0]; }
+async function _stTrendRender() {
+  const body = document.getElementById('st-body'); if (!body) return;
+  const sum = document.getElementById('st-summary'); if (sum) sum.innerHTML = '';
+  body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div>';
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid() });
+    if (_st_branch && _st_branch !== 'all') p.set('branch', _st_branch);
+    const res = await fetch(API + '/sales-dashboard/stock-turn/month-compare?' + p.toString());
+    const d = await res.json();
+    if (!_st_trend) return;  // toggled off while in-flight — don't clobber the standard view
+    const cats = d.categories || [];
+    let h = '<div style="display:flex;gap:8px;align-items:center;background:#FaF5FF;border:1px solid #E9D5FF;border-radius:10px;padding:12px;margin-bottom:14px;color:#6B21A8;font-size:12px" data-testid="st-trend-banner"><i class="fas fa-arrow-trend-up"></i> Rotation <b>this month (' + _stML(d.this_month) + ', till date)</b> vs <b>last month (' + _stML(d.last_month) + ')</b> — annualised turn per category. Biggest swings first.</div>';
+    if (!cats.length) { body.innerHTML = h + '<div style="text-align:center;padding:40px;color:#9CA3AF;font-size:13px" data-testid="st-trend-empty">No category data to compare yet. Upload daily current stock so rotation can be computed.</div>'; return; }
+    h += '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden"><table style="width:100%;border-collapse:collapse;font-size:13px">';
+    h += '<thead><tr style="background:#F8FAFC;border-bottom:1px solid #E5E7EB"><th style="text-align:left;padding:9px 12px;font-size:11px;color:#64748B">CATEGORY</th><th style="text-align:right;padding:9px 12px;font-size:11px;color:#64748B">LAST</th><th style="text-align:right;padding:9px 12px;font-size:11px;color:#64748B">THIS</th><th style="text-align:right;padding:9px 12px;font-size:11px;color:#64748B">TREND</th></tr></thead><tbody>';
+    cats.forEach(function(c) {
+      var meta = c.trend === 'up' ? { ic: 'fa-arrow-up', col: '#15803D', bg: '#DCFCE7' } : (c.trend === 'down' ? { ic: 'fa-arrow-down', col: '#B91C1C', bg: '#FEE2E2' } : { ic: 'fa-minus', col: '#64748B', bg: '#F1F5F9' });
+      var unit = c.is_value_cat ? 'value turn' : (c.unit === 'ct' ? 'carat turn' : 'weight turn');
+      var ft = function(v) { return (v === null || v === undefined) ? '—' : Number(v).toFixed(2) + '×'; };
+      var dl = c.delta === null ? '—' : ((c.delta > 0 ? '+' : '') + Number(c.delta).toFixed(2));
+      h += '<tr data-testid="st-trend-row-' + c.category + '" style="border-bottom:1px solid #F1F5F9">';
+      h += '<td style="padding:10px 12px"><div style="font-weight:700;color:#1A1A2E">' + c.category + '</div><div style="font-size:10px;color:#94A3B8">' + unit + '</div></td>';
+      h += '<td style="padding:10px 12px;text-align:right;color:#475569">' + ft(c.last_turn) + '</td>';
+      h += '<td style="padding:10px 12px;text-align:right;font-weight:800;color:#1A1A2E">' + ft(c.this_turn) + '</td>';
+      h += '<td style="padding:10px 12px;text-align:right"><span style="background:' + meta.bg + ';color:' + meta.col + ';border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800"><i class="fas ' + meta.ic + '" style="margin-right:3px"></i>' + dl + '</span></td>';
+      h += '</tr>';
+    });
+    h += '</tbody></table></div>';
+    body.innerHTML = h;
+  } catch (e) { body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load trends: ' + e.message + '</div>'; }
 }
 
 // ============ pt.126 — Value / Weight Stock Turn (daily current stock) =======
@@ -581,6 +639,10 @@ async function _stLoad() {
       if (lres.ok) { const lj = await lres.json(); _st_uploads = lj.snapshots || []; _st_uploads_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
       else { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
     } catch (e) { _st_uploads = []; _st_uploads_total_files = 0; _st_can_delete = false; }
+    try {
+      const usres = await fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + encodeURIComponent(_stEid()));
+      _st_uploadStatus = usres.ok ? await usres.json() : null;
+    } catch (e) { _st_uploadStatus = null; }
     await _stLoadAudit('std');
     _stRender();
   } catch (e) {
@@ -591,6 +653,7 @@ async function _stLoad() {
 function _stRender() {
   const body = document.getElementById('st-body');
   if (!body || !_st_data) return;
+  if (_st_trend) { _stTrendRender(); return; }
   const d = _st_data;
   const wt = _st_unit === 'wt';
   const hasStock = !!(d.has_inventory || d.has_daily_stock);
@@ -679,7 +742,7 @@ function _stRender() {
     return;
   }
 
-  let html = alertBar;
+  let html = alertBar + _stUploadReminderHtml();
   if (!hasStock) {
     html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No stock uploaded yet — Stock Turn shows “—”. Upload a daily current-stock file (use the <b>Value Turn</b> view) or the Average Stock template.</div>';
   } else if (!d.has_inventory) {

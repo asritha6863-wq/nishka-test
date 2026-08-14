@@ -1,5 +1,7 @@
 // ==================== CRM ADMIN MANAGEMENT ====================
 let _crmView = 'dashboard'; // dashboard | leads | contacts
+let _crmAccess = 'full';    // pt.149 — 'full' | 'wishing' (wishing-only = Occasions tab only)
+function _crmWishingOnly() { return _crmAccess === 'wishing'; }
 let _crmDash = {};
 let _crmLeads = [];
 let _crmContacts = [];
@@ -48,6 +50,8 @@ let _crmOfferCampaign = null;
 let _crmFollowupsDue = null;
 // Customer Master — birthday/anniversary "reach out today" occasions
 let _crmOccasions = null;
+let _crmMissed = null;
+let _crmWisherLb = null;
 // Contacts server-side search + paging
 let _crmContactSearch = '';
 let _crmContactOccasion = '';
@@ -96,6 +100,8 @@ async function _crmLoadExtras() {
     _crmLeaderboard = await lbRes.json();
     try { const si = await idleRes.json(); _crmStoreIdle = si.leads || []; } catch(e) { _crmStoreIdle = []; }
     try { _crmOccasions = await occRes.json(); } catch(e) { _crmOccasions = null; }
+    try { const mRes = await fetch(API+'/crm/occasions/missed?employee_id='+eid+'&days=3'); _crmMissed = await mRes.json(); } catch(e) { _crmMissed = null; }
+    try { const wlRes = await fetch(API+'/crm/wisher-leaderboard?employee_id='+eid); _crmWisherLb = await wlRes.json(); } catch(e) { _crmWisherLb = null; }
     try {
       const [msRes, vlbRes] = await Promise.all([
         fetch(API+'/crm/milestones?employee_id='+eid),
@@ -140,14 +146,17 @@ function crmAutoPhone(phone) { var p = phone.trim().replace(/\s/g,''); if (p && 
 async function renderCRMAdmin(c) {
   c.innerHTML = '<div style="text-align:center;padding:40px"><div class="spinner"></div><p>Loading CRM...</p></div>';
   try {
-    const [dashRes, leadsRes, contactsRes, brRes, cfgRes, scopeRes] = await Promise.all([
+    const [dashRes, leadsRes, contactsRes, brRes, cfgRes, scopeRes, accRes] = await Promise.all([
       fetch(API+'/crm/dashboard?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/leads?limit=200&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/contacts?limit='+_CRM_CONTACT_PAGE+'&skip=0&employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/branches'),
       fetch(API+'/crm/config'),
-      fetch(API+'/crm/my-scope?employee_id='+encodeURIComponent(_crmEid()))
+      fetch(API+'/crm/my-scope?employee_id='+encodeURIComponent(_crmEid())),
+      fetch(API+'/crm/access?employee_id='+encodeURIComponent(_crmEid()))
     ]);
+    try { const acc = await accRes.json(); _crmAccess = acc && acc.wishing_only ? 'wishing' : 'full'; } catch(e) { _crmAccess = 'full'; }
+    if (_crmWishingOnly()) _crmView = 'occasions';
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
     _crmLeads = ld.leads || [];
@@ -175,6 +184,22 @@ async function renderCRMAdmin(c) {
 
 function crmRenderPage(c) {
   let html = '<div data-testid="crm-admin-page">';
+
+  // pt.149 — wishing-only users (CRM executives / managers) see ONLY the
+  // Occasions view (birthday/anniversary wishing for their store). No contact
+  // directory, no lead pipeline, no dashboard analytics.
+  if (_crmWishingOnly()) {
+    _crmView = 'occasions';
+    html += '<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;align-items:center">';
+    var _occTodayW = (_crmOccasions && _crmOccasions.total_today) || 0;
+    html += '<button class="btn btn-primary" data-testid="crm-tab-occasions" style="padding:7px 16px;font-size:13px" onclick="return false">Occasions'+(_occTodayW>0?' <span style="background:#DC2626;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px">'+_occTodayW+'</span>':'')+'</button>';
+    html += '<span data-testid="crm-wishing-only-note" style="font-size:12px;color:#94A3B8;margin-left:8px"><i class="fas fa-gift" style="margin-right:5px;color:#A855F7"></i>Birthday &amp; anniversary wishes for your store</span>';
+    html += '</div>';
+    html += crmOccasionsView();
+    html += '</div>';
+    c.innerHTML = html;
+    return;
+  }
 
   // Tab bar
   html += '<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;align-items:center">';
@@ -1082,6 +1107,52 @@ function crmConfirmWish(contactId, otype, channel) {
   return true;
 }
 
+// pt.149 — 3-way call outcome: Reached / No answer / Cancel. Opens after the
+// dialer so a call that never connects is tracked (amber) instead of lost.
+function crmOccLookupName(contactId, otype) {
+  var name = 'this customer';
+  ['today', 'upcoming'].forEach(function(k){ if (_crmOccasions) (_crmOccasions[k] || []).forEach(function(it){ if (it.contact_id === contactId && it.occasion_type === otype && it.name) name = it.name; }); });
+  ((_crmMissed && _crmMissed.missed) || []).forEach(function(it){ if (it.contact_id === contactId && it.occasion_type === otype && it.name) name = it.name; });
+  return name;
+}
+function crmCallOutcome(contactId, otype) {
+  setTimeout(function(){
+    var name = crmOccLookupName(contactId, otype);
+    var ex = document.getElementById('crm-call-outcome-modal'); if (ex) ex.remove();
+    var h = '<div id="crm-call-outcome-modal" data-testid="crm-call-outcome-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">';
+    h += '<div style="background:#fff;border-radius:14px;width:380px;max-width:92vw;padding:22px">';
+    h += '<h3 style="margin-bottom:6px;color:#1A1A2E;font-size:16px"><i class="fas fa-phone" style="margin-right:6px;color:#3B82F6"></i>Call outcome</h3>';
+    h += '<div style="font-size:13px;color:#64748B;margin-bottom:16px">Did you reach <b>'+name+'</b> to wish them?</div>';
+    h += '<button data-testid="crm-call-reached" onclick="crmCallAttempt(\''+contactId+'\',\''+otype+'\',\'reached\')" style="width:100%;padding:11px;margin-bottom:8px;border:none;border-radius:9px;background:#16A34A;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fas fa-check" style="margin-right:6px"></i>Reached &amp; wished</button>';
+    h += '<button data-testid="crm-call-noanswer" onclick="crmCallAttempt(\''+contactId+'\',\''+otype+'\',\'no_answer\')" style="width:100%;padding:11px;margin-bottom:8px;border:1px solid #FED7AA;border-radius:9px;background:#FFF7ED;color:#C2410C;font-weight:800;font-size:13px;cursor:pointer"><i class="fas fa-phone-slash" style="margin-right:6px"></i>No answer / didn\'t connect</button>';
+    h += '<button data-testid="crm-call-cancel" onclick="var m=document.getElementById(\'crm-call-outcome-modal\');if(m)m.remove()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#555;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>';
+    h += '</div></div>';
+    document.body.insertAdjacentHTML('beforeend', h);
+  }, 450);
+  return true;
+}
+async function crmCallAttempt(contactId, otype, outcome) {
+  var m = document.getElementById('crm-call-outcome-modal'); if (m) m.remove();
+  try {
+    var res = await fetch(API+'/crm/occasions/call-attempt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contact_id: contactId, occasion_type: otype, employee_id: _crmEid(), outcome: outcome }) });
+    var d = await res.json();
+    var upd = function(it){
+      if (it.contact_id === contactId && it.occasion_type === otype) {
+        if (outcome === 'reached') { it.wished = true; it.wished_by_name = d.by_name || ''; it.attempt_count = 0; it.attempt_outcome = ''; }
+        else { it.attempt_count = d.attempt_count || ((it.attempt_count || 0) + 1); it.attempt_outcome = 'no_answer'; }
+      }
+    };
+    ['today', 'upcoming'].forEach(function(k){ if (_crmOccasions) (_crmOccasions[k] || []).forEach(upd); });
+    if (_crmMissed && _crmMissed.missed) _crmMissed.missed.forEach(upd);
+    if (_crmOccasions) {
+      _crmOccasions.today_wished = (_crmOccasions.today || []).filter(function(i){ return i.wished; }).length;
+      _crmOccasions.today_pending = (_crmOccasions.today || []).filter(function(i){ return !i.wished; }).length;
+    }
+    crmRenderPage(document.getElementById('content'));
+  } catch (e) {}
+}
+
 function crmTierBadge(t) {
   if (t === 'Elite') return ' <span data-testid="crm-tier-elite" style="background:#FEF3C7;color:#B45309;border:1px solid #FCD34D;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-crown" style="margin-right:3px"></i>Elite</span>';
   if (t === 'VIP') return ' <span data-testid="crm-tier-vip" style="background:#EDE9FE;color:#6D28D9;border:1px solid #C4B5FD;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-star" style="margin-right:3px"></i>VIP</span>';
@@ -1095,10 +1166,15 @@ function crmSpendChip(x) {
   var n = x.total_purchases || 0;
   return ' <span data-testid="crm-spend-chip-'+x.contact_id+'" title="Lifetime spend on card" style="background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700"><i class="fas fa-wallet" style="margin-right:3px"></i>AED '+v+' · '+n+' visit'+(n===1?'':'s')+'</span>';
 }
-// pt.148 — flag that a warmer "priority" greeting is auto-applied for VIP/Elite.
+// pt.149 — flag that a warmer "priority" greeting is auto-applied for VIP/Elite.
 function crmPriorityTag(x) {
   if (!x || !x.is_priority_wish) return '';
   return ' <span data-testid="crm-priority-tag-'+x.contact_id+'" title="A warmer priority greeting is pre-filled for this valued customer" style="background:#FDF2F8;color:#BE185D;border:1px solid #FBCFE8;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>Priority greeting</span>';
+}
+// pt.149 — "tried but didn't connect" amber flag (call no-answer). Prompts a WhatsApp fallback.
+function crmTriedTag(x) {
+  if (!x || x.wished || !(x.attempt_count > 0)) return '';
+  return ' <span data-testid="crm-tried-tag-'+x.contact_id+'" title="Called but did not connect — try WhatsApp" style="background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-phone-slash" style="margin-right:3px"></i>Tried '+x.attempt_count+'× · no answer</span>';
 }
 
 function crmOccasionRow(x) {
@@ -1109,12 +1185,12 @@ function crmOccasionRow(x) {
   var tel = (x.phone || '').replace(/[^\d+]/g, '');
   var cid = "'" + x.contact_id + "','" + x.occasion_type + "'";
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC;'+(x.wished?'background:#F0FDF4':'')+'">';
-  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+crmPriorityTag(x)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
+  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+crmPriorityTag(x)+crmTriedTag(x)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
   h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
   h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
   h += '<td style="padding:8px;text-align:right;white-space:nowrap">';
-  if (tel) h += '<a href="tel:'+tel+'" onclick="crmConfirmWish('+cid+',\'call\')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
+  if (tel) h += '<a href="tel:'+tel+'" onclick="crmCallOutcome('+cid+')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
   if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmConfirmWish('+cid+',\'whatsapp\')" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
   h += '<button onclick="crmToggleWished(\''+x.contact_id+'\',\''+x.occasion_type+'\',\''+(x.wished?'true':'false')+'\')" data-testid="crm-occasion-wished-'+x.contact_id+'" title="'+(x.wished?'Mark as not wished':'Mark as wished')+'" style="background:'+(x.wished?'#16A34A':'#fff')+';color:'+(x.wished?'#fff':'#16A34A')+';border:1px solid #16A34A;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-check" style="margin-right:3px"></i>'+(x.wished?'Wished':'Mark')+'</button>';
   h += '</td>';
@@ -1581,6 +1657,8 @@ function crmOccasionsView() {
   h += '<button data-testid="crm-bulk-wish-btn" onclick="crmShowBulkWish()" style="padding:6px 14px;font-size:12px;font-weight:700;border-radius:7px;border:none;background:#25D366;color:#fff;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Bulk Wish</button>';
   h += '</div></div></div>';
   h += crmWishingReportCard();
+  h += crmWisherLbCard();
+  h += crmMissedCard();
   h += '<div class="card" style="margin-bottom:16px"><h4 style="font-size:13px;text-transform:uppercase;color:#DC2626;margin-bottom:8px">Today ('+todayShown.length+(_crmOccNeedsOnly?' pending':'')+(_crmOccVipOnly?' VIP/Elite':'')+')</h4>';
   if (todayShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccVipOnly && (today.length) ? 'No VIP/Elite customers to wish today.' : (_crmOccNeedsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.'))+'</p>';
   else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; todayShown.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
@@ -1592,7 +1670,42 @@ function crmOccasionsView() {
   return h;
 }
 
-// ==================== BULK WISH (guided one-at-a-time queue) ====================
+// pt.149 — Wisher Leaderboard: rank staff this month by on-time wishes (gamify).
+function crmWisherLbCard() {
+  var lb = _crmWisherLb;
+  if (!lb || !(lb.wishers && lb.wishers.length)) return '';
+  var h = '<div class="card" data-testid="crm-wisher-lb-card" style="margin-bottom:16px;border-left:4px solid #A855F7">';
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">';
+  h += '<h4 style="font-size:13px;text-transform:uppercase;color:#7E22CE;margin:0"><i class="fas fa-trophy" style="margin-right:6px;color:#D4AF37"></i>Wisher Leaderboard · '+crmMonthLabel(lb.month)+'</h4>';
+  h += '<span style="font-size:11px;color:#94A3B8">'+((lb.totals&&lb.totals.on_time)||0)+' on-time of '+((lb.totals&&lb.totals.wished)||0)+' wishes</span></div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+  lb.wishers.forEach(function(r){
+    var medal = r.rank===1?'🥇':(r.rank===2?'🥈':(r.rank===3?'🥉':'#'+r.rank));
+    h += '<tr data-testid="crm-wisher-row-'+(r.by||r.rank)+'" style="border-top:1px solid #F1E8EC">';
+    h += '<td style="padding:6px 8px;width:34px;font-weight:800;color:#7E22CE;font-size:15px">'+medal+'</td>';
+    h += '<td style="padding:6px 8px;font-weight:700;color:#1A1A2E">'+(r.by_name||'—')+((r.branches&&r.branches.length)?'<div style="font-size:11px;color:#94A3B8">'+r.branches.join(', ')+'</div>':'')+'</td>';
+    h += '<td style="padding:6px 8px;text-align:right"><span style="background:#F3E8FF;color:#7E22CE;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:800">'+r.on_time+' on-time</span>'+(r.late>0?' <span style="color:#C2410C;font-size:11px;font-weight:700">'+r.late+' late</span>':'')+'<div style="font-size:11px;color:#64748B">'+r.total+' total · '+r.on_time_pct+'%</div></td>';
+    h += '</tr>';
+  });
+  h += '</tbody></table></div>';
+  return h;
+}
+
+// pt.149 — Missed-Wish Catch-Up: last 3 days' birthdays/anniversaries no one
+// wished. Same Wish/Call actions so the team can greet belatedly.
+function crmMissedCard() {
+  var m = (_crmMissed && _crmMissed.missed) || [];
+  var shown = _crmOccVipOnly ? m.filter(function(x){ return (x.vip_tier || '').trim(); }) : m;
+  if (!shown.length) return '';
+  var h = '<div class="card" data-testid="crm-missed-card" style="margin-bottom:16px;border-left:4px solid #F59E0B">';
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">';
+  h += '<h4 style="font-size:13px;text-transform:uppercase;color:#B45309;margin:0"><i class="fas fa-clock-rotate-left" style="margin-right:6px"></i>Missed — wish belatedly ('+shown.length+')</h4>';
+  h += '<span style="font-size:11px;color:#94A3B8">Birthdays/anniversaries in the last few days no one wished yet</span></div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>';
+  shown.forEach(function(x){ h += crmOccasionRow(x); });
+  h += '</tbody></table></div>';
+  return h;
+}
 function crmBulkPending() {
   var today = (_crmOccasions && _crmOccasions.today) || [];
   return today.filter(function(x){ return !x.wished && x.phone && (!_crmBulkStore || (x.branch || '') === _crmBulkStore); });
