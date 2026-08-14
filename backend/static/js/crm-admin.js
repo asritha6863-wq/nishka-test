@@ -1038,6 +1038,7 @@ async function crmSaveContact(editId) {
 
 // ==================== CUSTOMER OCCASIONS (birthdays / anniversaries) ====================
 let _crmOccNeedsOnly = false;
+let _crmOccVipOnly = false;
 let _crmBulkQueue = [];
 let _crmBulkIdx = 0;
 let _crmBulkStore = '';
@@ -1087,6 +1088,19 @@ function crmTierBadge(t) {
   return '';
 }
 
+// pt.148 — "Spend on Card": lifetime value + visit count beside the tier badge.
+function crmSpendChip(x) {
+  if (!x || !x.total_value || x.total_value <= 0) return '';
+  var v = Math.round(x.total_value).toLocaleString();
+  var n = x.total_purchases || 0;
+  return ' <span data-testid="crm-spend-chip-'+x.contact_id+'" title="Lifetime spend on card" style="background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700"><i class="fas fa-wallet" style="margin-right:3px"></i>AED '+v+' · '+n+' visit'+(n===1?'':'s')+'</span>';
+}
+// pt.148 — flag that a warmer "priority" greeting is auto-applied for VIP/Elite.
+function crmPriorityTag(x) {
+  if (!x || !x.is_priority_wish) return '';
+  return ' <span data-testid="crm-priority-tag-'+x.contact_id+'" title="A warmer priority greeting is pre-filled for this valued customer" style="background:#FDF2F8;color:#BE185D;border:1px solid #FBCFE8;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>Priority greeting</span>';
+}
+
 function crmOccasionRow(x) {
   var isB = x.occasion_type === 'birthday';
   var icon = isB ? 'fa-cake-candles' : 'fa-heart';
@@ -1095,7 +1109,7 @@ function crmOccasionRow(x) {
   var tel = (x.phone || '').replace(/[^\d+]/g, '');
   var cid = "'" + x.contact_id + "','" + x.occasion_type + "'";
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC;'+(x.wished?'background:#F0FDF4':'')+'">';
-  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
+  h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+crmPriorityTag(x)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
   h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
   h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
@@ -1554,23 +1568,26 @@ function crmOccasionsView() {
   var o = _crmOccasions;
   var today = (o && o.today) || [], up = (o && o.upcoming) || [];
   var wishedCount = (o && o.today_wished) || 0, pendingCount = (o && o.today_pending) || today.length;
-  var todayShown = _crmOccNeedsOnly ? today.filter(function(x){ return !x.wished; }) : today;
+  var _vipF = function(arr){ return _crmOccVipOnly ? arr.filter(function(x){ return (x.vip_tier || '').trim(); }) : arr; };
+  var todayShown = _vipF(_crmOccNeedsOnly ? today.filter(function(x){ return !x.wished; }) : today);
+  var upShown = _vipF(up);
   var h = '<div data-testid="crm-occasions-view">';
   h += '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">';
   h += '<div><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Tap Call or Wish, then confirm you sent it to mark the customer as wished. Or use Mark to set it manually.</div></div>';
-  h += '<div style="display:flex;align-items:center;gap:8px">';
+  h += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   h += '<span data-testid="crm-occ-wished-count" style="font-size:12px;color:#16A34A;font-weight:700">'+wishedCount+' wished</span><span style="color:#ccc">·</span><span data-testid="crm-occ-pending-count" style="font-size:12px;color:#DC2626;font-weight:700">'+pendingCount+' pending</span>';
+  h += '<button data-testid="crm-occ-vip-toggle" onclick="_crmOccVipOnly=!_crmOccVipOnly;crmRenderPage(document.getElementById(\'content\'))" style="padding:6px 12px;font-size:12px;font-weight:700;border-radius:7px;border:1px solid '+(_crmOccVipOnly?'#B45309':'#ddd')+';background:'+(_crmOccVipOnly?'#FEF3C7':'#fff')+';color:'+(_crmOccVipOnly?'#B45309':'#555')+';cursor:pointer"><i class="fas fa-crown" style="margin-right:5px"></i>'+(_crmOccVipOnly?'Showing VIP/Elite':'VIP/Elite only')+'</button>';
   h += '<button data-testid="crm-occ-needs-toggle" onclick="_crmOccNeedsOnly=!_crmOccNeedsOnly;crmRenderPage(document.getElementById(\'content\'))" style="padding:6px 12px;font-size:12px;font-weight:700;border-radius:7px;border:1px solid '+(_crmOccNeedsOnly?'#DC2626':'#ddd')+';background:'+(_crmOccNeedsOnly?'#FEF2F2':'#fff')+';color:'+(_crmOccNeedsOnly?'#DC2626':'#555')+';cursor:pointer">'+(_crmOccNeedsOnly?'Showing needs-greeting':'Needs greeting only')+'</button>';
   h += '<button data-testid="crm-bulk-wish-btn" onclick="crmShowBulkWish()" style="padding:6px 14px;font-size:12px;font-weight:700;border-radius:7px;border:none;background:#25D366;color:#fff;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Bulk Wish</button>';
   h += '</div></div></div>';
   h += crmWishingReportCard();
-  h += '<div class="card" style="margin-bottom:16px"><h4 style="font-size:13px;text-transform:uppercase;color:#DC2626;margin-bottom:8px">Today ('+todayShown.length+(_crmOccNeedsOnly?' pending':'')+')</h4>';
-  if (todayShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccNeedsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.')+'</p>';
+  h += '<div class="card" style="margin-bottom:16px"><h4 style="font-size:13px;text-transform:uppercase;color:#DC2626;margin-bottom:8px">Today ('+todayShown.length+(_crmOccNeedsOnly?' pending':'')+(_crmOccVipOnly?' VIP/Elite':'')+')</h4>';
+  if (todayShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccVipOnly && (today.length) ? 'No VIP/Elite customers to wish today.' : (_crmOccNeedsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.'))+'</p>';
   else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; todayShown.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
   h += '</div>';
-  h += '<div class="card"><h4 style="font-size:13px;text-transform:uppercase;color:#B45309;margin-bottom:8px">Next 7 days ('+up.length+')</h4>';
-  if (up.length === 0) h += '<p style="color:#999;font-size:13px">Nothing coming up in the next 7 days.</p>';
-  else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; up.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
+  h += '<div class="card"><h4 style="font-size:13px;text-transform:uppercase;color:#B45309;margin-bottom:8px">Next 7 days ('+upShown.length+(_crmOccVipOnly?' VIP/Elite':'')+')</h4>';
+  if (upShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccVipOnly && up.length ? 'No VIP/Elite customers coming up in the next 7 days.' : 'Nothing coming up in the next 7 days.')+'</p>';
+  else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; upShown.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
   h += '</div></div>';
   return h;
 }
@@ -1585,7 +1602,7 @@ function crmShowBulkWish() {
   var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
   h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:26px" data-testid="crm-bulk-wish-modal">';
   h += '<h3 style="margin-bottom:4px;color:#128C7E"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Bulk Wish — Today</h3>';
-  h += '<div style="font-size:12px;color:#888;margin-bottom:14px">WhatsApp opens one chat at a time. Pick a store, then send the greeting to each customer in one tap — we mark them wished and jump to the next.</div>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:14px">WhatsApp opens one chat at a time. Pick a store, then send the greeting to each customer — after you confirm you sent it, we mark them wished and jump to the next.</div>';
   var stores = {};
   ((_crmOccasions && _crmOccasions.today) || []).forEach(function(x){ if (!x.wished && x.phone) stores[x.branch || '—'] = (stores[x.branch || '—'] || 0) + 1; });
   h += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store</label>';
@@ -1611,13 +1628,13 @@ function crmBulkRender() {
   var x = q[_crmBulkIdx];
   var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:14px;margin-bottom:12px">';
   h += '<div style="font-size:12px;color:#15803D;font-weight:700;margin-bottom:6px" data-testid="crm-bulk-progress">Customer '+(_crmBulkIdx+1)+' of '+q.length+' pending</div>';
-  h += '<div style="font-weight:800;font-size:15px;color:#1A1A2E">'+(x.name||'-')+'</div>';
-  h += '<div style="font-size:12px;color:#64748B;margin-bottom:8px">'+(x.branch||'—')+' · '+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+' · '+(x.phone||'')+'</div>';
+  h += '<div style="font-weight:800;font-size:15px;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+'</div>';
+  h += '<div style="font-size:12px;color:#64748B;margin-bottom:8px">'+(x.branch||'—')+' · '+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+' · '+(x.phone||'')+(x.is_priority_wish?' · <span style="color:#BE185D;font-weight:700">Priority greeting</span>':'')+'</div>';
   h += '<div style="font-size:12px;color:#334155;background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:8px;white-space:pre-wrap">'+(x.wish_message||'').replace(/</g,'&lt;')+'</div>';
   h += '</div>';
   h += '<div style="display:flex;gap:8px">';
   h += '<button data-testid="crm-bulk-skip" onclick="crmBulkSkip()" style="flex:0 0 auto;padding:10px 14px;border:1px solid #ddd;border-radius:8px;background:#fff;font-weight:700;font-size:13px;cursor:pointer">Skip</button>';
-  h += '<button data-testid="crm-bulk-send" onclick="crmBulkSend()" style="flex:1;padding:10px;border:none;border-radius:8px;background:#25D366;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Open WhatsApp &amp; mark wished →</button>';
+  h += '<button data-testid="crm-bulk-send" onclick="crmBulkSend()" style="flex:1;padding:10px;border:none;border-radius:8px;background:#25D366;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Open WhatsApp &amp; confirm →</button>';
   h += '</div>';
   el.innerHTML = h;
 }
@@ -1628,8 +1645,16 @@ async function crmBulkSend() {
   var x = q[_crmBulkIdx] || q[0];
   var wa = crmWaLink(x.phone, x.wish_message);
   if (wa) window.open(wa, '_blank');
-  await crmSetWishedQuiet(x.contact_id, x.occasion_type, 'whatsapp');
-  crmBulkRender();
+  // pt.148 — Gate: only mark wished after the user confirms it was actually sent
+  // (matches the single-wish "Did you send it?" pattern to keep the report accurate).
+  setTimeout(async function(){
+    if (confirm('Did you send the wish to ' + (x.name || 'this customer') + ' on WhatsApp?\n\nTap OK to mark them as wished and move to the next. Tap Cancel to keep them pending.')) {
+      await crmSetWishedQuiet(x.contact_id, x.occasion_type, 'whatsapp');
+    } else {
+      _crmBulkIdx += 1; // keep pending but advance so the queue doesn't stall
+    }
+    crmBulkRender();
+  }, 500);
 }
 async function crmSetWishedQuiet(contactId, otype, channel) {
   try {
@@ -1937,7 +1962,12 @@ async function crmShowSettingsModal() {
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Birthday</label>';
   html += '<textarea id="set-wish-birthday" data-testid="set-wish-birthday" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:10px">'+((wt.birthday||'').replace(/</g,'&lt;'))+'</textarea>';
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Anniversary</label>';
-  html += '<textarea id="set-wish-anniversary" data-testid="set-wish-anniversary" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+((wt.anniversary||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '<textarea id="set-wish-anniversary" data-testid="set-wish-anniversary" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:14px">'+((wt.anniversary||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '<div style="font-weight:800;font-size:12px;color:#B45309;margin-bottom:4px"><i class="fas fa-crown" style="margin-right:5px"></i>Priority greetings <span style="font-size:11px;color:#94A3B8;font-weight:500">(auto-used for VIP &amp; Elite customers)</span></div>';
+  html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Birthday — VIP/Elite</label>';
+  html += '<textarea id="set-wish-birthday-priority" data-testid="set-wish-birthday-priority" rows="3" style="width:100%;padding:9px;border:1px solid #FCD34D;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:10px;background:#FFFBEB">'+((wt.birthday_priority||'').replace(/</g,'&lt;'))+'</textarea>';
+  html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Anniversary — VIP/Elite</label>';
+  html += '<textarea id="set-wish-anniversary-priority" data-testid="set-wish-anniversary-priority" rows="3" style="width:100%;padding:9px;border:1px solid #FCD34D;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;background:#FFFBEB">'+((wt.anniversary_priority||'').replace(/</g,'&lt;'))+'</textarea>';
   html += '</div>';
 
   var vt = (s.vip_tiers && s.vip_tiers.length) ? s.vip_tiers : [{label:'VIP',min_value:25000},{label:'Elite',min_value:50000}];
@@ -1986,7 +2016,9 @@ async function crmSaveSettings() {
     store_idle_digest: {enabled: document.getElementById('set-dg-enabled').checked, hour_uae: gv('set-dg-hour')},
     wish_templates: {
       birthday: (document.getElementById('set-wish-birthday')||{}).value || '',
-      anniversary: (document.getElementById('set-wish-anniversary')||{}).value || ''
+      anniversary: (document.getElementById('set-wish-anniversary')||{}).value || '',
+      birthday_priority: (document.getElementById('set-wish-birthday-priority')||{}).value || '',
+      anniversary_priority: (document.getElementById('set-wish-anniversary-priority')||{}).value || ''
     }
   };
   var vipTiers = [];

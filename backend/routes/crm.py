@@ -35,6 +35,9 @@ MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB per design photo
 DEFAULT_WISH_TEMPLATES = {
     "birthday": "Dear {name}, warmest birthday wishes from all of us at Nishka Jewellery! 🎉 May your day sparkle as bright as you do. We'd love to welcome you to the store for a special treat.",
     "anniversary": "Dear {name}, happy anniversary from Nishka Jewellery! 💛 Wishing you many more years of togetherness — come celebrate with something special from us.",
+    # Warmer "priority" lines auto-applied for our most valued (VIP & Elite) customers.
+    "birthday_priority": "Dear {name}, a very happy birthday from your family at Nishka Jewellery! 🎉✨ As one of our most cherished customers, we've reserved a little something special just for you. Do visit us — we'd be delighted to celebrate your day in style.",
+    "anniversary_priority": "Dear {name}, heartfelt anniversary wishes from all of us at Nishka Jewellery! 💛✨ It's an honour to be part of your journey. As one of our most valued customers, we'd love to help you mark this milestone with something truly special.",
 }
 
 # VIP tiers by lifetime purchase value (AED). Highest matching tier wins.
@@ -537,14 +540,19 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
         off = md_offset.get(md)
         if off is None:
             return None
-        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value")}
+        base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value", "total_purchases")}
         nm = (c.get("name") or "").strip()
         first = nm.split()[0].title() if nm else "there"
         wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
+        # Priority (warmer) line for our most valued customers — any VIP tier
+        # (VIP or Elite) gets it; everyone else gets the standard template.
+        is_priority = bool((c.get("vip_tier") or "").strip())
+        tkey = f"{otype}_priority" if is_priority and templates.get(f"{otype}_priority") else otype
         base.update({
             "occasion_type": otype, "occasion_md": md, "days_until": off,
             "when": "Today" if off == 0 else ("Tomorrow" if off == 1 else f"In {off} days"),
-            "wish_message": (templates.get(otype) or "").replace("{name}", first),
+            "wish_message": (templates.get(tkey) or "").replace("{name}", first),
+            "is_priority_wish": is_priority,
             "wished": bool(wrec),
             "wished_by_name": wrec.get("by_name", ""),
             "wished_at": wrec.get("at", ""),
@@ -1190,6 +1198,8 @@ async def crm_update_settings(data: dict):
         update["wish_templates"] = {
             "birthday": (str(wt.get("birthday") or "").strip() or DEFAULT_WISH_TEMPLATES["birthday"])[:1000],
             "anniversary": (str(wt.get("anniversary") or "").strip() or DEFAULT_WISH_TEMPLATES["anniversary"])[:1000],
+            "birthday_priority": (str(wt.get("birthday_priority") or "").strip() or DEFAULT_WISH_TEMPLATES["birthday_priority"])[:1000],
+            "anniversary_priority": (str(wt.get("anniversary_priority") or "").strip() or DEFAULT_WISH_TEMPLATES["anniversary_priority"])[:1000],
         }
     if isinstance(data.get("vip_tiers"), list):
         tiers = []

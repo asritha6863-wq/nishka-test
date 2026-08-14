@@ -49,11 +49,14 @@ const waLink = (phone?: string) => {
 };
 const openWhatsApp = (phone?: string, text?: string) => { const l = waLink(phone); if (l) Linking.openURL(l + (text ? '?text=' + encodeURIComponent(text) : '')); };
 // Cross-platform confirm/alert (RN Alert.alert is a no-op on react-native-web)
-const uiConfirm = (title: string, message: string, onConfirm: () => void) => {
+const uiConfirm = (title: string, message: string, onConfirm: () => void, onCancel?: () => void) => {
   if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.confirm(message ? `${title}\n\n${message}` : title)) onConfirm();
+    if (typeof window !== 'undefined') {
+      if (window.confirm(message ? `${title}\n\n${message}` : title)) onConfirm();
+      else if (onCancel) onCancel();
+    }
   } else {
-    Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: 'OK', onPress: onConfirm }]);
+    Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel', onPress: onCancel }, { text: 'OK', onPress: onConfirm }]);
   }
 };
 const uiAlert = (title: string, message?: string) => {
@@ -447,6 +450,7 @@ export default function CRMPage() {
   const [storeIdle, setStoreIdle] = useState<any[]>([]);
   const [occasions, setOccasions] = useState<any>(null);
   const [occNeedsOnly, setOccNeedsOnly] = useState(false);
+  const [occVipOnly, setOccVipOnly] = useState(false);
   const [showBulkWish, setShowBulkWish] = useState(false);
   const [bulkStore, setBulkStore] = useState('');
   const [bulkIdx, setBulkIdx] = useState(0);
@@ -1069,9 +1073,13 @@ export default function CRMPage() {
   const bulkSend = async () => {
     const q = bulkPending();
     if (!q.length) return;
-    const x = q[Math.min(bulkIdx, q.length - 1)];
+    const idx = Math.min(bulkIdx, q.length - 1);
+    const x = q[idx];
     openWhatsApp(x.phone, x.wish_message);
-    await markWished(x.contact_id, x.occasion_type, true, 'whatsapp');
+    // pt.148 — Gate: only mark wished after the sender confirms it went out.
+    uiConfirm('Confirm wish', `Did you send the wish to ${x.name || 'this customer'} on WhatsApp?`,
+      () => { markWished(x.contact_id, x.occasion_type, true, 'whatsapp'); },
+      () => { setBulkIdx(idx + 1); });
   };
 
   if (loading) {
@@ -1309,7 +1317,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} />}
+        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} vipOnly={occVipOnly} onToggleVip={() => setOccVipOnly(v => !v)} />}
 
         {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
@@ -1640,12 +1648,12 @@ export default function CRMPage() {
       {/* Bulk Wish — guided one-at-a-time queue for today's pending greetings */}
       <Modal visible={showBulkWish} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={styles.modalContent} testID="crm-bulk-wish-modal">
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}><Ionicons name="logo-whatsapp" size={18} color="#128C7E" /> Bulk Wish — Today</Text>
               <TouchableOpacity onPress={() => setShowBulkWish(false)}><Ionicons name="close" size={24} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
-            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 10 }}>WhatsApp opens one chat at a time. Pick a store, then send each greeting in one tap — we mark them wished and move to the next.</Text>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 10 }}>WhatsApp opens one chat at a time. Pick a store, then send each greeting — after you confirm you sent it, we mark them wished and move to the next.</Text>
             {(() => {
               const todayAll: any[] = (occasions?.today || []).filter((x: any) => !x.wished && x.phone);
               const storeCounts: Record<string, number> = {};
@@ -1674,13 +1682,17 @@ export default function CRMPage() {
                     <>
                       <View style={styles.bulkCard}>
                         <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '700', marginBottom: 4 }} testID="crm-bulk-progress">Customer {idx + 1} of {q.length} pending</Text>
-                        <Text style={{ fontWeight: '800', fontSize: 15, color: Colors.textPrimary }}>{cur.name}</Text>
-                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 6 }}>{cur.branch || '—'} · {cur.occasion_type === 'birthday' ? 'Birthday' : 'Anniversary'} · {cur.phone}</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                          <Text style={{ fontWeight: '800', fontSize: 15, color: Colors.textPrimary }}>{cur.name}</Text>
+                          {cur.vip_tier === 'Elite' ? (<View style={[styles.occTier, { backgroundColor: '#FEF3C7', borderColor: '#FCD34D' }]}><Ionicons name="ribbon" size={9} color="#B45309" /><Text style={[styles.occTierTxt, { color: '#B45309' }]}>Elite</Text></View>) : cur.vip_tier === 'VIP' ? (<View style={[styles.occTier, { backgroundColor: '#EDE9FE', borderColor: '#C4B5FD' }]}><Ionicons name="star" size={9} color="#6D28D9" /><Text style={[styles.occTierTxt, { color: '#6D28D9' }]}>VIP</Text></View>) : null}
+                          {cur.total_value > 0 ? (<View style={[styles.occTier, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}><Ionicons name="wallet" size={9} color="#047857" /><Text style={[styles.occTierTxt, { color: '#047857' }]}>AED {Number(cur.total_value).toLocaleString()} · {cur.total_purchases || 0} visit{(cur.total_purchases || 0) === 1 ? '' : 's'}</Text></View>) : null}
+                        </View>
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 6 }}>{cur.branch || '—'} · {cur.occasion_type === 'birthday' ? 'Birthday' : 'Anniversary'} · {cur.phone}{cur.is_priority_wish ? '  •  Priority greeting' : ''}</Text>
                         <Text style={styles.bulkMsg}>{cur.wish_message}</Text>
                       </View>
                       <View style={{ flexDirection: 'row', gap: 8 }}>
                         <TouchableOpacity onPress={() => setBulkIdx(idx + 1)} style={styles.bulkSkipBtn} testID="crm-bulk-skip"><Text style={styles.bulkSkipText}>Skip</Text></TouchableOpacity>
-                        <TouchableOpacity onPress={bulkSend} style={styles.bulkSendBtn} testID="crm-bulk-send"><Ionicons name="logo-whatsapp" size={14} color="#fff" /><Text style={styles.bulkSendText}>Open &amp; mark wished →</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={bulkSend} style={styles.bulkSendBtn} testID="crm-bulk-send"><Ionicons name="logo-whatsapp" size={14} color="#fff" /><Text style={styles.bulkSendText}>Open &amp; confirm →</Text></TouchableOpacity>
                       </View>
                     </>
                   )}
@@ -2030,6 +2042,12 @@ function OccasionRow({ x, onMark }: { x: any; onMark?: (id: string, otype: strin
           ) : x.vip_tier === 'VIP' ? (
             <View style={[styles.occTier, { backgroundColor: '#EDE9FE', borderColor: '#C4B5FD' }]} testID="crm-tier-vip"><Ionicons name="star" size={9} color="#6D28D9" /><Text style={[styles.occTierTxt, { color: '#6D28D9' }]}>VIP</Text></View>
           ) : null}
+          {x.total_value > 0 ? (
+            <View style={[styles.occTier, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]} testID={`crm-spend-chip-${x.contact_id}`}><Ionicons name="wallet" size={9} color="#047857" /><Text style={[styles.occTierTxt, { color: '#047857' }]}>AED {Number(x.total_value).toLocaleString()} · {x.total_purchases || 0} visit{(x.total_purchases || 0) === 1 ? '' : 's'}</Text></View>
+          ) : null}
+          {x.is_priority_wish ? (
+            <View style={[styles.occTier, { backgroundColor: '#FDF2F8', borderColor: '#FBCFE8' }]} testID={`crm-priority-tag-${x.contact_id}`}><Ionicons name="sparkles" size={9} color="#BE185D" /><Text style={[styles.occTierTxt, { color: '#BE185D' }]}>Priority</Text></View>
+          ) : null}
         </View>
         {x.wished ? <Text style={styles.occWished} numberOfLines={1}>✓ Wished{x.wished_by_name ? ' by ' + x.wished_by_name : ''}</Text> : null}
         <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' + x.phone : ''}</Text>
@@ -2127,12 +2145,14 @@ function WishingReportCard({ today }: { today: any[] }) {
   );
 }
 
-function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void }) {
+function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vipOnly, onToggleVip }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void; vipOnly?: boolean; onToggleVip?: () => void }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
   const wished = data?.today_wished || 0;
   const pending = data?.today_pending ?? today.length;
-  const todayShown = needsOnly ? today.filter((x: any) => !x.wished) : today;
+  const vipF = (arr: any[]) => vipOnly ? arr.filter((x: any) => (x.vip_tier || '').trim()) : arr;
+  const todayShown = vipF(needsOnly ? today.filter((x: any) => !x.wished) : today);
+  const upShown = vipF(up);
   return (
     <View style={styles.section} testID="crm-occasions-view">
       <View style={styles.occHeaderCard}>
@@ -2141,6 +2161,10 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID="crm-occ-wished-count">{wished} wished</Text>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }} testID="crm-occ-pending-count">{pending} pending</Text>
+          <TouchableOpacity onPress={onToggleVip} style={[styles.occFilterChip, vipOnly && { backgroundColor: '#FEF3C7', borderColor: '#B45309' }]} testID="crm-occ-vip-toggle">
+            <Ionicons name="ribbon" size={11} color={vipOnly ? '#B45309' : '#64748B'} />
+            <Text style={[styles.occFilterChipText, vipOnly && { color: '#B45309' }]}>{vipOnly ? 'VIP/Elite ✓' : 'VIP/Elite only'}</Text>
+          </TouchableOpacity>
           <TouchableOpacity onPress={onToggleNeeds} style={[styles.occFilterChip, needsOnly && { backgroundColor: '#FEF2F2', borderColor: '#DC2626' }]} testID="crm-occ-needs-toggle">
             <Text style={[styles.occFilterChipText, needsOnly && { color: '#DC2626' }]}>{needsOnly ? 'Needs greeting ✓' : 'Needs greeting only'}</Text>
           </TouchableOpacity>
@@ -2151,10 +2175,10 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish }: {
         </View>
       </View>
       <WishingReportCard today={today} />
-      <Text style={styles.occSectionLabel}>Today ({todayShown.length}{needsOnly ? ' pending' : ''})</Text>
-      {todayShown.length === 0 ? <Text style={styles.emptyText}>{needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.'}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} />)}
-      <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({up.length})</Text>
-      {up.length === 0 ? <Text style={styles.emptyText}>Nothing coming up in the next 7 days.</Text> : up.map((x: any, i: number) => <OccasionRow key={`u${x.contact_id}${i}`} x={x} onMark={onMark} />)}
+      <Text style={styles.occSectionLabel}>Today ({todayShown.length}{needsOnly ? ' pending' : ''}{vipOnly ? ' VIP/Elite' : ''})</Text>
+      {todayShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && today.length ? 'No VIP/Elite customers to wish today.' : (needsOnly && today.length ? 'All done — everyone today has been wished! 🎉' : 'No birthdays or anniversaries today.')}</Text> : todayShown.map((x: any, i: number) => <OccasionRow key={`t${x.contact_id}${i}`} x={x} onMark={onMark} />)}
+      <Text style={[styles.occSectionLabel, { marginTop: 16 }]}>Next 7 days ({upShown.length}{vipOnly ? ' VIP/Elite' : ''})</Text>
+      {upShown.length === 0 ? <Text style={styles.emptyText}>{vipOnly && up.length ? 'No VIP/Elite customers coming up in the next 7 days.' : 'Nothing coming up in the next 7 days.'}</Text> : upShown.map((x: any, i: number) => <OccasionRow key={`u${x.contact_id}${i}`} x={x} onMark={onMark} />)}
       <View style={{ height: 60 }} />
     </View>
   );
