@@ -1512,6 +1512,13 @@ async def crm_update_settings(data: dict):
             update["milestone_gap"] = DEFAULT_MILESTONE_GAP
     if "offer_template" in data:
         update["offer_template"] = (str(data.get("offer_template") or "").strip() or DEFAULT_OFFER_TEMPLATE)[:1000]
+    for _wk, _dfh in (("wisher_nudge", 16), ("wisher_escalation", 18)):
+        if isinstance(data.get(_wk), dict):
+            _w = data[_wk]
+            update[_wk] = {
+                "enabled": bool(_w.get("enabled", True)),
+                "hour_uae": max(0, min(23, int(_w.get("hour_uae", _dfh) or _dfh))),
+            }
     update["updated_at"] = _now_iso()
     await db[SETTINGS_COL].update_one({"_id": "crm_settings"}, {"$set": update}, upsert=True)
 

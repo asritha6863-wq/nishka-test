@@ -2089,6 +2089,19 @@ async function crmShowSettingsModal() {
   html += '<button data-testid="crm-digest-send" onclick="crmSendDigestNow()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#334155;color:#fff;border:none;border-radius:8px;cursor:pointer">Send digest now</button></div>';
   html += '<div id="crm-digest-result" style="font-size:12px;color:#64748B;margin-top:8px"></div></div>';
 
+  var wn = s.wisher_nudge || {enabled:true,hour_uae:16};
+  var we = s.wisher_escalation || {enabled:true,hour_uae:18};
+  html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
+  html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:8px">Wisher Reminders <span style="font-size:11px;color:#94A3B8;font-weight:500">(VIP/Elite birthdays &amp; anniversaries)</span></div>';
+  html += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:6px"><input type="checkbox" id="set-wn-enabled" data-testid="set-wn-enabled" '+(wn.enabled!==false?'checked':'')+'> 1st nudge to the wishing team (in-app + email)</label>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><span style="font-size:13px;color:#444">Nudge at (UAE hour, 0&ndash;23)</span>'+num('set-wn-hour',(wn.hour_uae!=null?wn.hour_uae:16),0,23)+'</div>';
+  html += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:6px"><input type="checkbox" id="set-we-enabled" data-testid="set-we-enabled" '+(we.enabled!==false?'checked':'')+'> Escalate still-unwished to store directors + oversight</label>';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px;color:#444">Escalate at (UAE hour, 0&ndash;23)</span>'+num('set-we-hour',(we.hour_uae!=null?we.hour_uae:18),0,23)+'</div>';
+  html += '<div style="display:flex;gap:8px;margin-top:10px"><button data-testid="crm-esc-preview" onclick="crmPreviewEscalation()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#FEF2F2;color:#B91C1C;border:none;border-radius:8px;cursor:pointer">Preview escalation</button>';
+  html += '<button data-testid="crm-esc-send" onclick="crmSendEscalationNow()" style="padding:6px 12px;font-size:12px;font-weight:700;background:#334155;color:#fff;border:none;border-radius:8px;cursor:pointer">Send escalation now</button></div>';
+  html += '<div id="crm-esc-result" style="font-size:12px;color:#64748B;margin-top:8px"></div>';
+  html += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">The escalation is the stronger 2nd reminder (email + red in-app banner) for VIP/Elite still unwished by the escalation hour. Set the escalation hour after the nudge hour.</div></div>';
+
   var wt = s.wish_templates || {};
   html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
   html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:8px">Occasion Auto-Wish messages</div>';
@@ -2148,6 +2161,8 @@ async function crmSaveSettings() {
     score_cutoffs: {hot:gv('set-c-hot'),warm:gv('set-c-warm')},
     store_idle_days: {designs_sent:gv('set-i-designs_sent'),visit_scheduled:gv('set-i-visit_scheduled'),pricing:gv('set-i-pricing'),closing:gv('set-i-closing')},
     store_idle_digest: {enabled: document.getElementById('set-dg-enabled').checked, hour_uae: gv('set-dg-hour')},
+    wisher_nudge: {enabled: (document.getElementById('set-wn-enabled')||{}).checked, hour_uae: gv('set-wn-hour')},
+    wisher_escalation: {enabled: (document.getElementById('set-we-enabled')||{}).checked, hour_uae: gv('set-we-hour')},
     wish_templates: {
       birthday: (document.getElementById('set-wish-birthday')||{}).value || '',
       anniversary: (document.getElementById('set-wish-anniversary')||{}).value || '',
@@ -2172,6 +2187,26 @@ async function crmSaveSettings() {
     alert('Settings saved.' + (d.rescored ? ' Re-scored '+d.rescored+' lead(s).' : ''));
     await crmReload();
   } catch(e) { alert('Error: '+e.message); }
+}
+async function crmPreviewEscalation() {
+  const el = document.getElementById('crm-esc-result'); if (el) el.textContent = 'Loading…';
+  try {
+    const r = await fetch(API+'/crm/wisher-escalation/preview?employee_id='+encodeURIComponent(currentUser.employee_id));
+    const d = await r.json();
+    if (!r.ok) { if(el) el.textContent = 'Error: '+(d.detail||'Failed'); return; }
+    var recips = (d.recipients||[]).map(function(x){ return x.kind+' ('+x.branch+')'; }).join(', ') || 'none';
+    if (el) el.innerHTML = (d.total||0)+' still-unwished VIP/Elite across '+((d.stores||[]).length)+' store(s). Would alert: '+recips+'.';
+  } catch(e) { if(el) el.textContent = 'Error: '+e.message; }
+}
+async function crmSendEscalationNow() {
+  if(!confirm('Send the escalation email now to store directors + oversight?')) return;
+  const el = document.getElementById('crm-esc-result'); if (el) el.textContent = 'Sending…';
+  try {
+    const r = await fetch(API+'/crm/wisher-escalation/send-now', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({employee_id: currentUser.employee_id})});
+    const d = await r.json();
+    if (!r.ok) { if(el) el.textContent = 'Error: '+(d.detail||'Failed'); return; }
+    if (el) el.textContent = d.reason ? d.reason : ('Sent '+(d.sent||0)+' email(s) for '+(d.total||0)+' unwished VIP/Elite.');
+  } catch(e) { if(el) el.textContent = 'Error: '+e.message; }
 }
 async function crmPreviewDigest() {
   const el = document.getElementById('crm-digest-result'); if (el) el.textContent = 'Loading…';

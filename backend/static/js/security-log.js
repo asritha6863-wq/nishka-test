@@ -25,7 +25,63 @@ async function secLogLoad(c) {
     if (res.status === 403) { c.innerHTML = '<div class="card"><h3 style="color:#EF4444">Security Log</h3><p style="color:#B91C1C">You do not have access to security events.</p></div>'; return; }
     d = await res.json();
   } catch (e) { c.innerHTML = '<div class="card"><p style="color:red">Error: ' + secLogEsc(e.message) + '</p></div>'; return; }
+  // Config + repeat offenders (best-effort — don't block the table if they fail)
+  try { var cr = await fetch(API + '/security/config'); window._secCfg = cr.ok ? await cr.json() : {}; } catch (e) { window._secCfg = {}; }
+  try { var orr = await fetch(API + '/security/repeat-offenders?employee_id=' + encodeURIComponent(eid)); window._secOff = orr.ok ? await orr.json() : { offenders: [] }; } catch (e) { window._secOff = { offenders: [] }; }
   c.innerHTML = secLogHtml(d);
+}
+
+function secLogIsAdmin() {
+  try { return !!(currentUser && (currentUser.is_admin || currentUser.role === 'superadmin' || currentUser.role === 'admin')); } catch (e) { return false; }
+}
+function secLogOffendersHtml() {
+  var o = window._secOff || {}; var list = o.offenders || [];
+  if (!list.length) return '';
+  var h = '<div class="card" data-testid="sec-log-offenders" style="margin-bottom:14px;background:#FEF2F2;border:1px solid #FCA5A5;border-left:4px solid #DC2626">';
+  h += '<div style="font-weight:800;color:#B91C1C;font-size:13px;margin-bottom:6px"><i class="fas fa-user-shield" style="margin-right:6px"></i>Repeat offenders <span style="font-weight:500;color:#991B1B">(&ge; ' + o.threshold + ' attempts in ' + o.window_days + ' day(s))</span></div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:8px">';
+  list.forEach(function (r) { h += '<span style="background:#fff;border:1px solid #FCA5A5;border-radius:999px;padding:4px 10px;font-size:12px;color:#7F1D1D"><b>' + secLogEsc(r.name || r.employee_id) + '</b> · ' + r.count + ' attempts</span>'; });
+  h += '</div><div style="font-size:11px;color:#B91C1C;margin-top:8px">Oversight has been emailed. (Excludes "possible-capture" focus-loss events.)</div></div>';
+  return h;
+}
+function secLogSettingsHtml() {
+  if (!secLogIsAdmin()) return '';
+  var cfg = window._secCfg || {};
+  var op = (typeof cfg.watermark_opacity === 'number') ? cfg.watermark_opacity : 0.11;
+  var th = cfg.repeat_offender_threshold || 3;
+  var wd = cfg.repeat_offender_window_days || 7;
+  var on = cfg.screenshot_protection_enabled !== false;
+  var h = '<div class="card" data-testid="sec-log-settings" style="margin-bottom:14px;border-left:4px solid #6366F1">';
+  h += '<div style="font-weight:800;color:#4338CA;font-size:13px;margin-bottom:10px"><i class="fas fa-sliders" style="margin-right:6px"></i>Protection Settings <span style="font-weight:500;color:#94A3B8">(admin)</span></div>';
+  h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:12px"><input type="checkbox" id="sec-cfg-enabled" data-testid="sec-cfg-enabled" ' + (on ? 'checked' : '') + '> Screenshot protection ON (detect, blur, warn, log)</label>';
+  h += '<div style="margin-bottom:12px"><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:4px">Watermark strength: <span id="sec-cfg-op-val" style="color:#4338CA">' + Math.round(op * 100) + '%</span></label>';
+  h += '<input type="range" id="sec-cfg-opacity" data-testid="sec-cfg-opacity" min="3" max="40" value="' + Math.round(op * 100) + '" style="width:260px" oninput="document.getElementById(\'sec-cfg-op-val\').textContent=this.value+\'%\'"></div>';
+  h += '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">';
+  h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Alert after (attempts)</label><input type="number" id="sec-cfg-threshold" data-testid="sec-cfg-threshold" value="' + th + '" min="1" max="50" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
+  h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Within (days)</label><input type="number" id="sec-cfg-window" data-testid="sec-cfg-window" value="' + wd + '" min="1" max="90" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
+  h += '</div>';
+  h += '<button class="btn btn-primary" data-testid="sec-cfg-save" onclick="secSaveConfig()">Save protection settings</button>';
+  h += '<span id="sec-cfg-msg" style="font-size:12px;margin-left:10px"></span>';
+  h += '</div>';
+  return h;
+}
+async function secSaveConfig() {
+  var eid = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+  var body = {
+    employee_id: eid,
+    enabled: (document.getElementById('sec-cfg-enabled') || {}).checked,
+    watermark_opacity: (parseInt((document.getElementById('sec-cfg-opacity') || {}).value, 10) || 11) / 100,
+    repeat_offender_threshold: parseInt((document.getElementById('sec-cfg-threshold') || {}).value, 10) || 3,
+    repeat_offender_window_days: parseInt((document.getElementById('sec-cfg-window') || {}).value, 10) || 7
+  };
+  var msg = document.getElementById('sec-cfg-msg');
+  try {
+    var res = await fetch(API + '/security/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await res.json();
+    if (!res.ok) { if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Error: ' + (d.detail || 'Failed'); } return; }
+    if (msg) { msg.style.color = '#10B981'; msg.textContent = 'Saved. Watermark updates on next page load.'; }
+    window._secCfg = d;
+  } catch (e) { if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Error: ' + e.message; } }
 }
 
 function secLogEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
@@ -40,7 +96,7 @@ function secLogHtml(d) {
   var rows = d.attempts || [];
   var methodOpts = ['<option value="">All methods</option>'].concat((d.methods || []).map(function (m) { return '<option value="' + secLogEsc(m) + '"' + (_secLog.method === m ? ' selected' : '') + '>' + secLogEsc(m) + '</option>'; })).join('');
   var platOpts = ['<option value="">All platforms</option>'].concat((d.platforms || []).map(function (p) { return '<option value="' + secLogEsc(p) + '"' + (_secLog.platform === p ? ' selected' : '') + '>' + secLogEsc(p) + '</option>'; })).join('');
-  var h = '<div class="card" data-testid="security-log-page" style="border-left:4px solid #EF4444">';
+  var h = secLogOffendersHtml() + secLogSettingsHtml() + '<div class="card" data-testid="security-log-page" style="border-left:4px solid #EF4444">';
   h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:6px">';
   h += '<div><h3 style="color:#EF4444;margin:0 0 2px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><div style="font-size:12px;color:#888">Blocked screenshot / capture attempts · <b>' + (d.total_all || 0) + '</b> total · <b style="color:#EF4444">' + (d.last_24h || 0) + '</b> in last 24h.</div></div>';
   h += '<button class="btn" onclick="secLogExport()" data-testid="sec-log-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';

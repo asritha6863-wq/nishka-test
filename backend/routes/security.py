@@ -44,13 +44,23 @@ async def _can_view_security(employee_id: str) -> bool:
     ))
 
 
+def _cfg_out(doc: dict) -> dict:
+    return {
+        "screenshot_protection_enabled": doc.get("enabled", True),
+        "blur_on_detect": doc.get("blur_on_detect", True),
+        "watermark": doc.get("watermark", True),
+        "watermark_opacity": float(doc.get("watermark_opacity", 0.11)),
+        "repeat_offender_threshold": int(doc.get("repeat_offender_threshold", 3)),
+        "repeat_offender_window_days": int(doc.get("repeat_offender_window_days", 7)),
+    }
+
+
 @router.get("/config")
 async def get_security_config():
-    """Whether screenshot protection is on (drives client-side detection)."""
+    """Client-side protection settings: on/off, blur, watermark + strength, and
+    the repeat-offender alert threshold/window."""
     doc = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
-    return {"screenshot_protection_enabled": doc.get("enabled", True),
-            "blur_on_detect": doc.get("blur_on_detect", True),
-            "watermark": doc.get("watermark", True)}
+    return _cfg_out(doc)
 
 
 @router.put("/config")
@@ -61,10 +71,24 @@ async def set_security_config(data: dict):
     for k in ("enabled", "blur_on_detect", "watermark"):
         if k in data:
             upd[k] = bool(data[k])
+    if "watermark_opacity" in data:
+        try:
+            upd["watermark_opacity"] = max(0.03, min(0.4, round(float(data["watermark_opacity"]), 3)))
+        except (TypeError, ValueError):
+            pass
+    if "repeat_offender_threshold" in data:
+        try:
+            upd["repeat_offender_threshold"] = max(1, min(50, int(data["repeat_offender_threshold"])))
+        except (TypeError, ValueError):
+            pass
+    if "repeat_offender_window_days" in data:
+        try:
+            upd["repeat_offender_window_days"] = max(1, min(90, int(data["repeat_offender_window_days"])))
+        except (TypeError, ValueError):
+            pass
     await db[SETTINGS_COL].update_one({"key": _CFG_KEY}, {"$set": upd}, upsert=True)
     doc = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
-    return {"success": True, "screenshot_protection_enabled": doc.get("enabled", True),
-            "blur_on_detect": doc.get("blur_on_detect", True), "watermark": doc.get("watermark", True)}
+    return {"success": True, **_cfg_out(doc)}
 
 
 @router.post("/screenshot-attempt")
@@ -88,7 +112,79 @@ async def log_screenshot_attempt(data: dict, request: Request):
     }
     await db[EVENTS_COL].insert_one(ev)
     ev.pop("_id", None)
+    if ev["method"] != "possible-capture" and eid:
+        try:
+            await _check_repeat_offender(eid, ev["name"])
+        except Exception:
+            pass
     return {"logged": True}
+
+
+async def _check_repeat_offender(eid: str, name: str):
+    """If a person crosses the configured screenshot-attempt threshold within the
+    window, record a repeat_offender_alert (once/day per person) and email
+    oversight. 'possible-capture' (focus-loss) events are NOT counted — only real
+    detected attempts. Email is suppressed in the SAFETY_MODE preview."""
+    cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
+    threshold = int(cfg.get("repeat_offender_threshold", 3))
+    window_days = int(cfg.get("repeat_offender_window_days", 7))
+    since = (datetime.now(timezone.utc) + timedelta(hours=4) - timedelta(days=window_days)).isoformat()
+    count = await db[EVENTS_COL].count_documents({
+        "type": "screenshot_attempt", "employee_id": eid,
+        "method": {"$ne": "possible-capture"}, "at": {"$gte": since},
+    })
+    if count < threshold:
+        return
+    day_key = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
+    if await db[EVENTS_COL].find_one({"type": "repeat_offender_alert", "employee_id": eid, "day_key": day_key}):
+        return  # already alerted for this person today
+    await db[EVENTS_COL].insert_one({
+        "type": "repeat_offender_alert", "employee_id": eid, "name": name or eid,
+        "count": count, "window_days": window_days, "threshold": threshold,
+        "day_key": day_key, "at": _now_iso(),
+    })
+    try:
+        from routes.crm_wishing_report_scheduler import _oversight_emails
+        from routes.email_service import send_email
+        emails = await _oversight_emails()
+        if emails:
+            subj = f"[Nishka] Security alert \u2014 {name} ({eid}) hit {count} screenshot attempts"
+            html = (
+                "<div style='font-family:Arial,sans-serif;color:#1F2937'>"
+                "<h2 style='color:#B91C1C'>Repeat screenshot attempts</h2>"
+                f"<p><b>{name}</b> (ID {eid}) has <b>{count}</b> detected screenshot / capture attempts "
+                f"in the last {window_days} day(s), crossing the alert threshold of {threshold}.</p>"
+                "<p>Open the <b>Security Log</b> in the admin portal to review the attempts.</p></div>"
+            )
+            await send_email(emails, subj, html)
+    except Exception:
+        pass
+
+
+@router.get("/repeat-offenders")
+async def repeat_offenders(employee_id: str = Query(...)):
+    """Admins + directors — staff who crossed the screenshot-attempt threshold in
+    the window (drives the Security Log 'repeat offenders' banner)."""
+    if not await _can_view_security(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
+    threshold = int(cfg.get("repeat_offender_threshold", 3))
+    window_days = int(cfg.get("repeat_offender_window_days", 7))
+    since = (datetime.now(timezone.utc) + timedelta(hours=4) - timedelta(days=window_days)).isoformat()
+    pipeline = [
+        {"$match": {"type": "screenshot_attempt", "method": {"$ne": "possible-capture"},
+                    "at": {"$gte": since}, "employee_id": {"$nin": ["", None]}}},
+        {"$group": {"_id": "$employee_id", "name": {"$first": "$name"},
+                    "count": {"$sum": 1}, "last_at": {"$max": "$at"}}},
+        {"$match": {"count": {"$gte": threshold}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 200},
+    ]
+    rows = await db[EVENTS_COL].aggregate(pipeline).to_list(200)
+    return {
+        "offenders": [{"employee_id": r["_id"], "name": r.get("name"), "count": r["count"], "last_at": r.get("last_at")} for r in rows],
+        "threshold": threshold, "window_days": window_days,
+    }
 
 
 @router.get("/screenshot-attempts")

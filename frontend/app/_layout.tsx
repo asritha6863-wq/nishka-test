@@ -90,6 +90,7 @@ function RootLayoutInner() {
   const [ssEnabled, setSsEnabled] = useState(true);
   const [ssWarn, setSsWarn] = useState(false);
   const [ssBlur, setSsBlur] = useState(false);
+  const [wmOpacity, setWmOpacity] = useState(0.11);
 
   const apiBase = process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '';
 
@@ -98,7 +99,11 @@ function RootLayoutInner() {
     (async () => {
       try {
         const r = await fetch(`${apiBase}/api/security/config`);
-        if (r.ok) { const d = await r.json(); setSsEnabled(d.screenshot_protection_enabled !== false); }
+        if (r.ok) {
+          const d = await r.json();
+          setSsEnabled(d.screenshot_protection_enabled !== false);
+          if (typeof d.watermark_opacity === 'number') setWmOpacity(d.watermark_opacity);
+        }
       } catch { /* default on */ }
     })();
   }, []);
@@ -130,11 +135,12 @@ function RootLayoutInner() {
   // likely capture in the Security Log. The visible watermark does the rest.
   const lastCaptureLogRef = useRef(0);
   const logPossibleCapture = useCallback(() => {
+    if (!user?.employee_id) return;   // only log when we know WHO was on screen
     const now = Date.now();
     if (now - lastCaptureLogRef.current < 20000) return;
     lastCaptureLogRef.current = now;
     postScreenshotEvent('possible-capture');
-  }, [postScreenshotEvent]);
+  }, [postScreenshotEvent, user]);
   
   // Load Ionicons font
   const [fontsLoaded, fontError] = useFonts({
@@ -328,7 +334,7 @@ function RootLayoutInner() {
       {Platform.OS === 'web' && user && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">
           {Array.from({ length: 96 }).map((_, i) => (
-            <Text key={i} style={styles.wmTile} numberOfLines={1}>
+            <Text key={i} style={[styles.wmTile, { opacity: wmOpacity }]} numberOfLines={1}>
               {user.employee_id} · {user.display_name || user.name} · {formatTimestamp()}
             </Text>
           ))}

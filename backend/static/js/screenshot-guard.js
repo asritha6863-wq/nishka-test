@@ -5,6 +5,7 @@
 (function () {
   var API_BASE = (typeof API !== 'undefined' && API) ? API : '';
   var enabled = true;
+  var wmOpacity = 0.11;
 
   function eid() {
     try { return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) ? currentUser.employee_id : ''; } catch (e) { return ''; }
@@ -90,7 +91,7 @@
       document.body.appendChild(wm);
     }
     wm.setAttribute('data-label', label);
-    var cell = '<span style="width:320px;text-align:center;margin:30px 8px;font:700 11px sans-serif;letter-spacing:.5px;color:#7A7A7A;opacity:.11;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + label + '</span>';
+    var cell = '<span style="width:320px;text-align:center;margin:30px 8px;font:700 11px sans-serif;letter-spacing:.5px;color:#7A7A7A;opacity:' + wmOpacity + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + label + '</span>';
     var cells = ''; for (var i = 0; i < 120; i++) cells += cell;
     wm.innerHTML = cells;
   }
@@ -127,6 +128,7 @@
   // Honour the admin toggle, then arm.
   try {
     fetch(API_BASE + '/api/security/config').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (d && typeof d.watermark_opacity === 'number') wmOpacity = d.watermark_opacity;
       if (d && d.screenshot_protection_enabled === false) { enabled = false; return; }
       start();
     }).catch(function () { start(); });
