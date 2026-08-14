@@ -32,6 +32,18 @@ LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB per design photo
 
+
+async def ensure_crm_indexes():
+    """Indexes for the occasion/wishing queries (dob_md / special_day_md scans)."""
+    try:
+        await db[CONTACTS_COL].create_index("dob_md", name="dob_md_idx", background=True)
+        await db[CONTACTS_COL].create_index("special_day_md", name="special_day_md_idx", background=True)
+        await db[CONTACTS_COL].create_index([("vip_tier", 1), ("dob_md", 1)], name="vip_dob_idx", background=True)
+        await db[CONTACTS_COL].create_index([("vip_tier", 1), ("special_day_md", 1)], name="vip_special_idx", background=True)
+    except Exception:
+        pass
+
+
 DEFAULT_WISH_TEMPLATES = {
     "birthday": "Dear {name}, warmest birthday wishes from all of us at Nishka Jewellery! 🎉 May your day sparkle as bright as you do. We'd love to welcome you to the store for a special treat.",
     "anniversary": "Dear {name}, happy anniversary from Nishka Jewellery! 💛 Wishing you many more years of togetherness — come celebrate with something special from us.",
@@ -818,6 +830,55 @@ async def crm_wishing_report(employee_id: str = Query(None)):
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
     return await compute_wishing_report(sf or None)
+
+
+async def compute_vip_nudge(scope_filter=None):
+    """Today's VIP/Elite customers whose birthday/anniversary is TODAY and who are
+    still NOT wished — grouped by store. Used by the afternoon Wisher Nudge (in-app
+    banner + email) so no valued customer is missed."""
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    today = now.date()
+    md = f"{today.month:02d}-{today.day:02d}"
+    year = str(today.year)
+    occ_q = {"$or": [{"dob_md": md}, {"special_day_md": md}], "vip_tier": {"$in": ["VIP", "Elite"]}}
+    q = {"$and": [occ_q, scope_filter]} if scope_filter else occ_q
+    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    rank = {"Elite": 0, "VIP": 1}
+    items, stores = [], {}
+    for c in contacts:
+        for occ_md, otype in [(c.get("dob_md"), "birthday"), (c.get("special_day_md"), "anniversary")]:
+            if occ_md != md:
+                continue
+            if (((c.get("wished") or {}).get(otype) or {}).get(year) or {}):
+                continue  # already wished
+            entry = {"contact_id": c.get("contact_id"), "name": c.get("name"),
+                     "vip_tier": c.get("vip_tier"), "occasion_type": otype,
+                     "branch": c.get("branch") or ""}
+            items.append(entry)
+            stores.setdefault(c.get("branch") or "—", []).append(entry)
+    items.sort(key=lambda x: (rank.get(x["vip_tier"] or "", 2), x["name"] or ""))
+    store_list = [{"branch": b, "count": len(v),
+                   "items": sorted(v, key=lambda x: (rank.get(x["vip_tier"] or "", 2), x["name"] or ""))}
+                  for b, v in stores.items()]
+    store_list.sort(key=lambda s: -s["count"])
+    return {"items": items, "total": len(items), "stores": store_list, "date": today.isoformat()}
+
+
+@router.get("/wisher-nudge")
+async def crm_wisher_nudge(employee_id: str = Query(None)):
+    """In-app afternoon nudge — this caller's still-unwished VIP/Elite occasions today.
+    `nudge_active` turns on from the configured hour (default 16:00 UAE)."""
+    scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
+    settings = await get_crm_settings()
+    cfg = settings.get("wisher_nudge") or {}
+    hour = int(cfg.get("hour_uae", 16))
+    data = await compute_vip_nudge(sf or None)
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    data["nudge_active"] = bool(cfg.get("enabled", True)) and now.hour >= hour and data["total"] > 0
+    data["nudge_hour"] = hour
+    return data
+
 
 
 @router.get("/wisher-leaderboard")

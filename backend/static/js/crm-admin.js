@@ -52,6 +52,7 @@ let _crmFollowupsDue = null;
 let _crmOccasions = null;
 let _crmMissed = null;
 let _crmWisherLb = null;
+let _crmNudge = null;
 // Contacts server-side search + paging
 let _crmContactSearch = '';
 let _crmContactOccasion = '';
@@ -102,6 +103,7 @@ async function _crmLoadExtras() {
     try { _crmOccasions = await occRes.json(); } catch(e) { _crmOccasions = null; }
     try { const mRes = await fetch(API+'/crm/occasions/missed?employee_id='+eid+'&days=3'); _crmMissed = await mRes.json(); } catch(e) { _crmMissed = null; }
     try { const wlRes = await fetch(API+'/crm/wisher-leaderboard?employee_id='+eid); _crmWisherLb = await wlRes.json(); } catch(e) { _crmWisherLb = null; }
+    try { const ndRes = await fetch(API+'/crm/wisher-nudge?employee_id='+eid); _crmNudge = await ndRes.json(); } catch(e) { _crmNudge = null; }
     try {
       const [msRes, vlbRes] = await Promise.all([
         fetch(API+'/crm/milestones?employee_id='+eid),
@@ -1121,11 +1123,10 @@ function crmCallOutcome(contactId, otype) {
     var ex = document.getElementById('crm-call-outcome-modal'); if (ex) ex.remove();
     var h = '<div id="crm-call-outcome-modal" data-testid="crm-call-outcome-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">';
     h += '<div style="background:#fff;border-radius:14px;width:380px;max-width:92vw;padding:22px">';
-    h += '<h3 style="margin-bottom:6px;color:#1A1A2E;font-size:16px"><i class="fas fa-phone" style="margin-right:6px;color:#3B82F6"></i>Call outcome</h3>';
-    h += '<div style="font-size:13px;color:#64748B;margin-bottom:16px">Did you reach <b>'+name+'</b> to wish them?</div>';
-    h += '<button data-testid="crm-call-reached" onclick="crmCallAttempt(\''+contactId+'\',\''+otype+'\',\'reached\')" style="width:100%;padding:11px;margin-bottom:8px;border:none;border-radius:9px;background:#16A34A;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fas fa-check" style="margin-right:6px"></i>Reached &amp; wished</button>';
+    h += '<h3 style="margin-bottom:6px;color:#1A1A2E;font-size:16px"><i class="fas fa-phone" style="margin-right:6px;color:#3B82F6"></i>Call to <b>'+name+'</b></h3>';
+    h += '<div style="font-size:13px;color:#64748B;margin-bottom:16px">Calling doesn\'t mark the wish — tap the green <b>Mark</b> tick when you\'ve actually wished them. If the call didn\'t connect, log it below.</div>';
     h += '<button data-testid="crm-call-noanswer" onclick="crmCallAttempt(\''+contactId+'\',\''+otype+'\',\'no_answer\')" style="width:100%;padding:11px;margin-bottom:8px;border:1px solid #FED7AA;border-radius:9px;background:#FFF7ED;color:#C2410C;font-weight:800;font-size:13px;cursor:pointer"><i class="fas fa-phone-slash" style="margin-right:6px"></i>No answer / didn\'t connect</button>';
-    h += '<button data-testid="crm-call-cancel" onclick="var m=document.getElementById(\'crm-call-outcome-modal\');if(m)m.remove()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#555;font-weight:700;font-size:13px;cursor:pointer">Cancel</button>';
+    h += '<button data-testid="crm-call-cancel" onclick="var m=document.getElementById(\'crm-call-outcome-modal\');if(m)m.remove()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#555;font-weight:700;font-size:13px;cursor:pointer">Close</button>';
     h += '</div></div>';
     document.body.insertAdjacentHTML('beforeend', h);
   }, 450);
@@ -1187,11 +1188,11 @@ function crmOccasionRow(x) {
   var h = '<tr data-testid="crm-occasion-row-'+x.contact_id+'" style="border-top:1px solid #F1E8EC;'+(x.wished?'background:#F0FDF4':'')+'">';
   h += '<td style="padding:8px"><div style="font-weight:700;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+crmPriorityTag(x)+crmTriedTag(x)+(x.wished?' <span style="color:#16A34A;font-size:11px;font-weight:700">✓ Wished'+(x.wished_by_name?' by '+x.wished_by_name:'')+'</span>':'')+'</div><div style="font-size:11px;color:#94A3B8">'+(x.branch||'—')+(x.nationality?' · '+x.nationality:(x.city?' · '+x.city:''))+'</div></td>';
   h += '<td style="padding:8px"><span style="background:'+col+'18;color:'+col+';border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700"><i class="fas '+icon+'" style="margin-right:5px"></i>'+(isB?'Birthday':'Anniversary')+'</span></td>';
-  h += '<td style="padding:8px;font-size:12px;color:#555">'+(x.phone||'-')+'</td>';
+  h += '<td style="padding:8px;font-size:12px;color:#94A3B8"><i class="fas fa-eye-slash" style="margin-right:4px;opacity:0.6"></i><span data-testid="crm-occasion-phone-hidden-'+x.contact_id+'">Tap Call/Wish to reveal</span></td>';
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
   h += '<td style="padding:8px;text-align:right;white-space:nowrap">';
   if (tel) h += '<a href="tel:'+tel+'" onclick="crmCallOutcome('+cid+')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
-  if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmConfirmWish('+cid+',\'whatsapp\')" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
+  if (wa) h += '<a href="'+wa+'" target="_blank" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
   h += '<button onclick="crmToggleWished(\''+x.contact_id+'\',\''+x.occasion_type+'\',\''+(x.wished?'true':'false')+'\')" data-testid="crm-occasion-wished-'+x.contact_id+'" title="'+(x.wished?'Mark as not wished':'Mark as wished')+'" style="background:'+(x.wished?'#16A34A':'#fff')+';color:'+(x.wished?'#fff':'#16A34A')+';border:1px solid #16A34A;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-check" style="margin-right:3px"></i>'+(x.wished?'Wished':'Mark')+'</button>';
   h += '</td>';
   h += '</tr>';
@@ -1648,8 +1649,9 @@ function crmOccasionsView() {
   var todayShown = _vipF(_crmOccNeedsOnly ? today.filter(function(x){ return !x.wished; }) : today);
   var upShown = _vipF(up);
   var h = '<div data-testid="crm-occasions-view">';
+  h += crmNudgeBanner();
   h += '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">';
-  h += '<div><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Tap Call or Wish, then confirm you sent it to mark the customer as wished. Or use Mark to set it manually.</div></div>';
+  h += '<div><h3 style="font-size:15px;color:#C04365;margin-bottom:4px"><i class="fas fa-gift" style="margin-right:6px;color:#A855F7"></i>Reach out today</h3><div style="font-size:12px;color:#888">Customer birthdays &amp; anniversaries — today and the next 7 days. Numbers stay hidden; tap Call or Wish to reach them. Calling/WhatsApp never marks the wish — tap the green <b>Mark</b> tick only after you\'ve actually wished them.</div></div>';
   h += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   h += '<span data-testid="crm-occ-wished-count" style="font-size:12px;color:#16A34A;font-weight:700">'+wishedCount+' wished</span><span style="color:#ccc">·</span><span data-testid="crm-occ-pending-count" style="font-size:12px;color:#DC2626;font-weight:700">'+pendingCount+' pending</span>';
   h += '<button data-testid="crm-occ-vip-toggle" onclick="_crmOccVipOnly=!_crmOccVipOnly;crmRenderPage(document.getElementById(\'content\'))" style="padding:6px 12px;font-size:12px;font-weight:700;border-radius:7px;border:1px solid '+(_crmOccVipOnly?'#B45309':'#ddd')+';background:'+(_crmOccVipOnly?'#FEF3C7':'#fff')+';color:'+(_crmOccVipOnly?'#B45309':'#555')+';cursor:pointer"><i class="fas fa-crown" style="margin-right:5px"></i>'+(_crmOccVipOnly?'Showing VIP/Elite':'VIP/Elite only')+'</button>';
@@ -1667,6 +1669,18 @@ function crmOccasionsView() {
   if (upShown.length === 0) h += '<p style="color:#999;font-size:13px">'+(_crmOccVipOnly && up.length ? 'No VIP/Elite customers coming up in the next 7 days.' : 'Nothing coming up in the next 7 days.')+'</p>';
   else { h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'; upShown.forEach(function(x){ h += crmOccasionRow(x); }); h += '</tbody></table>'; }
   h += '</div></div>';
+  return h;
+}
+
+// pt.151 — Wisher Nudge banner: afternoon reminder for still-unwished VIP/Elite.
+function crmNudgeBanner() {
+  var n = _crmNudge;
+  if (!n || !n.nudge_active || !(n.total > 0)) return '';
+  var names = (n.items || []).slice(0, 6).map(function(x){ return x.name; }).join(', ');
+  var more = (n.items || []).length > 6 ? ' +' + ((n.items || []).length - 6) + ' more' : '';
+  var h = '<div class="card" data-testid="crm-wisher-nudge" style="margin-bottom:16px;background:#FFFBEB;border:1px solid #FDE68A;border-left:4px solid #F59E0B">';
+  h += '<div style="display:flex;align-items:center;gap:8px;color:#B45309;font-weight:800;font-size:13px;margin-bottom:4px"><i class="fas fa-bell"></i>Wisher nudge — ' + n.total + ' VIP/Elite still to wish today</div>';
+  h += '<div style="font-size:12px;color:#92400E">Please reach out before end of day: ' + names + more + '</div></div>';
   return h;
 }
 
@@ -1742,7 +1756,7 @@ function crmBulkRender() {
   var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:14px;margin-bottom:12px">';
   h += '<div style="font-size:12px;color:#15803D;font-weight:700;margin-bottom:6px" data-testid="crm-bulk-progress">Customer '+(_crmBulkIdx+1)+' of '+q.length+' pending</div>';
   h += '<div style="font-weight:800;font-size:15px;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+'</div>';
-  h += '<div style="font-size:12px;color:#64748B;margin-bottom:8px">'+(x.branch||'—')+' · '+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+' · '+(x.phone||'')+(x.is_priority_wish?' · <span style="color:#BE185D;font-weight:700">Priority greeting</span>':'')+'</div>';
+  h += '<div style="font-size:12px;color:#64748B;margin-bottom:8px">'+(x.branch||'—')+' · '+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+(x.is_priority_wish?' · <span style="color:#BE185D;font-weight:700">Priority greeting</span>':'')+'</div>';
   h += '<div style="font-size:12px;color:#334155;background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:8px;white-space:pre-wrap">'+(x.wish_message||'').replace(/</g,'&lt;')+'</div>';
   h += '</div>';
   h += '<div style="display:flex;gap:8px">';

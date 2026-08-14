@@ -86,6 +86,39 @@ function RootLayoutInner() {
   const user = useAuthStore((state) => state.user);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [safetyMode, setSafetyMode] = useState(false);
+  // pt.150 — screenshot protection state
+  const [ssEnabled, setSsEnabled] = useState(true);
+  const [ssWarn, setSsWarn] = useState(false);
+  const [ssBlur, setSsBlur] = useState(false);
+
+  const apiBase = process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '';
+
+  // Load whether screenshot protection is enabled (admin toggle)
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await fetch(`${apiBase}/api/security/config`);
+        if (r.ok) { const d = await r.json(); setSsEnabled(d.screenshot_protection_enabled !== false); }
+      } catch { /* default on */ }
+    })();
+  }, []);
+
+  // Notify + blur + log a detected screenshot/capture attempt
+  const notifyScreenshot = useCallback((method: string) => {
+    setSsWarn(true); setSsBlur(true);
+    setTimeout(() => setSsWarn(false), 3500);
+    setTimeout(() => setSsBlur(false), 1000);
+    try {
+      fetch(`${apiBase}/api/security/screenshot-attempt`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_id: user?.employee_id || '', name: user?.name || '',
+          method, platform: Platform.OS,
+          page: (Platform.OS === 'web' && typeof window !== 'undefined') ? window.location.pathname : 'app',
+        }),
+      }).catch(() => {});
+    } catch { /* silent */ }
+  }, [user]);
   
   // Load Ionicons font
   const [fontsLoaded, fontError] = useFonts({
@@ -112,69 +145,71 @@ function RootLayoutInner() {
     })();
   }, []);
 
-  // Screenshot Prevention for Mobile (Android & iOS)
+  // Screenshot Prevention for Mobile (Android & iOS) — real native detection
   useEffect(() => {
-    if (Platform.OS !== 'web') {
-      const enableProtection = async () => {
-        try {
-          await ScreenCapture.preventScreenCaptureAsync();
-          console.log('Screenshot protection enabled');
-        } catch (error) {
-          console.log('Screen capture prevention not available:', error);
-        }
-      };
-      enableProtection();
-
-      // Listen for screenshot attempts
+    if (Platform.OS !== 'web' && ssEnabled) {
+      (async () => {
+        try { await ScreenCapture.preventScreenCaptureAsync(); } catch { /* not available */ }
+      })();
       const subscription = ScreenCapture.addScreenshotListener(() => {
-        console.log('Screenshot attempt blocked!');
+        notifyScreenshot('native-screenshot');
       });
-
       return () => {
-        ScreenCapture.allowScreenCaptureAsync();
+        ScreenCapture.allowScreenCaptureAsync().catch(() => {});
         subscription.remove();
       };
     }
-  }, []);
+  }, [ssEnabled, notifyScreenshot]);
 
-  // Web protection: Disable right-click, print, etc.
+  // Web protection: detect PrintScreen / print / save / right-click / copy + blur on focus loss
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      // Disable right-click
-      const handleContextMenu = (e: Event) => {
-        e.preventDefault();
-        return false;
-      };
+    if (Platform.OS === 'web' && ssEnabled) {
+      const handleContextMenu = (e: Event) => { e.preventDefault(); notifyScreenshot('right-click'); return false; };
       document.addEventListener('contextmenu', handleContextMenu);
 
-      // Disable print & PrintScreen
       const handleKeyDown = (e: KeyboardEvent) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
-          e.preventDefault();
-          alert('Printing is disabled for security reasons.');
-        }
+        const k = (e.key || '').toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && k === 'p') { e.preventDefault(); notifyScreenshot('print'); }
+        else if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); notifyScreenshot('save-page'); }
+        else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === 's' || k === '3' || k === '4' || k === '5')) { e.preventDefault(); notifyScreenshot('screenshot-shortcut'); }
+        else if (e.key === 'PrintScreen' || k === 'printscreen') { notifyScreenshot('printscreen'); }
+      };
+      const handleKeyUp = (e: KeyboardEvent) => {
         if (e.key === 'PrintScreen') {
-          e.preventDefault();
+          // PrintScreen already captured; blank the clipboard best-effort + warn.
+          try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText('').catch(() => {}); } catch { /* ignore */ }
+          notifyScreenshot('printscreen');
         }
       };
       document.addEventListener('keydown', handleKeyDown);
+      document.addEventListener('keyup', handleKeyUp);
 
-      // Add print protection CSS
+      // Hide content whenever the window loses focus (a common moment for external
+      // screenshot / snipping tools). Clears the instant focus returns.
+      const onHide = () => setSsBlur(true);
+      const onShow = () => setSsBlur(false);
+      window.addEventListener('blur', onHide);
+      window.addEventListener('focus', onShow);
+      const onVis = () => { if (document.hidden) setSsBlur(true); else setSsBlur(false); };
+      document.addEventListener('visibilitychange', onVis);
+
       const style = document.createElement('style');
-      style.innerHTML = `
-        @media print {
-          body { display: none !important; }
-        }
-      `;
+      style.innerHTML = `@media print { body { display: none !important; } }
+        * { -webkit-user-select: none; user-select: none; }
+        input, textarea { -webkit-user-select: text; user-select: text; }`;
       document.head.appendChild(style);
 
       return () => {
         document.removeEventListener('contextmenu', handleContextMenu);
         document.removeEventListener('keydown', handleKeyDown);
-        document.head.removeChild(style);
+        document.removeEventListener('keyup', handleKeyUp);
+        window.removeEventListener('blur', onHide);
+        window.removeEventListener('focus', onShow);
+        document.removeEventListener('visibilitychange', onVis);
+        if (style.parentNode) document.head.removeChild(style);
       };
     }
-  }, []);
+  }, [ssEnabled, notifyScreenshot]);
 
   // Update watermark timestamp every minute
   useEffect(() => {
@@ -249,6 +284,20 @@ function RootLayoutInner() {
 
       {/* Enforces global forced re-login (session epoch) + 60-min idle logout */}
       <SessionGuard />
+
+      {/* pt.150 — screenshot deterrent: blur overlay + "not allowed" warning */}
+      {ssEnabled && ssBlur && (
+        <View style={ssStyles.blurOverlay} pointerEvents="none">
+          <Ionicons name="eye-off" size={40} color="#fff" />
+          <Text style={ssStyles.blurText}>Protected content</Text>
+        </View>
+      )}
+      {ssEnabled && ssWarn && (
+        <View style={ssStyles.warnBanner} pointerEvents="none">
+          <Ionicons name="warning" size={16} color="#fff" />
+          <Text style={ssStyles.warnText}>Screenshots are not allowed. This attempt has been logged.</Text>
+        </View>
+      )}
       
       {/* Safety Mode banner — only shown in preview environment */}
       {safetyMode && (
@@ -350,6 +399,22 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 });
+
+const ssStyles = StyleSheet.create({
+  blurOverlay: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(10,10,20,0.92)', alignItems: 'center', justifyContent: 'center',
+    zIndex: 100000,
+  },
+  blurText: { color: '#fff', fontSize: 15, fontWeight: '700', marginTop: 10, letterSpacing: 0.5 },
+  warnBanner: {
+    position: 'absolute', top: 0, left: 0, right: 0,
+    backgroundColor: '#B91C1C', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 8, paddingVertical: 10, paddingHorizontal: 14, zIndex: 100001,
+  },
+  warnText: { color: '#fff', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
+});
+
 
 const blockStyles = StyleSheet.create({
   wrap: {

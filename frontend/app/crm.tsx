@@ -452,6 +452,7 @@ export default function CRMPage() {
   const [occasions, setOccasions] = useState<any>(null);
   const [missed, setMissed] = useState<any>(null);
   const [wisherLb, setWisherLb] = useState<any>(null);
+  const [nudge, setNudge] = useState<any>(null);
   const [callOutcome, setCallOutcome] = useState<{ contactId: string; otype: string; name: string } | null>(null);
   const [occNeedsOnly, setOccNeedsOnly] = useState(false);
   const [occVipOnly, setOccVipOnly] = useState(false);
@@ -560,6 +561,7 @@ export default function CRMPage() {
       setOccasions(occRes.data);
       try { const mRes = await api.get(`/crm/occasions/missed?days=3${q ? '&' + q : ''}`); setMissed(mRes.data); } catch { setMissed(null); }
       try { const wlRes = await api.get(`/crm/wisher-leaderboard${q ? '?' + q : ''}`); setWisherLb(wlRes.data); } catch { setWisherLb(null); }
+      try { const nRes = await api.get(`/crm/wisher-nudge${q ? '?' + q : ''}`); setNudge(nRes.data); } catch { setNudge(null); }
 
       // Wishing-only executives get ONLY the Occasions view — skip the
       // dashboard / leads / contacts directory fetches entirely (also avoids the
@@ -1372,7 +1374,7 @@ export default function CRMPage() {
           </View>
         )}
 
-        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} vipOnly={occVipOnly} onToggleVip={() => setOccVipOnly(v => !v)} missed={missed} onCallOutcome={openCallOutcome} wisherLb={wisherLb} />}
+        {tab === 'occasions' && <OccasionsView data={occasions} onMark={markWished} needsOnly={occNeedsOnly} onToggleNeeds={() => setOccNeedsOnly(v => !v)} onBulkWish={openBulkWish} vipOnly={occVipOnly} onToggleVip={() => setOccVipOnly(v => !v)} missed={missed} onCallOutcome={openCallOutcome} wisherLb={wisherLb} nudge={nudge} />}
 
         {tab === 'follow-ups' && <FollowUpsView data={followUps} stale={stale} staleDays={staleDays} onChangeStaleDays={changeStaleDays} onSetFollowUp={(id: string) => { setFollowUpForm({ lead_id: id, date: '', time: '', note: '' }); setShowFollowUpModal(true); }} onStageChange={updateLeadStage} stages={config?.lead_stages || []} onAssign={openAssign} />}
 
@@ -1705,16 +1707,13 @@ export default function CRMPage() {
       <Modal visible={!!callOutcome} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { maxHeight: undefined }]} testID="crm-call-outcome-modal">
-            <Text style={styles.modalTitle}><Ionicons name="call" size={16} color="#3B82F6" /> Call outcome</Text>
-            <Text style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 6, marginBottom: 16 }}>Did you reach <Text style={{ fontWeight: '800', color: Colors.textPrimary }}>{callOutcome?.name}</Text> to wish them?</Text>
-            <TouchableOpacity onPress={() => callOutcome && markCallAttempt(callOutcome.contactId, callOutcome.otype, 'reached')} style={styles.callReachedBtn} testID="crm-call-reached">
-              <Ionicons name="checkmark" size={15} color="#fff" /><Text style={styles.callReachedText}>Reached &amp; wished</Text>
-            </TouchableOpacity>
+            <Text style={styles.modalTitle}><Ionicons name="call" size={16} color="#3B82F6" /> Call {callOutcome?.name}</Text>
+            <Text style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 6, marginBottom: 16 }}>Calling doesn't mark the wish — tap the green <Text style={{ fontWeight: '800', color: Colors.textPrimary }}>Mark</Text> tick once you've actually wished them. If the call didn't connect, log it below.</Text>
             <TouchableOpacity onPress={() => callOutcome && markCallAttempt(callOutcome.contactId, callOutcome.otype, 'no_answer')} style={styles.callNoAnswerBtn} testID="crm-call-noanswer">
               <Ionicons name="close-circle" size={15} color="#C2410C" /><Text style={styles.callNoAnswerText}>No answer / didn't connect</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setCallOutcome(null)} style={styles.callCancelBtn} testID="crm-call-cancel">
-              <Text style={styles.callCancelText}>Cancel</Text>
+              <Text style={styles.callCancelText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1762,7 +1761,7 @@ export default function CRMPage() {
                           {cur.vip_tier === 'Elite' ? (<View style={[styles.occTier, { backgroundColor: '#FEF3C7', borderColor: '#FCD34D' }]}><Ionicons name="ribbon" size={9} color="#B45309" /><Text style={[styles.occTierTxt, { color: '#B45309' }]}>Elite</Text></View>) : cur.vip_tier === 'VIP' ? (<View style={[styles.occTier, { backgroundColor: '#EDE9FE', borderColor: '#C4B5FD' }]}><Ionicons name="star" size={9} color="#6D28D9" /><Text style={[styles.occTierTxt, { color: '#6D28D9' }]}>VIP</Text></View>) : null}
                           {cur.total_value > 0 ? (<View style={[styles.occTier, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}><Ionicons name="wallet" size={9} color="#047857" /><Text style={[styles.occTierTxt, { color: '#047857' }]}>AED {Number(cur.total_value).toLocaleString()} · {cur.total_purchases || 0} visit{(cur.total_purchases || 0) === 1 ? '' : 's'}</Text></View>) : null}
                         </View>
-                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 6 }}>{cur.branch || '—'} · {cur.occasion_type === 'birthday' ? 'Birthday' : 'Anniversary'} · {cur.phone}{cur.is_priority_wish ? '  •  Priority greeting' : ''}</Text>
+                        <Text style={{ fontSize: 12, color: Colors.textSecondary, marginBottom: 6 }}>{cur.branch || '—'} · {cur.occasion_type === 'birthday' ? 'Birthday' : 'Anniversary'}{cur.is_priority_wish ? '  •  Priority greeting' : ''}</Text>
                         <Text style={styles.bulkMsg}>{cur.wish_message}</Text>
                       </View>
                       <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -2128,7 +2127,7 @@ function OccasionRow({ x, onMark, onCallOutcome }: { x: any; onMark?: (id: strin
           ) : null}
         </View>
         {x.wished ? <Text style={styles.occWished} numberOfLines={1}>✓ Wished{x.wished_by_name ? ' by ' + x.wished_by_name : ''}</Text> : null}
-        <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' + x.phone : ''}</Text>
+        <Text style={styles.occMeta} numberOfLines={1}>{x.branch || '—'}{x.nationality ? ' · ' + x.nationality : (x.city ? ' · ' + x.city : '')}{x.phone ? ' · ' : ''}{x.phone ? <Text style={styles.occPhoneHidden}>tap Call/Wish to reveal</Text> : null}</Text>
       </View>
       <View style={[styles.occBadge, { backgroundColor: col + '22' }]}>
         <Ionicons name={isB ? 'gift' : 'heart'} size={11} color={col} />
@@ -2138,11 +2137,11 @@ function OccasionRow({ x, onMark, onCallOutcome }: { x: any; onMark?: (id: strin
         <Text style={[styles.occWhen, { color: x.days_until === 0 ? '#DC2626' : '#B45309' }]}>{x.when}</Text>
         {x.phone ? (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
-            <TouchableOpacity onPress={() => { if (onCallOutcome) { onCallOutcome(x); } else { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); uiConfirm('Confirm wish', `Did you reach ${x.name || 'this customer'} to wish them?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'call')); } }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { if (onCallOutcome) { onCallOutcome(x); } else { Linking.openURL('tel:' + (x.phone || '').replace(/[^\d+]/g, '')); } }} style={styles.occCallBtn} testID={`crm-occasion-call-${x.contact_id}`}>
               <Ionicons name="call" size={11} color="#fff" />
               <Text style={styles.occWishText}>Call</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { openWhatsApp(x.phone, x.wish_message); uiConfirm('Confirm wish', `Did you send the ${x.occasion_type === 'birthday' ? 'birthday' : 'anniversary'} wish to ${x.name || 'this customer'} on WhatsApp?`, () => onMark && onMark(x.contact_id, x.occasion_type, true, 'whatsapp')); }} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
+            <TouchableOpacity onPress={() => { openWhatsApp(x.phone, x.wish_message); }} style={styles.occWishBtn} testID={`crm-occasion-wa-${x.contact_id}`}>
               <Ionicons name="logo-whatsapp" size={11} color="#fff" />
               <Text style={styles.occWishText}>Wish</Text>
             </TouchableOpacity>
@@ -2249,7 +2248,7 @@ function WisherLeaderboard({ data }: { data: any }) {
   );
 }
 
-function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vipOnly, onToggleVip, missed, onCallOutcome, wisherLb }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void; vipOnly?: boolean; onToggleVip?: () => void; missed?: any; onCallOutcome?: (x: any) => void; wisherLb?: any }) {
+function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vipOnly, onToggleVip, missed, onCallOutcome, wisherLb, nudge }: { data: any; onMark?: any; needsOnly?: boolean; onToggleNeeds?: () => void; onBulkWish?: () => void; vipOnly?: boolean; onToggleVip?: () => void; missed?: any; onCallOutcome?: (x: any) => void; wisherLb?: any; nudge?: any }) {
   const today = data?.today || [];
   const up = data?.upcoming || [];
   const wished = data?.today_wished || 0;
@@ -2260,9 +2259,18 @@ function OccasionsView({ data, onMark, needsOnly, onToggleNeeds, onBulkWish, vip
   const missedShown = vipF((missed?.missed || []) as any[]);
   return (
     <View style={styles.section} testID="crm-occasions-view">
+      {nudge?.nudge_active && nudge?.total > 0 ? (
+        <View style={styles.nudgeBanner} testID="crm-wisher-nudge">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 }}>
+            <Ionicons name="notifications" size={15} color="#B45309" />
+            <Text style={styles.nudgeTitle}>Wisher nudge — {nudge.total} VIP/Elite still to wish today</Text>
+          </View>
+          <Text style={styles.nudgeSub}>Please reach out before end of day: {(nudge.items || []).slice(0, 6).map((x: any) => x.name).join(', ')}{(nudge.items || []).length > 6 ? ` +${nudge.items.length - 6} more` : ''}</Text>
+        </View>
+      ) : null}
       <View style={styles.occHeaderCard}>
         <Text style={styles.occTitle}><Ionicons name="gift" size={16} color="#A855F7" /> Reach out today</Text>
-        <Text style={styles.occSub}>Tap Call or Wish, then confirm you sent it to mark the customer as wished (or use Mark to set it manually). Directors & CRM heads can see who's been reached.</Text>
+        <Text style={styles.occSub}>Numbers stay hidden — tap Call or Wish to reach them. Calling/WhatsApp never marks the wish; tap the green Mark tick only once you've actually wished them.</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID="crm-occ-wished-count">{wished} wished</Text>
           <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }} testID="crm-occ-pending-count">{pending} pending</Text>
@@ -3074,6 +3082,10 @@ const styles = StyleSheet.create({
   occRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1E8EC' },
   occName: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   occMeta: { fontSize: 11, color: Colors.textSecondary },
+  occPhoneHidden: { fontSize: 11, color: '#B8A0AC', fontStyle: 'italic' },
+  nudgeBanner: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderLeftWidth: 4, borderLeftColor: '#F59E0B', borderRadius: 12, padding: 12, marginBottom: 12 },
+  nudgeTitle: { fontSize: 13, fontWeight: '800', color: '#B45309' },
+  nudgeSub: { fontSize: 12, color: '#92400E', lineHeight: 16 },
   occBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, marginLeft: 6 },
   occBadgeText: { fontSize: 10, fontWeight: '700' },
   occWhen: { fontSize: 12, fontWeight: '700' },

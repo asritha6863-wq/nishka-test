@@ -801,6 +801,9 @@ async function _svSelectEmployee(eid) {
     // pt.142 — CRM Store Access (Customer Master, Occasions & Wishes)
     const crmViewAll = !!(crmScope && crmScope.crm_view_all);
     const crmBranches = ((crmScope && crmScope.crm_branches) || []).map(x => x.toUpperCase());
+    const crmAccessOv = ((crmScope && crmScope.crm_access_override) || 'auto');
+    const crmAccessEff = ((crmScope && crmScope.crm_access_effective) || 'full');
+    _svCrmAccessSel = crmAccessOv;
     html += '<div style="margin-top:20px;border-top:1px solid #E5E7EB;padding-top:14px">';
     html += '<div style="font-size:12px;font-weight:700;color:#9D174D;margin-bottom:4px"><i class="fas fa-address-book" style="margin-right:5px"></i>CRM Store Access — Customer Master, Occasions &amp; Wishes</div>';
     html += '<div style="font-size:11px;color:#6B7280;margin-bottom:8px">Controls which store\'s customers and birthday/anniversary wishes this person sees and manages in the CRM. Store-scoped users can only import/sync/clear their own store.</div>';
@@ -814,7 +817,18 @@ async function _svSelectEmployee(eid) {
       html += '<span style="font-size:12px;color:#1E293B">'+b.name+'</span></label>';
     });
     html += '</div>';
-    html += '<button data-testid="sv-crm-save-btn" onclick="_svSaveCrmScope(\''+eid+'\')" style="margin-top:10px;padding:10px 24px;background:#9D174D;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save CRM Access</button>';
+    // pt.150 — one-tap access level (Full CRM / Wishing-only / Auto by role)
+    html += '<div style="margin-top:14px">';
+    html += '<div style="font-size:11px;font-weight:700;color:#9D174D;margin-bottom:5px"><i class="fas fa-user-shield" style="margin-right:5px"></i>Access level <span data-testid="sv-crm-access-effective" style="font-weight:500;color:#94A3B8">(now: '+crmAccessEff+')</span></div>';
+    html += '<div style="display:inline-flex;background:#F3E8EF;border-radius:8px;padding:3px" data-testid="sv-crm-access">';
+    [['auto','Auto (by role)'],['full','Full CRM'],['wishing','Wishing only']].forEach(function(o){
+      var active = crmAccessOv === o[0];
+      html += '<button type="button" data-testid="sv-crm-access-'+o[0]+'" data-crmaccess="'+o[0]+'" onclick="_svSetCrmAccess(\''+o[0]+'\')" style="padding:6px 13px;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;background:'+(active?'#9D174D':'transparent')+';color:'+(active?'#fff':'#6B7280')+'">'+o[1]+'</button>';
+    });
+    html += '</div>';
+    html += '<div style="font-size:10.5px;color:#94A3B8;margin-top:5px;max-width:520px">Full = Dashboard, Leads, Contact directory &amp; Occasions. Wishing only = birthday/anniversary wishes for their store (no contact directory; lifetime spend hidden). Auto follows their role (directors/CRM heads = Full; managers/executives = Wishing).</div>';
+    html += '</div>';
+    html += '<button data-testid="sv-crm-save-btn" onclick="_svSaveCrmScope(\''+eid+'\')" style="margin-top:12px;padding:10px 24px;background:#9D174D;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save CRM Access</button>';
     html += '</div>';
 
     container.innerHTML = html;
@@ -832,6 +846,15 @@ function _svToggleCrmAll(checked) {
   if (g) g.style.display = checked ? 'none' : 'grid';
 }
 
+let _svCrmAccessSel = 'auto';
+function _svSetCrmAccess(lvl) {
+  _svCrmAccessSel = lvl;
+  ['auto', 'full', 'wishing'].forEach(function(l) {
+    const btn = document.querySelector('[data-testid="sv-crm-access-' + l + '"]');
+    if (btn) { const active = l === lvl; btn.style.background = active ? '#9D174D' : 'transparent'; btn.style.color = active ? '#fff' : '#6B7280'; }
+  });
+}
+
 async function _svSaveCrmScope(eid) {
   const viewAll = !!(document.getElementById('sv-crm-viewall') || {}).checked;
   const cb = [];
@@ -839,10 +862,10 @@ async function _svSaveCrmScope(eid) {
   try {
     const res = await fetch(API+'/crm/user-scope', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employee_id: (currentUser?.employee_id || 'superadmin'), target_employee_id: eid, crm_view_all: viewAll, crm_branches: cb })
+      body: JSON.stringify({ employee_id: (currentUser?.employee_id || 'superadmin'), target_employee_id: eid, crm_view_all: viewAll, crm_branches: cb, crm_access: _svCrmAccessSel })
     });
     const d = await res.json();
-    if (res.ok) alert('CRM access saved for ' + eid + ': ' + (viewAll ? 'ALL stores' : (cb.length ? cb.join(', ') : 'none — no CRM access')));
+    if (res.ok) alert('CRM access saved for ' + eid + ': ' + (viewAll ? 'ALL stores' : (cb.length ? cb.join(', ') : 'none — no CRM access')) + ' · view = ' + (d.crm_access_effective || _svCrmAccessSel));
     else alert('Error: ' + (d.detail || 'Failed to save'));
   } catch (e) { alert('Error: ' + e.message); }
 }
