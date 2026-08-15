@@ -1645,22 +1645,44 @@ def _detect_date_from_filename(name: Optional[str]) -> Optional[str]:
     return None
 
 
+# Non-item / aggregate stock lines that must never trigger a purity warning:
+# scrap, dust, and section/grand TOTAL rows are not real priced articles — the
+# report already totals them and we compute our own category totals. A bare
+# category name (e.g. 'GOLD JEWLLERY') is a generic catch-all, not a karat item.
+_NON_ITEM_KEYWORDS = ("SCRAP", "DUST", "TOTAL", "GRAND")
+_GENERIC_NAMES = {"GOLD JEWLLERY", "GOLD JEWELLERY", "GOLD JEWELERY", "GOLD"}
+
+
 def _collect_no_purity_lines(acc: dict):
     """pt.126.17 — ENTRY-LEVEL validation. A stock line whose purity can't be
-    determined (no 22K/18K/… in the name and no purity column, e.g. a generic
-    'GOLD JEWLLERY' line) lands in the 'OTHER' bucket. Return these so the
-    uploader is warned to fix the purity at source and re-upload. Coins/bars
-    default to 24K so they are never flagged."""
+    determined (no 22K/18K/… in the name, e.g. a specific mis-named item) lands
+    in the 'OTHER' bucket, so the uploader is warned to fix the purity at source
+    and re-upload. Coins/bars default to 24K so they are never flagged.
+
+    pt.158.1 — We only flag lines that ACTUALLY carry stock for the category's
+    turn (gold → Gross Wt > 0, studded → Purchase Amount > 0). Non-priced /
+    aggregate lines — scrap, dust, TOTAL rows, and generic catch-all names like
+    'GOLD JEWLLERY' (which typically has 0 gross weight) — are ignored, so a
+    clean Stock Summary upload no longer raises a spurious 'purity not found'."""
     warnings = []
     for code, a in acc.items():
+        is_gold = code in GOLD_CODES
         for p in (a.get("products") or {}).values():
+            name = (p.get("product") or "").strip().upper()
+            if any(k in name for k in _NON_ITEM_KEYWORDS) or name in _GENERIC_NAMES:
+                continue
+            gwt = round(p.get("gross_wt") or 0, 3)
+            pur = round(p.get("purchase_amount") or 0, 2)
+            # skip lines that don't move this category's turn metric
+            if (is_gold and gwt <= 0) or ((not is_gold) and pur <= 0):
+                continue
             if (p.get("purity") or "").strip().upper() in ("", "OTHER", "—", "-"):
                 warnings.append({
                     "category": _cat_label(code), "code": code,
                     "product": p.get("product") or "(unnamed)",
-                    "gross_wt": round(p.get("gross_wt") or 0, 3),
+                    "gross_wt": gwt,
                     "qty": round(p.get("qty") or 0, 2),
-                    "purchase_amount": round(p.get("purchase_amount") or 0, 2),
+                    "purchase_amount": pur,
                 })
     warnings.sort(key=lambda x: (x["gross_wt"] + x["purchase_amount"]), reverse=True)
     return warnings
