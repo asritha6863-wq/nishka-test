@@ -78,6 +78,50 @@ function _stEid() {
 function _stPad(n) { return String(n).padStart(2, '0'); }
 function _stISO(d) { return d.getFullYear() + '-' + _stPad(d.getMonth() + 1) + '-' + _stPad(d.getDate()); }
 function _stDisplay(iso) { if (!iso || iso.length < 10) return iso || ''; const p = iso.substring(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+// pt.164 — uniform DD/MM/YYYY date fields. Native <input type=date> renders in the
+// BROWSER's locale (e.g. MM/DD/YYYY on en-US machines), breaking the app's DD/MM/YYYY
+// standard. We show a text box that always displays DD/MM/YYYY and a hidden native
+// picker (calendar icon) to keep the click-to-pick UX. The JS vars stay ISO (YYYY-MM-DD).
+function _stISOfromDMY(s) {
+  const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return '';
+  const dd = +m[1], mm = +m[2], yy = +m[3];
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return '';
+  const dt = new Date(yy, mm - 1, dd);
+  if (dt.getFullYear() !== yy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return '';
+  return m[3] + '-' + m[2] + '-' + m[1];
+}
+function _stDateSet(id, iso) {
+  if (id === 'st-from') _st_from = iso;
+  else if (id === 'st-to') _st_to = iso;
+  else if (id === 'stv-date') _stv_date = iso;
+}
+function _stDateMask(inp) {
+  let v = inp.value.replace(/[^0-9]/g, '').slice(0, 8);
+  let out = v;
+  if (v.length > 4) out = v.slice(0, 2) + '/' + v.slice(2, 4) + '/' + v.slice(4);
+  else if (v.length > 2) out = v.slice(0, 2) + '/' + v.slice(2);
+  inp.value = out;
+  const iso = _stISOfromDMY(out);
+  const pk = document.getElementById(inp.id + '_pick');
+  if (pk) pk.value = iso;
+  if (iso) _stDateSet(inp.id, iso);
+}
+function _stDatePickSync(pk) {
+  const id = pk.id.replace(/_pick$/, '');
+  const txt = document.getElementById(id);
+  const m = String(pk.value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m && txt) { txt.value = m[3] + '/' + m[2] + '/' + m[1]; _stDateSet(id, pk.value); }
+}
+function _stDateField(id, iso) {
+  const disp = _stDisplay(iso || '');
+  return '<div style="position:relative;display:inline-block;margin-top:3px">'
+    + '<input type="text" id="' + id + '" data-testid="' + id + '" value="' + (disp || '') + '" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric" autocomplete="off" oninput="_stDateMask(this)" style="padding:7px 34px 7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;width:132px;box-sizing:border-box">'
+    + '<span style="position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;display:flex"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4338CA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>'
+    + '<input type="date" id="' + id + '_pick" data-testid="' + id + '-pick" value="' + (iso || '') + '" onchange="_stDatePickSync(this)" onclick="try{this.showPicker()}catch(e){}" title="Pick date" style="position:absolute;right:0;top:0;width:34px;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0">'
+    + '</div>';
+}
+
 function _stFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
 // Diamond Jewellery is measured in carats (ct); everything else in grams (g).
 function _stFmtW(n, u) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + (u === 'ct' ? 'ct' : 'g'); }
@@ -170,11 +214,11 @@ async function renderStockTurn(c) {
       </div>
 
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px">
-        <label style="font-size:11px;font-weight:700;color:#475569">From
-          <input type="date" data-testid="st-from" value="${_st_from}" onchange="_st_from=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+        <label style="font-size:11px;font-weight:700;color:#475569;display:block">From
+          ${_stDateField('st-from', _st_from)}
         </label>
-        <label style="font-size:11px;font-weight:700;color:#475569">To
-          <input type="date" data-testid="st-to" value="${_st_to}" onchange="_st_to=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+        <label style="font-size:11px;font-weight:700;color:#475569;display:block">To
+          ${_stDateField('st-to', _st_to)}
         </label>
         <button onclick="_stLoad()" data-testid="st-apply" style="padding:8px 16px;border:none;border-radius:6px;background:#C04365;color:#fff;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-search" style="margin-right:5px"></i>Apply</button>
         <div style="flex:1"></div>
@@ -232,8 +276,10 @@ async function _stQuickRange(kind) {
     _st_from = _st_inception || _stISO(new Date(n.getFullYear(), 0, 1));
     _st_to = today;
   }
-  const fi = document.querySelector('[data-testid="st-from"]'); if (fi) fi.value = _st_from;
-  const ti = document.querySelector('[data-testid="st-to"]'); if (ti) ti.value = _st_to;
+  const fi = document.querySelector('[data-testid="st-from"]'); if (fi) fi.value = _stDisplay(_st_from);
+  const fp = document.getElementById('st-from_pick'); if (fp) fp.value = _st_from;
+  const ti = document.querySelector('[data-testid="st-to"]'); if (ti) ti.value = _stDisplay(_st_to);
+  const tp = document.getElementById('st-to_pick'); if (tp) tp.value = _st_to;
   if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
 }
 
@@ -374,7 +420,7 @@ function _stvRender() {
         <select data-testid="stv-branch-select" onchange="_stv_branch=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;min-width:160px">${brOpts || '<option value="">No branches</option>'}</select>
       </label>
       <label style="font-size:11px;font-weight:700;color:#475569">Stock Date
-        <input type="date" data-testid="stv-date" value="${_stv_date}" onchange="_stv_date=this.value" style="display:block;margin-top:3px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px">
+        ${_stDateField('stv-date', _stv_date)}
       </label>
       <button onclick="_stvUploadPick()" data-testid="stv-upload-btn" style="padding:8px 16px;border:none;border-radius:6px;background:#4338CA;color:#fff;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-upload" style="margin-right:5px"></i>Upload Stock File</button>
       <input type="file" id="stv-file" accept=".xlsx" style="display:none" onchange="_stvUpload(this)">
@@ -431,6 +477,14 @@ function _stvRender() {
       const targetNote = hasTgt
         ? '<div data-testid="stv-target-' + b.branch + '-' + cat.code + '" style="font-size:10px;margin-top:3px;font-weight:800;color:' + (cat.target_hit ? '#15803D' : '#B45309') + '" title="This store target for ' + cat.category + '"><i class="fas fa-bullseye" style="margin-right:3px"></i>Target ' + Number(cat.target * annF).toFixed(2) + annSuffix + ' ' + (cat.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
         : '';
+      let prevNote = '';
+      if (cat.prev_turn !== null && cat.prev_turn !== undefined) {
+        const ct = (cat.turn === null || cat.turn === undefined) ? null : cat.turn;
+        const up = (ct !== null) && ct > cat.prev_turn, down = (ct !== null) && ct < cat.prev_turn;
+        const col = ct === null ? '#94A3B8' : (down ? '#B91C1C' : (up ? '#15803D' : '#64748B'));
+        const ico = ct === null ? '' : (down ? '<i class="fas fa-arrow-down" style="font-size:8px;margin-right:2px"></i>' : (up ? '<i class="fas fa-arrow-up" style="font-size:8px;margin-right:2px"></i>' : ''));
+        prevNote = '<div data-testid="stv-prev-' + b.branch + '-' + cat.code + '" style="font-size:9px;margin-top:2px;color:' + col + '" title="Turn last calendar month">' + ico + 'vs ' + (cat.prev_label || 'last mo') + ' ' + Number(cat.prev_turn * annF).toFixed(2) + annSuffix + (down ? ' · slipping' : '') + '</div>';
+      }
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
       const ekey = b.branch + '|' + cat.code;
@@ -448,7 +502,7 @@ function _stvRender() {
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
         <td style="padding:8px 12px">${avg}${cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded for this category">· ${cat.snapshot_days} day${cat.snapshot_days === 1 ? '' : 's'}</span>` : ''}</td>
-        <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}</td>
+        <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}${prevNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
       </tr>`;
       if (expanded && nTypes) html += _stvTypeRows(b.branch, cat, annF, annSuffix);
@@ -482,7 +536,8 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
       ? '<div data-testid="stv-type-target-' + branch + '-' + cat.code + '-' + t.type + '" style="font-size:9px;margin-top:2px;font-weight:800;color:' + (t.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(t.target * annF).toFixed(2) + annSuffix + ' ' + (t.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
       : '';
     return '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
-      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px"><i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label + '</td>'
+      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px"><i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label
+      + ' <span data-testid="stv-type-trend-btn-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvTypeTrend(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\',\'' + t.label + '\')" title="Turn trend over time" style="cursor:pointer;color:#7C3AED;margin-left:5px;font-size:11px"><i class="fas fa-chart-line"></i></span></td>'
       + '<td></td>'
       + '<td style="padding:5px 12px;font-size:12px;color:#475569">' + sale + '</td>'
       + '<td></td>'
@@ -490,6 +545,45 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
       + '<td style="padding:5px 12px">' + turn + tnote + '</td>'
       + '<td></td></tr>';
   }).join('');
+}
+// pt.163 — Type Trend: month-by-month turn chart for one store×category×type.
+function _stvCloseTrend() { const w = document.getElementById('stv-trend-overlay'); if (w) w.remove(); }
+async function _stvTypeTrend(branch, code, type, label) {
+  _stvCloseTrend();
+  const wrap = document.createElement('div');
+  wrap.id = 'stv-trend-overlay';
+  wrap.setAttribute('data-testid', 'stv-trend-modal');
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
+  wrap.onclick = function (e) { if (e.target === wrap) _stvCloseTrend(); };
+  wrap.innerHTML = '<div style="background:#fff;border-radius:16px;padding:22px;width:100%;max-width:640px;box-sizing:border-box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;font-size:16px;color:#1A1A2E"><i class="fas fa-chart-line" style="color:#7C3AED;margin-right:7px"></i>' + branch + ' · ' + label + ' — turn trend</h3><button onclick="_stvCloseTrend()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#64748B">&times;</button></div><div id="stv-trend-body" style="min-height:180px;display:flex;align-items:center;justify-content:center;color:#64748B"><div class="spinner"></div></div></div>';
+  document.body.appendChild(wrap);
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid(), branch: branch, code: code, type: type });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/type-trend?' + p.toString());
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    document.getElementById('stv-trend-body').outerHTML = '<div id="stv-trend-body" data-testid="stv-trend-body">' + _stvTrendChartHtml(d) + '</div>';
+  } catch (e) {
+    const b = document.getElementById('stv-trend-body'); if (b) b.innerHTML = '<span style="color:#B91C1C">Could not load trend: ' + e.message + '</span>';
+  }
+}
+function _stvTrendChartHtml(d) {
+  const series = (d.series || []).filter(function (s) { return s.turn !== null && s.turn !== undefined; });
+  if (series.length < 1) return '<div style="padding:24px;text-align:center;color:#94A3B8">No turn history yet — needs both sales and daily-stock uploads for this type.</div>';
+  const max = Math.max.apply(null, series.map(function (s) { return s.turn || 0; })) || 1;
+  const W = 580, H = 200, padL = 34, padB = 30, padT = 10, n = series.length;
+  const step = (W - padL - 10) / n, bw = Math.max(6, Math.min(46, step - 10));
+  let bars = '', first = series[0].turn, last = series[series.length - 1].turn;
+  series.forEach(function (s, i) {
+    const h = Math.max(2, Math.round(((s.turn || 0) / max) * (H - padB - padT)));
+    const x = padL + i * step + (step - bw) / 2, y = H - padB - h;
+    bars += '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + bw.toFixed(1) + '" height="' + h + '" rx="3" fill="' + (i === n - 1 ? '#7C3AED' : '#C4B5FD') + '"><title>' + s.label + ': ' + Number(s.turn).toFixed(2) + '×</title></rect>';
+    bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 3) + '" font-size="9" fill="#6D28D9" text-anchor="middle" font-weight="700">' + Number(s.turn).toFixed(2) + '</text>';
+    bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - padB + 14) + '" font-size="9" fill="#94A3B8" text-anchor="middle">' + s.label + '</text>';
+  });
+  const dir = last > first ? '<span style="color:#15803D;font-weight:800"><i class="fas fa-arrow-trend-up"></i> improving</span>' : (last < first ? '<span style="color:#B91C1C;font-weight:800"><i class="fas fa-arrow-trend-down"></i> slipping</span>' : '<span style="color:#64748B">flat</span>');
+  return '<div style="padding:4px 2px"><div style="font-size:12px;color:#475569;margin-bottom:6px">' + series.length + ' month' + (series.length === 1 ? '' : 's') + ' with data · ' + dir + ' <span style="color:#94A3B8">(each bar = that month\'s turn)</span></div>'
+    + '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:' + H + 'px"><line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - 6) + '" y2="' + (H - padB) + '" stroke="#E5E7EB"/>' + bars + '</svg></div>';
 }
 // pt.159 — One-Click Fill Gaps: tap a missing date → jump into uploading it.
 function _stvFillGap(branch, date) {
@@ -500,7 +594,8 @@ function _stvApplyGap(branch, date, openPicker) {
   _stv_branch = branch; _stv_date = date;
   const bs = document.querySelector('[data-testid="stv-branch-select"]');
   if (bs) { if (![].some.call(bs.options, o => o.value === branch)) { const o = document.createElement('option'); o.value = branch; o.text = branch; bs.add(o); } bs.value = branch; }
-  const ds = document.querySelector('[data-testid="stv-date"]'); if (ds) ds.value = date;
+  const ds = document.querySelector('[data-testid="stv-date"]'); if (ds) ds.value = _stDisplay(date);
+  const dp = document.getElementById('stv-date_pick'); if (dp) dp.value = date;
   const card = document.getElementById('stv-preview') ? document.getElementById('stv-preview').previousElementSibling : null;
   const host = (bs ? bs.closest('div[style*="display:flex"]') : null) || (document.getElementById('stv-upload-btn') ? document.getElementById('stv-upload-btn').closest('div') : null);
   if (host) {
@@ -1318,11 +1413,16 @@ function _stOpenGoals() {
       <select id="st-copy-cat" data-testid="st-copy-cat" style="padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:11px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
       <span>from source ➜ all stores</span>
       <button type="button" onclick="_stCopyCategoryAcross()" data-testid="st-copy-cat-btn" style="padding:5px 10px;border:1px solid #0F766E;border-radius:6px;background:#fff;color:#0F766E;font-weight:700;font-size:11px;cursor:pointer">Apply</button>
+      <span style="width:100%;height:0"></span>
+      <b style="color:#0F766E"><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Set every store</b>
+      ${_STV_CATS.map(cc => '<span style="display:inline-flex;flex-direction:column;font-size:8px;color:#0F766E;font-weight:700"><span>' + cc[1].toUpperCase() + '</span><input class="st-setall-input" data-testid="st-setall-' + cc[0] + '" data-code="' + cc[0] + '" type="number" step="0.1" min="0" style="width:58px;padding:5px;border:1px solid #A7F3D0;border-radius:6px;font-size:11px;background:#F0FDFA"></span>').join('')}
+      <button type="button" onclick="_stSetAllStores()" data-testid="st-setall-btn" style="padding:5px 10px;border:none;border-radius:6px;background:#0F766E;color:#fff;font-weight:800;font-size:11px;cursor:pointer">Apply to all</button>
     </div>` : ''}</div>
     <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). These colour the drill-down rows in the Value Turn view.</p>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
       <select id="st-type-store" data-testid="st-type-store" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${branches.length ? branches.map(x => '<option value="' + x + '">' + x + '</option>').join('') : '<option value="">(no stores)</option>'}</select>
       <select id="st-type-cat" data-testid="st-type-cat" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
+      ${branches.length ? '<button type="button" onclick="_stTypeApplyAll()" data-testid="st-type-applyall" style="padding:6px 10px;border:1px solid #7C3AED;border-radius:7px;background:#FAF5FF;color:#7C3AED;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Apply to all stores</button>' : ''}
     </div>
     <div id="st-type-editor" data-testid="st-type-editor" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
@@ -1350,6 +1450,26 @@ function _stCopyCategoryAcross() {
   if (!from || !code) return;
   const s = _stTgtInput(from, code); if (!s) return;
   document.querySelectorAll('.st-tgt-input[data-code="' + code + '"]').forEach(function (d) { if (d.getAttribute('data-branch') !== from) d.value = s.value; });
+}
+// pt.163 — Set All Stores: fill a company-wide target per category across all stores.
+function _stSetAllStores() {
+  document.querySelectorAll('.st-setall-input').forEach(function (src) {
+    const v = (src.value || '').trim(); if (v === '') return;
+    const code = src.getAttribute('data-code');
+    document.querySelectorAll('.st-tgt-input[data-code="' + code + '"]').forEach(function (d) { d.value = v; });
+  });
+}
+// pt.163 — apply the current store's product-type targets to every store.
+function _stTypeApplyAll() {
+  const br = (document.getElementById('st-type-store') || {}).value;
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  if (!br || !code) return;
+  const src = JSON.parse(JSON.stringify(((_stTypeDraft[br] || {})[code]) || {}));
+  _stAllBranches().forEach(function (b2) {
+    _stTypeDraft[b2] = _stTypeDraft[b2] || {};
+    _stTypeDraft[b2][code] = JSON.parse(JSON.stringify(src));
+  });
+  _stRenderTypeEditor();
 }
 // pt.162 — Product-type target editor (backed by _stTypeDraft).
 function _stRenderTypeEditor() {

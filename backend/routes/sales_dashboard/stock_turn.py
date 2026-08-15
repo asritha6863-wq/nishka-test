@@ -2278,6 +2278,41 @@ async def stock_turn_value_report(
             a["carat"] += float(p.get("carat") or 0)
             a["dates"].add(d.get("date"))
 
+    # pt.163 — previous CALENDAR month turn per (branch,code) → "vs last month".
+    from datetime import date as _date
+    try:
+        _dto = _date.fromisoformat(d_to)
+    except (ValueError, TypeError):
+        _dto = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    _lm_end = _dto.replace(day=1) - timedelta(days=1)
+    _lm_start = _lm_end.replace(day=1)
+    lm_from, lm_to = _lm_start.isoformat(), _lm_end.isoformat()
+    prev_label = _lm_end.strftime("%b %Y")
+    pm_match: Dict = {"date": {"$gte": lm_from, "$lte": lm_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if clause:
+        pm_match["branch"] = clause
+    pm_sales: Dict[tuple, dict] = {}
+    async for r in db.sales_invoices.aggregate([
+        {"$match": pm_match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
+        {"$group": {"_id": {"branch": "$branch", "at": "$_eff"},
+                    "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
+                    "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}}}},
+    ]):
+        b = normalize_branch(r["_id"].get("branch") or "")
+        if b:
+            pm_sales[(b, (r["_id"].get("at") or "").upper())] = {"cost": r.get("cost") or 0, "gross_wt": r.get("gross_wt") or 0}
+    pm_snap_match: Dict = {"date": {"$gte": lm_from, "$lte": lm_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if final is not None:
+        pm_snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    pm_snaps: Dict[tuple, dict] = {}
+    async for d in db[DAILY_STOCK_COL].find(pm_snap_match, {"_id": 0, "branch": 1, "article_type": 1, "purchase_amount": 1, "gross_wt": 1, "date": 1}):
+        b = normalize_branch(d.get("branch") or "")
+        a = pm_snaps.setdefault((b, (d.get("article_type") or "").upper()), {"value": 0.0, "wt": 0.0, "dates": set()})
+        a["value"] += float(d.get("purchase_amount") or 0)
+        a["wt"] += float(d.get("gross_wt") or 0)
+        a["dates"].add(d.get("date"))
+
     per_branch: Dict[str, list] = {}
     for (b, code) in set(sales) | set(snaps):
         if code not in DAILY_STOCK_CODES:
@@ -2331,7 +2366,17 @@ async def stock_turn_value_report(
                 "weight_dead_stock": bool(w_avg > 0 and (w_sale or 0) <= 0),
             }
         _target = _branch_target(b, code, settings)
-        # pt.162 — per product-type drill-down for this store×category.
+        # pt.163 — last-month turn for this store×category (spot who's slipping).
+        pm_sv = pm_sales.get((b, code), {})
+        pm_sn = pm_snaps.get((b, code), {})
+        pm_days = len(pm_sn.get("dates", []) or [])
+        if basis == "value":
+            pm_avg = pm_sn.get("value", 0.0) / pm_days if pm_days else 0.0
+            pm_sale = pm_sv.get("cost", 0.0)
+        else:
+            pm_avg = pm_sn.get("wt", 0.0) / pm_days if pm_days else 0.0
+            pm_sale = pm_sv.get("gross_wt", 0.0)
+        prev_turn = round(pm_sale / pm_avg, 2) if pm_avg > 0 else None
         types_out = []
         t_codes = set()
         for (bb, cc, tt) in set(sales_by_type) | set(snaps_by_type):
@@ -2367,6 +2412,8 @@ async def stock_turn_value_report(
             "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
             "avg_stock": avg, "turn": turn, "health": _turn_health_for(turn, basis, b, code, settings),
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
+            "prev_turn": prev_turn, "prev_label": prev_label,
+            "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
             "types": types_out,
@@ -2441,6 +2488,89 @@ async def stock_turn_target_misses(
         "from_display": data.get("from_display"), "to_display": data.get("to_display"),
         "target_misses": data.get("target_misses", []),
         "target_miss_count": data.get("target_miss_count", 0),
+    }
+
+
+@router.get("/stock-turn/type-trend")
+async def stock_turn_type_trend(
+    employee_id: str = Query(...),
+    branch: str = Query(...),
+    code: str = Query(..., description="Category code, e.g. GJW"),
+    type: str = Query(..., description="Product-type code, e.g. CHAIN"),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+):
+    """pt.163 — month-by-month turn for one store × category × product-type, so
+    the drill-down can chart whether e.g. Karama's Chain is improving."""
+    from datetime import date as _date
+    final, clause = await _stock_scope(employee_id, branch)
+    b = normalize_branch(branch)
+    if not b:
+        raise HTTPException(status_code=400, detail="Branch is required.")
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    code = (code or "").upper()
+    ptype = (type or "").upper()
+    if code not in DAILY_STOCK_CODES or ptype not in _PTYPE_CODES:
+        raise HTTPException(status_code=400, detail="Unknown category or product type.")
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    to_date = to_date or today.isoformat()
+    from_date = from_date or (today - timedelta(days=185)).replace(day=1).isoformat()
+    d_from, d_to, _ = _parse_range(from_date, to_date)
+    basis = _daily_basis(code)
+
+    match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if clause:
+        match["branch"] = clause
+    sales_pm: Dict[str, dict] = {}
+    async for r in db.sales_invoices.aggregate([
+        {"$match": match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
+        {"$match": {"_eff": code}},
+        {"$group": {"_id": {"m": {"$substrBytes": ["$date", 0, 7]}, "product": "$product"},
+                    "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
+                    "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}}}},
+    ]):
+        if _product_type(r["_id"].get("product")) != ptype:
+            continue
+        m = r["_id"].get("m")
+        a = sales_pm.setdefault(m, {"cost": 0.0, "gross_wt": 0.0})
+        a["cost"] += r.get("cost") or 0
+        a["gross_wt"] += r.get("gross_wt") or 0
+
+    snap_match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": code, "branch": b}
+    snaps_pm: Dict[str, dict] = {}
+    async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0, "date": 1, "products": 1}):
+        m = str(d.get("date"))[:7]
+        for p in (d.get("products") or []):
+            if _product_type(p.get("product")) != ptype:
+                continue
+            a = snaps_pm.setdefault(m, {"value": 0.0, "wt": 0.0, "dates": set()})
+            a["value"] += float(p.get("purchase_amount") or 0)
+            a["wt"] += float(p.get("gross_wt") or 0)
+            a["dates"].add(d.get("date"))
+
+    series = []
+    for m in sorted(set(sales_pm) | set(snaps_pm)):
+        sn = snaps_pm.get(m, {})
+        days = len(sn.get("dates", []) or [])
+        if basis == "value":
+            avg = round(sn.get("value", 0.0) / days, 2) if days else 0.0
+            sale = round(sales_pm.get(m, {}).get("cost", 0.0), 2)
+        else:
+            avg = round(sn.get("wt", 0.0) / days, 3) if days else 0.0
+            sale = round(sales_pm.get(m, {}).get("gross_wt", 0.0), 3)
+        turn = round(sale / avg, 2) if avg > 0 else None
+        try:
+            label = _date.fromisoformat(m + "-01").strftime("%b %y")
+        except ValueError:
+            label = m
+        series.append({"bucket": m, "label": label, "turn": turn, "sale": sale, "avg_stock": avg, "days": days})
+    return {
+        "branch": b, "code": code, "category": _cat_label(code),
+        "type": ptype, "type_label": _ptype_label(ptype),
+        "basis": basis, "unit": "AED" if basis == "value" else "g",
+        "from": d_from, "to": d_to, "series": series,
     }
 
 

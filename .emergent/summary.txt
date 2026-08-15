@@ -1,42 +1,44 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The app features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent major additions include auto-logout on updates, a Security Log page with focus-loss possible capture tracing, visible tile watermarking, and Wisher Nudge Escalations.
-**LATEST USER REQUEST (BUG):** The user uploaded a file () for the Stock Turn feature and reported that it is not capturing the Gold Karama data.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The app features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent focus is heavily on the **Stock Turn (Inventory Velocity)** module: handling daily gold/diamond uploads, parsing different layout types, and tracking metrics.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo mobile web, Vanilla JS admin portal). Thorough implementations exist for CRM privacy, Occasions management, Wisher Nudges (4 PM and 6 PM Escalation), and an advanced Security platform that detects/logs print screens, detects browser focus-loss (Snipping tool attempts), tracks repeat offenders, highlights trend spikes, and allows branch drill-down.
+**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo mobile web, Vanilla JS admin portal). The Stock Turn module has been massively upgraded and now supports: Bulk daily stock uploads, Pre-save Upload Previews (with daily % diff alerts), Missing-Day alerts (with one-click gap filling), separated Scrap/Dust tracking (with trend charts and PDF/Excel exports), highly granular Turn Targets (per-store, per-category, and per-product-type), and a Dashboard widget for Target Miss Alerts.
 
 **Last working item**:
-    - Last item agent was working: Debugging the stock-turn file upload bug. The user reported that uploading  fails to capture Gold Karama stock data. The agent downloaded the file, analyzed it, and discovered that the actual headers start on **Row 5** (rows 1-4 contain company headers/titles). The agent was just analyzing the  parser in  to adapt it to the shifted header row.
-    - Status: IN PROGRESS
-    - Agent Testing Done: N
-    - Which testing method agent to use?: backend testing via python/curl first, then  (Mandated by system reminder for bug fixes).
+    - Last item agent was working: Implementing the final requested batch of Stock Turn features: Product Type Trend charts, Set All Stores target quick-fill, and Target vs Last Month comparison notes.
+    - Status: IN PROGRESS (UI Bug identified at the very end).
+    - Agent Testing Done: Y
+    - Which testing method agent to use?: screenshot tool / curl.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  Issue 1: Stock Turn file upload ignores Gold Karama data (P0)
-     - Attempted fixes: Agent downloaded the Excel file locally as  and read its dimensions. Found headers are at row 5. The agent viewed  but has not modified it yet.
-     - Next debug checklist: Check  (specifically  around line 1469 and the upload endpoint at line 1716). Update the ingestion logic (likely pandas  or openpyxl) to correctly skip the first 4 rows or dynamically find the header row (e.g., looking for Article or Product Name) before mapping columns. Ensure the KARAMA branch and Gold metal rows are correctly parsed.
-     - Why fix this issue and what will be achieved with the fix?: User cannot upload vital Current Stock reports, breaking Analytics.
+  Issue 1: Target vs Last Month note not rendering in the UI (P0)
+     - Attempted fixes: The agent successfully wired the backend  and  logic (verified via curl), and added JS code to display the note. However, in the final screenshot test for the This Month view, the agent noted that the label rendered as /empty. The task was finished before fixing this.
+     - Next debug checklist: Check  (specifically where the category row or  renders the vs last month note). Ensure the JS correctly extracts , , and  from the API response and injects it into the DOM.
+     - Why fix this issue and what will be achieved with the fix?: Fulfills the user's explicit request to show each stores turn against both its target and last month, to spot whos slipping.
      - Status: IN PROGRESS
      - Is recurring issue?: N
-     - Should Test frontend/backend/both after fix?: Both (use  to verify fix as per system instructions).
+     - Should Test frontend/backend/both after fix?: Frontend (Screenshot tool).
      - Blocked on other issue: None.
 
 **In progress Task List**:
- None (All recent feature requests completed).
+ None. All feature requests have been coded, but the final feature has the UI bug listed above.
 
 **Upcoming and Future Tasks**:
- None. All user requests prior to the bug report have been successfully implemented and tested.
+  Upcoming Tasks:
+  - Missing-Day Alert Email Digest (P1): Send branch directors a weekly note listing any days they still haven't uploaded (Proposed by agent, pending user approval).
+  - Old-Gold WhatsApp (P1): Send each store its weekly old-gold (scrap) holding so they push it for melting (Proposed by agent, pending user approval).
 
 **Completed work in this session**
-- Implemented Auto-logout on app update (DONE)
-- Created comprehensive Security Log page (DONE)
-- Implemented 6 PM Nudge Escalation for directors (DONE)
-- Added visible tiled watermarks (Employee ID + Timestamp) on all screens (DONE)
-- Added focus-loss logging (possible-capture) to detect OS-level Snipping Tools (DONE)
-- Built Native App documentation () for EAS hardware screenshot blocking (DONE)
-- Implemented Repeat-Offender tracking with configurable thresholds/windows (DONE)
-- Added Security Log Spike Alerts and clickable Branch Drill-Down (DONE)
+- Fixed Stock Turn Excel upload header offset bug (Row 5 mapping) (DONE)
+- Fixed false purity not found warnings for Scrap/Dust rows in Gold Summary uploads (DONE)
+- Implemented portal Bulk Gold Upload & Upload Preview (DONE)
+- Implemented Missing-Day Alert with One-Click Fill Gaps (DONE)
+- Separated Scrap Snapshot tracking with Trend Charts & PDF/Excel Export (DONE)
+- Implemented Per-store, Per-category, and Per-product-type Turn Targets (DONE)
+- Added Target Miss Alerts widget to the main Dashboard (DONE)
+- Added Copy Targets and Set All Stores utilities to the Turn Goals dialog (DONE)
+- Implemented Product-Type Turn Trend charts (DONE)
 
 **Earlier issues found/mentioned but not fixed**
  None.
@@ -47,55 +49,60 @@
 **Code Architecture**
 -  - FastAPI backend.
 -  - React Native Expo frontend.
--  - Vanilla JS/HTML wrapper for Admin portal.
+-  - Vanilla JS/HTML wrapper for Admin portal (Where all recent UI work occurred).
 
 **Key Technical Concepts**
-- FastAPI, MongoDB (PyMongo), React Native Expo.
-- Security tracking uses both  (native) and DOM / events (web).
-- CRM Nudge Escalation uses background schedulers.
+FastAPI, MongoDB (PyMongo), Vanilla JS DOM manipulation, Chart rendering, Excel parsing/generation (), PDF generation ().
 
 **key DB schema**
-  - : Tracks , , , , , , .
-  - : Stores nudge/escalation hours and screenshot protection config (, , etc).
-  - : Central configuration logic.
+  - : Base sales data.
+  - : Aggregated daily inventory data for active stock.
+  - : Isolated collection specifically for Scrap/Dust to keep turn metrics pure.
+  - : Holds , , , .
 
 **changes in tech stack**
   - None.
 
 **All files of reference** 
-  -  (Current focus: Needs header offset logic updated for Excel parsing)
-  -  (The local copy of the user's problematic file)
-  -  (Instructions created for user to run EAS native builds)
-  -  &  (Completed security logging logic)
+  -  (Updated with extensive parsing logic, diff thresholds, target logic, scrap handling, and export endpoints).
+  -  (Updated heavily with new portal UI panels, dialogs, charts, and drill-downs).
+  -  (Updated with Dashboard Target Miss widget).
+  -  (Updated with recent completions).
+  -  (Test report for initial bug fix).
 
 **Areas that need refactoring**: 
-None identified.
+ is growing very large (>1300 lines) due to the massive influx of new Stock Turn UI features.
 
 **key api endpoints**
-  -  (Endpoint to verify for the stock upload bug)
+  -  & 
+  -  (Returns targets, prev_month diffs, product-type breakdowns)
+  - 
+  - 
   - 
 
 **Critical Info for New Agent** 
-- **Stock Upload Bug:** The user's uploaded file () has 4 rows of metadata at the top. The actual column headers (Article, Product Name, Metal, Qty, etc.) are on **row 5**. Your immediate task is to update the excel ingestion script to dynamically locate or skip to this header row so the parser does not fail to capture the data.
-- **System Reminder:** The user explicitly reported a bug. You **MUST** use the  subagent to verify the fix before finishing the task. Do not declare it fixed solely based on your own curl/script output.
-- **Native App Build:** You cannot run  directly as it requires the user's Expo account credentials. This was explained to the user, and detailed instructions were provided in .
+- **Portal Tech Stack:** All admin portal features (where the recent work occurred) use **Vanilla JS** in . Do not attempt to use React components in these files.
+- **Stock Turn Metrics:** Scrap and Dust are strictly excluded from turn metrics. Turn targets are now highly specific (Branch -> Category -> Product Type) with fallbacks to global defaults if unset.
+- **UI Bug Context:** The backend correctly returns  and  for month-over-month comparisons, but the Vanilla JS in  is failing to render this data in the Category row.
 
 **documents and test reports created in this job** 
   - 
-  -  through 
-  -  (Updated with pt.153 - pt.157 completion)
+  - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. (User) Asked to make screenshot watermark clearly visible and log attempts to backend.
-2. (Agent) Handled visible tiled watermark and focus-loss logging.
-3. (User) Requested: Native App (FLAG_SECURE) build, Repeat-Offender Alerts, Watermark Strength Control, Escalation Hour Control.
-4. (Agent) Documented EAS build, implemented and verified alerts and controls.
-5. (User) Requested: Distribute APK, Trend Spike Alert, Branch Drill-Down on trends.
-6. (Agent) Implemented and verified Spike alerts and Drill-down. 
-7. (User) **[LATEST]** Uploaded  and reported: when i uploaded this file its not taking in stock turn gold karama,
+1. (User) Uploaded file for stock turn not taking Gold Karama. (Done)
+2. (User) Uploaded file complaining about purity warnings on scrap rows. (Done)
+3. (User) Requested 4 features: Bulk Gold, Preview, Missing-Day Alert, Scrap Snapshot. (Done)
+4. (User) Requested 3 features: One-Click Gap Fill, Scrap Trend, Preview Diff. (Done)
+5. (User) Requested 3 features: Scrap Export, Diff Threshold Control, Per-store targets.
+6. (Agent) Asked clarifying questions on exact parameters for these requests.
+7. (User) Answered questions (Excel/PDF, per-store x per-product, fallback logic, UI notes). (Done)
+8. (User) Requested 3 features: Product-type targets, Miss alert on dashboard, Copy Targets.
+9. (User) Answered clarification questions on how to structure types and dashboards. (Done)
+10. (User) Requested 3 features: Type trend, Set all stores, Target vs Last month. (Agent built these, but Target vs Last Month has a UI display bug).
 
 **Project Health Check:**
-- Broken: Stock-turn excel file ingestion parser (Header offset issue).
+- Broken:  rendering of the vs last month text label in the Value Turn view.
 - Mocked: Email SMTP (Mocked in preview via ).
 
 **3rd Party Integrations** 
@@ -103,30 +110,26 @@ None identified.
 - Microsoft 365 SMTP (Active) — requires User Credentials
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Heavily utilized up to Iteration 350)
+  - Testing agent used after significant changes: YES (iteration_351 for the initial backend fix).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created:  to 
-  - Known regressions: None
+  - Test files created: 
+  - Known regressions: UI bug where  does not show in the browser.
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
 - Zeba (All Stores - Full Access):  / 
-- Deekshitha (Karama Store - Wishing Only):  /  
+- Deekshitha (Karama Store - Wishing Only):  / 
 
 **What agent forgot to execute**
-- The agent was interrupted while reading the python file responsible for parsing the Stock Turn Excel upload to apply a fix for the Row 5 header offset.
+The agent realized the vs last month text was not rendering in the DOM during the final screenshot verification of the This Month view, but finished the job without patching  to fix the missing text.
 
 **Debugging checklist for current issue**
-    Issue: Uploaded Excel file fails to capture data because headers are on Row 5 instead of Row 1.
-    
+    Issue: Target vs Last Month UI note is blank/missing.
+
     Frontend files to check: 
-    - None (Backend parsing issue).
-  
+    - 
+      - Locate where  and  are processed (likely inside , , or ).
+      - Ensure the JS is correctly extracting this from the API response and that it is appended to the HTML string for the category row.
+
     Backend files to check:
-    -  
-      - Locate the file upload function (e.g.,  around line 1716).
-      - Locate the parsing logic ( around line 1469).
-      - Ensure the logic using  passes  or dynamically searches for the header row matching Article, Product Name, etc., before indexing columns.
-    
-    Database to check:
-    - Check the  (or equivalent) collection to verify successful insertion after fix.</analysis>
+    - None required (Agent verified via curl that backend  correctly returns  and ).</analysis>
