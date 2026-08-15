@@ -1188,6 +1188,11 @@ async function dashboardPage() {
   // so SuperAdmin can iterate on M365 credentials without waiting 30 min
   // between attempts.
   let smtpCb = null;
+  let targetMisses = { target_misses: [], target_miss_count: 0 };
+  try {
+    const tm = await fetch(API + '/sales-dashboard/stock-turn/target-misses?employee_id=' + encodeURIComponent((currentUser && currentUser.employee_id) || ''));
+    if (tm.ok) targetMisses = await tm.json().catch(() => targetMisses);
+  } catch (e) { }
   try {
     const [u,f,b,ed,sa,pr,sm] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders'),fetch(API+'/permission-audits/smtp-circuit-breaker')]);
     const users = u.ok ? await u.json().catch(()=>[]) : [];
@@ -1327,6 +1332,26 @@ async function dashboardPage() {
     '</div>';
   }
 
+  // pt.162 — Stock-Turn Target Miss widget (store×category/type below target)
+  let targetMissHtml = '';
+  const _tm = (targetMisses && targetMisses.target_misses) || [];
+  if (_tm.length > 0) {
+    targetMissHtml = '<div class="card" data-testid="dash-target-miss" style="border-left:4px solid #EF4444;margin-top:16px"><h3 style="color:#B91C1C;margin:0 0 4px"><i class="fas fa-bullseye" style="margin-right:6px"></i>Stock Turn — Below Target ('+_tm.length+')</h3>';
+    targetMissHtml += '<p style="color:#666;font-size:13px;margin:0 0 12px">Store lines turning below their set target ('+(targetMisses.from_display||'')+' → '+(targetMisses.to_display||'')+'). Worst gap first. <a onclick="navigate(\'stock-turn\')" style="color:#4338CA;cursor:pointer;font-weight:700">Open Stock Turn ›</a></p>';
+    targetMissHtml += '<table style="width:100%;font-size:13px"><tr style="background:#FEF2F2"><th style="padding:8px;text-align:left">Store</th><th style="padding:8px;text-align:left">Line</th><th style="padding:8px;text-align:right">Turn</th><th style="padding:8px;text-align:right">Target</th><th style="padding:8px;text-align:right">Gap</th></tr>';
+    _tm.slice(0, 12).forEach(function (m) {
+      const name = m.level === 'type' ? (m.category + ' › ' + m.type_label) : m.category;
+      const typeTag = m.level === 'type' ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 5px">type</span>' : '';
+      targetMissHtml += '<tr style="border-top:1px solid #FEE2E2"><td style="padding:8px;font-weight:700">'+m.branch+'</td>';
+      targetMissHtml += '<td style="padding:8px">'+name+typeTag+'</td>';
+      targetMissHtml += '<td style="padding:8px;text-align:right;font-weight:700;color:#B91C1C">'+Number(m.turn).toFixed(2)+'×</td>';
+      targetMissHtml += '<td style="padding:8px;text-align:right;color:#64748B">'+Number(m.target).toFixed(2)+'×</td>';
+      targetMissHtml += '<td style="padding:8px;text-align:right;font-weight:700;color:#DC2626">−'+m.shortfall_pct+'%</td></tr>';
+    });
+    if (_tm.length > 12) targetMissHtml += '<tr><td colspan="5" style="padding:8px;color:#B91C1C;font-size:12px">+'+(_tm.length-12)+' more below target</td></tr>';
+    targetMissHtml += '</table></div>';
+  }
+
   return `
     <div class="stats-grid">
       <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Active Employees</div></div>
@@ -1334,8 +1359,10 @@ async function dashboardPage() {
       <div class="stat-box"><div class="num">${stats.branches}</div><div class="label">Branches</div></div>
       <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
       ${securityAlerts.total_alerts > 0 ? '<div class="stat-box" style="border:2px solid #DC3545;background:#FEF2F2"><div class="num" style="color:#DC3545">'+securityAlerts.total_alerts+'</div><div class="label">Security Alerts</div></div>' : ''}
+      ${_tm.length > 0 ? '<div class="stat-box" style="border:2px solid #EF4444;background:#FEF2F2"><div class="num" style="color:#B91C1C">'+_tm.length+'</div><div class="label">Below Target</div></div>' : ''}
     </div>
     ${smtpHtml}
+    ${targetMissHtml}
     ${securityHtml}
     ${expiryHtml}
     ${payrollReminderHtml}

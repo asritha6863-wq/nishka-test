@@ -130,6 +130,36 @@ async def _get_turn_settings() -> dict:
             if keep:
                 bt[nb] = keep
     out["branch_targets"] = bt
+    # pt.162 — per-store × category × product-TYPE targets. Shape:
+    # { "<BRANCH>": { "<CODE>": { "<PTYPE>": target_float } } }.
+    btt_raw = doc.get("branch_type_targets") or {}
+    btt: Dict[str, dict] = {}
+    if isinstance(btt_raw, dict):
+        for br, cats in btt_raw.items():
+            if not isinstance(cats, dict):
+                continue
+            nb = normalize_branch(br) or br
+            keep_cats: Dict[str, dict] = {}
+            for code, types in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES or not isinstance(types, dict):
+                    continue
+                keep_t = {}
+                for pt, val in types.items():
+                    pc = str(pt).strip().upper()
+                    if pc not in _PTYPE_CODES:
+                        continue
+                    try:
+                        fv = float(val)
+                    except (TypeError, ValueError):
+                        continue
+                    if fv > 0:
+                        keep_t[pc] = round(fv, 3)
+                if keep_t:
+                    keep_cats[c] = keep_t
+            if keep_cats:
+                btt[nb] = keep_cats
+    out["branch_type_targets"] = btt
     # pt.160.1 — per-category "amber jump" thresholds for the upload Preview Diff.
     dt_raw = doc.get("diff_thresholds") or {}
     dt: Dict[str, float] = {}
@@ -168,6 +198,27 @@ def _branch_target(branch: str, code: str, settings: dict):
     return t if t > 0 else None
 
 
+def _branch_type_target(branch: str, code: str, ptype: str, settings: dict):
+    """pt.162 — resolved per-store×category×product-type target (or None)."""
+    t = (((settings.get("branch_type_targets") or {}).get(branch) or {}).get((code or "").strip().upper()) or {}).get((ptype or "").strip().upper())
+    try:
+        t = float(t)
+    except (TypeError, ValueError):
+        return None
+    return t if t > 0 else None
+
+
+def _band_for_target(turn, target):
+    """Green ≥ target, amber ≥ half, red below (None when turn unknown)."""
+    if turn is None:
+        return None
+    if turn >= target:
+        return "green"
+    if turn >= target / 2:
+        return "amber"
+    return "red"
+
+
 def _turn_health(turn, basis: str, settings: dict):
     """Map a raw value/weight turn to a health band using the admin cutoffs.
     Returns 'green' | 'amber' | 'red' | None (when turn is unknown)."""
@@ -191,13 +242,7 @@ def _turn_health_for(turn, basis: str, branch: str, code: str, settings: dict):
     target, amber ≥ half, red below), else the global cutoffs."""
     t = _branch_target(branch, code, settings)
     if t is not None:
-        if turn is None:
-            return None
-        if turn >= t:
-            return "green"
-        if turn >= t / 2:
-            return "amber"
-        return "red"
+        return _band_for_target(turn, t)
     return _turn_health(turn, basis, settings)
 
 
@@ -773,6 +818,36 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
             if keep:
                 clean[nb] = keep
         upd["branch_targets"] = clean
+    if "branch_type_targets" in payload:
+        raw = payload.get("branch_type_targets") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="branch_type_targets must be an object.")
+        clean_bt: Dict[str, dict] = {}
+        for br, cats in raw.items():
+            nb = normalize_branch(br) or (br or "").strip().upper()
+            if not nb or not isinstance(cats, dict):
+                continue
+            keep_c: Dict[str, dict] = {}
+            for code, types in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES or not isinstance(types, dict):
+                    continue
+                keep_t = {}
+                for pt, val in types.items():
+                    pc = str(pt).strip().upper()
+                    if pc not in _PTYPE_CODES or val in (None, ""):
+                        continue
+                    try:
+                        fv = float(val)
+                    except (TypeError, ValueError):
+                        raise HTTPException(status_code=400, detail=f"Target for {nb}/{c}/{pc} must be a number.")
+                    if 0 < fv <= 100000:
+                        keep_t[pc] = round(fv, 3)
+                if keep_t:
+                    keep_c[c] = keep_t
+            if keep_c:
+                clean_bt[nb] = keep_c
+        upd["branch_type_targets"] = clean_bt
     if "diff_amber_pct" in payload and payload.get("diff_amber_pct") not in (None, ""):
         try:
             p = float(payload["diff_amber_pct"])
@@ -1529,6 +1604,43 @@ def _infer_stock_code(product_name: Optional[str]) -> str:
     return ""
 
 
+# pt.162 — product-type classification (Chain, Bangle, Ring, …) from a product
+# name, for finer per-store×category×type turn targets. Order = most specific
+# first so e.g. 'PENDANT SET' → PENDANT before the broad SET keyword. No
+# catch-all: names that match nothing simply don't roll into any type bucket.
+_PRODUCT_TYPES = [
+    ("COINBAR", "Coin / Bar", ("COIN", "BAR", "BISCUIT", "INGOT", "BULLION", "TOLA")),
+    ("RING", "Ring", ("RING",)),
+    ("EARRING", "Earring", ("EARRING", "EAR RING", "EAR-RING", "JHUMKA", "JHUMKI", "TOPS", "STUD", "HUGGIE")),
+    ("PENDANT", "Pendant", ("PENDANT", "LOCKET")),
+    ("NECKLACE", "Necklace", ("NECKLACE", "NECKLES", "NECKLES", "HARAM", "HARAAM", "MALA", "MANGALSUTRA", "MANGATSUTRA")),
+    ("BRACELET", "Bracelet", ("BRACELET",)),
+    ("BANGLE", "Bangle", ("BANGLE", "KADA", "KARA")),
+    ("CHAIN", "Chain", ("CHAIN",)),
+    ("SET", "Set", ("SET",)),
+]
+_PTYPE_CODES = [t[0] for t in _PRODUCT_TYPES]
+_PTYPE_LABELS = {t[0]: t[1] for t in _PRODUCT_TYPES}
+_PTYPE_ORDER = {t[0]: i for i, t in enumerate(_PRODUCT_TYPES)}
+
+
+def _product_type(name: Optional[str]) -> Optional[str]:
+    """Map a product name → a product-type code (or None if it matches none)."""
+    n = (name or "").upper()
+    if not n:
+        return None
+    for code, _label, kws in _PRODUCT_TYPES:
+        for kw in kws:
+            if kw in n:
+                return code
+    return None
+
+
+def _ptype_label(code: str) -> str:
+    return _PTYPE_LABELS.get(code, code)
+
+
+
 # --- shared parsing helpers (used by both single + bulk daily-stock upload) ---
 def _cell_float(row, i):
     if i is None or i >= len(row):
@@ -2121,10 +2233,33 @@ async def stock_turn_value_report(
         sales[(b, code)] = {"cost": round(r.get("cost") or 0, 2), "gross_wt": round(r.get("gross_wt") or 0, 3),
                             "carat": round(r.get("carat") or 0, 3)}
 
+    # pt.162 — per product-TYPE sales (group also by product name, classify in
+    # Python) for the Chain/Bangle/Ring drill-down + per-type targets.
+    sales_by_type: Dict[tuple, dict] = {}
+    async for r in db.sales_invoices.aggregate([
+        {"$match": match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
+        {"$group": {
+            "_id": {"branch": "$branch", "at": "$_eff", "product": "$product"},
+            "cost": {"$sum": {"$subtract": [{"$ifNull": ["$net_amount", 0]}, {"$ifNull": ["$profit", 0]}]}},
+            "gross_wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "carat": {"$sum": {"$ifNull": ["$diamond_carat", 0]}},
+        }},
+    ]):
+        b = normalize_branch(r["_id"].get("branch") or "")
+        code = (r["_id"].get("at") or "").upper()
+        pt = _product_type(r["_id"].get("product"))
+        if not b or not pt or code not in DAILY_STOCK_CODES:
+            continue
+        a = sales_by_type.setdefault((b, code, pt), {"cost": 0.0, "gross_wt": 0.0, "carat": 0.0})
+        a["cost"] += r.get("cost") or 0
+        a["gross_wt"] += r.get("gross_wt") or 0
+        a["carat"] += r.get("carat") or 0
     snap_match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if final is not None:
         snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
     snaps: Dict[tuple, dict] = {}
+    snaps_by_type: Dict[tuple, dict] = {}
     async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0}):
         b = normalize_branch(d.get("branch") or "")
         code = (d.get("article_type") or "").upper()
@@ -2133,6 +2268,15 @@ async def stock_turn_value_report(
         s["wt"] += float(d.get("gross_wt") or 0)
         s["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
         s["dates"].add(d.get("date"))
+        for p in (d.get("products") or []):
+            pt = _product_type(p.get("product"))
+            if not pt:
+                continue
+            a = snaps_by_type.setdefault((b, code, pt), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
+            a["value"] += float(p.get("purchase_amount") or 0)
+            a["wt"] += float(p.get("gross_wt") or 0)
+            a["carat"] += float(p.get("carat") or 0)
+            a["dates"].add(d.get("date"))
 
     per_branch: Dict[str, list] = {}
     for (b, code) in set(sales) | set(snaps):
@@ -2187,6 +2331,35 @@ async def stock_turn_value_report(
                 "weight_dead_stock": bool(w_avg > 0 and (w_sale or 0) <= 0),
             }
         _target = _branch_target(b, code, settings)
+        # pt.162 — per product-type drill-down for this store×category.
+        types_out = []
+        t_codes = set()
+        for (bb, cc, tt) in set(sales_by_type) | set(snaps_by_type):
+            if bb == b and cc == code:
+                t_codes.add(tt)
+        for tt in t_codes:
+            sv_t = sales_by_type.get((b, code, tt), {})
+            sn_t = snaps_by_type.get((b, code, tt), {})
+            t_days = len(sn_t.get("dates", []) or [])
+            if basis == "value":
+                t_sale = round(sv_t.get("cost", 0.0), 2)
+                t_stock = sn_t.get("value", 0.0)
+            else:
+                t_sale = round(sv_t.get("gross_wt", 0.0), 3)
+                t_stock = sn_t.get("wt", 0.0)
+            t_avg = round(t_stock / t_days, 2 if basis == "value" else 3) if t_days else 0.0
+            t_turn = round(t_sale / t_avg, 2) if t_avg > 0 else None
+            t_target = _branch_type_target(b, code, tt, settings)
+            t_health = _band_for_target(t_turn, t_target) if t_target is not None else _turn_health(t_turn, basis, settings)
+            types_out.append({
+                "type": tt, "label": _ptype_label(tt), "basis": basis,
+                "unit": "AED" if basis == "value" else "g",
+                "sale_metric": t_sale, "avg_stock": t_avg, "turn": t_turn, "health": t_health,
+                "target": t_target,
+                "target_hit": (None if (t_turn is None or t_target is None) else bool(t_turn >= t_target)),
+                "snapshot_days": t_days, "has_stock": t_days > 0,
+            })
+        types_out.sort(key=lambda x: _PTYPE_ORDER.get(x["type"], 99))
         per_branch.setdefault(b, []).append({
             "code": code, "category": _cat_label(code), "basis": basis,
             "unit": "AED" if basis == "value" else "g",
@@ -2196,11 +2369,13 @@ async def stock_turn_value_report(
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
+            "types": types_out,
             **weight_block,
         })
 
     branches_out = []
     dead_items = []
+    target_misses = []
     for b in sorted(per_branch):
         cats = sorted(per_branch[b], key=lambda x: _DAILY_CAT_ORDER.get(x["code"], 99))
         branches_out.append({"branch": b, "categories": cats})
@@ -2210,6 +2385,22 @@ async def stock_turn_value_report(
                     "branch": b, "code": c["code"], "category": c["category"],
                     "avg_stock": c["avg_stock"], "unit": c["unit"],
                 })
+            # pt.162 — Target Miss Alert (category + product-type level).
+            if c.get("target") and c.get("turn") is not None and c.get("has_stock") and c["turn"] < c["target"]:
+                target_misses.append({
+                    "branch": b, "level": "category", "code": c["code"], "category": c["category"],
+                    "turn": c["turn"], "target": c["target"], "basis": c["basis"], "unit": c["unit"],
+                    "shortfall_pct": round((c["target"] - c["turn"]) / c["target"] * 100),
+                })
+            for t in c.get("types", []):
+                if t.get("target") and t.get("turn") is not None and t.get("has_stock") and t["turn"] < t["target"]:
+                    target_misses.append({
+                        "branch": b, "level": "type", "code": c["code"], "category": c["category"],
+                        "type": t["type"], "type_label": t["label"],
+                        "turn": t["turn"], "target": t["target"], "basis": t["basis"], "unit": t.get("unit"),
+                        "shortfall_pct": round((t["target"] - t["turn"]) / t["target"] * 100),
+                    })
+    target_misses.sort(key=lambda x: x["shortfall_pct"], reverse=True)
     return {
         "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
         "calendar_days": days,
@@ -2219,8 +2410,37 @@ async def stock_turn_value_report(
         },
         "dead_stock_count": len(dead_items),
         "dead_stock_items": dead_items,
+        "target_misses": target_misses,
+        "target_miss_count": len(target_misses),
         "settings": settings,
         "branches": branches_out,
+    }
+
+
+@router.get("/stock-turn/target-misses")
+async def stock_turn_target_misses(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+):
+    """pt.162 — lightweight feed for the main Dashboard: every store×category
+    (and product-type) below its turn target. Defaults to the daily-stock
+    inception → today range so it matches the 'Till Date' Value-Turn view."""
+    from datetime import date as _date
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat()
+    if not from_date:
+        try:
+            rng = await daily_stock_range(employee_id)
+            from_date = (rng or {}).get("first_date") or (_date.fromisoformat(today).replace(month=1, day=1).isoformat())
+        except Exception:
+            from_date = _date.fromisoformat(today).replace(month=1, day=1).isoformat()
+    to_date = to_date or today
+    data = await stock_turn_value_report(employee_id=employee_id, from_date=from_date, to_date=to_date, branch=None)
+    return {
+        "from": data.get("from"), "to": data.get("to"),
+        "from_display": data.get("from_display"), "to_display": data.get("to_display"),
+        "target_misses": data.get("target_misses", []),
+        "target_miss_count": data.get("target_miss_count", 0),
     }
 
 

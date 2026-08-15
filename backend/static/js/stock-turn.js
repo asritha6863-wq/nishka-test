@@ -38,6 +38,7 @@ let _stv_pending = null;       // { mode:'single'|'bulk', files:[File], branch, 
 let _stv_gapPending = null;    // pt.159 — {branch,date} to prep upload after switching to Value view
 let _st_missing = null;        // missing-days payload (gap detection)
 let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
+let _stv_expanded = {};        // pt.162 — expanded product-type drill-downs, keyed "branch|code"
 let _stv_scrap = null;         // scrap/dust snapshots payload
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
@@ -114,6 +115,9 @@ function _stIsGoalAdmin() {
 }
 // pt.160.1 — Value-Turn category codes ↔ labels (for the target grid & diff %).
 const _STV_CATS = [['GJW', 'Gold Jewellery'], ['GCGB', 'Gold Coins & Bars'], ['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
+// pt.162 — product types for the per-store×category×type targets editor.
+const _STV_PTYPES = [['CHAIN', 'Chain'], ['BANGLE', 'Bangle'], ['RING', 'Ring'], ['EARRING', 'Earring'], ['PENDANT', 'Pendant'], ['NECKLACE', 'Necklace'], ['BRACELET', 'Bracelet'], ['SET', 'Set'], ['COINBAR', 'Coin / Bar']];
+let _stTypeDraft = {};         // pt.162 — draft {BRANCH:{CODE:{TYPE:val}}} in the dialog
 function _stAllBranches() {
   const set = {};
   (((_stv_data && _stv_data.branches) || [])).forEach(b => { if (b && b.branch) set[b.branch] = 1; });
@@ -382,6 +386,7 @@ function _stvRender() {
     <div id="stv-preview" data-testid="stv-preview"></div>
   `;
   html += _stMissingDaysHtml();
+  html += _stvTargetMissHtml((_stv_data && _stv_data.target_misses) || [], false);
 
   const branches = d.branches || [];
   if (!branches.length) {
@@ -428,13 +433,17 @@ function _stvRender() {
         : '';
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
+      const ekey = b.branch + '|' + cat.code;
+      const nTypes = (cat.types || []).length;
+      const expanded = !!_stv_expanded[ekey];
+      const caret = nTypes ? '<span data-testid="stv-expand-' + b.branch + '-' + cat.code + '" onclick="_stvToggleTypes(\'' + b.branch + '\',\'' + cat.code + '\')" title="Show product types (Chain, Bangle, Ring…)" style="cursor:pointer;color:#4338CA;margin-right:6px;font-size:11px;user-select:none"><i class="fas fa-chevron-' + (expanded ? 'down' : 'right') + '"></i></span>' : '';
       const wt2 = cat.has_weight_turn
         ? ((cat.weight_turn === null || cat.weight_turn === undefined)
             ? '<span style="color:#9CA3AF" title="No ' + (cat.weight_unit === 'ct' ? 'carat' : 'weight') + ' stock uploaded for this category in the range">—</span>'
             : (() => { const h = _stvHealth(cat.weight_health); return '<span data-health="' + (cat.weight_health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px" title="Sold ' + _stvFmtWt(cat.weight_sale) + ' ' + cat.weight_unit + ' · avg stock ' + _stvFmtWt(cat.weight_avg_stock) + ' ' + cat.weight_unit + '">' + Number(cat.weight_turn * annF).toFixed(2) + annSuffix + ' <span style="font-weight:600;font-size:10px;opacity:.8">' + cat.weight_unit + '</span></span>'; })())
         : '<span style="color:#CBD5E1">—</span>';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
-        <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${cat.category}${deadPill}${noStock}</td>
+        <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${caret}${cat.category}${deadPill}${noStock}</td>
         <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
@@ -442,6 +451,7 @@ function _stvRender() {
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
       </tr>`;
+      if (expanded && nTypes) html += _stvTypeRows(b.branch, cat, annF, annSuffix);
     });
     html += '</tbody></table></div>';
   });
@@ -452,6 +462,34 @@ function _stvRender() {
   wrap.innerHTML = html;
   // pt.159 — if a missing-day chip requested an upload, prep the picker now.
   if (_stv_gapPending) { const g = _stv_gapPending; _stv_gapPending = null; _stvApplyGap(g.branch, g.date, false); }
+}
+// pt.162 — expand/collapse a category's product-type drill-down.
+function _stvToggleTypes(branch, code) {
+  const k = branch + '|' + code;
+  _stv_expanded[k] = !_stv_expanded[k];
+  _stvRender();
+}
+function _stvTypeRows(branch, cat, annF, annSuffix) {
+  const isVal = cat.basis === 'value';
+  return (cat.types || []).map(function (t) {
+    const sale = isVal ? ('AED ' + _stvFmtVal(t.sale_metric)) : _stvFmtWt(t.sale_metric);
+    const avg = isVal ? ('AED ' + _stvFmtVal(t.avg_stock)) : _stvFmtWt(t.avg_stock);
+    const turn = (t.turn === null || t.turn === undefined)
+      ? '<span style="color:#9CA3AF">—</span>'
+      : (function () { const h = _stvHealth(t.health); return '<span data-health="' + (t.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:2px 9px;font-size:11px">' + Number(t.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
+    const hasTgt = (t.target !== null && t.target !== undefined);
+    const tnote = hasTgt
+      ? '<div data-testid="stv-type-target-' + branch + '-' + cat.code + '-' + t.type + '" style="font-size:9px;margin-top:2px;font-weight:800;color:' + (t.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(t.target * annF).toFixed(2) + annSuffix + ' ' + (t.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
+      : '';
+    return '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
+      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px"><i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label + '</td>'
+      + '<td></td>'
+      + '<td style="padding:5px 12px;font-size:12px;color:#475569">' + sale + '</td>'
+      + '<td></td>'
+      + '<td style="padding:5px 12px;font-size:12px;color:#64748B">' + avg + (t.snapshot_days ? ' <span style="color:#94A3B8;font-size:9px">· ' + t.snapshot_days + 'd</span>' : '') + '</td>'
+      + '<td style="padding:5px 12px">' + turn + tnote + '</td>'
+      + '<td></td></tr>';
+  }).join('');
 }
 // pt.159 — One-Click Fill Gaps: tap a missing date → jump into uploading it.
 function _stvFillGap(branch, date) {
@@ -657,6 +695,28 @@ function _stNoPurityMsg(warnings) {
 
 // pt.158.2 — Missing-Day Alert: specific calendar dates each branch skipped in
 // the last 30 days, so no day silently drops out of Stock Turn.
+// pt.162 — Target Miss Alert: store×category (and product-type) below target.
+function _stvTargetMissHtml(misses, compact) {
+  if (!misses || !misses.length) return '';
+  const shown = misses.slice(0, compact ? 6 : 40);
+  const rows = shown.map(function (m) {
+    const unit = m.basis === 'value' ? '×' : '×';
+    const name = m.level === 'type' ? (m.category + ' › ' + m.type_label) : m.category;
+    const bar = Math.max(4, Math.min(100, Math.round((m.turn / m.target) * 100)));
+    return '<div data-testid="stv-miss-' + m.branch + '-' + m.code + (m.type ? '-' + m.type : '') + '" style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid #FEE2E2">'
+      + '<div style="min-width:150px;font-size:12px;font-weight:800;color:#7F1D1D">' + m.branch + '</div>'
+      + '<div style="flex:1;font-size:12px;color:#7F1D1D">' + name + (m.level === 'type' ? ' <span style="font-size:9px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 5px">type</span>' : '') + '</div>'
+      + '<div style="width:120px;background:#FEE2E2;border-radius:999px;height:8px;overflow:hidden"><div style="width:' + bar + '%;height:100%;background:#EF4444"></div></div>'
+      + '<div style="min-width:150px;text-align:right;font-size:12px;font-weight:800;color:#B91C1C">' + Number(m.turn).toFixed(2) + unit + ' <span style="color:#94A3B8;font-weight:600">/ ' + Number(m.target).toFixed(2) + unit + '</span> <span style="color:#DC2626">−' + m.shortfall_pct + '%</span></div>'
+      + '</div>';
+  }).join('');
+  const more = misses.length > shown.length ? '<div style="font-size:11px;color:#B91C1C;margin-top:6px">+' + (misses.length - shown.length) + ' more below target</div>' : '';
+  return '<div data-testid="stv-target-miss" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #EF4444;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-bullseye"></i>Below target — ' + misses.length + ' store' + (misses.length === 1 ? '' : 's') + ' × line' + (misses.length === 1 ? '' : 's') + '</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin:2px 0 8px">These store lines are turning below their set target. Worst gap first.</div>'
+    + rows + more + '</div>';
+}
+
 function _stMissingDaysHtml() {
   const m = _st_missing;
   if (!m || !m.gap_branch_count) return '';
@@ -1200,6 +1260,7 @@ function _stOpenGoals() {
   const st = _st_settings || g;
   const bt = (st && st.branch_targets) || {};
   const dth = (st && st.diff_thresholds) || {};
+  _stTypeDraft = JSON.parse(JSON.stringify((st && st.branch_type_targets) || {}));  // pt.162 draft
   const diffG = (st && st.diff_amber_pct) || 10;
   _stCloseGoals();
   const wrap = document.createElement('div');
@@ -1244,11 +1305,74 @@ function _stOpenGoals() {
       <div style="flex:1;display:flex;gap:8px;flex-wrap:wrap">${diffCells}</div>
     </div></div>
     <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#0F766E;margin-bottom:2px"><i class="fas fa-store" style="margin-right:5px"></i>Per-store turn targets (Value Turn)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Give each store its own target turn per category (in the raw turn shown with Annualised OFF). A store's cell turns 🟢 at/above its target, 🟡 at half, 🔴 below. <b>Blank = use the global colours above.</b></p>
-    <div style="overflow:auto;max-height:240px;border:1px solid #E5E7EB;border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#EEF2FF"><th style="padding:6px 8px;position:sticky;left:0;background:#EEF2FF;font-size:9px;color:#4338CA;text-align:left">STORE</th>${headCells}</tr></thead><tbody>${gridRows}</tbody></table></div></div>
+    <div style="overflow:auto;max-height:240px;border:1px solid #E5E7EB;border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#EEF2FF"><th style="padding:6px 8px;position:sticky;left:0;background:#EEF2FF;font-size:9px;color:#4338CA;text-align:left">STORE</th>${headCells}</tr></thead><tbody>${gridRows}</tbody></table></div>
+    ${branches.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:11px;color:#475569">
+      <i class="fas fa-copy" style="color:#0F766E"></i><b>Copy targets:</b>
+      <select id="st-copy-from" data-testid="st-copy-from" style="padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:11px">${branches.map(x => '<option value="' + x + '">' + x + '</option>').join('')}</select>
+      <span>➜</span>
+      <select id="st-copy-to" data-testid="st-copy-to" style="padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:11px">${branches.map(x => '<option value="' + x + '">' + x + '</option>').join('')}</select>
+      <button type="button" onclick="_stCopyTargets()" data-testid="st-copy-btn" style="padding:5px 10px;border:1px solid #0F766E;border-radius:6px;background:#fff;color:#0F766E;font-weight:700;font-size:11px;cursor:pointer">Copy</button>
+      <button type="button" onclick="_stCopyTargetsAll()" data-testid="st-copy-all-btn" style="padding:5px 10px;border:1px solid #0F766E;border-radius:6px;background:#F0FDFA;color:#0F766E;font-weight:700;font-size:11px;cursor:pointer">Copy source ➜ all stores</button>
+      <span style="width:100%;height:0"></span>
+      <span>Copy one category</span>
+      <select id="st-copy-cat" data-testid="st-copy-cat" style="padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:11px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
+      <span>from source ➜ all stores</span>
+      <button type="button" onclick="_stCopyCategoryAcross()" data-testid="st-copy-cat-btn" style="padding:5px 10px;border:1px solid #0F766E;border-radius:6px;background:#fff;color:#0F766E;font-weight:700;font-size:11px;cursor:pointer">Apply</button>
+    </div>` : ''}</div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). These colour the drill-down rows in the Value Turn view.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+      <select id="st-type-store" data-testid="st-type-store" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${branches.length ? branches.map(x => '<option value="' + x + '">' + x + '</option>').join('') : '<option value="">(no stores)</option>'}</select>
+      <select id="st-type-cat" data-testid="st-type-cat" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
+    </div>
+    <div id="st-type-editor" data-testid="st-type-editor" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
   document.body.appendChild(wrap);
+  _stRenderTypeEditor();
+}
+// pt.162 — Copy Targets helpers (operate on the grid .st-tgt-input cells).
+function _stTgtInput(branch, code) { return document.querySelector('.st-tgt-input[data-branch="' + branch + '"][data-code="' + code + '"]'); }
+function _stCopyTargets() {
+  const from = (document.getElementById('st-copy-from') || {}).value, to = (document.getElementById('st-copy-to') || {}).value;
+  if (!from || !to || from === to) return;
+  _STV_CATS.forEach(function (c) { const s = _stTgtInput(from, c[0]), d = _stTgtInput(to, c[0]); if (s && d) d.value = s.value; });
+}
+function _stCopyTargetsAll() {
+  const from = (document.getElementById('st-copy-from') || {}).value; if (!from) return;
+  document.querySelectorAll('.st-tgt-input').forEach(function (d) {
+    const s = _stTgtInput(from, d.getAttribute('data-code'));
+    if (s && d.getAttribute('data-branch') !== from) d.value = s.value;
+  });
+}
+function _stCopyCategoryAcross() {
+  const from = (document.getElementById('st-copy-from') || {}).value, code = (document.getElementById('st-copy-cat') || {}).value;
+  if (!from || !code) return;
+  const s = _stTgtInput(from, code); if (!s) return;
+  document.querySelectorAll('.st-tgt-input[data-code="' + code + '"]').forEach(function (d) { if (d.getAttribute('data-branch') !== from) d.value = s.value; });
+}
+// pt.162 — Product-type target editor (backed by _stTypeDraft).
+function _stRenderTypeEditor() {
+  const box = document.getElementById('st-type-editor'); if (!box) return;
+  const br = (document.getElementById('st-type-store') || {}).value;
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  if (!br || !code) { box.innerHTML = '<span style="font-size:11px;color:#94A3B8">No store.</span>'; return; }
+  const cur = ((_stTypeDraft[br] || {})[code]) || {};
+  box.innerHTML = _STV_PTYPES.map(function (p) {
+    const v = (cur[p[0]] !== undefined && cur[p[0]] !== null) ? cur[p[0]] : '';
+    return '<div style="width:110px"><div style="font-size:9px;font-weight:800;color:#7C3AED;margin-bottom:3px">' + p[1].toUpperCase() + '</div><input class="st-type-input" data-testid="st-type-input-' + p[0] + '" data-type="' + p[0] + '" oninput="_stTypeDraftSet(this)" type="number" step="0.1" min="0" value="' + v + '" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#FAF5FF"></div>';
+  }).join('');
+}
+function _stTypeDraftSet(el) {
+  const br = (document.getElementById('st-type-store') || {}).value;
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  const type = el.getAttribute('data-type');
+  if (!br || !code || !type) return;
+  const v = (el.value || '').trim();
+  _stTypeDraft[br] = _stTypeDraft[br] || {};
+  _stTypeDraft[br][code] = _stTypeDraft[br][code] || {};
+  if (v === '' || parseFloat(v) <= 0 || isNaN(parseFloat(v))) { delete _stTypeDraft[br][code][type]; }
+  else { _stTypeDraft[br][code][type] = parseFloat(v); }
 }
 function _stCloseGoals() { const w = document.getElementById('st-goals-overlay'); if (w) w.remove(); }
 async function _stSaveGoals() {
@@ -1293,7 +1417,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();
