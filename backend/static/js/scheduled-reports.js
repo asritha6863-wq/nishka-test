@@ -13,7 +13,7 @@ async function renderScheduledReports(c) {
           <h3 style="margin:0 0 12px 0;color:#8B1A3A;">New Schedule</h3>
 
           <label style="display:block;font-weight:600;margin-top:10px;">Date (UAE)</label>
-          <input type="date" id="sr-date" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;" />
+          ${dmyDate('sr-date','',{block:true, style:'padding:8px;padding-right:34px;border:1px solid #E5E7EB;border-radius:6px'})}
 
           <label style="display:block;font-weight:600;margin-top:10px;">Time (UAE, HH:MM)</label>
           <input type="time" id="sr-time" value="09:00" style="width:100%;padding:8px;border:1px solid #E5E7EB;border-radius:6px;" />
@@ -72,7 +72,7 @@ async function renderScheduledReports(c) {
   `;
   // Default date = tomorrow
   const d = new Date(); d.setDate(d.getDate()+1);
-  document.getElementById('sr-date').value = d.toISOString().slice(0,10);
+  setDMY('sr-date', d.toISOString().slice(0,10));
   await srLoadRecipients();
   await srLoadJobs();
 }
@@ -114,7 +114,7 @@ async function srSchedule() {
   const btn = document.getElementById('sr-submit');
   btn.disabled = true; btn.style.opacity = '0.6';
   try {
-    const date = document.getElementById('sr-date').value;
+    const date = dateISO('sr-date');
     const time = document.getElementById('sr-time').value || '09:00';
     if (!date) throw new Error('Please pick a date');
     const scheduled_at_uae = `${date} ${time}`;

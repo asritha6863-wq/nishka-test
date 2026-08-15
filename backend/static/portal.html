@@ -291,6 +291,71 @@ function fmtDate(d) {
   try { const dt = new Date(d); if(!isNaN(dt)) return dt.toLocaleDateString('en-GB'); } catch(e) {}
   return d || '-';
 }
+// ===== Global DD/MM/YYYY date field (portal-wide, pt.165) =====
+// Native <input type=date> renders in the browser/OS locale (US machines show
+// MM/DD/YYYY), breaking Nishka's uniform DD/MM/YYYY. dmyDate() renders a text box
+// that ALWAYS shows DD/MM/YYYY + a visually-hidden native picker (id+"_pick") behind
+// a calendar icon for click-to-pick. Read the ISO value with dateISO(id); set it
+// programmatically with setDMY(id, iso). The underlying value stays ISO (YYYY-MM-DD).
+function _dmyDisp(iso){
+  const m = String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? (m[3]+'/'+m[2]+'/'+m[1]) : '';
+}
+function _dmyToISO(s){
+  const m = String(s||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if(!m) return '';
+  const dd=+m[1], mm=+m[2], yy=+m[3];
+  if(mm<1||mm>12||dd<1||dd>31) return '';
+  const dt=new Date(yy,mm-1,dd);
+  if(dt.getFullYear()!==yy||dt.getMonth()!==mm-1||dt.getDate()!==dd) return '';
+  return String(yy)+'-'+String(mm).padStart(2,'0')+'-'+String(dd).padStart(2,'0');
+}
+function dateISO(id){
+  const pk = document.getElementById(id+'_pick');
+  if(pk && pk.value) return pk.value;
+  const txt = document.getElementById(id);
+  return txt ? _dmyToISO(txt.value) : '';
+}
+function setDMY(id, iso){
+  const txt = document.getElementById(id); if(txt) txt.value = _dmyDisp(iso||'');
+  const pk = document.getElementById(id+'_pick'); if(pk) pk.value = iso||'';
+}
+function _dmyFire(el){
+  const cb = el.getAttribute && el.getAttribute('data-cb');
+  if(cb && typeof window[cb]==='function'){ try{ window[cb](); }catch(e){} }
+}
+function _dmyMask(inp){
+  let v=inp.value.replace(/[^0-9]/g,'').slice(0,8), out=v;
+  if(v.length>4) out=v.slice(0,2)+'/'+v.slice(2,4)+'/'+v.slice(4);
+  else if(v.length>2) out=v.slice(0,2)+'/'+v.slice(2);
+  inp.value=out;
+  const iso=_dmyToISO(out);
+  const pk=document.getElementById(inp.id+'_pick'); if(pk) pk.value=iso;
+  if(iso) _dmyFire(inp);
+}
+function _dmyPick(pk){
+  const id=pk.id.replace(/_pick$/,''); const txt=document.getElementById(id);
+  if(txt) txt.value=_dmyDisp(pk.value);
+  _dmyFire(pk);
+}
+// opts: {cb, style, testid, block, hidden, wrapId, wrapStyle, iconColor}
+function dmyDate(id, iso, opts){
+  opts = opts || {};
+  const disp = _dmyDisp(iso||'');
+  const cb = opts.cb ? (' data-cb="'+opts.cb+'"') : '';
+  const testid = ' data-testid="'+(opts.testid||id)+'"';
+  const inStyle = opts.style || 'padding:8px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box';
+  const wrapId = opts.wrapId ? (' id="'+opts.wrapId+'"') : '';
+  const disp2 = opts.hidden ? 'none' : (opts.block ? 'block' : 'inline-block');
+  const wrapStyle = 'position:relative;display:'+disp2+(opts.block?';width:100%':'')+(opts.wrapStyle?(';'+opts.wrapStyle):'');
+  const iconColor = opts.iconColor || '#C04365';
+  return '<span'+wrapId+' style="'+wrapStyle+'">'
+    + '<input type="text" id="'+id+'"'+testid+cb+' value="'+disp+'" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric" autocomplete="off" oninput="_dmyMask(this)" style="'+inStyle+(opts.block?';width:100%':'')+'">'
+    + '<span style="position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;display:flex"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="'+iconColor+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>'
+    + '<input type="date" id="'+id+'_pick"'+cb+' value="'+(iso||'')+'" onchange="_dmyPick(this)" onclick="try{this.showPicker()}catch(e){}" title="Pick date" tabindex="-1" style="position:absolute;right:0;top:0;width:34px;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0">'
+    + '</span>';
+}
+
 const now = new Date();
 const curMonth = now.getMonth()+1;
 const curYear = now.getFullYear();

@@ -367,7 +367,7 @@ async function renderHolidayMaster(c) {
   html += '<input type="hidden" id="holiday-edit-id">';
   html += '<div class="form-row">';
   html += '<div class="form-group"><label>Holiday Name</label><input type="text" id="holiday-name" placeholder="e.g. UAE NATIONAL DAY"></div>';
-  html += '<div class="form-group"><label>Date</label><input type="date" id="holiday-date"></div>';
+  html += '<div class="form-group"><label>Date</label>'+dmyDate('holiday-date','',{block:true})+'</div>';
   html += '</div>';
   html += '<div class="form-row">';
   html += '<div class="form-group"><label>Holiday Type</label><select id="holiday-type"><option value="national">National</option><option value="public">Public</option><option value="religious">Religious</option><option value="company">Company</option></select></div>';
@@ -401,7 +401,7 @@ function showHolidayForm(editData) {
   document.getElementById('holiday-form-title').textContent = editData ? 'Edit Holiday' : 'Add Holiday';
   document.getElementById('holiday-edit-id').value = editData ? editData.holiday_id : '';
   document.getElementById('holiday-name').value = editData ? editData.name : '';
-  document.getElementById('holiday-date').value = editData ? editData.date : '';
+  setDMY('holiday-date', editData ? editData.date : '');
   document.getElementById('holiday-type').value = editData ? editData.holiday_type : 'national';
   document.getElementById('holiday-compensation').value = editData ? editData.compensation : 'leave';
   document.getElementById('holiday-desc').value = editData ? (editData.description||'') : '';
@@ -418,7 +418,7 @@ async function saveHoliday() {
   const editId = document.getElementById('holiday-edit-id').value;
   const body = {
     name: document.getElementById('holiday-name').value,
-    date: document.getElementById('holiday-date').value,
+    date: dateISO('holiday-date'),
     holiday_type: document.getElementById('holiday-type').value,
     compensation: document.getElementById('holiday-compensation').value,
     description: document.getElementById('holiday-desc').value || null,

@@ -163,7 +163,7 @@ async function renderEmployeeSalary(c) {
   html += '<div class="form-row"><div class="form-group"><label>Employee ID</label><input type="text" id="sal-emp-id" placeholder="e.g. 019"></div>';
   html += '<div class="form-group"><label>Grade (Optional)</label><select id="sal-grade" onchange="onGradeSelect()"><option value="">-- No Grade --</option>';
   _allGrades.forEach(g=>{html+='<option value="'+g.grade_id+'">'+g.name+'</option>';});
-  html += '</select></div><div class="form-group"><label>Effective From</label><input type="date" id="sal-effective" value="'+new Date().toISOString().slice(0,10)+'"></div></div>';
+  html += '</select></div><div class="form-group"><label>Effective From</label>'+dmyDate('sal-effective', new Date().toISOString().slice(0,10), {block:true})+'</div></div>';
   html += '<h4>Components ('+currency+')</h4><div id="sal-comp-rows">';
   compList.forEach(comp=>{html+='<div class="form-row" data-comp="'+comp.name+'"><div class="form-group" style="flex:2"><label>'+comp.name+'</label></div><div class="form-group"><input type="number" class="sal-amount" value="0" min="0"></div></div>';});
   html += '</div><div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-primary" onclick="saveSalary()">Save</button><button class="btn btn-outline" onclick="hideSalaryForm()">Cancel</button></div><div class="result" id="sal-result"></div></div>';
@@ -187,11 +187,11 @@ async function renderEmployeeSalary(c) {
 function showSalaryForm(){document.getElementById('salary-form-card').style.display='block';}
 function hideSalaryForm(){document.getElementById('salary-form-card').style.display='none';}
 function onGradeSelect(){const gid=document.getElementById('sal-grade').value;if(!gid)return;const grade=_allGrades.find(g=>g.grade_id===gid);if(!grade)return;document.querySelectorAll('#sal-comp-rows .form-row').forEach(row=>{const cn=row.dataset.comp;const gc=(grade.components||[]).find(c=>c.name===cn);if(gc)row.querySelector('.sal-amount').value=gc.default||0;});}
-function editSalary(empId){const s=_empSalaries.find(x=>x.employee_id===empId);if(!s)return;showSalaryForm();document.getElementById('sal-emp-id').value=s.employee_id;document.getElementById('sal-grade').value=s.grade_id||'';document.getElementById('sal-effective').value=s.effective_from||new Date().toISOString().slice(0,10);document.querySelectorAll('#sal-comp-rows .form-row').forEach(row=>{const cn=row.dataset.comp;const sc=(s.components||[]).find(c=>c.name===cn);if(sc)row.querySelector('.sal-amount').value=sc.amount||0;});}
+function editSalary(empId){const s=_empSalaries.find(x=>x.employee_id===empId);if(!s)return;showSalaryForm();document.getElementById('sal-emp-id').value=s.employee_id;document.getElementById('sal-grade').value=s.grade_id||'';setDMY('sal-effective', s.effective_from||new Date().toISOString().slice(0,10));document.querySelectorAll('#sal-comp-rows .form-row').forEach(row=>{const cn=row.dataset.comp;const sc=(s.components||[]).find(c=>c.name===cn);if(sc)row.querySelector('.sal-amount').value=sc.amount||0;});}
 
 async function saveSalary(){
   const comps=[];document.querySelectorAll('#sal-comp-rows .form-row').forEach(row=>{comps.push({name:row.dataset.comp,amount:parseFloat(row.querySelector('.sal-amount').value)||0});});
-  const body={employee_id:document.getElementById('sal-emp-id').value,grade_id:document.getElementById('sal-grade').value||null,components:comps,effective_from:document.getElementById('sal-effective').value,assigned_by:currentUser.employee_id};
+  const body={employee_id:document.getElementById('sal-emp-id').value,grade_id:document.getElementById('sal-grade').value||null,components:comps,effective_from:dateISO('sal-effective'),assigned_by:currentUser.employee_id};
   try{const r=await fetch(API+'/payroll/employee-salary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.ok){hideSalaryForm();renderEmployeeSalary(document.getElementById('content'));}else{const d=await r.json();document.getElementById('sal-result').textContent=d.detail||'Error';}}catch(e){alert('Error: '+e.message);}
 }
 

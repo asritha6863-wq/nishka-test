@@ -301,7 +301,7 @@ function tmShowCreateModal(editTaskId) {
   // Row: Due Date + Category
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Due Date</label>';
-  html += '<input type="date" id="tm-due" value="'+(task?task.due_date||'':'')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += dmyDate('tm-due', (task?task.due_date||'':''), {block:true, style:'padding:10px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box'})+'</div>';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Category</label>';
   html += '<select id="tm-cat" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
   TM_CATEGORIES.forEach(cat => {
@@ -377,7 +377,7 @@ async function tmSaveTask() {
     description: document.getElementById('tm-desc').value.trim() || null,
     assigned_to: assignee,
     assigned_by: currentUser.employee_id,
-    due_date: document.getElementById('tm-due').value || null,
+    due_date: dateISO('tm-due') || null,
     priority: document.getElementById('tm-priority').value,
     category: document.getElementById('tm-cat').value,
     is_recurring: document.getElementById('tm-recurring').checked,
@@ -822,7 +822,7 @@ function tmShowFromTemplateModal(preselectedId) {
 
   // Due Date
   html += '<div style="margin-bottom:18px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Due Date</label>';
-  html += '<input type="date" id="ft-due" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += dmyDate('ft-due','',{block:true, style:'padding:10px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box'})+'</div>';
 
   html += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   html += '<button class="btn btn-outline" onclick="tmCloseModal()">Cancel</button>';
@@ -867,7 +867,7 @@ async function tmCreateFromTemplate() {
   if (!tplId) return alert('Please select a template');
   if (!assignee) return alert('Please select an assignee');
 
-  const due = document.getElementById('ft-due').value || '';
+  const due = dateISO('ft-due') || '';
   try {
     const url = API+'/tasks/from-template/'+tplId+'?assigned_to='+assignee+'&assigned_by='+currentUser.employee_id+(due?'&due_date='+due:'');
     const res = await fetch(url, {method:'POST'});
@@ -948,7 +948,7 @@ function tmShowBulkAssignModal() {
   h += '<div id="ba-manual-fields">';
   h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">';
   h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Title *</label><input id="ba-title" data-testid="ba-title" placeholder="Task title" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
-  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Due Date</label><input id="ba-due" data-testid="ba-due" type="date" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Due Date</label>'+dmyDate('ba-due','',{block:true, testid:'ba-due', style:'padding:9px 12px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box'})+'</div>';
   h += '</div>';
   h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">';
   h += '<div><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Priority</label><select id="ba-priority" data-testid="ba-priority" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="critical">Critical</option></select></div>';
@@ -1090,7 +1090,7 @@ async function baSubmit() {
       assigned_by: currentUser.employee_id,
       title: title || undefined,
       description: document.getElementById('ba-desc')?.value || undefined,
-      due_date: document.getElementById('ba-due')?.value || undefined,
+      due_date: dateISO('ba-due') || undefined,
       priority: document.getElementById('ba-priority')?.value || 'medium',
       category: document.getElementById('ba-category')?.value || 'general',
       template_id: tplId || undefined,

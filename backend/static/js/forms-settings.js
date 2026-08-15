@@ -498,8 +498,8 @@ async function renderStoreRanking(c) {
     let filterHtml = '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
     filterHtml += '<strong style="color:#C04365">Filter:</strong>';
     filterHtml += '<select id="sr-period" onchange="if(this.value!==\'custom\'){loadStoreRanking()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Time</option><option value="weekly">This Week</option><option value="monthly">This Month</option><option value="quarterly">This Quarter</option><option value="yearly">This Year</option><option value="custom">Custom Range</option></select>';
-    filterHtml += '<input type="date" id="sr-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadStoreRanking()">';
-    filterHtml += '<input type="date" id="sr-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadStoreRanking()">';
+    filterHtml += dmyDate('sr-start','',{cb:'loadStoreRanking', hidden:true, wrapId:'sr-start_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
+    filterHtml += dmyDate('sr-end','',{cb:'loadStoreRanking', hidden:true, wrapId:'sr-end_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
     filterHtml += '</div></div>';
     filterHtml += '<div id="sr-data"></div>';
     c.innerHTML = filterHtml;
@@ -507,8 +507,8 @@ async function renderStoreRanking(c) {
     // Show/hide custom date inputs
     document.getElementById('sr-period').addEventListener('change', function() {
       const isCustom = this.value === 'custom';
-      document.getElementById('sr-start').style.display = isCustom ? 'inline' : 'none';
-      document.getElementById('sr-end').style.display = isCustom ? 'inline' : 'none';
+      document.getElementById('sr-start_wrap').style.display = isCustom ? 'inline-block' : 'none';
+      document.getElementById('sr-end_wrap').style.display = isCustom ? 'inline-block' : 'none';
     });
 
     loadStoreRanking();
@@ -524,8 +524,8 @@ async function loadStoreRanking() {
     const params = [];
     if(period && period !== 'custom') params.push('period='+period);
     if(period === 'custom') {
-      const s = document.getElementById('sr-start')?.value;
-      const e = document.getElementById('sr-end')?.value;
+      const s = dateISO('sr-start');
+      const e = dateISO('sr-end');
       if(s) params.push('start_date='+s);
       if(e) params.push('end_date='+e);
     }
@@ -594,16 +594,16 @@ async function renderHRCompleted(c) {
   let filterHtml = '<div class="card" style="margin-bottom:16px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
   filterHtml += '<strong style="color:#C04365">Filter:</strong>';
   filterHtml += '<select id="hrc-period" onchange="if(this.value!==\'custom\'){loadHRCompleted()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Time</option><option value="weekly">This Week</option><option value="monthly">This Month</option><option value="quarterly">This Quarter</option><option value="yearly">This Year</option><option value="custom">Custom Range</option></select>';
-  filterHtml += '<input type="date" id="hrc-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadHRCompleted()">';
-  filterHtml += '<input type="date" id="hrc-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadHRCompleted()">';
+  filterHtml += dmyDate('hrc-start','',{cb:'loadHRCompleted', hidden:true, wrapId:'hrc-start_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
+  filterHtml += dmyDate('hrc-end','',{cb:'loadHRCompleted', hidden:true, wrapId:'hrc-end_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
   filterHtml += '</div></div>';
   filterHtml += '<div id="hrc-data"></div>';
   c.innerHTML = filterHtml;
 
   document.getElementById('hrc-period').addEventListener('change', function() {
     const isCustom = this.value === 'custom';
-    document.getElementById('hrc-start').style.display = isCustom ? 'inline' : 'none';
-    document.getElementById('hrc-end').style.display = isCustom ? 'inline' : 'none';
+    document.getElementById('hrc-start_wrap').style.display = isCustom ? 'inline-block' : 'none';
+    document.getElementById('hrc-end_wrap').style.display = isCustom ? 'inline-block' : 'none';
   });
 
   loadHRCompleted();
@@ -618,8 +618,8 @@ async function loadHRCompleted() {
     const params = [];
     if(period && period !== 'custom') params.push('period='+period);
     if(period === 'custom') {
-      const s = document.getElementById('hrc-start')?.value;
-      const e = document.getElementById('hrc-end')?.value;
+      const s = dateISO('hrc-start');
+      const e = dateISO('hrc-end');
       if(s) params.push('start_date='+s);
       if(e) params.push('end_date='+e);
     }
@@ -654,8 +654,8 @@ async function renderTaskCompliance(c) {
   html += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">';
   html += '<select id="tc-period" onchange="if(this.value!==\'custom\'){loadTaskCompliance()}" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="7">Last 7 Days</option><option value="14">Last 14 Days</option><option value="30">Last 30 Days</option><option value="90">Last 90 Days</option><option value="custom">Custom Range</option></select>';
   html += '<select id="tc-branch" onchange="loadTaskCompliance()" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px"><option value="">All Branches</option></select>';
-  html += '<input type="date" id="tc-start" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadTaskCompliance()">';
-  html += '<input type="date" id="tc-end" style="padding:6px 10px;border:1px solid #F0D4DB;border-radius:6px;display:none" onchange="loadTaskCompliance()">';
+  html += dmyDate('tc-start','',{cb:'loadTaskCompliance', hidden:true, wrapId:'tc-start_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
+  html += dmyDate('tc-end','',{cb:'loadTaskCompliance', hidden:true, wrapId:'tc-end_wrap', style:'padding:6px 10px;padding-right:32px;border:1px solid #F0D4DB;border-radius:6px'});
   html += '</div></div></div>';
   html += '<div id="tc-data"><p style="text-align:center;padding:40px;color:#999">Loading compliance data...</p></div>';
   c.innerHTML = html;
@@ -677,8 +677,8 @@ async function renderTaskCompliance(c) {
 
   document.getElementById('tc-period').addEventListener('change', function() {
     const isCustom = this.value === 'custom';
-    document.getElementById('tc-start').style.display = isCustom ? 'inline' : 'none';
-    document.getElementById('tc-end').style.display = isCustom ? 'inline' : 'none';
+    document.getElementById('tc-start_wrap').style.display = isCustom ? 'inline-block' : 'none';
+    document.getElementById('tc-end_wrap').style.display = isCustom ? 'inline-block' : 'none';
   });
 
   loadTaskCompliance();
@@ -695,8 +695,8 @@ async function loadTaskCompliance() {
     const params = [];
 
     if(period === 'custom') {
-      const s = document.getElementById('tc-start')?.value;
-      const e = document.getElementById('tc-end')?.value;
+      const s = dateISO('tc-start');
+      const e = dateISO('tc-end');
       if(s) params.push('start_date='+s);
       if(e) params.push('end_date='+e);
     } else {

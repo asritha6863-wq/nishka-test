@@ -182,8 +182,8 @@ function secLogHtml(d) {
   h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">Search (staff / page)</label><input id="sec-log-q" data-testid="sec-log-q" value="' + secLogEsc(_secLog.q) + '" placeholder="Name or ID…" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;width:180px"></div>';
   h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">Method</label><select id="sec-log-method" data-testid="sec-log-method" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px">' + methodOpts + '</select></div>';
   h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">Platform</label><select id="sec-log-platform" data-testid="sec-log-platform" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px">' + platOpts + '</select></div>';
-  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">From</label><input type="date" id="sec-log-from" data-testid="sec-log-from" value="' + secLogEsc(_secLog.date_from) + '" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px"></div>';
-  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">To</label><input type="date" id="sec-log-to" data-testid="sec-log-to" value="' + secLogEsc(_secLog.date_to) + '" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px"></div>';
+  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">From</label>' + dmyDate('sec-log-from', _secLog.date_from, {testid:'sec-log-from', style:'padding:7px 10px;padding-right:32px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px'}) + '</div>';
+  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">To</label>' + dmyDate('sec-log-to', _secLog.date_to, {testid:'sec-log-to', style:'padding:7px 10px;padding-right:32px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px'}) + '</div>';
   h += '<button class="btn btn-primary" onclick="secLogApply()" data-testid="sec-log-apply">Apply</button>';
   h += '<button class="btn" onclick="secLogClear()" data-testid="sec-log-clear" style="background:#E2E8F0">Clear</button>';
   h += '</div>';
@@ -220,8 +220,8 @@ function secLogApply() {
   _secLog.q = (document.getElementById('sec-log-q') || {}).value || '';
   _secLog.method = (document.getElementById('sec-log-method') || {}).value || '';
   _secLog.platform = (document.getElementById('sec-log-platform') || {}).value || '';
-  _secLog.date_from = (document.getElementById('sec-log-from') || {}).value || '';
-  _secLog.date_to = (document.getElementById('sec-log-to') || {}).value || '';
+  _secLog.date_from = dateISO('sec-log-from');
+  _secLog.date_to = dateISO('sec-log-to');
   secLogLoad(document.getElementById('content'));
 }
 function secLogClear() {

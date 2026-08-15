@@ -76,11 +76,11 @@ async function renderSalesAnalysis(c) {
   const defaultFrom = _dateRange?.max_date || '2026-01-01';
   const defaultTo = _dateRange?.max_date || '2026-12-31';
   html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">FROM DATE</label>';
-  html += `<input type="date" id="sa-from-date" value="${defaultFrom}" style="padding:7px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px" data-testid="sa-from-date"></div>`;
+  html += `${dmyDate('sa-from-date', defaultFrom, {testid:'sa-from-date', style:'padding:7px 10px;padding-right:32px;border:1px solid #ccc;border-radius:6px;font-size:13px'})}</div>`;
 
   // To date
   html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">TO DATE</label>';
-  html += `<input type="date" id="sa-to-date" value="${defaultTo}" style="padding:7px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px" data-testid="sa-to-date"></div>`;
+  html += `${dmyDate('sa-to-date', defaultTo, {testid:'sa-to-date', style:'padding:7px 10px;padding-right:32px;border:1px solid #ccc;border-radius:6px;font-size:13px'})}</div>`;
 
   // Branch filter
   html += '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:4px">BRANCH</label>';
@@ -491,8 +491,8 @@ async function doSalesUpload(type) {
 
     // Update date inputs to latest data date
     if (_dateRange && _dateRange.max_date) {
-      document.getElementById('sa-from-date').value = _dateRange.max_date;
-      document.getElementById('sa-to-date').value = _dateRange.max_date;
+      setDMY('sa-from-date', _dateRange.max_date);
+      setDMY('sa-to-date', _dateRange.max_date);
     }
 
     // Auto-reload
@@ -506,8 +506,8 @@ async function doSalesUpload(type) {
 
 
 async function loadSalesAnalysis() {
-  const fromDate = document.getElementById('sa-from-date').value;
-  const toDate = document.getElementById('sa-to-date').value;
+  const fromDate = dateISO('sa-from-date');
+  const toDate = dateISO('sa-to-date');
   const branch = document.getElementById('sa-branch').value;
   const view = document.getElementById('sa-view').value;
 

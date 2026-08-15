@@ -435,6 +435,7 @@ function _stvRender() {
   html += _stvTargetMissHtml((_stv_data && _stv_data.target_misses) || [], false);
 
   const branches = d.branches || [];
+  html += _stvSlippingHtml(branches, annF, annSuffix);
   if (!branches.length) {
     html += '<div style="background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:14px;color:#854D0E;font-size:13px" data-testid="stv-empty">No value-turn data yet for this period. Upload a Daily Current Stock file (above) for the branch &amp; date, then it will appear here.</div>';
   } else {
@@ -811,6 +812,40 @@ function _stvTargetMissHtml(misses, compact) {
     + '<div style="font-size:12px;color:#7F1D1D;margin:2px 0 8px">These store lines are turning below their set target. Worst gap first.</div>'
     + rows + more + '</div>';
 }
+
+// pt.165 — Slipping Spotlight: stores whose turn dropped vs last calendar month.
+// Uses the backend `slipping` flag (turn < prev_turn, both present) per category.
+function _stvSlippingHtml(branches, annF, annSuffix) {
+  const items = [];
+  (branches || []).forEach(function (b) {
+    (b.categories || []).forEach(function (cat) {
+      if (cat.slipping && cat.turn !== null && cat.turn !== undefined && cat.prev_turn !== null && cat.prev_turn !== undefined) {
+        items.push({
+          branch: b.branch, category: cat.category, code: cat.code,
+          turn: cat.turn, prev_turn: cat.prev_turn, prev_label: cat.prev_label || 'last mo',
+          drop: cat.prev_turn - cat.turn,
+          drop_pct: cat.prev_turn > 0 ? Math.round(((cat.prev_turn - cat.turn) / cat.prev_turn) * 100) : 0
+        });
+      }
+    });
+  });
+  if (!items.length) return '';
+  items.sort(function (a, b) { return b.drop - a.drop; });
+  const suf = annSuffix || '×';
+  const f = annF || 1;
+  const rows = items.map(function (it) {
+    return '<div data-testid="stv-slipping-' + it.branch + '-' + it.code + '" style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid #FECACA">'
+      + '<div style="min-width:150px;font-size:12px;font-weight:800;color:#7F1D1D">' + it.branch + '</div>'
+      + '<div style="flex:1;font-size:12px;color:#7F1D1D">' + it.category + '</div>'
+      + '<div style="min-width:210px;text-align:right;font-size:12px;font-weight:800;color:#B91C1C"><i class="fas fa-arrow-down" style="font-size:9px;margin-right:3px"></i>' + Number(it.turn * f).toFixed(2) + suf + ' <span style="color:#94A3B8;font-weight:600">from ' + Number(it.prev_turn * f).toFixed(2) + suf + ' · ' + it.prev_label + '</span> <span style="color:#DC2626">−' + it.drop_pct + '%</span></div>'
+      + '</div>';
+  }).join('');
+  return '<div data-testid="stv-slipping" style="background:#FEF2F2;border:1px solid #FCA5A5;border-left:4px solid #DC2626;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-arrow-trend-down"></i>Slipping vs last month — ' + items.length + ' store line' + (items.length === 1 ? '' : 's') + ' turning slower</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin:2px 0 8px">These lines rotate slower this period than last calendar month. Biggest drop first — chase these first.</div>'
+    + rows + '</div>';
+}
+
 
 function _stMissingDaysHtml() {
   const m = _st_missing;

@@ -719,7 +719,7 @@ function crmShowLeadModal(editId, prefill) {
   ['hot','warm','cold'].forEach(p => { html += '<option value="'+p+'" '+((lead?lead.priority:'warm')===p?'selected':'')+'>'+p.charAt(0).toUpperCase()+p.slice(1)+'</option>'; });
   html += '</select></div>';
   html += '<div style="flex:1">'+_crmLbl('Estimated Value (AED)')+'<input type="number" id="crm-l-value" value="'+(lead?lead.estimated_value||'':'')+'" placeholder="0" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
-  html += '<div style="flex:1">'+_crmLbl('Next Follow-up')+'<input type="date" id="crm-l-followup" value="'+(lead?(lead.next_follow_up||''):'')+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div></div>';
+  html += '<div style="flex:1">'+_crmLbl('Next Follow-up')+dmyDate('crm-l-followup', (lead?(lead.next_follow_up||''):''), {block:true, style:'padding:10px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box'})+'</div></div>';
 
   // Qualification section
   html += '<details '+(lead?'open':'')+' style="margin-bottom:12px;border:1px solid #EEF2F7;border-radius:10px;padding:10px 12px"><summary style="cursor:pointer;font-weight:800;color:#C04365;font-size:13px">Jewelry Qualification</summary><div style="margin-top:12px">';
@@ -849,7 +849,7 @@ async function crmSaveLead(editId) {
     stage: document.getElementById('crm-l-stage').value,
     priority: document.getElementById('crm-l-priority').value,
     estimated_value: parseFloat(document.getElementById('crm-l-value').value) || 0,
-    next_follow_up: document.getElementById('crm-l-followup').value || null,
+    next_follow_up: dateISO('crm-l-followup') || null,
     product_interest: document.getElementById('crm-l-product').value.trim() || null,
     notes: document.getElementById('crm-l-notes').value.trim() || null,
     qualification: _crmGatherQual(),
@@ -1326,7 +1326,7 @@ function crmLogFollowup(cid, name) {
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Note</label>';
   html += '<textarea id="crm-fu-note" data-testid="crm-followup-note" rows="3" placeholder="e.g. Call about the new bridal collection" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:10px"></textarea>';
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Reminder date (optional)</label>';
-  html += '<input type="date" id="crm-fu-date" data-testid="crm-followup-date" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;margin-bottom:16px">';
+  html += dmyDate('crm-fu-date','',{block:true, testid:'crm-followup-date', style:'padding:9px;padding-right:34px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box', wrapStyle:'margin-bottom:16px'});
   html += '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="crmCloseFollowup()">Cancel</button><button class="btn btn-primary" data-testid="crm-followup-save" onclick="crmSaveFollowup(\''+cid+'\',this)">Save follow-up</button></div>';
   html += '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
@@ -1334,7 +1334,7 @@ function crmLogFollowup(cid, name) {
 function crmCloseFollowup(){ var m=document.getElementById('crm-followup-modal'); if(m) m.remove(); }
 async function crmSaveFollowup(cid, btn) {
   var note = (document.getElementById('crm-fu-note')||{}).value || '';
-  var date = (document.getElementById('crm-fu-date')||{}).value || '';
+  var date = dateISO('crm-fu-date') || '';
   if (!note.trim()) { alert('Please enter a note.'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {

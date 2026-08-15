@@ -19,7 +19,7 @@ async function renderWalkInsAdmin(c) {
       <div style="background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:14px;margin-bottom:16px;display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
         <div>
           <label style="display:block;font-weight:600;font-size:12px;color:#6B7280;">Date (UAE)</label>
-          <input id="wi-date" type="date" value="${_wiFilters.date}" style="padding:8px;border:1px solid #E5E7EB;border-radius:6px;" />
+          ${dmyDate('wi-date', _wiFilters.date, {style:'padding:8px;padding-right:32px;border:1px solid #E5E7EB;border-radius:6px'})}
         </div>
         <div>
           <label style="display:block;font-weight:600;font-size:12px;color:#6B7280;">Branch</label>
@@ -171,7 +171,7 @@ async function wiSendTestAlert(branch, channelKey, btn) {
 }
 
 async function wiRefresh() {
-  _wiFilters.date = document.getElementById('wi-date').value;
+  _wiFilters.date = dateISO('wi-date');
   _wiFilters.branch = document.getElementById('wi-branch').value;
   await Promise.all([wiLoadStats(), wiLoadEntries(), wiLoadLogger()]);
 }
