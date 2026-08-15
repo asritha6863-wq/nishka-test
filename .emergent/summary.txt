@@ -1,49 +1,48 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The CRM module handles lead pipelines, WhatsApp quick-adds, leaderboards, Customer Master, Occasions (wishing), and Stock Turn analytics. Recent requirements requested by the user: Auto-logout users on app update to ensure they load a fresh page, a Security Log page to review blocked screenshot attempts, and a 6 PM Nudge Escalation to alert store directors of unwished VIP/Elite customers.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. The app features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent major additions include auto-logout on updates, a Security Log page with focus-loss possible capture tracing, visible tile watermarking, and Wisher Nudge Escalations.
+**LATEST USER REQUEST (BUG):** The user uploaded a file () for the Stock Turn feature and reported that it is not capturing the Gold Karama data.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack functional application (FastAPI backend, React Native Expo mobile web, Vanilla JS admin portal). Recent heavy implementations include: robust CRM Privacy (Full view vs Wishing-only view), 3-way Call Outcomes (Reached, No-Answer, Cancel), Missed-Wish Catch-up list, Wisher Leaderboards, Month-vs-Month Stock Turn trends, Upload Reminders for stock files, hidden phone numbers in the Occasions list, manual-tick-only wish marking, anti-screenshot protection (blur, warning, logging), and a 4 PM Wisher Nudge for unwished VIPs.
+**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo mobile web, Vanilla JS admin portal). Thorough implementations exist for CRM privacy, Occasions management, Wisher Nudges (4 PM and 6 PM Escalation), and an advanced Security platform that detects/logs print screens, detects browser focus-loss (Snipping tool attempts), tracks repeat offenders, highlights trend spikes, and allows branch drill-down.
 
 **Last working item**:
-    - Last item agent was working: Implementing the Auto-logout on App Update feature. The agent was investigating the existing session mechanisms to force client invalidation and ensure a fresh code fetch (analyzing  and ).
+    - Last item agent was working: Debugging the stock-turn file upload bug. The user reported that uploading  fails to capture Gold Karama stock data. The agent downloaded the file, analyzed it, and discovered that the actual headers start on **Row 5** (rows 1-4 contain company headers/titles). The agent was just analyzing the  parser in  to adapt it to the shifted header row.
     - Status: IN PROGRESS
     - Agent Testing Done: N
-    - Which testing method agent to use?: testing_agent (Testing session/auth changes and new backend routes requires comprehensive e2e verification).
+    - Which testing method agent to use?: backend testing via python/curl first, then  (Mandated by system reminder for bug fixes).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-No pending bugs. All previous tasks and bug fixes were resolved and thoroughly tested.
+  Issue 1: Stock Turn file upload ignores Gold Karama data (P0)
+     - Attempted fixes: Agent downloaded the Excel file locally as  and read its dimensions. Found headers are at row 5. The agent viewed  but has not modified it yet.
+     - Next debug checklist: Check  (specifically  around line 1469 and the upload endpoint at line 1716). Update the ingestion logic (likely pandas  or openpyxl) to correctly skip the first 4 rows or dynamically find the header row (e.g., looking for Article or Product Name) before mapping columns. Ensure the KARAMA branch and Gold metal rows are correctly parsed.
+     - Why fix this issue and what will be achieved with the fix?: User cannot upload vital Current Stock reports, breaking Analytics.
+     - Status: IN PROGRESS
+     - Is recurring issue?: N
+     - Should Test frontend/backend/both after fix?: Both (use  to verify fix as per system instructions).
+     - Blocked on other issue: None.
 
 **In progress Task List**:
-  - Task 1: Auto-logout on App Update
-     - Where to resume: The agent just read  and . You need to implement a mechanism (potentially leveraging the existing  logic or a new versioning mechanism) that forces clients to log out and refresh the page when a new app update is deployed.
-     - What will be achieved with this?: Prevents users from getting stuck on cached, outdated versions of the frontend.
-     - Status: IN PROGRESS
-     - Should Test frontend/backend/both after fix?: Both (use ).
-     - Blocked on something: NA
+ None (All recent feature requests completed).
 
 **Upcoming and Future Tasks**:
-  Upcoming Tasks:
-    - Task 1: Security Log Page (P0) - Add an admin screen listing every screenshot attempt (who, when, which page) with filters, pulling from the newly created  collection.
-    - Task 2: Nudge Escalation (P0) - If a VIP/Elite is still unwished by 6 PM UAE time, alert the store director as a second reminder (similar to the 4 PM Wisher Nudge).
+ None. All user requests prior to the bug report have been successfully implemented and tested.
 
 **Completed work in this session**
-- Completed 4 Occasions Enhancements: VIP-Only Filter, Priority Wish Line (Elite template), Spend on Card, and Gate Bulk Wish. (DONE)
-- Implemented CRM Privacy (wishing-only vs full CRM access) via Permission Center toggle. (DONE)
-- Implemented 3-way call outcome (Reached, No-answer, Cancel) & Missed-Wish Catch-up list. (DONE)
-- Implemented Wisher Leaderboard. (DONE)
-- Implemented Stock Turn Month-vs-Month view and Upload Reminders. (DONE)
-- Fully hid customer phone numbers on the front page, requiring a tap on Call/Wish to reveal. (DONE)
-- Refactored wishing behavior so Call/WhatsApp buttons NEVER auto-mark as wished; only the explicit tick does. (DONE)
-- Implemented Screenshot protection across Web and Mobile (detects print screen, blurs screen, shows warning, and logs to backend). (DONE)
-- Implemented 4 PM Wisher Nudge (in-app banner + email digest). (DONE)
-- Added MongoDB indexes (, ) for query performance. (DONE)
+- Implemented Auto-logout on app update (DONE)
+- Created comprehensive Security Log page (DONE)
+- Implemented 6 PM Nudge Escalation for directors (DONE)
+- Added visible tiled watermarks (Employee ID + Timestamp) on all screens (DONE)
+- Added focus-loss logging (possible-capture) to detect OS-level Snipping Tools (DONE)
+- Built Native App documentation () for EAS hardware screenshot blocking (DONE)
+- Implemented Repeat-Offender tracking with configurable thresholds/windows (DONE)
+- Added Security Log Spike Alerts and clickable Branch Drill-Down (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-None.
+ None.
 
 **Known issue recurrence from previous fork**
-None. 
+ None.
 
 **Code Architecture**
 -  - FastAPI backend.
@@ -51,67 +50,62 @@ None.
 -  - Vanilla JS/HTML wrapper for Admin portal.
 
 **Key Technical Concepts**
-- Scheduled internal tasks use  background threads (e.g., , ).
-- Role-Based Access Control (RBAC) relies heavily on  and .
-- Mobile screens are built with Expo router; Admin portal relies on vanilla JS fetching from .
-- The  component polls  to handle remote session invalidation.
+- FastAPI, MongoDB (PyMongo), React Native Expo.
+- Security tracking uses both  (native) and DOM / events (web).
+- CRM Nudge Escalation uses background schedulers.
 
 **key DB schema**
-  - : Customer master tracking , , , , , .
-  - : Central configuration logic (stores , , ).
-  - : Newly created collection capturing screenshot attempts (, , , , ).
+  - : Tracks , , , , , , .
+  - : Stores nudge/escalation hours and screenshot protection config (, , etc).
+  - : Central configuration logic.
 
 **changes in tech stack**
-  - None
+  - None.
 
 **All files of reference** 
-  -  &  (For the Auto-logout feature)
-  -  (For querying security logs)
-  -  &  (Screenshot protection logic)
-  -  (Base to build the 6 PM Nudge Escalation)
+  -  (Current focus: Needs header offset logic updated for Excel parsing)
+  -  (The local copy of the user's problematic file)
+  -  (Instructions created for user to run EAS native builds)
+  -  &  (Completed security logging logic)
 
 **Areas that need refactoring**: 
 None identified.
 
 **key api endpoints**
-  - 
-  - 
+  -  (Endpoint to verify for the stock upload bug)
   - 
 
 **Critical Info for New Agent** 
-- **Session invalidation:** The backend already has a  variable in  which  listens to. The request to log out users on update so they fetch a fresh page might just need a streamlined way to trigger this mechanism (or verify it forces a hard reload  upon logout).
-- **Screenshot Logging:** Logging was implemented in the previous session (writes to ). You just need to build the UI (Task 1) to view these logs.
-- **Nudge Escalation:** The 4 PM nudge scheduler already exists (). You will need to build the 6 PM iteration that escalates specifically to Store Directors.
+- **Stock Upload Bug:** The user's uploaded file () has 4 rows of metadata at the top. The actual column headers (Article, Product Name, Metal, Qty, etc.) are on **row 5**. Your immediate task is to update the excel ingestion script to dynamically locate or skip to this header row so the parser does not fail to capture the data.
+- **System Reminder:** The user explicitly reported a bug. You **MUST** use the  subagent to verify the fix before finishing the task. Do not declare it fixed solely based on your own curl/script output.
+- **Native App Build:** You cannot run  directly as it requires the user's Expo account credentials. This was explained to the user, and detailed instructions were provided in .
 
 **documents and test reports created in this job** 
-  -  to 
-  -  (Updated)
+  - 
+  -  through 
+  -  (Updated with pt.153 - pt.157 completion)
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. (User) Asked about auto-marking behavior and handling unconnected calls. Provided 5 tasks: CRM privacy, Month-vs-Month Turn, Missed-wish catch-up, Wisher Leaderboard, Upload Reminder.
-2. (Agent) Used  to confirm details (3-way call outcome, privacy rules).
-3. (User) Confirmed CRM privacy (directors full, normal wishing only), 3-way call outcome, and execution order.
-4. (Agent) Built and tested all 5 phases. Finished task.
-5. (User) New requests: Fully hide customer mobile numbers, ensure calls/WA don't auto-mark (only the tick), protect against screenshots, add a 1-tap Access toggle, and create an afternoon Wisher Nudge.
-6. (Agent) Used  to align on screenshot protection limitations and Nudge details.
-7. (User) Approved UI hints for hidden phones, 4 PM nudge via email/in-app, and screenshot alerts for both platforms.
-8. (Agent) Implemented and verified all features. Added DB indices for performance optimization. Finished task.
-9. (User) **[LATEST]** Provided 3 new requirements: Auto-logout on new updates to force fresh page loads, a Security Log page for screenshot attempts, and a 6 PM Nudge Escalation for directors.
-10. (Agent) Explored  and  before handoff.
+1. (User) Asked to make screenshot watermark clearly visible and log attempts to backend.
+2. (Agent) Handled visible tiled watermark and focus-loss logging.
+3. (User) Requested: Native App (FLAG_SECURE) build, Repeat-Offender Alerts, Watermark Strength Control, Escalation Hour Control.
+4. (Agent) Documented EAS build, implemented and verified alerts and controls.
+5. (User) Requested: Distribute APK, Trend Spike Alert, Branch Drill-Down on trends.
+6. (Agent) Implemented and verified Spike alerts and Drill-down. 
+7. (User) **[LATEST]** Uploaded  and reported: when i uploaded this file its not taking in stock turn gold karama,
 
 **Project Health Check:**
-- Broken: None
-- Mocked: Email SMTP (Mocked in preview via )
+- Broken: Stock-turn excel file ingestion parser (Header offset issue).
+- Mocked: Email SMTP (Mocked in preview via ).
 
 **3rd Party Integrations** 
+- Gemini via  (Active) — uses Emergent LLM Key
 - Microsoft 365 SMTP (Active) — requires User Credentials
-- Meta Lead Ads (Awaiting User Credentials)
-- Gemini 2.5 Flash via  (Active) — uses Emergent LLM Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES
+  - Testing agent used after significant changes: YES (Heavily utilized up to Iteration 350)
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created:  through 
+  - Test files created:  to 
   - Known regressions: None
 
 **Credentials to test flow:**
@@ -120,16 +114,19 @@ None identified.
 - Deekshitha (Karama Store - Wishing Only):  /  
 
 **What agent forgot to execute**
-- The agent just started investigating the newest user requests (auto-logout, security logs, nudge escalation) and halted before implementing them. All are pending for the new agent.
+- The agent was interrupted while reading the python file responsible for parsing the Stock Turn Excel upload to apply a fix for the Row 5 header offset.
 
 **Debugging checklist for current issue**
-    Issue: Implement Auto-logout on update.
+    Issue: Uploaded Excel file fails to capture data because headers are on Row 5 instead of Row 1.
     
     Frontend files to check: 
-    -  (Ensure that when a logout is forced, the frontend conducts a hard reload or cache clear instead of just clearing local state, preventing cached pages from persisting).
-    -  / portal HTML headers (Check how portal handles session termination).
+    - None (Backend parsing issue).
   
     Backend files to check:
-    -  ( handles the remote logout broadcast).
-
-    force_logout_at</analysis>
+    -  
+      - Locate the file upload function (e.g.,  around line 1716).
+      - Locate the parsing logic ( around line 1469).
+      - Ensure the logic using  passes  or dynamically searches for the header row matching Article, Product Name, etc., before indexing columns.
+    
+    Database to check:
+    - Check the  (or equivalent) collection to verify successful insertion after fix.</analysis>

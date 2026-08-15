@@ -1463,9 +1463,49 @@ def _detect_daily_layout(ws):
     return None, None, []
 
 
+def _classify_current_stock(ws, header_idx: int, data_rows, i_art, i_prod) -> str:
+    """A per-item 'Current Stock' report comes in two flavours that share the
+    same Article + Purchase-Amount header:
+      • STUDDED file — Diamond/Precious/Uncut/Platinum (value basis).
+      • GOLD file — per-item GJW/GCGB, e.g. a 'Gold Current Stock Report'
+        (weight basis).
+    Classify from the sheet title/metadata banner plus the codes actually
+    present. Returns 'gold' or 'studded'."""
+    n_gold = n_stud = 0
+    for row in data_rows:
+        prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
+        code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
+        if not code_raw and not prod:
+            continue
+        code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
+        if code in GOLD_CODES:
+            n_gold += 1
+        elif code in STUDDED_CODES:
+            n_stud += 1
+    blob = f"{ws.title or ''} " + " ".join(
+        str(ws.cell(r, c).value or "")
+        for r in range(1, max(header_idx, 1))
+        for c in range(1, min(ws.max_column, 4) + 1)
+    )
+    blob = blob.upper()
+    title_gold = "GOLD" in blob and "DIAMOND" not in blob
+    # A file with gold rows and no studded rows is a gold current-stock report;
+    # a gold-titled file with gold rows likewise. Otherwise treat as studded so
+    # a stray gold row in a diamond file can't clash with the gold snapshot.
+    if (n_gold > 0 and n_stud == 0) or (title_gold and n_gold > 0):
+        return "gold"
+    return "studded"
+
+
 def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
     """Per-item 'Current Stock' report → roll Purchase Amount + weights up per
-    category code (from the 'Article' column, name-inferred when blank)."""
+    category code (from the 'Article' column, name-inferred when blank).
+
+    Handles BOTH the studded (Diamond/Precious/Uncut/Platinum, value basis) and
+    the per-item GOLD current-stock report (GJW/GCGB, weight basis — its Gross
+    Weight is the day's closing gold stock). The flavour is auto-detected so a
+    'Gold Current Stock Report' is captured while a diamond file's stray gold
+    row is still ignored (gold there comes from the Stock Summary Report)."""
     i_art = _header_ci(headers, "article")
     i_prod = _header_ci(headers, "product name", "product")
     i_qty = _header_ci(headers, "qty", "quantity")
@@ -1475,21 +1515,23 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
     i_dct = _header_ci(headers, "diamond ct", "diamond wt.", "diamond wt")
     if i_pur is None:
         raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
+    data_rows = list(ws.iter_rows(min_row=header_idx + 1, values_only=True))
+    flavour = _classify_current_stock(ws, header_idx, data_rows, i_art, i_prod)
+    target_codes = GOLD_CODES if flavour == "gold" else STUDDED_CODES
     acc: Dict[str, dict] = {}
     unmapped: Dict[str, int] = {}
     rows_used = 0
-    for row in ws.iter_rows(min_row=header_idx + 1, values_only=True):
+    for row in data_rows:
         prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
         code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
         pur, gwt, nwt, qty = _cell_float(row, i_pur), _cell_float(row, i_gwt), _cell_float(row, i_nwt), _cell_float(row, i_qty)
         if not code_raw and not prod:
             continue  # totals / blank row
         code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
-        # Studded (value-basis) categories only — Gold now comes from the
-        # section-based 'Stock Summary Report' (its Closing Gross Wt), so we do
-        # NOT let a diamond current-stock file emit a spurious GJW/GCGB that
-        # would clash with the authoritative gold snapshot.
-        if code not in STUDDED_CODES:
+        # Capture only the detected flavour's family. For a studded file this
+        # skips any stray GJW/GCGB (gold arrives via the Stock Summary Report);
+        # for a gold file it skips any stray studded row.
+        if code not in target_codes:
             key = code_raw or (prod[:24] or "BLANK")
             unmapped[key] = unmapped.get(key, 0) + 1
             continue
