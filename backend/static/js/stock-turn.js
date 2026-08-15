@@ -35,6 +35,7 @@ let _st_inception = '';        // pt.130 — earliest daily-stock date in scope 
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
 // pt.158.2 — Upload Preview (confirm before save), Missing-Day Alert, Scrap panel
 let _stv_pending = null;       // { mode:'single'|'bulk', files:[File], branch, date, resp }
+let _stv_gapPending = null;    // pt.159 — {branch,date} to prep upload after switching to Value view
 let _st_missing = null;        // missing-days payload (gap detection)
 let _stv_scrap = null;         // scrap/dust snapshots payload
 function _stTrend(cur, prev) {
@@ -433,6 +434,29 @@ function _stvRender() {
   html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val', _st_can_delete);
   html += _stAuditPanelHtml(_st_audit, _st_audit_counts, 'val');
   wrap.innerHTML = html;
+  // pt.159 — if a missing-day chip requested an upload, prep the picker now.
+  if (_stv_gapPending) { const g = _stv_gapPending; _stv_gapPending = null; _stvApplyGap(g.branch, g.date, false); }
+}
+// pt.159 — One-Click Fill Gaps: tap a missing date → jump into uploading it.
+function _stvFillGap(branch, date) {
+  if (_st_valueMode) { _stvApplyGap(branch, date, true); }
+  else { _stv_gapPending = { branch: branch, date: date }; _stvToggle(); }  // switch → apply on render
+}
+function _stvApplyGap(branch, date, openPicker) {
+  _stv_branch = branch; _stv_date = date;
+  const bs = document.querySelector('[data-testid="stv-branch-select"]');
+  if (bs) { if (![].some.call(bs.options, o => o.value === branch)) { const o = document.createElement('option'); o.value = branch; o.text = branch; bs.add(o); } bs.value = branch; }
+  const ds = document.querySelector('[data-testid="stv-date"]'); if (ds) ds.value = date;
+  const card = document.getElementById('stv-preview') ? document.getElementById('stv-preview').previousElementSibling : null;
+  const host = (bs ? bs.closest('div[style*="display:flex"]') : null) || (document.getElementById('stv-upload-btn') ? document.getElementById('stv-upload-btn').closest('div') : null);
+  if (host) {
+    host.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    host.style.transition = 'box-shadow .2s'; host.style.boxShadow = '0 0 0 3px #C7D2FE';
+    setTimeout(() => { host.style.boxShadow = 'none'; }, 1600);
+  }
+  const msg = document.getElementById('stv-msg');
+  if (msg) { msg.style.color = '#4338CA'; msg.innerHTML = '<i class="fas fa-circle-arrow-up" style="margin-right:5px"></i>Ready to upload <b>' + branch + ' ' + _stDisplay(date) + '</b> — choose the file.'; }
+  if (openPicker) { const f = document.getElementById('stv-file'); if (f) f.click(); }
 }
 function _stvUploadPick() {
   if (!_stv_branch) { alert('Pick a branch first.'); return; }
@@ -510,7 +534,23 @@ function _stvLayoutBadge(layout) {
 function _stvCatChip(c) {
   const isVal = c.basis === 'value';
   const amt = isVal ? ('AED ' + _stvFmtVal(c.purchase_amount)) : _stvFmtWt(c.gross_wt);
-  return '<span style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;background:#F1F5F9;color:#1A1A2E">' + (c.category || c.code) + ' · ' + amt + '</span>';
+  // pt.159 — Preview Diff: delta vs the previous uploaded day for this category.
+  const cur = isVal ? (c.purchase_amount || 0) : (c.gross_wt || 0);
+  const hasPrev = isVal ? (c.prev_purchase_amount !== undefined) : (c.prev_gross_wt !== undefined);
+  let diff = '';
+  if (hasPrev) {
+    const prev = isVal ? (c.prev_purchase_amount || 0) : (c.prev_gross_wt || 0);
+    const d = cur - prev;
+    const pct = prev ? (d / prev) * 100 : (cur ? 100 : 0);
+    const big = Math.abs(pct) >= 10;                    // flag jumps ≥10%
+    const meta = Math.abs(pct) < 0.5 ? { c: '#64748B', i: 'fa-minus' } : (d > 0 ? { c: big ? '#B45309' : '#15803D', i: 'fa-arrow-up' } : { c: big ? '#B45309' : '#B91C1C', i: 'fa-arrow-down' });
+    const dv = isVal ? ('AED ' + _stvFmtVal(Math.abs(d))) : (_stvFmtWt(Math.abs(d)));
+    const pctTxt = prev ? (' ' + (d > 0 ? '+' : '−') + Math.abs(pct).toFixed(0) + '%') : '';
+    diff = '<span title="vs ' + (c.prev_date_display || 'previous day') + '" style="margin-left:5px;color:' + meta.c + ';font-weight:800"><i class="fas ' + meta.i + '" style="font-size:9px;margin-right:2px"></i>' + dv + pctTxt + '</span>';
+  } else {
+    diff = '<span style="margin-left:5px;color:#0D9488;font-weight:700;font-size:10px">NEW</span>';
+  }
+  return '<span data-testid="stv-preview-cat-' + (c.code || '') + '" style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 6px 2px 0;background:#F1F5F9;color:#1A1A2E">' + (c.category || c.code) + ' · ' + amt + diff + '</span>';
 }
 function _stvRenderPreview() {
   const box = document.getElementById('stv-preview'); if (!box) return;
@@ -604,18 +644,22 @@ function _stMissingDaysHtml() {
   const m = _st_missing;
   if (!m || !m.gap_branch_count) return '';
   const cards = (m.gap_branches || []).map(function (b) {
-    const shown = (b.missing_display || []).slice(0, 20);
-    const chips = shown.map(function (d) {
-      return '<span style="background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;margin:2px">' + d + '</span>';
-    }).join('');
-    const more = b.missing_count > shown.length ? '<span style="font-size:11px;color:#B91C1C;margin-left:4px">+' + (b.missing_count - shown.length) + ' more</span>' : '';
+    const iso = b.missing || [];
+    const disp = b.missing_display || [];
+    const N = Math.min(disp.length, 20);
+    let chips = '';
+    for (let i = 0; i < N; i++) {
+      const d = disp[i], di = iso[i];
+      chips += '<span data-testid="st-missing-chip-' + b.branch + '-' + di + '" onclick="_stvFillGap(\'' + b.branch + '\',\'' + di + '\')" title="Click to upload ' + b.branch + ' ' + d + '" style="cursor:pointer;background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;margin:2px;transition:background-color .15s,color .15s" onmouseover="this.style.background=\'#B91C1C\';this.style.color=\'#fff\'" onmouseout="this.style.background=\'#fff\';this.style.color=\'#B91C1C\'"><i class="fas fa-upload" style="margin-right:4px;font-size:9px"></i>' + d + '</span>';
+    }
+    const more = b.missing_count > N ? '<span style="font-size:11px;color:#B91C1C;margin-left:4px">+' + (b.missing_count - N) + ' more</span>' : '';
     return '<div data-testid="st-missing-branch-' + b.branch + '" style="margin-top:8px">'
       + '<div style="font-size:12px;font-weight:800;color:#7F1D1D;margin-bottom:2px">' + b.branch + ' · <span style="color:#B91C1C">' + b.missing_count + ' day' + (b.missing_count === 1 ? '' : 's') + ' missing</span> <span style="font-weight:600;color:#94A3B8">(since ' + b.first_display + ')</span></div>'
       + '<div style="display:flex;flex-wrap:wrap">' + chips + more + '</div></div>';
   }).join('');
   return '<div data-testid="st-missing-days" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #EF4444;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
     + '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-calendar-xmark"></i>Missing daily uploads — ' + m.gap_branch_count + ' branch' + (m.gap_branch_count === 1 ? '' : 'es') + ' · ' + m.total_missing + ' day' + (m.total_missing === 1 ? '' : 's') + '</div>'
-    + '<div style="font-size:12px;color:#7F1D1D;margin-top:2px">These calendar days (last 30, ' + m.from_display + ' → ' + m.to_display + ') have no daily-stock file — upload them so Average Stock &amp; turn stay accurate.</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin-top:2px">These calendar days (last 30, ' + m.from_display + ' → ' + m.to_display + ') have no daily-stock file — <b>tap a date to upload it</b> so Average Stock &amp; turn stay accurate.</div>'
     + cards + '</div>';
 }
 
@@ -639,7 +683,44 @@ function _stvScrapPanelHtml(scrap) {
     + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— tracked separately · never part of any stock turn</span></div>'
     + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:520px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th></tr></thead><tbody>'
-    + rows + '</tbody></table></div></div>';
+    + rows + '</tbody></table></div>'
+    + _stvScrapTrendHtml(scrap)
+    + '</div>';
+}
+
+// pt.159 — Scrap Trend: per-branch bar chart of scrap/dust closing gross weight
+// over time, so melting build-up is visible at a glance. Pure inline SVG.
+function _stvScrapTrendHtml(scrap) {
+  const snaps = (scrap && scrap.snapshots) || [];
+  if (snaps.length < 2) return '';
+  const byBranch = {};
+  snaps.forEach(function (s) { (byBranch[s.branch] = byBranch[s.branch] || []).push(s); });
+  let out = '';
+  Object.keys(byBranch).sort().forEach(function (br) {
+    const series = byBranch[br].slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    if (series.length < 2) return;
+    const max = Math.max.apply(null, series.map(function (s) { return s.gross_wt || 0; })) || 1;
+    const W = 640, H = 90, pad = 6, n = series.length;
+    const bw = Math.max(3, Math.min(26, (W - pad * 2) / n - 3));
+    const step = (W - pad * 2) / n;
+    let bars = '';
+    series.forEach(function (s, i) {
+      const h = Math.max(1, Math.round(((s.gross_wt || 0) / max) * (H - 22)));
+      const x = pad + i * step + (step - bw) / 2;
+      const y = H - 16 - h;
+      const last = i === n - 1;
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + bw.toFixed(1) + '" height="' + h + '" rx="2" fill="' + (last ? '#EA580C' : '#FDBA74') + '"><title>' + s.date_display + ' · ' + _stvFmtWt(s.gross_wt) + ' · ' + s.qty + ' pcs</title></rect>';
+      if (n <= 16 || i % Math.ceil(n / 16) === 0 || last) {
+        const lbl = (s.date_display || '').slice(0, 5);  // dd/mm
+        bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 4) + '" font-size="8" fill="#9CA3AF" text-anchor="middle">' + lbl + '</text>';
+      }
+    });
+    out += '<div data-testid="stv-scrap-trend-' + br + '" style="padding:8px 14px;border-top:1px dashed #FFEDD5">'
+      + '<div style="font-size:11px;font-weight:800;color:#9A3412;margin-bottom:2px">' + br + ' <span style="font-weight:600;color:#C2703E">· scrap gross wt trend (' + series.length + ' days · peak ' + _stvFmtWt(max) + ')</span></div>'
+      + '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" style="width:100%;height:' + H + 'px;display:block">' + bars + '</svg></div>';
+  });
+  if (!out) return '';
+  return '<div style="background:#FFFBF5">' + out + '</div>';
 }
 
 

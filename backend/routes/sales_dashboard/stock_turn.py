@@ -1776,6 +1776,28 @@ async def _save_daily_snapshot(branch: str, iso: str, acc: dict, employee_id: st
     return codes_present
 
 
+async def _prev_day_totals(branch: str, iso: str, codes: List[str]) -> Dict[str, dict]:
+    """pt.159 (Preview Diff) — for each category code, the most recent snapshot
+    STRICTLY BEFORE `iso` for this branch, so the preview can flag odd jumps vs
+    the previous uploaded day."""
+    out: Dict[str, dict] = {}
+    for code in codes:
+        doc = await db[DAILY_STOCK_COL].find_one(
+            {"branch": branch, "article_type": code, "date": {"$lt": iso}},
+            {"_id": 0, "date": 1, "gross_wt": 1, "purchase_amount": 1},
+            sort=[("date", -1)],
+        )
+        if doc:
+            out[code] = {
+                "prev_date": doc.get("date"),
+                "prev_date_display": _iso_to_ddmmyyyy(doc.get("date")),
+                "prev_gross_wt": round(float(doc.get("gross_wt") or 0), 3),
+                "prev_purchase_amount": round(float(doc.get("purchase_amount") or 0), 2),
+            }
+    return out
+
+
+
 @router.post("/stock-turn/daily-stock/upload")
 async def upload_daily_current_stock(
     file: UploadFile = File(...),
@@ -1827,6 +1849,7 @@ async def upload_daily_current_stock(
         await _save_scrap_snapshot(b, iso, scrap, employee_id, file.filename)
         _clear_stock_turn_cache()
     no_purity = _collect_no_purity_lines(acc)
+    prev = await _prev_day_totals(b, iso, list(acc.keys()))
     return {
         "success": True, "preview": bool(preview), "file": file.filename,
         "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
@@ -1835,6 +1858,7 @@ async def upload_daily_current_stock(
             "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
             "purchase_amount": round(acc[c]["purchase_amount"], 2),
             "gross_wt": round(acc[c]["gross_wt"], 3), "lines": acc[c]["lines"],
+            **prev.get(c, {}),
         } for c in sorted(codes_present, key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
         "unmapped": unmapped,
         "warnings": no_purity,
@@ -1899,6 +1923,7 @@ async def bulk_upload_daily_current_stock(
                 await _save_scrap_snapshot(b, iso, scrap, employee_id, f.filename)
                 saved += 1
             no_purity = _collect_no_purity_lines(acc)
+            prev = await _prev_day_totals(b, iso, list(acc.keys()))
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
                 "layout": layout, "rows_used": rows_used, "categories": codes,
@@ -1906,6 +1931,7 @@ async def bulk_upload_daily_current_stock(
                     "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
                     "purchase_amount": round(acc[c]["purchase_amount"], 2),
                     "gross_wt": round(acc[c]["gross_wt"], 3),
+                    **prev.get(c, {}),
                 } for c in sorted(acc.keys(), key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
                 "unmapped": list((unmapped or {}).keys()),
                 "warnings": no_purity, "no_purity_count": len(no_purity),
