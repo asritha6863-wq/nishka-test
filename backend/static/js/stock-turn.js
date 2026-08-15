@@ -33,6 +33,10 @@ let _stv_branch = '';          // selected branch for upload
 let _st_annualised = false;    // pt.130 — value view: show turn as a full-year projection
 let _st_inception = '';        // pt.130 — earliest daily-stock date in scope (for 'Till Date')
 let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
+// pt.158.2 — Upload Preview (confirm before save), Missing-Day Alert, Scrap panel
+let _stv_pending = null;       // { mode:'single'|'bulk', files:[File], branch, date, resp }
+let _st_missing = null;        // missing-days payload (gap detection)
+let _stv_scrap = null;         // scrap/dust snapshots payload
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
   const d = cur - prev;
@@ -311,6 +315,16 @@ async function _stvLoad() {
     const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
     if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
     else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
+    // pt.158.2 — Missing-Day gaps + Scrap/Dust snapshots (best-effort).
+    try {
+      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?employee_id=' + encodeURIComponent(_stEid()) + '&days=30');
+      _st_missing = mres.ok ? await mres.json() : null;
+    } catch (e) { _st_missing = null; }
+    try {
+      const sp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+      const sres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap?' + sp.toString());
+      _stv_scrap = sres.ok ? await sres.json() : null;
+    } catch (e) { _stv_scrap = null; }
   } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
   await _stLoadAudit('val');
   _stvRender();
@@ -353,7 +367,9 @@ function _stvRender() {
       <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
       <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px">Single upload uses the Branch + Stock Date above. <b>Bulk</b> reads each file's date from its filename (e.g. <code>…08_08_2026.xlsx</code> or <code>…2026-08-08.xlsx</code>) — drop a day's Diamond + Gold files, or a whole week, at once. Files without a date in the name fall back to the Stock Date above.</div>
     </div>
+    <div id="stv-preview" data-testid="stv-preview"></div>
   `;
+  html += _stMissingDaysHtml();
 
   const branches = d.branches || [];
   if (!branches.length) {
@@ -413,6 +429,7 @@ function _stvRender() {
     html += '</tbody></table></div>';
   });
 
+  html += _stvScrapPanelHtml(_stv_scrap);
   html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val', _st_can_delete);
   html += _stAuditPanelHtml(_st_audit, _st_audit_counts, 'val');
   wrap.innerHTML = html;
@@ -422,61 +439,146 @@ function _stvUploadPick() {
   if (!_stv_date) { alert('Pick the stock date first.'); return; }
   const f = document.getElementById('stv-file'); if (f) f.click();
 }
+// pt.158.2 — SINGLE upload → preview first (parse, no save), then confirm.
 async function _stvUpload(input) {
-  const file = input.files && input.files[0]; if (!file) return;
-  const msg = document.getElementById('stv-msg');
-  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Uploading ' + _stv_branch + ' ' + _stDisplay(_stv_date) + '...'; }
-  try {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('employee_id', _stEid());
-    fd.append('branch', _stv_branch);
-    fd.append('date', _stv_date);
-    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/upload', { method: 'POST', body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
-    const cats = (data.categories || []).map(c => c.code).join(', ');
-    const unmapped = Object.keys(data.unmapped || {}).length;
-    if (msg) {
-      msg.style.color = data.no_purity_count ? '#B45309' : '#15803D';
-      msg.innerHTML = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : '') + _stNoPurityMsg(data.warnings);
-    }
-    await _stvLoad();
-  } catch (e) {
-    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Upload failed: ' + e.message; }
-  } finally { input.value = ''; }
+  const file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  await _stvRunPreview([file], 'single', _stv_branch, _stv_date);
 }
 function _stvBulkPick() {
   if (!_stv_branch) { alert('Pick a branch first.'); return; }
   const f = document.getElementById('stv-bulk-file'); if (f) f.click();
 }
+// pt.158.2 — BULK upload → preview each file (parse, no save), then confirm.
 async function _stvBulkUpload(input) {
-  const files = input.files; if (!files || !files.length) return;
+  const files = input.files ? Array.from(input.files) : []; input.value = '';
+  if (!files.length) return;
+  await _stvRunPreview(files, 'bulk', _stv_branch, _stv_date);
+}
+// Build the multipart body for either mode. `preview` toggles dry-run vs save.
+function _stvUploadForm(mode, files, branch, date, preview) {
+  const fd = new FormData();
+  fd.append('employee_id', _stEid());
+  fd.append('branch', branch);
+  if (preview) fd.append('preview', 'true');
+  if (mode === 'single') {
+    fd.append('file', files[0]);
+    fd.append('date', date);
+  } else {
+    files.forEach(f => fd.append('files', f));
+    if (date) fd.append('date', date);
+  }
+  return fd;
+}
+function _stvUploadUrl(mode) {
+  return API + '/sales-dashboard/stock-turn/daily-stock/' + (mode === 'single' ? 'upload' : 'bulk-upload');
+}
+async function _stvRunPreview(files, mode, branch, date) {
   const msg = document.getElementById('stv-msg');
-  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Uploading ' + files.length + ' file(s)...'; }
+  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Reading ' + files.length + ' file(s)…'; }
   try {
-    const fd = new FormData();
-    for (let i = 0; i < files.length; i++) fd.append('files', files[i]);
-    fd.append('employee_id', _stEid());
-    fd.append('branch', _stv_branch);
-    if (_stv_date) fd.append('date', _stv_date);
-    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/bulk-upload', { method: 'POST', body: fd });
+    const res = await fetch(_stvUploadUrl(mode), { method: 'POST', body: _stvUploadForm(mode, files, branch, date, true) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
-    const ok = (data.results || []).filter(r => r.ok);
-    const bad = (data.results || []).filter(r => !r.ok);
-    const allWarn = [].concat.apply([], ok.map(r => (r.warnings || []).map(w => { w = Object.assign({}, w); w.on = r.date_display; return w; })));
-    if (msg) {
-      msg.style.color = bad.length ? '#B45309' : (allWarn.length ? '#B45309' : '#15803D');
-      msg.innerHTML = `Saved ${data.saved}/${data.files} file(s)` +
-        (ok.length ? ' · ' + ok.map(r => `${r.date_display} (${(r.categories || []).join('/')})`).join(', ') : '') +
-        (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '') +
-        _stNoPurityMsg(allWarn);
+    _stv_pending = { mode, files, branch, date, resp: data };
+    if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Review the preview below, then confirm to save.'; }
+    _stvRenderPreview();
+  } catch (e) {
+    _stv_pending = null;
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Could not read file: ' + e.message; }
+    const box = document.getElementById('stv-preview'); if (box) box.innerHTML = '';
+  }
+}
+// Normalise single + bulk preview responses to one list of file rows.
+function _stvPreviewRows(p) {
+  if (!p) return [];
+  const d = p.resp;
+  if (p.mode === 'single') {
+    return [{ file: d.file, ok: true, date_display: d.date_display, layout: d.layout,
+      categories_detail: d.categories, scrap: d.scrap, no_purity_count: d.no_purity_count, warnings: d.warnings }];
+  }
+  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, date_display: r.date_display,
+    layout: r.layout, categories_detail: r.categories_detail || [], scrap: r.scrap,
+    no_purity_count: r.no_purity_count, warnings: r.warnings }));
+}
+function _stvLayoutBadge(layout) {
+  const isGold = layout === 'gold_summary';
+  const bg = isGold ? '#FEF3C7' : '#EDE9FE', fg = isGold ? '#92400E' : '#5B21B6';
+  const label = isGold ? 'Gold Stock Summary' : 'Current Stock';
+  return '<span style="font-size:10px;font-weight:800;border-radius:999px;padding:2px 8px;background:' + bg + ';color:' + fg + '">' + label + '</span>';
+}
+function _stvCatChip(c) {
+  const isVal = c.basis === 'value';
+  const amt = isVal ? ('AED ' + _stvFmtVal(c.purchase_amount)) : _stvFmtWt(c.gross_wt);
+  return '<span style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;background:#F1F5F9;color:#1A1A2E">' + (c.category || c.code) + ' · ' + amt + '</span>';
+}
+function _stvRenderPreview() {
+  const box = document.getElementById('stv-preview'); if (!box) return;
+  const p = _stv_pending;
+  if (!p) { box.innerHTML = ''; return; }
+  const rows = _stvPreviewRows(p);
+  const okRows = rows.filter(r => r.ok);
+  const badRows = rows.filter(r => !r.ok);
+  const totalWarn = okRows.reduce((n, r) => n + (r.no_purity_count || 0), 0);
+  let h = '<div data-testid="stv-preview-card" style="background:#fff;border:2px solid #4338CA;border-radius:12px;overflow:hidden;margin:4px 0 14px">'
+    + '<div style="background:#EEF2FF;padding:10px 14px;font-size:13px;font-weight:800;color:#3730A3;display:flex;align-items:center;gap:8px"><i class="fas fa-magnifying-glass-chart"></i>Preview — nothing is saved yet. Confirm the totals below.</div>'
+    + '<div style="padding:6px 14px 12px">';
+  rows.forEach((r, i) => {
+    if (!r.ok) {
+      h += '<div data-testid="stv-preview-bad-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0;color:#B91C1C;font-size:12px"><i class="fas fa-circle-xmark" style="margin-right:6px"></i><b>' + (r.file || 'file') + '</b> — ' + (r.error || 'could not read') + '</div>';
+      return;
     }
+    const cats = (r.categories_detail || []).map(_stvCatChip).join('') || '<span style="color:#94A3B8;font-size:11px">no categories</span>';
+    const scrap = r.scrap ? '<span data-testid="stv-preview-scrap-' + i + '" title="Tracked separately — never part of any turn" style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;background:#FEF2F2;color:#9A3412;border:1px solid #FED7AA"><i class="fas fa-recycle" style="margin-right:4px"></i>Scrap/Dust ' + _stvFmtWt(r.scrap.gross_wt) + ' · ' + r.scrap.qty + ' pcs (excluded)</span>' : '';
+    const warn = r.no_purity_count ? '<span style="font-size:11px;color:#B45309;margin-left:6px"><i class="fas fa-triangle-exclamation"></i> ' + r.no_purity_count + ' line(s) need purity</span>' : '';
+    h += '<div data-testid="stv-preview-file-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0">'
+      + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA">' + (p.branch) + '</b> · ' + (r.date_display || '') + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
+      + '<div>' + cats + scrap + '</div></div>';
+  });
+  h += '</div>';
+  h += '<div style="display:flex;gap:10px;align-items:center;padding:10px 14px;background:#F8FAFC;border-top:1px solid #E5E7EB">'
+    + '<button onclick="_stvConfirmSave()" data-testid="stv-preview-confirm" ' + (okRows.length ? '' : 'disabled ')
+    + 'style="padding:8px 18px;border:none;border-radius:6px;background:' + (okRows.length ? '#16A34A' : '#CBD5E1') + ';color:#fff;font-size:13px;font-weight:800;cursor:' + (okRows.length ? 'pointer' : 'not-allowed') + '"><i class="fas fa-check" style="margin-right:6px"></i>Confirm &amp; Save ' + okRows.length + ' file' + (okRows.length === 1 ? '' : 's') + '</button>'
+    + '<button onclick="_stvCancelPreview()" data-testid="stv-preview-cancel" style="padding:8px 16px;border:1px solid #CBD5E1;border-radius:6px;background:#fff;color:#475569;font-size:13px;font-weight:700;cursor:pointer">Cancel</button>'
+    + (badRows.length ? '<span style="font-size:11px;color:#B91C1C;margin-left:auto">' + badRows.length + ' file(s) will be skipped</span>' : (totalWarn ? '<span style="font-size:11px;color:#B45309;margin-left:auto">' + totalWarn + ' purity warning(s) — safe to save</span>' : ''))
+    + '</div></div>';
+  box.innerHTML = h;
+}
+function _stvCancelPreview() {
+  _stv_pending = null;
+  const box = document.getElementById('stv-preview'); if (box) box.innerHTML = '';
+  const msg = document.getElementById('stv-msg'); if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Upload cancelled.'; }
+}
+async function _stvConfirmSave() {
+  const p = _stv_pending; if (!p) return;
+  const msg = document.getElementById('stv-msg');
+  if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Saving…'; }
+  const box = document.getElementById('stv-preview'); if (box) box.innerHTML = '<div style="padding:12px;color:#64748B;font-size:12px"><div class="spinner"></div> Saving…</div>';
+  try {
+    const res = await fetch(_stvUploadUrl(p.mode), { method: 'POST', body: _stvUploadForm(p.mode, p.files, p.branch, p.date, false) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    if (p.mode === 'single') {
+      const cats = (data.categories || []).map(c => c.code).join(', ');
+      const unmapped = Object.keys(data.unmapped || {}).length;
+      if (msg) { msg.style.color = data.no_purity_count ? '#B45309' : '#15803D';
+        msg.innerHTML = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : '') + _stNoPurityMsg(data.warnings); }
+    } else {
+      const ok = (data.results || []).filter(r => r.ok);
+      const bad = (data.results || []).filter(r => !r.ok);
+      const allWarn = [].concat.apply([], ok.map(r => (r.warnings || []).map(w => { w = Object.assign({}, w); w.on = r.date_display; return w; })));
+      if (msg) { msg.style.color = bad.length || allWarn.length ? '#B45309' : '#15803D';
+        msg.innerHTML = `Saved ${data.saved}/${data.files} file(s)` +
+          (ok.length ? ' · ' + ok.map(r => `${r.date_display} (${(r.categories || []).join('/')})`).join(', ') : '') +
+          (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '') +
+          _stNoPurityMsg(allWarn); }
+    }
+    _stv_pending = null;
     await _stvLoad();
   } catch (e) {
-    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Bulk upload failed: ' + e.message; }
-  } finally { input.value = ''; }
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
+    _stvRenderPreview();
+  }
 }
 // pt.126.17 — entry-level "no purity" warning shown right after upload. Lines
 // with no purity go into an OTHER bucket and won't match sales, so we prompt the
@@ -495,6 +597,51 @@ function _stNoPurityMsg(warnings) {
     + '<b><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>' + warnings.length + ' stock line' + (warnings.length === 1 ? '' : 's') + ' have NO purity</b> — they went into an "OTHER" bucket and won\'t match sales. Add the purity (22K / 18K / …) to these lines in your Excel and re-upload:'
     + '<ul style="margin:6px 0 0 18px;padding:0">' + items + more + '</ul></div>';
 }
+
+// pt.158.2 — Missing-Day Alert: specific calendar dates each branch skipped in
+// the last 30 days, so no day silently drops out of Stock Turn.
+function _stMissingDaysHtml() {
+  const m = _st_missing;
+  if (!m || !m.gap_branch_count) return '';
+  const cards = (m.gap_branches || []).map(function (b) {
+    const shown = (b.missing_display || []).slice(0, 20);
+    const chips = shown.map(function (d) {
+      return '<span style="background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;margin:2px">' + d + '</span>';
+    }).join('');
+    const more = b.missing_count > shown.length ? '<span style="font-size:11px;color:#B91C1C;margin-left:4px">+' + (b.missing_count - shown.length) + ' more</span>' : '';
+    return '<div data-testid="st-missing-branch-' + b.branch + '" style="margin-top:8px">'
+      + '<div style="font-size:12px;font-weight:800;color:#7F1D1D;margin-bottom:2px">' + b.branch + ' · <span style="color:#B91C1C">' + b.missing_count + ' day' + (b.missing_count === 1 ? '' : 's') + ' missing</span> <span style="font-weight:600;color:#94A3B8">(since ' + b.first_display + ')</span></div>'
+      + '<div style="display:flex;flex-wrap:wrap">' + chips + more + '</div></div>';
+  }).join('');
+  return '<div data-testid="st-missing-days" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #EF4444;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-calendar-xmark"></i>Missing daily uploads — ' + m.gap_branch_count + ' branch' + (m.gap_branch_count === 1 ? '' : 'es') + ' · ' + m.total_missing + ' day' + (m.total_missing === 1 ? '' : 's') + '</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin-top:2px">These calendar days (last 30, ' + m.from_display + ' → ' + m.to_display + ') have no daily-stock file — upload them so Average Stock &amp; turn stay accurate.</div>'
+    + cards + '</div>';
+}
+
+// pt.158.2 — Scrap & Dust side panel. Closing weights captured from the gold
+// Stock Summary Report's SCRAP section — shown separately, NEVER in any turn.
+function _stvScrapPanelHtml(scrap) {
+  const latest = (scrap && scrap.latest) || [];
+  if (!latest.length) return '';
+  const rows = latest.map(function (r) {
+    const prodCount = (r.products || []).length;
+    const prodTip = (r.products || []).map(function (p) { return p.product + ': ' + _stvFmtWt(p.gross_wt); }).join(' · ');
+    return '<tr data-testid="stv-scrap-row-' + r.branch + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:8px 12px;font-weight:700;color:#1A1A2E">' + r.branch + '</td>'
+      + '<td style="padding:8px 12px;color:#64748B">' + r.date_display + '</td>'
+      + '<td style="padding:8px 12px;text-align:right;font-weight:800;color:#9A3412">' + _stvFmtWt(r.gross_wt) + '</td>'
+      + '<td style="padding:8px 12px;text-align:right;color:#475569">' + r.qty + ' pcs</td>'
+      + '<td style="padding:8px 12px;color:#94A3B8;font-size:11px" title="' + prodTip.replace(/"/g, '') + '">' + prodCount + ' line' + (prodCount === 1 ? '' : 's') + '</td>'
+      + '</tr>';
+  }).join('');
+  return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
+    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— tracked separately · never part of any stock turn</span></div>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:520px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
+    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th></tr></thead><tbody>'
+    + rows + '</tbody></table></div></div>';
+}
+
 
 async function _stvDeleteSnap(branch, date) {
   if (!confirm('Delete the ' + branch + ' stock snapshot for ' + _stDisplay(date) + '?')) return;
@@ -643,6 +790,10 @@ async function _stLoad() {
       const usres = await fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + encodeURIComponent(_stEid()));
       _st_uploadStatus = usres.ok ? await usres.json() : null;
     } catch (e) { _st_uploadStatus = null; }
+    try {
+      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?employee_id=' + encodeURIComponent(_stEid()) + '&days=30');
+      _st_missing = mres.ok ? await mres.json() : null;
+    } catch (e) { _st_missing = null; }
     await _stLoadAudit('std');
     _stRender();
   } catch (e) {
@@ -742,7 +893,7 @@ function _stRender() {
     return;
   }
 
-  let html = alertBar + _stUploadReminderHtml();
+  let html = alertBar + _stUploadReminderHtml() + _stMissingDaysHtml();
   if (!hasStock) {
     html += '<div style="display:flex;gap:8px;align-items:center;background:#FEF9C3;border:1px solid #FDE68A;border-radius:10px;padding:12px;margin-bottom:14px;color:#854D0E;font-size:12px" data-testid="st-no-stock-banner"><i class="fas fa-info-circle"></i> No stock uploaded yet — Stock Turn shows “—”. Upload a daily current-stock file (use the <b>Value Turn</b> view) or the Average Stock template.</div>';
   } else if (!d.has_inventory) {

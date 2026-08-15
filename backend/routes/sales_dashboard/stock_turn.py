@@ -1268,6 +1268,14 @@ WEIGHT_ALSO_CODES = {"DJW", "PRJW", "UDJW"}
 CARAT_WEIGHT_CODES = {"DJW"}
 _DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
 
+# pt.158.2 — Scrap / Dust snapshots. A gold Stock Summary Report carries a
+# non-jewellery SCRAP section (scrap, dust, melting gold). We capture its
+# closing figures SEPARATELY (own collection) so it is visible on a side panel
+# but NEVER mixed into any category's stock turn.
+STOCK_SCRAP_COL = "stock_scrap_snapshots"
+_SCRAP_SECTION_LABELS = {"SCRAP", "OLD GOLD", "MELTING", "MELTING GOLD",
+                         "OLD JEWELLERY", "MELTING SCRAP", "SCRAP GOLD"}
+
 # pt.127 — Upload History access carve-outs (user request 2026-06):
 #   • Cross-branch upload-history VIEW — HO finance/inventory staff who monitor
 #     every branch's stock uploads though they aren't branch directors. They are
@@ -1579,6 +1587,7 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
         raise HTTPException(status_code=400, detail="Stock Summary Report missing a 'Closing Gross Wt.' column.")
     acc: Dict[str, dict] = {}
     unmapped: Dict[str, int] = {}
+    scrap: Dict[str, dict] = {"gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0, "products": {}}
     rows_used = 0
     current: Optional[str] = None
     for row in ws.iter_rows(min_row=sub_idx + 1, values_only=True):
@@ -1589,8 +1598,12 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
         if up in DAILY_STOCK_CODES:          # a bare code = section header
             current = up
             continue
+        if up in _SCRAP_SECTION_LABELS:      # scrap/dust/melting section header
+            current = "__SCRAP__"
+            continue
         if up.startswith("TOTAL") and not up.startswith("GRAND"):
-            # only Gold sections carry weight-based stock in this report
+            # only Gold sections carry weight-based stock in this report; scrap
+            # is captured separately and never enters a turn.
             if current in GOLD_CODES:
                 a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
                 a["gross_wt"] += _cell_float(row, i_cgwt)
@@ -1598,27 +1611,72 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
                 a["qty"] += _cell_float(row, i_cpcs)
                 a["lines"] += 1
                 rows_used += 1
+            elif current == "__SCRAP__":
+                scrap["gross_wt"] += _cell_float(row, i_cgwt)
+                scrap["net_wt"] += _cell_float(row, i_cnwt)
+                scrap["qty"] += _cell_float(row, i_cpcs)
+                scrap["lines"] += 1
             elif current:
                 unmapped[current] = unmapped.get(current, 0) + 1
             current = None                    # a TOTAL closes its section
+            continue
+        if up.startswith("GRAND"):
+            current = None
             continue
         # per-product row inside a Gold section — capture its Closing figures
         if current in GOLD_CODES:
             a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
             _add_product(a, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)
-    return acc, unmapped, rows_used
+        elif current == "__SCRAP__":
+            _add_product(scrap, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)
+    scrap_out = scrap if (scrap["lines"] or scrap["products"]) else None
+    return acc, unmapped, rows_used, scrap_out
 
 
 def _parse_daily_stock_workbook(ws):
-    """Detect the layout and return (layout, acc, unmapped, rows_used)."""
+    """Detect the layout and return (layout, acc, unmapped, rows_used, scrap).
+    `scrap` is the separate Scrap/Dust snapshot (dict) from a gold Stock Summary
+    Report, or None — it is never mixed into any category's stock turn."""
     layout, header_idx, headers = _detect_daily_layout(ws)
     if layout == "current_stock":
         acc, unmapped, rows_used = _parse_current_stock_rows(ws, header_idx, headers)
+        scrap = None
     elif layout == "gold_summary":
-        acc, unmapped, rows_used = _parse_gold_summary_rows(ws, header_idx, headers)
+        acc, unmapped, rows_used, scrap = _parse_gold_summary_rows(ws, header_idx, headers)
     else:
         raise HTTPException(status_code=400, detail="Unrecognised file. Expected a 'Current Stock' report (Article + Purchase Amount) or a 'Stock Summary Report' (Jewellery Type + Closing Gross Wt).")
-    return layout, acc, unmapped, rows_used
+    return layout, acc, unmapped, rows_used, scrap
+
+
+def _scrap_response(scrap: Optional[dict]) -> Optional[dict]:
+    """Shape a parsed scrap bucket for API responses (rounded, product list)."""
+    if not scrap:
+        return None
+    return {
+        "gross_wt": round(scrap.get("gross_wt") or 0, 3),
+        "net_wt": round(scrap.get("net_wt") or 0, 3),
+        "qty": round(scrap.get("qty") or 0, 2),
+        "lines": scrap.get("lines") or 0,
+        "products": [
+            {"product": p["product"], "gross_wt": round(p["gross_wt"], 3),
+             "net_wt": round(p["net_wt"], 3), "qty": round(p["qty"], 2)}
+            for p in (scrap.get("products") or {}).values()
+        ],
+    }
+
+
+async def _save_scrap_snapshot(branch: str, iso: str, scrap: Optional[dict], employee_id: str, source_file: str):
+    """Upsert one branch+date Scrap/Dust snapshot (own collection, never in a
+    turn). No-op when the file has no scrap section, so re-uploading a Diamond
+    file for the same day doesn't wipe an existing gold scrap snapshot."""
+    if not scrap or not (scrap.get("lines") or scrap.get("products")):
+        return
+    now = datetime.now(timezone.utc)
+    await db[STOCK_SCRAP_COL].delete_many({"branch": branch, "date": iso})
+    doc = _scrap_response(scrap) or {}
+    doc.update({"branch": branch, "date": iso, "uploaded_at": now,
+                "uploaded_by": employee_id, "source_file": source_file})
+    await db[STOCK_SCRAP_COL].insert_one(doc)
 
 
 def _detect_date_from_filename(name: Optional[str]) -> Optional[str]:
@@ -1724,6 +1782,7 @@ async def upload_daily_current_stock(
     employee_id: str = Form(...),
     branch: str = Form(...),
     date: str = Form(...),
+    preview: bool = Form(False),
 ):
     """Upload one branch's daily stock for a given date. Auto-detects the file
     layout — the per-item 'Current Stock' report (studded categories, value
@@ -1731,7 +1790,10 @@ async def upload_daily_current_stock(
     basis, from each section's Closing Gross Wt TOTAL). Stores one snapshot row
     per (branch, date, category); re-uploading replaces only the categories
     present in the new file, so a studded + a gold file for the same day
-    co-exist."""
+    co-exist.
+
+    pt.158.2 — when `preview=true` the file is only PARSED (totals + warnings +
+    scrap returned) and NOTHING is saved, so the uploader can confirm first."""
     from datetime import date as _date
     from helpers.permissions import verify_permission
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
@@ -1754,15 +1816,20 @@ async def upload_daily_current_stock(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
 
-    layout, acc, unmapped, rows_used = _parse_daily_stock_workbook(ws)
-    if not acc:
+    layout, acc, unmapped, rows_used, scrap = _parse_daily_stock_workbook(ws)
+    if not acc and not scrap:
         raise HTTPException(status_code=400, detail="No recognisable stock rows (Diamond/Precious/Uncut/Platinum/Gold) found in the file.")
 
-    codes_present = await _save_daily_snapshot(b, iso, acc, employee_id, file.filename)
-    _clear_stock_turn_cache()
+    if preview:
+        codes_present = list(acc.keys())
+    else:
+        codes_present = await _save_daily_snapshot(b, iso, acc, employee_id, file.filename)
+        await _save_scrap_snapshot(b, iso, scrap, employee_id, file.filename)
+        _clear_stock_turn_cache()
     no_purity = _collect_no_purity_lines(acc)
     return {
-        "success": True, "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+        "success": True, "preview": bool(preview), "file": file.filename,
+        "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
         "layout": layout, "rows_used": rows_used,
         "categories": [{
             "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
@@ -1772,6 +1839,7 @@ async def upload_daily_current_stock(
         "unmapped": unmapped,
         "warnings": no_purity,
         "no_purity_count": len(no_purity),
+        "scrap": _scrap_response(scrap),
     }
 
 
@@ -1781,12 +1849,16 @@ async def bulk_upload_daily_current_stock(
     employee_id: str = Form(...),
     branch: str = Form(...),
     date: Optional[str] = Form(None),
+    preview: bool = Form(False),
 ):
     """Upload SEVERAL daily stock files in one action. The date for each file is
     read from its filename (e.g. '...08_08_2026.xlsx' or '...2026-08-08.xlsx');
     if a file has no date in its name, the optional `date` field is used as the
     fallback. Both layouts are auto-detected, so a whole week — or a day's
-    studded + gold files together — can be loaded at once."""
+    studded + gold files together — can be loaded at once.
+
+    pt.158.2 — `preview=true` parses every file and returns each file's totals /
+    warnings / scrap WITHOUT saving, so the whole batch can be confirmed first."""
     from datetime import date as _date
     from helpers.permissions import verify_permission
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
@@ -1816,26 +1888,38 @@ async def bulk_upload_daily_current_stock(
             contents = await f.read()
             wb = load_workbook(io.BytesIO(contents), data_only=True)
             ws = wb.active
-            layout, acc, unmapped, rows_used = _parse_daily_stock_workbook(ws)
-            if not acc:
+            layout, acc, unmapped, rows_used, scrap = _parse_daily_stock_workbook(ws)
+            if not acc and not scrap:
                 results.append({"file": f.filename, "ok": False, "date": iso, "error": "No recognisable stock rows found."})
                 continue
-            codes = await _save_daily_snapshot(b, iso, acc, employee_id, f.filename)
-            saved += 1
+            if preview:
+                codes = list(acc.keys())
+            else:
+                codes = await _save_daily_snapshot(b, iso, acc, employee_id, f.filename)
+                await _save_scrap_snapshot(b, iso, scrap, employee_id, f.filename)
+                saved += 1
             no_purity = _collect_no_purity_lines(acc)
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
                 "layout": layout, "rows_used": rows_used, "categories": codes,
+                "categories_detail": [{
+                    "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
+                    "purchase_amount": round(acc[c]["purchase_amount"], 2),
+                    "gross_wt": round(acc[c]["gross_wt"], 3),
+                } for c in sorted(acc.keys(), key=lambda x: _DAILY_CAT_ORDER.get(x, 99))],
                 "unmapped": list((unmapped or {}).keys()),
                 "warnings": no_purity, "no_purity_count": len(no_purity),
+                "scrap": _scrap_response(scrap),
             })
         except HTTPException as he:
             results.append({"file": f.filename, "ok": False, "date": iso, "error": he.detail})
         except Exception as e:
             results.append({"file": f.filename, "ok": False, "date": iso, "error": str(e)})
 
-    _clear_stock_turn_cache()
-    return {"success": saved > 0, "branch": b, "files": len(files), "saved": saved, "results": results}
+    if not preview:
+        _clear_stock_turn_cache()
+    return {"success": (saved > 0) or (preview and any(r.get("ok") for r in results)),
+            "preview": bool(preview), "branch": b, "files": len(files), "saved": saved, "results": results}
 
 
 @router.get("/stock-turn/value-report")
@@ -2028,6 +2112,110 @@ async def stock_upload_status(employee_id: str = Query(..., description="Caller 
     return {"stale_days": stale_days, "today": today.isoformat(),
             "branches": rows, "stale_branches": stale_rows,
             "stale_count": len(stale_rows), "total_branches": len(rows)}
+
+
+def _stock_scope_branch_names(final) -> List[str]:
+    """Resolve the caller's scope to a concrete sorted branch-name list."""
+    if final is not None:
+        return sorted(final)
+    return []
+
+
+@router.get("/stock-turn/daily-stock/missing-days")
+async def daily_stock_missing_days(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    days: int = Query(30, ge=1, le=120, description="Look-back window (days up to yesterday)"),
+):
+    """pt.158.2 — Missing-Day Alert. For each in-scope branch that has EVER
+    uploaded, list the specific calendar dates in the last `days` (up to
+    yesterday, and never before that branch's first-ever upload) that have NO
+    daily-stock snapshot — so no day silently drops out of Stock Turn."""
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None:
+        branch_names = sorted(final)
+    else:
+        names = {normalize_branch(n) for n in await db[DAILY_STOCK_COL].distinct("branch") if n}
+        names.discard("")
+        branch_names = sorted(names)
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    to_day = today - timedelta(days=1)                 # yesterday (today may be mid-upload)
+    from_day = today - timedelta(days=days)
+    window = [from_day + timedelta(days=i) for i in range((to_day - from_day).days + 1)] if to_day >= from_day else []
+    branches = []
+    total_missing = 0
+    for b in branch_names:
+        dates = await db[DAILY_STOCK_COL].distinct("date", {"branch": b})
+        have = {str(d)[:10] for d in dates if d}
+        if not have:
+            continue  # never uploaded — the staleness reminder covers this case
+        try:
+            first_dt = datetime.fromisoformat(min(have)).date()
+        except ValueError:
+            first_dt = from_day
+        missing = [d.isoformat() for d in window if d >= first_dt and d.isoformat() not in have]
+        uploaded_in_window = sum(1 for d in window if d.isoformat() in have)
+        row = {
+            "branch": b,
+            "first_date": min(have), "first_display": _iso_to_ddmmyyyy(min(have)),
+            "uploaded_count": uploaded_in_window,
+            "missing": missing,
+            "missing_display": [_iso_to_ddmmyyyy(m) for m in missing],
+            "missing_count": len(missing),
+        }
+        branches.append(row)
+        total_missing += len(missing)
+    gap_branches = [r for r in branches if r["missing_count"] > 0]
+    gap_branches.sort(key=lambda r: r["missing_count"], reverse=True)
+    return {
+        "days": days, "today": today.isoformat(),
+        "from": from_day.isoformat(), "to": to_day.isoformat(),
+        "from_display": _iso_to_ddmmyyyy(from_day.isoformat()),
+        "to_display": _iso_to_ddmmyyyy(to_day.isoformat()),
+        "branches": branches, "gap_branches": gap_branches,
+        "gap_branch_count": len(gap_branches), "total_missing": total_missing,
+    }
+
+
+@router.get("/stock-turn/daily-stock/scrap")
+async def list_scrap_snapshots(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+):
+    """pt.158.2 — Scrap & Dust snapshots (from gold Stock Summary uploads),
+    branch-scoped like the upload list. These closing weights are shown on a
+    side panel and are NEVER part of any stock turn."""
+    if str(employee_id) in STOCK_UPLOAD_HISTORY_ALL_IDS:
+        final = ({normalize_branch(x) for x in branch.split(",") if x.strip()} if branch else None)
+    else:
+        final, _ = await _stock_scope(employee_id, branch)
+    q: Dict = {}
+    if final is not None:
+        q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    if from_date and to_date:
+        d_from, d_to, _ = _parse_range(from_date, to_date)
+        q["date"] = {"$gte": d_from, "$lte": d_to}
+    rows = []
+    latest: Dict[str, dict] = {}
+    async for d in db[STOCK_SCRAP_COL].find(q, {"_id": 0}).sort("date", -1):
+        r = {
+            "branch": d.get("branch"), "date": d.get("date"),
+            "date_display": _iso_to_ddmmyyyy(d.get("date")),
+            "gross_wt": round(float(d.get("gross_wt") or 0), 3),
+            "net_wt": round(float(d.get("net_wt") or 0), 3),
+            "qty": round(float(d.get("qty") or 0), 2),
+            "lines": d.get("lines") or 0,
+            "products": d.get("products") or [],
+            "source_file": d.get("source_file"),
+        }
+        rows.append(r)
+        if d.get("branch") not in latest:   # rows are date-desc → first = latest
+            latest[d.get("branch")] = r
+    latest_list = sorted(latest.values(), key=lambda x: x["branch"])
+    return {"snapshots": rows, "latest": latest_list,
+            "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3)}
+
 
 
 @router.get("/stock-turn/value-report/export")
