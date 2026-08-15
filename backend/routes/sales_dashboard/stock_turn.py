@@ -83,6 +83,7 @@ _ST_SETTINGS_DEFAULTS = {
     "jewellery_turn": 4.0, "coins_turn": 6.0, "diamond_turn": 2.0,
     "value_turn_green": 0.15, "value_turn_amber": 0.05,
     "weight_turn_green": 1.0, "weight_turn_amber": 0.4,
+    "diff_amber_pct": 10.0,
 }
 _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
@@ -104,6 +105,46 @@ async def _get_turn_settings() -> dict:
         out["diamond_aed_per_ct_override"] = round(ov, 2) if ov > 0 else 0.0
     except (TypeError, ValueError):
         out["diamond_aed_per_ct_override"] = 0.0
+    # pt.160.1 — per-store × per-category turn targets (Value-Turn scale). Shape:
+    # { "<BRANCH>": { "<CODE>": target_float } }. A branch+category with a
+    # target colours its Value-Turn cell against that target; otherwise the
+    # global green/amber cutoffs apply.
+    bt_raw = doc.get("branch_targets") or {}
+    bt: Dict[str, dict] = {}
+    if isinstance(bt_raw, dict):
+        for br, cats in bt_raw.items():
+            if not isinstance(cats, dict):
+                continue
+            nb = normalize_branch(br) or br
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES:
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if fv > 0:
+                    keep[c] = round(fv, 3)
+            if keep:
+                bt[nb] = keep
+    out["branch_targets"] = bt
+    # pt.160.1 — per-category "amber jump" thresholds for the upload Preview Diff.
+    dt_raw = doc.get("diff_thresholds") or {}
+    dt: Dict[str, float] = {}
+    if isinstance(dt_raw, dict):
+        for code, val in dt_raw.items():
+            c = str(code).strip().upper()
+            if c not in DAILY_STOCK_CODES:
+                continue
+            try:
+                fv = float(val)
+            except (TypeError, ValueError):
+                continue
+            if fv > 0:
+                dt[c] = round(fv, 2)
+    out["diff_thresholds"] = dt
     return out
 
 
@@ -114,6 +155,17 @@ def _turn_goal(category: str, settings: dict) -> float:
     if u == "DIAMOND JEWELLERY":
         return settings.get("diamond_turn", 2.0)
     return settings.get("jewellery_turn", 4.0)
+
+
+def _branch_target(branch: str, code: str, settings: dict):
+    """pt.160.1 — resolved per-store×category turn target (or None → use global
+    health cutoffs)."""
+    t = ((settings.get("branch_targets") or {}).get(branch) or {}).get((code or "").strip().upper())
+    try:
+        t = float(t)
+    except (TypeError, ValueError):
+        return None
+    return t if t > 0 else None
 
 
 def _turn_health(turn, basis: str, settings: dict):
@@ -132,6 +184,21 @@ def _turn_health(turn, basis: str, settings: dict):
     if turn >= a:
         return "amber"
     return "red"
+
+
+def _turn_health_for(turn, basis: str, branch: str, code: str, settings: dict):
+    """pt.160.1 — health band using this store's own target when set (green ≥
+    target, amber ≥ half, red below), else the global cutoffs."""
+    t = _branch_target(branch, code, settings)
+    if t is not None:
+        if turn is None:
+            return None
+        if turn >= t:
+            return "green"
+        if turn >= t / 2:
+            return "amber"
+        return "red"
+    return _turn_health(turn, basis, settings)
 
 
 def _iso_to_ddmmyyyy(iso: str) -> str:
@@ -662,6 +729,78 @@ async def update_stock_turn_settings(
         raise HTTPException(status_code=400, detail="No goals provided.")
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
     upd["updated_by"] = employee_id
+    await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    _clear_stock_turn_cache()
+    return await _get_turn_settings()
+
+
+@router.put("/stock-turn/settings/targets")
+async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict = Body(...)):
+    """pt.160.1 — save the per-store×category turn targets, the global Preview-
+    Diff amber % and any per-category diff overrides. Body:
+      { "branch_targets": {"KARAMA": {"GJW": 1.5, ...}, ...},
+        "diff_amber_pct": 10, "diff_thresholds": {"GJW": 12, ...} }
+    A 0/blank target clears that store+category (falls back to global colours)."""
+    from datetime import datetime, timezone
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
+        raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
+    upd: Dict = {}
+    if "branch_targets" in payload:
+        raw = payload.get("branch_targets") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="branch_targets must be an object.")
+        clean: Dict[str, dict] = {}
+        for br, cats in raw.items():
+            nb = normalize_branch(br) or (br or "").strip().upper()
+            if not nb or not isinstance(cats, dict):
+                continue
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES:
+                    continue
+                if val in (None, ""):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail=f"Target for {nb}/{c} must be a number.")
+                if fv < 0 or fv > 100000:
+                    raise HTTPException(status_code=400, detail=f"Target for {nb}/{c} out of range.")
+                if fv > 0:
+                    keep[c] = round(fv, 3)
+            if keep:
+                clean[nb] = keep
+        upd["branch_targets"] = clean
+    if "diff_amber_pct" in payload and payload.get("diff_amber_pct") not in (None, ""):
+        try:
+            p = float(payload["diff_amber_pct"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="diff_amber_pct must be a number.")
+        if p <= 0 or p > 1000:
+            raise HTTPException(status_code=400, detail="diff_amber_pct must be between 0 and 1000.")
+        upd["diff_amber_pct"] = round(p, 2)
+    if "diff_thresholds" in payload:
+        raw = payload.get("diff_thresholds") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="diff_thresholds must be an object.")
+        clean_dt: Dict[str, float] = {}
+        for code, val in raw.items():
+            c = str(code).strip().upper()
+            if c not in DAILY_STOCK_CODES or val in (None, ""):
+                continue
+            try:
+                fv = float(val)
+            except (TypeError, ValueError):
+                continue
+            if 0 < fv <= 1000:
+                clean_dt[c] = round(fv, 2)
+        upd["diff_thresholds"] = clean_dt
+    if not upd:
+        raise HTTPException(status_code=400, detail="Nothing to update.")
+    upd["targets_updated_at"] = datetime.now(timezone.utc).isoformat()
+    upd["targets_updated_by"] = employee_id
     await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
     _clear_stock_turn_cache()
     return await _get_turn_settings()
@@ -2047,12 +2186,14 @@ async def stock_turn_value_report(
                 "weight_health": _turn_health(w_turn, "weight", settings),
                 "weight_dead_stock": bool(w_avg > 0 and (w_sale or 0) <= 0),
             }
+        _target = _branch_target(b, code, settings)
         per_branch.setdefault(b, []).append({
             "code": code, "category": _cat_label(code), "basis": basis,
             "unit": "AED" if basis == "value" else "g",
             "sale_metric": round(sale_metric, 2 if basis == "value" else 3),
             "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
-            "avg_stock": avg, "turn": turn, "health": _turn_health(turn, basis, settings),
+            "avg_stock": avg, "turn": turn, "health": _turn_health_for(turn, basis, b, code, settings),
+            "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
             **weight_block,
@@ -2078,6 +2219,7 @@ async def stock_turn_value_report(
         },
         "dead_stock_count": len(dead_items),
         "dead_stock_items": dead_items,
+        "settings": settings,
         "branches": branches_out,
     }
 
@@ -2241,6 +2383,138 @@ async def list_scrap_snapshots(
     latest_list = sorted(latest.values(), key=lambda x: x["branch"])
     return {"snapshots": rows, "latest": latest_list,
             "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3)}
+
+
+@router.get("/stock-turn/daily-stock/scrap/export")
+async def export_scrap_snapshots(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    branch: Optional[str] = Query(None),
+    format: str = Query("xlsx", description="xlsx | pdf"),
+):
+    """pt.160.1 — download the Scrap / Dust (old-gold) review per shop: a
+    per-store summary (latest holding) + the full day-by-day history, as a
+    branded Excel or PDF (PDF also charts each store's trend)."""
+    data = await list_scrap_snapshots(employee_id=employee_id, from_date=from_date, to_date=to_date, branch=branch)
+    snaps = data.get("snapshots", [])           # date-desc
+    latest = data.get("latest", [])
+    period = ""
+    if from_date and to_date:
+        period = f"{_iso_to_ddmmyyyy(from_date)} → {_iso_to_ddmmyyyy(to_date)}"
+    # per-branch ascending series for history/chart
+    by_branch: Dict[str, list] = {}
+    for s in snaps:
+        by_branch.setdefault(s["branch"], []).append(s)
+    for b in by_branch:
+        by_branch[b] = sorted(by_branch[b], key=lambda x: x["date"])
+
+    SUM_HEAD = ["Branch", "Latest Date", "Closing Gross Wt (g)", "Closing Net Wt (g)", "Pieces", "Lines"]
+    HIST_HEAD = ["Branch", "Date", "Closing Gross Wt (g)", "Closing Net Wt (g)", "Pieces", "Lines"]
+    fmt = (format or "xlsx").lower()
+
+    if fmt == "pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics.charts.barcharts import VerticalBarChart
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
+        styles = getSampleStyleSheet()
+        title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#9A3412"))
+        sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
+        h2_st = ParagraphStyle("h2", parent=styles["Heading2"], fontSize=12, textColor=colors.HexColor("#9A3412"))
+        elems = [Paragraph("Scrap &amp; Dust — Old Gold Review", title_st)]
+        if period:
+            elems.append(Paragraph(period + "  ·  never part of any stock turn", sub_st))
+        elems.append(Spacer(1, 8))
+        elems.append(Paragraph("Current old-gold on hand (latest upload per store)", h2_st))
+        srows = [SUM_HEAD] + [[l["branch"], l["date_display"], f"{l['gross_wt']:,.3f}", f"{l['net_wt']:,.3f}",
+                               f"{l['qty']:,.0f}", str(l.get("lines") or 0)] for l in latest]
+        if len(srows) == 1:
+            srows.append(["—", "no scrap uploaded yet", "", "", "", ""])
+        st = Table(srows, repeatRows=1, hAlign="LEFT")
+        st.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EA580C")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#FED7AA")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF7ED")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        elems.append(st)
+        elems.append(Spacer(1, 12))
+        for br, series in sorted(by_branch.items()):
+            elems.append(Paragraph(f"{br} — scrap gross wt trend", h2_st))
+            if len(series) >= 2:
+                d = Drawing(500, 150)
+                chart = VerticalBarChart()
+                chart.x, chart.y, chart.width, chart.height = 30, 20, 450, 110
+                chart.data = [[round(s["gross_wt"], 3) for s in series]]
+                chart.categoryAxis.categoryNames = [s["date_display"][:5] for s in series]
+                chart.categoryAxis.labels.fontSize = 6
+                chart.categoryAxis.labels.angle = 60
+                chart.categoryAxis.labels.dy = -6
+                chart.valueAxis.valueMin = 0
+                chart.bars[0].fillColor = colors.HexColor("#EA580C")
+                d.add(chart)
+                elems.append(d)
+            hrows = [HIST_HEAD] + [[br, s["date_display"], f"{s['gross_wt']:,.3f}", f"{s['net_wt']:,.3f}",
+                                    f"{s['qty']:,.0f}", str(s.get("lines") or 0)] for s in series]
+            ht = Table(hrows, repeatRows=1, hAlign="LEFT")
+            ht.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#FDBA74")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#7C2D12")), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#FED7AA")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FFF7ED")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+            elems.append(ht)
+            elems.append(Spacer(1, 12))
+        doc.build(elems)
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/pdf",
+                                 headers={"Content-Disposition": 'attachment; filename="scrap-old-gold-review.pdf"'})
+
+    # default: xlsx
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Old Gold Summary"
+    ws.append(SUM_HEAD)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF", size=11)
+        c.fill = PatternFill("solid", fgColor="EA580C")
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    for l in latest:
+        ws.append([l["branch"], l["date_display"], round(l["gross_wt"], 3), round(l["net_wt"], 3), round(l["qty"], 0), l.get("lines") or 0])
+    ws.freeze_panes = "A2"
+    for col, w in zip("ABCDEF", [16, 14, 20, 20, 10, 8]):
+        ws.column_dimensions[col].width = w
+    ws2 = wb.create_sheet("Daily History")
+    ws2.append(HIST_HEAD)
+    for c in ws2[1]:
+        c.font = Font(bold=True, color="FFFFFF", size=11)
+        c.fill = PatternFill("solid", fgColor="FDBA74")
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    for br in sorted(by_branch):
+        for s in by_branch[br]:
+            ws2.append([br, s["date_display"], round(s["gross_wt"], 3), round(s["net_wt"], 3), round(s["qty"], 0), s.get("lines") or 0])
+    ws2.freeze_panes = "A2"
+    for col, w in zip("ABCDEF", [16, 14, 20, 20, 10, 8]):
+        ws2.column_dimensions[col].width = w
+    try:
+        from helpers.excel_branding import brand_workbook
+        brand_workbook(wb, title="Scrap & Dust — Old Gold Review", subtitle=(period or "never part of any stock turn"), span_cols=len(SUM_HEAD))
+    except Exception:
+        pass
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    return StreamingResponse(out,
+                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="scrap-old-gold-review.xlsx"'})
 
 
 

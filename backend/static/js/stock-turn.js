@@ -37,6 +37,7 @@ let _stv_date = '';            // selected date for upload (YYYY-MM-DD)
 let _stv_pending = null;       // { mode:'single'|'bulk', files:[File], branch, date, resp }
 let _stv_gapPending = null;    // pt.159 — {branch,date} to prep upload after switching to Value view
 let _st_missing = null;        // missing-days payload (gap detection)
+let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
 let _stv_scrap = null;         // scrap/dust snapshots payload
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
@@ -110,6 +111,15 @@ function _stStoneNote(cat, rate) {
 }
 function _stIsGoalAdmin() {
   return typeof currentUser !== 'undefined' && currentUser && ['superadmin', 'coo', 'chairman', 'md', 'hr'].includes(String(currentUser.role || '').toLowerCase());
+}
+// pt.160.1 — Value-Turn category codes ↔ labels (for the target grid & diff %).
+const _STV_CATS = [['GJW', 'Gold Jewellery'], ['GCGB', 'Gold Coins & Bars'], ['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
+function _stAllBranches() {
+  const set = {};
+  (((_stv_data && _stv_data.branches) || [])).forEach(b => { if (b && b.branch) set[b.branch] = 1; });
+  (((_st_data && _st_data.branches) || [])).forEach(b => { if (b && b.branch) set[b.branch] = 1; });
+  Object.keys(((_st_settings && _st_settings.branch_targets) || {})).forEach(b => { set[b] = 1; });
+  return Object.keys(set).sort();
 }
 // Gold Coins & Bars is intentionally IN Stock Turn (bullion velocity) — flag it
 // so directors see at a glance it's counted alongside jewellery.
@@ -312,6 +322,7 @@ async function _stvLoad() {
     const params = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
     const res = await fetch(API + '/sales-dashboard/stock-turn/value-report?' + params.toString());
     _stv_data = res.ok ? await res.json() : { branches: [] };
+    _st_settings = (_stv_data && _stv_data.settings) || _st_settings;
     const lp = new URLSearchParams({ employee_id: _stEid() });
     const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
     if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
@@ -379,6 +390,7 @@ function _stvRender() {
     html += `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-bottom:10px" data-testid="stv-export-bar">
       <span style="font-size:11px;color:#64748B;margin-right:auto">🟢 Healthy · 🟡 Watch · 🔴 Slow (cutoffs: value ≥${(d.health_thresholds&&d.health_thresholds.value.green)||'—'}× / weight ≥${(d.health_thresholds&&d.health_thresholds.weight.green)||'—'}×)</span>
       <button onclick="_st_annualised=!_st_annualised;_stvRender()" data-testid="stv-annualise-toggle" id="stv-annualise-toggle" title="Project the turn to a full-year equivalent: (sold ÷ days in range) × 365 ÷ average stock. Lets you compare periods of different lengths." style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_annualised ? '#4338CA' : '#EEF2FF'};color:${_st_annualised ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-calendar-day" style="margin-right:5px"></i>Annualised /yr ${_st_annualised ? 'ON' : 'OFF'}</button>
+      ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="stv-goals-btn" title="Set per-store turn targets, health colours and the preview-diff threshold" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Targets</button>` : ''}
       <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
     </div>`;
@@ -410,6 +422,10 @@ function _stvRender() {
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
+      const hasTgt = (cat.target !== null && cat.target !== undefined);
+      const targetNote = hasTgt
+        ? '<div data-testid="stv-target-' + b.branch + '-' + cat.code + '" style="font-size:10px;margin-top:3px;font-weight:800;color:' + (cat.target_hit ? '#15803D' : '#B45309') + '" title="This store target for ' + cat.category + '"><i class="fas fa-bullseye" style="margin-right:3px"></i>Target ' + Number(cat.target * annF).toFixed(2) + annSuffix + ' ' + (cat.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
+        : '';
       const noStock = !cat.has_stock ? ' <span style="font-size:10px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:1px 5px">no stock</span>' : '';
       const deadPill = cat.dead_stock ? ' <span data-testid="stv-dead-' + b.branch + '-' + cat.code + '" style="font-size:10px;font-weight:800;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px" title="Holding stock but zero sales this period">DEAD STOCK</span>' : '';
       const wt2 = cat.has_weight_turn
@@ -423,7 +439,7 @@ function _stvRender() {
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B">${stock}</td>
         <td style="padding:8px 12px">${avg}${cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded for this category">· ${cat.snapshot_days} day${cat.snapshot_days === 1 ? '' : 's'}</span>` : ''}</td>
-        <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}</td>
+        <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
       </tr>`;
     });
@@ -542,7 +558,8 @@ function _stvCatChip(c) {
     const prev = isVal ? (c.prev_purchase_amount || 0) : (c.prev_gross_wt || 0);
     const d = cur - prev;
     const pct = prev ? (d / prev) * 100 : (cur ? 100 : 0);
-    const big = Math.abs(pct) >= 10;                    // flag jumps ≥10%
+    const thr = (_st_settings && ((_st_settings.diff_thresholds || {})[c.code] || _st_settings.diff_amber_pct)) || 10;
+    const big = Math.abs(pct) >= thr;                    // flag jumps ≥ threshold%
     const meta = Math.abs(pct) < 0.5 ? { c: '#64748B', i: 'fa-minus' } : (d > 0 ? { c: big ? '#B45309' : '#15803D', i: 'fa-arrow-up' } : { c: big ? '#B45309' : '#B91C1C', i: 'fa-arrow-down' });
     const dv = isVal ? ('AED ' + _stvFmtVal(Math.abs(d))) : (_stvFmtWt(Math.abs(d)));
     const pctTxt = prev ? (' ' + (d > 0 ? '+' : '−') + Math.abs(pct).toFixed(0) + '%') : '';
@@ -680,7 +697,11 @@ function _stvScrapPanelHtml(scrap) {
       + '</tr>';
   }).join('');
   return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
-    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— tracked separately · never part of any stock turn</span></div>'
+    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · never part of any stock turn</span>'
+    + '<span style="margin-left:auto;display:flex;gap:6px">'
+    + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
+    + '<button onclick="_stvScrapExport(\'pdf\')" data-testid="stv-scrap-export-pdf" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>PDF</button>'
+    + '</span></div>'
     + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:520px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th></tr></thead><tbody>'
     + rows + '</tbody></table></div>'
@@ -721,6 +742,11 @@ function _stvScrapTrendHtml(scrap) {
   });
   if (!out) return '';
   return '<div style="background:#FFFBF5">' + out + '</div>';
+}
+// pt.160.1 — download the Scrap/Dust old-gold review (summary + history + chart).
+function _stvScrapExport(fmt) {
+  const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt || 'xlsx' });
+  window.open(API + '/sales-dashboard/stock-turn/daily-stock/scrap/export?' + p.toString(), '_blank');
 }
 
 
@@ -838,6 +864,7 @@ async function _stLoad() {
     const res = await fetch(API + '/sales-dashboard/stock-turn/report?' + params.toString());
     if (!res.ok) throw new Error('HTTP ' + res.status);
     _st_data = await res.json();
+    _st_settings = (_st_data && _st_data.turn_goals) || _st_settings;
     // Previous equal-length window (for the trend arrow).
     _st_prev = {};
     try {
@@ -1167,33 +1194,58 @@ function _stGoalField(label, id, val, ph) {
   return `<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">${label}</div><input id="${id}" data-testid="${id}" type="number" step="0.1" min="0" value="${v}" placeholder="${ph}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:15px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>`;
 }
 function _stOpenGoals() {
-  const g = (_st_data && _st_data.turn_goals) || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2, value_turn_green: 0.15, value_turn_amber: 0.05, weight_turn_green: 1.0, weight_turn_amber: 0.4 };
+  const g = (_st_data && _st_data.turn_goals) || _st_settings || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2, value_turn_green: 0.15, value_turn_amber: 0.05, weight_turn_green: 1.0, weight_turn_amber: 0.4 };
   const ov = (_st_data && _st_data.diamond_aed_per_ct_override) || 0;
   const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
+  const st = _st_settings || g;
+  const bt = (st && st.branch_targets) || {};
+  const dth = (st && st.diff_thresholds) || {};
+  const diffG = (st && st.diff_amber_pct) || 10;
   _stCloseGoals();
   const wrap = document.createElement('div');
   wrap.id = 'st-goals-overlay';
   wrap.setAttribute('data-testid', 'st-goals-modal');
   wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
   wrap.onclick = (e) => { if (e.target === wrap) _stCloseGoals(); };
-  wrap.innerHTML = `<div style="background:#fff;border-radius:16px;padding:22px;width:100%;max-width:420px;box-sizing:border-box">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;font-size:18px;color:#1A1A2E">Turn Goals</h3><button onclick="_stCloseGoals()" data-testid="st-goals-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#64748B">&times;</button></div>
+  // per-category diff-threshold inputs
+  const diffCells = _STV_CATS.map(function (c) {
+    return '<div style="flex:1;min-width:96px"><div style="font-size:9px;font-weight:800;color:#94A3B8;margin-bottom:3px">' + c[1].toUpperCase() + '</div><input class="st-diff-input" data-code="' + c[0] + '" type="number" step="1" min="0" value="' + (dth[c[0]] !== undefined ? dth[c[0]] : '') + '" placeholder="' + diffG + '" style="width:100%;box-sizing:border-box;padding:7px 8px;border:1px solid #E2E8F0;border-radius:8px;font-size:13px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>';
+  }).join('');
+  // per-store × category target grid
+  const branches = _stAllBranches();
+  const headCells = _STV_CATS.map(function (c) { return '<th style="padding:6px 8px;font-size:9px;color:#4338CA;text-align:center;white-space:nowrap">' + c[1] + '</th>'; }).join('');
+  const gridRows = branches.length ? branches.map(function (br) {
+    const cells = _STV_CATS.map(function (c) {
+      const v = (bt[br] && bt[br][c[0]] !== undefined) ? bt[br][c[0]] : '';
+      return '<td style="padding:3px 4px"><input class="st-tgt-input" data-testid="st-tgt-' + br + '-' + c[0] + '" data-branch="' + br + '" data-code="' + c[0] + '" type="number" step="0.1" min="0" value="' + v + '" style="width:64px;box-sizing:border-box;padding:6px 6px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#F8FAFC;text-align:right"></td>';
+    }).join('');
+    return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
+  }).join('') : '<tr><td colspan="7" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
+  wrap.innerHTML = `<div style="background:#fff;border-radius:16px;padding:22px;width:100%;max-width:760px;max-height:90vh;overflow:auto;box-sizing:border-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;font-size:18px;color:#1A1A2E">Turn Goals &amp; Targets</h3><button onclick="_stCloseGoals()" data-testid="st-goals-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#64748B">&times;</button></div>
     <p style="font-size:12px;color:#64748B;margin:0 0 14px;line-height:1.5">Healthy-turn targets per line. They drive the colour bands, alerts and template prefill. Diamonds move slower than gold; coins faster.</p>
-    ${_stGoalField('GOLD / OTHER JEWELLERY (×)', 'st-goal-jewellery', g.jewellery_turn, '4')}
-    ${_stGoalField('GOLD COINS & BARS (×)', 'st-goal-coins', g.coins_turn, '6')}
-    ${_stGoalField('DIAMOND JEWELLERY (×)', 'st-goal-diamond', g.diamond_turn, '2')}
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div style="flex:1;min-width:150px">${_stGoalField('GOLD / OTHER JEWELLERY (×)', 'st-goal-jewellery', g.jewellery_turn, '4')}</div>
+      <div style="flex:1;min-width:150px">${_stGoalField('GOLD COINS & BARS (×)', 'st-goal-coins', g.coins_turn, '6')}</div>
+      <div style="flex:1;min-width:150px">${_stGoalField('DIAMOND JEWELLERY (×)', 'st-goal-diamond', g.diamond_turn, '2')}</div>
+    </div>
     ${_stGoalField('DIAMOND VALUE (AED / carat)', 'st-goal-diarate', ov || '', auto ? ('Auto: ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 })) : 'Auto (from sales history)')}
     <div style="font-size:10.5px;color:#94A3B8;margin:-8px 0 14px;line-height:1.5">Leave the diamond value blank (or 0) to auto-derive from sales history${auto ? ' (currently ≈ AED ' + Number(auto).toLocaleString(undefined, { maximumFractionDigits: 0 }) + '/ct)' : ''}.</div>
-    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#3730A3;margin-bottom:2px">Value Turn — Health colours</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Cutoffs for the new daily-stock Value Turn view. 🟢 turn ≥ green · 🟡 amber–green · 🔴 below amber.</p>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#3730A3;margin-bottom:2px">Value Turn — global Health colours</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Fallback cutoffs when a store has no specific target below. 🟢 turn ≥ green · 🟡 amber–green · 🔴 below amber.</p>
     <div style="display:flex;gap:10px">
       <div style="flex:1">${_stGoalField('STUDDED green (×)', 'st-goal-vgreen', g.value_turn_green, '0.15')}</div>
       <div style="flex:1">${_stGoalField('STUDDED amber (×)', 'st-goal-vamber', g.value_turn_amber, '0.05')}</div>
-    </div>
-    <div style="display:flex;gap:10px">
       <div style="flex:1">${_stGoalField('GOLD green (×)', 'st-goal-wgreen', g.weight_turn_green, '1.0')}</div>
       <div style="flex:1">${_stGoalField('GOLD amber (×)', 'st-goal-wamber', g.weight_turn_amber, '0.4')}</div>
     </div></div>
-    <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals</button>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#B45309;margin-bottom:2px"><i class="fas fa-code-compare" style="margin-right:5px"></i>Preview Diff — amber jump %</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">In the upload preview, a category total that changes by at least this % vs the previous day is flagged amber. Set a global %, or override per category (blank = use global).</p>
+    <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <div style="width:120px">${_stGoalField('GLOBAL (%)', 'st-diff-global', diffG, '10')}</div>
+      <div style="flex:1;display:flex;gap:8px;flex-wrap:wrap">${diffCells}</div>
+    </div></div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#0F766E;margin-bottom:2px"><i class="fas fa-store" style="margin-right:5px"></i>Per-store turn targets (Value Turn)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Give each store its own target turn per category (in the raw turn shown with Annualised OFF). A store's cell turns 🟢 at/above its target, 🟡 at half, 🔴 below. <b>Blank = use the global colours above.</b></p>
+    <div style="overflow:auto;max-height:240px;border:1px solid #E5E7EB;border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#EEF2FF"><th style="padding:6px 8px;position:sticky;left:0;background:#EEF2FF;font-size:9px;color:#4338CA;text-align:left">STORE</th>${headCells}</tr></thead><tbody>${gridRows}</tbody></table></div></div>
+    <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
   document.body.appendChild(wrap);
@@ -1215,16 +1267,40 @@ async function _stSaveGoals() {
   if (va >= vg) { if (err) err.textContent = 'Studded amber must be below green.'; return; }
   if (wa >= wg) { if (err) err.textContent = 'Gold amber must be below green.'; return; }
   if (raw !== '' && (isNaN(dr) || dr < 0)) { if (err) err.textContent = 'Diamond value must be 0 (auto) or a positive number.'; return; }
+  // collect per-store targets + diff thresholds
+  const branch_targets = {};
+  document.querySelectorAll('.st-tgt-input').forEach(function (el) {
+    const v = (el.value || '').trim();
+    if (v === '') return;
+    const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
+    const br = el.getAttribute('data-branch'), code = el.getAttribute('data-code');
+    (branch_targets[br] = branch_targets[br] || {})[code] = num;
+  });
+  const diff_thresholds = {};
+  document.querySelectorAll('.st-diff-input').forEach(function (el) {
+    const v = (el.value || '').trim(); if (v === '') return;
+    const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
+    diff_thresholds[el.getAttribute('data-code')] = num;
+  });
+  const diffGlobalRaw = ((document.getElementById('st-diff-global') || {}).value || '').trim();
+  const diff_amber_pct = diffGlobalRaw === '' ? 10 : parseFloat(diffGlobalRaw);
+  if (isNaN(diff_amber_pct) || diff_amber_pct <= 0) { if (err) err.textContent = 'Global diff % must be a positive number.'; return; }
   const btn = document.getElementById('st-goals-save-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
     const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa });
     const r = await fetch(API + '/sales-dashboard/stock-turn/settings?' + params.toString(), { method: 'PUT' });
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
+    const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch_targets: branch_targets, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds }),
+    });
+    if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
+    _st_settings = await r2.json();
     _stCloseGoals();
-    _stLoad();
+    if (_st_valueMode) { _stvLoad(); } else { _stLoad(); }
   } catch (e) {
     if (err) err.textContent = 'Could not save: ' + e.message;
-    if (btn) { btn.disabled = false; btn.textContent = 'Save goals'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Save goals & targets'; }
   }
 }
