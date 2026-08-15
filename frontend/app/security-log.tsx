@@ -24,15 +24,17 @@ export default function SecurityLogScreen() {
   const [q, setQ] = useState('');
   const [method, setMethod] = useState('');
   const [platform, setPlatform] = useState('');
+  const [branch, setBranch] = useState('');
   const [trends, setTrends] = useState<any>(null);
   const searchTimer = React.useRef<any>(null);
 
-  const load = useCallback(async (opts?: { q?: string; method?: string; platform?: string }) => {
+  const load = useCallback(async (opts?: { q?: string; method?: string; platform?: string; branch?: string }) => {
     const params: any = { employee_id: user?.employee_id || '', limit: 300 };
-    const qq = opts?.q ?? q; const mm = opts?.method ?? method; const pp = opts?.platform ?? platform;
+    const qq = opts?.q ?? q; const mm = opts?.method ?? method; const pp = opts?.platform ?? platform; const bb = opts?.branch ?? branch;
     if (qq) params.q = qq;
     if (mm) params.method = mm;
     if (pp) params.platform = pp;
+    if (bb) params.branch = bb;
     try {
       const res = await api.get('/security/screenshot-attempts', { params });
       setData(res.data); setForbidden(false);
@@ -42,7 +44,7 @@ export default function SecurityLogScreen() {
       setData(null);
     }
     setLoading(false); setRefreshing(false);
-  }, [user?.employee_id, q, method, platform]);
+  }, [user?.employee_id, q, method, platform, branch]);
 
   useEffect(() => { load(); }, []);
   const onRefresh = () => { setRefreshing(true); load(); };
@@ -85,6 +87,9 @@ export default function SecurityLogScreen() {
           {trends && trends.total > 0 && (
             <View style={styles.trendCard} testID="sec-log-trends">
               <Text style={styles.trendTitle}>Attempt trends · last {trends.weeks} weeks</Text>
+              {(trends.spikes || []).length > 0 && (
+                <Text style={styles.spikeLine} testID="sec-log-spikes">▲ Spike: {(trends.spikes || []).map((s: any) => `${s.branch} (${s.current})`).join(', ')} — oversight notified</Text>
+              )}
               <View style={styles.trendBars}>
                 {(trends.week_totals || []).map((v: number, i: number) => {
                   const max = Math.max(...(trends.week_totals || [1]), 1);
@@ -99,16 +104,24 @@ export default function SecurityLogScreen() {
               </View>
               {(trends.branches || []).slice(0, 4).map((b: any, i: number) => {
                 const maxB = Math.max(...(trends.branches || []).map((x: any) => x.total), 1);
+                const isSpike = (trends.spikes || []).some((s: any) => s.branch === b.branch);
                 return (
-                  <View key={i} style={styles.trendBranchRow}>
-                    <Text style={styles.trendBranchName} numberOfLines={1}>{b.branch}</Text>
-                    <View style={styles.trendBranchTrack}><View style={[styles.trendBranchFill, { width: `${Math.round((b.total / maxB) * 100)}%` }]} /></View>
-                    <Text style={styles.trendBranchVal}>{b.total}</Text>
-                  </View>
+                  <TouchableOpacity key={i} style={styles.trendBranchRow} testID={`sec-log-branch-${b.branch}`} onPress={() => { setBranch(b.branch); load({ branch: b.branch }); }}>
+                    <Text style={[styles.trendBranchName, isSpike && { color: '#B91C1C', fontWeight: '700' }]} numberOfLines={1}>{isSpike ? '▲ ' : ''}{b.branch}</Text>
+                    <View style={styles.trendBranchTrack}><View style={[styles.trendBranchFill, { width: `${Math.round((b.total / maxB) * 100)}%` }, isSpike && { backgroundColor: '#DC2626' }]} /></View>
+                    <Text style={[styles.trendBranchVal, isSpike && { color: '#B91C1C' }]}>{b.total}</Text>
+                  </TouchableOpacity>
                 );
               })}
+              <Text style={styles.trendHint}>Tap a store to see who and when below.</Text>
             </View>
           )}
+          {branch ? (
+            <View style={styles.branchChip} testID="sec-log-branch-chip">
+              <Text style={styles.branchChipText}>Store: {branch}</Text>
+              <TouchableOpacity onPress={() => { setBranch(''); load({ branch: '' }); }} testID="sec-log-branch-clear"><Text style={styles.branchChipClear}>✕ clear</Text></TouchableOpacity>
+            </View>
+          ) : null}
 
           {/* Search */}
           <View style={styles.searchWrap}>
@@ -198,6 +211,11 @@ const styles = StyleSheet.create({
   trendBranchTrack: { flex: 1, height: 12, backgroundColor: '#EEF2F7', borderRadius: 6, overflow: 'hidden' },
   trendBranchFill: { height: '100%', backgroundColor: '#6366F1' },
   trendBranchVal: { width: 28, textAlign: 'right', fontSize: 12, fontWeight: '700', color: '#4338CA' },
+  trendHint: { fontSize: 11, color: '#94A3B8', marginTop: 8, fontStyle: 'italic' },
+  spikeLine: { fontSize: 12, fontWeight: '700', color: '#B91C1C', marginBottom: 8 },
+  branchChip: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', backgroundColor: '#EEF2FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 12 },
+  branchChipText: { fontSize: 13, fontWeight: '700', color: '#4338CA' },
+  branchChipClear: { fontSize: 13, fontWeight: '700', color: '#6366F1' },
   searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 12, marginBottom: 12 },
   searchInput: { flex: 1, paddingVertical: 10, fontSize: 14, color: Colors.textPrimary },
   chipSection: { marginBottom: 10 },

@@ -52,6 +52,9 @@ def _cfg_out(doc: dict) -> dict:
         "watermark_opacity": float(doc.get("watermark_opacity", 0.11)),
         "repeat_offender_threshold": int(doc.get("repeat_offender_threshold", 3)),
         "repeat_offender_window_days": int(doc.get("repeat_offender_window_days", 7)),
+        "spike_alert_enabled": bool(doc.get("spike_alert_enabled", True)),
+        "spike_min_attempts": int(doc.get("spike_min_attempts", 5)),
+        "spike_multiplier": float(doc.get("spike_multiplier", 3)),
     }
 
 
@@ -86,6 +89,18 @@ async def set_security_config(data: dict):
             upd["repeat_offender_window_days"] = max(1, min(90, int(data["repeat_offender_window_days"])))
         except (TypeError, ValueError):
             pass
+    if "spike_alert_enabled" in data:
+        upd["spike_alert_enabled"] = bool(data["spike_alert_enabled"])
+    if "spike_min_attempts" in data:
+        try:
+            upd["spike_min_attempts"] = max(1, min(500, int(data["spike_min_attempts"])))
+        except (TypeError, ValueError):
+            pass
+    if "spike_multiplier" in data:
+        try:
+            upd["spike_multiplier"] = max(1.5, min(50.0, round(float(data["spike_multiplier"]), 2)))
+        except (TypeError, ValueError):
+            pass
     await db[SETTINGS_COL].update_one({"key": _CFG_KEY}, {"$set": upd}, upsert=True)
     doc = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
     return {"success": True, **_cfg_out(doc)}
@@ -112,9 +127,11 @@ async def log_screenshot_attempt(data: dict, request: Request):
     }
     await db[EVENTS_COL].insert_one(ev)
     ev.pop("_id", None)
-    if ev["method"] != "possible-capture" and eid:
+    if eid:
         try:
-            await _check_repeat_offender(eid, ev["name"])
+            if ev["method"] != "possible-capture":
+                await _check_repeat_offender(eid, ev["name"])
+            await _check_spike(eid)
         except Exception:
             pass
     return {"logged": True}
@@ -187,19 +204,15 @@ async def repeat_offenders(employee_id: str = Query(...)):
     }
 
 
-@router.get("/attempt-trends")
-async def attempt_trends(employee_id: str = Query(...), weeks: int = Query(6)):
-    """Admins + directors — weekly screenshot/capture attempt counts, split by
-    store, for the trend chart. Branch is resolved from the attempter's user
-    record (events don't carry a branch)."""
-    if not await _can_view_security(employee_id):
-        raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
-    weeks = max(1, min(12, int(weeks or 6)))
+async def _attempts_by_branch_week(weeks: int):
+    """Bucket screenshot_attempt events into per-store weekly counts (store is
+    resolved from the attempter's user record). Shared by the trends chart and
+    the spike detector."""
     now = datetime.now(timezone.utc) + timedelta(hours=4)
     today = now.date()
     start_iso = (now - timedelta(days=weeks * 7)).isoformat()
     events = await db[EVENTS_COL].find(
-        {"type": "screenshot_attempt", "at": {"$gte": start_iso}},
+        {"type": "screenshot_attempt", "method": {"$ne": "possible-capture"}, "at": {"$gte": start_iso}},
         {"_id": 0, "employee_id": 1, "at": 1},
     ).to_list(50000)
     eids = list({e.get("employee_id") for e in events if e.get("employee_id")})
@@ -225,10 +238,80 @@ async def attempt_trends(employee_id: str = Query(...), weeks: int = Query(6)):
         counts[br][idx] += 1
         week_totals[idx] += 1
     labels = [(today - timedelta(days=(((weeks - 1) - i) * 7 + 6))).strftime("%d/%m") for i in range(weeks)]
+    return labels, counts, week_totals
+
+
+def _spikes_from(counts: dict, min_attempts: int, multiplier: float, weeks: int):
+    """A store spikes when THIS week's count clears an absolute floor AND is
+    >= multiplier x its prior-weeks average."""
+    spikes = []
+    for br, wk in counts.items():
+        if br == "Unassigned":
+            continue
+        current = wk[-1]
+        prior = wk[:-1]
+        baseline = (sum(prior) / len(prior)) if prior else 0
+        if current >= min_attempts and current >= multiplier * max(baseline, 1):
+            spikes.append({"branch": br, "current": current, "baseline": round(baseline, 1)})
+    spikes.sort(key=lambda x: -x["current"])
+    return spikes
+
+
+async def _check_spike(eid: str):
+    """On a new attempt, if the attempter's store just spiked, alert oversight
+    (once/day per store) and record a spike_alert event."""
+    cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
+    if not cfg.get("spike_alert_enabled", True):
+        return
+    u = await db["users"].find_one({"employee_id": eid}, {"_id": 0, "branch_id": 1, "branch": 1, "store": 1})
+    branch = (u or {}).get("branch_id") or (u or {}).get("branch") or (u or {}).get("store")
+    if not branch:
+        return
+    weeks = 6
+    _labels, counts, _wt = await _attempts_by_branch_week(weeks)
+    spikes = _spikes_from(counts, int(cfg.get("spike_min_attempts", 5)), float(cfg.get("spike_multiplier", 3)), weeks)
+    sp = next((s for s in spikes if s["branch"] == branch), None)
+    if not sp:
+        return
+    day_key = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
+    if await db[EVENTS_COL].find_one({"type": "spike_alert", "branch": branch, "day_key": day_key}):
+        return
+    await db[EVENTS_COL].insert_one({
+        "type": "spike_alert", "branch": branch, "current": sp["current"],
+        "baseline": sp["baseline"], "day_key": day_key, "at": _now_iso(),
+    })
+    try:
+        from routes.crm_wishing_report_scheduler import _oversight_emails
+        from routes.email_service import send_email
+        emails = await _oversight_emails()
+        if emails:
+            subj = f"[Nishka] Security spike \u2014 {branch}: {sp['current']} capture attempts this week"
+            html = (
+                "<div style='font-family:Arial,sans-serif;color:#1F2937'>"
+                "<h2 style='color:#B91C1C'>Screenshot activity spike</h2>"
+                f"<p><b>{branch}</b> has <b>{sp['current']}</b> screenshot / capture attempts this week, "
+                f"vs a baseline of ~{sp['baseline']}/week \u2014 a sharp jump.</p>"
+                "<p>Open the <b>Security Log \u2192 Attempt Trends</b> in the admin portal to investigate.</p></div>"
+            )
+            await send_email(emails, subj, html)
+    except Exception:
+        pass
+
+
+@router.get("/attempt-trends")
+async def attempt_trends(employee_id: str = Query(...), weeks: int = Query(6)):
+    """Admins + directors — weekly screenshot/capture attempt counts by store +
+    the stores currently spiking (for the trend chart + spike banner)."""
+    if not await _can_view_security(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    weeks = max(1, min(12, int(weeks or 6)))
+    labels, counts, week_totals = await _attempts_by_branch_week(weeks)
+    cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
+    spikes = _spikes_from(counts, int(cfg.get("spike_min_attempts", 5)), float(cfg.get("spike_multiplier", 3)), weeks) if cfg.get("spike_alert_enabled", True) else []
     branches = [{"branch": b, "total": sum(v), "weekly": v} for b, v in counts.items()]
     branches.sort(key=lambda x: -x["total"])
     return {"weeks": weeks, "labels": labels, "week_totals": week_totals,
-            "branches": branches, "total": sum(week_totals)}
+            "branches": branches, "total": sum(week_totals), "spikes": spikes}
 
 
 @router.get("/screenshot-attempts")
@@ -240,11 +323,12 @@ async def list_screenshot_attempts(
     platform: str = Query(None),
     date_from: str = Query(None),
     date_to: str = Query(None),
+    branch: str = Query(None),
 ):
     """Admins + senior/director roles — screenshot attempts for the Security Log,
-    with optional filters (search by staff/page, method, platform, date range).
-    `at` is stored as a UAE wall-clock ISO string so the YYYY-MM-DD prefixes
-    sort/compare correctly for the date-range filter."""
+    with optional filters (search by staff/page, method, platform, date range,
+    and store for drill-down). `at` is stored as a UAE wall-clock ISO string so
+    the YYYY-MM-DD prefixes sort/compare correctly for the date-range filter."""
     if not await _can_view_security(employee_id):
         raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
     query = {"type": "screenshot_attempt"}
@@ -255,6 +339,16 @@ async def list_screenshot_attempts(
         query["method"] = method
     if platform:
         query["platform"] = platform
+    if branch:
+        # Drill-down: events carry no branch, so map the store to its staff ids.
+        if branch == "Unassigned":
+            query["employee_id"] = {"$in": ["", None]}
+        else:
+            us = await db["users"].find(
+                {"$or": [{"branch_id": branch}, {"branch": branch}, {"store": branch}]},
+                {"_id": 0, "employee_id": 1},
+            ).to_list(5000)
+            query["employee_id"] = {"$in": [u["employee_id"] for u in us if u.get("employee_id")] or ["__no_match__"]}
     if date_from or date_to:
         rng = {}
         if date_from:

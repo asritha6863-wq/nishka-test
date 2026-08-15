@@ -2,7 +2,7 @@
 // (who / when / page / method / platform) with filters. Admins + directors.
 // Data comes from the security_events collection via
 // GET /api/security/screenshot-attempts.
-var _secLog = { q: '', method: '', platform: '', date_from: '', date_to: '' };
+var _secLog = { q: '', method: '', platform: '', date_from: '', date_to: '', branch: '' };
 
 async function renderSecurityLog(c) {
   c.innerHTML = '<div class="card"><h3 style="color:#EF4444;margin:0 0 4px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><p style="color:#888;font-size:13px;margin:0">Loading screenshot attempts…</p></div>';
@@ -19,6 +19,7 @@ async function secLogLoad(c) {
   if (_secLog.platform) params.set('platform', _secLog.platform);
   if (_secLog.date_from) params.set('date_from', _secLog.date_from);
   if (_secLog.date_to) params.set('date_to', _secLog.date_to);
+  if (_secLog.branch) params.set('branch', _secLog.branch);
   var d;
   try {
     var res = await fetch(API + '/security/screenshot-attempts?' + params.toString());
@@ -67,6 +68,15 @@ function secLogSettingsHtml() {
   h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Alert after (attempts)</label><input type="number" id="sec-cfg-threshold" data-testid="sec-cfg-threshold" value="' + th + '" min="1" max="50" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
   h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Within (days)</label><input type="number" id="sec-cfg-window" data-testid="sec-cfg-window" value="' + wd + '" min="1" max="90" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
   h += '</div>';
+  var spOn = cfg.spike_alert_enabled !== false;
+  var spMin = cfg.spike_min_attempts || 5;
+  var spMul = cfg.spike_multiplier || 3;
+  h += '<div style="border-top:1px dashed #E2E8F0;margin:6px 0 12px;padding-top:12px">';
+  h += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#444;margin-bottom:10px"><input type="checkbox" id="sec-cfg-spike-enabled" data-testid="sec-cfg-spike-enabled" ' + (spOn ? 'checked' : '') + '> Alert admins when a store&rsquo;s weekly attempts spike</label>';
+  h += '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end">';
+  h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Spike floor (min/week)</label><input type="number" id="sec-cfg-spike-min" data-testid="sec-cfg-spike-min" value="' + spMin + '" min="1" max="500" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
+  h += '<div><label style="display:block;font-size:12px;font-weight:600;color:#555;margin-bottom:3px">Jump vs baseline (&times;)</label><input type="number" id="sec-cfg-spike-mult" data-testid="sec-cfg-spike-mult" value="' + spMul + '" min="1.5" max="50" step="0.5" style="width:90px;padding:7px;border:1px solid #CBD5E1;border-radius:6px;text-align:center"></div>';
+  h += '</div><div style="font-size:11px;color:#94A3B8;margin-top:6px">Alerts when a store&rsquo;s attempts this week clear the floor AND are &ge; this multiple of its recent weekly average.</div></div>';
   h += '<button class="btn btn-primary" data-testid="sec-cfg-save" onclick="secSaveConfig()">Save protection settings</button>';
   h += '<span id="sec-cfg-msg" style="font-size:12px;margin-left:10px"></span>';
   h += '</div>';
@@ -78,7 +88,10 @@ async function secSaveConfig() {
     employee_id: eid,
     enabled: (document.getElementById('sec-cfg-enabled') || {}).checked,
     repeat_offender_threshold: parseInt((document.getElementById('sec-cfg-threshold') || {}).value, 10) || 3,
-    repeat_offender_window_days: parseInt((document.getElementById('sec-cfg-window') || {}).value, 10) || 7
+    repeat_offender_window_days: parseInt((document.getElementById('sec-cfg-window') || {}).value, 10) || 7,
+    spike_alert_enabled: (document.getElementById('sec-cfg-spike-enabled') || {}).checked,
+    spike_min_attempts: parseInt((document.getElementById('sec-cfg-spike-min') || {}).value, 10) || 5,
+    spike_multiplier: parseFloat((document.getElementById('sec-cfg-spike-mult') || {}).value) || 3
   };
   var msg = document.getElementById('sec-cfg-msg');
   try {
@@ -104,7 +117,7 @@ function secLogTrendsHtml() {
   var maxW = Math.max.apply(null, (t.week_totals || []).concat([1]));
   var h = '<div class="card" data-testid="sec-log-trends" style="margin-bottom:14px;border-left:4px solid #6366F1">';
   h += '<div style="font-weight:800;color:#334155;font-size:13px;margin-bottom:2px"><i class="fas fa-chart-column" style="margin-right:6px;color:#6366F1"></i>Attempt Trends <span style="font-weight:500;color:#94A3B8">(last ' + t.weeks + ' weeks · ' + t.total + ' events)</span></div>';
-  h += '<div style="font-size:11px;color:#94A3B8;margin-bottom:10px">Screenshot &amp; capture attempts per week (incl. focus-loss). Spot spikes and risky branches.</div>';
+  h += '<div style="font-size:11px;color:#94A3B8;margin-bottom:10px">Confirmed screenshot / capture attempts per week (excludes focus-loss). Spot spikes and risky branches.</div>';
   h += '<div style="display:flex;align-items:flex-end;gap:10px;height:110px;padding:0 4px 4px">';
   for (var i = 0; i < t.weeks; i++) {
     var val = t.week_totals[i]; var ph = Math.max(3, Math.round((val / maxW) * 88));
@@ -114,20 +127,37 @@ function secLogTrendsHtml() {
     h += '<div style="font-size:10px;color:#94A3B8;margin-top:4px">' + t.labels[i] + '</div></div>';
   }
   h += '</div>';
+  var spikes = t.spikes || [];
+  var spikeSet = {}; spikes.forEach(function (s) { spikeSet[s.branch] = s; });
+  if (spikes.length) {
+    h += '<div data-testid="sec-log-spikes" style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 10px;margin:6px 0 4px;font-size:12px;color:#B91C1C"><b><i class="fas fa-arrow-trend-up" style="margin-right:6px"></i>Spike alert:</b> ';
+    h += spikes.map(function (s) { return secLogEsc(s.branch) + ' (' + s.current + ' this week vs ~' + s.baseline + ' avg)'; }).join(', ');
+    h += ' — oversight has been notified.</div>';
+  }
   var top = (t.branches || []).slice(0, 6);
   var maxB = Math.max.apply(null, top.map(function (b) { return b.total; }).concat([1]));
   if (top.length) {
-    h += '<div style="font-size:12px;font-weight:700;color:#334155;margin:12px 0 6px">By store</div>';
+    h += '<div style="font-size:12px;font-weight:700;color:#334155;margin:12px 0 6px">By store <span style="font-weight:500;color:#94A3B8">(tap to see who &amp; when)</span></div>';
     top.forEach(function (b) {
       var bw = Math.round((b.total / maxB) * 100);
-      h += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">';
-      h += '<div style="width:130px;font-size:12px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + secLogEsc(b.branch) + '</div>';
-      h += '<div style="flex:1;background:#EEF2F7;border-radius:6px;height:14px;overflow:hidden"><div style="width:' + bw + '%;height:100%;background:#6366F1"></div></div>';
-      h += '<div style="width:34px;text-align:right;font-size:12px;font-weight:700;color:#4338CA">' + b.total + '</div></div>';
+      var isSpike = !!spikeSet[b.branch];
+      h += '<div data-testid="sec-log-branch-' + secLogEsc(b.branch) + '" onclick="secLogDrillBranch(\'' + String(b.branch).replace(/'/g, "\\'") + '\')" style="display:flex;align-items:center;gap:8px;margin-bottom:5px;cursor:pointer;padding:2px;border-radius:6px" onmouseover="this.style.background=\'#F1F5F9\'" onmouseout="this.style.background=\'transparent\'">';
+      h += '<div style="width:130px;font-size:12px;color:' + (isSpike ? '#B91C1C' : '#475569') + ';font-weight:' + (isSpike ? '700' : '400') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isSpike ? '\u25B2 ' : '') + secLogEsc(b.branch) + '</div>';
+      h += '<div style="flex:1;background:#EEF2F7;border-radius:6px;height:14px;overflow:hidden"><div style="width:' + bw + '%;height:100%;background:' + (isSpike ? '#DC2626' : '#6366F1') + '"></div></div>';
+      h += '<div style="width:34px;text-align:right;font-size:12px;font-weight:700;color:' + (isSpike ? '#B91C1C' : '#4338CA') + '">' + b.total + '</div></div>';
     });
   }
   h += '</div>';
   return h;
+}
+
+function secLogDrillBranch(branch) {
+  _secLog.branch = branch;
+  secLogLoad(document.getElementById('content'));
+}
+function secLogClearBranch() {
+  _secLog.branch = '';
+  secLogLoad(document.getElementById('content'));
 }
 
 function secLogEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
@@ -157,6 +187,9 @@ function secLogHtml(d) {
   h += '<button class="btn btn-primary" onclick="secLogApply()" data-testid="sec-log-apply">Apply</button>';
   h += '<button class="btn" onclick="secLogClear()" data-testid="sec-log-clear" style="background:#E2E8F0">Clear</button>';
   h += '</div>';
+  if (_secLog.branch) {
+    h += '<div data-testid="sec-log-branch-chip" style="margin:10px 0;font-size:13px"><span style="background:#EEF2FF;color:#4338CA;border:1px solid #C7D2FE;border-radius:999px;padding:5px 12px;font-weight:700">Store: ' + secLogEsc(_secLog.branch) + ' <span onclick="secLogClearBranch()" data-testid="sec-log-branch-clear" style="cursor:pointer;margin-left:6px;color:#6366F1">&times; clear</span></span></div>';
+  }
   // table
   h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="sec-log-table">';
   h += '<thead><tr style="background:#FEF2F2;color:#991B1B;text-align:left"><th style="padding:8px 10px">When (GST)</th><th style="padding:8px 10px">Staff</th><th style="padding:8px 10px">ID</th><th style="padding:8px 10px">Method</th><th style="padding:8px 10px">Platform</th><th style="padding:8px 10px">Page</th></tr></thead><tbody>';
@@ -192,7 +225,7 @@ function secLogApply() {
   secLogLoad(document.getElementById('content'));
 }
 function secLogClear() {
-  _secLog = { q: '', method: '', platform: '', date_from: '', date_to: '' };
+  _secLog = { q: '', method: '', platform: '', date_from: '', date_to: '', branch: '' };
   secLogLoad(document.getElementById('content'));
 }
 function secLogExport() {
