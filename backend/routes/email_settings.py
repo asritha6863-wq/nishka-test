@@ -61,6 +61,7 @@ class SettingsPatch(BaseModel):
     smtp: Optional[SmtpPatch] = None
     schedulers: Optional[List[SchedulerPatch]] = None
     default_recipient: Optional[str] = None
+    escalation_recipients: Optional[List[str]] = None
     updated_by: Optional[str] = ""
 
 

@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Query
 
 from database import db
+from helpers.email_settings import official_email, get_escalation_recipients
 from helpers.fire_claim import claim_fire, record_fire_result
 from routes.crm import compute_wishing_report, get_crm_settings, _require_admin
 from routes.email_service import send_email
@@ -40,7 +41,7 @@ async def _email_for(employee_id: str) -> str:
     if not employee_id:
         return ""
     u = await db["users"].find_one({"employee_id": str(employee_id)}, {"_id": 0, "work_email": 1, "email": 1}) or {}
-    return (u.get("work_email") or u.get("email") or "").strip()
+    return official_email(u)  # pt.174 — official company email only
 
 
 async def _director_for_branch(branch: str):
@@ -56,15 +57,20 @@ async def _director_for_branch(branch: str):
 
 
 async def _oversight_emails() -> list:
-    """All-stores roll-up recipients = system admins + true CRM heads (crm_view_all).
-    NOT store-scoped execs (they only get their own store via the director path)."""
+    """All-stores roll-up + CRM-escalation + security-spike recipients.
+    pt.174 — the explicit 'Escalation Recipients' box (Email Settings) WINS when
+    set; otherwise auto = system admins + true CRM heads (crm_view_all). Official
+    company emails only — personal addresses are never used."""
+    explicit = await get_escalation_recipients()
+    if explicit:
+        return sorted(set(explicit))
     emails = set()
     cur = db["users"].find(
         {"$or": [{"is_admin": True}, {"crm_view_all": True}]},
         {"_id": 0, "work_email": 1, "email": 1},
     )
     async for u in cur:
-        em = (u.get("work_email") or u.get("email") or "").strip()
+        em = official_email(u)
         if em:
             emails.add(em)
     return sorted(emails)

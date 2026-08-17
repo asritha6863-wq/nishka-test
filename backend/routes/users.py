@@ -130,6 +130,10 @@ def validate_all_emails(data: dict) -> list:
             err = validate_email(val, label)
             if err:
                 errors.append(err)
+    # pt.174 — the Official (Work) Email must be a company-domain address.
+    wk = (data.get("work_email") or "").strip().lower()
+    if wk and not wk.endswith("@nishkajewellery.com"):
+        errors.append("Work Email (Official) must be a @nishkajewellery.com address")
     return errors
 
 class UserCreate(BaseModel):

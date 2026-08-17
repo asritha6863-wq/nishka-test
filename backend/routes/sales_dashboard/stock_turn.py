@@ -28,7 +28,7 @@ STOCK_INV_COL = "stock_turn_inventory"
 import time as _st_time  # noqa: E402
 _ST_REPORT_CACHE: Dict[str, tuple] = {}
 _ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
-_ST_REPORT_TTL = 120.0
+_ST_REPORT_TTL = 300.0  # pt.174 — cache harder (5 min) so repeat loads feel instant
 
 
 def _clear_stock_turn_cache():
@@ -1437,6 +1437,28 @@ async def export_stock_turn_report(
         elems.append(t)
         elems.append(Spacer(1, 8))
         elems.append(Paragraph("Value columns (Sold Cost / Avg Stock Cost / Value Turn) apply to studded lines — Diamond, Precious Stone, Uncut Diamond, Platinum. Value Turn = Cost of Sale ÷ Average Stock Value (raw). Gold lines are weight-based.", sub_st))
+        # pt.174 — per-branch studded (Diamond/Precious/Uncut/Platinum) stock value.
+        _brows = [["Branch", "Studded Stock Value (AED)"]]
+        _btot = 0.0
+        for _b in data.get("branches", []):
+            _sv = round(_b.get("studded_stock_value") or 0, 2)
+            _btot += _sv
+            _brows.append([_b["branch"], f"AED {_sv:,.0f}"])
+        _brows.append(["TOTAL", f"AED {_btot:,.0f}"])
+        _bt = Table(_brows, repeatRows=1, hAlign="LEFT", colWidths=[60 * mm, 60 * mm])
+        _bt.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F3E8FF")),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elems.append(Spacer(1, 8))
+        elems.append(Paragraph("Studded stock value by branch (average)", cat_st))
+        elems.append(_bt)
         doc.build(elems)
         buf.seek(0)
         return StreamingResponse(buf, media_type="application/pdf",
@@ -1476,6 +1498,22 @@ async def export_stock_turn_report(
               "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws3.append(puhead)
     _style_header(ws3)
+
+    # pt.174 — Branch Summary sheet (first tab) with per-branch studded value.
+    ws4 = wb.create_sheet("Branch Summary", 0)
+    ws4.append(["Branch", "Sales Wt (g)", "Sales (ct)", "Avg Stock (g)", "Avg Stock (ct)", "Studded Stock Value (AED)"])
+    _style_header(ws4)
+    _stud_total = 0.0
+    for b in data.get("branches", []):
+        _sv = round(b.get("studded_stock_value") or 0, 2)
+        _stud_total += _sv
+        ws4.append([b["branch"], b.get("sales_wt", 0), b.get("sales_wt_stone", 0),
+                    b.get("avg_stock_wt", 0), b.get("avg_stock_wt_stone", 0), _sv])
+    ws4.append(["TOTAL", "", "", "", "", round(_stud_total, 2)])
+    ws4.freeze_panes = "A2"
+    from openpyxl.utils import get_column_letter as _gcl4
+    for i, w in enumerate([18, 14, 12, 16, 14, 24], start=1):
+        ws4.column_dimensions[_gcl4(i)].width = w
 
     def _v(x):
         return "" if x is None else x

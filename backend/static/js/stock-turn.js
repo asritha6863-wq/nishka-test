@@ -1490,10 +1490,14 @@ function _stRender() {
     const bSub = wt
       ? (_stFmtWt(b.sales_wt) + (b.has_stone ? ' · ' + Number(b.sales_wt_stone || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''))
       : b.sales_pcs.toLocaleString() + ' pcs';
+    // pt.174 — per-branch studded (Diamond/Precious/Uncut/Platinum) avg stock value.
+    const bStud = (b.studded_stock_value && b.studded_stock_value > 0)
+      ? `<span data-testid="st-branch-studded-${b.branch}" title="Average studded stock value (Diamond/Precious/Uncut/Platinum)" style="font-size:11px;font-weight:700;color:#7C3AED;margin-left:8px"><i class="fas fa-gem" style="font-size:9px;margin-right:3px"></i>${_stFmtAED(b.studded_stock_value)}</span>`
+      : '';
     html += `<div style="background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:14px;margin-bottom:14px" data-testid="st-branch-card-${b.branch}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div><span style="font-size:17px;font-weight:800;color:#1A1A2E">${b.branch}</span>
-        <span style="font-size:11px;color:#94A3B8;margin-left:8px">${bSub} sold · ${b.categories.length} categories</span></div>
+        <span style="font-size:11px;color:#94A3B8;margin-left:8px">${bSub} sold · ${b.categories.length} categories</span>${bStud}</div>
         <div style="display:flex;gap:6px">${bPills}</div>
       </div>`;
 

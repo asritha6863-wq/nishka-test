@@ -23,6 +23,7 @@ async function renderEmailSettings(c) {
 
       <div id="es-smtp-section"></div>
       <div id="es-schedulers-section" style="margin-top:24px"></div>
+      <div id="es-escalation-section" style="margin-top:24px"></div>
       <div id="es-log-section" style="margin-top:24px"></div>
     </div>
   `;
@@ -42,7 +43,46 @@ async function _esLoad() {
   try { _esHealth = await r4.json(); } catch (e) { _esHealth = {}; }
   _esRenderSmtp();
   _esRenderSchedulers();
+  _esRenderEscalation();
   _esRenderLog(log.rows || []);
+}
+
+// pt.174 — Escalation Recipients: who gets CRM-escalation + security-spike mail.
+function _esRenderEscalation() {
+  const host = document.getElementById('es-escalation-section');
+  if (!host) return;
+  const list = (_esState.escalation_recipients || []).join(', ');
+  const inp = 'padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px';
+  host.innerHTML = `
+    <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px">
+      <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">🚨 Escalation Recipients</h3>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 12px">Exactly who receives <b>CRM escalation</b> and <b>security-spike</b> emails — no permission juggling. When set, this list is used directly; leave blank to auto-use all Admins + CRM heads. <b>Official @nishkajewellery.com addresses only</b> — anything else is dropped on save.</p>
+      <textarea id="es-escalation-input" data-testid="es-escalation-input" rows="3" placeholder="name1@nishkajewellery.com, name2@nishkajewellery.com" style="${inp};width:100%;max-width:640px;box-sizing:border-box;resize:vertical">${list}</textarea>
+      <div style="margin-top:10px">
+        <button onclick="_esSaveEscalation()" data-testid="es-save-escalation" style="padding:8px 16px;background:#9D174D;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Save Escalation Recipients</button>
+        <span id="es-escalation-msg" style="margin-left:10px;font-size:12px"></span>
+      </div>
+    </div>`;
+}
+
+async function _esSaveEscalation() {
+  const raw = (document.getElementById('es-escalation-input').value || '');
+  const list = raw.split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
+  const bad = list.filter(e => !/@nishkajewellery\.com$/i.test(e));
+  const msg = document.getElementById('es-escalation-msg');
+  msg.style.color = '#6B7280'; msg.textContent = 'Saving…';
+  try {
+    const r = await fetch(API + '/email-settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ escalation_recipients: list, updated_by: (window.currentUser && window.currentUser.employee_id) || '' }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json(); _esState = j;
+    const kept = (j.escalation_recipients || []);
+    document.getElementById('es-escalation-input').value = kept.join(', ');
+    msg.style.color = kept.length ? '#059669' : '#B45309';
+    msg.textContent = 'Saved — ' + kept.length + ' official recipient(s)' + (bad.length ? (' · ignored ' + bad.length + ' non-@nishkajewellery.com') : '');
+  } catch (e) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
 }
 
 function _esRenderSmtp() {

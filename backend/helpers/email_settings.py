@@ -19,6 +19,33 @@ logger = logging.getLogger(__name__)
 _CACHE: dict = {"expires": 0.0, "settings": None}
 _TTL = 60.0  # seconds
 
+# pt.174 — company-mail policy: EVERY system email goes ONLY to an official
+# (company-domain) address. Personal addresses are kept on the profile for
+# records but are never used for system mail.
+COMPANY_EMAIL_DOMAIN = "nishkajewellery.com"
+
+
+def is_official_email(addr) -> bool:
+    a = (addr or "").strip().lower()
+    return "@" in a and a.endswith("@" + COMPANY_EMAIL_DOMAIN)
+
+
+def official_email(user: dict) -> str:
+    """The employee's OFFICIAL company email, or '' when they have none
+    (in which case system mail SKIPS them — never falls back to personal)."""
+    for k in ("work_email", "email"):
+        v = (user.get(k) or "").strip().lower()
+        if is_official_email(v):
+            return v
+    return ""
+
+
+async def get_escalation_recipients() -> list:
+    """pt.174 — explicit 'Escalation Recipients' box (official emails only).
+    Drives CRM escalation + security-spike emails when set."""
+    s = await get_settings()
+    return [e for e in (s.get("escalation_recipients") or []) if is_official_email(e)]
+
 # v213.77 — Canonical scheduler keys + defaults. The portal UI iterates
 # this list so adding a new scheduler is a one-line change here.
 SCHEDULER_DEFAULTS: list = [
@@ -116,6 +143,7 @@ def _default_settings() -> dict:
         },
         "schedulers": SCHEDULER_DEFAULTS,
         "default_recipient": "javeed@nishkajewellery.com",
+        "escalation_recipients": [],
         "updated_at": None,
         "updated_by": None,
     }
@@ -194,6 +222,15 @@ async def save_settings(patch: dict, updated_by: str = "") -> dict:
         current["schedulers"] = out_list
     if "default_recipient" in patch:
         current["default_recipient"] = (patch.get("default_recipient") or "").strip()
+    if "escalation_recipients" in patch:
+        raw = patch.get("escalation_recipients") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        # pt.174 — keep ONLY official company-domain addresses.
+        current["escalation_recipients"] = list(dict.fromkeys(
+            e.strip().lower() for e in raw
+            if isinstance(e, str) and is_official_email(e)
+        ))
 
     current["updated_at"] = datetime.now(timezone.utc).isoformat()
     current["updated_by"] = updated_by or "unknown"
@@ -295,8 +332,8 @@ def normalize_phone_intl(raw, default_cc: str = "971"):
 
 
 def _pick_email(u: dict):
-    em = (u.get("work_email") or u.get("email") or "").strip()
-    return em if "@" in em else None
+    # pt.174 — official (company-domain) email only; never personal.
+    return official_email(u) or None
 
 
 async def resolve_targets(cfg: dict) -> dict:
@@ -313,8 +350,8 @@ async def resolve_targets(cfg: dict) -> dict:
     phones: list = []
 
     for e in (cfg.get("recipients") or []):
-        if isinstance(e, str) and "@" in e:
-            emails.append(e.strip())
+        if isinstance(e, str) and is_official_email(e):
+            emails.append(e.strip().lower())
 
     eids = [str(x).strip() for x in (cfg.get("recipient_employee_ids") or []) if str(x).strip()]
     roles = [str(x).strip().lower() for x in (cfg.get("recipient_roles") or []) if str(x).strip()]
