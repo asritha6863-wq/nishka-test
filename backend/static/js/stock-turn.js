@@ -26,6 +26,10 @@ let _stv_snaps_total_files = 0;
 let _st_uploads = [];          // pt.126.16 — upload history (shared by both views)
 let _st_uploads_total_files = 0;
 let _st_can_delete = false;    // pt.127 — caller may delete a snapshot (server-decided)
+// pt.166 — Upload History is collapsed by default (long list) + paginated.
+let _stUploadsOpen = { std: false, val: false };
+let _stUploadsShowAll = { std: false, val: false };
+const _ST_UPLOADS_LIMIT = 12;
 let _st_audit = [];            // pt.128 — upload/delete change log events
 let _st_audit_counts = { upload: 0, delete: 0 };
 let _stv_branches = [];        // branch list for the upload picker
@@ -967,13 +971,17 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
   if (!days) {
     return '<div style="background:#fff;border:1px dashed #E5E7EB;border-radius:10px;padding:14px;margin-bottom:14px;color:#94A3B8;font-size:12px" data-testid="st-uploads-empty-' + scope + '"><i class="fas fa-inbox" style="margin-right:6px"></i>No daily stock files uploaded for this period yet. Use <b>Upload</b> in the Value Turn view to add a Gold or Diamond current-stock file (branch &amp; date).</div>';
   }
-  let h = '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px" data-testid="st-uploads-panel-' + scope + '">';
-  h += '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between">'
-    + '<span><i class="fas fa-file-arrow-up" style="margin-right:7px;color:#C04365"></i>Upload History</span>'
-    + '<span data-testid="st-uploads-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + files + ' file' + (files === 1 ? '' : 's') + ' · ' + days + ' day' + (days === 1 ? '' : 's') + '</span></div>';
-  h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
+  const isOpen = !!_stUploadsOpen[scope];
+  const showAll = !!_stUploadsShowAll[scope];
+  const shown = showAll ? snaps : snaps.slice(0, _ST_UPLOADS_LIMIT);
+  const countBadge = '<span data-testid="st-uploads-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + files + ' file' + (files === 1 ? '' : 's') + ' · ' + days + ' day' + (days === 1 ? '' : 's') + '</span>';
+  let h = '<details id="st-uploads-wrap-' + scope + '"' + (isOpen ? ' open' : '') + ' ontoggle="if(typeof _stUploadsOpen!==\'undefined\')_stUploadsOpen[\'' + scope + '\']=this.open" data-testid="st-uploads-panel-' + scope + '" style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px">';
+  h += '<summary data-testid="st-uploads-toggle-' + scope + '" style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px">'
+    + '<span><i class="fas fa-chevron-' + (isOpen ? 'down' : 'right') + '" style="margin-right:9px;color:#C04365;font-size:11px;transition:transform .15s"></i><i class="fas fa-file-arrow-up" style="margin-right:7px;color:#C04365"></i>Upload History <span style="font-weight:600;color:#94A3B8;font-size:11px">— tap to ' + (isOpen ? 'hide' : 'view') + ' each day\'s files</span></span>'
+    + countBadge + '</summary>';
+  h += '<div style="overflow-x:auto;border-top:1px solid #F1F5F9"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th>' + (canDelete ? '<th style="padding:8px 12px"></th>' : '') + '</tr></thead><tbody>';
-  snaps.forEach(s => {
+  shown.forEach(s => {
     const typeBadges = (s.types && s.types.length)
       ? (s.type_label || '').split(' + ').map(_stTypeBadge).join('')
       : (s.categories || []).map(c => c.code).join(', ');
@@ -990,8 +998,26 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
       + (canDelete ? '<td style="padding:8px 12px;text-align:right"><button onclick="_stvDeleteSnap(\'' + s.branch + '\',\'' + s.date + '\')" data-testid="stv-del-' + scope + '-' + s.branch + '-' + s.date + '" style="padding:4px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer">Delete</button></td>' : '')
       + '</tr>';
   });
-  h += '</tbody></table></div></div>';
+  h += '</tbody></table></div>';
+  if (days > _ST_UPLOADS_LIMIT) {
+    if (!showAll) {
+      h += '<div style="padding:10px 14px;border-top:1px solid #F1F5F9;text-align:center"><button onclick="_stUploadsToggleAll(\'' + scope + '\')" data-testid="st-uploads-showall-' + scope + '" style="padding:7px 16px;border:1px solid #C7D2FE;border-radius:999px;background:#EEF2FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer">Show all ' + days + ' days <i class="fas fa-chevron-down" style="margin-left:4px"></i></button> <span style="font-size:11px;color:#94A3B8">showing latest ' + _ST_UPLOADS_LIMIT + '</span></div>';
+    } else {
+      h += '<div style="padding:10px 14px;border-top:1px solid #F1F5F9;text-align:center"><button onclick="_stUploadsToggleAll(\'' + scope + '\')" data-testid="st-uploads-showless-' + scope + '" style="padding:7px 16px;border:1px solid #E5E7EB;border-radius:999px;background:#F8FAFC;color:#475569;font-size:12px;font-weight:700;cursor:pointer">Show less <i class="fas fa-chevron-up" style="margin-left:4px"></i></button></div>';
+    }
+  }
+  h += '</details>';
   return h;
+}
+// pt.166 — expand/collapse the full upload-history list (in place).
+function _stUploadsToggleAll(scope) {
+  _stUploadsShowAll[scope] = !_stUploadsShowAll[scope];
+  _stUploadsOpen[scope] = true;
+  const wrap = document.getElementById('st-uploads-wrap-' + scope);
+  if (!wrap) return;
+  const snaps = scope === 'val' ? _stv_snaps : _st_uploads;
+  const total = scope === 'val' ? _stv_snaps_total_files : _st_uploads_total_files;
+  wrap.outerHTML = _stUploadsPanelHtml(snaps, total, scope, _st_can_delete);
 }
 
 // pt.128 — Audit Trail: a chronological change log (uploads + deletes) so
