@@ -882,8 +882,6 @@ function _stMissingDaysHtml() {
     + cards + '</div>';
 }
 
-// pt.158.2 — Scrap & Dust side panel. Closing weights captured from the gold
-// Stock Summary Report's SCRAP section — shown separately, NEVER in any turn.
 function _stvScrapPanelHtml(scrap) {
   const latest = (scrap && scrap.latest) || [];
   if (!latest.length) return '';
@@ -891,7 +889,7 @@ function _stvScrapPanelHtml(scrap) {
     const prodCount = (r.products || []).length;
     const prodTip = (r.products || []).map(function (p) { return p.product + ': ' + _stvFmtWt(p.gross_wt); }).join(' · ');
     return '<tr data-testid="stv-scrap-row-' + r.branch + '" style="border-top:1px solid #F1F5F9">'
-      + '<td style="padding:8px 12px;font-weight:700;color:#1A1A2E">' + r.branch + '</td>'
+      + '<td style="padding:8px 12px;font-weight:700;color:#1A1A2E">' + r.branch + _stvScrapTrendBadge(r) + '</td>'
       + '<td style="padding:8px 12px;color:#64748B">' + r.date_display + '</td>'
       + '<td style="padding:8px 12px;text-align:right;font-weight:800;color:#9A3412">' + _stvFmtWt(r.gross_wt) + '</td>'
       + '<td style="padding:8px 12px;text-align:right;color:#475569">' + r.qty + ' pcs</td>'
@@ -899,17 +897,39 @@ function _stvScrapPanelHtml(scrap) {
       + '<td style="padding:8px 12px;text-align:right">' + _stvScrapWa(r.branch) + '</td>'
       + '</tr>';
   }).join('');
+  const growing = latest.filter(function (r) { return r.growing; });
+  const growBanner = growing.length
+    ? '<div data-testid="stv-scrap-growing-banner" style="padding:8px 14px;background:#FEF2F2;border-bottom:1px solid #FECACA;color:#B91C1C;font-size:12px;font-weight:700"><i class="fas fa-arrow-trend-up" style="margin-right:6px"></i>' + growing.length + ' store' + (growing.length === 1 ? '' : 's') + ' building up old gold vs last week — ' + growing.map(function (g) { return g.branch; }).join(', ') + '. Push these for melting.</div>'
+    : '';
+  const waCount = (_stv_scrap_wa && _stv_scrap_wa.count) || latest.length;
+  const isAdmin = (typeof currentUser !== 'undefined' && currentUser && ['superadmin', 'coo', 'chairman', 'md', 'hr'].indexOf((currentUser.role || '').toLowerCase()) >= 0);
   return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
-    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · tap <b>Send</b> to WhatsApp each store to push for melting</span>'
-    + '<span style="margin-left:auto;display:flex;gap:6px">'
+    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · tap <b>Send</b> to WhatsApp each store to push for melting</span>'
+    + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">'
+    + '<button onclick="_stvScrapSendAll()" data-testid="stv-scrap-sendall" style="padding:5px 12px;border:0;border-radius:6px;background:#25D366;color:#fff;font-size:11px;font-weight:800;cursor:pointer">Send All' + (waCount ? (' (' + waCount + ')') : '') + '</button>'
+    + (isAdmin ? '<button onclick="_stvScrapNumbers()" data-testid="stv-scrap-numbers" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-address-book" style="margin-right:4px"></i>Numbers</button>' : '')
     + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
     + '<button onclick="_stvScrapExport(\'pdf\')" data-testid="stv-scrap-export-pdf" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>PDF</button>'
     + '</span></div>'
-    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:640px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
+    + growBanner
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:660px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th><th style="padding:8px 12px;text-align:right">Old-Gold Alert</th></tr></thead><tbody>'
     + rows + '</tbody></table></div>'
     + _stvScrapTrendHtml(scrap)
     + '</div>';
+}
+
+// pt.167 — Old-Gold Trend Alert: badge a store whose pile grew (or shrank) vs
+// ~a week earlier, from the backend week-over-week fields on each latest entry.
+function _stvScrapTrendBadge(r) {
+  if (r && r.growing) {
+    const d = (r.wow_delta != null) ? (' +' + _stvFmtWt(r.wow_delta)) : '';
+    return '<div data-testid="stv-scrap-growing-' + r.branch + '" title="Old-gold pile grew vs ' + (r.prev_display || 'last week') + ' — push for melting" style="display:inline-flex;align-items:center;gap:3px;margin-top:3px;font-size:10px;font-weight:800;color:#B91C1C;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:999px;padding:1px 7px"><i class="fas fa-arrow-trend-up"></i>building up' + d + '</div>';
+  }
+  if (r && r.shrinking) {
+    return '<div data-testid="stv-scrap-melting-' + r.branch + '" title="Old-gold pile shrank vs ' + (r.prev_display || 'last week') + ' — good, being melted" style="display:inline-flex;align-items:center;gap:3px;margin-top:3px;font-size:10px;font-weight:800;color:#047857;background:#ECFDF5;border:1px solid #6EE7B7;border-radius:999px;padding:1px 7px"><i class="fas fa-arrow-trend-down"></i>melting</div>';
+  }
+  return '';
 }
 
 // pt.167 — Old-Gold WhatsApp: a click-to-send button per store. Opens wa.me
@@ -925,6 +945,85 @@ function _stvScrapWa(branch) {
   const tip = wa.has_phone ? ((wa.contact_role || 'Contact') + ': ' + (wa.contact_name || '') + ' · ' + (wa.phone || '')) : 'No number on file — WhatsApp opens so you can pick the contact';
   return '<a href="' + url + '" target="_blank" rel="noopener" data-testid="stv-scrap-wa-' + branch + '" title="' + tip.replace(/"/g, '&quot;') + '" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;background:#25D366;color:#fff;font-size:11px;font-weight:800;text-decoration:none;white-space:nowrap">' + WA_SVG + 'Send</a>'
     + (wa.has_phone ? '' : '<div style="font-size:9px;color:#B45309;margin-top:2px" data-testid="stv-scrap-wa-nonum-' + branch + '">no number on file</div>');
+}
+
+// pt.167 — Send All: walk through every store with old gold. WhatsApp opens one
+// chat at a time, so this modal lists each store's Send link (turns ✓ on tap) +
+// a "Copy all messages" fallback for a broadcast list.
+function _stvScrapSendAll() {
+  const list = (_stv_scrap_wa && _stv_scrap_wa.stores) || [];
+  const old = document.getElementById('stv-sendall-modal'); if (old) old.remove();
+  if (!list.length) { if (typeof showToast === 'function') showToast('No stores with old gold right now.'); return; }
+  const items = list.map(function (s) {
+    const num = s.wa_number || '';
+    const url = 'https://wa.me/' + num + '?text=' + encodeURIComponent(s.message || '');
+    const sub = _stvFmtWt(s.gross_wt) + ' · ' + s.qty + ' pcs · ' + (s.has_phone ? ('+' + num + (s.contact_role ? (' (' + s.contact_role + ')') : '')) : 'no number — WhatsApp opens to pick a contact');
+    const grow = s.growing ? '<span style="margin-left:6px;font-size:10px;font-weight:800;color:#B91C1C;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:999px;padding:1px 6px">building up</span>' : '';
+    return '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #F1F5F9">'
+      + '<div style="flex:1"><div style="font-weight:800;color:#1A1A2E">' + s.branch + grow + '</div><div style="font-size:11px;color:#64748B">' + sub + '</div></div>'
+      + '<a href="' + url + '" target="_blank" rel="noopener" data-testid="stv-sendall-item-' + s.branch + '" onclick="this.style.background=\'#0E9F6E\';this.innerHTML=\'&#10003; Sent\';" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:999px;background:#25D366;color:#fff;font-size:12px;font-weight:800;text-decoration:none;white-space:nowrap">Send</a>'
+      + '</div>';
+  }).join('');
+  const html = '<div id="stv-sendall-modal" data-testid="stv-sendall-modal" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)_stvScrapSendAllClose()">'
+    + '<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:82vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)">'
+    + '<div style="padding:16px 18px;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between"><div style="font-size:15px;font-weight:800;color:#9A3412"><i class="fas fa-recycle" style="margin-right:7px"></i>Send Old-Gold to all ' + list.length + ' store' + (list.length === 1 ? '' : 's') + '</div><button onclick="_stvScrapSendAllClose()" data-testid="stv-sendall-close" style="border:0;background:#F1F5F9;border-radius:8px;width:30px;height:30px;cursor:pointer;font-size:18px;color:#64748B">×</button></div>'
+    + '<div style="padding:8px 18px 4px;font-size:12px;color:#64748B">WhatsApp opens one chat at a time — tap <b>Send</b> for each store (each turns ✓ once opened). <a onclick="_stvScrapCopyAll()" data-testid="stv-sendall-copy" style="color:#4338CA;cursor:pointer;font-weight:700">Copy all messages</a></div>'
+    + '<div style="padding:4px 18px 18px">' + items + '</div>'
+    + '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+function _stvScrapSendAllClose() { const m = document.getElementById('stv-sendall-modal'); if (m) m.remove(); }
+function _stvScrapCopyAll() {
+  const list = (_stv_scrap_wa && _stv_scrap_wa.stores) || [];
+  const txt = list.map(function (s) { return s.message; }).join('\n\n----------\n\n');
+  try { if (navigator.clipboard) navigator.clipboard.writeText(txt); } catch (e) { }
+  if (typeof showToast === 'function') showToast('All ' + list.length + ' messages copied.');
+}
+
+// pt.167 — per-branch WhatsApp numbers (admin). Overrides the auto Manager/
+// Director number so the Send button never falls back to "pick a contact".
+async function _stvScrapNumbers() {
+  const old = document.getElementById('stv-numbers-modal'); if (old) old.remove();
+  let branches = []; let saved = {};
+  try {
+    const [br, st] = await Promise.all([fetch(API + '/branches'), fetch(API + '/sales-dashboard/stock-turn/settings')]);
+    const bl = br.ok ? await br.json() : [];
+    branches = (Array.isArray(bl) ? bl : []).map(function (b) { return b.branch_id || b.name; }).filter(Boolean).sort();
+    const stt = st.ok ? await st.json() : {};
+    saved = (stt && stt.branch_whatsapp) || {};
+  } catch (e) { }
+  const rows = branches.map(function (b) {
+    const v = (saved[b] || '').replace(/"/g, '&quot;');
+    return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #F1F5F9"><div style="width:150px;font-weight:800;color:#1A1A2E">' + b + '</div>'
+      + '<input data-testid="stv-num-input-' + b + '" id="stv-num-' + b + '" value="' + v + '" placeholder="+9715XXXXXXXX" inputmode="tel" style="flex:1;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px"></div>';
+  }).join('');
+  const html = '<div id="stv-numbers-modal" data-testid="stv-numbers-modal" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)_stvScrapNumbersClose()">'
+    + '<div style="background:#fff;border-radius:14px;max-width:520px;width:100%;max-height:82vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)">'
+    + '<div style="padding:16px 18px;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between"><div style="font-size:15px;font-weight:800;color:#1A1A2E">Store WhatsApp Numbers</div><button onclick="_stvScrapNumbersClose()" data-testid="stv-numbers-close" style="border:0;background:#F1F5F9;border-radius:8px;width:30px;height:30px;cursor:pointer;font-size:18px;color:#64748B">×</button></div>'
+    + '<div style="padding:8px 18px;font-size:12px;color:#64748B">Set the WhatsApp number each store gets its Old-Gold alert on. Leave blank to use the branch Manager\'s number.</div>'
+    + '<div style="padding:4px 18px">' + (rows || '<div style="padding:12px;color:#94A3B8">No branches found.</div>') + '</div>'
+    + '<div style="padding:14px 18px;border-top:1px solid #F1F5F9;display:flex;justify-content:flex-end;gap:8px"><button onclick="_stvScrapNumbersClose()" style="padding:8px 16px;border:1px solid #E5E7EB;border-radius:8px;background:#fff;color:#475569;font-weight:700;cursor:pointer">Cancel</button><button onclick="_stvScrapNumbersSave()" data-testid="stv-numbers-save" style="padding:8px 18px;border:0;border-radius:8px;background:#25D366;color:#fff;font-weight:800;cursor:pointer">Save Numbers</button></div>'
+    + '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+  _stvScrapNumbers._branches = branches;
+}
+function _stvScrapNumbersClose() { const m = document.getElementById('stv-numbers-modal'); if (m) m.remove(); }
+async function _stvScrapNumbersSave() {
+  const branches = _stvScrapNumbers._branches || [];
+  const payload = { branch_whatsapp: {} };
+  branches.forEach(function (b) { const el = document.getElementById('stv-num-' + b); if (el) payload.branch_whatsapp[b] = el.value.trim(); });
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/settings/whatsapp?employee_id=' + encodeURIComponent(_stEid()), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!r.ok) { const e = await r.json().catch(function () { return {}; }); throw new Error(e.detail || ('HTTP ' + r.status)); }
+    _stvScrapNumbersClose();
+    if (typeof showToast === 'function') showToast('WhatsApp numbers saved.');
+    try {
+      const wp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+      const wres = await fetch(API + '/sales-dashboard/stock-turn/scrap/whatsapp?' + wp.toString());
+      _stv_scrap_wa = wres.ok ? await wres.json() : _stv_scrap_wa;
+    } catch (e) { }
+    _stvRender();
+  } catch (e) { if (typeof showToast === 'function') showToast('Save failed: ' + e.message); else alert('Save failed: ' + e.message); }
 }
 
 // pt.159 — Scrap Trend: per-branch bar chart of scrap/dust closing gross weight

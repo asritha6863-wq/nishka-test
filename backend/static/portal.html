@@ -1258,6 +1258,13 @@ async function dashboardPage() {
     const tm = await fetch(API + '/sales-dashboard/stock-turn/target-misses?employee_id=' + encodeURIComponent((currentUser && currentUser.employee_id) || ''));
     if (tm.ok) targetMisses = await tm.json().catch(() => targetMisses);
   } catch (e) { }
+  // pt.167 — per-branch upload status → nudge any store (e.g. Head Office) that
+  // has never uploaded a stock file so it never silently stays out of Stock Turn.
+  let uploadStatus = { branches: [], stale_branches: [] };
+  try {
+    const us = await fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + encodeURIComponent((currentUser && currentUser.employee_id) || '') + '&stale_days=3');
+    if (us.ok) uploadStatus = await us.json().catch(() => uploadStatus);
+  } catch (e) { }
   try {
     const [u,f,b,ed,sa,pr,sm] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders'),fetch(API+'/permission-audits/smtp-circuit-breaker')]);
     const users = u.ok ? await u.json().catch(()=>[]) : [];
@@ -1417,6 +1424,17 @@ async function dashboardPage() {
     targetMissHtml += '</table></div>';
   }
 
+  // pt.167 — HO / never-uploaded nudge: shown until each branch uploads its first stock file.
+  let hoNudgeHtml = '';
+  const _never = ((uploadStatus && uploadStatus.branches) || []).filter(function (b) { return b.never; });
+  if (_never.length > 0) {
+    const names = _never.map(function (b) { return b.branch; }).join(', ');
+    const one = _never.length === 1;
+    hoNudgeHtml = '<div class="card" data-testid="dash-ho-upload-nudge" style="border-left:4px solid #F59E0B;margin-top:16px;background:#FFFBEB">'
+      + '<h3 style="color:#B45309;margin:0 0 4px"><i class="fas fa-cloud-arrow-up" style="margin-right:6px"></i>Stock not uploaded yet — ' + names + '</h3>'
+      + '<p style="color:#7C5E10;font-size:13px;margin:0 0 12px">' + (one ? 'This store has' : 'These ' + _never.length + ' stores have') + ' never uploaded a daily stock file, so ' + (one ? 'it is' : 'they are') + ' missing from Stock Turn. Upload the current-stock Excel (branch + date) to bring ' + (one ? 'it' : 'them') + ' in.</p>'
+      + '<button class="btn btn-primary" data-testid="dash-ho-upload-btn" onclick="navigate(\'stock-turn\')" style="background:#F59E0B;border-color:#F59E0B">Upload Stock ›</button></div>';
+  }
   return `
     <div class="stats-grid">
       <div class="stat-box"><div class="num">${stats.users}</div><div class="label">Active Employees</div></div>
@@ -1425,8 +1443,10 @@ async function dashboardPage() {
       <div class="stat-box" style="${expiringDocs.summary.total_expiring > 0 ? 'border:2px solid #EF4444;background:#FFF5F5' : ''}"><div class="num" style="${expiringDocs.summary.total_expiring > 0 ? 'color:#EF4444' : ''}">${expiringDocs.summary.total_expiring}</div><div class="label">Expiring Documents</div></div>
       ${securityAlerts.total_alerts > 0 ? '<div class="stat-box" style="border:2px solid #DC3545;background:#FEF2F2"><div class="num" style="color:#DC3545">'+securityAlerts.total_alerts+'</div><div class="label">Security Alerts</div></div>' : ''}
       ${_tm.length > 0 ? '<div class="stat-box" style="border:2px solid #EF4444;background:#FEF2F2"><div class="num" style="color:#B91C1C">'+_tm.length+'</div><div class="label">Below Target</div></div>' : ''}
+      ${_never.length > 0 ? '<div class="stat-box" style="border:2px solid #F59E0B;background:#FFFBEB"><div class="num" style="color:#B45309">'+_never.length+'</div><div class="label">Never Uploaded Stock</div></div>' : ''}
     </div>
     ${smtpHtml}
+    ${hoNudgeHtml}
     ${targetMissHtml}
     ${securityHtml}
     ${expiryHtml}

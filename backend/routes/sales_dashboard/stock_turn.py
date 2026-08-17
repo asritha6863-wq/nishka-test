@@ -175,6 +175,17 @@ async def _get_turn_settings() -> dict:
             if fv > 0:
                 dt[c] = round(fv, 2)
     out["diff_thresholds"] = dt
+    # pt.167 — per-branch WhatsApp number for the Old-Gold click-to-send. Stored
+    # as entered (normalised to intl at send). { "<BRANCH>": "<number>" }.
+    bw_raw = doc.get("branch_whatsapp") or {}
+    bw: Dict[str, str] = {}
+    if isinstance(bw_raw, dict):
+        for br, num in bw_raw.items():
+            nb = normalize_branch(br) or br
+            s = str(num or "").strip()
+            if s:
+                bw[nb] = s
+    out["branch_whatsapp"] = bw
     return out
 
 
@@ -776,6 +787,39 @@ async def update_stock_turn_settings(
     upd["updated_by"] = employee_id
     await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
     _clear_stock_turn_cache()
+    return await _get_turn_settings()
+
+
+@router.put("/stock-turn/settings/whatsapp")
+async def update_branch_whatsapp(employee_id: str = Query(...), payload: dict = Body(...)):
+    """pt.167 — save per-branch WhatsApp numbers for the Old-Gold click-to-send.
+    Body: { "branch_whatsapp": { "KARAMA": "+9715...", "HO": "0501234567", ... } }.
+    A blank value clears a branch (falls back to the branch Manager/Director)."""
+    from datetime import datetime, timezone
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
+        raise HTTPException(status_code=403, detail="Only admins can set WhatsApp numbers.")
+    raw = payload.get("branch_whatsapp")
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="branch_whatsapp must be an object.")
+    clean: Dict[str, str] = {}
+    for br, num in raw.items():
+        nb = normalize_branch(br) or (br or "").strip().upper()
+        if not nb:
+            continue
+        s = str(num or "").strip()
+        if not s:
+            continue
+        if len(s) > 40 or not any(ch.isdigit() for ch in s):
+            raise HTTPException(status_code=400, detail=f"Invalid WhatsApp number for {nb}.")
+        clean[nb] = s
+    await db.app_settings.update_one(
+        {"_id": _ST_SETTINGS_KEY},
+        {"$set": {"branch_whatsapp": clean,
+                  "updated_at": datetime.now(timezone.utc).isoformat(),
+                  "updated_by": employee_id}},
+        upsert=True,
+    )
     return await _get_turn_settings()
 
 
@@ -2730,6 +2774,41 @@ async def list_scrap_snapshots(
         rows.append(r)
         if d.get("branch") not in latest:   # rows are date-desc → first = latest
             latest[d.get("branch")] = r
+    # pt.167 — per-store week-over-week trend so a growing old-gold pile (not
+    # being melted) can be flagged. `latest` entries share row refs (harmless).
+    from datetime import date as _d
+    by_branch: Dict[str, list] = {}
+    for r in rows:  # date-desc
+        by_branch.setdefault(r["branch"], []).append(r)
+    for b, series in by_branch.items():
+        lt = latest.get(b)
+        if not lt:
+            continue
+        prev = None
+        try:
+            ld = _d.fromisoformat(str(lt["date"])[:10])
+            for r in series[1:]:
+                if (ld - _d.fromisoformat(str(r["date"])[:10])).days >= 7:
+                    prev = r
+                    break
+        except ValueError:
+            prev = None
+        if prev is None and len(series) > 1:
+            prev = series[-1]  # oldest available in range
+        if prev is not None:
+            delta = round(lt["gross_wt"] - prev["gross_wt"], 3)
+            margin = max(0.5, prev["gross_wt"] * 0.02)
+            lt["prev_wt"] = prev["gross_wt"]
+            lt["prev_display"] = prev["date_display"]
+            lt["wow_delta"] = delta
+            lt["growing"] = bool(delta > margin)
+            lt["shrinking"] = bool(delta < -margin)
+        else:
+            lt["prev_wt"] = None
+            lt["prev_display"] = None
+            lt["wow_delta"] = None
+            lt["growing"] = False
+            lt["shrinking"] = False
     latest_list = sorted(latest.values(), key=lambda x: x["branch"])
     return {"snapshots": rows, "latest": latest_list,
             "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3)}
@@ -2765,25 +2844,39 @@ async def scrap_whatsapp(
     from helpers.email_settings import normalize_phone_intl
     data = await list_scrap_snapshots(employee_id=employee_id, from_date=from_date, to_date=to_date, branch=branch)
     latest = data.get("latest", [])
+    settings = await _get_turn_settings()
+    bw = settings.get("branch_whatsapp") or {}
     stores = []
     for r in latest:
         b = r.get("branch")
-        bdoc = await db.branches.find_one({"branch_id": b}, {"_id": 0, "manager_id": 1, "director_id": 1, "name": 1})
         phone = None
         contact_name = None
         contact_role = None
-        for role, key in (("Manager", "manager_id"), ("Director", "director_id")):
-            eid = (bdoc or {}).get(key)
-            if not eid:
-                continue
-            u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "name": 1, "mobile_number": 1})
-            if u and u.get("mobile_number"):
-                ph = normalize_phone_intl(u.get("mobile_number"))
-                if ph:
-                    phone = ph
-                    contact_name = u.get("name")
-                    contact_role = role
-                    break
+        number_source = None
+        # 1) admin-set per-branch number wins
+        custom = bw.get(b) or bw.get(normalize_branch(b) or b)
+        if custom:
+            ph = normalize_phone_intl(custom)
+            if ph:
+                phone = ph
+                contact_role = "Saved number"
+                number_source = "custom"
+        # 2) fall back to branch Manager, then Director
+        if not phone:
+            bdoc = await db.branches.find_one({"branch_id": b}, {"_id": 0, "manager_id": 1, "director_id": 1, "name": 1})
+            for role, key in (("Manager", "manager_id"), ("Director", "director_id")):
+                eid = (bdoc or {}).get(key)
+                if not eid:
+                    continue
+                u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "name": 1, "mobile_number": 1})
+                if u and u.get("mobile_number"):
+                    ph = normalize_phone_intl(u.get("mobile_number"))
+                    if ph:
+                        phone = ph
+                        contact_name = u.get("name")
+                        contact_role = role
+                        number_source = role.lower()
+                        break
         wa = phone.lstrip("+") if phone else ""
         stores.append({
             "branch": b,
@@ -2792,10 +2885,14 @@ async def scrap_whatsapp(
             "net_wt": r.get("net_wt"),
             "qty": r.get("qty"),
             "lines": r.get("lines"),
+            "growing": r.get("growing", False),
+            "wow_delta": r.get("wow_delta"),
+            "prev_display": r.get("prev_display"),
             "phone": phone,
             "wa_number": wa,
             "contact_name": contact_name,
             "contact_role": contact_role,
+            "number_source": number_source,
             "has_phone": bool(wa),
             "message": _scrap_wa_message(r),
         })
