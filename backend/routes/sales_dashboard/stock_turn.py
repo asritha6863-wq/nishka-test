@@ -27,11 +27,13 @@ STOCK_INV_COL = "stock_turn_inventory"
 # reflects on the next load.
 import time as _st_time  # noqa: E402
 _ST_REPORT_CACHE: Dict[str, tuple] = {}
+_ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
 _ST_REPORT_TTL = 120.0
 
 
 def _clear_stock_turn_cache():
     _ST_REPORT_CACHE.clear()
+    _ST_VALUE_CACHE.clear()
 
 
 def _cat_label(article_type: Optional[str]) -> str:
@@ -691,6 +693,7 @@ async def get_stock_turn_report(
             "stock_turn_pcs": _turn(tot_pcs, days, tot_avg_pcs),
             "has_metal": bool(metal_cats),
             "has_stone": bool(stone_cats),
+            "studded_stock_value": round(sum((c.get("avg_stock_cost") or 0) for c in cats_out if c.get("is_value_cat")), 2),
         }
         branches_out.append(bm)
 
@@ -2384,7 +2387,13 @@ async def stock_turn_value_report(
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
     settings = await _get_turn_settings()
-
+    # pt.173 — cache the Value Turn payload (mirrors the report cache). This
+    # endpoint runs two full sales_invoices aggregations, so an uncached call is
+    # ~8s; the cache is cleared on any upload / delete / settings change.
+    _vck = f"{employee_id}|{d_from}|{d_to}|{branch}"
+    _vhit = _ST_VALUE_CACHE.get(_vck)
+    if _vhit and (_st_time.time() - _vhit[0]) < _ST_REPORT_TTL:
+        return _vhit[1]
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if clause:
         match["branch"] = clause
@@ -2683,7 +2692,7 @@ async def stock_turn_value_report(
                         "shortfall_pct": round((t["target"] - t["turn"]) / t["target"] * 100),
                     })
     target_misses.sort(key=lambda x: x["shortfall_pct"], reverse=True)
-    return {
+    _payload = {
         "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
         "calendar_days": days,
         "health_thresholds": {
@@ -2697,6 +2706,8 @@ async def stock_turn_value_report(
         "settings": settings,
         "branches": branches_out,
     }
+    _ST_VALUE_CACHE[_vck] = (_st_time.time(), _payload)
+    return _payload
 
 
 @router.get("/stock-turn/target-misses")

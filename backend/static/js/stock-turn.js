@@ -1382,14 +1382,15 @@ function _stRender() {
   const hasStock = !!(d.has_inventory || d.has_daily_stock);
 
   // Summary chips
-  let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0;
-  (d.branches || []).forEach(b => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); });
-  const chip = (label, val, sub, color) => `<div style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid ${color};border-radius:10px;padding:10px 16px;min-width:150px"><div style="font-size:10px;color:#94A3B8;font-weight:700;letter-spacing:.5px">${label}</div><div style="font-size:16px;font-weight:800;color:#1A1A2E;margin-top:2px">${val}</div><div style="font-size:10px;color:#94A3B8;margin-top:1px">${sub}</div></div>`;
+  let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0, sv = 0;
+  (d.branches || []).forEach(b => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); sv += (b.studded_stock_value || 0); });
+  const chip = (label, val, sub, color, testid) => `<div ${testid ? 'data-testid="' + testid + '"' : ''} style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid ${color};border-radius:10px;padding:10px 16px;min-width:150px"><div style="font-size:10px;color:#94A3B8;font-weight:700;letter-spacing:.5px">${label}</div><div style="font-size:16px;font-weight:800;color:#1A1A2E;margin-top:2px">${val}</div><div style="font-size:10px;color:#94A3B8;margin-top:1px">${sub}</div></div>`;
   const sum = document.getElementById('st-summary');
   if (sum) sum.innerHTML =
-    chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488') +
-    chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs' + (swS > 0 ? ' · ' + swS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), '#4361ee') +
-    chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), hasStock ? (d.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set', '#D4A017');
+    chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488', 'st-card-period') +
+    chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs' + (swS > 0 ? ' · ' + swS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), '#4361ee', 'st-card-netsales') +
+    chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), hasStock ? (d.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set', '#D4A017', 'st-card-avgstock') +
+    chip('STUDDED STOCK', _stFmtAED(sv), 'avg value · Diamond/Precious/Uncut/Platinum', '#7C3AED', 'st-card-studded-value');
 
   let branches = d.branches || [];
   if (_st_branch !== 'all') branches = branches.filter(b => b.branch === _st_branch);
