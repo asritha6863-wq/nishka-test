@@ -405,6 +405,9 @@ async function _stvLoad() {
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
 function _stvFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g'; }
+// pt.169 — Dirham logo (from _dirham.js) instead of the text "AED".
+function _stvAED(n) { return (typeof aedRaw === 'function') ? aedRaw(_stvFmtVal(n)) : ('AED ' + _stvFmtVal(n)); }
+function _stvVal(cat, n) { return (cat && cat.basis === 'value') ? _stvAED(n) : _stvFmtWt(n); }
 // pt.126.1 — Turn Health colours (admin cutoffs come from the report payload).
 const _STV_HEALTH = {
   green: { bg: '#DCFCE7', fg: '#15803D', label: 'Healthy' },
@@ -471,18 +474,26 @@ function _stvRender() {
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#F8FAFC;color:#475569">
           <th style="padding:8px 12px;text-align:left">Category</th>
-          <th style="padding:8px 12px;text-align:left">Basis</th>
           <th style="padding:8px 12px;text-align:right">Sale (period)</th>
-          <th style="padding:8px 12px;text-align:right">Total Stock</th>
-          <th style="padding:8px 12px;text-align:right">Avg Stock</th>
+          <th style="padding:8px 12px;text-align:right">Proposed Stock</th>
+          <th style="padding:8px 12px;text-align:right">Current Stock</th>
+          <th style="padding:8px 12px;text-align:right">Average Stock</th>
+          <th style="padding:8px 12px;text-align:right">Difference</th>
           <th style="padding:8px 12px;text-align:right">Stock Turn</th>
           <th style="padding:8px 12px;text-align:right">Carat / Wt&nbsp;Turn</th>
         </tr></thead><tbody>`;
     (b.categories || []).forEach(cat => {
       const isVal = cat.basis === 'value';
-      const sale = isVal ? ('AED ' + _stvFmtVal(cat.sale_metric)) : _stvFmtWt(cat.sale_metric);
-      const stock = isVal ? ('AED ' + _stvFmtVal(cat.stock_sum)) : _stvFmtWt(cat.stock_sum);
-      const avg = isVal ? ('AED ' + _stvFmtVal(cat.avg_stock)) : _stvFmtWt(cat.avg_stock);
+      const sale = _stvVal(cat, cat.sale_metric);
+      const current = _stvVal(cat, cat.current_stock);
+      const proposed = (cat.proposal_wt && cat.proposal_wt > 0) ? _stvFmtWt(cat.proposal_wt) : '<span style="color:#CBD5E1">—</span>';
+      const avgStock = _stvVal(cat, cat.avg_stock) + (cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded">· ${cat.snapshot_days}d</span>` : '');
+      // pt.170 — Difference = % gap of Average vs Proposed (green ≥ proposal, red below).
+      let diffCell = '<span style="color:#CBD5E1">—</span>';
+      if (cat.avg_minus_proposal !== null && cat.avg_minus_proposal !== undefined && cat.proposal_wt > 0) {
+        const pct = (cat.avg_minus_proposal / cat.proposal_wt) * 100, pos = pct >= 0;
+        diffCell = '<span data-testid="stv-diffpct-' + b.branch + '-' + cat.code + '" style="font-weight:800;color:' + (pos ? '#15803D' : '#B91C1C') + '" title="Average ' + _stvFmtWt(cat.avg_stock) + ' vs proposed ' + _stvFmtWt(cat.proposal_wt) + '">' + (pos ? '+' : '') + pct.toFixed(1) + '%</span>';
+      }
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
@@ -511,10 +522,11 @@ function _stvRender() {
         : '<span style="color:#CBD5E1">—</span>';
       html += `<tr style="border-top:1px solid #F1F5F9;text-align:right" data-testid="stv-row-${b.branch}-${cat.code}">
         <td style="padding:8px 12px;text-align:left;font-weight:700;color:#1A1A2E">${caret}${cat.category}${deadPill}${noStock}</td>
-        <td style="padding:8px 12px;text-align:left"><span style="font-size:10px;font-weight:700;color:${isVal ? '#7C3AED' : '#0D9488'}">${isVal ? 'VALUE' : 'WEIGHT'}</span></td>
         <td style="padding:8px 12px">${sale}</td>
-        <td style="padding:8px 12px;color:#64748B">${stock}</td>
-        <td style="padding:8px 12px">${avg}${cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded for this category">· ${cat.snapshot_days} day${cat.snapshot_days === 1 ? '' : 's'}</span>` : ''}</td>
+        <td style="padding:8px 12px;color:#64748B" data-testid="stv-proposed-${b.branch}-${cat.code}">${proposed}</td>
+        <td style="padding:8px 12px;font-weight:700;color:#1A1A2E" data-testid="stv-current-${b.branch}-${cat.code}">${current}</td>
+        <td style="padding:8px 12px;color:#64748B" data-testid="stv-avg-${b.branch}-${cat.code}">${avgStock}</td>
+        <td style="padding:8px 12px" data-testid="stv-diff-${b.branch}-${cat.code}">${diffCell}</td>
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}${prevNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
       </tr>`;
@@ -539,8 +551,8 @@ function _stvToggleTypes(branch, code) {
 function _stvTypeRows(branch, cat, annF, annSuffix) {
   const isVal = cat.basis === 'value';
   return (cat.types || []).map(function (t) {
-    const sale = isVal ? ('AED ' + _stvFmtVal(t.sale_metric)) : _stvFmtWt(t.sale_metric);
-    const avg = isVal ? ('AED ' + _stvFmtVal(t.avg_stock)) : _stvFmtWt(t.avg_stock);
+    const sale = isVal ? _stvAED(t.sale_metric) : _stvFmtWt(t.sale_metric);
+    const avg = isVal ? _stvAED(t.avg_stock) : _stvFmtWt(t.avg_stock);
     const turn = (t.turn === null || t.turn === undefined)
       ? '<span style="color:#9CA3AF">—</span>'
       : (function () { const h = _stvHealth(t.health); return '<span data-health="' + (t.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:2px 9px;font-size:11px">' + Number(t.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
@@ -551,10 +563,11 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
     return '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
       + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px"><i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label
       + ' <span data-testid="stv-type-trend-btn-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvTypeTrend(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\',\'' + t.label + '\')" title="Turn trend over time" style="cursor:pointer;color:#7C3AED;margin-left:5px;font-size:11px"><i class="fas fa-chart-line"></i></span></td>'
-      + '<td></td>'
       + '<td style="padding:5px 12px;font-size:12px;color:#475569">' + sale + '</td>'
       + '<td></td>'
+      + '<td></td>'
       + '<td style="padding:5px 12px;font-size:12px;color:#64748B">' + avg + (t.snapshot_days ? ' <span style="color:#94A3B8;font-size:9px">· ' + t.snapshot_days + 'd</span>' : '') + '</td>'
+      + '<td></td>'
       + '<td style="padding:5px 12px">' + turn + tnote + '</td>'
       + '<td></td></tr>';
   }).join('');
@@ -1574,6 +1587,7 @@ function _stOpenGoals() {
   const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
   const st = _st_settings || g;
   const bt = (st && st.branch_targets) || {};
+  const bp = (st && st.branch_proposal) || {};  // pt.169 proposed stock (grams)
   const dth = (st && st.diff_thresholds) || {};
   _stTypeDraft = JSON.parse(JSON.stringify((st && st.branch_type_targets) || {}));  // pt.162 draft
   const diffG = (st && st.diff_amber_pct) || 10;
@@ -1594,6 +1608,15 @@ function _stOpenGoals() {
     const cells = _STV_CATS.map(function (c) {
       const v = (bt[br] && bt[br][c[0]] !== undefined) ? bt[br][c[0]] : '';
       return '<td style="padding:3px 4px"><input class="st-tgt-input" data-testid="st-tgt-' + br + '-' + c[0] + '" data-branch="' + br + '" data-code="' + c[0] + '" type="number" step="0.1" min="0" value="' + v + '" style="width:64px;box-sizing:border-box;padding:6px 6px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#F8FAFC;text-align:right"></td>';
+    }).join('');
+    return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
+  }).join('') : '<tr><td colspan="7" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
+  // pt.169 — proposed-stock grid (grams) per store × category
+  const propHead = _STV_CATS.map(function (c) { return '<th style="padding:6px 8px;font-size:9px;color:#9A3412;text-align:center;white-space:nowrap">' + c[1] + '</th>'; }).join('');
+  const propRows = branches.length ? branches.map(function (br) {
+    const cells = _STV_CATS.map(function (c) {
+      const v = (bp[br] && bp[br][c[0]] !== undefined) ? bp[br][c[0]] : '';
+      return '<td style="padding:3px 4px"><input class="st-prop-input" data-testid="st-prop-' + br + '-' + c[0] + '" data-branch="' + br + '" data-code="' + c[0] + '" type="number" step="1" min="0" value="' + v + '" style="width:80px;box-sizing:border-box;padding:6px 6px;border:1px solid #FED7AA;border-radius:7px;font-size:12px;font-weight:700;color:#9A3412;background:#FFF7ED;text-align:right"></td>';
     }).join('');
     return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
   }).join('') : '<tr><td colspan="7" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
@@ -1645,6 +1668,8 @@ function _stOpenGoals() {
       ${branches.length ? '<button type="button" onclick="_stTypeApplyAll()" data-testid="st-type-applyall" style="padding:6px 10px;border:1px solid #7C3AED;border-radius:7px;background:#FAF5FF;color:#7C3AED;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Apply to all stores</button>' : ''}
     </div>
     <div id="st-type-editor" data-testid="st-type-editor" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#9A3412;margin-bottom:2px"><i class="fas fa-scale-balanced" style="margin-right:5px"></i>Proposed Stock per store (grams)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">The recommended stock level for each store &times; category (grams, gold lines). Shown in the Value Turn as <b>Proposed</b>, and <b>Avg &minus; Proposed</b> turns 🟢 when a store is at/above proposal, 🔴 when below. Blank = no proposal.</p>
+    <div style="overflow:auto;max-height:220px;border:1px solid #FED7AA;border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#FFF7ED"><th style="padding:6px 8px;position:sticky;left:0;background:#FFF7ED;font-size:9px;color:#9A3412;text-align:left">STORE</th>${propHead}</tr></thead><tbody>${propRows}</tbody></table></div></div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
@@ -1746,6 +1771,14 @@ async function _stSaveGoals() {
     const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
     diff_thresholds[el.getAttribute('data-code')] = num;
   });
+  // pt.169 — per-store proposed stock (grams)
+  const branch_proposal = {};
+  document.querySelectorAll('.st-prop-input').forEach(function (el) {
+    const v = (el.value || '').trim(); if (v === '') return;
+    const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
+    const br = el.getAttribute('data-branch'), code = el.getAttribute('data-code');
+    (branch_proposal[br] = branch_proposal[br] || {})[code] = num;
+  });
   const diffGlobalRaw = ((document.getElementById('st-diff-global') || {}).value || '').trim();
   const diff_amber_pct = diffGlobalRaw === '' ? 10 : parseFloat(diffGlobalRaw);
   if (isNaN(diff_amber_pct) || diff_amber_pct <= 0) { if (err) err.textContent = 'Global diff % must be a positive number.'; return; }
@@ -1757,7 +1790,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();

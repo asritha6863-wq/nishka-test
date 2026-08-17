@@ -130,6 +130,29 @@ async def _get_turn_settings() -> dict:
             if keep:
                 bt[nb] = keep
     out["branch_targets"] = bt
+    # pt.169 — per-store × category PROPOSED stock (grams / carat), entered in the
+    # Turn Goals dialog. Shape: { "<BRANCH>": { "<CODE>": proposed_float } }.
+    bp_raw = doc.get("branch_proposal") or {}
+    bp: Dict[str, dict] = {}
+    if isinstance(bp_raw, dict):
+        for br, cats in bp_raw.items():
+            if not isinstance(cats, dict):
+                continue
+            nb = normalize_branch(br) or br
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES:
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if fv > 0:
+                    keep[c] = round(fv, 3)
+            if keep:
+                bp[nb] = keep
+    out["branch_proposal"] = bp
     # pt.162 — per-store × category × product-TYPE targets. Shape:
     # { "<BRANCH>": { "<CODE>": { "<PTYPE>": target_float } } }.
     btt_raw = doc.get("branch_type_targets") or {}
@@ -207,6 +230,16 @@ def _branch_target(branch: str, code: str, settings: dict):
     except (TypeError, ValueError):
         return None
     return t if t > 0 else None
+
+
+def _branch_proposal(branch: str, code: str, settings: dict):
+    """pt.169 — resolved per-store×category PROPOSED stock (grams/carat) or None."""
+    v = ((settings.get("branch_proposal") or {}).get(branch) or {}).get((code or "").strip().upper())
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
 
 
 def _branch_type_target(branch: str, code: str, ptype: str, settings: dict):
@@ -862,7 +895,33 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
             if keep:
                 clean[nb] = keep
         upd["branch_targets"] = clean
-    if "branch_type_targets" in payload:
+    if "branch_proposal" in payload:
+        raw = payload.get("branch_proposal") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="branch_proposal must be an object.")
+        clean_bp: Dict[str, dict] = {}
+        for br, cats in raw.items():
+            nb = normalize_branch(br) or (br or "").strip().upper()
+            if not nb or not isinstance(cats, dict):
+                continue
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES:
+                    continue
+                if val in (None, ""):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail=f"Proposed stock for {nb}/{c} must be a number.")
+                if fv < 0 or fv > 100000000:
+                    raise HTTPException(status_code=400, detail=f"Proposed stock for {nb}/{c} out of range.")
+                if fv > 0:
+                    keep[c] = round(fv, 3)
+            if keep:
+                clean_bp[nb] = keep
+        upd["branch_proposal"] = clean_bp
         raw = payload.get("branch_type_targets") or {}
         if not isinstance(raw, dict):
             raise HTTPException(status_code=400, detail="branch_type_targets must be an object.")
@@ -2307,11 +2366,18 @@ async def stock_turn_value_report(
     async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0}):
         b = normalize_branch(d.get("branch") or "")
         code = (d.get("article_type") or "").upper()
-        s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
+        s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set(), "by_date": {}})
         s["value"] += float(d.get("purchase_amount") or 0)
         s["wt"] += float(d.get("gross_wt") or 0)
         s["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
         s["dates"].add(d.get("date"))
+        # pt.169 — keep each date's closing so we can show "current stock on the
+        # last selected date" (not the summed total).
+        bd = s["by_date"].setdefault(d.get("date"), {"value": 0.0, "wt": 0.0, "carat": 0.0, "qty": 0.0})
+        bd["value"] += float(d.get("purchase_amount") or 0)
+        bd["wt"] += float(d.get("gross_wt") or 0)
+        bd["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
+        bd["qty"] += float(d.get("qty") or 0)
         for p in (d.get("products") or []):
             pt = _product_type(p.get("product"))
             if not pt:
@@ -2358,6 +2424,18 @@ async def stock_turn_value_report(
         a["dates"].add(d.get("date"))
 
     per_branch: Dict[str, list] = {}
+    # pt.169 — proposal stock (admin's Avg+Proposal template) per branch×category,
+    # to show "Proposed" and the "Avg − Proposed" gap in the Value Turn table.
+    inv_prop: Dict[tuple, dict] = {}
+    inv_q: Dict = {}
+    if final is not None:
+        inv_q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0, "branch": 1, "category": 1, "proposal_stock_wt": 1, "proposal_stock_pcs": 1}):
+        bb = normalize_branch(d.get("branch") or "")
+        catlabel = (d.get("category") or "").strip().upper()
+        a = inv_prop.setdefault((bb, catlabel), {"wt": 0.0, "pcs": 0.0})
+        a["wt"] += float(d.get("proposal_stock_wt") or 0)
+        a["pcs"] += float(d.get("proposal_stock_pcs") or 0)
     for (b, code) in set(sales) | set(snaps):
         if code not in DAILY_STOCK_CODES:
             continue
@@ -2421,6 +2499,20 @@ async def stock_turn_value_report(
             pm_avg = pm_sn.get("wt", 0.0) / pm_days if pm_days else 0.0
             pm_sale = pm_sv.get("gross_wt", 0.0)
         prev_turn = round(pm_sale / pm_avg, 2) if pm_avg > 0 else None
+        # pt.169 — current stock on the LAST selected date (closing, not summed).
+        by_date = sn.get("by_date", {})
+        last_dt = max(by_date) if by_date else None
+        cur = by_date.get(last_dt) if last_dt else None
+        if basis == "value":
+            current_stock = round(cur["value"], 2) if cur else 0.0
+        else:
+            current_stock = round(cur["wt"], 3) if cur else 0.0
+        # pt.169 — proposal: manual entry (Turn Goals) first, else the Avg+Proposal template.
+        manual_prop = _branch_proposal(b, code, settings)
+        prop = inv_prop.get((b, _cat_label(code).upper()), {})
+        proposal_wt = round(manual_prop if manual_prop is not None else prop.get("wt", 0.0), 3)
+        proposal_pcs = round(prop.get("pcs", 0.0), 2)
+        avg_minus_proposal = (round(avg_wt - proposal_wt, 3) if (basis != "value" and proposal_wt > 0) else None)
         types_out = []
         t_codes = set()
         for (bb, cc, tt) in set(sales_by_type) | set(snaps_by_type):
@@ -2455,6 +2547,9 @@ async def stock_turn_value_report(
             "sale_metric": round(sale_metric, 2 if basis == "value" else 3),
             "stock_sum": round(value_sum if basis == "value" else wt_sum, 2 if basis == "value" else 3),
             "avg_stock": avg, "turn": turn, "health": _turn_health_for(turn, basis, b, code, settings),
+            "current_stock": current_stock,
+            "proposal_wt": proposal_wt, "proposal_pcs": proposal_pcs,
+            "avg_minus_proposal": avg_minus_proposal,
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
             "prev_turn": prev_turn, "prev_label": prev_label,
             "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
