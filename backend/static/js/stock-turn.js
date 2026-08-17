@@ -29,6 +29,8 @@ let _st_can_delete = false;    // pt.127 — caller may delete a snapshot (serve
 // pt.166 — Upload History is collapsed by default (long list) + paginated.
 let _stUploadsOpen = { std: false, val: false };
 let _stUploadsShowAll = { std: false, val: false };
+// pt.167 — quick find within Upload History (branch + date).
+let _stUploadsFilter = { std: { branch: '', date: '' }, val: { branch: '', date: '' } };
 const _ST_UPLOADS_LIMIT = 12;
 let _st_audit = [];            // pt.128 — upload/delete change log events
 let _st_audit_counts = { upload: 0, delete: 0 };
@@ -44,6 +46,7 @@ let _st_missing = null;        // missing-days payload (gap detection)
 let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
 let _stv_expanded = {};        // pt.162 — expanded product-type drill-downs, keyed "branch|code"
 let _stv_scrap = null;         // scrap/dust snapshots payload
+let _stv_scrap_wa = null;      // pt.167 — per-store old-gold WhatsApp send data
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
   const d = cur - prev;
@@ -391,6 +394,11 @@ async function _stvLoad() {
       const sres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap?' + sp.toString());
       _stv_scrap = sres.ok ? await sres.json() : null;
     } catch (e) { _stv_scrap = null; }
+    try {
+      const wp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+      const wres = await fetch(API + '/sales-dashboard/stock-turn/scrap/whatsapp?' + wp.toString());
+      _stv_scrap_wa = wres.ok ? await wres.json() : null;
+    } catch (e) { _stv_scrap_wa = null; }
   } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
   await _stLoadAudit('val');
   _stvRender();
@@ -888,19 +896,35 @@ function _stvScrapPanelHtml(scrap) {
       + '<td style="padding:8px 12px;text-align:right;font-weight:800;color:#9A3412">' + _stvFmtWt(r.gross_wt) + '</td>'
       + '<td style="padding:8px 12px;text-align:right;color:#475569">' + r.qty + ' pcs</td>'
       + '<td style="padding:8px 12px;color:#94A3B8;font-size:11px" title="' + prodTip.replace(/"/g, '') + '">' + prodCount + ' line' + (prodCount === 1 ? '' : 's') + '</td>'
+      + '<td style="padding:8px 12px;text-align:right">' + _stvScrapWa(r.branch) + '</td>'
       + '</tr>';
   }).join('');
   return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
-    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · never part of any stock turn</span>'
+    + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · tap <b>Send</b> to WhatsApp each store to push for melting</span>'
     + '<span style="margin-left:auto;display:flex;gap:6px">'
     + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
     + '<button onclick="_stvScrapExport(\'pdf\')" data-testid="stv-scrap-export-pdf" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>PDF</button>'
     + '</span></div>'
-    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:520px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
-    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th></tr></thead><tbody>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:640px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
+    + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th><th style="padding:8px 12px;text-align:right">Old-Gold Alert</th></tr></thead><tbody>'
     + rows + '</tbody></table></div>'
     + _stvScrapTrendHtml(scrap)
     + '</div>';
+}
+
+// pt.167 — Old-Gold WhatsApp: a click-to-send button per store. Opens wa.me
+// pre-filled with the store's latest scrap holding so a manager taps Send.
+// No integration — the number is resolved from the branch Manager/Director.
+function _stvScrapWa(branch) {
+  const list = (_stv_scrap_wa && _stv_scrap_wa.stores) || [];
+  const wa = list.find(function (s) { return s.branch === branch; });
+  if (!wa) return '<span style="color:#CBD5E1;font-size:11px">—</span>';
+  const num = wa.wa_number || '';
+  const url = 'https://wa.me/' + num + '?text=' + encodeURIComponent(wa.message || '');
+  const WA_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="flex:none"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.71.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>';
+  const tip = wa.has_phone ? ((wa.contact_role || 'Contact') + ': ' + (wa.contact_name || '') + ' · ' + (wa.phone || '')) : 'No number on file — WhatsApp opens so you can pick the contact';
+  return '<a href="' + url + '" target="_blank" rel="noopener" data-testid="stv-scrap-wa-' + branch + '" title="' + tip.replace(/"/g, '&quot;') + '" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;background:#25D366;color:#fff;font-size:11px;font-weight:800;text-decoration:none;white-space:nowrap">' + WA_SVG + 'Send</a>'
+    + (wa.has_phone ? '' : '<div style="font-size:9px;color:#B45309;margin-top:2px" data-testid="stv-scrap-wa-nonum-' + branch + '">no number on file</div>');
 }
 
 // pt.159 — Scrap Trend: per-branch bar chart of scrap/dust closing gross weight
@@ -973,14 +997,34 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
   }
   const isOpen = !!_stUploadsOpen[scope];
   const showAll = !!_stUploadsShowAll[scope];
-  const shown = showAll ? snaps : snaps.slice(0, _ST_UPLOADS_LIMIT);
+  const flt = _stUploadsFilter[scope] || { branch: '', date: '' };
+  const hasFilter = !!(flt.branch || flt.date);
+  const matches = snaps.filter(s => (!flt.branch || s.branch === flt.branch) && (!flt.date || s.date === flt.date));
+  const shown = hasFilter ? matches : (showAll ? snaps : snaps.slice(0, _ST_UPLOADS_LIMIT));
   const countBadge = '<span data-testid="st-uploads-count-' + scope + '" style="font-size:11px;font-weight:700;color:#64748B;background:#F1F5F9;border-radius:999px;padding:3px 10px">' + files + ' file' + (files === 1 ? '' : 's') + ' · ' + days + ' day' + (days === 1 ? '' : 's') + '</span>';
   let h = '<details id="st-uploads-wrap-' + scope + '"' + (isOpen ? ' open' : '') + ' ontoggle="if(typeof _stUploadsOpen!==\'undefined\')_stUploadsOpen[\'' + scope + '\']=this.open" data-testid="st-uploads-panel-' + scope + '" style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:14px">';
   h += '<summary data-testid="st-uploads-toggle-' + scope + '" style="padding:10px 14px;font-size:13px;font-weight:800;color:#1A1A2E;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px">'
     + '<span><i class="fas fa-chevron-' + (isOpen ? 'down' : 'right') + '" style="margin-right:9px;color:#C04365;font-size:11px;transition:transform .15s"></i><i class="fas fa-file-arrow-up" style="margin-right:7px;color:#C04365"></i>Upload History <span style="font-weight:600;color:#94A3B8;font-size:11px">— tap to ' + (isOpen ? 'hide' : 'view') + ' each day\'s files</span></span>'
     + countBadge + '</summary>';
+  // pt.167 — quick find bar (branch + date).
+  const branches = Array.from(new Set(snaps.map(s => s.branch))).sort();
+  const dateMap = {}; snaps.forEach(s => { dateMap[s.date] = s.date_display; });
+  const dates = Object.keys(dateMap).sort().reverse();
+  const brOpts = '<option value="">All branches</option>' + branches.map(b => '<option value="' + b + '"' + (flt.branch === b ? ' selected' : '') + '>' + b + '</option>').join('');
+  const dtOpts = '<option value="">All dates</option>' + dates.map(d => '<option value="' + d + '"' + (flt.date === d ? ' selected' : '') + '>' + (dateMap[d] || d) + '</option>').join('');
+  const selStyle = 'padding:6px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;background:#fff;color:#334155;cursor:pointer';
+  h += '<div style="padding:8px 14px;border-top:1px solid #F1F5F9;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#FAFBFF">'
+    + '<span style="font-size:11px;font-weight:800;color:#64748B"><i class="fas fa-magnifying-glass" style="margin-right:5px;color:#C04365"></i>Find a day:</span>'
+    + '<select data-testid="st-uploads-branch-' + scope + '" onchange="_stUploadsSetFilter(\'' + scope + '\',\'branch\',this.value)" style="' + selStyle + '">' + brOpts + '</select>'
+    + '<select data-testid="st-uploads-date-' + scope + '" onchange="_stUploadsSetFilter(\'' + scope + '\',\'date\',this.value)" style="' + selStyle + '">' + dtOpts + '</select>'
+    + (hasFilter ? '<button onclick="_stUploadsClearFilter(\'' + scope + '\')" data-testid="st-uploads-clear-' + scope + '" style="padding:6px 12px;border:1px solid #FCA5A5;border-radius:999px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-xmark" style="margin-right:4px"></i>Clear</button>'
+      + '<span data-testid="st-uploads-match-' + scope + '" style="font-size:11px;font-weight:700;color:#4338CA">' + matches.length + ' of ' + days + ' day' + (days === 1 ? '' : 's') + '</span>' : '')
+    + '</div>';
   h += '<div style="overflow-x:auto;border-top:1px solid #F1F5F9"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th>' + (canDelete ? '<th style="padding:8px 12px"></th>' : '') + '</tr></thead><tbody>';
+  if (!shown.length) {
+    h += '<tr><td colspan="' + (canDelete ? 7 : 6) + '" style="padding:16px;text-align:center;color:#94A3B8" data-testid="st-uploads-noresult-' + scope + '">No uploads match this branch/date. <a onclick="_stUploadsClearFilter(\'' + scope + '\')" style="color:#4338CA;cursor:pointer;font-weight:700">Clear filter</a></td></tr>';
+  }
   shown.forEach(s => {
     const typeBadges = (s.types && s.types.length)
       ? (s.type_label || '').split(' + ').map(_stTypeBadge).join('')
@@ -999,7 +1043,7 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
       + '</tr>';
   });
   h += '</tbody></table></div>';
-  if (days > _ST_UPLOADS_LIMIT) {
+  if (!hasFilter && days > _ST_UPLOADS_LIMIT) {
     if (!showAll) {
       h += '<div style="padding:10px 14px;border-top:1px solid #F1F5F9;text-align:center"><button onclick="_stUploadsToggleAll(\'' + scope + '\')" data-testid="st-uploads-showall-' + scope + '" style="padding:7px 16px;border:1px solid #C7D2FE;border-radius:999px;background:#EEF2FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer">Show all ' + days + ' days <i class="fas fa-chevron-down" style="margin-left:4px"></i></button> <span style="font-size:11px;color:#94A3B8">showing latest ' + _ST_UPLOADS_LIMIT + '</span></div>';
     } else {
@@ -1009,15 +1053,31 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
   h += '</details>';
   return h;
 }
-// pt.166 — expand/collapse the full upload-history list (in place).
-function _stUploadsToggleAll(scope) {
-  _stUploadsShowAll[scope] = !_stUploadsShowAll[scope];
-  _stUploadsOpen[scope] = true;
+// pt.166/167 — re-render the panel in place (keeps <details> open state + filter).
+function _stUploadsRerender(scope) {
   const wrap = document.getElementById('st-uploads-wrap-' + scope);
   if (!wrap) return;
   const snaps = scope === 'val' ? _stv_snaps : _st_uploads;
   const total = scope === 'val' ? _stv_snaps_total_files : _st_uploads_total_files;
   wrap.outerHTML = _stUploadsPanelHtml(snaps, total, scope, _st_can_delete);
+}
+// pt.166 — expand/collapse the full upload-history list (in place).
+function _stUploadsToggleAll(scope) {
+  _stUploadsShowAll[scope] = !_stUploadsShowAll[scope];
+  _stUploadsOpen[scope] = true;
+  _stUploadsRerender(scope);
+}
+// pt.167 — quick find within Upload History (branch + date).
+function _stUploadsSetFilter(scope, key, val) {
+  if (!_stUploadsFilter[scope]) _stUploadsFilter[scope] = { branch: '', date: '' };
+  _stUploadsFilter[scope][key] = val;
+  _stUploadsOpen[scope] = true;
+  _stUploadsRerender(scope);
+}
+function _stUploadsClearFilter(scope) {
+  _stUploadsFilter[scope] = { branch: '', date: '' };
+  _stUploadsOpen[scope] = true;
+  _stUploadsRerender(scope);
 }
 
 // pt.128 — Audit Trail: a chronological change log (uploads + deletes) so
