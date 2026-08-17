@@ -166,6 +166,10 @@ function _stIsGoalAdmin() {
 }
 // pt.160.1 — Value-Turn category codes ↔ labels (for the target grid & diff %).
 const _STV_CATS = [['GJW', 'Gold Jewellery'], ['GCGB', 'Gold Coins & Bars'], ['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
+// pt.171 — studded lines that also carry an AED value proposal.
+const _STV_VAL_CATS = [['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
+// pt.171 — weight/carat unit per category (Diamond = ct, everything else = g).
+function _stPropUnit(code) { return code === 'DJW' ? 'ct' : 'g'; }
 // pt.162 — product types for the per-store×category×type targets editor.
 const _STV_PTYPES = [['CHAIN', 'Chain'], ['BANGLE', 'Bangle'], ['RING', 'Ring'], ['EARRING', 'Earring'], ['PENDANT', 'Pendant'], ['NECKLACE', 'Necklace'], ['BRACELET', 'Bracelet'], ['SET', 'Set'], ['COINBAR', 'Coin / Bar']];
 let _stTypeDraft = {};         // pt.162 — draft {BRANCH:{CODE:{TYPE:val}}} in the dialog
@@ -408,6 +412,44 @@ function _stvFmtWt(n) { return Number(n || 0).toLocaleString(undefined, { maximu
 // pt.169 — Dirham logo (from _dirham.js) instead of the text "AED".
 function _stvAED(n) { return (typeof aedRaw === 'function') ? aedRaw(_stvFmtVal(n)) : ('AED ' + _stvFmtVal(n)); }
 function _stvVal(cat, n) { return (cat && cat.basis === 'value') ? _stvAED(n) : _stvFmtWt(n); }
+// pt.171 — grams/carat formatter (Diamond weight proposal is in ct).
+function _stvFmtWtU(n, unit) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + (unit === 'ct' ? 'ct' : 'g'); }
+// pt.171 — Proposed Stock cell: studded shows AED value (primary) + a small
+// weight/carat line; gold shows grams.
+function _stvProposedCell(cat) {
+  const dash = '<span style="color:#CBD5E1">—</span>';
+  if (cat.basis === 'value') {
+    const pv = (cat.proposal_val && cat.proposal_val > 0) ? _stvAED(cat.proposal_val) : dash;
+    const pw = (cat.proposal_wt && cat.proposal_wt > 0)
+      ? '<div style="font-size:10px;color:#94A3B8;margin-top:2px">' + _stvFmtWtU(cat.proposal_wt, cat.proposal_wt_unit) + '</div>' : '';
+    return pv + pw;
+  }
+  return (cat.proposal_wt && cat.proposal_wt > 0) ? _stvFmtWt(cat.proposal_wt) : dash;
+}
+// pt.171 — Difference cell: primary % (value for studded, weight for gold),
+// an OVERSTOCK badge when average is far above proposal, and a small
+// weight/carat % line for studded.
+function _stvDiffPill(pct, testid, title) {
+  const pos = pct >= 0;
+  return '<span data-testid="' + testid + '" style="font-weight:800;color:' + (pos ? '#15803D' : '#B91C1C') + '" title="' + title + '">' + (pos ? '+' : '') + Number(pct).toFixed(1) + '%</span>';
+}
+function _stvDiffCell(branch, cat) {
+  const isVal = cat.basis === 'value';
+  const primary = isVal ? cat.val_diff_pct : cat.wt_diff_pct;
+  const avgShown = isVal ? _stvAED(cat.val_avg_stock) : _stvFmtWt(cat.wt_avg_stock);
+  const propShown = isVal ? _stvAED(cat.proposal_val) : _stvFmtWt(cat.proposal_wt);
+  let html = (primary === null || primary === undefined)
+    ? '<span style="color:#CBD5E1">—</span>'
+    : _stvDiffPill(primary, 'stv-diffpct-' + branch + '-' + cat.code, 'Average ' + avgShown + ' vs proposed ' + propShown);
+  if (cat.overstock) {
+    html += ' <span data-testid="stv-overstock-' + branch + '-' + cat.code + '" style="font-size:9px;font-weight:800;color:#9A3412;background:#FFEDD5;border:1px solid #FDBA74;border-radius:5px;padding:1px 5px;white-space:nowrap" title="Average stock is more than ' + (cat.overstock_pct || 25) + '% above proposal — idle stock, ease orders"><i class="fas fa-arrow-up" style="font-size:8px;margin-right:2px"></i>OVERSTOCK</span>';
+  }
+  if (isVal && cat.wt_diff_pct !== null && cat.wt_diff_pct !== undefined) {
+    const pos = cat.wt_diff_pct >= 0;
+    html += '<div data-testid="stv-diffpct-wt-' + branch + '-' + cat.code + '" style="font-size:10px;margin-top:2px;color:' + (pos ? '#15803D' : '#B91C1C') + '">' + (pos ? '+' : '') + Number(cat.wt_diff_pct).toFixed(1) + '% <span style="color:#94A3B8">' + (cat.proposal_wt_unit === 'ct' ? 'ct' : 'wt') + '</span></div>';
+  }
+  return html;
+}
 // pt.126.1 — Turn Health colours (admin cutoffs come from the report payload).
 const _STV_HEALTH = {
   green: { bg: '#DCFCE7', fg: '#15803D', label: 'Healthy' },
@@ -486,14 +528,11 @@ function _stvRender() {
       const isVal = cat.basis === 'value';
       const sale = _stvVal(cat, cat.sale_metric);
       const current = _stvVal(cat, cat.current_stock);
-      const proposed = (cat.proposal_wt && cat.proposal_wt > 0) ? _stvFmtWt(cat.proposal_wt) : '<span style="color:#CBD5E1">—</span>';
+      const proposed = _stvProposedCell(cat);
       const avgStock = _stvVal(cat, cat.avg_stock) + (cat.snapshot_days ? ` <span style="color:#94A3B8;font-size:10px" title="Average is over the days you uploaded">· ${cat.snapshot_days}d</span>` : '');
-      // pt.170 — Difference = % gap of Average vs Proposed (green ≥ proposal, red below).
-      let diffCell = '<span style="color:#CBD5E1">—</span>';
-      if (cat.avg_minus_proposal !== null && cat.avg_minus_proposal !== undefined && cat.proposal_wt > 0) {
-        const pct = (cat.avg_minus_proposal / cat.proposal_wt) * 100, pos = pct >= 0;
-        diffCell = '<span data-testid="stv-diffpct-' + b.branch + '-' + cat.code + '" style="font-weight:800;color:' + (pos ? '#15803D' : '#B91C1C') + '" title="Average ' + _stvFmtWt(cat.avg_stock) + ' vs proposed ' + _stvFmtWt(cat.proposal_wt) + '">' + (pos ? '+' : '') + pct.toFixed(1) + '%</span>';
-      }
+      // pt.170/171 — Difference vs Proposed (value for studded, weight for gold);
+      // OVERSTOCK badge + a small weight/carat diff line for studded.
+      const diffCell = _stvDiffCell(b.branch, cat);
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
@@ -1089,6 +1128,42 @@ async function _stvDeleteSnap(branch, date) {
     if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
   } catch (e) { alert('Delete failed: ' + e.message); }
 }
+// pt.172 — bulk delete every upload matching the current "Find a day" filter.
+// No filter = full wipe (guarded by typing DELETE). Admin/named-deleter only.
+async function _stvBulkDelete(scope) {
+  const snaps = scope === 'val' ? _stv_snaps : _st_uploads;
+  const flt = _stUploadsFilter[scope] || { branch: '', date: '' };
+  const hasFilter = !!(flt.branch || flt.date);
+  const target = (snaps || []).filter(function (s) { return (!flt.branch || s.branch === flt.branch) && (!flt.date || s.date === flt.date); });
+  if (!target.length) { alert('Nothing to delete for this filter.'); return; }
+  const fileCount = target.reduce(function (n, s) { return n + (s.file_count || (s.files ? s.files.length : 1)); }, 0);
+  const dayCount = target.length;
+  let scopeDesc;
+  if (flt.branch && flt.date) scopeDesc = flt.branch + ' on ' + ((target[0] && target[0].date_display) || flt.date);
+  else if (flt.branch) scopeDesc = 'ALL dates for ' + flt.branch;
+  else if (flt.date) scopeDesc = 'ALL branches on ' + ((target[0] && target[0].date_display) || flt.date);
+  else scopeDesc = 'the ENTIRE upload history (all branches, all dates)';
+  const msg = 'This will permanently delete ' + fileCount + ' file' + (fileCount === 1 ? '' : 's') + ' across ' + dayCount + ' day-entr' + (dayCount === 1 ? 'y' : 'ies') + ' — ' + scopeDesc + '.\n\nThis changes Average Stock & Stock Turn and cannot be undone.';
+  if (!hasFilter) {
+    const typed = prompt(msg + '\n\nTo confirm a FULL wipe, type DELETE (in capitals):');
+    if (typed !== 'DELETE') { if (typed !== null) alert('Cancelled — you did not type DELETE.'); return; }
+  } else {
+    if (!confirm(msg + '\n\nProceed?')) return;
+  }
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid() });
+    if (flt.branch) p.set('branch', flt.branch);
+    if (flt.date) p.set('date', flt.date);
+    if (!hasFilter) p.set('confirm_all', 'true');
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/bulk?' + p.toString(), { method: 'DELETE' });
+    if (!res.ok) { const e = await res.json().catch(function () { return {}; }); throw new Error(e.detail || res.status); }
+    const j = await res.json();
+    const de = j.day_entries || 0;
+    alert('Deleted ' + (j.files || 0) + ' file' + ((j.files || 0) === 1 ? '' : 's') + ' across ' + de + ' day-entr' + (de === 1 ? 'y' : 'ies') + '.');
+    _stUploadsFilter[scope] = { branch: '', date: '' };
+    if (_st_valueMode) { await _stvLoad(); } else { await _stLoad(); }
+  } catch (e) { alert('Bulk delete failed: ' + e.message); }
+}
 
 // pt.126.16 — shared "Upload History" panel: how many files, which branch, which
 // date, and whether each was a Gold or Diamond file. Rendered in BOTH the
@@ -1131,6 +1206,7 @@ function _stUploadsPanelHtml(snaps, totalFiles, scope, canDelete) {
     + '<select data-testid="st-uploads-date-' + scope + '" onchange="_stUploadsSetFilter(\'' + scope + '\',\'date\',this.value)" style="' + selStyle + '">' + dtOpts + '</select>'
     + (hasFilter ? '<button onclick="_stUploadsClearFilter(\'' + scope + '\')" data-testid="st-uploads-clear-' + scope + '" style="padding:6px 12px;border:1px solid #FCA5A5;border-radius:999px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-xmark" style="margin-right:4px"></i>Clear</button>'
       + '<span data-testid="st-uploads-match-' + scope + '" style="font-size:11px;font-weight:700;color:#4338CA">' + matches.length + ' of ' + days + ' day' + (days === 1 ? '' : 's') + '</span>' : '')
+    + (canDelete ? '<button onclick="_stvBulkDelete(\'' + scope + '\')" data-testid="st-uploads-bulkdel-' + scope + '" title="Delete every upload matching the current filter (no filter = full wipe)" style="margin-left:auto;padding:6px 12px;border:1px solid #DC2626;border-radius:999px;background:#DC2626;color:#fff;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-trash-can" style="margin-right:5px"></i>' + (hasFilter ? ('Delete these ' + matches.length) : ('Delete all ' + days)) + '</button>' : '')
     + '</div>';
   h += '<div style="overflow-x:auto;border-top:1px solid #F1F5F9"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px"><thead><tr style="background:#F8FAFC;color:#475569;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Date</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">File(s)</th><th style="padding:8px 12px;text-align:right">Total Value</th><th style="padding:8px 12px;text-align:right">Total Gross Wt</th>' + (canDelete ? '<th style="padding:8px 12px"></th>' : '') + '</tr></thead><tbody>';
@@ -1587,7 +1663,9 @@ function _stOpenGoals() {
   const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
   const st = _st_settings || g;
   const bt = (st && st.branch_targets) || {};
-  const bp = (st && st.branch_proposal) || {};  // pt.169 proposed stock (grams)
+  const bp = (st && st.branch_proposal) || {};  // pt.169 proposed stock (grams/ct)
+  const bpv = (st && st.branch_proposal_val) || {};  // pt.171 proposed value (AED)
+  const overPct = (st && st.overstock_pct) || 25;    // pt.171 overstock threshold %
   const dth = (st && st.diff_thresholds) || {};
   _stTypeDraft = JSON.parse(JSON.stringify((st && st.branch_type_targets) || {}));  // pt.162 draft
   const diffG = (st && st.diff_amber_pct) || 10;
@@ -1611,15 +1689,22 @@ function _stOpenGoals() {
     }).join('');
     return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
   }).join('') : '<tr><td colspan="7" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
-  // pt.169 — proposed-stock grid (grams) per store × category
-  const propHead = _STV_CATS.map(function (c) { return '<th style="padding:6px 8px;font-size:9px;color:#9A3412;text-align:center;white-space:nowrap">' + c[1] + '</th>'; }).join('');
-  const propRows = branches.length ? branches.map(function (br) {
-    const cells = _STV_CATS.map(function (c) {
-      const v = (bp[br] && bp[br][c[0]] !== undefined) ? bp[br][c[0]] : '';
-      return '<td style="padding:3px 4px"><input class="st-prop-input" data-testid="st-prop-' + br + '-' + c[0] + '" data-branch="' + br + '" data-code="' + c[0] + '" type="number" step="1" min="0" value="' + v + '" style="width:80px;box-sizing:border-box;padding:6px 6px;border:1px solid #FED7AA;border-radius:7px;font-size:12px;font-weight:700;color:#9A3412;background:#FFF7ED;text-align:right"></td>';
-    }).join('');
-    return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
-  }).join('') : '<tr><td colspan="7" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
+  // pt.169/171 — proposed-stock: a weight/carat grid (all lines) + an AED value
+  // grid (studded), each with quick bulk-fill ("Set Proposals").
+  const propWtBlock = _stPropBlockHtml({
+    branches: branches, cats: _STV_CATS, bp: bp, inputCls: 'st-prop-input',
+    testPrefix: 'st-prop', setallCls: 'st-prop-setall', fromId: 'st-prop-copy-from',
+    headColor: '#9A3412', headBg: '#FFF7ED', border: '#FED7AA',
+    inputBg: '#FFF7ED', inputBorder: '#FED7AA', inputColor: '#9A3412',
+    unitFn: _stPropUnit, valueMode: false,
+  });
+  const propValBlock = _stPropBlockHtml({
+    branches: branches, cats: _STV_VAL_CATS, bp: bpv, inputCls: 'st-propval-input',
+    testPrefix: 'st-propval', setallCls: 'st-propval-setall', fromId: 'st-propval-copy-from',
+    headColor: '#0369A1', headBg: '#EFF6FF', border: '#BAE6FD',
+    inputBg: '#F0F9FF', inputBorder: '#BAE6FD', inputColor: '#075985',
+    unitFn: function () { return 'AED'; }, valueMode: true,
+  });
   wrap.innerHTML = `<div style="background:#fff;border-radius:16px;padding:22px;width:100%;max-width:760px;max-height:90vh;overflow:auto;box-sizing:border-box">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;font-size:18px;color:#1A1A2E">Turn Goals &amp; Targets</h3><button onclick="_stCloseGoals()" data-testid="st-goals-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#64748B">&times;</button></div>
     <p style="font-size:12px;color:#64748B;margin:0 0 14px;line-height:1.5">Healthy-turn targets per line. They drive the colour bands, alerts and template prefill. Diamonds move slower than gold; coins faster.</p>
@@ -1668,8 +1753,18 @@ function _stOpenGoals() {
       ${branches.length ? '<button type="button" onclick="_stTypeApplyAll()" data-testid="st-type-applyall" style="padding:6px 10px;border:1px solid #7C3AED;border-radius:7px;background:#FAF5FF;color:#7C3AED;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Apply to all stores</button>' : ''}
     </div>
     <div id="st-type-editor" data-testid="st-type-editor" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>
-    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#9A3412;margin-bottom:2px"><i class="fas fa-scale-balanced" style="margin-right:5px"></i>Proposed Stock per store (grams)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">The recommended stock level for each store &times; category (grams, gold lines). Shown in the Value Turn as <b>Proposed</b>, and <b>Avg &minus; Proposed</b> turns 🟢 when a store is at/above proposal, 🔴 when below. Blank = no proposal.</p>
-    <div style="overflow:auto;max-height:220px;border:1px solid #FED7AA;border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#FFF7ED"><th style="padding:6px 8px;position:sticky;left:0;background:#FFF7ED;font-size:9px;color:#9A3412;text-align:left">STORE</th>${propHead}</tr></thead><tbody>${propRows}</tbody></table></div></div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px">
+      <div style="font-size:12px;font-weight:800;color:#9A3412;margin-bottom:2px"><i class="fas fa-scale-balanced" style="margin-right:5px"></i>Proposed Stock per store</div>
+      <p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Recommended stock level per store &times; category. Shown in the Value Turn as <b>Proposed</b> with the <b>Difference %</b> vs actual average (🟢 at/above, 🔴 below). Studded lines carry <b>both</b> an AED value and a weight/carat proposal. An amber <b>OVERSTOCK</b> badge appears when average sits far above proposal.</p>
+      <div style="font-size:11px;font-weight:800;color:#9A3412;margin:6px 0 6px"><i class="fas fa-weight-hanging" style="margin-right:4px"></i>Weight / Carat (grams · Diamond in ct)</div>
+      ${propWtBlock}
+      <div style="font-size:11px;font-weight:800;color:#0369A1;margin:16px 0 6px"><i class="fas fa-coins" style="margin-right:4px"></i>Value (AED) — Diamond / Precious / Uncut / Platinum</div>
+      ${propValBlock}
+      <div style="display:flex;gap:10px;align-items:flex-end;margin-top:16px">
+        <div style="width:170px">${_stGoalField('OVERSTOCK when avg &gt; proposal by (%)', 'st-overstock-pct', overPct, '25')}</div>
+        <div style="font-size:11px;color:#64748B;line-height:1.5;padding-bottom:14px">A store whose average stock exceeds its proposal by more than this % is flagged <b style="color:#9A3412">OVERSTOCK</b> (idle stock) in the Value Turn.</div>
+      </div>
+    </div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
@@ -1702,6 +1797,54 @@ function _stSetAllStores() {
     const v = (src.value || '').trim(); if (v === '') return;
     const code = src.getAttribute('data-code');
     document.querySelectorAll('.st-tgt-input[data-code="' + code + '"]').forEach(function (d) { d.value = v; });
+  });
+}
+// pt.171 — Proposed Stock grid builder (grid + "Set Proposals" bulk-fill tools).
+function _stPropBlockHtml(cfg) {
+  const step = cfg.valueMode ? '1' : '0.1';
+  const head = cfg.cats.map(function (c) {
+    return '<th style="padding:6px 8px;font-size:9px;color:' + cfg.headColor + ';text-align:center;white-space:nowrap">' + c[1] + ' <span style="color:#94A3B8;font-weight:600">(' + cfg.unitFn(c[0]) + ')</span></th>';
+  }).join('');
+  const rows = cfg.branches.length ? cfg.branches.map(function (br) {
+    const cells = cfg.cats.map(function (c) {
+      const v = (cfg.bp[br] && cfg.bp[br][c[0]] !== undefined) ? cfg.bp[br][c[0]] : '';
+      return '<td style="padding:3px 4px"><input class="' + cfg.inputCls + '" data-testid="' + cfg.testPrefix + '-' + br + '-' + c[0] + '" data-branch="' + br + '" data-code="' + c[0] + '" type="number" step="' + step + '" min="0" value="' + v + '" style="width:88px;box-sizing:border-box;padding:6px 6px;border:1px solid ' + cfg.inputBorder + ';border-radius:7px;font-size:12px;font-weight:700;color:' + cfg.inputColor + ';background:' + cfg.inputBg + ';text-align:right"></td>';
+    }).join('');
+    return '<tr><td style="padding:4px 8px;font-size:11px;font-weight:800;color:#1A1A2E;white-space:nowrap;position:sticky;left:0;background:#fff">' + br + '</td>' + cells + '</tr>';
+  }).join('') : '<tr><td colspan="' + (cfg.cats.length + 1) + '" style="padding:10px;color:#94A3B8;font-size:12px">No branches with data yet — upload stock first.</td></tr>';
+  const grid = '<div style="overflow:auto;max-height:200px;border:1px solid ' + cfg.border + ';border-radius:10px"><table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:' + cfg.headBg + '"><th style="padding:6px 8px;position:sticky;left:0;background:' + cfg.headBg + ';font-size:9px;color:' + cfg.headColor + ';text-align:left">STORE</th>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  if (!cfg.branches.length) return grid;
+  const setall = cfg.cats.map(function (c) {
+    return '<span style="display:inline-flex;flex-direction:column;font-size:8px;color:' + cfg.headColor + ';font-weight:700"><span>' + c[1].toUpperCase() + ' (' + cfg.unitFn(c[0]) + ')</span><input class="' + cfg.setallCls + '" data-testid="' + cfg.setallCls + '-' + c[0] + '" data-code="' + c[0] + '" type="number" step="' + step + '" min="0" style="width:74px;padding:5px;border:1px solid ' + cfg.inputBorder + ';border-radius:6px;font-size:11px;background:' + cfg.inputBg + '"></span>';
+  }).join('');
+  const tools = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:11px;color:#475569">'
+    + '<b style="color:' + cfg.headColor + '"><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Set every store</b>'
+    + setall
+    + '<button type="button" onclick="_stPropSetAll(\'' + cfg.inputCls + '\',\'' + cfg.setallCls + '\')" data-testid="' + cfg.setallCls + '-btn" style="padding:5px 10px;border:none;border-radius:6px;background:' + cfg.headColor + ';color:#fff;font-weight:800;font-size:11px;cursor:pointer">Apply to all</button>'
+    + '<span style="width:100%;height:0"></span>'
+    + '<i class="fas fa-copy" style="color:' + cfg.headColor + '"></i><b>Copy</b>'
+    + '<select id="' + cfg.fromId + '" data-testid="' + cfg.fromId + '" style="padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;font-size:11px">' + cfg.branches.map(function (x) { return '<option value="' + x + '">' + x + '</option>'; }).join('') + '</select>'
+    + '<span>➜ all stores</span>'
+    + '<button type="button" onclick="_stPropCopyAll(\'' + cfg.inputCls + '\',\'' + cfg.fromId + '\')" data-testid="' + cfg.fromId + '-btn" style="padding:5px 10px;border:1px solid ' + cfg.headColor + ';border-radius:6px;background:#fff;color:' + cfg.headColor + ';font-weight:700;font-size:11px;cursor:pointer">Copy source ➜ all</button>'
+    + '</div>';
+  return grid + tools;
+}
+// pt.171 — bulk-fill a proposal per category across every store.
+function _stPropSetAll(inputCls, setallCls) {
+  document.querySelectorAll('.' + setallCls).forEach(function (src) {
+    const v = (src.value || '').trim(); if (v === '') return;
+    const code = src.getAttribute('data-code');
+    document.querySelectorAll('.' + inputCls + '[data-code="' + code + '"]').forEach(function (d) { d.value = v; });
+  });
+}
+// pt.171 — copy one store's whole proposal row to every other store.
+function _stPropCopyAll(inputCls, fromSelId) {
+  const from = (document.getElementById(fromSelId) || {}).value; if (!from) return;
+  document.querySelectorAll('.' + inputCls).forEach(function (d) {
+    if (d.getAttribute('data-branch') === from) return;
+    const code = d.getAttribute('data-code');
+    const s = document.querySelector('.' + inputCls + '[data-branch="' + from + '"][data-code="' + code + '"]');
+    if (s) d.value = s.value;
   });
 }
 // pt.163 — apply the current store's product-type targets to every store.
@@ -1771,7 +1914,7 @@ async function _stSaveGoals() {
     const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
     diff_thresholds[el.getAttribute('data-code')] = num;
   });
-  // pt.169 — per-store proposed stock (grams)
+  // pt.169 — per-store proposed stock (grams / carat)
   const branch_proposal = {};
   document.querySelectorAll('.st-prop-input').forEach(function (el) {
     const v = (el.value || '').trim(); if (v === '') return;
@@ -1779,6 +1922,17 @@ async function _stSaveGoals() {
     const br = el.getAttribute('data-branch'), code = el.getAttribute('data-code');
     (branch_proposal[br] = branch_proposal[br] || {})[code] = num;
   });
+  // pt.171 — per-store proposed stock VALUE (AED, studded lines)
+  const branch_proposal_val = {};
+  document.querySelectorAll('.st-propval-input').forEach(function (el) {
+    const v = (el.value || '').trim(); if (v === '') return;
+    const num = parseFloat(v); if (isNaN(num) || num <= 0) return;
+    const br = el.getAttribute('data-branch'), code = el.getAttribute('data-code');
+    (branch_proposal_val[br] = branch_proposal_val[br] || {})[code] = num;
+  });
+  const overRaw = ((document.getElementById('st-overstock-pct') || {}).value || '').trim();
+  const overstock_pct = overRaw === '' ? 25 : parseFloat(overRaw);
+  if (isNaN(overstock_pct) || overstock_pct <= 0) { if (err) err.textContent = 'Overstock % must be a positive number.'; return; }
   const diffGlobalRaw = ((document.getElementById('st-diff-global') || {}).value || '').trim();
   const diff_amber_pct = diffGlobalRaw === '' ? 10 : parseFloat(diffGlobalRaw);
   if (isNaN(diff_amber_pct) || diff_amber_pct <= 0) { if (err) err.textContent = 'Global diff % must be a positive number.'; return; }
@@ -1790,7 +1944,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();

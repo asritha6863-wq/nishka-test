@@ -84,6 +84,7 @@ _ST_SETTINGS_DEFAULTS = {
     "value_turn_green": 0.15, "value_turn_amber": 0.05,
     "weight_turn_green": 1.0, "weight_turn_amber": 0.4,
     "diff_amber_pct": 10.0,
+    "overstock_pct": 25.0,
 }
 _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
@@ -153,6 +154,30 @@ async def _get_turn_settings() -> dict:
             if keep:
                 bp[nb] = keep
     out["branch_proposal"] = bp
+    # pt.171 — per-store × STUDDED-category PROPOSED stock VALUE (AED). Diamond /
+    # Precious / Uncut / Platinum carry both a weight/carat proposal (above) AND
+    # an AED value proposal. Shape: { "<BRANCH>": { "<CODE>": aed_float } }.
+    bpv_raw = doc.get("branch_proposal_val") or {}
+    bpv: Dict[str, dict] = {}
+    if isinstance(bpv_raw, dict):
+        for br, cats in bpv_raw.items():
+            if not isinstance(cats, dict):
+                continue
+            nb = normalize_branch(br) or br
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in STUDDED_CODES:
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if fv > 0:
+                    keep[c] = round(fv, 2)
+            if keep:
+                bpv[nb] = keep
+    out["branch_proposal_val"] = bpv
     # pt.162 — per-store × category × product-TYPE targets. Shape:
     # { "<BRANCH>": { "<CODE>": { "<PTYPE>": target_float } } }.
     btt_raw = doc.get("branch_type_targets") or {}
@@ -235,6 +260,16 @@ def _branch_target(branch: str, code: str, settings: dict):
 def _branch_proposal(branch: str, code: str, settings: dict):
     """pt.169 — resolved per-store×category PROPOSED stock (grams/carat) or None."""
     v = ((settings.get("branch_proposal") or {}).get(branch) or {}).get((code or "").strip().upper())
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
+def _branch_proposal_val(branch: str, code: str, settings: dict):
+    """pt.171 — resolved per-store×category PROPOSED stock VALUE (AED) or None."""
+    v = ((settings.get("branch_proposal_val") or {}).get(branch) or {}).get((code or "").strip().upper())
     try:
         v = float(v)
     except (TypeError, ValueError):
@@ -975,6 +1010,41 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
             if 0 < fv <= 1000:
                 clean_dt[c] = round(fv, 2)
         upd["diff_thresholds"] = clean_dt
+    # pt.171 — per-store × studded-category PROPOSED VALUE (AED).
+    if "branch_proposal_val" in payload:
+        raw = payload.get("branch_proposal_val") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="branch_proposal_val must be an object.")
+        clean_bpv: Dict[str, dict] = {}
+        for br, cats in raw.items():
+            nb = normalize_branch(br) or (br or "").strip().upper()
+            if not nb or not isinstance(cats, dict):
+                continue
+            keep = {}
+            for code, val in cats.items():
+                c = str(code).strip().upper()
+                if c not in STUDDED_CODES or val in (None, ""):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail=f"Proposed value for {nb}/{c} must be a number.")
+                if fv < 0 or fv > 100000000000:
+                    raise HTTPException(status_code=400, detail=f"Proposed value for {nb}/{c} out of range.")
+                if fv > 0:
+                    keep[c] = round(fv, 2)
+            if keep:
+                clean_bpv[nb] = keep
+        upd["branch_proposal_val"] = clean_bpv
+    # pt.171 — overstock flag threshold (% average above proposal).
+    if "overstock_pct" in payload and payload.get("overstock_pct") not in (None, ""):
+        try:
+            op = float(payload["overstock_pct"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="overstock_pct must be a number.")
+        if op <= 0 or op > 1000:
+            raise HTTPException(status_code=400, detail="overstock_pct must be between 0 and 1000.")
+        upd["overstock_pct"] = round(op, 2)
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update.")
     upd["targets_updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -2507,11 +2577,31 @@ async def stock_turn_value_report(
             current_stock = round(cur["value"], 2) if cur else 0.0
         else:
             current_stock = round(cur["wt"], 3) if cur else 0.0
-        # pt.169 — proposal: manual entry (Turn Goals) first, else the Avg+Proposal template.
+        # pt.169/171 — proposal: manual entry (Turn Goals) first, else the Avg+Proposal template.
         manual_prop = _branch_proposal(b, code, settings)
         prop = inv_prop.get((b, _cat_label(code).upper()), {})
         proposal_wt = round(manual_prop if manual_prop is not None else prop.get("wt", 0.0), 3)
         proposal_pcs = round(prop.get("pcs", 0.0), 2)
+        # weight/carat AVERAGE the weight proposal is compared against:
+        #   Diamond → carats · everything else (gold/precious/uncut/platinum) → grams.
+        avg_carat = round(sn.get("carat", 0.0) / snap_days, 3) if snap_days else 0.0
+        if code in CARAT_WEIGHT_CODES:
+            wt_avg_for_prop, proposal_wt_unit = avg_carat, "ct"
+        else:
+            wt_avg_for_prop, proposal_wt_unit = avg_wt, "g"
+        wt_diff_pct = (round((wt_avg_for_prop - proposal_wt) / proposal_wt * 100, 1)
+                       if proposal_wt > 0 else None)
+        # pt.171 — studded lines (DJW/PRJW/UDJW/PTJW) also carry an AED VALUE proposal.
+        proposal_val = _branch_proposal_val(b, code, settings) if basis == "value" else None
+        val_diff_pct = (round((avg_value - proposal_val) / proposal_val * 100, 1)
+                        if (proposal_val and proposal_val > 0) else None)
+        # pt.171 — OVERSTOCK: average sits far ABOVE the proposal (idle stock).
+        over_pct = float(settings.get("overstock_pct", 25.0) or 25.0)
+        over_f = 1 + over_pct / 100.0
+        overstock_wt = bool(proposal_wt > 0 and wt_avg_for_prop > proposal_wt * over_f)
+        overstock_val = bool(proposal_val and proposal_val > 0 and avg_value > proposal_val * over_f)
+        overstock = bool(overstock_wt or overstock_val)
+        # back-compat (pt.169/170)
         avg_minus_proposal = (round(avg_wt - proposal_wt, 3) if (basis != "value" and proposal_wt > 0) else None)
         types_out = []
         t_codes = set()
@@ -2550,6 +2640,12 @@ async def stock_turn_value_report(
             "current_stock": current_stock,
             "proposal_wt": proposal_wt, "proposal_pcs": proposal_pcs,
             "avg_minus_proposal": avg_minus_proposal,
+            "proposal_wt_unit": proposal_wt_unit,
+            "wt_avg_stock": round(wt_avg_for_prop, 3), "wt_diff_pct": wt_diff_pct,
+            "proposal_val": (round(proposal_val, 2) if proposal_val else None),
+            "val_avg_stock": round(avg_value, 2), "val_diff_pct": val_diff_pct,
+            "overstock": overstock, "overstock_wt": overstock_wt,
+            "overstock_val": overstock_val, "overstock_pct": over_pct,
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
             "prev_turn": prev_turn, "prev_label": prev_label,
             "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
@@ -3144,21 +3240,13 @@ async def export_value_report(
         employee_id=employee_id, from_date=from_date, to_date=to_date, branch=branch,
     )
     period = f"{data.get('from_display', '')} → {data.get('to_display', '')}  ·  {data.get('calendar_days', 0)} calendar days"
-    HEAD = ["Branch", "Category", "Basis", "Sale (period)", "Total Stock", "Avg Stock", "Stock Turn", "Health",
-            "Wt/Ct Sold", "Wt/Ct Avg Stock", "Wt/Ct Turn"]
-
-    def _basis_label(c):
-        return "VALUE" if c.get("basis") == "value" else "WEIGHT"
-
-    def _wt2_sold(c):
-        return "" if not c.get("has_weight_turn") else f"{round(c.get('weight_sale') or 0, 2):,} {c.get('weight_unit', '')}"
-
-    def _wt2_avg(c):
-        return "" if not c.get("has_weight_turn") else f"{round(c.get('weight_avg_stock') or 0, 2):,} {c.get('weight_unit', '')}"
+    # pt.171 — export matches the on-screen Value Turn layout.
+    HEAD = ["Branch", "Category", "Sale (period)", "Proposed", "Current Stock",
+            "Average Stock", "Difference", "Stock Turn", "Carat / Wt Turn"]
 
     def _wt2_turn(c):
         if not c.get("has_weight_turn"):
-            return ""
+            return "—"
         return "—" if c.get("weight_turn") is None else f"{c['weight_turn']:.2f}× {c.get('weight_unit', '')}"
 
     def _sale_str(c):
@@ -3169,10 +3257,28 @@ async def export_value_report(
         return (f"AED {round(c.get(k) or 0):,}" if c.get("basis") == "value"
                 else f"{round(c.get(k) or 0, 1):,} g")
 
+    def _proposed_str(c):
+        if c.get("basis") == "value":
+            parts = []
+            if c.get("proposal_val"):
+                parts.append(f"AED {round(c['proposal_val']):,}")
+            if c.get("proposal_wt"):
+                parts.append(f"{round(c['proposal_wt'], 1):,} {c.get('proposal_wt_unit', 'g')}")
+            return " / ".join(parts) if parts else "—"
+        return f"{round(c.get('proposal_wt') or 0, 1):,} g" if c.get("proposal_wt") else "—"
+
+    def _diff_str(c):
+        primary = c.get("val_diff_pct") if c.get("basis") == "value" else c.get("wt_diff_pct")
+        base = "—" if primary is None else f"{'+' if primary >= 0 else ''}{primary:.1f}%"
+        if c.get("basis") == "value" and c.get("wt_diff_pct") is not None:
+            wp = c["wt_diff_pct"]
+            base += f" ({'+' if wp >= 0 else ''}{wp:.1f}% {c.get('proposal_wt_unit', 'g')})"
+        if c.get("overstock"):
+            base += "  \u26A0 OVERSTOCK"
+        return base
+
     def _turn_str(c):
         return "—" if c.get("turn") is None else f"{c['turn']:.2f}×"
-
-    _HEALTH_LABEL = {"green": "Healthy", "amber": "Watch", "red": "Slow", None: "—"}
 
     fmt = (format or "xlsx").lower()
     if fmt == "pdf":
@@ -3194,22 +3300,21 @@ async def export_value_report(
         for b in data.get("branches", []):
             for c in b.get("categories", []):
                 r = len(table_rows)
-                table_rows.append([b["branch"], c["category"], _basis_label(c), _sale_str(c),
-                                   _stock_str(c, "stock_sum"), _stock_str(c, "avg_stock"),
-                                   _turn_str(c), _HEALTH_LABEL.get(c.get("health"), "—"),
-                                   _wt2_sold(c), _wt2_avg(c), _wt2_turn(c)])
+                table_rows.append([b["branch"], c["category"], _sale_str(c), _proposed_str(c),
+                                   _stock_str(c, "current_stock"), _stock_str(c, "avg_stock"),
+                                   _diff_str(c), _turn_str(c), _wt2_turn(c)])
                 if c.get("health"):
                     health_cells.append((r, c["health"]))
         if len(table_rows) == 1:
-            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", "", "", ""])
+            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", ""])
         t = Table(table_rows, repeatRows=1, hAlign="LEFT")
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
             ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
-            ("ALIGN", (7, 0), (7, -1), "CENTER"),
+            ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (1, 0), (1, -1), "LEFT"),
             ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -3239,17 +3344,16 @@ async def export_value_report(
     r = 2
     for b in data.get("branches", []):
         for c in b.get("categories", []):
-            ws.append([b["branch"], c["category"], _basis_label(c),
-                       round(c.get("sale_metric") or 0, 2), round(c.get("stock_sum") or 0, 2),
-                       round(c.get("avg_stock") or 0, 2),
+            ws.append([b["branch"], c["category"], _sale_str(c), _proposed_str(c),
+                       _stock_str(c, "current_stock"), _stock_str(c, "avg_stock"),
+                       _diff_str(c),
                        ("" if c.get("turn") is None else round(c["turn"], 2)),
-                       _HEALTH_LABEL.get(c.get("health"), "—"),
-                       _wt2_sold(c), _wt2_avg(c), _wt2_turn(c)])
+                       _wt2_turn(c)])
             if c.get("health"):
                 ws.cell(row=r, column=8).fill = _HEALTH_FILL[c["health"]]
             r += 1
     ws.freeze_panes = "A2"
-    for col, w in zip("ABCDEFGHIJK", [16, 22, 8, 16, 16, 16, 12, 10, 16, 16, 14]):
+    for col, w in zip("ABCDEFGHI", [16, 22, 18, 22, 18, 18, 20, 12, 16]):
         ws.column_dimensions[col].width = w
     try:
         from helpers.excel_branding import brand_workbook
@@ -3384,6 +3488,83 @@ async def delete_daily_current_stock(
         await _log_stock_delete(b, iso, employee_id, _files, _codes, res.deleted_count)
     _clear_stock_turn_cache()
     return {"success": True, "deleted": res.deleted_count}
+
+
+@router.delete("/stock-turn/daily-stock/bulk")
+async def bulk_delete_daily_current_stock(
+    employee_id: str = Query(...),
+    branch: Optional[str] = Query(None, description="CSV of branches; omit = all in scope"),
+    date: Optional[str] = Query(None, description="Single YYYY-MM-DD; omit = all dates"),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    confirm_all: bool = Query(False, description="Required true to wipe when NO branch AND NO date filter is set"),
+):
+    """pt.172 — bulk-remove daily-stock snapshots matching an optional branch and/or
+    date filter (mirrors the Upload History 'Find a day' bar). Admin / named-deleter
+    only, branch-scoped, and each (branch,date) removed is written to the Audit
+    Trail. A FULL wipe (no branch AND no date) requires confirm_all=true."""
+    from datetime import date as _date
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to delete stock uploads.")
+    final, _ = await _stock_scope(employee_id, None)  # caller's allowed branches (None = all)
+    # requested branches ∩ scope
+    req_branches: Optional[List[str]] = None
+    if branch:
+        req_branches = [normalize_branch(x) for x in branch.split(",") if x.strip()]
+        if final is not None:
+            req_branches = [b for b in req_branches if b in final]
+        if not req_branches:
+            raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    # date filter (single date OR range)
+    d_single = None
+    d_from = d_to = None
+    if date:
+        try:
+            d_single = _date.fromisoformat(str(date)[:10]).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date. Expected YYYY-MM-DD.")
+    elif from_date and to_date:
+        try:
+            d_from = _date.fromisoformat(str(from_date)[:10]).isoformat()
+            d_to = _date.fromisoformat(str(to_date)[:10]).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date range.")
+    no_branch_filter = not req_branches
+    no_date_filter = not (d_single or (d_from and d_to))
+    if no_branch_filter and no_date_filter and not confirm_all:
+        raise HTTPException(status_code=400, detail="Deleting the entire upload history requires confirm_all=true.")
+    q: Dict = {}
+    if req_branches is not None:
+        q["branch"] = {"$in": req_branches}
+    elif final is not None:
+        q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    if d_single:
+        q["date"] = d_single
+    elif d_from and d_to:
+        q["date"] = {"$gte": d_from, "$lte": d_to}
+    # capture victims (grouped per branch+date) for the audit BEFORE deleting
+    victims = await db[DAILY_STOCK_COL].find(
+        q, {"_id": 0, "branch": 1, "date": 1, "source_file": 1, "article_type": 1}
+    ).to_list(None)
+    if not victims:
+        return {"success": True, "deleted": 0, "day_entries": 0, "files": 0, "branches": 0}
+    groups: Dict[tuple, dict] = {}
+    for v in victims:
+        key = (v.get("branch"), v.get("date"))
+        g = groups.setdefault(key, {"files": set(), "codes": set(), "count": 0})
+        if v.get("source_file"):
+            g["files"].add(v["source_file"])
+        if v.get("article_type"):
+            g["codes"].add(v["article_type"])
+        g["count"] += 1
+    res = await db[DAILY_STOCK_COL].delete_many(q)
+    for (b, iso), g in groups.items():
+        await _log_stock_delete(b, iso, employee_id, sorted(g["files"]), sorted(g["codes"]), g["count"])
+    _clear_stock_turn_cache()
+    all_files = {v.get("source_file") for v in victims if v.get("source_file")}
+    all_branches = {v.get("branch") for v in victims if v.get("branch")}
+    return {"success": True, "deleted": res.deleted_count, "day_entries": len(groups),
+            "files": len(all_files), "branches": len(all_branches)}
 
 
 @router.get("/stock-turn/daily-stock/audit")
