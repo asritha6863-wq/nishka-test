@@ -3287,7 +3287,25 @@ async def list_scrap_snapshots(
         q["date"] = {"$gte": d_from, "$lte": d_to}
     rows = []
     latest: Dict[str, dict] = {}
-    async for d in db[STOCK_SCRAP_COL].find(q, {"_id": 0}).sort("date", -1):
+    _raw = await db[STOCK_SCRAP_COL].find(q, {"_id": 0}).sort("date", -1).to_list(None)
+    # pt.183 — hide ORPHANED scrap. A Scrap/Dust snapshot only makes sense while
+    # its underlying daily-stock upload still exists for the SAME branch+date.
+    # If that upload was deleted (so the branch has "no file in Upload History"),
+    # the scrap must NOT keep showing. Deletes now cascade to scrap, but this
+    # display guard also self-heals any pre-existing orphans (e.g. HAMDAN) the
+    # moment it ships — no data migration required.
+    _pairs = {(d.get("branch"), str(d.get("date"))[:10]) for d in _raw}
+    _live: set = set()
+    if _pairs:
+        _brs = list({b for (b, _) in _pairs if b})
+        _dts = list({dt for (_, dt) in _pairs if dt})
+        async for e in db[DAILY_STOCK_COL].find(
+            {"branch": {"$in": _brs}, "date": {"$in": _dts}}, {"_id": 0, "branch": 1, "date": 1}
+        ):
+            _live.add((e.get("branch"), str(e.get("date"))[:10]))
+    for d in _raw:
+        if (d.get("branch"), str(d.get("date"))[:10]) not in _live:
+            continue  # orphaned — the backing upload was deleted; skip it
         r = {
             "branch": d.get("branch"), "date": d.get("date"),
             "date_display": _iso_to_ddmmyyyy(d.get("date")),
@@ -3736,7 +3754,14 @@ async def list_daily_current_stock(
         return "GOLD" if code in _GOLD else "DIAMOND"
 
     out: Dict[tuple, dict] = {}
-    async for d in db[DAILY_STOCK_COL].find(q, {"_id": 0}).sort("date", -1):
+    # pt.183 — project ONLY the fields the list needs; the heavy per-item
+    # `products` array (unused here) was making this scan ~23s for 899 docs.
+    _list_proj = {
+        "_id": 0, "branch": 1, "date": 1, "article_type": 1, "category": 1,
+        "purchase_amount": 1, "gross_wt": 1, "uploaded_by": 1, "source_file": 1,
+        "uploaded_at": 1,
+    }
+    async for d in db[DAILY_STOCK_COL].find(q, _list_proj).sort("date", -1):
         k = (d["branch"], d["date"])
         g = out.setdefault(k, {
             "branch": d["branch"], "date": d["date"], "date_display": _iso_to_ddmmyyyy(d["date"]),
@@ -3820,6 +3845,9 @@ async def delete_daily_current_stock(
     _files = sorted({v.get("source_file") for v in _victims if v.get("source_file")})
     _codes = sorted({v.get("article_type") for v in _victims if v.get("article_type")})
     res = await db[DAILY_STOCK_COL].delete_many({"branch": b, "date": iso})
+    # pt.183 — cascade: remove the branch+date Scrap/Dust snapshot too, so an
+    # old-gold holding never lingers after its stock upload is deleted.
+    await db[STOCK_SCRAP_COL].delete_many({"branch": b, "date": iso})
     if res.deleted_count:
         await _log_stock_delete(b, iso, employee_id, _files, _codes, res.deleted_count)
     _clear_stock_turn_cache()
@@ -3894,6 +3922,9 @@ async def bulk_delete_daily_current_stock(
             g["codes"].add(v["article_type"])
         g["count"] += 1
     res = await db[DAILY_STOCK_COL].delete_many(q)
+    # pt.183 — cascade the SAME filter to Scrap/Dust snapshots (they share the
+    # branch+date fields) so a bulk delete never leaves orphaned old-gold rows.
+    await db[STOCK_SCRAP_COL].delete_many(q)
     for (b, iso), g in groups.items():
         await _log_stock_delete(b, iso, employee_id, sorted(g["files"]), sorted(g["codes"]), g["count"])
     _clear_stock_turn_cache()

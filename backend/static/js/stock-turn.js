@@ -379,33 +379,29 @@ async function _stvEnter() {
   await _stvLoad();
 }
 async function _stvLoad() {
-  try {
-    const params = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
-    const res = await fetch(API + '/sales-dashboard/stock-turn/value-report?' + params.toString());
-    _stv_data = res.ok ? await res.json() : { branches: [] };
-    _st_settings = (_stv_data && _stv_data.settings) || _st_settings;
-    const lp = new URLSearchParams({ employee_id: _stEid() });
-    const lres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/list?' + lp.toString());
-    if (lres.ok) { const lj = await lres.json(); _stv_snaps = lj.snapshots || []; _stv_snaps_total_files = lj.total_files || 0; _st_can_delete = lj.can_delete === true; }
-    else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
-    // pt.158.2 — Missing-Day gaps + Scrap/Dust snapshots (best-effort).
-    try {
-      const _mp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from || '', to_date: _st_to || '', days: '90' });
-      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?' + _mp.toString());
-      _st_missing = mres.ok ? await mres.json() : null;
-    } catch (e) { _st_missing = null; }
-    try {
-      const sp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
-      const sres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap?' + sp.toString());
-      _stv_scrap = sres.ok ? await sres.json() : null;
-    } catch (e) { _stv_scrap = null; }
-    try {
-      const wp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
-      const wres = await fetch(API + '/sales-dashboard/stock-turn/scrap/whatsapp?' + wp.toString());
-      _stv_scrap_wa = wres.ok ? await wres.json() : null;
-    } catch (e) { _stv_scrap_wa = null; }
-  } catch (e) { _stv_data = { branches: [] }; _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
-  await _stLoadAudit('val');
+  // pt.183 — fetch all sections IN PARALLEL (was ~9 sequential GETs / 14-16s,
+  // which left the spinner up long enough to look "stuck"). _stvRender() is
+  // guaranteed to run at the end regardless of any single call failing.
+  const eid = _stEid();
+  const rangeQs = new URLSearchParams({ employee_id: eid, from_date: _st_from, to_date: _st_to }).toString();
+  const listQs = new URLSearchParams({ employee_id: eid }).toString();
+  const missQs = new URLSearchParams({ employee_id: eid, from_date: _st_from || '', to_date: _st_to || '', days: '90' }).toString();
+  const _getJson = async (url) => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch (e) { return null; } };
+  const [vr, ls, ms, sc, wa] = await Promise.all([
+    _getJson(API + '/sales-dashboard/stock-turn/value-report?' + rangeQs),
+    _getJson(API + '/sales-dashboard/stock-turn/daily-stock/list?' + listQs),
+    _getJson(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?' + missQs),
+    _getJson(API + '/sales-dashboard/stock-turn/daily-stock/scrap?' + rangeQs),
+    _getJson(API + '/sales-dashboard/stock-turn/scrap/whatsapp?' + rangeQs),
+    _stLoadAudit('val').catch(() => {}),   // audit in-parallel (sets globals itself)
+  ]);
+  _stv_data = vr || { branches: [] };
+  _st_settings = (_stv_data && _stv_data.settings) || _st_settings;
+  if (ls) { _stv_snaps = ls.snapshots || []; _stv_snaps_total_files = ls.total_files || 0; _st_can_delete = ls.can_delete === true; }
+  else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
+  _st_missing = ms;            // Missing-Day gaps (best-effort)
+  _stv_scrap = sc;             // Scrap/Dust snapshots (best-effort)
+  _stv_scrap_wa = wa;          // Old-Gold WhatsApp payload (best-effort)
   _stvRender();
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
