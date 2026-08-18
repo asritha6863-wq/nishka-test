@@ -485,7 +485,7 @@ function _stvRender() {
       <button onclick="_stvBulkPick()" data-testid="stv-bulk-upload-btn" style="padding:8px 16px;border:1px solid #C7D2FE;border-radius:6px;background:#EEF2FF;color:#4338CA;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-layer-group" style="margin-right:5px"></i>Bulk Upload (many files/days)</button>
       <input type="file" id="stv-bulk-file" accept=".xlsx" multiple style="display:none" onchange="_stvBulkUpload(this)">
       <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
-      <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px"><b>Smart upload:</b> both Single &amp; Bulk auto-read the <b>branch</b> and <b>date</b> from each filename (e.g. <code>KAR DMD 06-07-2026.xlsx</code> → KARAMA · 06/07/2026), and the Diamond/Gold type from the file's contents. Drop a day's Diamond + Gold files, or a whole week, at once — the Branch + Stock Date pickers above are only used as a fallback when a name doesn't say. Review the detected values in the preview before saving.</div>
+      <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px"><b>Smart upload:</b> both Single &amp; Bulk auto-read the <b>branch</b> and <b>stock date</b> from <b>inside each file</b> (the report's own header — branch address + "Report From :- date"), falling back to the filename and then the Branch/Stock&nbsp;Date pickers above. The Diamond/Gold type is read from the file's contents. Drop a day's Diamond + Gold files, or a whole week, at once — the preview shows the detected branch &amp; date (marked <b>auto</b>) so you can confirm before saving.</div>
     </div>
     <div id="stv-preview" data-testid="stv-preview"></div>
   `;
@@ -692,22 +692,25 @@ function _stDetectBranchFromName(name) {
   const toks = new Set((name || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean));
   if (!toks.size) return '';
   const kw = {};
-  const add = (k, c) => { k = (k || '').toUpperCase(); if (k.length < 2) return; (kw[k] = kw[k] || new Set()).add(c); };
+  const add = (k, orig) => { k = (k || '').toUpperCase(); if (k.length < 2) return; (kw[k] = kw[k] || new Set()).add(orig); };
   (_stv_branches || []).forEach(function (bn) {
     const c = String(bn || '').toUpperCase(); if (!c) return;
-    add(c.replace(/\s+/g, ''), c);
-    c.split(/[^A-Z0-9]+/).forEach(function (p) { if (p && p !== 'AL') add(p, c); });
+    add(c.replace(/\s+/g, ''), bn);
+    c.split(/[^A-Z0-9]+/).forEach(function (p) { if (p && p !== 'AL') add(p, bn); });
     const first = c.split(/[^A-Z0-9]+/)[0] || '';
-    if (first.length >= 3) add(first.slice(0, 3), c);
+    if (first.length >= 3) add(first.slice(0, 3), bn);
   });
   const hits = new Set();
   toks.forEach(function (t) { const s = kw[t]; if (s && s.size === 1) hits.add(Array.from(s)[0]); });
   return hits.size === 1 ? Array.from(hits)[0] : '';
 }
 function _stApplyDetected(branch, iso) {
-  if (branch && (_stv_branches || []).indexOf(branch) >= 0) {
-    _stv_branch = branch;
-    const bs = document.querySelector('[data-testid="stv-branch-select"]'); if (bs) bs.value = branch;
+  if (branch) {
+    const match = (_stv_branches || []).find(function (b) { return String(b).toUpperCase() === String(branch).toUpperCase(); });
+    if (match) {
+      _stv_branch = match;
+      const bs = document.querySelector('[data-testid="stv-branch-select"]'); if (bs) bs.value = match;
+    }
   }
   if (iso) {
     _stv_date = iso;
@@ -773,10 +776,10 @@ function _stvPreviewRows(p) {
   if (!p) return [];
   const d = p.resp;
   if (p.mode === 'single') {
-    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: false, date_display: d.date_display, layout: d.layout,
+    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: d.branch_detected, date_display: d.date_display, date_detected: d.date_detected, layout: d.layout,
       categories_detail: d.categories, scrap: d.scrap, no_purity_count: d.no_purity_count, warnings: d.warnings }];
   }
-  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date_display: r.date_display,
+  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date_display: r.date_display, date_detected: r.date_detected,
     layout: r.layout, categories_detail: r.categories_detail || [], scrap: r.scrap,
     no_purity_count: r.no_purity_count, warnings: r.warnings }));
 }
@@ -828,9 +831,10 @@ function _stvRenderPreview() {
     const scrap = r.scrap ? '<span data-testid="stv-preview-scrap-' + i + '" title="Tracked separately — never part of any turn" style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;background:#FEF2F2;color:#9A3412;border:1px solid #FED7AA"><i class="fas fa-recycle" style="margin-right:4px"></i>Scrap/Dust ' + _stvFmtWt(r.scrap.gross_wt) + ' · ' + r.scrap.qty + ' pcs (excluded)</span>' : '';
     const warn = r.no_purity_count ? '<span style="font-size:11px;color:#B45309;margin-left:6px"><i class="fas fa-triangle-exclamation"></i> ' + r.no_purity_count + ' line(s) need purity</span>' : '';
     const brName = r.branch || p.branch || '—';
-    const brTag = r.branch_detected ? '<span title="Branch read from the filename" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:5px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
+    const brTag = r.branch_detected ? '<span title="Branch read from the file" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:5px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
+    const dtTag = r.date_detected ? '<span title="Date read from the file" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:4px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
     h += '<div data-testid="stv-preview-file-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0">'
-      + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA" data-testid="stv-preview-branch-' + i + '">' + brName + '</b>' + brTag + ' · ' + (r.date_display || '') + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
+      + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA" data-testid="stv-preview-branch-' + i + '">' + brName + '</b>' + brTag + ' · <b data-testid="stv-preview-date-' + i + '">' + (r.date_display || '') + '</b>' + dtTag + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
       + '<div>' + cats + scrap + '</div></div>';
   });
   h += '</div>';

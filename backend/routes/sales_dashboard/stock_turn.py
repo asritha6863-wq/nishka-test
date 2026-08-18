@@ -2215,6 +2215,56 @@ def _detect_branch_from_filename(name: Optional[str]) -> Optional[str]:
     return next(iter(hits)) if len(hits) == 1 else None
 
 
+def _extract_meta_from_workbook(ws) -> tuple:
+    """pt.179 — Read the BRANCH and DATE straight from the report's own header
+    rows, which the POS export always prints: the branch appears in the address
+    line (row ~2, e.g. '... Karama Center ... Al Karama ...' or '... Safari Mall
+    ...') and the stock date in a 'Report From :- YYYY/MM/DD To :- ...' line
+    (row ~4). Returns (branch|None, iso_date|None) — branch only on a unique
+    match. This is more reliable than the filename, which staff name loosely."""
+    import re as _re
+    from datetime import date as _date
+    lines = []
+    for r in range(1, min(9, (ws.max_row or 0) + 1)):
+        parts = []
+        for c in range(1, min(ws.max_column or 1, 8) + 1):
+            v = ws.cell(row=r, column=c).value
+            if v not in (None, ""):
+                parts.append(str(v))
+        if parts:
+            lines.append(" ".join(parts))
+    blob = "  ".join(lines)
+    if not blob:
+        return None, None
+    # DATE — prefer the date right after "From", else the first date in the block.
+    iso = None
+    y = mo = d = None
+    m = _re.search(r"from\s*:?\-?\s*(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob, _re.I)
+    if m:
+        y, mo, d = m.groups()
+    else:
+        m = _re.search(r"from\s*:?\-?\s*(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob, _re.I)
+        if m:
+            d, mo, y = m.groups()
+        else:
+            m = _re.search(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob)
+            if m:
+                y, mo, d = m.groups()
+            else:
+                m = _re.search(r"(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob)
+                if m:
+                    d, mo, y = m.groups()
+    if y:
+        try:
+            iso = _date(int(y), int(mo), int(d)).isoformat()
+        except (ValueError, TypeError):
+            iso = None
+    # BRANCH — match branch keywords against the address/header text.
+    branch = _detect_branch_from_filename(blob)
+    return branch, iso
+
+
+
 # Non-item / aggregate stock lines that must never trigger a purity warning:
 # scrap, dust, and section/grand TOTAL rows are not real priced articles — the
 # report already totals them and we compute our own category totals. A bare
@@ -2314,8 +2364,8 @@ async def _prev_day_totals(branch: str, iso: str, codes: List[str]) -> Dict[str,
 async def upload_daily_current_stock(
     file: UploadFile = File(...),
     employee_id: str = Form(...),
-    branch: str = Form(...),
-    date: str = Form(...),
+    branch: Optional[str] = Form(None),
+    date: Optional[str] = Form(None),
     preview: bool = Form(False),
 ):
     """Upload one branch's daily stock for a given date. Auto-detects the file
@@ -2333,22 +2383,30 @@ async def upload_daily_current_stock(
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
         raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
     try:
-        iso = _date.fromisoformat(str(date)[:10]).isoformat()
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid date. Expected YYYY-MM-DD.")
-    b = normalize_branch(branch)
-    if not b:
-        raise HTTPException(status_code=400, detail="Branch is required.")
-    final, _ = await _stock_scope(employee_id, None)
-    if final is not None and b not in final:
-        raise HTTPException(status_code=403, detail="Branch outside your scope.")
-
-    try:
         contents = await file.read()
         wb = load_workbook(io.BytesIO(contents), data_only=True)
         ws = wb.active
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not open Excel: {e}")
+
+    # pt.179 — read branch + date from the file's own header first (address line
+    # + 'Report From :- date'); the filename and the pickers are only fallbacks.
+    content_b, content_iso = _extract_meta_from_workbook(ws)
+    form_iso = None
+    if date:
+        try:
+            form_iso = _date.fromisoformat(str(date)[:10]).isoformat()
+        except ValueError:
+            form_iso = None
+    iso = content_iso or _detect_date_from_filename(file.filename) or form_iso
+    if not iso:
+        raise HTTPException(status_code=400, detail="Couldn't find a date in the file or its name. Please pick a Stock Date above, or use a file whose header shows 'Report From :- date'.")
+    b = content_b or _detect_branch_from_filename(file.filename) or (normalize_branch(branch) if branch else None)
+    if not b:
+        raise HTTPException(status_code=400, detail="Couldn't tell which branch this file is for. Please pick a Branch above, or use a file whose header shows the branch address.")
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail=f"'{b}' is outside your branch scope.")
 
     layout, acc, unmapped, rows_used, scrap = _parse_daily_stock_workbook(ws)
     if not acc and not scrap:
@@ -2364,7 +2422,9 @@ async def upload_daily_current_stock(
     prev = await _prev_day_totals(b, iso, list(acc.keys()))
     return {
         "success": True, "preview": bool(preview), "file": file.filename,
-        "branch": b, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+        "branch": b, "branch_detected": bool(content_b or _detect_branch_from_filename(file.filename)),
+        "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+        "date_detected": bool(content_iso or _detect_date_from_filename(file.filename)),
         "layout": layout, "rows_used": rows_used,
         "categories": [{
             "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
@@ -2416,29 +2476,37 @@ async def bulk_upload_daily_current_stock(
     results = []
     saved = 0
     for f in files:
-        iso = _detect_date_from_filename(f.filename) or fallback_iso
-        det_b = _detect_branch_from_filename(f.filename)
-        use_b = det_b or picker_b
-        if not use_b:
-            results.append({"file": f.filename, "ok": False, "date": iso,
-                            "error": "Couldn't tell which branch this file is for — pick a branch above or include it in the filename (e.g. 'KARAMA')."})
-            continue
-        if final is not None and use_b not in final:
-            results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b,
-                            "branch_detected": bool(det_b), "error": f"'{use_b}' is outside your branch scope."})
-            continue
-        if not iso:
-            results.append({"file": f.filename, "ok": False, "branch": use_b, "branch_detected": bool(det_b),
-                            "error": "No date in the filename and no fallback date provided."})
-            continue
         try:
             contents = await f.read()
             wb = load_workbook(io.BytesIO(contents), data_only=True)
             ws = wb.active
+        except Exception as e:
+            results.append({"file": f.filename, "ok": False, "error": f"Could not open Excel: {e}"})
+            continue
+        # pt.179 — read branch + date from the file's header first, then the
+        # filename, then the picker/fallback.
+        content_b, content_iso = _extract_meta_from_workbook(ws)
+        iso = content_iso or _detect_date_from_filename(f.filename) or fallback_iso
+        det_b = content_b or _detect_branch_from_filename(f.filename)
+        use_b = det_b or picker_b
+        detected = bool(det_b)
+        if not use_b:
+            results.append({"file": f.filename, "ok": False, "date": iso,
+                            "error": "Couldn't tell which branch this file is for — pick a branch above, or use a file whose header/name shows the branch."})
+            continue
+        if final is not None and use_b not in final:
+            results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b,
+                            "branch_detected": detected, "error": f"'{use_b}' is outside your branch scope."})
+            continue
+        if not iso:
+            results.append({"file": f.filename, "ok": False, "branch": use_b, "branch_detected": detected,
+                            "error": "Couldn't find a date in the file header or its name. Set a Stock Date above as a fallback."})
+            continue
+        try:
             layout, acc, unmapped, rows_used, scrap = _parse_daily_stock_workbook(ws)
             if not acc and not scrap:
                 results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b,
-                                "branch_detected": bool(det_b), "error": "No recognisable stock rows found."})
+                                "branch_detected": detected, "error": "No recognisable stock rows found."})
                 continue
             if preview:
                 codes = list(acc.keys())
@@ -2450,7 +2518,8 @@ async def bulk_upload_daily_current_stock(
             prev = await _prev_day_totals(use_b, iso, list(acc.keys()))
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
-                "branch": use_b, "branch_detected": bool(det_b),
+                "date_detected": bool(content_iso or _detect_date_from_filename(f.filename)),
+                "branch": use_b, "branch_detected": detected,
                 "layout": layout, "rows_used": rows_used, "categories": codes,
                 "categories_detail": [{
                     "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
@@ -2956,7 +3025,8 @@ async def stock_upload_status(employee_id: str = Query(..., description="Caller 
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     rows = []
     for b in branch_names:
-        last = await db[DAILY_STOCK_COL].find({"branch": b}, {"_id": 0, "date": 1}).sort("date", -1).limit(1).to_list(1)
+        bvar = get_all_variants(b) or [b]  # match every spelling this branch is stored under
+        last = await db[DAILY_STOCK_COL].find({"branch": {"$in": bvar}}, {"_id": 0, "date": 1}).sort("date", -1).limit(1).to_list(1)
         ld = last[0]["date"] if last else None
         days_since = None
         if ld:
@@ -3030,8 +3100,9 @@ async def daily_stock_missing_days(
     branches = []
     total_missing = 0
     for b in branch_names:
-        gold_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": b, "article_type": {"$in": gold_codes}}) if d}
-        studded_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": b, "article_type": {"$in": studded_codes}}) if d}
+        bvar = get_all_variants(b) or [b]  # match every spelling this branch is stored under
+        gold_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": {"$in": bvar}, "article_type": {"$in": gold_codes}}) if d}
+        studded_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": {"$in": bvar}, "article_type": {"$in": studded_codes}}) if d}
         have_any = gold_dates | studded_dates
         if not have_any:
             continue  # never uploaded — the staleness reminder covers this case
