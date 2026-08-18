@@ -2236,32 +2236,51 @@ def _extract_meta_from_workbook(ws) -> tuple:
     blob = "  ".join(lines)
     if not blob:
         return None, None
-    # DATE — prefer the date right after "From", else the first date in the block.
-    iso = None
-    y = mo = d = None
-    m = _re.search(r"from\s*:?\-?\s*(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob, _re.I)
-    if m:
-        y, mo, d = m.groups()
-    else:
-        m = _re.search(r"from\s*:?\-?\s*(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob, _re.I)
-        if m:
-            d, mo, y = m.groups()
+    # DATE — the stock date is the "To :- <date>". The Gold "Stock Summary
+    # Report" prints 'From :- X To :- X' (same day), but the Diamond CURRENT-
+    # STOCK report prints 'From :- <today/run-date> To :- <stock date>'. Using
+    # "From" would file EVERY diamond report under the day it was generated, so a
+    # whole month of files would collapse onto one date and overwrite each other.
+    # Prefer To, then From, then any date in the header block. (pt.181)
+    def _hdr_date(label):
+        mm = _re.search(label + r"\s*:?\-?\s*(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob, _re.I)
+        if mm:
+            gy, gmo, gd = mm.groups()
         else:
-            m = _re.search(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob)
-            if m:
-                y, mo, d = m.groups()
-            else:
-                m = _re.search(r"(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob)
-                if m:
-                    d, mo, y = m.groups()
-    if y:
+            mm = _re.search(label + r"\s*:?\-?\s*(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob, _re.I)
+            if not mm:
+                return None
+            gd, gmo, gy = mm.groups()
         try:
-            iso = _date(int(y), int(mo), int(d)).isoformat()
+            return _date(int(gy), int(gmo), int(gd)).isoformat()
         except (ValueError, TypeError):
-            iso = None
+            return None
+    iso = _hdr_date(r"\bto\b") or _hdr_date(r"\bfrom\b")
+    if not iso:
+        m = _re.search(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", blob) or _re.search(r"(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})", blob)
+        if m:
+            g = m.groups()
+            gy, gmo, gd = (g[0], g[1], g[2]) if len(g[0]) == 4 else (g[2], g[1], g[0])
+            try:
+                iso = _date(int(gy), int(gmo), int(gd)).isoformat()
+            except (ValueError, TypeError):
+                iso = None
     # BRANCH — match branch keywords against the address/header text.
     branch = _detect_branch_from_filename(blob)
     return branch, iso
+
+async def _snapshot_exists(branch: str, iso: str, codes) -> bool:
+    """pt.181 — True when a snapshot already exists for this branch + date + the
+    same type-group (Gold vs studded) being uploaded, i.e. a re-upload would
+    REPLACE it. Matches every branch spelling."""
+    if not (branch and iso and codes):
+        return False
+    bvar = get_all_variants(branch) or [branch]
+    n = await db[DAILY_STOCK_COL].count_documents(
+        {"branch": {"$in": bvar}, "date": iso, "article_type": {"$in": list(codes)}})
+    return n > 0
+
+
 
 
 
@@ -2414,15 +2433,18 @@ async def upload_daily_current_stock(
 
     if preview:
         codes_present = list(acc.keys())
+        exists = await _snapshot_exists(b, iso, list(acc.keys()))
     else:
         codes_present = await _save_daily_snapshot(b, iso, acc, employee_id, file.filename)
         await _save_scrap_snapshot(b, iso, scrap, employee_id, file.filename)
         _clear_stock_turn_cache()
+        exists = False
     no_purity = _collect_no_purity_lines(acc)
     prev = await _prev_day_totals(b, iso, list(acc.keys()))
     return {
         "success": True, "preview": bool(preview), "file": file.filename,
         "branch": b, "branch_detected": bool(content_b or _detect_branch_from_filename(file.filename)),
+        "exists": exists,
         "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
         "date_detected": bool(content_iso or _detect_date_from_filename(file.filename)),
         "layout": layout, "rows_used": rows_used,
@@ -2510,16 +2532,18 @@ async def bulk_upload_daily_current_stock(
                 continue
             if preview:
                 codes = list(acc.keys())
+                f_exists = await _snapshot_exists(use_b, iso, list(acc.keys()))
             else:
                 codes = await _save_daily_snapshot(use_b, iso, acc, employee_id, f.filename)
                 await _save_scrap_snapshot(use_b, iso, scrap, employee_id, f.filename)
                 saved += 1
+                f_exists = False
             no_purity = _collect_no_purity_lines(acc)
             prev = await _prev_day_totals(use_b, iso, list(acc.keys()))
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
                 "date_detected": bool(content_iso or _detect_date_from_filename(f.filename)),
-                "branch": use_b, "branch_detected": detected,
+                "branch": use_b, "branch_detected": detected, "exists": f_exists,
                 "layout": layout, "rows_used": rows_used, "categories": codes,
                 "categories_detail": [{
                     "code": c, "category": _cat_label(c), "basis": _daily_basis(c),

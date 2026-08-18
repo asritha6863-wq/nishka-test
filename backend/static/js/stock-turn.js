@@ -763,6 +763,13 @@ async function _stvRunPreview(files, mode, branch, date) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     _stv_pending = { mode, files, branch, date, resp: data };
+    // pt.181 — align the Stock Date to the first file's own detected date so the
+    // "wrong date" guard flags only genuine outliers (not the default period-end).
+    try {
+      const rows = _stvPreviewRows(_stv_pending);
+      const firstDated = rows.find(function (r) { return r.ok && r.date_detected && r.date; });
+      if (firstDated && firstDated.date !== _stv_date) _stApplyDetected('', firstDated.date);
+    } catch (e) {}
     if (msg) { msg.style.color = '#64748B'; msg.textContent = 'Review the preview below, then confirm to save.'; }
     _stvRenderPreview();
   } catch (e) {
@@ -776,10 +783,10 @@ function _stvPreviewRows(p) {
   if (!p) return [];
   const d = p.resp;
   if (p.mode === 'single') {
-    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: d.branch_detected, date: d.date, date_display: d.date_display, date_detected: d.date_detected, layout: d.layout,
+    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: d.branch_detected, exists: d.exists, date: d.date, date_display: d.date_display, date_detected: d.date_detected, layout: d.layout,
       categories_detail: d.categories, scrap: d.scrap, no_purity_count: d.no_purity_count, warnings: d.warnings }];
   }
-  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date: r.date, date_display: r.date_display, date_detected: r.date_detected,
+  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, exists: r.exists, date: r.date, date_display: r.date_display, date_detected: r.date_detected,
     layout: r.layout, categories_detail: r.categories_detail || [], scrap: r.scrap,
     no_purity_count: r.no_purity_count, warnings: r.warnings }));
 }
@@ -844,9 +851,10 @@ function _stvRenderPreview() {
       const dd = Math.abs(_stDaysBetween(r.date, _stv_date));
       if (dd > 7) dateWarn = '<div data-testid="stv-preview-datewarn-' + i + '" style="margin-top:4px;font-size:11px;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:4px 8px"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>This file is dated <b>' + (r.date_display || r.date) + '</b> — <b>' + dd + ' days</b> from the Stock Date you set (<b>' + (typeof _stDisplay === 'function' ? _stDisplay(_stv_date) : _stv_date) + '</b>). Make sure it\'s the right file before saving.</div>';
     }
+    const existsWarn = r.exists ? '<div data-testid="stv-preview-exists-' + i + '" style="margin-top:4px;font-size:11px;color:#92400E;background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:4px 8px"><i class="fas fa-clock-rotate-left" style="margin-right:5px"></i><b>' + brName + '</b> already has a <b>' + (r.layout === 'gold_summary' ? 'Gold' : 'Diamond') + '</b> file saved for <b>' + (r.date_display || 'this date') + '</b> — saving will <b>replace</b> it.</div>' : '';
     h += '<div data-testid="stv-preview-file-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0">'
       + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA" data-testid="stv-preview-branch-' + i + '">' + brName + '</b>' + brTag + ' · <b data-testid="stv-preview-date-' + i + '">' + (r.date_display || '') + '</b>' + dtTag + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
-      + dateWarn
+      + dateWarn + existsWarn
       + '<div>' + cats + scrap + '</div></div>';
   });
   h += '</div>';
