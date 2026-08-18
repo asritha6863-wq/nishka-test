@@ -6,6 +6,34 @@ from .core import *  # noqa: F401,F403
 from .core import _is_sales_target_eligible  # noqa: F401
 
 
+@router.get("/targets/unlinked-salespeople")
+async def unlinked_salespeople(employee_id: str = Query(...), branch: Optional[str] = Query(None)):
+    """pt.176 — sales names (in the caller's branch scope) that are NOT tied to
+    any employee, so the Set Salesperson Targets screen can warn about phantom
+    rows whose sales won't show under the right person. Read-only."""
+    from helpers.salesperson_match import resolve_salesperson_codes
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)  # None = all branches
+    q: dict = {"sales_person": {"$nin": ["", None]}}
+    if branch and branch not in ("ALL", "", "all"):
+        q["branch"] = branch
+    elif allowed is not None:
+        q["branch"] = {"$in": list(allowed)}
+    pipe = [{"$match": q},
+            {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}, "n": {"$sum": 1}}}]
+    rows: dict = {}
+    async for r in db["sales_invoices"].aggregate(pipe):
+        sp = str(r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        e = rows.setdefault(sp, {"sales_name": sp, "branch": r["_id"].get("br"), "invoices": 0})
+        e["invoices"] += r.get("n", 0)
+    resolved = await resolve_salesperson_codes(db, list(rows.keys()))
+    unlinked = [v for k, v in rows.items() if not (resolved.get(k) or {}).get("code")]
+    unlinked.sort(key=lambda x: -x["invoices"])
+    return {"count": len(unlinked), "unlinked": unlinked}
+
+
 @router.post("/targets/branch")
 async def set_branch_target(
     branch: str = Query(...),

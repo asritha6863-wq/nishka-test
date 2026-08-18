@@ -167,6 +167,8 @@ export default function EmployeeSalesTargets() {
   const [assignBusy, setAssignBusy] = useState<string | null>(null);
   const [selectedClaim, setSelectedClaim] = useState<Set<string>>(new Set());
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
+  // pt.176 — sales names not tied to any employee (phantom rows).
+  const [unlinked, setUnlinked] = useState<{ sales_name: string; branch: string; invoices: number }[]>([]);
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
   // 2026-06 — canonical branch keys the current user may EDIT (their roster's
   // branches). Editing is branch-based: any branch the director/manager heads,
@@ -213,7 +215,7 @@ export default function EmployeeSalesTargets() {
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes, unlinkedRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
@@ -221,6 +223,7 @@ export default function EmployeeSalesTargets() {
         api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
         api.get(`/sales-dashboard/targets/last-edited?year=${year}&month=${month}`).catch(() => ({ data: { rows: {} } })),
         api.get(`/sales-dashboard/targets/coverage-summary?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: {} })),
+        api.get(`/sales-dashboard/targets/unlinked-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, unlinked: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       const targetMap: Record<string, number> = {};
@@ -265,6 +268,7 @@ export default function EmployeeSalesTargets() {
       setCanSelfAssign(!!unassignedRes.data?.can_assign);
       setLastEdited(lastEditedRes.data?.rows || {});
       setCoverageSummary(coverageRes.data || {});
+      setUnlinked(unlinkedRes.data?.unlinked || []);
       // v213.62 — Do NOT wipe `edits`/`gpEdits` here. `load()` re-fires on
       // Zustand auth refreshes and growth-slider ticks, which used to
       // silently discard the user's Auto-fill input before they could save.
@@ -839,6 +843,31 @@ export default function EmployeeSalesTargets() {
                     </View>
                   </View>
                 ))}
+              </View>
+            )}
+
+            {/* pt.176 — Unlinked salesperson warning (phantom rows not tied to an employee) */}
+            {unlinked.length > 0 && (
+              <View testID="est-unlinked-banner" style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="warning-outline" size={16} color="#B91C1C" />
+                  <Text style={{ flex: 1, fontWeight: '800', color: '#B91C1C', fontSize: 13 }}>
+                    {unlinked.length} sales name{unlinked.length === 1 ? '' : 's'} not linked to an employee
+                  </Text>
+                </View>
+                <Text style={{ color: '#7F1D1D', fontSize: 11, marginTop: 4, lineHeight: 16 }}>
+                  Their sales show as a separate row instead of under the right person. Ask an admin to link {unlinked.length === 1 ? 'it' : 'them'} in Salesperson-Linking.
+                </Text>
+                <View style={{ marginTop: 8, gap: 4 }}>
+                  {unlinked.slice(0, 6).map((u, i) => (
+                    <Text key={i} testID={`est-unlinked-row-${i}`} style={{ fontSize: 12, color: '#991B1B' }}>
+                      • {u.sales_name} <Text style={{ color: '#B91C1C' }}>({u.branch} · {u.invoices} bill{u.invoices === 1 ? '' : 's'})</Text>
+                    </Text>
+                  ))}
+                  {unlinked.length > 6 && (
+                    <Text style={{ fontSize: 11, color: '#B91C1C' }}>+{unlinked.length - 6} more…</Text>
+                  )}
+                </View>
               </View>
             )}
 

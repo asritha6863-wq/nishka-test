@@ -57,6 +57,66 @@ def _first_token(s: str) -> str:
     return parts[0] if parts else ""
 
 
+def _norm_branch(b) -> str:
+    return " ".join(str(b or "").upper().split())
+
+
+def _lev_le1(a: str, b: str) -> bool:
+    """pt.176 — True when strings differ by AT MOST one edit (insert/delete/sub)."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    i = 0
+    while i < min(la, lb) and a[i] == b[i]:
+        i += 1
+    if i == min(la, lb):
+        return True  # equal, or one is a prefix of the other (single trailing edit)
+    if la == lb:
+        return a[i + 1:] == b[i + 1:]          # substitution
+    if la < lb:
+        return a[i:] == b[i + 1:]              # insertion in b
+    return a[i + 1:] == b[i:]                   # deletion in b
+
+
+async def _sales_name_branches() -> dict:
+    """pt.176 — {normalized sales name -> set(normalized branches)} it appears in."""
+    m: dict = {}
+    pipe = [{"$match": {"sales_person": {"$nin": ["", None]}}},
+            {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}}}]
+    async for r in db["sales_invoices"].aggregate(pipe):
+        sp = str(r["_id"].get("sp") or "").strip()
+        if not sp:
+            continue
+        m.setdefault(normalize_person_name(sp), set()).add(_norm_branch(r["_id"].get("br")))
+    return m
+
+
+def _typo_suggestion(sp_name: str, sp_branches: set, emp_dir: list):
+    """pt.176 — SAME-BRANCH single-character typo match (e.g. 'JANCY IQBAL' →
+    'JANCY IQUBAL'). HIGH only when EXACTLY ONE active employee in the same
+    branch shares the first name and is within edit-distance 1 of the full name
+    (min length 5, to avoid short-name false merges)."""
+    sp_norm = normalize_person_name(sp_name)
+    sp_first = _first_token(sp_name)
+    if not sp_norm or not sp_first or not sp_branches or len(sp_norm) < 5:
+        return None, "none"
+    cands = []
+    for e in emp_dir:
+        eb = _norm_branch(e.get("branch_id"))
+        if not eb or eb not in sp_branches:
+            continue
+        if _first_token(e["name"]) != sp_first:
+            continue
+        en = normalize_person_name(e["name"])
+        if en == sp_norm:
+            continue
+        if _lev_le1(sp_norm, en):
+            cands.append(e)
+    if len(cands) == 1:
+        return {"employee_id": cands[0]["employee_id"], "name": cands[0]["name"]}, "high"
+    return None, "none"
+
+
 def _best_suggestion(sp_name: str, emp_tokens: list):
     """Return (suggestion, confidence) for an unmatched sales name.
     HIGH confidence = a UNIQUE best match sharing the first name AND ≥2 name
@@ -188,14 +248,21 @@ async def run_auto_link(requester_id: str = None, actor_name: str = None):
     # same name as "unmatched" and re-link/re-log it — breaking idempotency.
     clear_salesperson_match_cache()
     emp_dir, emp_tokens, active_ids, sales_names, resolved = await _load_link_context()
+    sales_branches = await _sales_name_branches()  # pt.176 — for same-branch typo match
     linked = []
     now = datetime.now(timezone.utc).isoformat()
     for sp in sales_names:
         if sp in resolved and resolved[sp].get("code"):
             continue
         best, conf = _best_suggestion(sp, emp_tokens)
+        match_kind = "token"
         if conf != "high" or not best:
-            continue
+            # pt.176 — same-branch single-character typo fallback (unique-only, safe).
+            tb, tconf = _typo_suggestion(sp, sales_branches.get(normalize_person_name(sp), set()), emp_dir)
+            if tconf == "high" and tb:
+                best, conf, match_kind = tb, tconf, "typo"
+            else:
+                continue
         key = normalize_person_name(sp)
         emp = next((e for e in emp_dir if str(e["employee_id"]) == str(best["employee_id"])), None)
         doc = {
@@ -209,11 +276,13 @@ async def run_auto_link(requester_id: str = None, actor_name: str = None):
             "auto_linked_by": requester_id or None,
             "auto_linked_by_name": actor_name or None,
             "auto_linked_at": now,
+            "match_type": match_kind,
         }
         await db[ALIAS_COL].update_one({"sales_name_norm": key}, {"$set": doc}, upsert=True)
         await _log_alias_event("auto_link", sp, best["employee_id"], best["name"],
-                               requester_id, actor_name, confidence=conf)
-        linked.append({"sales_name": sp, "employee_id": best["employee_id"], "employee_name": best["name"]})
+                               requester_id, actor_name, confidence=(conf + "-" + match_kind))
+        linked.append({"sales_name": sp, "employee_id": best["employee_id"],
+                       "employee_name": best["name"], "match_type": match_kind})
     # New links change the resolution map — drop the cache so every downstream
     # report (payout, performance review, audit) sees them immediately.
     if linked:
