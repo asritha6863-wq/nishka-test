@@ -873,12 +873,13 @@ export default function EmployeeSalesTargets() {
 
             {/* Unassigned salespeople banner */}
             {unassigned.length > 0 && (
-              <View style={styles.unassignedBanner} data-testid="est-unassigned-banner">
+              <View style={styles.unassignedBanner} testID="est-unassigned-banner">
                 <TouchableOpacity
                   onPress={() => setUnassignedExpanded(v => !v)}
                   style={styles.unassignedHeader}
                   activeOpacity={0.7}
                   data-testid="est-unassigned-toggle"
+                  testID="est-unassigned-toggle"
                 >
                   <Ionicons name="person-add-outline" size={16} color="#92400E" />
                   <View style={{ flex: 1 }}>
@@ -916,6 +917,7 @@ export default function EmployeeSalesTargets() {
                         style={[styles.claimAllBtn, disabled && styles.claimAllBtnDisabled]}
                         disabled={disabled}
                         data-testid="est-claim-all-btn"
+                        testID="est-claim-all-btn"
                       >
                         {assignBusy === '__all__' ? (
                           <ActivityIndicator size="small" color="#fff" />
@@ -952,6 +954,7 @@ export default function EmployeeSalesTargets() {
                             onPress={() => setUnassignedBranchFilter('all')}
                             style={[styles.branchFilterChip, unassignedBranchFilter === 'all' && styles.branchFilterChipActive]}
                             data-testid="est-branch-filter-all"
+                            testID="est-branch-filter-all"
                           >
                             <Text style={[styles.branchFilterText, unassignedBranchFilter === 'all' && styles.branchFilterTextActive]}>
                               All · {unassigned.length}
@@ -966,6 +969,7 @@ export default function EmployeeSalesTargets() {
                                 onPress={() => setUnassignedBranchFilter(b)}
                                 style={[styles.branchFilterChip, active && styles.branchFilterChipActive]}
                                 data-testid={`est-branch-filter-${b}`}
+                                testID={`est-branch-filter-${b}`}
                               >
                                 <Text style={[styles.branchFilterText, active && styles.branchFilterTextActive]}>
                                   {b} · {count}
@@ -993,6 +997,7 @@ export default function EmployeeSalesTargets() {
                             }}
                             style={styles.selectAllBtn}
                             data-testid="est-select-toggle-all"
+                            testID="est-select-toggle-all"
                           >
                             <Ionicons
                               name={allVisibleSelected ? 'checkbox' : visibleKeys.some(k => selectedClaim.has(k)) ? 'remove-circle' : 'square-outline'}
@@ -1029,6 +1034,7 @@ export default function EmployeeSalesTargets() {
                             }}
                             style={styles.unassignedRow}
                             data-testid={`est-unassigned-row-${sp.name}`}
+                            testID={`est-unassigned-row-${sp.name}`}
                           >
                             {canSelfAssign && (
                               <Ionicons
@@ -1049,6 +1055,7 @@ export default function EmployeeSalesTargets() {
                                 style={styles.claimRowBtn}
                                 disabled={assignBusy === sp.name}
                                 data-testid={`est-claim-${sp.name}`}
+                                testID={`est-claim-${sp.name}`}
                               >
                                 {assignBusy === sp.name ? (
                                   <ActivityIndicator size="small" color="#92400E" />

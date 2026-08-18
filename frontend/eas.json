@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-stock-turn.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://employee-mgmt-suite-3.preview.emergentagent.com"
       }
     },
     "preview": {

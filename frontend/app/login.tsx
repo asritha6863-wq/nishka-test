@@ -125,9 +125,9 @@ export default function Login() {
   const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
   const [rememberMe, setRememberMe] = useState(true);
   // OTP flow
-  const [mobile, setMobile] = useState('');
+  const [otpId, setOtpId] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [otpStep, setOtpStep] = useState<'enter-mobile' | 'enter-code'>('enter-mobile');
+  const [otpStep, setOtpStep] = useState<'enter-id' | 'enter-code'>('enter-id');
   const [otpInfo, setOtpInfo] = useState<any>(null);
   const [otpLoading, setOtpLoading] = useState(false);
   const [resendIn, setResendIn] = useState(0);
@@ -146,9 +146,8 @@ export default function Login() {
         const lastId = await AsyncStorage.getItem('last_login_id');
         if (lastId && (/^\d{3,4}$/.test(lastId) || lastId.toLowerCase() === 'superadmin')) {
           setEmployeeId(lastId);
+          setOtpId(lastId);
         }
-        const lastMobile = await AsyncStorage.getItem('last_login_mobile');
-        if (lastMobile) setMobile(lastMobile);
       } catch {}
     })();
     return () => { if (resendTimerRef.current) clearInterval(resendTimerRef.current); };
@@ -214,11 +213,15 @@ export default function Login() {
 
   const handleSendOtp = async () => {
     setErrorMessage('');
-    const m = mobile.trim();
-    if (!m) { setErrorMessage('Enter your registered mobile number'); return; }
+    const id = otpId.trim();
+    if (!id) { setErrorMessage('Enter your Employee ID'); return; }
+    if (id.toLowerCase() !== 'superadmin' && !/^\d{3,4}$/.test(id)) {
+      setErrorMessage('Employee ID must be 3 to 4 digits (numbers only)');
+      return;
+    }
     setOtpLoading(true);
     try {
-      const res = await authAPI.requestOtp(m);
+      const res = await authAPI.requestOtp(id);
       setOtpInfo(res.data);
       setOtpStep('enter-code');
       startResendTimer(45);
@@ -236,14 +239,14 @@ export default function Login() {
     setOtpLoading(true);
     try {
       resetLogoutFlag();
-      const res = await authAPI.verifyOtp(mobile.trim(), otpCode.trim());
+      const res = await authAPI.verifyOtp(otpId.trim(), otpCode.trim());
       if (res.data?.must_change_password) {
         setPendingUser(res.data.user);
         setShowPasswordChangeModal(true);
         setOtpLoading(false);
         return;
       }
-      await finalizeLogin(res.data.user, res.data?.session_policy, mobile.trim());
+      await finalizeLogin(res.data.user, res.data?.session_policy, otpId.trim());
     } catch (error: any) {
       setErrorMessage(error.response?.data?.detail || 'Verification failed. Please try again.');
     } finally {
@@ -573,7 +576,7 @@ export default function Login() {
                 testID="mode-otp"
                 data-testid="mode-otp"
               >
-                <Text style={[styles.modeBtnText, loginMode === 'otp' && styles.modeBtnTextActive]}>Mobile OTP</Text>
+                <Text style={[styles.modeBtnText, loginMode === 'otp' && styles.modeBtnTextActive]}>WhatsApp OTP</Text>
               </TouchableOpacity>
             </View>
 
@@ -669,22 +672,28 @@ export default function Login() {
               </>
             ) : (
               <>
-                {otpStep === 'enter-mobile' ? (
+                {otpStep === 'enter-id' ? (
                   <>
                     <View style={styles.inputContainer}>
-                      <Ionicons name="call-outline" size={22} color={Colors.textPrimary} />
+                      <Ionicons name="person-outline" size={22} color={Colors.textPrimary} />
                       <TextInput
                         style={styles.input}
-                        placeholder="Mobile number (e.g. +9715XXXXXXXX)"
+                        placeholder="Your Employee ID"
                         placeholderTextColor={Colors.textDisabled}
-                        value={mobile}
-                        onChangeText={(t) => { setMobile(t); setErrorMessage(''); }}
-                        keyboardType="phone-pad"
+                        value={otpId}
+                        onChangeText={(t) => {
+                          const cleaned = t.replace(/[^0-9]/g, '');
+                          if (t.toLowerCase().startsWith('s') || otpId.toLowerCase().startsWith('s')) setOtpId(t);
+                          else setOtpId(cleaned.slice(0, 4));
+                          setErrorMessage('');
+                        }}
+                        keyboardType="default"
                         autoCapitalize="none"
+                        maxLength={10}
                         editable={!otpLoading}
                         onSubmitEditing={handleSendOtp}
-                        testID="otp-mobile-input"
-                        data-testid="otp-mobile-input"
+                        testID="otp-id-input"
+                        data-testid="otp-id-input"
                       />
                     </View>
                     <TouchableOpacity
@@ -696,7 +705,7 @@ export default function Login() {
                     >
                       {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Send Code via WhatsApp</Text>}
                     </TouchableOpacity>
-                    <Text style={styles.otpHint}>We'll WhatsApp a 6-digit code to your registered number.</Text>
+                    <Text style={styles.otpHint}>We'll WhatsApp a 6-digit code to your official number on file (personal if none).</Text>
                   </>
                 ) : (
                   <>
@@ -734,8 +743,8 @@ export default function Login() {
                       {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Verify & Sign In</Text>}
                     </TouchableOpacity>
                     <View style={styles.otpActionsRow}>
-                      <TouchableOpacity onPress={() => { setOtpStep('enter-mobile'); setOtpCode(''); setErrorMessage(''); }} testID="otp-change-number">
-                        <Text style={styles.otpLink}>Change number</Text>
+                      <TouchableOpacity onPress={() => { setOtpStep('enter-id'); setOtpCode(''); setErrorMessage(''); }} testID="otp-change-number">
+                        <Text style={styles.otpLink}>Change ID</Text>
                       </TouchableOpacity>
                       <TouchableOpacity onPress={handleSendOtp} disabled={resendIn > 0 || otpLoading} testID="otp-resend">
                         <Text style={[styles.otpLink, resendIn > 0 && styles.otpLinkDisabled]}>

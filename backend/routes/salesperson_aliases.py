@@ -61,21 +61,30 @@ def _norm_branch(b) -> str:
     return " ".join(str(b or "").upper().split())
 
 
-def _lev_le1(a: str, b: str) -> bool:
-    """pt.176 — True when strings differ by AT MOST one edit (insert/delete/sub)."""
+def _lev_le(a: str, b: str, k: int) -> bool:
+    """pt.177 — True when the edit-distance (insert/delete/substitute) between a
+    and b is AT MOST k. Bounded DP with an early row-exit; k is small (1–2)."""
     la, lb = len(a), len(b)
-    if abs(la - lb) > 1:
+    if abs(la - lb) > k:
         return False
-    i = 0
-    while i < min(la, lb) and a[i] == b[i]:
-        i += 1
-    if i == min(la, lb):
-        return True  # equal, or one is a prefix of the other (single trailing edit)
-    if la == lb:
-        return a[i + 1:] == b[i + 1:]          # substitution
-    if la < lb:
-        return a[i:] == b[i + 1:]              # insertion in b
-    return a[i + 1:] == b[i:]                   # deletion in b
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        cur = [i] + [0] * lb
+        row_best = cur[0]
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if cur[j] < row_best:
+                row_best = cur[j]
+        if row_best > k:
+            return False
+        prev = cur
+    return prev[lb] <= k
+
+
+def _lev_le1(a: str, b: str) -> bool:
+    """Kept for back-compat — True when a and b differ by at most one edit."""
+    return _lev_le(a, b, 1)
 
 
 async def _sales_name_branches() -> dict:
@@ -92,25 +101,35 @@ async def _sales_name_branches() -> dict:
 
 
 def _typo_suggestion(sp_name: str, sp_branches: set, emp_dir: list):
-    """pt.176 — SAME-BRANCH single-character typo match (e.g. 'JANCY IQBAL' →
-    'JANCY IQUBAL'). HIGH only when EXACTLY ONE active employee in the same
-    branch shares the first name and is within edit-distance 1 of the full name
-    (min length 5, to avoid short-name false merges)."""
+    """pt.177 — SAME-BRANCH fuzzy match for a sales name that has no exact/subset
+    link. Catches two POS-data quirks, and only when EXACTLY ONE active employee
+    in the same branch qualifies (so two distinct people are never merged):
+      (a) SMALL TYPOS on a shared first name — edit-distance ≤1 on short names
+          (len 5-6) and ≤2 on longer names (len ≥7), e.g. 'JANCY IQBAL' →
+          'JANCY IQUBAL', 'PRADEEP KUMAR UDYAVARA' → 'PRADEEP KUMAR UDYANVARA'.
+      (b) SWAPPED / REORDERED name parts — identical word set in a different
+          order, e.g. 'IQBAL JANCY' → 'JANCY IQBAL'."""
     sp_norm = normalize_person_name(sp_name)
     sp_first = _first_token(sp_name)
-    if not sp_norm or not sp_first or not sp_branches or len(sp_norm) < 5:
+    if not sp_norm or not sp_first or not sp_branches:
         return None, "none"
+    sp_tokset = frozenset(sp_norm.split())
     cands = []
     for e in emp_dir:
         eb = _norm_branch(e.get("branch_id"))
         if not eb or eb not in sp_branches:
             continue
-        if _first_token(e["name"]) != sp_first:
-            continue
         en = normalize_person_name(e["name"])
-        if en == sp_norm:
+        if not en or en == sp_norm:
             continue
-        if _lev_le1(sp_norm, en):
+        matched = False
+        # (b) swapped / reordered name parts — same word set, different order.
+        if len(sp_tokset) >= 2 and sp_tokset == frozenset(en.split()):
+            matched = True
+        # (a) small typo sharing the first name.
+        elif _first_token(e["name"]) == sp_first and len(sp_norm) >= 5:
+            matched = _lev_le(sp_norm, en, 2 if len(sp_norm) >= 7 else 1)
+        if matched:
             cands.append(e)
     if len(cands) == 1:
         return {"employee_id": cands[0]["employee_id"], "name": cands[0]["name"]}, "high"

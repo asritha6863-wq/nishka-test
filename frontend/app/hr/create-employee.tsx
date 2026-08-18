@@ -93,6 +93,10 @@ interface FormData {
   work_email: string;
   mobile_country_code: string;
   mobile_number: string;
+  official_mobile_country_code: string;
+  official_mobile: string;
+  personal_mobile_country_code: string;
+  personal_mobile: string;
   alternate_country_code: string;
   alternate_phone: string;
   date_of_birth: string;
@@ -206,6 +210,10 @@ const initialFormData: FormData = {
   work_email: '',
   mobile_country_code: '+971',
   mobile_number: '',
+  official_mobile_country_code: '+971',
+  official_mobile: '',
+  personal_mobile_country_code: '+971',
+  personal_mobile: '',
   alternate_country_code: '+971',
   alternate_phone: '',
   date_of_birth: '',
@@ -685,6 +693,8 @@ export default function CreateEmployeePage() {
     try {
       // Combine phone numbers with country codes
       const fullMobile = `${formData.mobile_country_code}${formData.mobile_number}`;
+      const fullOfficialMobile = formData.official_mobile ? `${formData.official_mobile_country_code}${formData.official_mobile}` : '';
+      const fullPersonalMobile = formData.personal_mobile ? `${formData.personal_mobile_country_code}${formData.personal_mobile}` : '';
       const fullAlternate = formData.alternate_phone ? `${formData.alternate_country_code}${formData.alternate_phone}` : '';
       const fullEmergency = formData.emergency_contact_phone ? `${formData.emergency_country_code}${formData.emergency_contact_phone}` : '';
       
@@ -722,6 +732,8 @@ export default function CreateEmployeePage() {
         personal_email: formData.personal_email,
         work_email: formData.work_email,
         mobile_number: fullMobile,
+        official_mobile: fullOfficialMobile,
+        personal_mobile: fullPersonalMobile,
         alternate_phone: fullAlternate,
         date_of_birth: convertToStorageFormat(formData.date_of_birth),
         gender: formData.gender,
@@ -899,6 +911,7 @@ export default function CreateEmployeePage() {
               selectedValue={selectedCode}
               onValueChange={(value) => updateField(codeField, value)}
               style={styles.codePicker}
+              testID={`picker-${codeField}`}
               data-testid={`picker-${codeField}`}
             >
               {COUNTRY_CODES.map((c) => (
@@ -916,6 +929,7 @@ export default function CreateEmployeePage() {
             onChangeText={(value) => updateField(numberField, value.replace(/\D/g, ''))}
             placeholderTextColor={Colors.textDisabled}
             keyboardType="phone-pad"
+            testID={`input-${numberField}`}
             data-testid={`input-${numberField}`}
           />
         </View>
@@ -1047,6 +1061,9 @@ export default function CreateEmployeePage() {
       {renderInput('Personal Email', 'personal_email', { keyboardType: 'email-address' })}
       
       {renderPhoneInput('Mobile Number', 'mobile_country_code', 'mobile_number', true)}
+      {renderPhoneInput('Official Mobile (Company)', 'official_mobile_country_code', 'official_mobile')}
+      {renderPhoneInput('Personal Mobile', 'personal_mobile_country_code', 'personal_mobile')}
+      <Text style={styles.phoneHint}>WhatsApp login codes are sent to the Official Mobile first, then Personal if none is set.</Text>
       {renderPhoneInput('Alternate Phone', 'alternate_country_code', 'alternate_phone')}
       
       {renderDateInput('Date of Birth', 'date_of_birth')}

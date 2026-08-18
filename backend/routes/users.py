@@ -91,6 +91,8 @@ def validate_all_phones(data: dict) -> list:
     errors = []
     phone_fields = {
         'mobile_number': 'Mobile Number',
+        'official_mobile': 'Official Mobile',
+        'personal_mobile': 'Personal Mobile',
         'alternate_phone': 'Alternate Phone',
         'emergency_contact_phone': 'Emergency Contact Phone',
         'emergency_contact_number': 'Emergency Contact Number',
@@ -168,6 +170,8 @@ class EmployeeCreateFull(BaseModel):
     personal_email: Optional[str] = None
     work_email: str
     mobile_number: str
+    official_mobile: Optional[str] = None
+    personal_mobile: Optional[str] = None
     alternate_phone: Optional[str] = None
     mobile_country_code: Optional[str] = None
     alternate_country_code: Optional[str] = None
@@ -368,6 +372,8 @@ class UserUpdate(BaseModel):
     reviewer_3: Optional[str] = None
     # Personal details
     mobile_number: Optional[str] = None
+    official_mobile: Optional[str] = None
+    personal_mobile: Optional[str] = None
     date_of_birth: Optional[str] = None
     gender: Optional[str] = None
     nationality: Optional[str] = None

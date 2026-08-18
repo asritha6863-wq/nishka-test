@@ -316,7 +316,7 @@ export default function UserDetailPage() {
   
   // Inline edit modal
   const [editVisible, setEditVisible] = useState(false);
-  const [editForm, setEditForm] = useState<any>({ name: '', email: '', role: '', department: '', branch_id: '', designation: '', reviewer_1: '', reviewer_2: '', reviewer_3: '', mobile_number: '', date_of_birth: '', gender: '', nationality: '', blood_group: '', address: '', emergency_contact_name: '', emergency_contact_number: '', passport_number: '', passport_expiry: '', passport_issue_date: '', visa_number: '', visa_expiry: '', visa_issue_date: '', emirates_id: '', emirates_id_expiry: '', emirates_id_issue_date: '', date_of_joining: '' });
+  const [editForm, setEditForm] = useState<any>({ name: '', email: '', role: '', department: '', branch_id: '', designation: '', reviewer_1: '', reviewer_2: '', reviewer_3: '', mobile_number: '', official_mobile: '', personal_mobile: '', date_of_birth: '', gender: '', nationality: '', blood_group: '', address: '', emergency_contact_name: '', emergency_contact_number: '', passport_number: '', passport_expiry: '', passport_issue_date: '', visa_number: '', visa_expiry: '', visa_issue_date: '', emirates_id: '', emirates_id_expiry: '', emirates_id_issue_date: '', date_of_joining: '' });
   const [departments, setDepartments] = useState<string[]>([]);
   const [branches, setBranches] = useState<{branch_id: string; name: string}[]>([]);
   const [allUsers, setAllUsers] = useState<{employee_id: string; name: string; role: string}[]>([]);
@@ -331,7 +331,7 @@ export default function UserDetailPage() {
       department: u.department || '', branch_id: u.branch_id || '',
       designation: u.designation || '',
       reviewer_1: u.reviewer_1 || '', reviewer_2: u.reviewer_2 || '', reviewer_3: u.reviewer_3 || '',
-      mobile_number: u.mobile_number || '', date_of_birth: isoToDDMMYYYY(u.date_of_birth),
+      mobile_number: u.mobile_number || '', official_mobile: u.official_mobile || '', personal_mobile: u.personal_mobile || '', date_of_birth: isoToDDMMYYYY(u.date_of_birth),
       gender: u.gender || '', nationality: u.nationality || '',
       blood_group: u.blood_group || '', address: u.address || '',
       emergency_contact_name: u.emergency_contact_name || '',
@@ -498,6 +498,7 @@ export default function UserDetailPage() {
           <TouchableOpacity 
             onPress={openEdit}
             style={styles.editButton}
+            testID="edit-profile-btn"
             data-testid="edit-profile-btn"
           >
             <Ionicons name="create-outline" size={24} color={Colors.primary} />
@@ -534,6 +535,8 @@ export default function UserDetailPage() {
             {renderField('Full Name', userDetails.name)}
             {renderField('Email', userDetails.work_email || userDetails.email)}
             {renderField('Mobile', userDetails.mobile_number)}
+            {renderField('Official Mobile', (userDetails as any).official_mobile)}
+            {renderField('Personal Mobile', (userDetails as any).personal_mobile)}
             {renderField('Date of Birth', formatDate(userDetails.date_of_birth))}
             {renderField('Gender', userDetails.gender)}
             {renderField('Nationality', userDetails.nationality)}
@@ -607,6 +610,9 @@ export default function UserDetailPage() {
               )}
               <SearchableDropdown label="Designation" options={(mastersData.designation || []).map(d => ({label: d, value: d}))} selectedValue={editForm.designation} onSelect={v => setEditForm({...editForm, designation: v})} placeholder="-- Select Designation --" testID="edit-designation" />
               <PhoneInput label="Mobile Number" value={editForm.mobile_number} onChange={v => setEditForm({...editForm, mobile_number: v})} />
+              <PhoneInput label="Official Mobile (Company)" value={editForm.official_mobile} onChange={v => setEditForm({...editForm, official_mobile: v})} />
+              <PhoneInput label="Personal Mobile" value={editForm.personal_mobile} onChange={v => setEditForm({...editForm, personal_mobile: v})} />
+              <Text style={{ fontSize: 11, color: '#8a6d3b', marginBottom: 6 }}>WhatsApp login codes go to the Official Mobile first, then Personal if none is set.</Text>
 
               {/* Personal Details */}
               <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.primary, marginTop: 20, marginBottom: 4 }}>Personal Details</Text>

@@ -384,6 +384,8 @@ async function viewEmployee(eid) {
       ['Email', u.email||u.work_email],
       ['Personal Email', u.personal_email],
       ['Mobile', u.mobile_number],
+      ['Official Mobile', u.official_mobile],
+      ['Personal Mobile', u.personal_mobile],
     ]);
 
     // Employment
@@ -573,6 +575,8 @@ function showCreateEmployeeForm() {
   const _relListAdd = ['Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say'];
   const _langListAdd = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
   html += '<div class="form-row"><div class="form-group"><label>Mobile *</label><div style="display:flex;gap:4px"><select id="emp-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-mobile_number" style="flex:1"></div></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Official Mobile (Company)</label><div style="display:flex;gap:4px"><select id="emp-official_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-official_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Personal Mobile</label><div style="display:flex;gap:4px"><select id="emp-personal_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-personal_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
+  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px">WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
   html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label>'+_dateField('emp-date_of_birth','')+'</div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option>'+_gAdd.map(g=>'<option>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" type="email" placeholder="name@personal.com"></div><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="emp-alt_phone_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-alternate_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option>'+_mStat.map(s=>'<option>'+s+'</option>').join('')+'</select></div></div>';
   
@@ -698,7 +702,7 @@ async function autoGenerateEmpId() {
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
@@ -725,6 +729,11 @@ async function submitCreateEmployee() {
   if(ccElAdd && body.mobile_number) {
     body.mobile_number = ccElAdd.value + body.mobile_number.replace(/[^0-9]/g,'');
   }
+  // Compose official & personal mobiles with country code (OTP delivery numbers)
+  const offCcElAdd = document.getElementById('emp-official_mobile_cc');
+  if(offCcElAdd && body.official_mobile) body.official_mobile = offCcElAdd.value + body.official_mobile.replace(/[^0-9]/g,'');
+  const perCcElAdd = document.getElementById('emp-personal_mobile_cc');
+  if(perCcElAdd && body.personal_mobile) body.personal_mobile = perCcElAdd.value + body.personal_mobile.replace(/[^0-9]/g,'');
   // Compose alternate phone with country code
   const altCcEl = document.getElementById('emp-alt_phone_cc');
   const altPhEl = document.getElementById('emp-alternate_phone');
@@ -869,6 +878,15 @@ async function editEmployee(eid) {
   
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Mobile Number</label><div style="display:flex;gap:4px"><select id="edit-mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_mobCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-mobile_number" value="'+_mobNum+'" style="flex:1"></div></div><div class="form-group"><label>Date of Birth</label>'+_dateField('edit-date_of_birth', u.date_of_birth_iso)+'</div></div>';
+  // Parse existing official & personal mobiles: detect country code
+  let _offCC = '+971', _offNum = u.official_mobile || '';
+  for(const cc of _ccList) { if(_offNum.startsWith(cc.code)) { _offCC = cc.code; _offNum = _offNum.slice(cc.code.length); break; } }
+  _offNum = _offNum.replace(/[^0-9]/g,'');
+  let _perCC = '+971', _perNum = u.personal_mobile || '';
+  for(const cc of _ccList) { if(_perNum.startsWith(cc.code)) { _perCC = cc.code; _perNum = _perNum.slice(cc.code.length); break; } }
+  _perNum = _perNum.replace(/[^0-9]/g,'');
+  html += '<div class="form-row"><div class="form-group"><label>Official Mobile (Company)</label><div style="display:flex;gap:4px"><select id="edit-official_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_offCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-official_mobile" value="'+_offNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Personal Mobile</label><div style="display:flex;gap:4px"><select id="edit-personal_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_perCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-personal_mobile" value="'+_perNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
+  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px">WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
   // Parse existing alternate phone: detect country code
   let _altCC = '+971', _altNum = u.alternate_phone || '';
   for(const cc of _ccList) { if(_altNum.startsWith(cc.code)) { _altCC = cc.code; _altNum = _altNum.slice(cc.code.length); break; } }
@@ -1004,7 +1022,7 @@ async function submitEditEmployee(eid) {
     } catch(e) { alert('Picture upload error: '+e.message); }
   }
   
-  const fields = ['first_name','middle_name','last_name','email','personal_email','designation','role','branch_id','department','mobile_number','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
+  const fields = ['first_name','middle_name','last_name','email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('edit-'+f);
@@ -1060,6 +1078,11 @@ async function submitEditEmployee(eid) {
   if(ccEl && body.mobile_number) {
     body.mobile_number = ccEl.value + body.mobile_number.replace(/[^0-9]/g,'');
   }
+  // Compose official & personal mobiles with country code (OTP delivery numbers)
+  const offCcEditEl = document.getElementById('edit-official_mobile_cc');
+  if(offCcEditEl && body.official_mobile) body.official_mobile = offCcEditEl.value + body.official_mobile.replace(/[^0-9]/g,'');
+  const perCcEditEl = document.getElementById('edit-personal_mobile_cc');
+  if(perCcEditEl && body.personal_mobile) body.personal_mobile = perCcEditEl.value + body.personal_mobile.replace(/[^0-9]/g,'');
   // Compose alternate phone with country code
   const altCcEditEl = document.getElementById('edit-alt_phone_cc');
   const altPhEditEl = document.getElementById('edit-alternate_phone');
