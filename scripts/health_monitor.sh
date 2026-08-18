@@ -1,7 +1,7 @@
 #!/bin/bash
 # Health monitor script - checks if frontend is responding and restarts if needed
 
-PREVIEW_URL="https://employee-mgmt-suite-3.preview.emergentagent.com"
+PREVIEW_URL="https://stock-turn-coverage.preview.emergentagent.com"
 MAX_RETRIES=3
 RETRY_COUNT=0
 

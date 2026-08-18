@@ -484,10 +484,12 @@ function _stvRender() {
       <input type="file" id="stv-file" accept=".xlsx" style="display:none" onchange="_stvUpload(this)">
       <button onclick="_stvBulkPick()" data-testid="stv-bulk-upload-btn" style="padding:8px 16px;border:1px solid #C7D2FE;border-radius:6px;background:#EEF2FF;color:#4338CA;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-layer-group" style="margin-right:5px"></i>Bulk Upload (many files/days)</button>
       <input type="file" id="stv-bulk-file" accept=".xlsx" multiple style="display:none" onchange="_stvBulkUpload(this)">
+      <button onclick="_stvCoverageOpen()" data-testid="stv-coverage-btn" title="Per-day grid showing which branches still miss a Gold or Diamond file" style="padding:8px 16px;border:1px solid #A7F3D0;border-radius:6px;background:#ECFDF5;color:#047857;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-table-cells" style="margin-right:5px"></i>Coverage</button>
       <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
       <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px"><b>Smart upload:</b> both Single &amp; Bulk auto-read the <b>branch</b> and <b>stock date</b> from <b>inside each file</b> (the report's own header — branch address + "Report From :- date"), falling back to the filename and then the Branch/Stock&nbsp;Date pickers above. The Diamond/Gold type is read from the file's contents. Drop a day's Diamond + Gold files, or a whole week, at once — the preview shows the detected branch &amp; date (marked <b>auto</b>) so you can confirm before saving.</div>
     </div>
     <div id="stv-preview" data-testid="stv-preview"></div>
+    <div id="stv-coverage" data-testid="stv-coverage"></div>
   `;
   html += _stMissingDaysHtml();
   html += _stvTargetMissHtml((_stv_data && _stv_data.target_misses) || [], false);
@@ -795,6 +797,62 @@ function _stDaysBetween(isoA, isoB) {
     const a = new Date(isoA + 'T00:00:00'), b = new Date(isoB + 'T00:00:00');
     return Math.round((a - b) / 86400000);
   } catch (e) { return 0; }
+}
+async function _stvCoverageOpen() {
+  const el = document.getElementById('stv-coverage');
+  if (!el) return;
+  el.innerHTML = '<div style="text-align:center;color:#64748B;font-size:12px;padding:14px">Loading coverage…</div>';
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from || '', to_date: _st_to || '', days: '31' });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/coverage?' + p.toString());
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    el.innerHTML = _stvCoverageHtml(data);
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    el.innerHTML = '<div style="color:#B91C1C;font-size:12px;padding:10px">Could not load coverage: ' + (e.message || e) + '</div>';
+  }
+}
+function _stvCoverageClose() {
+  const el = document.getElementById('stv-coverage'); if (el) el.innerHTML = '';
+}
+function _stvCovDot(status, letter) {
+  let bg = '#E2E8F0', fg = '#94A3B8', title = 'not expected';
+  if (status === 'ok') { bg = '#DCFCE7'; fg = '#15803D'; title = 'uploaded'; }
+  else if (status === 'missing') { bg = '#FEE2E2'; fg = '#B91C1C'; title = 'missing'; }
+  return '<span title="' + letter + ' — ' + title + '" style="display:inline-block;min-width:18px;text-align:center;font-size:10px;font-weight:800;border-radius:4px;padding:1px 4px;margin:0 1px;background:' + bg + ';color:' + fg + '">' + letter + '</span>';
+}
+function _stvCoverageHtml(data) {
+  const branches = data.branches || [];
+  const rows = data.rows || [];
+  if (!branches.length || !rows.length) {
+    return '<div data-testid="stv-coverage-panel" style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:14px;margin-bottom:14px;font-size:12px;color:#64748B"><b style="color:#1A1A2E">Upload coverage</b> · No uploaded data in this period yet. <button onclick="_stvCoverageClose()" data-testid="stv-coverage-close" style="float:right;border:none;background:none;color:#64748B;cursor:pointer;font-size:14px">✕</button></div>';
+  }
+  let head = '<th style="position:sticky;left:0;background:#F8FAFC;text-align:left;padding:6px 8px;font-size:11px;color:#475569;border-bottom:1px solid #E5E7EB">Date</th>';
+  branches.forEach(function (b) {
+    head += '<th style="padding:6px 8px;font-size:11px;color:#1A1A2E;border-bottom:1px solid #E5E7EB;white-space:nowrap" title="G = Gold, D = Diamond">' + b.branch + '</th>';
+  });
+  let body = '';
+  rows.forEach(function (r) {
+    let tds = '<td style="position:sticky;left:0;background:#fff;padding:5px 8px;font-size:11px;font-weight:700;color:#334155;border-bottom:1px solid #F1F5F9;white-space:nowrap">' + r.display + '</td>';
+    branches.forEach(function (b) {
+      const c = (r.cells || {})[b.branch] || { gold: 'na', studded: 'na' };
+      tds += '<td data-testid="stv-cov-' + b.branch + '-' + r.date + '" style="text-align:center;padding:4px 6px;border-bottom:1px solid #F1F5F9;white-space:nowrap">' + _stvCovDot(c.gold, 'G') + _stvCovDot(c.studded, 'D') + '</td>';
+    });
+    body += '<tr>' + tds + '</tr>';
+  });
+  const legend = '<span style="margin-right:12px">' + _stvCovDot('ok', 'G') + _stvCovDot('ok', 'D') + ' uploaded</span>'
+    + '<span style="margin-right:12px">' + _stvCovDot('missing', 'G') + ' missing</span>'
+    + '<span>' + _stvCovDot('na', 'G') + ' not expected</span>';
+  return '<div data-testid="stv-coverage-panel" style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">'
+    + '<div style="font-size:13px;font-weight:800;color:#1A1A2E"><i class="fas fa-table-cells" style="margin-right:6px;color:#047857"></i>Upload coverage · ' + (data.from_display || '') + ' → ' + (data.to_display || '') + '</div>'
+    + '<div style="font-size:12px;color:' + (data.total_missing ? '#B91C1C' : '#15803D') + ';font-weight:700">' + (data.total_missing ? (data.total_missing + ' cell(s) missing (' + data.gold_missing + ' Gold, ' + data.studded_missing + ' Diamond)') : 'All expected files present') + '</div>'
+    + '<button onclick="_stvCoverageClose()" data-testid="stv-coverage-close" style="margin-left:auto;border:none;background:none;color:#64748B;cursor:pointer;font-size:16px">✕</button>'
+    + '</div>'
+    + '<div style="font-size:11px;color:#64748B;margin-bottom:8px">' + legend + '</div>'
+    + '<div style="overflow:auto;max-height:460px;border:1px solid #F1F5F9;border-radius:8px"><table style="border-collapse:collapse;width:100%"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+    + '</div>';
 }
 function _stvLayoutBadge(layout) {
   const isGold = layout === 'gold_summary';

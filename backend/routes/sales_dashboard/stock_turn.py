@@ -3176,6 +3176,95 @@ async def daily_stock_missing_days(
     }
 
 
+@router.get("/stock-turn/daily-stock/coverage")
+async def daily_stock_coverage(
+    employee_id: str = Query(...),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    days: int = Query(31, ge=1, le=400),
+):
+    """pt.182 — Import Summary / Coverage grid. For each in-scope branch and each
+    day in the window, report whether the Gold and the Diamond(studded) file was
+    uploaded: 'ok' (present), 'missing' (expected but absent, on/after the
+    branch's first-ever upload) or 'na' (never expected / before first upload).
+    Powers the per-day grid so gaps are visible at a glance. Variant-spelling
+    robust; period-aligned when from/to given (else last `days`)."""
+    from datetime import date as _date
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None:
+        canon_names = sorted(final)
+    else:
+        names = {normalize_branch(n) for n in await db[DAILY_STOCK_COL].distinct("branch") if n}
+        names.discard("")
+        canon_names = sorted(names)
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    yesterday = today - timedelta(days=1)
+    to_day = yesterday
+    from_day = today - timedelta(days=days)
+    if from_date:
+        try:
+            from_day = _date.fromisoformat(str(from_date)[:10])
+        except ValueError:
+            pass
+    if to_date:
+        try:
+            to_day = min(_date.fromisoformat(str(to_date)[:10]), yesterday)
+        except ValueError:
+            pass
+    if (to_day - from_day).days > 400:
+        from_day = to_day - timedelta(days=400)
+    window = [from_day + timedelta(days=i) for i in range((to_day - from_day).days + 1)] if to_day >= from_day else []
+
+    gold_codes = list(GOLD_CODES)
+    studded_codes = list(STUDDED_CODES)
+    branches_meta = []
+    branch_data = {}
+    for b in canon_names:
+        bvar = get_all_variants(b) or [b]
+        gold_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": {"$in": bvar}, "article_type": {"$in": gold_codes}}) if d}
+        studded_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": {"$in": bvar}, "article_type": {"$in": studded_codes}}) if d}
+        have_any = gold_dates | studded_dates
+        if not have_any:
+            continue  # branch never uploaded — omit from the grid
+        branch_data[b] = {
+            "gold": gold_dates, "studded": studded_dates,
+            "expects_gold": bool(gold_dates), "expects_studded": bool(studded_dates),
+            "start": min(have_any),
+        }
+        branches_meta.append({
+            "branch": b, "expects_gold": bool(gold_dates), "expects_studded": bool(studded_dates),
+            "first_date": min(have_any), "first_display": _iso_to_ddmmyyyy(min(have_any)),
+        })
+
+    rows = []
+    tot_gold_missing = tot_studded_missing = 0
+    for d in sorted(window, reverse=True):
+        iso = d.isoformat()
+        cells = {}
+        for b in branch_data:
+            bd = branch_data[b]
+            before = iso < bd["start"]
+            g = "na" if (not bd["expects_gold"] or before) else ("ok" if iso in bd["gold"] else "missing")
+            s = "na" if (not bd["expects_studded"] or before) else ("ok" if iso in bd["studded"] else "missing")
+            if g == "missing":
+                tot_gold_missing += 1
+            if s == "missing":
+                tot_studded_missing += 1
+            cells[b] = {"gold": g, "studded": s}
+        rows.append({"date": iso, "display": _iso_to_ddmmyyyy(iso), "cells": cells})
+
+    return {
+        "from": from_day.isoformat(), "to": to_day.isoformat(),
+        "from_display": _iso_to_ddmmyyyy(from_day.isoformat()),
+        "to_display": _iso_to_ddmmyyyy(to_day.isoformat()),
+        "branches": branches_meta,
+        "rows": rows,
+        "gold_missing": tot_gold_missing, "studded_missing": tot_studded_missing,
+        "total_missing": tot_gold_missing + tot_studded_missing,
+    }
+
+
+
 @router.get("/stock-turn/daily-stock/scrap")
 async def list_scrap_snapshots(
     employee_id: str = Query(...),
