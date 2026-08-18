@@ -2867,6 +2867,16 @@ async def stock_turn_value_report(
                 "snapshot_days": t_days, "has_stock": t_days > 0,
             })
         types_out.sort(key=lambda x: _PTYPE_ORDER.get(x["type"], 99))
+        # pt.185 — Proposal-vs-Actual sparkline: daily closing stock across the
+        # month (value for studded, weight for gold) for a small trend line vs the
+        # flat proposal reference. Small payload (≤ one point per uploaded day).
+        _series = []
+        for _sd in sorted(by_date.keys()):
+            _bd = by_date[_sd]
+            _series.append({
+                "date": _sd,
+                "v": round(_bd["value"], 2) if basis == "value" else round(_bd["wt"], 3),
+            })
         per_branch.setdefault(b, []).append({
             "code": code, "category": _cat_label(code), "basis": basis,
             "unit": "AED" if basis == "value" else "g",
@@ -2887,6 +2897,7 @@ async def stock_turn_value_report(
             "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
+            "series": _series,
             "types": types_out,
             **weight_block,
         })
@@ -3631,6 +3642,8 @@ async def clear_scrap_for_branch(
     final, _ = await _stock_scope(employee_id, None)
     if final is not None and b not in final:
         raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    # pt.185 — capture the docs BEFORE deleting so the UI can offer a one-tap UNDO.
+    removed = await db[STOCK_SCRAP_COL].find({"branch": b}, {"_id": 0}).to_list(None)
     res = await db[STOCK_SCRAP_COL].delete_many({"branch": b})
     if res.deleted_count:
         try:
@@ -3647,7 +3660,35 @@ async def clear_scrap_for_branch(
         except Exception:
             pass
     _clear_stock_turn_cache()
-    return {"success": True, "branch": b, "deleted": res.deleted_count}
+    return {"success": True, "branch": b, "deleted": res.deleted_count, "removed": removed}
+
+
+@router.post("/stock-turn/daily-stock/scrap/restore")
+async def restore_scrap_for_branch(
+    employee_id: str = Query(...),
+    payload: dict = Body(...),
+):
+    """pt.185 — UNDO a scrap "clear": re-insert the exact docs returned by the
+    clear call. Same permission + scope rules as clear."""
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to restore old-gold.")
+    docs = payload.get("docs") or []
+    if not isinstance(docs, list) or not docs:
+        return {"success": True, "restored": 0}
+    branches = {normalize_branch(d.get("branch") or "") for d in docs if isinstance(d, dict)}
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and not branches.issubset(set(final)):
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    clean = []
+    for d in docs:
+        if not isinstance(d, dict):
+            continue
+        d.pop("_id", None)
+        clean.append(d)
+    if clean:
+        await db[STOCK_SCRAP_COL].insert_many(clean)
+    _clear_stock_turn_cache()
+    return {"success": True, "restored": len(clean)}
 
 
 

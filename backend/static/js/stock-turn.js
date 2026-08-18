@@ -563,7 +563,7 @@ function _stvRender() {
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B" data-testid="stv-proposed-${b.branch}-${cat.code}">${proposed}</td>
         <td style="padding:8px 12px;font-weight:700;color:#1A1A2E" data-testid="stv-current-${b.branch}-${cat.code}">${current}</td>
-        <td style="padding:8px 12px;color:#64748B" data-testid="stv-avg-${b.branch}-${cat.code}">${avgStock}</td>
+        <td style="padding:8px 12px;color:#64748B" data-testid="stv-avg-${b.branch}-${cat.code}">${avgStock}${_stvSparkline(cat)}</td>
         <td style="padding:8px 12px" data-testid="stv-diff-${b.branch}-${cat.code}">${diffCell}</td>
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}${prevNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
@@ -1069,6 +1069,36 @@ function _stMissingDaysHtml() {
     + cards + '</div>';
 }
 
+// pt.185 — Proposal-vs-Actual sparkline: a tiny inline SVG plotting the daily
+// closing stock across the month (line) against the flat proposal (dashed).
+// Green when the latest actual sits at/above proposal, red when below.
+function _stvSparkline(cat) {
+  const s = (cat && cat.series) || [];
+  if (s.length < 2) return '';
+  const isVal = cat.basis === 'value';
+  const prop = isVal ? (cat.proposal_val || 0) : (cat.proposal_wt || 0);
+  const vals = s.map(function (p) { return p.v; });
+  const W = 96, H = 26, PAD = 3;
+  let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+  if (prop > 0) { lo = Math.min(lo, prop); hi = Math.max(hi, prop); }
+  if (hi === lo) { hi = lo + 1; }
+  const x = function (i) { return PAD + (i * (W - 2 * PAD) / (s.length - 1)); };
+  const y = function (v) { return H - PAD - ((v - lo) / (hi - lo)) * (H - 2 * PAD); };
+  const pts = s.map(function (p, i) { return x(i).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ');
+  const last = vals[vals.length - 1];
+  const above = prop > 0 && last >= prop;
+  const lineCol = prop > 0 ? (above ? '#15803D' : '#B91C1C') : '#64748B';
+  let svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" style="display:block;margin-top:3px" data-testid="stv-spark-' + cat.code + '">';
+  if (prop > 0) {
+    const py = y(prop).toFixed(1);
+    svg += '<line x1="' + PAD + '" y1="' + py + '" x2="' + (W - PAD) + '" y2="' + py + '" stroke="#94A3B8" stroke-width="1" stroke-dasharray="3,2"/>';
+  }
+  svg += '<polyline points="' + pts + '" fill="none" stroke="' + lineCol + '" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>';
+  svg += '<circle cx="' + x(s.length - 1).toFixed(1) + '" cy="' + y(last).toFixed(1) + '" r="1.8" fill="' + lineCol + '"/></svg>';
+  const tip = prop > 0 ? ('Daily stock vs proposed ' + (isVal ? _stvAED(prop) : _stvFmtWt(prop)) + ' (dashed line)') : 'Daily stock trend this period';
+  return '<div title="' + tip.replace(/"/g, '&quot;') + '" style="display:inline-block">' + svg + '</div>';
+}
+
 function _stvScrapPanelHtml(scrap) {
   const latest = (scrap && scrap.latest) || [];
   if (!latest.length) return '';
@@ -1177,9 +1207,39 @@ async function _stvScrapClear(branch) {
     const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap/clear?' + p.toString(), { method: 'POST' });
     const j = await res.json().catch(function () { return {}; });
     if (!res.ok || !j.success) { if (typeof showToast === 'function') showToast(j.detail || 'Could not clear old-gold.'); return; }
-    if (typeof showToast === 'function') showToast('Cleared old-gold for ' + branch + ' (' + (j.deleted || 0) + ' record' + (j.deleted === 1 ? '' : 's') + ').');
     _stvLoad();
+    _stvScrapShowUndo(branch, j.removed || [], j.deleted || 0);
   } catch (e) { if (typeof showToast === 'function') showToast('Could not clear old-gold.'); }
+}
+// pt.185 — Undo snackbar: a store's cleared old-gold can be restored in one tap
+// (auto-dismisses after 9s). Re-inserts the exact docs the clear call returned.
+function _stvScrapShowUndo(branch, removed, deleted) {
+  const old = document.getElementById('stv-undo-bar'); if (old) old.remove();
+  const n = deleted || (removed || []).length;
+  const bar = document.createElement('div');
+  bar.id = 'stv-undo-bar';
+  bar.setAttribute('data-testid', 'stv-scrap-undo');
+  bar.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100000;background:#1A1A2E;color:#fff;border-radius:10px;padding:11px 14px;display:flex;align-items:center;gap:12px;box-shadow:0 12px 34px rgba(0,0,0,.32);font-size:13px;max-width:92vw';
+  bar.innerHTML = '<span><i class="fas fa-recycle" style="margin-right:8px;color:#FDBA74"></i>Cleared old-gold for <b>' + branch + '</b> (' + n + ' record' + (n === 1 ? '' : 's') + ').</span>'
+    + '<button data-testid="stv-scrap-undo-btn" style="background:#FDBA74;color:#7C2D12;border:0;border-radius:7px;padding:7px 14px;font-weight:800;cursor:pointer"><i class="fas fa-rotate-left" style="margin-right:5px"></i>Undo</button>'
+    + '<button data-testid="stv-scrap-undo-dismiss" title="Dismiss" style="background:transparent;border:0;color:#94A3B8;cursor:pointer;font-size:18px;line-height:1">&times;</button>';
+  document.body.appendChild(bar);
+  const close = function () { clearTimeout(tm); const el = document.getElementById('stv-undo-bar'); if (el) el.remove(); };
+  const tm = setTimeout(close, 9000);
+  bar.querySelector('[data-testid="stv-scrap-undo-btn"]').onclick = function () { close(); _stvScrapUndo(branch, removed); };
+  bar.querySelector('[data-testid="stv-scrap-undo-dismiss"]').onclick = close;
+}
+async function _stvScrapUndo(branch, removed) {
+  if (!removed || !removed.length) { if (typeof showToast === 'function') showToast('Nothing to restore for ' + branch + '.'); _stvLoad(); return; }
+  try {
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap/restore?employee_id=' + encodeURIComponent(_stEid()), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ docs: removed }),
+    });
+    const j = await res.json().catch(function () { return {}; });
+    if (!res.ok || !j.success) { if (typeof showToast === 'function') showToast(j.detail || 'Could not undo.'); return; }
+    if (typeof showToast === 'function') showToast('Restored old-gold for ' + branch + ' (' + (j.restored || 0) + ' record' + (j.restored === 1 ? '' : 's') + ').');
+    _stvLoad();
+  } catch (e) { if (typeof showToast === 'function') showToast('Could not undo.'); }
 }
 
 // pt.167 — per-branch WhatsApp numbers (admin). Overrides the auto Manager/

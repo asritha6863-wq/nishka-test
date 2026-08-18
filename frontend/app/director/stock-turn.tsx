@@ -228,6 +228,12 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
             const isVal = c.basis === 'value';
             const hc = c.turn == null ? null : HEALTH[c.health];
             const whc = c.weight_turn == null ? null : HEALTH[c.weight_health];
+            // pt.185 — mirror the web Value Turn: show the Proposed level + OVERSTOCK flag.
+            const propVal = isVal ? c.proposal_val : c.proposal_wt;
+            const propUnit = isVal ? '' : (c.proposal_wt_unit === 'ct' ? ' ct' : ' g');
+            const propStr = (propVal && propVal > 0)
+              ? (isVal ? fmtVal(propVal) : `${Number(propVal).toLocaleString(undefined, { maximumFractionDigits: 1 })}${propUnit}`)
+              : null;
             return (
               <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
                 <View style={{ flex: 2 }}>
@@ -239,10 +245,20 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                         <Text style={styles.stvDeadBadgeTxt}>DEAD STOCK</Text>
                       </View>
                     ) : null}
+                    {c.overstock ? (
+                      <View style={styles.stvOverBadge} testID={`st-value-overstock-${b.branch}-${c.code}`}>
+                        <Text style={styles.stvOverBadgeTxt}>OVERSTOCK</Text>
+                      </View>
+                    ) : null}
                   </View>
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
-                <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
+                <View style={{ flex: 1.3, alignItems: 'flex-end' }}>
+                  <Text style={styles.stvAvgVal} numberOfLines={1}>{isVal ? fmtVal(c.avg_stock) : fmtWt(c.avg_stock)}</Text>
+                  {propStr ? (
+                    <Text style={styles.stvPropTxt} numberOfLines={1} testID={`st-value-prop-${b.branch}-${c.code}`}>Prop {propStr}</Text>
+                  ) : null}
+                </View>
                 <View style={{ flex: 1.2, alignItems: 'flex-end' }}>
                   {c.turn == null ? (
                     <Text style={[styles.prodTurn, { color: '#9CA3AF' }]} testID={`st-value-turn-${b.branch}-${c.code}`}>—</Text>
@@ -1309,6 +1325,10 @@ const styles = StyleSheet.create({
   stvWtTurnDash: { fontSize: 10, fontWeight: '700', color: '#9CA3AF', marginTop: 3 },
   stvDeadBadge: { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 4, paddingVertical: 1, paddingHorizontal: 5, marginLeft: 6 },
   stvDeadBadgeTxt: { fontSize: 8, fontWeight: '800', color: '#B91C1C', letterSpacing: 0.3 },
+  stvOverBadge: { backgroundColor: '#FFEDD5', borderWidth: 1, borderColor: '#FDBA74', borderRadius: 4, paddingVertical: 1, paddingHorizontal: 5, marginLeft: 6, marginTop: 2 },
+  stvOverBadgeTxt: { fontSize: 8, fontWeight: '800', color: '#9A3412', letterSpacing: 0.3 },
+  stvAvgVal: { fontSize: 11.5, color: '#475569', fontWeight: '600', textAlign: 'right' },
+  stvPropTxt: { fontSize: 9, color: '#9A3412', fontWeight: '700', marginTop: 1, textAlign: 'right' },
   stvDeadBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 10, padding: 12, marginBottom: 14 },
   stvDeadBannerTxt: { flex: 1, fontSize: 11, color: '#991B1B', fontWeight: '600', lineHeight: 16 },
   stValChip: { backgroundColor: '#F3E8FF', borderRadius: 999, paddingVertical: 3, paddingHorizontal: 9, marginLeft: 6 },
