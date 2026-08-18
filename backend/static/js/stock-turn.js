@@ -390,7 +390,8 @@ async function _stvLoad() {
     else { _stv_snaps = []; _stv_snaps_total_files = 0; _st_can_delete = false; }
     // pt.158.2 — Missing-Day gaps + Scrap/Dust snapshots (best-effort).
     try {
-      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?employee_id=' + encodeURIComponent(_stEid()) + '&days=30');
+      const _mp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from || '', to_date: _st_to || '', days: '90' });
+      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?' + _mp.toString());
       _st_missing = mres.ok ? await mres.json() : null;
     } catch (e) { _st_missing = null; }
     try {
@@ -484,7 +485,7 @@ function _stvRender() {
       <button onclick="_stvBulkPick()" data-testid="stv-bulk-upload-btn" style="padding:8px 16px;border:1px solid #C7D2FE;border-radius:6px;background:#EEF2FF;color:#4338CA;font-size:13px;font-weight:700;cursor:pointer"><i class="fas fa-layer-group" style="margin-right:5px"></i>Bulk Upload (many files/days)</button>
       <input type="file" id="stv-bulk-file" accept=".xlsx" multiple style="display:none" onchange="_stvBulkUpload(this)">
       <span id="stv-msg" data-testid="stv-msg" style="font-size:12px;color:#15803D"></span>
-      <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px">Single upload uses the Branch + Stock Date above. <b>Bulk</b> reads each file's date from its filename (e.g. <code>…08_08_2026.xlsx</code> or <code>…2026-08-08.xlsx</code>) — drop a day's Diamond + Gold files, or a whole week, at once. Files without a date in the name fall back to the Stock Date above.</div>
+      <div style="width:100%;font-size:11px;color:#64748B;margin-top:2px"><b>Smart upload:</b> both Single &amp; Bulk auto-read the <b>branch</b> and <b>date</b> from each filename (e.g. <code>KAR DMD 06-07-2026.xlsx</code> → KARAMA · 06/07/2026), and the Diamond/Gold type from the file's contents. Drop a day's Diamond + Gold files, or a whole week, at once — the Branch + Stock Date pickers above are only used as a fallback when a name doesn't say. Review the detected values in the preview before saving.</div>
     </div>
     <div id="stv-preview" data-testid="stv-preview"></div>
   `;
@@ -677,14 +678,54 @@ function _stvUploadPick() {
   if (!_stv_date) { alert('Pick the stock date first.'); return; }
   const f = document.getElementById('stv-file'); if (f) f.click();
 }
+// pt.178 — client-side date/branch detection from a filename, so a SINGLE
+// upload auto-fills the Branch + Stock-Date pickers (user can still correct).
+function _stDetectDateFromName(name) {
+  const s = name || '';
+  let m = s.match(/(20\d{2})[-_.\/](\d{1,2})[-_.\/](\d{1,2})/);
+  if (m) { const y = +m[1], mo = +m[2], d = +m[3]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'); }
+  m = s.match(/(\d{1,2})[-_.\/](\d{1,2})[-_.\/](20\d{2})/);
+  if (m) { const d = +m[1], mo = +m[2], y = +m[3]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'); }
+  return '';
+}
+function _stDetectBranchFromName(name) {
+  const toks = new Set((name || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean));
+  if (!toks.size) return '';
+  const kw = {};
+  const add = (k, c) => { k = (k || '').toUpperCase(); if (k.length < 2) return; (kw[k] = kw[k] || new Set()).add(c); };
+  (_stv_branches || []).forEach(function (bn) {
+    const c = String(bn || '').toUpperCase(); if (!c) return;
+    add(c.replace(/\s+/g, ''), c);
+    c.split(/[^A-Z0-9]+/).forEach(function (p) { if (p && p !== 'AL') add(p, c); });
+    const first = c.split(/[^A-Z0-9]+/)[0] || '';
+    if (first.length >= 3) add(first.slice(0, 3), c);
+  });
+  const hits = new Set();
+  toks.forEach(function (t) { const s = kw[t]; if (s && s.size === 1) hits.add(Array.from(s)[0]); });
+  return hits.size === 1 ? Array.from(hits)[0] : '';
+}
+function _stApplyDetected(branch, iso) {
+  if (branch && (_stv_branches || []).indexOf(branch) >= 0) {
+    _stv_branch = branch;
+    const bs = document.querySelector('[data-testid="stv-branch-select"]'); if (bs) bs.value = branch;
+  }
+  if (iso) {
+    _stv_date = iso;
+    const ds = document.querySelector('[data-testid="stv-date"]'); if (ds) ds.value = (typeof _stDisplay === 'function' ? _stDisplay(iso) : iso);
+    const dp = document.getElementById('stv-date_pick'); if (dp) dp.value = iso;
+    if (typeof _stDateSet === 'function') _stDateSet('stv-date', iso);
+  }
+}
 // pt.158.2 — SINGLE upload → preview first (parse, no save), then confirm.
 async function _stvUpload(input) {
   const file = input.files && input.files[0]; input.value = '';
   if (!file) return;
+  // pt.178 — auto-detect branch + date from the filename and pre-fill the pickers.
+  _stApplyDetected(_stDetectBranchFromName(file.name), _stDetectDateFromName(file.name));
   await _stvRunPreview([file], 'single', _stv_branch, _stv_date);
 }
 function _stvBulkPick() {
-  if (!_stv_branch) { alert('Pick a branch first.'); return; }
+  // pt.178 — branch + date are auto-detected from each filename; the pickers are only a fallback.
   const f = document.getElementById('stv-bulk-file'); if (f) f.click();
 }
 // pt.158.2 — BULK upload → preview each file (parse, no save), then confirm.
@@ -732,10 +773,10 @@ function _stvPreviewRows(p) {
   if (!p) return [];
   const d = p.resp;
   if (p.mode === 'single') {
-    return [{ file: d.file, ok: true, date_display: d.date_display, layout: d.layout,
+    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: false, date_display: d.date_display, layout: d.layout,
       categories_detail: d.categories, scrap: d.scrap, no_purity_count: d.no_purity_count, warnings: d.warnings }];
   }
-  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, date_display: r.date_display,
+  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date_display: r.date_display,
     layout: r.layout, categories_detail: r.categories_detail || [], scrap: r.scrap,
     no_purity_count: r.no_purity_count, warnings: r.warnings }));
 }
@@ -786,8 +827,10 @@ function _stvRenderPreview() {
     const cats = (r.categories_detail || []).map(_stvCatChip).join('') || '<span style="color:#94A3B8;font-size:11px">no categories</span>';
     const scrap = r.scrap ? '<span data-testid="stv-preview-scrap-' + i + '" title="Tracked separately — never part of any turn" style="display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;background:#FEF2F2;color:#9A3412;border:1px solid #FED7AA"><i class="fas fa-recycle" style="margin-right:4px"></i>Scrap/Dust ' + _stvFmtWt(r.scrap.gross_wt) + ' · ' + r.scrap.qty + ' pcs (excluded)</span>' : '';
     const warn = r.no_purity_count ? '<span style="font-size:11px;color:#B45309;margin-left:6px"><i class="fas fa-triangle-exclamation"></i> ' + r.no_purity_count + ' line(s) need purity</span>' : '';
+    const brName = r.branch || p.branch || '—';
+    const brTag = r.branch_detected ? '<span title="Branch read from the filename" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:5px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
     h += '<div data-testid="stv-preview-file-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0">'
-      + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA">' + (p.branch) + '</b> · ' + (r.date_display || '') + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
+      + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA" data-testid="stv-preview-branch-' + i + '">' + brName + '</b>' + brTag + ' · ' + (r.date_display || '') + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
       + '<div>' + cats + scrap + '</div></div>';
   });
   h += '</div>';
@@ -914,23 +957,30 @@ function _stvSlippingHtml(branches, annF, annSuffix) {
 function _stMissingDaysHtml() {
   const m = _st_missing;
   if (!m || !m.gap_branch_count) return '';
+  const _typePill = function (label) {
+    if (!label) return '';
+    const isBoth = label.indexOf('+') >= 0;
+    const bg = isBoth ? '#FEE2E2' : (label === 'Gold' ? '#FEF3C7' : '#EDE9FE');
+    const fg = isBoth ? '#991B1B' : (label === 'Gold' ? '#92400E' : '#5B21B6');
+    return '<span style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:4px;background:' + bg + ';color:' + fg + '">' + label + '</span>';
+  };
   const cards = (m.gap_branches || []).map(function (b) {
-    const iso = b.missing || [];
-    const disp = b.missing_display || [];
-    const N = Math.min(disp.length, 20);
+    const items = b.missing_items || (b.missing || []).map(function (d, i) { return { date: d, display: (b.missing_display || [])[i] || d, label: '' }; });
+    const N = Math.min(items.length, 20);
     let chips = '';
     for (let i = 0; i < N; i++) {
-      const d = disp[i], di = iso[i];
-      chips += '<span data-testid="st-missing-chip-' + b.branch + '-' + di + '" onclick="_stvFillGap(\'' + b.branch + '\',\'' + di + '\')" title="Click to upload ' + b.branch + ' ' + d + '" style="cursor:pointer;background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;margin:2px;transition:background-color .15s,color .15s" onmouseover="this.style.background=\'#B91C1C\';this.style.color=\'#fff\'" onmouseout="this.style.background=\'#fff\';this.style.color=\'#B91C1C\'"><i class="fas fa-upload" style="margin-right:4px;font-size:9px"></i>' + d + '</span>';
+      const it = items[i], d = it.display, di = it.date;
+      const lbl = it.label ? ' (' + it.label + ')' : '';
+      chips += '<span data-testid="st-missing-chip-' + b.branch + '-' + di + '" onclick="_stvFillGap(\'' + b.branch + '\',\'' + di + '\')" title="Click to upload ' + b.branch + ' ' + d + (it.label ? ' — missing ' + it.label : '') + '" style="cursor:pointer;background:#fff;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;margin:2px;transition:background-color .15s,color .15s" onmouseover="this.style.background=\'#B91C1C\';this.style.color=\'#fff\'" onmouseout="this.style.background=\'#fff\';this.style.color=\'#B91C1C\'"><i class="fas fa-upload" style="margin-right:4px;font-size:9px"></i>' + d + '</span>' + _typePill(it.label);
     }
     const more = b.missing_count > N ? '<span style="font-size:11px;color:#B91C1C;margin-left:4px">+' + (b.missing_count - N) + ' more</span>' : '';
     return '<div data-testid="st-missing-branch-' + b.branch + '" style="margin-top:8px">'
       + '<div style="font-size:12px;font-weight:800;color:#7F1D1D;margin-bottom:2px">' + b.branch + ' · <span style="color:#B91C1C">' + b.missing_count + ' day' + (b.missing_count === 1 ? '' : 's') + ' missing</span> <span style="font-weight:600;color:#94A3B8">(since ' + b.first_display + ')</span></div>'
-      + '<div style="display:flex;flex-wrap:wrap">' + chips + more + '</div></div>';
+      + '<div style="display:flex;flex-wrap:wrap;align-items:center">' + chips + more + '</div></div>';
   }).join('');
   return '<div data-testid="st-missing-days" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #EF4444;border-radius:10px;padding:12px 14px;margin-bottom:14px">'
     + '<div style="display:flex;align-items:center;gap:8px;color:#B91C1C;font-weight:800;font-size:13px"><i class="fas fa-calendar-xmark"></i>Missing daily uploads — ' + m.gap_branch_count + ' branch' + (m.gap_branch_count === 1 ? '' : 'es') + ' · ' + m.total_missing + ' day' + (m.total_missing === 1 ? '' : 's') + '</div>'
-    + '<div style="font-size:12px;color:#7F1D1D;margin-top:2px">These calendar days (last 30, ' + m.from_display + ' → ' + m.to_display + ') have no daily-stock file — <b>tap a date to upload it</b> so Average Stock &amp; turn stay accurate.</div>'
+    + '<div style="font-size:12px;color:#7F1D1D;margin-top:2px">These days in the viewed period (' + m.from_display + ' → ' + m.to_display + ') are missing a <b>Diamond</b> or <b>Gold</b> file — <b>tap a date to upload it</b> so Average Stock &amp; turn stay accurate. The tag shows which file is missing.</div>'
     + cards + '</div>';
 }
 
@@ -1363,7 +1413,8 @@ async function _stLoad() {
       _st_uploadStatus = usres.ok ? await usres.json() : null;
     } catch (e) { _st_uploadStatus = null; }
     try {
-      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?employee_id=' + encodeURIComponent(_stEid()) + '&days=30');
+      const _mp = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from || '', to_date: _st_to || '', days: '90' });
+      const mres = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?' + _mp.toString());
       _st_missing = mres.ok ? await mres.json() : null;
     } catch (e) { _st_missing = null; }
     await _stLoadAudit('std');

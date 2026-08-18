@@ -2168,6 +2168,53 @@ def _detect_date_from_filename(name: Optional[str]) -> Optional[str]:
     return None
 
 
+def _branch_keyword_index():
+    """pt.178 — {UPPER keyword -> {canonical branches}} for filename branch
+    detection: every known spelling of each branch + its 3-letter first-word
+    prefix (KAR/BAR/HAM/MUS/SAF/HO). A keyword that maps to >1 branch is
+    treated as ambiguous by the caller."""
+    from routes.sales_dashboard.core import BRANCH_CANONICAL_MAP, get_all_variants
+    import re as _re
+    kw: dict = {}
+
+    def _add(k, canon):
+        k = (k or "").upper().strip()
+        if len(k) < 2:
+            return
+        kw.setdefault(k, set()).add(canon)
+
+    for canon in set(BRANCH_CANONICAL_MAP.values()):
+        for v in get_all_variants(canon):
+            vu = str(v).upper()
+            _add(vu.replace(" ", ""), canon)          # SAFARIMALL, ALKARAMA
+            for part in _re.split(r"[^A-Z0-9]+", vu):
+                if part and part != "AL":
+                    _add(part, canon)                  # SAFARI, MALL, KARAMA, HAMDAN, HO
+        first = _re.split(r"[^A-Z0-9]+", canon)[0] if canon else ""
+        if len(first) >= 3:
+            _add(first[:3], canon)                     # KAR, BAR, HAM, MUS, SAF
+    return kw
+
+
+def _detect_branch_from_filename(name: Optional[str]) -> Optional[str]:
+    """pt.178 — Guess the branch from a stock filename, e.g.
+    'KAR DMD 06-07-2026.xlsx' → KARAMA, 'BARSHA GOLD ....xlsx' → BARSHA.
+    Matches whole filename tokens against each branch's known spellings + a
+    3-letter first-word prefix. Returns a canonical branch ONLY on a unique
+    match (never guesses when ambiguous)."""
+    import re as _re
+    tokens = {t for t in _re.split(r"[^A-Z0-9]+", (name or "").upper()) if t}
+    if not tokens:
+        return None
+    kw = _branch_keyword_index()
+    hits: set = set()
+    for t in tokens:
+        canons = kw.get(t)
+        if canons and len(canons) == 1:
+            hits |= canons
+    return next(iter(hits)) if len(hits) == 1 else None
+
+
 # Non-item / aggregate stock lines that must never trigger a purity warning:
 # scrap, dust, and section/grand TOTAL rows are not real priced articles — the
 # report already totals them and we compute our own category totals. A bare
@@ -2336,15 +2383,17 @@ async def upload_daily_current_stock(
 async def bulk_upload_daily_current_stock(
     files: List[UploadFile] = File(...),
     employee_id: str = Form(...),
-    branch: str = Form(...),
+    branch: Optional[str] = Form(None),
     date: Optional[str] = Form(None),
     preview: bool = Form(False),
 ):
-    """Upload SEVERAL daily stock files in one action. The date for each file is
-    read from its filename (e.g. '...08_08_2026.xlsx' or '...2026-08-08.xlsx');
-    if a file has no date in its name, the optional `date` field is used as the
-    fallback. Both layouts are auto-detected, so a whole week — or a day's
-    studded + gold files together — can be loaded at once.
+    """Upload SEVERAL daily stock files in one action. pt.178 — each file's
+    BRANCH and DATE are auto-detected from its filename (e.g. 'KAR DMD
+    06-07-2026.xlsx' → KARAMA · 06/07/2026); the layout (Diamond vs Gold) still
+    comes from the file's contents. The picker `branch` / `date` are used only as
+    a fallback when a file's name doesn't reveal them. Both layouts are
+    auto-detected, so a whole week — or a day's studded + gold files together —
+    can be loaded at once.
 
     pt.158.2 — `preview=true` parses every file and returns each file's totals /
     warnings / scrap WITHOUT saving, so the whole batch can be confirmed first."""
@@ -2352,11 +2401,9 @@ async def bulk_upload_daily_current_stock(
     from helpers.permissions import verify_permission
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
         raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
-    b = normalize_branch(branch)
-    if not b:
-        raise HTTPException(status_code=400, detail="Branch is required.")
+    picker_b = normalize_branch(branch) if (branch and str(branch).strip().lower() != "auto") else None
     final, _ = await _stock_scope(employee_id, None)
-    if final is not None and b not in final:
+    if picker_b and final is not None and picker_b not in final:
         raise HTTPException(status_code=403, detail="Branch outside your scope.")
 
     fallback_iso = None
@@ -2370,8 +2417,19 @@ async def bulk_upload_daily_current_stock(
     saved = 0
     for f in files:
         iso = _detect_date_from_filename(f.filename) or fallback_iso
+        det_b = _detect_branch_from_filename(f.filename)
+        use_b = det_b or picker_b
+        if not use_b:
+            results.append({"file": f.filename, "ok": False, "date": iso,
+                            "error": "Couldn't tell which branch this file is for — pick a branch above or include it in the filename (e.g. 'KARAMA')."})
+            continue
+        if final is not None and use_b not in final:
+            results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b,
+                            "branch_detected": bool(det_b), "error": f"'{use_b}' is outside your branch scope."})
+            continue
         if not iso:
-            results.append({"file": f.filename, "ok": False, "error": "No date in filename and no fallback date provided."})
+            results.append({"file": f.filename, "ok": False, "branch": use_b, "branch_detected": bool(det_b),
+                            "error": "No date in the filename and no fallback date provided."})
             continue
         try:
             contents = await f.read()
@@ -2379,18 +2437,20 @@ async def bulk_upload_daily_current_stock(
             ws = wb.active
             layout, acc, unmapped, rows_used, scrap = _parse_daily_stock_workbook(ws)
             if not acc and not scrap:
-                results.append({"file": f.filename, "ok": False, "date": iso, "error": "No recognisable stock rows found."})
+                results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b,
+                                "branch_detected": bool(det_b), "error": "No recognisable stock rows found."})
                 continue
             if preview:
                 codes = list(acc.keys())
             else:
-                codes = await _save_daily_snapshot(b, iso, acc, employee_id, f.filename)
-                await _save_scrap_snapshot(b, iso, scrap, employee_id, f.filename)
+                codes = await _save_daily_snapshot(use_b, iso, acc, employee_id, f.filename)
+                await _save_scrap_snapshot(use_b, iso, scrap, employee_id, f.filename)
                 saved += 1
             no_purity = _collect_no_purity_lines(acc)
-            prev = await _prev_day_totals(b, iso, list(acc.keys()))
+            prev = await _prev_day_totals(use_b, iso, list(acc.keys()))
             results.append({
                 "file": f.filename, "ok": True, "date": iso, "date_display": _iso_to_ddmmyyyy(iso),
+                "branch": use_b, "branch_detected": bool(det_b),
                 "layout": layout, "rows_used": rows_used, "categories": codes,
                 "categories_detail": [{
                     "code": c, "category": _cat_label(c), "basis": _daily_basis(c),
@@ -2403,14 +2463,14 @@ async def bulk_upload_daily_current_stock(
                 "scrap": _scrap_response(scrap),
             })
         except HTTPException as he:
-            results.append({"file": f.filename, "ok": False, "date": iso, "error": he.detail})
+            results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b, "error": he.detail})
         except Exception as e:
-            results.append({"file": f.filename, "ok": False, "date": iso, "error": str(e)})
+            results.append({"file": f.filename, "ok": False, "date": iso, "branch": use_b, "error": str(e)})
 
     if not preview:
         _clear_stock_turn_cache()
     return {"success": (saved > 0) or (preview and any(r.get("ok") for r in results)),
-            "preview": bool(preview), "branch": b, "files": len(files), "saved": saved, "results": results}
+            "preview": bool(preview), "branch": picker_b, "files": len(files), "saved": saved, "results": results}
 
 
 @router.get("/stock-turn/value-report")
@@ -2926,12 +2986,19 @@ def _stock_scope_branch_names(final) -> List[str]:
 @router.get("/stock-turn/daily-stock/missing-days")
 async def daily_stock_missing_days(
     employee_id: str = Query(..., description="Caller — drives branch scope"),
-    days: int = Query(30, ge=1, le=120, description="Look-back window (days up to yesterday)"),
+    days: int = Query(30, ge=1, le=400, description="Fallback look-back window when no from/to given"),
+    from_date: Optional[str] = Query(None, description="Period start (YYYY-MM-DD) — aligns the alert to the view"),
+    to_date: Optional[str] = Query(None, description="Period end (YYYY-MM-DD)"),
 ):
-    """pt.158.2 — Missing-Day Alert. For each in-scope branch that has EVER
-    uploaded, list the specific calendar dates in the last `days` (up to
-    yesterday, and never before that branch's first-ever upload) that have NO
-    daily-stock snapshot — so no day silently drops out of Stock Turn."""
+    """pt.158.2 / pt.178 — Missing-Day Alert. For each in-scope branch that has
+    EVER uploaded, list the calendar dates in the window that are missing a
+    daily-stock file — now TYPE-AWARE: a day is flagged if it's missing the
+    Diamond (studded) OR the Gold file even when the other type WAS uploaded
+    (e.g. a day with only the Gold file → 'Diamond' missing). The window is the
+    viewed period (`from_date`→`to_date`, capped at yesterday) when provided,
+    otherwise the last `days`. A branch is only expected to have a type it has
+    uploaded at least once, and never before its first-ever upload."""
+    from datetime import date as _date
     final, _ = await _stock_scope(employee_id, None)
     if final is not None:
         branch_names = sorted(final)
@@ -2940,32 +3007,68 @@ async def daily_stock_missing_days(
         names.discard("")
         branch_names = sorted(names)
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
-    to_day = today - timedelta(days=1)                 # yesterday (today may be mid-upload)
+    yesterday = today - timedelta(days=1)
+    to_day = yesterday
     from_day = today - timedelta(days=days)
+    if from_date:
+        try:
+            from_day = _date.fromisoformat(str(from_date)[:10])
+        except ValueError:
+            pass
+    if to_date:
+        try:
+            to_day = min(_date.fromisoformat(str(to_date)[:10]), yesterday)
+        except ValueError:
+            pass
+    # Safety cap — never iterate more than 400 days.
+    if (to_day - from_day).days > 400:
+        from_day = to_day - timedelta(days=400)
     window = [from_day + timedelta(days=i) for i in range((to_day - from_day).days + 1)] if to_day >= from_day else []
+
+    gold_codes = list(GOLD_CODES)
+    studded_codes = list(STUDDED_CODES)
     branches = []
     total_missing = 0
     for b in branch_names:
-        dates = await db[DAILY_STOCK_COL].distinct("date", {"branch": b})
-        have = {str(d)[:10] for d in dates if d}
-        if not have:
+        gold_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": b, "article_type": {"$in": gold_codes}}) if d}
+        studded_dates = {str(d)[:10] for d in await db[DAILY_STOCK_COL].distinct("date", {"branch": b, "article_type": {"$in": studded_codes}}) if d}
+        have_any = gold_dates | studded_dates
+        if not have_any:
             continue  # never uploaded — the staleness reminder covers this case
-        try:
-            first_dt = datetime.fromisoformat(min(have)).date()
-        except ValueError:
-            first_dt = from_day
-        missing = [d.isoformat() for d in window if d >= first_dt and d.isoformat() not in have]
-        uploaded_in_window = sum(1 for d in window if d.isoformat() in have)
+        expects_gold = bool(gold_dates)
+        expects_studded = bool(studded_dates)
+        start = min(have_any)  # branch's first-ever upload (any type)
+        items = []
+        uploaded_in_window = 0
+        for d in window:
+            iso = d.isoformat()
+            if iso < start:
+                continue
+            if iso in have_any:
+                uploaded_in_window += 1
+            gm = expects_gold and iso not in gold_dates
+            sm = expects_studded and iso not in studded_dates
+            if not (gm or sm):
+                continue
+            types = []
+            if sm:
+                types.append("Diamond")
+            if gm:
+                types.append("Gold")
+            items.append({"date": iso, "display": _iso_to_ddmmyyyy(iso),
+                          "types": types, "label": " + ".join(types)})
         row = {
             "branch": b,
-            "first_date": min(have), "first_display": _iso_to_ddmmyyyy(min(have)),
+            "first_date": start, "first_display": _iso_to_ddmmyyyy(start),
+            "expects_gold": expects_gold, "expects_studded": expects_studded,
             "uploaded_count": uploaded_in_window,
-            "missing": missing,
-            "missing_display": [_iso_to_ddmmyyyy(m) for m in missing],
-            "missing_count": len(missing),
+            "missing": [it["date"] for it in items],
+            "missing_display": [it["display"] for it in items],
+            "missing_items": items,
+            "missing_count": len(items),
         }
         branches.append(row)
-        total_missing += len(missing)
+        total_missing += len(items)
     gap_branches = [r for r in branches if r["missing_count"] > 0]
     gap_branches.sort(key=lambda r: r["missing_count"], reverse=True)
     return {
