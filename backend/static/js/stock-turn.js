@@ -776,12 +776,18 @@ function _stvPreviewRows(p) {
   if (!p) return [];
   const d = p.resp;
   if (p.mode === 'single') {
-    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: d.branch_detected, date_display: d.date_display, date_detected: d.date_detected, layout: d.layout,
+    return [{ file: d.file, ok: true, branch: d.branch, branch_detected: d.branch_detected, date: d.date, date_display: d.date_display, date_detected: d.date_detected, layout: d.layout,
       categories_detail: d.categories, scrap: d.scrap, no_purity_count: d.no_purity_count, warnings: d.warnings }];
   }
-  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date_display: r.date_display, date_detected: r.date_detected,
+  return (d.results || []).map(r => ({ file: r.file, ok: r.ok, error: r.error, branch: r.branch, branch_detected: r.branch_detected, date: r.date, date_display: r.date_display, date_detected: r.date_detected,
     layout: r.layout, categories_detail: r.categories_detail || [], scrap: r.scrap,
     no_purity_count: r.no_purity_count, warnings: r.warnings }));
+}
+function _stDaysBetween(isoA, isoB) {
+  try {
+    const a = new Date(isoA + 'T00:00:00'), b = new Date(isoB + 'T00:00:00');
+    return Math.round((a - b) / 86400000);
+  } catch (e) { return 0; }
 }
 function _stvLayoutBadge(layout) {
   const isGold = layout === 'gold_summary';
@@ -833,8 +839,14 @@ function _stvRenderPreview() {
     const brName = r.branch || p.branch || '—';
     const brTag = r.branch_detected ? '<span title="Branch read from the file" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:5px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
     const dtTag = r.date_detected ? '<span title="Date read from the file" style="font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px;margin-left:4px;background:#DCFCE7;color:#166534"><i class="fas fa-wand-magic-sparkles" style="margin-right:3px"></i>auto</span>' : '';
+    let dateWarn = '';
+    if (r.date && _stv_date && r.date !== _stv_date) {
+      const dd = Math.abs(_stDaysBetween(r.date, _stv_date));
+      if (dd > 7) dateWarn = '<div data-testid="stv-preview-datewarn-' + i + '" style="margin-top:4px;font-size:11px;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:4px 8px"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>This file is dated <b>' + (r.date_display || r.date) + '</b> — <b>' + dd + ' days</b> from the Stock Date you set (<b>' + (typeof _stDisplay === 'function' ? _stDisplay(_stv_date) : _stv_date) + '</b>). Make sure it\'s the right file before saving.</div>';
+    }
     h += '<div data-testid="stv-preview-file-' + i + '" style="border-top:1px solid #F1F5F9;padding:10px 0">'
       + '<div style="font-size:12px;color:#334155;margin-bottom:4px"><b>' + (r.file || '(file)') + '</b> · <b style="color:#4338CA" data-testid="stv-preview-branch-' + i + '">' + brName + '</b>' + brTag + ' · <b data-testid="stv-preview-date-' + i + '">' + (r.date_display || '') + '</b>' + dtTag + ' &nbsp;' + _stvLayoutBadge(r.layout) + warn + '</div>'
+      + dateWarn
       + '<div>' + cats + scrap + '</div></div>';
   });
   h += '</div>';
@@ -866,14 +878,21 @@ async function _stvConfirmSave() {
       if (msg) { msg.style.color = data.no_purity_count ? '#B45309' : '#15803D';
         msg.innerHTML = `Saved ${data.branch} ${data.date_display}: ${data.rows_used} rows (${cats})` + (unmapped ? ` · ${unmapped} unmapped code(s) skipped` : '') + _stNoPurityMsg(data.warnings); }
     } else {
-      const ok = (data.results || []).filter(r => r.ok);
-      const bad = (data.results || []).filter(r => !r.ok);
+      const results = data.results || [];
+      const ok = results.filter(r => r.ok);
+      const bad = results.filter(r => !r.ok);
       const allWarn = [].concat.apply([], ok.map(r => (r.warnings || []).map(w => { w = Object.assign({}, w); w.on = r.date_display; return w; })));
-      if (msg) { msg.style.color = bad.length || allWarn.length ? '#B45309' : '#15803D';
-        msg.innerHTML = `Saved ${data.saved}/${data.files} file(s)` +
-          (ok.length ? ' · ' + ok.map(r => `${r.date_display} (${(r.categories || []).join('/')})`).join(', ') : '') +
-          (bad.length ? ` · <span style="color:#B91C1C">${bad.length} failed: ${bad.map(r => r.file + ' — ' + r.error).join('; ')}</span>` : '') +
-          _stNoPurityMsg(allWarn); }
+      // pt.180 — clear bulk summary: "X of Y saved", dates per branch, skipped list.
+      const byBranch = {};
+      ok.forEach(r => { (byBranch[r.branch] = byBranch[r.branch] || []).push(r.date_display); });
+      const brLines = Object.keys(byBranch).map(b => '<div style="font-size:11px;color:#166534;margin-top:2px">• <b>' + b + '</b>: ' + byBranch[b].join(', ') + '</div>').join('');
+      const skipLines = bad.length ? '<div style="margin-top:5px;font-size:11px;color:#B91C1C"><b>' + bad.length + ' skipped:</b>' + bad.map(r => '<div style="margin-top:1px">• ' + (r.file || 'file') + ' — ' + (r.error || 'could not read') + '</div>').join('') + '</div>' : '';
+      const allOk = bad.length === 0;
+      const head = '<div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px;color:' + (allOk ? '#15803D' : '#B45309') + '"><i class="fas ' + (allOk ? 'fa-circle-check' : 'fa-triangle-exclamation') + '"></i>Saved ' + data.saved + ' of ' + data.files + ' file' + (data.files === 1 ? '' : 's') + (allOk ? '' : ' · ' + bad.length + ' skipped') + '</div>';
+      if (msg) {
+        msg.style.color = '#334155';
+        msg.innerHTML = '<div data-testid="stv-bulk-summary" style="background:' + (allOk ? '#F0FDF4' : '#FFFBEB') + ';border:1px solid ' + (allOk ? '#BBF7D0' : '#FDE68A') + ';border-radius:8px;padding:8px 12px;margin-top:6px">' + head + brLines + skipLines + '</div>' + _stNoPurityMsg(allWarn);
+      }
     }
     _stv_pending = null;
     await _stvLoad();
