@@ -2633,30 +2633,59 @@ async def stock_turn_value_report(
         snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
     snaps: Dict[tuple, dict] = {}
     snaps_by_type: Dict[tuple, dict] = {}
-    async for d in db[DAILY_STOCK_COL].find(snap_match, {"_id": 0}):
-        b = normalize_branch(d.get("branch") or "")
-        code = (d.get("article_type") or "").upper()
+    # pt.184 — was a Python loop over EVERY daily doc (with its heavy `products`
+    # array) → ~22s cold over the remote DB. Crunch the numbers in MongoDB now:
+    # (A) doc-level totals per (branch,code,date); (B) per-product totals per
+    # (branch,code,product) for the type drill-down. Branch/code are normalised
+    # in Python (setdefault merges spelling variants), so totals are identical to
+    # the old loop (verified byte-for-byte in tests/verify_vr_agg.py).
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": snap_match},
+        {"$addFields": {"_dcarat": {"$sum": {"$ifNull": ["$products.carat", []]}}}},
+        {"$group": {
+            "_id": {"b": "$branch", "c": "$article_type", "d": "$date"},
+            "value": {"$sum": {"$ifNull": ["$purchase_amount", 0]}},
+            "wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+            "qty": {"$sum": {"$ifNull": ["$qty", 0]}},
+            "carat": {"$sum": "$_dcarat"},
+        }},
+    ]):
+        b = normalize_branch(r["_id"].get("b") or "")
+        code = (r["_id"].get("c") or "").upper()
+        dt = r["_id"].get("d")
         s = snaps.setdefault((b, code), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set(), "by_date": {}})
-        s["value"] += float(d.get("purchase_amount") or 0)
-        s["wt"] += float(d.get("gross_wt") or 0)
-        s["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
-        s["dates"].add(d.get("date"))
+        s["value"] += float(r.get("value") or 0)
+        s["wt"] += float(r.get("wt") or 0)
+        s["carat"] += float(r.get("carat") or 0)
+        s["dates"].add(dt)
         # pt.169 — keep each date's closing so we can show "current stock on the
         # last selected date" (not the summed total).
-        bd = s["by_date"].setdefault(d.get("date"), {"value": 0.0, "wt": 0.0, "carat": 0.0, "qty": 0.0})
-        bd["value"] += float(d.get("purchase_amount") or 0)
-        bd["wt"] += float(d.get("gross_wt") or 0)
-        bd["carat"] += sum(float(p.get("carat") or 0) for p in (d.get("products") or []))
-        bd["qty"] += float(d.get("qty") or 0)
-        for p in (d.get("products") or []):
-            pt = _product_type(p.get("product"))
-            if not pt:
-                continue
-            a = snaps_by_type.setdefault((b, code, pt), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
-            a["value"] += float(p.get("purchase_amount") or 0)
-            a["wt"] += float(p.get("gross_wt") or 0)
-            a["carat"] += float(p.get("carat") or 0)
-            a["dates"].add(d.get("date"))
+        bd = s["by_date"].setdefault(dt, {"value": 0.0, "wt": 0.0, "carat": 0.0, "qty": 0.0})
+        bd["value"] += float(r.get("value") or 0)
+        bd["wt"] += float(r.get("wt") or 0)
+        bd["carat"] += float(r.get("carat") or 0)
+        bd["qty"] += float(r.get("qty") or 0)
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": snap_match},
+        {"$unwind": "$products"},
+        {"$group": {
+            "_id": {"b": "$branch", "c": "$article_type", "p": "$products.product"},
+            "value": {"$sum": {"$ifNull": ["$products.purchase_amount", 0]}},
+            "wt": {"$sum": {"$ifNull": ["$products.gross_wt", 0]}},
+            "carat": {"$sum": {"$ifNull": ["$products.carat", 0]}},
+            "dates": {"$addToSet": "$date"},
+        }},
+    ]):
+        pt = _product_type(r["_id"].get("p"))
+        if not pt:
+            continue
+        b = normalize_branch(r["_id"].get("b") or "")
+        code = (r["_id"].get("c") or "").upper()
+        a = snaps_by_type.setdefault((b, code, pt), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
+        a["value"] += float(r.get("value") or 0)
+        a["wt"] += float(r.get("wt") or 0)
+        a["carat"] += float(r.get("carat") or 0)
+        a["dates"].update(r.get("dates") or [])
 
     # pt.163 — previous CALENDAR month turn per (branch,code) → "vs last month".
     from datetime import date as _date
@@ -2686,12 +2715,19 @@ async def stock_turn_value_report(
     if final is not None:
         pm_snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
     pm_snaps: Dict[tuple, dict] = {}
-    async for d in db[DAILY_STOCK_COL].find(pm_snap_match, {"_id": 0, "branch": 1, "article_type": 1, "purchase_amount": 1, "gross_wt": 1, "date": 1}):
-        b = normalize_branch(d.get("branch") or "")
-        a = pm_snaps.setdefault((b, (d.get("article_type") or "").upper()), {"value": 0.0, "wt": 0.0, "dates": set()})
-        a["value"] += float(d.get("purchase_amount") or 0)
-        a["wt"] += float(d.get("gross_wt") or 0)
-        a["dates"].add(d.get("date"))
+    # pt.184 — doc-level group in MongoDB (was a per-doc fetch loop).
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": pm_snap_match},
+        {"$group": {"_id": {"b": "$branch", "c": "$article_type"},
+                    "value": {"$sum": {"$ifNull": ["$purchase_amount", 0]}},
+                    "wt": {"$sum": {"$ifNull": ["$gross_wt", 0]}},
+                    "dates": {"$addToSet": "$date"}}},
+    ]):
+        b = normalize_branch(r["_id"].get("b") or "")
+        a = pm_snaps.setdefault((b, (r["_id"].get("c") or "").upper()), {"value": 0.0, "wt": 0.0, "dates": set()})
+        a["value"] += float(r.get("value") or 0)
+        a["wt"] += float(r.get("wt") or 0)
+        a["dates"].update(r.get("dates") or [])
 
     per_branch: Dict[str, list] = {}
     # pt.169 — proposal stock (admin's Avg+Proposal template) per branch×category,
@@ -3577,6 +3613,42 @@ async def export_scrap_snapshots(
     return StreamingResponse(out,
                              media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": 'attachment; filename="scrap-old-gold-review.xlsx"'})
+
+
+@router.post("/stock-turn/daily-stock/scrap/clear")
+async def clear_scrap_for_branch(
+    employee_id: str = Query(...),
+    branch: str = Query(...),
+):
+    """pt.184 — one-tap "clear old-gold for this store": remove ALL Scrap/Dust
+    snapshots for a branch (e.g. the pile was melted / a bad capture). POST (not
+    DELETE) so it works under preview Safety Mode. Restricted to the same named
+    deleters / admins that may delete a stock upload, and to branches in scope."""
+    from datetime import datetime, timezone
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to clear old-gold.")
+    b = normalize_branch(branch)
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None and b not in final:
+        raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    res = await db[STOCK_SCRAP_COL].delete_many({"branch": b})
+    if res.deleted_count:
+        try:
+            await db[STOCK_AUDIT_COL].insert_one({
+                "action": "scrap_clear",
+                "branch": b,
+                "date": None,
+                "employee_id": str(employee_id),
+                "files": ["OLD-GOLD (Scrap / Dust)"],
+                "codes": [],
+                "snapshot_count": res.deleted_count,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception:
+            pass
+    _clear_stock_turn_cache()
+    return {"success": True, "branch": b, "deleted": res.deleted_count}
+
 
 
 

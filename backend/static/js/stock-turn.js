@@ -1081,7 +1081,9 @@ function _stvScrapPanelHtml(scrap) {
       + '<td style="padding:8px 12px;text-align:right;font-weight:800;color:#9A3412">' + _stvFmtWt(r.gross_wt) + '</td>'
       + '<td style="padding:8px 12px;text-align:right;color:#475569">' + r.qty + ' pcs</td>'
       + '<td style="padding:8px 12px;color:#94A3B8;font-size:11px" title="' + prodTip.replace(/"/g, '') + '">' + prodCount + ' line' + (prodCount === 1 ? '' : 's') + '</td>'
-      + '<td style="padding:8px 12px;text-align:right">' + _stvScrapWa(r.branch) + '</td>'
+      + '<td style="padding:8px 12px;text-align:right;white-space:nowrap">' + _stvScrapWa(r.branch)
+      + (_st_can_delete ? ' <button onclick="_stvScrapClear(\'' + r.branch + '\')" data-testid="stv-scrap-clear-' + r.branch + '" title="Clear this store&#39;s old gold (e.g. after it was melted). It returns only when a new gold file with scrap is uploaded." style="margin-left:6px;padding:5px 9px;border:1px solid #FCA5A5;border-radius:6px;background:#fff;color:#B91C1C;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-trash-can" style="margin-right:3px"></i>Clear</button>' : '')
+      + '</td>'
       + '</tr>';
   }).join('');
   const growing = latest.filter(function (r) { return r.growing; });
@@ -1159,12 +1161,25 @@ function _stvScrapSendAll() {
     + '</div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
 }
-function _stvScrapSendAllClose() { const m = document.getElementById('stv-sendall-modal'); if (m) m.remove(); }
-function _stvScrapCopyAll() {
+function _stvScrapSendAllClose() { const m = document.getElementById('stv-sendall-modal'); if (m) m.remove(); }function _stvScrapCopyAll() {
   const list = (_stv_scrap_wa && _stv_scrap_wa.stores) || [];
   const txt = list.map(function (s) { return s.message; }).join('\n\n----------\n\n');
   try { if (navigator.clipboard) navigator.clipboard.writeText(txt); } catch (e) { }
   if (typeof showToast === 'function') showToast('All ' + list.length + ' messages copied.');
+}
+// pt.184 — one-tap "clear old-gold for this store" (admin). Removes the store's
+// tracked Scrap/Dust holding; it returns only when a new gold file with scrap
+// is uploaded. POST (Safety-Mode friendly).
+async function _stvScrapClear(branch) {
+  if (!window.confirm('Clear all old-gold (Scrap & Dust) for ' + branch + '?\n\nThis removes its tracked scrap holding. It will reappear only when a new gold file containing scrap is uploaded.')) return;
+  try {
+    const p = new URLSearchParams({ employee_id: _stEid(), branch: branch });
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap/clear?' + p.toString(), { method: 'POST' });
+    const j = await res.json().catch(function () { return {}; });
+    if (!res.ok || !j.success) { if (typeof showToast === 'function') showToast(j.detail || 'Could not clear old-gold.'); return; }
+    if (typeof showToast === 'function') showToast('Cleared old-gold for ' + branch + ' (' + (j.deleted || 0) + ' record' + (j.deleted === 1 ? '' : 's') + ').');
+    _stvLoad();
+  } catch (e) { if (typeof showToast === 'function') showToast('Could not clear old-gold.'); }
 }
 
 // pt.167 — per-branch WhatsApp numbers (admin). Overrides the auto Manager/
@@ -1897,6 +1912,14 @@ function _stOpenGoals() {
     <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px">
       <div style="font-size:12px;font-weight:800;color:#9A3412;margin-bottom:2px"><i class="fas fa-scale-balanced" style="margin-right:5px"></i>Proposed Stock per store</div>
       <p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Recommended stock level per store &times; category. Shown in the Value Turn as <b>Proposed</b> with the <b>Difference %</b> vs actual average (🟢 at/above, 🔴 below). Studded lines carry <b>both</b> an AED value and a weight/carat proposal. An amber <b>OVERSTOCK</b> badge appears when average sits far above proposal.</p>
+      ${branches.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 12px;padding:9px 12px;background:#F5F3FF;border:1px solid #DDD6FE;border-radius:9px;font-size:11px;color:#4C1D95">
+        <i class="fas fa-wand-magic-sparkles" style="color:#7C3AED"></i><b>Copy one store to EVERY branch</b>
+        <select id="st-prop-both-from" data-testid="st-prop-both-from" style="padding:5px 8px;border:1px solid #C4B5FD;border-radius:6px;font-size:11px;background:#fff">${branches.map(x => '<option value="' + x + '">' + x + '</option>').join('')}</select>
+        <span>➜ all branches</span>
+        <button type="button" onclick="_stPropCopyAllBoth('st-prop-both-from')" data-testid="st-prop-both-btn" style="padding:5px 12px;border:none;border-radius:6px;background:#7C3AED;color:#fff;font-weight:800;font-size:11px;cursor:pointer"><i class="fas fa-copy" style="margin-right:4px"></i>Copy weight &amp; value</button>
+        <span style="width:100%;height:0"></span>
+        <span style="font-size:10px;color:#7C3AED">Copies the source store's <b>full</b> proposal set — <b>both</b> the weight/carat grid and the AED value grid below — onto every other branch in one click. Review, then <b>Save</b>.</span>
+      </div>` : ''}
       <div style="font-size:11px;font-weight:800;color:#9A3412;margin:6px 0 6px"><i class="fas fa-weight-hanging" style="margin-right:4px"></i>Weight / Carat (grams · Diamond in ct)</div>
       ${propWtBlock}
       <div style="font-size:11px;font-weight:800;color:#0369A1;margin:16px 0 6px"><i class="fas fa-coins" style="margin-right:4px"></i>Value (AED) — Diamond / Precious / Uncut / Platinum</div>
@@ -1987,6 +2010,21 @@ function _stPropCopyAll(inputCls, fromSelId) {
     const s = document.querySelector('.' + inputCls + '[data-branch="' + from + '"][data-code="' + code + '"]');
     if (s) d.value = s.value;
   });
+}
+// pt.184 — Proposal Copy Everywhere: copy one store's FULL proposal set across
+// BOTH grids (weight/carat + AED value) to every other branch in one click.
+function _stPropCopyAllBoth(fromSelId) {
+  const from = (document.getElementById(fromSelId) || {}).value; if (!from) return;
+  let n = 0;
+  ['st-prop-input', 'st-propval-input'].forEach(function (cls) {
+    document.querySelectorAll('.' + cls).forEach(function (d) {
+      if (d.getAttribute('data-branch') === from) return;
+      const code = d.getAttribute('data-code');
+      const s = document.querySelector('.' + cls + '[data-branch="' + from + '"][data-code="' + code + '"]');
+      if (s) { d.value = s.value; n++; }
+    });
+  });
+  if (typeof showToast === 'function') showToast("Copied " + from + "'s proposals (weight + value) to every branch — review, then Save.");
 }
 // pt.163 — apply the current store's product-type targets to every store.
 function _stTypeApplyAll() {
