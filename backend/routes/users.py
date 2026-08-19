@@ -32,6 +32,40 @@ def _bump_users_cache():
     _USERS_CACHE.clear()
 
 
+# pt.190 — Photo Size Guard. Avatars are auto-downscaled, but this is the
+# belt-and-suspenders check on every write path so a single oversized/mislabeled
+# blob can never be persisted and slow reads for everyone again.
+MAX_AVATAR_STORED_BYTES = 300 * 1024  # ~300KB (a downscaled JPEG is ~10-45KB)
+
+
+def _guard_avatar(value):
+    """Return a safe-to-store avatar value: downscale base64 images, keep short
+    URLs as-is, and reject anything still too large with a friendly message."""
+    if not isinstance(value, str) or not value:
+        return value
+    looks_base64 = value.startswith("data:image") or (
+        len(value) > 1024 and re.match(r'^[A-Za-z0-9+/=\s]+$', value[:120]) is not None
+    )
+    if looks_base64:
+        from helpers.avatar import downscale_data_uri
+        try:
+            return downscale_data_uri(value)
+        except Exception:
+            if len(value) > MAX_AVATAR_STORED_BYTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="That photo couldn't be processed and is too large to store. Please upload a standard JPG or PNG image.",
+                )
+            return value
+    # Plain URL or short string
+    if len(value) > MAX_AVATAR_STORED_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Profile photo data is too large. Please upload a standard image (it will be optimized automatically).",
+        )
+    return value
+
+
 
 # Phone validation - UAE 9 digits, India 10, etc.
 PHONE_RULES = {
@@ -515,13 +549,9 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
     if user_dict.get("role"):
         user_dict["role"] = str(user_dict["role"]).strip().lower()
 
-    # pt.190 — downscale any inline base64 avatar so user docs stay small/fast.
+    # pt.190 — Photo Size Guard: downscale inline base64 avatar; reject oversized.
     if user_dict.get("profile_picture"):
-        from helpers.avatar import downscale_data_uri
-        try:
-            user_dict["profile_picture"] = downscale_data_uri(user_dict["profile_picture"])
-        except Exception:
-            pass  # leave as-is (e.g. a plain URL, not base64)
+        user_dict["profile_picture"] = _guard_avatar(user_dict["profile_picture"])
 
     # Validate hierarchy rules for Retail vs Head Office
     await _validate_user_hierarchy(user_dict)
@@ -1313,6 +1343,33 @@ async def get_managers_list():
     ).to_list(500)
     return users
 
+@router.get("/users/oversized")
+async def get_oversized_user_records(threshold_kb: int = 200):
+    """Photo Size Guard health check: list users whose stored profile_picture is
+    unusually large (a bloated avatar slows EVERY read of that user's record —
+    this is exactly what caused the app-wide slowness). Size is computed
+    server-side via $strLenBytes, so this does NOT transfer the base64 payloads.
+    NOTE: defined BEFORE /users/{employee_id} so it isn't swallowed by that
+    dynamic route."""
+    threshold = max(1, int(threshold_kb)) * 1024
+    pipeline = [
+        {"$addFields": {"_pp_bytes": {"$strLenBytes": {"$ifNull": ["$profile_picture", ""]}}}},
+        {"$match": {"_pp_bytes": {"$gt": threshold}}},
+        {"$project": {
+            "_id": 0, "employee_id": 1, "name": 1,
+            "avatar_kb": {"$round": [{"$divide": ["$_pp_bytes", 1024]}, 1]},
+        }},
+        {"$sort": {"avatar_kb": -1}},
+    ]
+    rows = await db.users.aggregate(pipeline).to_list(None)
+    if rows:
+        msg = f"{len(rows)} user record(s) have an oversized photo (over {threshold_kb}KB). Re-uploading their photo will auto-optimize it."
+    else:
+        msg = f"All good — no user photo exceeds {threshold_kb}KB."
+    return {"threshold_kb": threshold_kb, "count": len(rows), "message": msg, "records": rows}
+
+
+
 @router.get("/users/{employee_id}")
 async def get_user(employee_id: str):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
@@ -1606,13 +1663,9 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
 
-    # pt.190 — downscale any inline base64 avatar so user docs stay small/fast.
+    # pt.190 — Photo Size Guard: downscale inline base64 avatar; reject oversized.
     if update_dict.get("profile_picture"):
-        from helpers.avatar import downscale_data_uri
-        try:
-            update_dict["profile_picture"] = downscale_data_uri(update_dict["profile_picture"])
-        except Exception:
-            pass  # leave as-is (e.g. a plain URL, not base64)
+        update_dict["profile_picture"] = _guard_avatar(update_dict["profile_picture"])
 
     # Normalize role to lowercase to prevent case-mismatch issues
     if "role" in update_dict and isinstance(update_dict["role"], str):
