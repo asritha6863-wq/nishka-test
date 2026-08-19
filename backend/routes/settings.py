@@ -516,3 +516,115 @@ async def reset_gp_thresholds(changed_by: str = "", changed_by_name: str = ""):
     if cur["warn_gp_pct"] != DEFAULT_GP_THRESHOLDS["warn_gp_pct"] or cur["auto_cap_gp_pct"] != DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"]:
         await _record_gp_audit("reset", cur, dict(DEFAULT_GP_THRESHOLDS), changed_by, changed_by_name)
     return {**DEFAULT_GP_THRESHOLDS, "message": "GP thresholds reset to defaults."}
+
+
+
+# ========== GP RECLAIM WHITELIST (pt.188) ==========
+# Barcodes whose genuine high margin is TRUSTED, so the implausible-GP guard
+# never caps them in STORE GP (Sales Analysis + Sales Dashboard + PDF/Excel).
+# Salesman-incentive GP is intentionally UNAFFECTED. Applied live via
+# helpers.gp_expr.set_gp_whitelist(). Restricted (UI-gated) to Tharique (107),
+# Javeed (007) and Super Admin.
+GP_WL_MANAGERS = {"107", "007", "superadmin"}
+
+
+async def _get_gp_whitelist_doc():
+    rec = await db.settings.find_one({"setting_type": "gp_cap_whitelist"}, {"_id": 0})
+    if not rec:
+        return {"barcodes": [], "entries": []}
+    return {"barcodes": rec.get("barcodes", []), "entries": rec.get("entries", [])}
+
+
+async def _apply_gp_whitelist():
+    """Push the persisted whitelist into the live GP expressions."""
+    from helpers.gp_expr import set_gp_whitelist
+    doc = await _get_gp_whitelist_doc()
+    return set_gp_whitelist(doc["barcodes"])
+
+
+class GpWhitelistChange(BaseModel):
+    barcode: str
+    product: Optional[str] = None
+    note: Optional[str] = None
+    changed_by: Optional[str] = None
+    changed_by_name: Optional[str] = None
+
+
+@router.get("/settings/gp-whitelist")
+async def get_gp_whitelist_settings():
+    doc = await _get_gp_whitelist_doc()
+    return {"barcodes": doc["barcodes"], "entries": doc["entries"], "count": len(doc["barcodes"])}
+
+
+@router.get("/settings/gp-whitelist/audit")
+async def get_gp_whitelist_audit(limit: int = 50):
+    logs = await db.gp_whitelist_audit.find({}, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)
+    return {"entries": logs}
+
+
+async def _record_wl_audit(action: str, barcode: str, product: str, changed_by: str, changed_by_name: str, note: str = ""):
+    now = datetime.now(timezone.utc)
+    uae = now + timedelta(hours=4)
+    await db.gp_whitelist_audit.insert_one({
+        "action": action,
+        "barcode": barcode,
+        "product": product or "",
+        "note": note or "",
+        "changed_by": changed_by or "unknown",
+        "changed_by_name": changed_by_name or changed_by or "Unknown",
+        "timestamp": now.isoformat(),
+        "timestamp_display": uae.strftime("%d/%m/%Y %H:%M"),
+    })
+
+
+@router.post("/settings/gp-whitelist/add")
+async def add_gp_whitelist(change: GpWhitelistChange):
+    if change.changed_by and str(change.changed_by).strip() not in GP_WL_MANAGERS:
+        raise HTTPException(status_code=403, detail="Only Tharique, Javeed or Super Admin can reclaim barcodes.")
+    bc = (change.barcode or "").strip().upper()
+    if not bc:
+        raise HTTPException(status_code=400, detail="Barcode is required.")
+    doc = await _get_gp_whitelist_doc()
+    if bc in doc["barcodes"]:
+        return {"message": "Already reclaimed.", "count": len(doc["barcodes"]), "barcodes": doc["barcodes"]}
+    now = datetime.now(timezone.utc)
+    uae = now + timedelta(hours=4)
+    entry = {
+        "barcode": bc,
+        "product": (change.product or "").strip(),
+        "note": (change.note or "").strip(),
+        "added_by": change.changed_by or "",
+        "added_by_name": change.changed_by_name or change.changed_by or "",
+        "added_at": now.isoformat(),
+        "added_at_display": uae.strftime("%d/%m/%Y %H:%M"),
+    }
+    await db.settings.update_one(
+        {"setting_type": "gp_cap_whitelist"},
+        {"$addToSet": {"barcodes": bc, "entries": entry},
+         "$set": {"setting_type": "gp_cap_whitelist", "updated_at": now.isoformat()}},
+        upsert=True,
+    )
+    n = await _apply_gp_whitelist()
+    await _record_wl_audit("add", bc, entry["product"], change.changed_by, change.changed_by_name, entry["note"])
+    return {"message": f"Barcode {bc} reclaimed — its true profit now counts in all store GP reports.", "count": n}
+
+
+@router.post("/settings/gp-whitelist/remove")
+async def remove_gp_whitelist(change: GpWhitelistChange):
+    if change.changed_by and str(change.changed_by).strip() not in GP_WL_MANAGERS:
+        raise HTTPException(status_code=403, detail="Only Tharique, Javeed or Super Admin can change reclaimed barcodes.")
+    bc = (change.barcode or "").strip().upper()
+    if not bc:
+        raise HTTPException(status_code=400, detail="Barcode is required.")
+    doc = await _get_gp_whitelist_doc()
+    new_barcodes = [b for b in doc["barcodes"] if b != bc]
+    new_entries = [e for e in doc["entries"] if (e.get("barcode") or "").upper() != bc]
+    await db.settings.update_one(
+        {"setting_type": "gp_cap_whitelist"},
+        {"$set": {"setting_type": "gp_cap_whitelist", "barcodes": new_barcodes,
+                  "entries": new_entries, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    n = await _apply_gp_whitelist()
+    await _record_wl_audit("remove", bc, "", change.changed_by, change.changed_by_name)
+    return {"message": f"Barcode {bc} is capped again by the implausible-GP guard.", "count": n}

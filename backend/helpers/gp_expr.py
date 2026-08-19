@@ -33,6 +33,15 @@ Legitimate rows (GP ≤ 85% of net) and returns (net ≤ 0) are untouched.
 # A single invoice's GP physically cannot exceed this fraction of its net sale.
 GP_PLAUSIBLE_RATIO = 0.85
 
+# pt.188 — RECLAIM (store-GP whitelist): barcodes whose genuine high margin is
+# TRUSTED, so the implausible-GP guard below must NOT cap them. Referenced BY
+# REFERENCE inside SAFE_GP_EXPR / GUARDED_RAW_GP_EXPR; `set_gp_whitelist()`
+# mutates it in place so every importer picks up changes live (same trick as the
+# tunable ceil). EMPTY list => `{"$in": [x, []]}` is always false => the guard is
+# byte-identical to before (zero behaviour change). Salesman-incentive GP uses
+# build_incentive_gp_expr() which intentionally does NOT consult this list.
+_GP_WHITELIST = []
+
 SAFE_GP_EXPR = {
     "$let": {
         "vars": {
@@ -59,10 +68,12 @@ SAFE_GP_EXPR = {
                 },
                 "in": {
                     "$cond": [
-                        # Implausibly high GP on a real positive sale → corrupt row.
+                        # Implausibly high GP on a real positive sale → corrupt row
+                        # (UNLESS the barcode has been reclaimed / whitelisted).
                         {"$and": [
                             {"$gt": ["$$netAmt", 0]},
                             {"$gt": ["$$primary", "$$ceil"]},
+                            {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
                         ]},
                         {"$cond": [
                             # Alternate cost signal looks sane → auto-correct to it.
@@ -112,6 +123,7 @@ GUARDED_RAW_GP_EXPR = {
                         {"$and": [
                             {"$gt": ["$$netAmt", 0]},
                             {"$gt": ["$$primary", "$$ceil"]},
+                            {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
                         ]},
                         {"$cond": [
                             {"$and": [
@@ -278,3 +290,22 @@ def set_gp_plausible_ratio(ratio) -> bool:
 
 def get_gp_plausible_ratio() -> float:
     return GP_PLAUSIBLE_RATIO
+
+
+def set_gp_whitelist(barcodes) -> int:
+    """Replace the store-GP RECLAIM whitelist: barcodes whose true profit is
+    NEVER auto-capped in store GP (Sales Analysis, Sales Dashboard, PDF/Excel).
+    Salesman-incentive GP (build_incentive_gp_expr) is unaffected. Mutates the
+    shared list IN PLACE so all importers of SAFE_GP_EXPR / GUARDED_RAW_GP_EXPR
+    see the change live. Returns the number of barcodes now whitelisted."""
+    norm = []
+    for b in (barcodes or []):
+        s = str(b).strip().upper()
+        if s and s not in norm:
+            norm.append(s)
+    _GP_WHITELIST[:] = norm
+    return len(_GP_WHITELIST)
+
+
+def get_gp_whitelist() -> list:
+    return list(_GP_WHITELIST)

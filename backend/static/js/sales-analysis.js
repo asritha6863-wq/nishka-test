@@ -11,6 +11,11 @@ let _branches = [];
 let _saLastReport = {};
 let _gpExclusions = null;
 let _saFilters = {};
+let _saCapGold = true;
+let _gpPreview = null;
+let _gpModalBranch = '';
+let _gpTypeFilter = 'all';
+let _gpSliderTimer = null;
 
 async function renderSalesAnalysis(c) {
   c.innerHTML = '<div class="card"><h3>Loading Sales Analysis...</h3></div>';
@@ -524,7 +529,7 @@ async function loadSalesAnalysis() {
   resultsDiv.innerHTML = '<div style="text-align:center;padding:20px;color:#888"><i class="fa fa-spinner fa-spin"></i> Loading data...</div>';
 
   try {
-    let url = API + `/excel-upload/sales-data?from_date=${fromDate}&to_date=${toDate}`;
+    let url = API + `/excel-upload/sales-data?from_date=${fromDate}&to_date=${toDate}&cap_gold=${_saCapGold}`;
     if (branch) url += `&branch=${encodeURIComponent(branch)}`;
     if (articleTypes) url += `&article_types=${encodeURIComponent(articleTypes)}`;
 
@@ -688,32 +693,62 @@ function _saNum(x, dp) {
   return Number(x || 0).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
-function _gpExclUrl(format) {
+// Only Tharique (107), Javeed (007) and Super Admin may reclaim barcodes or
+// apply a global cap. Everyone else sees a read-only view.
+function canManageGp() {
+  try {
+    return !!(typeof currentUser !== 'undefined' && currentUser)
+      && ['107', '007', 'superadmin'].indexOf(String(currentUser.employee_id)) >= 0;
+  } catch (e) { return false; }
+}
+
+function _gpExclUrl(format, capPct) {
   const p = new URLSearchParams({ from_date: _saFilters.from, to_date: _saFilters.to });
   if (_saFilters.branch) p.set('branch', _saFilters.branch);
   if (_saFilters.articleTypes) p.set('article_types', _saFilters.articleTypes);
+  if (capPct != null) p.set('cap_pct', capPct);
   if (format) p.set('format', format);
   else p.set('limit', '2000');
   return API + '/excel-upload/gp-exclusions?' + p.toString();
 }
 
-// Fetch the auto-capped GP rows for the current filters and, when there are
-// any, render a "N rows capped" link inside the Gross Profit card.
-async function loadGpExclusions() {
+// Applied exclusions depend on the gold-cap toggle: studded is always capped,
+// gold only when _saCapGold is on.
+function _gpApplied(d) {
+  const st = (d && d.studded_summary) || {};
+  const gd = (d && d.gold_summary) || {};
+  const g = _saCapGold ? 1 : 0;
+  return {
+    rows: (st.excluded_rows || 0) + g * (gd.excluded_rows || 0),
+    raw: (st.raw_profit || 0) + g * (gd.raw_profit || 0),
+    capped: (st.capped_gp || 0) + g * (gd.capped_gp || 0),
+    excluded: (st.excluded_profit || 0) + g * (gd.excluded_profit || 0),
+  };
+}
+
+function _gpRenderBadge() {
   const el = document.getElementById('sa-gp-exclusions-link');
   if (!el) return;
-  _gpExclusions = null;
   el.innerHTML = '';
+  if (!_gpExclusions) return;
+  const n = _gpApplied(_gpExclusions).rows;
+  if (n <= 0) return;
+  const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3L2 20h20L12 3z" fill="#ffd166"/><path d="M12 10v4M12 17v.5" stroke="#7a5901" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  el.innerHTML = '<span onclick="openGpExclusionsModal()" data-testid="sa-gp-exclusions-link" '
+    + 'style="cursor:pointer;color:#ffd166;font-size:10px;font-weight:700;text-decoration:underline;line-height:1.3">'
+    + warn + n + ' row' + (n > 1 ? 's' : '') + ' capped — View GP exclusions</span>';
+}
+
+// Fetch the auto-capped GP rows for the current filters + render the badge.
+async function loadGpExclusions() {
+  _gpExclusions = null; _gpPreview = null;
+  const el = document.getElementById('sa-gp-exclusions-link');
+  if (el) el.innerHTML = '';
   try {
     const res = await fetch(_gpExclUrl(null));
     if (!res.ok) return;
     _gpExclusions = await res.json();
-    const n = (_gpExclusions.summary || {}).excluded_rows || 0;
-    if (n <= 0) return;
-    const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3L2 20h20L12 3z" fill="#ffd166"/><path d="M12 10v4M12 17v.5" stroke="#7a5901" stroke-width="1.8" stroke-linecap="round"/></svg>';
-    el.innerHTML = '<span onclick="openGpExclusionsModal()" data-testid="sa-gp-exclusions-link" '
-      + 'style="cursor:pointer;color:#ffd166;font-size:10px;font-weight:700;text-decoration:underline;line-height:1.3">'
-      + warn + n + ' row' + (n > 1 ? 's' : '') + ' capped — View GP exclusions</span>';
+    _gpRenderBadge();
   } catch (e) {
     console.error('gp-exclusions load error:', e);
   }
@@ -733,25 +768,99 @@ function downloadGpExclusions() {
   a.remove();
 }
 
+// Detail rows filtered by the modal's branch + type selectors (client-side).
+function _gpFilteredRows() {
+  let rows = (_gpExclusions && _gpExclusions.rows) || [];
+  if (_gpModalBranch) rows = rows.filter(function (r) { return r.branch === _gpModalBranch; });
+  if (_gpTypeFilter === 'gold') rows = rows.filter(function (r) { return r.is_gold; });
+  else if (_gpTypeFilter === 'studded') rows = rows.filter(function (r) { return !r.is_gold; });
+  return rows;
+}
+
 function openGpExclusionsModal() {
   if (!_gpExclusions) return;
   closeGpExclusionsModal();
-  const d = _gpExclusions;
-  const s = d.summary || {};
-  const pct = d.auto_cap_pct || 85;
-
+  _gpModalBranch = _saFilters.branch || '';
+  _gpTypeFilter = 'all';
+  _gpPreview = null;
   const overlay = document.createElement('div');
   overlay.id = 'sa-gp-excl-modal';
   overlay.setAttribute('data-testid', 'sa-gp-exclusions-modal');
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
   overlay.onclick = function (e) { if (e.target === overlay) closeGpExclusionsModal(); };
+  document.body.appendChild(overlay);
+  _gpRenderModal();
+}
 
-  // Per-category rollup rows
+function _gpTag(isGold) {
+  const c = isGold ? '#b7791f' : '#1565c0';
+  const bg = isGold ? '#fef3c7' : '#e3f2fd';
+  return '<span style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:10px;color:' + c + ';background:' + bg + '">' + (isGold ? 'GOLD' : 'STUDDED') + '</span>';
+}
+
+function _gpRenderModal() {
+  const overlay = document.getElementById('sa-gp-excl-modal');
+  if (!overlay) return;
+  const d = _gpExclusions;
+  const applied = _gpApplied(d);
+  const pct = Math.round(d.auto_cap_pct || 85);
+  const manage = canManageGp();
+  const cur = (_salesData && _salesData.summary) ? _salesData.summary.total_profit : 0;
+
+  const stat = function (label, val, color) {
+    return '<div style="background:#faf3f6;border:1px solid #f0dbe3;border-radius:8px;padding:10px 12px;flex:1;min-width:118px">'
+      + '<div style="font-size:10px;color:#9a7d88;text-transform:uppercase;letter-spacing:0.5px">' + label + '</div>'
+      + '<div style="font-size:16px;font-weight:800;color:' + color + ';margin-top:2px">' + val + '</div></div>';
+  };
+
+  // Cap slider control
+  const applyBtnHtml = manage
+    ? '<button id="gp-apply-btn" onclick="gpApplyCap()" data-testid="sa-gp-apply-cap" style="display:none;margin-top:8px;padding:7px 14px;background:#c1121f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700">Apply for everyone</button>'
+    : '<div style="margin-top:8px;font-size:11px;color:#9a7d88">Only Tharique, Javeed &amp; Super Admin can apply a cap for everyone.</div>';
+  const capCard =
+    '<div style="background:#fbfbfd;border:1px solid #ececf3;border-radius:10px;padding:14px 16px;margin-bottom:16px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'
+    + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">Cap slider &mdash; preview the impact</div>'
+    + '<div style="font-size:11px;color:#666">Live cap: <b>' + pct + '%</b></div>'
+    + '</div>'
+    + '<div style="display:flex;align-items:center;gap:12px;margin-top:10px">'
+    + '<input type="range" id="gp-cap-slider" data-testid="sa-gp-cap-slider" min="50" max="100" step="1" value="' + pct + '" '
+    + 'oninput="gpSliderInput(this.value)" style="flex:1;accent-color:#c04365">'
+    + '<span id="gp-slider-val" style="font-size:15px;font-weight:800;color:#c04365;min-width:44px;text-align:right">' + pct + '%</span>'
+    + '</div>'
+    + '<div id="gp-preview-readout" data-testid="sa-gp-preview-readout" style="font-size:12px;color:#444;margin-top:8px;line-height:1.6"></div>'
+    + applyBtnHtml
+    + '</div>';
+
+  // Gold toggle control
+  const goldNote = _saCapGold
+    ? 'Gold is capped like studded (matches the Sales Dashboard). Turn off to see raw gold GP.'
+    : 'Gold GP is shown RAW (uncapped). The gold rows below are informational only.';
+  const goldCard =
+    '<div style="background:#fffdf5;border:1px solid #f3e6c0;border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">'
+    + '<div><div style="font-size:13px;font-weight:700;color:#7a5901">Gold capping</div>'
+    + '<div style="font-size:11px;color:#8a7a55;margin-top:2px;max-width:520px">' + goldNote + '</div></div>'
+    + '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;color:#7a5901">'
+    + '<input type="checkbox" id="gp-gold-toggle" data-testid="sa-gp-gold-toggle" ' + (_saCapGold ? 'checked' : '') + ' onchange="gpToggleGold(this)" style="width:16px;height:16px;accent-color:#c04365"> Cap gold like studded</label>'
+    + '</div>';
+
+  // By-store rollup
+  let branchRows = '';
+  (d.by_branch || []).forEach(function (b) {
+    branchRows += '<tr style="border-bottom:1px solid #f0e6ea;cursor:pointer" onclick="gpSetBranch(\'' + _saEsc(b.branch) + '\')">'
+      + '<td style="padding:7px 10px;font-weight:600;color:#1a1a2e">' + _saEsc(b.branch) + '</td>'
+      + '<td style="padding:7px 10px;text-align:right">' + b.rows + '</td>'
+      + '<td style="padding:7px 10px;text-align:right;color:#0369a1">' + _saNum(b.raw_profit) + '</td>'
+      + '<td style="padding:7px 10px;text-align:right;font-weight:700;color:#c1121f">' + _saNum(b.excluded_profit) + '</td>'
+      + '</tr>';
+  });
+
+  // By-category rollup (studded + gold)
   let catRows = '';
   (d.by_category || []).forEach(function (g) {
     catRows += '<tr style="border-bottom:1px solid #f0e6ea">'
-      + '<td style="padding:8px 10px;font-weight:600;color:#1a1a2e">' + _saEsc(g.article_label || g.article_type) + '</td>'
-      + '<td style="padding:8px 10px;color:#555">' + _saEsc(g.category || '—') + '</td>'
+      + '<td style="padding:8px 10px">' + _gpTag(g.is_gold) + '</td>'
+      + '<td style="padding:8px 10px;color:#555">' + _saEsc(g.category || g.article_label || '—') + '</td>'
       + '<td style="padding:8px 10px;text-align:right">' + g.rows + '</td>'
       + '<td style="padding:8px 10px;text-align:right;color:#0369a1">' + _saNum(g.raw_profit) + '</td>'
       + '<td style="padding:8px 10px;text-align:right;color:#2d6a4f">' + _saNum(g.capped_gp) + '</td>'
@@ -759,86 +868,282 @@ function openGpExclusionsModal() {
       + '</tr>';
   });
 
-  // Detail rows (barcode / product level)
+  // Detail rows (filtered client-side)
+  const frows = _gpFilteredRows();
   let detailRows = '';
-  (d.rows || []).forEach(function (r) {
+  frows.forEach(function (r) {
+    const actionCell = manage
+      ? '<td style="padding:6px 8px;text-align:center"><button onclick="gpReclaim(\'' + _saEsc(r.barcode) + '\')" style="padding:3px 9px;background:#2d6a4f;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Reclaim</button></td>'
+      : '';
     detailRows += '<tr style="border-bottom:1px solid #f4eef1">'
+      + '<td style="padding:6px 8px">' + _gpTag(r.is_gold) + '</td>'
       + '<td style="padding:6px 8px;color:#555">' + _saEsc(r.branch) + '</td>'
       + '<td style="padding:6px 8px;white-space:nowrap;color:#555">' + _saEsc(r.date_ddmm) + '</td>'
       + '<td style="padding:6px 8px;font-family:monospace;color:#1a1a2e">' + _saEsc(r.barcode || '—') + '</td>'
       + '<td style="padding:6px 8px;color:#1a1a2e">' + _saEsc(r.product || '—') + '</td>'
       + '<td style="padding:6px 8px;text-align:right;color:#555">' + _saNum(r.net_amount) + '</td>'
       + '<td style="padding:6px 8px;text-align:right;color:#0369a1">' + _saNum(r.raw_profit) + '</td>'
-      + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:' + (r.gp_pct >= pct ? '#c1121f' : '#555') + '">' + _saNum(r.gp_pct, 1) + '%</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:#c1121f">' + _saNum(r.gp_pct, 1) + '%</td>'
       + '<td style="padding:6px 8px;text-align:right;color:#2d6a4f">' + _saNum(r.capped_gp) + '</td>'
       + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:#c1121f">' + _saNum(r.excluded_profit) + '</td>'
+      + actionCell
       + '</tr>';
   });
+  const colspan = manage ? 11 : 10;
+
+  // Branch + type filter selects
+  let branchOpts = '<option value="">All stores</option>';
+  (d.by_branch || []).forEach(function (b) {
+    branchOpts += '<option value="' + _saEsc(b.branch) + '"' + (b.branch === _gpModalBranch ? ' selected' : '') + '>' + _saEsc(b.branch) + '</option>';
+  });
+  const typeOpts = ['all', 'studded', 'gold'].map(function (t) {
+    return '<option value="' + t + '"' + (t === _gpTypeFilter ? ' selected' : '') + '>' + (t === 'all' ? 'All types' : t.charAt(0).toUpperCase() + t.slice(1)) + '</option>';
+  }).join('');
+
+  // Reclaimed panel
+  const wl = d.whitelist || [];
+  let wlPanel = '';
+  if (wl.length) {
+    let wlRows = '';
+    wl.forEach(function (e) {
+      const rm = manage
+        ? '<button onclick="gpUnreclaim(\'' + _saEsc(e.barcode) + '\')" style="padding:3px 9px;background:#c1121f;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Un-reclaim</button>'
+        : '';
+      wlRows += '<tr style="border-bottom:1px solid #eee">'
+        + '<td style="padding:6px 8px;font-family:monospace;color:#1a1a2e">' + _saEsc(e.barcode) + '</td>'
+        + '<td style="padding:6px 8px;color:#555">' + _saEsc(e.product || '—') + '</td>'
+        + '<td style="padding:6px 8px;color:#555">' + _saEsc(e.added_by_name || '—') + '</td>'
+        + '<td style="padding:6px 8px;color:#888;white-space:nowrap">' + _saEsc(e.added_at_display || '') + '</td>'
+        + '<td style="padding:6px 8px;text-align:center">' + rm + '</td>'
+        + '</tr>';
+    });
+    wlPanel =
+      '<div style="font-size:13px;font-weight:700;color:#1a1a2e;margin:20px 0 8px" data-testid="sa-gp-reclaimed-heading">Reclaimed barcodes (' + wl.length + ') &mdash; profit counts in full</div>'
+      + '<div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:8px">'
+      + '<table style="width:100%;border-collapse:collapse;font-size:11.5px" data-testid="sa-gp-reclaimed-table">'
+      + '<thead><tr style="background:#f3faf5;text-align:left;color:#2d6a4f">'
+      + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th>'
+      + '<th style="padding:6px 8px">Reclaimed by</th><th style="padding:6px 8px">When</th>'
+      + '<th style="padding:6px 8px;text-align:center">Action</th>'
+      + '</tr></thead><tbody>' + wlRows + '</tbody></table></div>';
+  }
 
   const truncNote = d.rows_truncated
-    ? '<div style="font-size:11px;color:#b45309;margin:6px 0 0">Showing the top ' + (d.rows_returned || 0) + ' of ' + (s.excluded_rows || 0) + ' rows by excluded amount. Download the CSV for the complete list.</div>'
+    ? '<div style="font-size:11px;color:#b45309;margin:6px 0 0">Showing the top ' + (d.rows_returned || 0) + ' rows by excluded amount. Download the CSV for the complete list.</div>'
     : '';
 
-  const stat = function (label, val, color) {
-    return '<div style="background:#faf3f6;border:1px solid #f0dbe3;border-radius:8px;padding:10px 12px;flex:1;min-width:120px">'
-      + '<div style="font-size:10px;color:#9a7d88;text-transform:uppercase;letter-spacing:0.5px">' + label + '</div>'
-      + '<div style="font-size:16px;font-weight:800;color:' + color + ';margin-top:2px">' + val + '</div></div>';
-  };
-
   overlay.innerHTML =
-    '<div style="background:#fff;border-radius:14px;max-width:940px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.35);overflow:hidden">'
-      // Header
+    '<div style="background:#fff;border-radius:14px;max-width:980px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.35);overflow:hidden">'
       + '<div style="padding:18px 22px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:flex-start;gap:12px">'
         + '<div>'
           + '<div style="font-size:17px;font-weight:800;color:#1a1a2e">GP Exclusions &mdash; auto-capped high-margin rows</div>'
-          + '<div style="font-size:12px;color:#666;margin-top:4px;max-width:640px;line-height:1.5">Any studded row whose raw Excel profit is more than <strong>' + pct + '%</strong> of its net sale is treated as an implausible margin and its GP is capped (to the making+stone margin when sane, else 0) so a corrupt ~100%-GP row can\'t inflate totals. The rows below had profit removed from the reported Gross Profit.</div>'
+          + '<div style="font-size:12px;color:#666;margin-top:4px;max-width:680px;line-height:1.5">Any row whose GP exceeds <strong>' + pct + '%</strong> of its net sale is treated as an implausible margin and capped so a corrupt ~100%-GP row can\'t inflate totals. Reclaim a barcode to trust its true profit, or preview a different cap below.</div>'
         + '</div>'
         + '<button onclick="closeGpExclusionsModal()" data-testid="sa-gp-exclusions-close" style="background:none;border:none;font-size:24px;line-height:1;color:#999;cursor:pointer;padding:0 4px">&times;</button>'
       + '</div>'
-      // Body
-      + '<div style="padding:18px 22px;overflow-y:auto">'
+      + '<div data-gp-body style="padding:18px 22px;overflow-y:auto">'
+        + capCard
+        + goldCard
         + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px" data-testid="sa-gp-exclusions-summary">'
-          + stat('Rows capped', (s.excluded_rows || 0).toLocaleString(), '#c1121f')
-          + stat('Raw Excel Profit', 'AED ' + _saNum(s.raw_profit), '#0369a1')
-          + stat('GP Used (capped)', 'AED ' + _saNum(s.capped_gp), '#2d6a4f')
-          + stat('Excluded from GP', 'AED ' + _saNum(s.excluded_profit), '#c1121f')
+          + stat('Rows capped', (applied.rows || 0).toLocaleString(), '#c1121f')
+          + stat('Uncapped GP', 'AED ' + _saNum(applied.raw), '#0369a1')
+          + stat('GP Used (capped)', 'AED ' + _saNum(applied.capped), '#2d6a4f')
+          + stat('Excluded from GP', 'AED ' + _saNum(applied.excluded), '#c1121f')
         + '</div>'
         + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
-          + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">By category</div>'
+          + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">By store</div>'
           + '<button onclick="downloadGpExclusions()" data-testid="sa-gp-exclusions-download" style="padding:7px 14px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Download CSV</button>'
         + '</div>'
         + '<div style="overflow-x:auto;border:1px solid #f0e6ea;border-radius:8px;margin-bottom:18px">'
+          + '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="sa-gp-exclusions-branch-table">'
+            + '<thead><tr style="background:#faf3f6;text-align:left;color:#7a5560">'
+              + '<th style="padding:7px 10px">Store</th><th style="padding:7px 10px;text-align:right">Rows</th>'
+              + '<th style="padding:7px 10px;text-align:right">Uncapped GP</th>'
+              + '<th style="padding:7px 10px;text-align:right">Excluded</th>'
+            + '</tr></thead><tbody>' + (branchRows || '<tr><td colspan="4" style="padding:12px;text-align:center;color:#999">No exclusions</td></tr>') + '</tbody>'
+          + '</table>'
+        + '</div>'
+        + '<div style="font-size:13px;font-weight:700;color:#1a1a2e;margin-bottom:8px">By category</div>'
+        + '<div style="overflow-x:auto;border:1px solid #f0e6ea;border-radius:8px;margin-bottom:18px">'
           + '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="sa-gp-exclusions-cat-table">'
             + '<thead><tr style="background:#faf3f6;text-align:left;color:#7a5560">'
-              + '<th style="padding:8px 10px">Article</th><th style="padding:8px 10px">Category</th>'
+              + '<th style="padding:8px 10px">Type</th><th style="padding:8px 10px">Category</th>'
               + '<th style="padding:8px 10px;text-align:right">Rows</th>'
-              + '<th style="padding:8px 10px;text-align:right">Raw Profit</th>'
+              + '<th style="padding:8px 10px;text-align:right">Uncapped GP</th>'
               + '<th style="padding:8px 10px;text-align:right">GP Used</th>'
               + '<th style="padding:8px 10px;text-align:right">Excluded</th>'
             + '</tr></thead><tbody>' + (catRows || '<tr><td colspan="6" style="padding:12px;text-align:center;color:#999">No exclusions</td></tr>') + '</tbody>'
           + '</table>'
         + '</div>'
-        + '<div style="font-size:13px;font-weight:700;color:#1a1a2e;margin-bottom:8px">Detail &mdash; every capped row</div>'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">'
+          + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">Detail &mdash; every capped row</div>'
+          + '<div style="display:flex;gap:8px">'
+            + '<select onchange="gpSetBranch(this.value)" data-testid="sa-gp-branch-filter" style="padding:5px 8px;border:1px solid #ddd;border-radius:6px;font-size:12px">' + branchOpts + '</select>'
+            + '<select onchange="gpSetType(this.value)" data-testid="sa-gp-type-filter" style="padding:5px 8px;border:1px solid #ddd;border-radius:6px;font-size:12px">' + typeOpts + '</select>'
+          + '</div>'
+        + '</div>'
         + '<div style="overflow-x:auto;border:1px solid #f0e6ea;border-radius:8px">'
           + '<table style="width:100%;border-collapse:collapse;font-size:11.5px" data-testid="sa-gp-exclusions-detail-table">'
             + '<thead><tr style="background:#faf3f6;text-align:left;color:#7a5560">'
-              + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Date</th>'
+              + '<th style="padding:6px 8px">Type</th><th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Date</th>'
               + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th>'
               + '<th style="padding:6px 8px;text-align:right">Net Sale</th>'
-              + '<th style="padding:6px 8px;text-align:right">Raw Profit</th>'
+              + '<th style="padding:6px 8px;text-align:right">Uncapped GP</th>'
               + '<th style="padding:6px 8px;text-align:right">GP %</th>'
               + '<th style="padding:6px 8px;text-align:right">GP Used</th>'
               + '<th style="padding:6px 8px;text-align:right">Excluded</th>'
-            + '</tr></thead><tbody>' + (detailRows || '<tr><td colspan="9" style="padding:12px;text-align:center;color:#999">No exclusions</td></tr>') + '</tbody>'
+              + (manage ? '<th style="padding:6px 8px;text-align:center">Action</th>' : '')
+            + '</tr></thead><tbody>' + (detailRows || '<tr><td colspan="' + colspan + '" style="padding:12px;text-align:center;color:#999">No rows for this filter</td></tr>') + '</tbody>'
           + '</table>'
         + '</div>'
         + truncNote
+        + wlPanel
       + '</div>'
     + '</div>';
 
-  document.body.appendChild(overlay);
+  _gpUpdatePreviewReadout();
 }
 
+function gpSetBranch(b) {
+  _gpModalBranch = b || '';
+  _gpRenderModal();
+}
+
+function gpSetType(t) {
+  _gpTypeFilter = t || 'all';
+  _gpRenderModal();
+}
+
+function gpSliderInput(v) {
+  const lbl = document.getElementById('gp-slider-val');
+  if (lbl) lbl.textContent = v + '%';
+  clearTimeout(_gpSliderTimer);
+  _gpSliderTimer = setTimeout(async function () {
+    const live = Math.round(_gpExclusions.auto_cap_pct || 85);
+    if (Number(v) === live) { _gpPreview = null; _gpUpdatePreviewReadout(); return; }
+    try {
+      const res = await fetch(_gpExclUrl(null, v));
+      if (!res.ok) return;
+      _gpPreview = await res.json();
+      _gpUpdatePreviewReadout();
+    } catch (e) { console.error('gp preview error', e); }
+  }, 320);
+}
+
+function _gpUpdatePreviewReadout() {
+  const el = document.getElementById('gp-preview-readout');
+  if (!el) return;
+  const applyBtn = document.getElementById('gp-apply-btn');
+  if (!_gpPreview) {
+    el.innerHTML = '<span style="color:#888">Move the slider to preview the impact. Nothing changes until you Apply.</span>';
+    if (applyBtn) applyBtn.style.display = 'none';
+    return;
+  }
+  const p = _gpPreview;
+  const g = _saCapGold ? 1 : 0;
+  const applPrev = (p.studded_summary.excluded_profit || 0) + g * (p.gold_summary.excluded_profit || 0);
+  const rowsPrev = (p.studded_summary.excluded_rows || 0) + g * (p.gold_summary.excluded_rows || 0);
+  const applCur = _gpApplied(_gpExclusions).excluded;
+  const cur = (_salesData && _salesData.summary) ? _salesData.summary.total_profit : 0;
+  const previewGP = cur + (applCur - applPrev);
+  const delta = previewGP - cur;
+  const arrow = delta > 0 ? '\u25B2' : (delta < 0 ? '\u25BC' : '');
+  const dcolor = delta > 0 ? '#2d6a4f' : (delta < 0 ? '#c1121f' : '#555');
+  el.innerHTML = 'At <b>' + p.effective_pct + '%</b>: <b>' + rowsPrev + '</b> row(s) capped &middot; AED ' + _saNum(applPrev) + ' excluded.<br>'
+    + 'Gross Profit would be <b>AED ' + _saNum(previewGP) + '</b> <span style="color:' + dcolor + ';font-weight:700">' + arrow + ' AED ' + _saNum(Math.abs(delta)) + '</span> vs current AED ' + _saNum(cur) + '.';
+  if (applyBtn && canManageGp()) {
+    applyBtn.style.display = 'inline-block';
+    applyBtn.textContent = 'Apply ' + p.effective_pct + '% for everyone';
+  }
+}
+
+async function gpToggleGold(cb) {
+  _saCapGold = !!cb.checked;
+  _gpRenderModal();
+  _gpRenderBadge();
+  _gpRefreshSalesCard();
+}
+
+async function gpReclaim(bc) {
+  if (!canManageGp() || !bc) return;
+  const row = ((_gpExclusions && _gpExclusions.rows) || []).find(function (r) { return r.barcode === bc; }) || {};
+  if (!confirm('Reclaim ' + bc + '?\n\nIts true profit will count in full across ALL store GP reports (Sales Analysis, Sales Dashboard, PDF/Excel). Salesman incentives are unaffected.')) return;
+  try {
+    const res = await fetch(API + '/settings/gp-whitelist/add', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ barcode: bc, product: row.product || '', changed_by: String(currentUser.employee_id), changed_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed to reclaim.'); return; }
+    await _gpRefreshAll();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function gpUnreclaim(bc) {
+  if (!canManageGp() || !bc) return;
+  if (!confirm('Un-reclaim ' + bc + '? It will be capped again by the implausible-GP guard.')) return;
+  try {
+    const res = await fetch(API + '/settings/gp-whitelist/remove', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ barcode: bc, changed_by: String(currentUser.employee_id), changed_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed.'); return; }
+    await _gpRefreshAll();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function gpApplyCap() {
+  if (!canManageGp()) return;
+  const slider = document.getElementById('gp-cap-slider');
+  if (!slider) return;
+  const pct = Number(slider.value);
+  if (!confirm('Apply a ' + pct + '% auto-cap for EVERYONE?\n\nThis changes the live GP guard across ALL reports AND salesman incentives immediately. This is logged in the finance audit trail.')) return;
+  try {
+    const res = await fetch(API + '/settings/gp-thresholds', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_cap_gp_pct: pct, changed_by: String(currentUser.employee_id), changed_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed to apply.'); return; }
+    await _gpRefreshAll();
+    alert('Auto-cap set to ' + pct + '% for all reports.');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+// Re-render the modal instantly from a fast exclusions refetch, then refresh
+// the (heavy) sales-data GP card in the background.
+async function _gpRefreshAll() {
+  const body = document.querySelector('#sa-gp-excl-modal [data-gp-body]');
+  if (body) body.style.opacity = '0.55';
+  try {
+    const ex = await fetch(_gpExclUrl(null)).then(function (r) { return r.json(); });
+    _gpExclusions = ex;
+    _gpPreview = null;
+    _gpRenderBadge();
+    _gpRenderModal();
+  } catch (e) {
+    console.error('gp exclusions refresh error', e);
+    if (body) body.style.opacity = '1';
+  }
+  _gpRefreshSalesCard();
+}
+
+// Background refresh of the Sales Analysis GP summary card (heavy aggregation).
+async function _gpRefreshSalesCard() {
+  let url = API + '/excel-upload/sales-data?from_date=' + _saFilters.from + '&to_date=' + _saFilters.to + '&cap_gold=' + _saCapGold;
+  if (_saFilters.branch) url += '&branch=' + encodeURIComponent(_saFilters.branch);
+  if (_saFilters.articleTypes) url += '&article_types=' + encodeURIComponent(_saFilters.articleTypes);
+  try {
+    const sd = await fetch(url).then(function (r) { return r.json(); });
+    _salesData = sd;
+    renderSummaryCards(_salesData.summary);
+    _gpRenderBadge();
+    _gpUpdatePreviewReadout();
+  } catch (e) {
+    console.error('gp sales-card refresh error', e);
+  }
+}
 
 function renderOverview(data) {
   const div = document.getElementById('sa-results');

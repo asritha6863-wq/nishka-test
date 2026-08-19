@@ -593,6 +593,12 @@ async def _load_gp_thresholds():
         if cap:
             if set_gp_plausible_ratio(float(cap) / 100.0):
                 logger.info(f"GP auto-cap ratio loaded from settings: {cap}%")
+        from helpers.gp_expr import set_gp_whitelist
+        wl = await _db.settings.find_one({"setting_type": "gp_cap_whitelist"}, {"_id": 0})
+        barcodes = (wl or {}).get("barcodes") or []
+        if barcodes:
+            n = set_gp_whitelist(barcodes)
+            logger.info(f"GP reclaim whitelist loaded from settings: {n} barcode(s)")
     except Exception as e:
         logger.warning(f"Could not load GP thresholds at startup: {e}")
 

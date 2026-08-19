@@ -15,7 +15,7 @@ import csv
 from fastapi.responses import Response
 
 from database import db
-from helpers.gp_expr import GUARDED_RAW_GP_EXPR, get_gp_plausible_ratio
+from helpers.gp_expr import GUARDED_RAW_GP_EXPR, SAFE_GP_EXPR, get_gp_plausible_ratio, get_gp_whitelist
 from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
@@ -1621,7 +1621,8 @@ async def get_sales_data(
     from_date: str = Query(..., description="Start date YYYY-MM-DD"),
     to_date: str = Query(..., description="End date YYYY-MM-DD"),
     branch: Optional[str] = Query(None, description="Filter by branch"),
-    article_types: Optional[str] = Query(None, description="Comma-separated article types e.g. GJW,GCGB,DJW")
+    article_types: Optional[str] = Query(None, description="Comma-separated article types e.g. GJW,GCGB,DJW"),
+    cap_gold: bool = Query(True, description="Apply the implausible-GP guard to GOLD rows too (default on; mirrors Sales Dashboard)")
 ):
     """
     Query aggregated sales data for a date range.
@@ -1645,33 +1646,25 @@ async def get_sales_data(
     # Categories treated as "value sales" (studded — all non-gold article types)
     VALUE_SALES_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
 
+    # pt.188 — cap_gold (default ON): guard GOLD rows too (mirrors the Sales
+    # Dashboard's SAFE_GP_EXPR). With cap_gold OFF the gold making-margin passes
+    # through raw (legacy behaviour). Studded is always guarded either way.
+    # Both expressions honour the reclaim whitelist inside gp_expr.
+    if cap_gold:
+        _row_gp_expr = SAFE_GP_EXPR
+    else:
+        _row_gp_expr = {"$cond": [
+            {"$in": ["$article_type", ["GJW", "GCGB"]]},
+            {"$add": [
+                {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
+                {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
+            ]},
+            GUARDED_RAW_GP_EXPR,
+        ]}
+
     pipeline = [
         {"$match": match_filter},
-        # Pre-compute the canonical per-row GP using the same formula as
-        # `helpers/gp_expr.py`:
-        #   GJW + GCGB → (collected_making − making_cost) + (stone_collected − stone_cost)
-        #   else        → GUARDED_RAW_GP_EXPR (raw `profit` with the 85%-of-net
-        #                  implausible-GP guard, IDENTICAL to /v2/dashboard's
-        #                  diamond facet). Without the guard, a single corrupt
-        #                  ~100%-GP studded row inflated the portal's diamond GP
-        #                  (e.g. Karama 02/08/2026: 50,574 vs the correct 28,242)
-        #                  so the portal disagreed with the mobile app + PDF.
-        {"$addFields": {"_row_gp": {
-            "$cond": [
-                {"$in": ["$article_type", ["GJW", "GCGB"]]},
-                {"$add": [
-                    {"$subtract": [
-                        {"$ifNull": ["$collected_making", 0]},
-                        {"$ifNull": ["$making_cost", 0]},
-                    ]},
-                    {"$subtract": [
-                        {"$ifNull": ["$stone_collected", 0]},
-                        {"$ifNull": ["$stone_cost", 0]},
-                    ]},
-                ]},
-                GUARDED_RAW_GP_EXPR,
-            ]
-        }}},
+        {"$addFields": {"_row_gp": _row_gp_expr}},
         {"$facet": {
             "by_sp_cat": [
                 {"$group": {
@@ -1728,6 +1721,13 @@ async def get_sales_data(
                 ]}},
                 {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "gold_making_profit": {"$sum": "$collected_making"}, "gold_making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}}, "gold_stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}}, "gold_stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}}}}
             ],
+            "gold_gp": [
+                {"$match": {"$or": [
+                    {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
+                    {"file_type": "gold"}
+                ]}},
+                {"$group": {"_id": None, "profit": {"$sum": "$_row_gp"}}}
+            ],
             "diamond_profit_facet": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
                 {"$group": {"_id": None, "profit": {"$sum": "$_row_gp"}}}
@@ -1758,7 +1758,11 @@ async def get_sales_data(
     gold_cost = round(gold_wt_data.get("gold_making_cost", 0), 2) if "gold_making_cost" in gold_wt_data else 0
     gold_making_profit = round(gold_collected - gold_cost, 2)
     gold_stone_profit = round(gold_wt_data.get("gold_stone_collected", 0) - gold_wt_data.get("gold_stone_cost", 0), 2)
-    gold_gross_profit = round(gold_making_profit + gold_stone_profit, 2)
+    # pt.188 — gold_gross_profit reflects the implausible-GP guard when cap_gold
+    # is on (per-row `_row_gp` sum). With cap_gold off it equals making+stone
+    # (summation is linear so the guarded facet returns the same total).
+    gold_gp_data = facets["gold_gp"][0] if facets.get("gold_gp") else {}
+    gold_gross_profit = round(gold_gp_data.get("profit", gold_making_profit + gold_stone_profit), 2)
     diamond_profit_val = round(diamond_profit_data.get("profit", 0), 2)
     combined_profit = round(gold_gross_profit + diamond_profit_val, 2)
 
@@ -1889,6 +1893,7 @@ async def get_sales_data(
         "from_date": from_date,
         "to_date": to_date,
         "branch_filter": branch,
+        "cap_gold": cap_gold,
         "summary": summary,
         "branch_totals": branch_totals,
         "salespeople": salespeople
@@ -1896,48 +1901,21 @@ async def get_sales_data(
 
 
 # ============================================================================
-# GP EXCLUSIONS — transparency for the implausible-GP guard
+# GP EXCLUSIONS — transparency for the implausible-GP guard (pt.188)
 # ----------------------------------------------------------------------------
-# The Sales Analysis GP uses `helpers/gp_expr.GUARDED_RAW_GP_EXPR` for every
-# STUDDED (non-gold) row: when a single invoice's raw Excel `profit` exceeds
-# GP_PLAUSIBLE_RATIO (85%) of its net sale, the row is treated as a corrupt /
-# implausible-margin row and its GP is auto-corrected (to the making+stone
-# margin when that's itself plausible, else 0). This intentionally keeps a
-# rogue ~100%-GP row from inflating the portal totals — but it also means the
-# on-screen GP can be LOWER than the raw Excel "Profit" column for genuine
-# high-margin studded pieces (e.g. Diamond Nose Pins). This endpoint lists
-# EXACTLY which rows are being capped so admins can reconcile the difference.
+# The Sales Analysis GP guards every row: a STUDDED row is capped when its raw
+# Excel `profit` > cap% of net; a GOLD row is capped when its making+stone
+# margin > cap% of net (cap_gold, mirroring SAFE_GP_EXPR). A RECLAIMED
+# (whitelisted) barcode is never capped. This endpoint lists exactly which
+# rows are capped so admins can reconcile, preview a different cap (`cap_pct`),
+# and see a store-by-store breakdown.
 # ============================================================================
 
-def _gp_exclusion_stages(match_filter, ratio):
-    """Shared aggregation stages (up to the computed exclusion fields) for both
-    the JSON and CSV variants. Only STUDDED rows (article_type NOT in the gold
-    codes) can be capped — gold GP uses the making+stone formula directly with
-    no per-row guard in the Sales Analysis pipeline, mirroring `/sales-data`."""
-    return [
-        {"$match": match_filter},
-        {"$match": {"article_type": {"$nin": ["GJW", "GCGB"]}}},
-        {"$addFields": {
-            "_net": {"$ifNull": ["$net_amount", 0]},
-            "_raw": {"$ifNull": ["$profit", 0]},
-            "_alt": {"$add": [
-                {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
-                {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
-            ]},
-        }},
-        {"$addFields": {"_ceil": {"$multiply": [ratio, "$_net"]}}},
-        # Auto-capped rows: positive sale whose raw profit exceeds the 85% ceiling.
-        {"$match": {"$expr": {"$and": [
-            {"$gt": ["$_net", 0]},
-            {"$gt": ["$_raw", "$_ceil"]},
-        ]}}},
-        {"$addFields": {"_capped": {"$cond": [
-            {"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]},
-            "$_alt",
-            0,
-        ]}}},
-        {"$addFields": {"_excluded": {"$subtract": ["$_raw", "$_capped"]}}},
-    ]
+_GP_ARTICLE_LABELS = {
+    "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
+    "UDJW": "Uncut Diamond", "PTJW": "Platinum Jewellery",
+    "GJW": "Gold Jewellery", "GCGB": "Gold Coins/Bars",
+}
 
 
 def _gp_exclusion_match(from_date, to_date, branch, article_types):
@@ -1945,13 +1923,47 @@ def _gp_exclusion_match(from_date, to_date, branch, article_types):
     if branch:
         match_filter["branch"] = branch.upper()
     if article_types:
-        raw_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
-        if raw_list:
-            # Only studded types are ever capped; a gold-only selection yields
-            # NO exclusions ($in [] matches nothing), not "all studded".
-            types_list = [t for t in raw_list if t not in ("GJW", "GCGB")]
+        types_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
+        if types_list:
             match_filter["article_type"] = {"$in": types_list}
     return match_filter
+
+
+def _gp_exclusion_stages(match_filter, ratio, whitelist):
+    """Aggregation stages (up to the computed exclusion fields). Mirrors
+    SAFE_GP_EXPR: for GOLD rows the primary GP is the making+stone margin; for
+    STUDDED rows it is the raw Excel profit. A row is capped when net > 0 AND
+    primary > cap% of net AND the barcode is NOT reclaimed (whitelisted)."""
+    making = {"$add": [
+        {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
+        {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
+    ]}
+    return [
+        {"$match": match_filter},
+        {"$addFields": {
+            "_is_gold": {"$in": ["$article_type", ["GJW", "GCGB"]]},
+            "_net": {"$ifNull": ["$net_amount", 0]},
+            "_raw": {"$ifNull": ["$profit", 0]},
+            "_making": making,
+            "_wl": {"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, whitelist]},
+        }},
+        {"$addFields": {
+            "_primary": {"$cond": ["$_is_gold", "$_making", "$_raw"]},
+            "_alt": {"$cond": ["$_is_gold", "$_raw", "$_making"]},
+            "_ceil": {"$multiply": [ratio, "$_net"]},
+        }},
+        {"$match": {"$expr": {"$and": [
+            {"$gt": ["$_net", 0]},
+            {"$gt": ["$_primary", "$_ceil"]},
+            {"$eq": ["$_wl", False]},
+        ]}}},
+        {"$addFields": {"_capped": {"$cond": [
+            {"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]},
+            "$_alt",
+            0,
+        ]}}},
+        {"$addFields": {"_excluded": {"$subtract": ["$_primary", "$_capped"]}}},
+    ]
 
 
 @router.get("/gp-exclusions")
@@ -1962,20 +1974,32 @@ async def get_gp_exclusions(
     article_types: Optional[str] = Query(None, description="Comma-separated article types"),
     format: str = Query("json", description="json | csv"),
     limit: int = Query(500, description="Max detail rows returned in JSON"),
+    cap_pct: Optional[float] = Query(None, description="Preview a different cap % (1-100) without persisting"),
 ):
-    """List every studded row whose GP was auto-capped by the implausible-GP
-    guard (raw profit > 85% of net sale). Read-only — exempt from Safety Mode.
+    """List every row (studded + gold) whose GP is auto-capped by the
+    implausible-GP guard. Read-only. `cap_pct` previews the impact at a
+    hypothetical cap without persisting anything.
 
-    JSON: {auto_cap_ratio, summary, by_category[], rows[], rows_truncated}
+    JSON: {auto_cap_pct, effective_pct, is_preview, summary, gold_summary,
+           studded_summary, by_category[], by_branch[], rows[], whitelist[]}
     CSV : one row per excluded invoice line (finance download).
     """
-    ARTICLE_LABELS = {
-        "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
-        "UDJW": "Uncut Diamond", "PTJW": "Platinum Jewellery",
-    }
-    ratio = get_gp_plausible_ratio()
+    live_ratio = get_gp_plausible_ratio()
+    if cap_pct is not None:
+        try:
+            r = float(cap_pct)
+        except (TypeError, ValueError):
+            r = live_ratio * 100
+        r = min(100.0, max(1.0, r))
+        ratio = r / 100.0
+        is_preview = True
+    else:
+        ratio = live_ratio
+        is_preview = False
+
+    whitelist = get_gp_whitelist()
     match_filter = _gp_exclusion_match(from_date, to_date, branch, article_types)
-    base_stages = _gp_exclusion_stages(match_filter, ratio)
+    base_stages = _gp_exclusion_stages(match_filter, ratio, whitelist)
 
     row_project = {"$project": {
         "_id": 0,
@@ -1986,12 +2010,13 @@ async def get_gp_exclusions(
         "article_type": 1,
         "category": {"$ifNull": ["$category", ""]},
         "invoice_no": {"$ifNull": ["$invoice_no", ""]},
+        "is_gold": "$_is_gold",
         "net_amount": {"$round": ["$_net", 2]},
-        "raw_profit": {"$round": ["$_raw", 2]},
+        "raw_profit": {"$round": ["$_primary", 2]},
         "capped_gp": {"$round": ["$_capped", 2]},
         "excluded_profit": {"$round": ["$_excluded", 2]},
         "gp_pct": {"$round": [{"$cond": [
-            {"$gt": ["$_net", 0]}, {"$multiply": [{"$divide": ["$_raw", "$_net"]}, 100]}, 0,
+            {"$gt": ["$_net", 0]}, {"$multiply": [{"$divide": ["$_primary", "$_net"]}, 100]}, 0,
         ]}, 1]},
     }}
 
@@ -2002,16 +2027,17 @@ async def get_gp_exclusions(
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow([
-            "Branch", "Date", "Barcode", "Product", "Category", "Article Type",
-            "Net Sale (AED)", "Raw Excel Profit (AED)", "GP %",
+            "Type", "Branch", "Date", "Barcode", "Product", "Category", "Article Type",
+            "Net Sale (AED)", "Uncapped GP (AED)", "GP %",
             "Capped GP Used (AED)", "Excluded Profit (AED)",
         ])
         count = 0
         async for r in cursor:
             writer.writerow([
+                "Gold" if r.get("is_gold") else "Studded",
                 r.get("branch", ""), _to_ddmm(r.get("date")), r.get("barcode", ""),
                 r.get("product", ""), r.get("category", ""),
-                ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type", "")),
+                _GP_ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type", "")),
                 r.get("net_amount", 0), r.get("raw_profit", 0), r.get("gp_pct", 0),
                 r.get("capped_gp", 0), r.get("excluded_profit", 0),
             ])
@@ -2026,46 +2052,64 @@ async def get_gp_exclusions(
             },
         )
 
+    _sum_group = lambda: {
+        "_id": None, "rows": {"$sum": 1},
+        "raw_profit": {"$sum": "$_primary"}, "capped_gp": {"$sum": "$_capped"},
+        "excluded_profit": {"$sum": "$_excluded"}, "net_amount": {"$sum": "$_net"},
+    }
+
     pipeline = base_stages + [{"$facet": {
         "rows": [{"$sort": {"_excluded": -1}}, {"$limit": max(1, int(limit))}, row_project],
         "by_category": [
             {"$group": {
-                "_id": {"at": "$article_type", "cat": {"$ifNull": ["$category", ""]}},
+                "_id": {"gold": "$_is_gold", "at": "$article_type", "cat": {"$ifNull": ["$category", ""]}},
                 "rows": {"$sum": 1},
-                "raw_profit": {"$sum": "$_raw"},
+                "raw_profit": {"$sum": "$_primary"},
                 "capped_gp": {"$sum": "$_capped"},
                 "excluded_profit": {"$sum": "$_excluded"},
                 "net_amount": {"$sum": "$_net"},
             }},
             {"$sort": {"excluded_profit": -1}},
         ],
-        "overall": [
+        "by_branch": [
             {"$group": {
-                "_id": None,
+                "_id": "$branch",
                 "rows": {"$sum": 1},
-                "raw_profit": {"$sum": "$_raw"},
+                "raw_profit": {"$sum": "$_primary"},
                 "capped_gp": {"$sum": "$_capped"},
                 "excluded_profit": {"$sum": "$_excluded"},
                 "net_amount": {"$sum": "$_net"},
             }},
+            {"$sort": {"excluded_profit": -1}},
         ],
+        "overall": [{"$group": _sum_group()}],
+        "overall_gold": [{"$match": {"_is_gold": True}}, {"$group": _sum_group()}],
+        "overall_studded": [{"$match": {"_is_gold": False}}, {"$group": _sum_group()}],
     }}]
 
     result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
-    facets = result[0] if result else {"rows": [], "by_category": [], "overall": []}
-    ov = facets["overall"][0] if facets.get("overall") else {}
+    facets = result[0] if result else {}
 
-    summary = {
-        "excluded_rows": int(ov.get("rows", 0)),
-        "raw_profit": round(ov.get("raw_profit", 0), 2),
-        "capped_gp": round(ov.get("capped_gp", 0), 2),
-        "excluded_profit": round(ov.get("excluded_profit", 0), 2),
-        "net_amount": round(ov.get("net_amount", 0), 2),
-    }
+    def _mk_summary(facet_key):
+        arr = facets.get(facet_key) or []
+        ov = arr[0] if arr else {}
+        return {
+            "excluded_rows": int(ov.get("rows", 0)),
+            "raw_profit": round(ov.get("raw_profit", 0), 2),
+            "capped_gp": round(ov.get("capped_gp", 0), 2),
+            "excluded_profit": round(ov.get("excluded_profit", 0), 2),
+            "net_amount": round(ov.get("net_amount", 0), 2),
+        }
+
+    summary = _mk_summary("overall")
+    gold_summary = _mk_summary("overall_gold")
+    studded_summary = _mk_summary("overall_studded")
+
     by_category = [{
         "article_type": g["_id"]["at"],
-        "article_label": ARTICLE_LABELS.get(g["_id"]["at"], g["_id"]["at"]),
+        "article_label": _GP_ARTICLE_LABELS.get(g["_id"]["at"], g["_id"]["at"]),
         "category": g["_id"]["cat"],
+        "is_gold": bool(g["_id"].get("gold")),
         "rows": g["rows"],
         "raw_profit": round(g.get("raw_profit", 0), 2),
         "capped_gp": round(g.get("capped_gp", 0), 2),
@@ -2073,24 +2117,44 @@ async def get_gp_exclusions(
         "net_amount": round(g.get("net_amount", 0), 2),
     } for g in facets.get("by_category", [])]
 
+    by_branch = [{
+        "branch": g["_id"],
+        "rows": g["rows"],
+        "raw_profit": round(g.get("raw_profit", 0), 2),
+        "capped_gp": round(g.get("capped_gp", 0), 2),
+        "excluded_profit": round(g.get("excluded_profit", 0), 2),
+        "net_amount": round(g.get("net_amount", 0), 2),
+    } for g in facets.get("by_branch", [])]
+
     rows = facets.get("rows", [])
     for r in rows:
         r["date_ddmm"] = _to_ddmm(r.get("date"))
-        r["article_label"] = ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type"))
+        r["article_label"] = _GP_ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type"))
+
+    wl_doc = await db.settings.find_one({"setting_type": "gp_cap_whitelist"}, {"_id": 0}) or {}
+    wl_entries = wl_doc.get("entries", [])
 
     return {
         "from_date": from_date,
         "to_date": to_date,
         "branch_filter": branch,
         "article_types_filter": article_types,
-        "auto_cap_ratio": ratio,
-        "auto_cap_pct": round(ratio * 100, 1),
+        "auto_cap_ratio": live_ratio,
+        "auto_cap_pct": round(live_ratio * 100, 1),
+        "effective_ratio": ratio,
+        "effective_pct": round(ratio * 100, 1),
+        "is_preview": is_preview,
         "summary": summary,
+        "gold_summary": gold_summary,
+        "studded_summary": studded_summary,
         "by_category": by_category,
+        "by_branch": by_branch,
         "rows": rows,
         "rows_returned": len(rows),
         "rows_truncated": summary["excluded_rows"] > len(rows),
         "rows_limit": int(limit),
+        "whitelist": wl_entries,
+        "whitelist_count": len(wl_doc.get("barcodes", [])),
     }
 
 
