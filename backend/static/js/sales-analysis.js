@@ -1447,7 +1447,11 @@ async function loadSalesUploadHistory() {
       html += '</tr>';
     });
     html += '</tbody></table>';
-    html += '<div style="margin-top:10px;text-align:right"><button onclick="fixAllRecords()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<div style="margin-top:10px;text-align:right">';
+    if (canSendReport()) {
+      html += '<button onclick="promptDailySalesReport()" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
+    }
+    html += '<button onclick="fixAllRecords()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
     html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;
     renderDataQualityTrend();
@@ -1742,6 +1746,7 @@ async function fixAllRecords() {
     if (totalFixes === 0) {
       if (btn) { btn.style.background='#2d6a4f'; btn.innerHTML = '<i class="fa fa-check"></i> All Good — Nothing to Fix'; btn.disabled = true; }
       setTimeout(() => { if(btn){btn.style.background='#1565C0'; btn.innerHTML=origHTML; btn.disabled=false;} }, 4000);
+      promptDailySalesReport();
       return;
     }
 
@@ -1765,10 +1770,73 @@ async function fixAllRecords() {
     if (s.fingerprint_backfilled > 0) msg += `\nFingerprints Backfilled: ${s.fingerprint_backfilled}`;
 
     alert(msg);
-    setTimeout(() => { navigate('sales-analysis'); }, 500);
+    setTimeout(() => { navigate('sales-analysis'); promptDailySalesReport(); }, 500);
   } catch(e) {
     alert('Error: ' + e.message);
     if (btn) { btn.style.background='#1565C0'; btn.innerHTML=origHTML; btn.disabled=false; }
+  }
+}
+
+// pt.192 — Daily Sales report is human-gated (no more premature partial-data
+// sends). Only Tariq (107), Javeed (007) and Super Admin can trigger it.
+function canSendReport() {
+  try {
+    return !!(typeof currentUser !== 'undefined' && currentUser)
+      && ['107', '007', 'superadmin'].indexOf(String(currentUser.employee_id)) >= 0;
+  } catch (e) { return false; }
+}
+
+function closeDailyReportDialog() {
+  const m = document.getElementById('daily-report-dialog');
+  if (m) m.remove();
+}
+
+// Confirmation dialog shown after "Fix Everything" (both Gold + Diamond files
+// uploaded and corrections applied). Send now, or "Not yet" → auto-sends in 5
+// minutes as a safety net.
+function promptDailySalesReport() {
+  if (!canSendReport()) return;
+  closeDailyReportDialog();
+  const overlay = document.createElement('div');
+  overlay.id = 'daily-report-dialog';
+  overlay.setAttribute('data-testid', 'daily-report-dialog');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10002;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.innerHTML =
+    '<div style="background:#fff;border-radius:14px;max-width:470px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.35);overflow:hidden">'
+    + '<div style="padding:18px 22px;border-bottom:1px solid #eee">'
+      + '<div style="font-size:16px;font-weight:800;color:#1a1a2e">Send Daily Sales report?</div>'
+    + '</div>'
+    + '<div style="padding:18px 22px;font-size:13px;color:#444;line-height:1.6">'
+      + 'Please confirm the day\u2019s data is <b>complete</b> \u2014 both the <b>Gold</b> and <b>Diamond/Stone</b> files uploaded and <b>Fix Everything</b> run.'
+      + '<br><br>This sends the WhatsApp Daily Sales report (for <b>yesterday</b>) to all leadership recipients.'
+      + '<div id="daily-report-dialog-status" style="margin-top:10px;font-size:12px;color:#666;min-height:16px"></div>'
+    + '</div>'
+    + '<div style="padding:14px 22px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:10px">'
+      + '<button data-testid="daily-report-later" onclick="sendDailySalesReport(\'send_later\')" style="padding:8px 16px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Not yet</button>'
+      + '<button data-testid="daily-report-now" onclick="sendDailySalesReport(\'send_now\')" style="padding:8px 18px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700">Send report now</button>'
+    + '</div>'
+    + '</div>';
+  document.body.appendChild(overlay);
+}
+
+async function sendDailySalesReport(action) {
+  const statusEl = document.getElementById('daily-report-dialog-status');
+  if (statusEl) statusEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Working\u2026';
+  try {
+    const res = await fetch(API + '/sales-report/confirm-send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action, requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">' + (j.detail || 'Failed to send') + '</span>'; return; }
+    closeDailyReportDialog();
+    if (action === 'send_now') {
+      alert('Daily Sales report sent to leadership.');
+    } else {
+      alert('Okay \u2014 the report will send automatically in 5 minutes unless you send it sooner via "Send Daily Sales Report".');
+    }
+  } catch (e) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">Error: ' + e.message + '</span>';
   }
 }
 

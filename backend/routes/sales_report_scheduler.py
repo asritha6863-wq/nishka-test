@@ -44,6 +44,8 @@ from helpers.fire_claim import claim_fire, already_fired, record_fire_result
 
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
+PUBLISH_COL = "sales_report_publish"          # pt.192 — human-gated send requests
+PUBLISH_MANAGERS = {"107", "007", "superadmin"}  # Tariq, Javeed, Super Admin
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
 
 _task = None
@@ -555,6 +557,87 @@ async def fire_sales_report(force: bool = False) -> dict:
             "force": force}
 
 
+# ── pt.192 — Human-gated publishing ──────────────────────────────
+# The Daily Sales report used to auto-fire the moment the day's Excel first
+# landed (after fire_time). Because Tariq uploads the Diamond and Gold files
+# separately + runs "Fix Everything", the report went out on the FIRST
+# (partial) file with a wrong turnover. It now fires ONLY when an authorized
+# admin confirms completion: 'send_now' fires immediately; 'send_later' (or a
+# cancel of the confirm dialog) schedules a 5-minute grace fire that the loop
+# processes below. This survives restarts (state lives in Mongo).
+class ConfirmSendBody(BaseModel):
+    action: str  # 'send_now' | 'send_later'
+    requested_by: str | None = None
+    requested_by_name: str | None = None
+    delay_minutes: int | None = 5
+
+
+@router.post("/confirm-send")
+async def confirm_send_daily_report(body: ConfirmSendBody):
+    rb = (body.requested_by or "").strip()
+    if rb and rb not in PUBLISH_MANAGERS:
+        raise HTTPException(status_code=403, detail="Only Tariq, Javeed or Super Admin can send the Daily Sales report.")
+    now = _now_uae()
+    day_key = now.strftime("%Y-%m-%d")
+
+    if body.action == "send_now":
+        res = await fire_sales_report(force=True)
+        await db[PUBLISH_COL].update_one(
+            {"day_key": day_key},
+            {"$set": {"day_key": day_key, "status": "sent", "sent_at": now.isoformat(),
+                      "requested_by": rb, "requested_by_name": body.requested_by_name or rb,
+                      "result": str(res)[:500]}},
+            upsert=True,
+        )
+        return {"status": "sent", "day": res.get("day"), "result": res}
+
+    if body.action == "send_later":
+        delay = max(1, int(body.delay_minutes or 5))
+        fire_after = now + timedelta(minutes=delay)
+        await db[PUBLISH_COL].update_one(
+            {"day_key": day_key},
+            {"$set": {"day_key": day_key, "status": "pending", "fire_after": fire_after.isoformat(),
+                      "requested_by": rb, "requested_by_name": body.requested_by_name or rb,
+                      "created_at": now.isoformat()}},
+            upsert=True,
+        )
+        return {"status": "scheduled", "fire_after": fire_after.isoformat(), "delay_minutes": delay}
+
+    raise HTTPException(status_code=400, detail="action must be 'send_now' or 'send_later'")
+
+
+@router.get("/publish-status")
+async def publish_status():
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    rec = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0})
+    return {"day_key": day_key, "already_fired": await _already_fired(day_key), "publish": rec}
+
+
+async def _process_pending_publish():
+    """Fire any 'send_later' request whose 5-minute grace window has elapsed."""
+    pend = await db[PUBLISH_COL].find_one({"status": "pending"})
+    if not pend:
+        return
+    try:
+        due = datetime.fromisoformat(pend.get("fire_after")) <= _now_uae()
+    except Exception:
+        due = True
+    if not due:
+        return
+    day_key = pend.get("day_key") or _now_uae().strftime("%Y-%m-%d")
+    if await _already_fired(day_key):
+        await db[PUBLISH_COL].update_one({"_id": pend["_id"]},
+            {"$set": {"status": "sent", "note": "already fired", "sent_at": _now_uae().isoformat()}})
+        return
+    try:
+        res = await fire_sales_report(force=True)
+        await db[PUBLISH_COL].update_one({"_id": pend["_id"]},
+            {"$set": {"status": "sent", "sent_at": _now_uae().isoformat(), "result": str(res)[:500]}})
+        logger.info(f"[sales-report] auto-sent after grace window (day {day_key})")
+    except Exception as e:
+        logger.exception(f"[sales-report] pending publish fire failed: {e}")
+
+
 # ── Loop + lifecycle ─────────────────────────────────────────────
 async def _loop():
     logger.info("[sales-report] scheduler loop started (1-minute polling)")
@@ -565,37 +648,19 @@ async def _loop():
         logger.warning(f"[sales-report] TTL index create skipped: {e}")
     while True:
         try:
-            settings = await get_settings()
-            cfg = next((s for s in (settings.get("schedulers") or [])
-                        if s.get("key") == "sales_report"), None)
-            if cfg and cfg.get("enabled", False):
-                now = _now_uae()
-                fire_time = cfg.get("fire_time_uae", "08:30")
-                try:
-                    hh, mm = map(int, fire_time.split(":"))
-                except Exception:
-                    hh, mm = 8, 30
-                freq = (cfg.get("frequency") or "weekly").lower()
-                if freq == "monthly":
-                    day_ok = now.day == int(cfg.get("day_of_month") or 1)
-                else:
-                    day_ok = now.weekday() in (cfg.get("days_of_week") or [0, 1, 2, 3, 4, 5, 6])
-                # A.a — fire at OR AFTER the configured time and keep polling
-                # (every CHECK_INTERVAL_SEC) until the report actually goes out.
-                # fire_sales_report() skips (without recording) while yesterday's
-                # data is missing, so once the Excel is imported it auto-sends;
-                # _already_fired() then stops further attempts for the day.
-                at_or_after = now.hour > hh or (now.hour == hh and now.minute >= mm)
-                fired_today = await _already_fired(now.strftime("%Y-%m-%d"))
-                if day_ok and at_or_after and not fired_today:
-                    await fire_sales_report(force=False)
-                # Delivery watch — runs ~offset mins after the report went out and
-                # pings the alert recipients if anyone didn't receive it. Fully
-                # self-guarded + idempotent (once/day), so poll it every minute.
-                try:
-                    await _run_delivery_audit(force=False)
-                except Exception as e:
-                    logger.error(f"[sales-report] delivery audit error: {e}")
+            # pt.192 — the Daily Sales report is NO LONGER auto-fired on the clock
+            # or the moment data lands (that sent partial-data reports the instant
+            # Tariq's first Excel file was uploaded). It now fires ONLY when an
+            # authorized admin confirms completion via POST /confirm-send:
+            # 'send_now' fires immediately; a cancel/'send_later' schedules a
+            # 5-minute grace fire, processed here.
+            await _process_pending_publish()
+            # Delivery watch — pings alert recipients if a sent report didn't
+            # arrive. Self-guarded + idempotent (once/day), so poll every minute.
+            try:
+                await _run_delivery_audit(force=False)
+            except Exception as e:
+                logger.error(f"[sales-report] delivery audit error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)
