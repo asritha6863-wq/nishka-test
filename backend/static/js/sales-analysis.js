@@ -9,6 +9,8 @@ let _salesData = null;
 let _dateRange = null;
 let _branches = [];
 let _saLastReport = {};
+let _gpExclusions = null;
+let _saFilters = {};
 
 async function renderSalesAnalysis(c) {
   c.innerHTML = '<div class="card"><h3>Loading Sales Analysis...</h3></div>';
@@ -516,6 +518,8 @@ async function loadSalesAnalysis() {
 
   if (!fromDate || !toDate) return;
 
+  _saFilters = { from: fromDate, to: toDate, branch: branch, articleTypes: articleTypes };
+
   const resultsDiv = document.getElementById('sa-results');
   resultsDiv.innerHTML = '<div style="text-align:center;padding:20px;color:#888"><i class="fa fa-spinner fa-spin"></i> Loading data...</div>';
 
@@ -530,6 +534,7 @@ async function loadSalesAnalysis() {
     _salesData = await res.json();
 
     renderSummaryCards(_salesData.summary);
+    loadGpExclusions();
     loadMonthlyTrendsChart(fromDate, toDate, branch);
 
     if (view === 'overview') {
@@ -658,6 +663,7 @@ function renderSummaryCards(s) {
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gross Profit</div>
         <div style="font-size:18px;font-weight:800;color:${s.total_profit>=0?'#2ecc71':'#e76f51'};margin-top:4px">AED ${s.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
         <div style="font-size:10px;color:#aaa;margin-top:2px">Gold: ${(s.gold_gross_profit!=null?s.gold_gross_profit:(s.gold_making_profit||0)).toLocaleString(undefined,{minimumFractionDigits:2})} + Dia: ${(s.diamond_profit||0).toLocaleString(undefined,{minimumFractionDigits:2})}</div>
+        <div id="sa-gp-exclusions-link" style="margin-top:5px;min-height:14px"></div>
       </div>
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Avg Sale / Day</div>
@@ -674,6 +680,163 @@ function renderSummaryCards(s) {
         <div style="font-size:18px;font-weight:800;color:#a29bfe;margin-top:4px">${profitMargin}%</div>
       </div>
     </div>`;
+}
+
+
+function _saNum(x, dp) {
+  dp = (dp == null) ? 2 : dp;
+  return Number(x || 0).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+}
+
+function _gpExclUrl(format) {
+  const p = new URLSearchParams({ from_date: _saFilters.from, to_date: _saFilters.to });
+  if (_saFilters.branch) p.set('branch', _saFilters.branch);
+  if (_saFilters.articleTypes) p.set('article_types', _saFilters.articleTypes);
+  if (format) p.set('format', format);
+  else p.set('limit', '2000');
+  return API + '/excel-upload/gp-exclusions?' + p.toString();
+}
+
+// Fetch the auto-capped GP rows for the current filters and, when there are
+// any, render a "N rows capped" link inside the Gross Profit card.
+async function loadGpExclusions() {
+  const el = document.getElementById('sa-gp-exclusions-link');
+  if (!el) return;
+  _gpExclusions = null;
+  el.innerHTML = '';
+  try {
+    const res = await fetch(_gpExclUrl(null));
+    if (!res.ok) return;
+    _gpExclusions = await res.json();
+    const n = (_gpExclusions.summary || {}).excluded_rows || 0;
+    if (n <= 0) return;
+    const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3L2 20h20L12 3z" fill="#ffd166"/><path d="M12 10v4M12 17v.5" stroke="#7a5901" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    el.innerHTML = '<span onclick="openGpExclusionsModal()" data-testid="sa-gp-exclusions-link" '
+      + 'style="cursor:pointer;color:#ffd166;font-size:10px;font-weight:700;text-decoration:underline;line-height:1.3">'
+      + warn + n + ' row' + (n > 1 ? 's' : '') + ' capped — View GP exclusions</span>';
+  } catch (e) {
+    console.error('gp-exclusions load error:', e);
+  }
+}
+
+function closeGpExclusionsModal() {
+  const m = document.getElementById('sa-gp-excl-modal');
+  if (m) m.remove();
+}
+
+function downloadGpExclusions() {
+  const a = document.createElement('a');
+  a.href = _gpExclUrl('csv');
+  a.download = 'gp_exclusions_' + _saFilters.from + '_to_' + _saFilters.to + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function openGpExclusionsModal() {
+  if (!_gpExclusions) return;
+  closeGpExclusionsModal();
+  const d = _gpExclusions;
+  const s = d.summary || {};
+  const pct = d.auto_cap_pct || 85;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'sa-gp-excl-modal';
+  overlay.setAttribute('data-testid', 'sa-gp-exclusions-modal');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.onclick = function (e) { if (e.target === overlay) closeGpExclusionsModal(); };
+
+  // Per-category rollup rows
+  let catRows = '';
+  (d.by_category || []).forEach(function (g) {
+    catRows += '<tr style="border-bottom:1px solid #f0e6ea">'
+      + '<td style="padding:8px 10px;font-weight:600;color:#1a1a2e">' + _saEsc(g.article_label || g.article_type) + '</td>'
+      + '<td style="padding:8px 10px;color:#555">' + _saEsc(g.category || '—') + '</td>'
+      + '<td style="padding:8px 10px;text-align:right">' + g.rows + '</td>'
+      + '<td style="padding:8px 10px;text-align:right;color:#0369a1">' + _saNum(g.raw_profit) + '</td>'
+      + '<td style="padding:8px 10px;text-align:right;color:#2d6a4f">' + _saNum(g.capped_gp) + '</td>'
+      + '<td style="padding:8px 10px;text-align:right;font-weight:700;color:#c1121f">' + _saNum(g.excluded_profit) + '</td>'
+      + '</tr>';
+  });
+
+  // Detail rows (barcode / product level)
+  let detailRows = '';
+  (d.rows || []).forEach(function (r) {
+    detailRows += '<tr style="border-bottom:1px solid #f4eef1">'
+      + '<td style="padding:6px 8px;color:#555">' + _saEsc(r.branch) + '</td>'
+      + '<td style="padding:6px 8px;white-space:nowrap;color:#555">' + _saEsc(r.date_ddmm) + '</td>'
+      + '<td style="padding:6px 8px;font-family:monospace;color:#1a1a2e">' + _saEsc(r.barcode || '—') + '</td>'
+      + '<td style="padding:6px 8px;color:#1a1a2e">' + _saEsc(r.product || '—') + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:#555">' + _saNum(r.net_amount) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:#0369a1">' + _saNum(r.raw_profit) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:' + (r.gp_pct >= pct ? '#c1121f' : '#555') + '">' + _saNum(r.gp_pct, 1) + '%</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:#2d6a4f">' + _saNum(r.capped_gp) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:#c1121f">' + _saNum(r.excluded_profit) + '</td>'
+      + '</tr>';
+  });
+
+  const truncNote = d.rows_truncated
+    ? '<div style="font-size:11px;color:#b45309;margin:6px 0 0">Showing the top ' + (d.rows_returned || 0) + ' of ' + (s.excluded_rows || 0) + ' rows by excluded amount. Download the CSV for the complete list.</div>'
+    : '';
+
+  const stat = function (label, val, color) {
+    return '<div style="background:#faf3f6;border:1px solid #f0dbe3;border-radius:8px;padding:10px 12px;flex:1;min-width:120px">'
+      + '<div style="font-size:10px;color:#9a7d88;text-transform:uppercase;letter-spacing:0.5px">' + label + '</div>'
+      + '<div style="font-size:16px;font-weight:800;color:' + color + ';margin-top:2px">' + val + '</div></div>';
+  };
+
+  overlay.innerHTML =
+    '<div style="background:#fff;border-radius:14px;max-width:940px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.35);overflow:hidden">'
+      // Header
+      + '<div style="padding:18px 22px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:flex-start;gap:12px">'
+        + '<div>'
+          + '<div style="font-size:17px;font-weight:800;color:#1a1a2e">GP Exclusions &mdash; auto-capped high-margin rows</div>'
+          + '<div style="font-size:12px;color:#666;margin-top:4px;max-width:640px;line-height:1.5">Any studded row whose raw Excel profit is more than <strong>' + pct + '%</strong> of its net sale is treated as an implausible margin and its GP is capped (to the making+stone margin when sane, else 0) so a corrupt ~100%-GP row can\'t inflate totals. The rows below had profit removed from the reported Gross Profit.</div>'
+        + '</div>'
+        + '<button onclick="closeGpExclusionsModal()" data-testid="sa-gp-exclusions-close" style="background:none;border:none;font-size:24px;line-height:1;color:#999;cursor:pointer;padding:0 4px">&times;</button>'
+      + '</div>'
+      // Body
+      + '<div style="padding:18px 22px;overflow-y:auto">'
+        + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px" data-testid="sa-gp-exclusions-summary">'
+          + stat('Rows capped', (s.excluded_rows || 0).toLocaleString(), '#c1121f')
+          + stat('Raw Excel Profit', 'AED ' + _saNum(s.raw_profit), '#0369a1')
+          + stat('GP Used (capped)', 'AED ' + _saNum(s.capped_gp), '#2d6a4f')
+          + stat('Excluded from GP', 'AED ' + _saNum(s.excluded_profit), '#c1121f')
+        + '</div>'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
+          + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">By category</div>'
+          + '<button onclick="downloadGpExclusions()" data-testid="sa-gp-exclusions-download" style="padding:7px 14px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Download CSV</button>'
+        + '</div>'
+        + '<div style="overflow-x:auto;border:1px solid #f0e6ea;border-radius:8px;margin-bottom:18px">'
+          + '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="sa-gp-exclusions-cat-table">'
+            + '<thead><tr style="background:#faf3f6;text-align:left;color:#7a5560">'
+              + '<th style="padding:8px 10px">Article</th><th style="padding:8px 10px">Category</th>'
+              + '<th style="padding:8px 10px;text-align:right">Rows</th>'
+              + '<th style="padding:8px 10px;text-align:right">Raw Profit</th>'
+              + '<th style="padding:8px 10px;text-align:right">GP Used</th>'
+              + '<th style="padding:8px 10px;text-align:right">Excluded</th>'
+            + '</tr></thead><tbody>' + (catRows || '<tr><td colspan="6" style="padding:12px;text-align:center;color:#999">No exclusions</td></tr>') + '</tbody>'
+          + '</table>'
+        + '</div>'
+        + '<div style="font-size:13px;font-weight:700;color:#1a1a2e;margin-bottom:8px">Detail &mdash; every capped row</div>'
+        + '<div style="overflow-x:auto;border:1px solid #f0e6ea;border-radius:8px">'
+          + '<table style="width:100%;border-collapse:collapse;font-size:11.5px" data-testid="sa-gp-exclusions-detail-table">'
+            + '<thead><tr style="background:#faf3f6;text-align:left;color:#7a5560">'
+              + '<th style="padding:6px 8px">Branch</th><th style="padding:6px 8px">Date</th>'
+              + '<th style="padding:6px 8px">Barcode</th><th style="padding:6px 8px">Product</th>'
+              + '<th style="padding:6px 8px;text-align:right">Net Sale</th>'
+              + '<th style="padding:6px 8px;text-align:right">Raw Profit</th>'
+              + '<th style="padding:6px 8px;text-align:right">GP %</th>'
+              + '<th style="padding:6px 8px;text-align:right">GP Used</th>'
+              + '<th style="padding:6px 8px;text-align:right">Excluded</th>'
+            + '</tr></thead><tbody>' + (detailRows || '<tr><td colspan="9" style="padding:12px;text-align:center;color:#999">No exclusions</td></tr>') + '</tbody>'
+          + '</table>'
+        + '</div>'
+        + truncNote
+      + '</div>'
+    + '</div>';
+
+  document.body.appendChild(overlay);
 }
 
 

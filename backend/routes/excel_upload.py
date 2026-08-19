@@ -15,7 +15,7 @@ import csv
 from fastapi.responses import Response
 
 from database import db
-from helpers.gp_expr import GUARDED_RAW_GP_EXPR
+from helpers.gp_expr import GUARDED_RAW_GP_EXPR, get_gp_plausible_ratio
 from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
@@ -1893,6 +1893,206 @@ async def get_sales_data(
         "branch_totals": branch_totals,
         "salespeople": salespeople
     }
+
+
+# ============================================================================
+# GP EXCLUSIONS — transparency for the implausible-GP guard
+# ----------------------------------------------------------------------------
+# The Sales Analysis GP uses `helpers/gp_expr.GUARDED_RAW_GP_EXPR` for every
+# STUDDED (non-gold) row: when a single invoice's raw Excel `profit` exceeds
+# GP_PLAUSIBLE_RATIO (85%) of its net sale, the row is treated as a corrupt /
+# implausible-margin row and its GP is auto-corrected (to the making+stone
+# margin when that's itself plausible, else 0). This intentionally keeps a
+# rogue ~100%-GP row from inflating the portal totals — but it also means the
+# on-screen GP can be LOWER than the raw Excel "Profit" column for genuine
+# high-margin studded pieces (e.g. Diamond Nose Pins). This endpoint lists
+# EXACTLY which rows are being capped so admins can reconcile the difference.
+# ============================================================================
+
+def _gp_exclusion_stages(match_filter, ratio):
+    """Shared aggregation stages (up to the computed exclusion fields) for both
+    the JSON and CSV variants. Only STUDDED rows (article_type NOT in the gold
+    codes) can be capped — gold GP uses the making+stone formula directly with
+    no per-row guard in the Sales Analysis pipeline, mirroring `/sales-data`."""
+    return [
+        {"$match": match_filter},
+        {"$match": {"article_type": {"$nin": ["GJW", "GCGB"]}}},
+        {"$addFields": {
+            "_net": {"$ifNull": ["$net_amount", 0]},
+            "_raw": {"$ifNull": ["$profit", 0]},
+            "_alt": {"$add": [
+                {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
+                {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
+            ]},
+        }},
+        {"$addFields": {"_ceil": {"$multiply": [ratio, "$_net"]}}},
+        # Auto-capped rows: positive sale whose raw profit exceeds the 85% ceiling.
+        {"$match": {"$expr": {"$and": [
+            {"$gt": ["$_net", 0]},
+            {"$gt": ["$_raw", "$_ceil"]},
+        ]}}},
+        {"$addFields": {"_capped": {"$cond": [
+            {"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]},
+            "$_alt",
+            0,
+        ]}}},
+        {"$addFields": {"_excluded": {"$subtract": ["$_raw", "$_capped"]}}},
+    ]
+
+
+def _gp_exclusion_match(from_date, to_date, branch, article_types):
+    match_filter = {"date": {"$gte": from_date, "$lte": to_date}}
+    if branch:
+        match_filter["branch"] = branch.upper()
+    if article_types:
+        raw_list = [t.strip().upper() for t in article_types.split(",") if t.strip()]
+        if raw_list:
+            # Only studded types are ever capped; a gold-only selection yields
+            # NO exclusions ($in [] matches nothing), not "all studded".
+            types_list = [t for t in raw_list if t not in ("GJW", "GCGB")]
+            match_filter["article_type"] = {"$in": types_list}
+    return match_filter
+
+
+@router.get("/gp-exclusions")
+async def get_gp_exclusions(
+    from_date: str = Query(..., description="Start date YYYY-MM-DD"),
+    to_date: str = Query(..., description="End date YYYY-MM-DD"),
+    branch: Optional[str] = Query(None, description="Filter by branch"),
+    article_types: Optional[str] = Query(None, description="Comma-separated article types"),
+    format: str = Query("json", description="json | csv"),
+    limit: int = Query(500, description="Max detail rows returned in JSON"),
+):
+    """List every studded row whose GP was auto-capped by the implausible-GP
+    guard (raw profit > 85% of net sale). Read-only — exempt from Safety Mode.
+
+    JSON: {auto_cap_ratio, summary, by_category[], rows[], rows_truncated}
+    CSV : one row per excluded invoice line (finance download).
+    """
+    ARTICLE_LABELS = {
+        "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
+        "UDJW": "Uncut Diamond", "PTJW": "Platinum Jewellery",
+    }
+    ratio = get_gp_plausible_ratio()
+    match_filter = _gp_exclusion_match(from_date, to_date, branch, article_types)
+    base_stages = _gp_exclusion_stages(match_filter, ratio)
+
+    row_project = {"$project": {
+        "_id": 0,
+        "branch": 1,
+        "date": 1,
+        "barcode": {"$ifNull": ["$barcode", ""]},
+        "product": {"$ifNull": ["$product", ""]},
+        "article_type": 1,
+        "category": {"$ifNull": ["$category", ""]},
+        "invoice_no": {"$ifNull": ["$invoice_no", ""]},
+        "net_amount": {"$round": ["$_net", 2]},
+        "raw_profit": {"$round": ["$_raw", 2]},
+        "capped_gp": {"$round": ["$_capped", 2]},
+        "excluded_profit": {"$round": ["$_excluded", 2]},
+        "gp_pct": {"$round": [{"$cond": [
+            {"$gt": ["$_net", 0]}, {"$multiply": [{"$divide": ["$_raw", "$_net"]}, 100]}, 0,
+        ]}, 1]},
+    }}
+
+    if format.lower() == "csv":
+        cursor = db[SALES_COLLECTION].aggregate(
+            base_stages + [{"$sort": {"_excluded": -1}}, row_project]
+        )
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([
+            "Branch", "Date", "Barcode", "Product", "Category", "Article Type",
+            "Net Sale (AED)", "Raw Excel Profit (AED)", "GP %",
+            "Capped GP Used (AED)", "Excluded Profit (AED)",
+        ])
+        count = 0
+        async for r in cursor:
+            writer.writerow([
+                r.get("branch", ""), _to_ddmm(r.get("date")), r.get("barcode", ""),
+                r.get("product", ""), r.get("category", ""),
+                ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type", "")),
+                r.get("net_amount", 0), r.get("raw_profit", 0), r.get("gp_pct", 0),
+                r.get("capped_gp", 0), r.get("excluded_profit", 0),
+            ])
+            count += 1
+        fname = f"gp_exclusions_{from_date}_to_{to_date}.csv"
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "X-Excluded-Row-Count": str(count),
+            },
+        )
+
+    pipeline = base_stages + [{"$facet": {
+        "rows": [{"$sort": {"_excluded": -1}}, {"$limit": max(1, int(limit))}, row_project],
+        "by_category": [
+            {"$group": {
+                "_id": {"at": "$article_type", "cat": {"$ifNull": ["$category", ""]}},
+                "rows": {"$sum": 1},
+                "raw_profit": {"$sum": "$_raw"},
+                "capped_gp": {"$sum": "$_capped"},
+                "excluded_profit": {"$sum": "$_excluded"},
+                "net_amount": {"$sum": "$_net"},
+            }},
+            {"$sort": {"excluded_profit": -1}},
+        ],
+        "overall": [
+            {"$group": {
+                "_id": None,
+                "rows": {"$sum": 1},
+                "raw_profit": {"$sum": "$_raw"},
+                "capped_gp": {"$sum": "$_capped"},
+                "excluded_profit": {"$sum": "$_excluded"},
+                "net_amount": {"$sum": "$_net"},
+            }},
+        ],
+    }}]
+
+    result = await db[SALES_COLLECTION].aggregate(pipeline).to_list(None)
+    facets = result[0] if result else {"rows": [], "by_category": [], "overall": []}
+    ov = facets["overall"][0] if facets.get("overall") else {}
+
+    summary = {
+        "excluded_rows": int(ov.get("rows", 0)),
+        "raw_profit": round(ov.get("raw_profit", 0), 2),
+        "capped_gp": round(ov.get("capped_gp", 0), 2),
+        "excluded_profit": round(ov.get("excluded_profit", 0), 2),
+        "net_amount": round(ov.get("net_amount", 0), 2),
+    }
+    by_category = [{
+        "article_type": g["_id"]["at"],
+        "article_label": ARTICLE_LABELS.get(g["_id"]["at"], g["_id"]["at"]),
+        "category": g["_id"]["cat"],
+        "rows": g["rows"],
+        "raw_profit": round(g.get("raw_profit", 0), 2),
+        "capped_gp": round(g.get("capped_gp", 0), 2),
+        "excluded_profit": round(g.get("excluded_profit", 0), 2),
+        "net_amount": round(g.get("net_amount", 0), 2),
+    } for g in facets.get("by_category", [])]
+
+    rows = facets.get("rows", [])
+    for r in rows:
+        r["date_ddmm"] = _to_ddmm(r.get("date"))
+        r["article_label"] = ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type"))
+
+    return {
+        "from_date": from_date,
+        "to_date": to_date,
+        "branch_filter": branch,
+        "article_types_filter": article_types,
+        "auto_cap_ratio": ratio,
+        "auto_cap_pct": round(ratio * 100, 1),
+        "summary": summary,
+        "by_category": by_category,
+        "rows": rows,
+        "rows_returned": len(rows),
+        "rows_truncated": summary["excluded_rows"] > len(rows),
+        "rows_limit": int(limit),
+    }
+
 
 
 @router.get("/date-range")
