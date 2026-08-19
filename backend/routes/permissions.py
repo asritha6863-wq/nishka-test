@@ -454,7 +454,10 @@ async def _check_has_sales_data(employee_id: str, role: str, branch_id: str = No
 @router.get("/my-modules/{employee_id}")
 async def get_my_modules(employee_id: str):
     """Get accessible modules for the current user based on their role + employee overrides"""
-    user = await db.users.find_one({"employee_id": employee_id})
+    # pt.190 — exclude the heavy base64 `profile_picture`; this hot endpoint runs
+    # on every Home load and never needs the avatar. (Reading the full superadmin
+    # doc took ~18s and hung "Loading modules...".)
+    user = await db.users.find_one({"employee_id": employee_id}, {"profile_picture": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     

@@ -515,6 +515,14 @@ async def create_user(user_data: UserCreate, requested_by: Optional[str] = None)
     if user_dict.get("role"):
         user_dict["role"] = str(user_dict["role"]).strip().lower()
 
+    # pt.190 — downscale any inline base64 avatar so user docs stay small/fast.
+    if user_dict.get("profile_picture"):
+        from helpers.avatar import downscale_data_uri
+        try:
+            user_dict["profile_picture"] = downscale_data_uri(user_dict["profile_picture"])
+        except Exception:
+            pass  # leave as-is (e.g. a plain URL, not base64)
+
     # Validate hierarchy rules for Retail vs Head Office
     await _validate_user_hierarchy(user_dict)
 
@@ -1598,6 +1606,14 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
 
+    # pt.190 — downscale any inline base64 avatar so user docs stay small/fast.
+    if update_dict.get("profile_picture"):
+        from helpers.avatar import downscale_data_uri
+        try:
+            update_dict["profile_picture"] = downscale_data_uri(update_dict["profile_picture"])
+        except Exception:
+            pass  # leave as-is (e.g. a plain URL, not base64)
+
     # Normalize role to lowercase to prevent case-mismatch issues
     if "role" in update_dict and isinstance(update_dict["role"], str):
         update_dict["role"] = update_dict["role"].lower()
@@ -1673,31 +1689,35 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
 
 @router.post("/users/{employee_id}/profile-picture")
 async def upload_profile_picture(employee_id: str, file: UploadFile = File(...)):
-    """Upload profile picture for an employee. Stores as base64 in MongoDB."""
-    import base64
-    user = await db.users.find_one({"employee_id": employee_id})
-    if not user:
+    """Upload profile picture for an employee. Downscaled to a compact JPEG and
+    stored as base64 in MongoDB (pt.190 — keeps user docs small so reads stay
+    fast; a full-res inline avatar previously made reads take ~18s)."""
+    from helpers.avatar import downscale_avatar_bytes
+    exists = await db.users.find_one({"employee_id": employee_id}, {"_id": 1})
+    if not exists:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
     # Validate file type
     content_type = file.content_type or ""
     if not content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Only image files are allowed")
-    
-    # Read and encode as base64
+
+    # Read (cap raw upload at 8MB — it gets downscaled to ~30KB anyway)
     contents = await file.read()
-    if len(contents) > 2 * 1024 * 1024:  # 2MB limit
-        raise HTTPException(status_code=400, detail="Image too large (max 2MB)")
-    
-    b64_data = base64.b64encode(contents).decode("utf-8")
-    data_uri = f"data:{content_type};base64,{b64_data}"
-    
+    if len(contents) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 8MB)")
+
+    try:
+        data_uri = downscale_avatar_bytes(contents)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Could not read the image. Please try a different photo.")
+
     await db.users.update_one(
         {"employee_id": employee_id},
         {"$set": {"profile_picture": data_uri, "updated_at": datetime.utcnow()}}
     )
     _bump_users_cache()
-    
+
     return {"success": True, "profile_picture": data_uri}
 
 
