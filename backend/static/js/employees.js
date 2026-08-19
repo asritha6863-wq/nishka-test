@@ -223,7 +223,7 @@ function _validateDateLogic(prefix){
 async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
   try {
-    const [usersRes, branchRes, deptRes, mastersRes] = await Promise.all([fetch(API+'/users?_t='+Date.now(), {cache:'no-store'}), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters')]);
+    const [usersRes, branchRes, deptRes, mastersRes] = await Promise.all([fetch(API+'/users?light=true&_t='+Date.now(), {cache:'no-store'}), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters')]);
     if (!usersRes.ok) throw new Error('Failed to load employees (Server returned ' + usersRes.status + ')');
     const usersRaw = await usersRes.json();
     const users = Array.isArray(usersRaw) ? usersRaw : [];

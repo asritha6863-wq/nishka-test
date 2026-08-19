@@ -1237,8 +1237,8 @@ async def get_expiring_documents_list(days: int = None):
     }
 
 @router.get("/users")
-async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False):
-    _ck = (role, branch_id, department, bool(include_inactive))
+async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False, light: bool = False):
+    _ck = (role, branch_id, department, bool(include_inactive), bool(light))
     _now = _time.time()
     _hit = _USERS_CACHE.get(_ck)
     if _hit and (_now - _hit[0]) < _USERS_TTL:
@@ -1254,8 +1254,13 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
         query["branch_id"] = branch_id
     if department:
         query["department"] = department
-    
-    users = await db.users.find(query, {"_id": 0, "password": 0}).sort("employee_id", 1).to_list(1000)
+
+    # pt.187 — `light=true` drops the heavy base64 `profile_picture` (one doc can
+    # be ~1.6MB) for list/table screens that never render avatars → much faster.
+    _proj = {"_id": 0, "password": 0}
+    if light:
+        _proj["profile_picture"] = 0
+    users = await db.users.find(query, _proj).sort("employee_id", 1).to_list(1000)
     # Populate email and ensure required fields have non-null defaults
     for u in users:
         if not u.get("email"):
@@ -1273,6 +1278,15 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
             u["is_active"] = True
     _USERS_CACHE[_ck] = (_now, users)
     return users
+
+@router.get("/users/count")
+async def get_users_count():
+    """pt.187 — lightweight active/total user counts for the Dashboard, so it no
+    longer pulls every user doc (incl. base64 profile_picture) just to count."""
+    total = await db.users.count_documents({})
+    active = await db.users.count_documents({"is_active": {"$ne": False}})
+    return {"total": total, "active": active}
+
 
 @router.get("/users/team-assignments")
 async def get_team_assignments(branch_id: Optional[str] = None):

@@ -1254,27 +1254,35 @@ async function dashboardPage() {
   // between attempts.
   let smtpCb = null;
   let targetMisses = { target_misses: [], target_miss_count: 0 };
-  try {
-    const tm = await fetch(API + '/sales-dashboard/stock-turn/target-misses?employee_id=' + encodeURIComponent((currentUser && currentUser.employee_id) || ''));
-    if (tm.ok) targetMisses = await tm.json().catch(() => targetMisses);
-  } catch (e) { }
   // pt.167 — per-branch upload status → nudge any store (e.g. Head Office) that
   // has never uploaded a stock file so it never silently stays out of Stock Turn.
   let uploadStatus = { branches: [], stale_branches: [] };
+  // pt.187 — everything in ONE parallel batch (was 2 sequential awaits + a
+  // 7-way Promise.all), and use the lightweight /users/count (the old /users
+  // pulled every doc incl. base64 pictures ~21s just to count active users).
+  const _dashEid = encodeURIComponent((currentUser && currentUser.employee_id) || '');
   try {
-    const us = await fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + encodeURIComponent((currentUser && currentUser.employee_id) || '') + '&stale_days=3');
+    const [tm, us, uc, f, b, ed, sa, pr, sm] = await Promise.all([
+      fetch(API + '/sales-dashboard/stock-turn/target-misses?employee_id=' + _dashEid),
+      fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + _dashEid + '&stale_days=3'),
+      fetch(API + '/users/count'),
+      fetch(API + '/forms'),
+      fetch(API + '/branches'),
+      fetch(API + '/documents/expiring'),
+      fetch(API + '/security-alerts?threshold=5&hours=24'),
+      fetch(API + '/payroll/reminders'),
+      fetch(API + '/permission-audits/smtp-circuit-breaker'),
+    ]);
+    if (tm.ok) targetMisses = await tm.json().catch(() => targetMisses);
     if (us.ok) uploadStatus = await us.json().catch(() => uploadStatus);
-  } catch (e) { }
-  try {
-    const [u,f,b,ed,sa,pr,sm] = await Promise.all([fetch(API+'/users'),fetch(API+'/forms'),fetch(API+'/branches'),fetch(API+'/documents/expiring'),fetch(API+'/security-alerts?threshold=5&hours=24'),fetch(API+'/payroll/reminders'),fetch(API+'/permission-audits/smtp-circuit-breaker')]);
-    const users = u.ok ? await u.json().catch(()=>[]) : [];
+    const ucnt = uc.ok ? await uc.json().catch(() => ({})) : {};
     const forms = f.ok ? await f.json().catch(()=>[]) : [];
     const branches = b.ok ? await b.json().catch(()=>[]) : [];
     expiringDocs = ed.ok ? await ed.json().catch(()=>expiringDocs) : expiringDocs;
     securityAlerts = sa.ok ? await sa.json().catch(()=>securityAlerts) : securityAlerts;
     payrollReminders = pr.ok ? await pr.json().catch(()=>payrollReminders) : payrollReminders;
     smtpCb = sm.ok ? await sm.json().catch(()=>null) : null;
-    stats = {users:Array.isArray(users)?users.filter(function(u){return u.is_active!==false}).length:0,forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
+    stats = {users:(ucnt.active||0),forms:Array.isArray(forms)?forms.length:0,branches:Array.isArray(branches)?branches.length:0,responses:0};
   } catch(e) { console.error('Dashboard load error:', e); }
   
   let expiryHtml = '';
