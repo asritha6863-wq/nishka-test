@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Polyline, Line as SvgLine, Circle as SvgCircle } from 'react-native-svg';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
@@ -133,6 +134,32 @@ function productFlags(p: ProductRow, unit: 'wt' | 'pcs', goal: number, overMargi
   return flags;
 }
 
+// pt.186 — mobile Proposal-vs-Actual mini trend line (mirror of the web
+// sparkline): daily actual stock (line) + dashed PROPOSAL + faint LAST-MONTH
+// average. Green when latest actual sits at/above proposal, red below.
+function StvSpark({ series, prop, prevAvg }: { series: any[]; prop: number; prevAvg: number }) {
+  if (!series || series.length < 2) return null;
+  const W = 92, H = 22, PAD = 2;
+  const vals = series.map((p: any) => p.v);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (prop > 0) { lo = Math.min(lo, prop); hi = Math.max(hi, prop); }
+  if (prevAvg > 0) { lo = Math.min(lo, prevAvg); hi = Math.max(hi, prevAvg); }
+  if (hi === lo) hi = lo + 1;
+  const x = (i: number) => PAD + (i * (W - 2 * PAD)) / (series.length - 1);
+  const y = (v: number) => H - PAD - ((v - lo) / (hi - lo)) * (H - 2 * PAD);
+  const pts = series.map((p: any, i: number) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const last = vals[vals.length - 1];
+  const col = prop > 0 ? (last >= prop ? '#15803D' : '#B91C1C') : '#64748B';
+  return (
+    <Svg width={W} height={H} style={{ marginTop: 3 }}>
+      {prevAvg > 0 ? <SvgLine x1={PAD} y1={y(prevAvg)} x2={W - PAD} y2={y(prevAvg)} stroke="#93C5FD" strokeWidth={1} strokeDasharray="1,2" /> : null}
+      {prop > 0 ? <SvgLine x1={PAD} y1={y(prop)} x2={W - PAD} y2={y(prop)} stroke="#94A3B8" strokeWidth={1} strokeDasharray="3,2" /> : null}
+      <Polyline points={pts} fill="none" stroke={col} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      <SvgCircle cx={x(series.length - 1)} cy={y(last)} r={1.8} fill={col} />
+    </Svg>
+  );
+}
+
 // pt.126 — Value/Weight Stock Turn from daily current-stock uploads (read-only on mobile).
 // Studded (Diamond/Precious/Uncut/Platinum): Cost of Sale ÷ Avg Stock Value.
 // Gold (GJW/GCGB): Sale Gross Wt ÷ Avg Stock Gross Wt. Avg = Σ daily uploads ÷ calendar days.
@@ -144,6 +171,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   useEffect(() => {
     let alive = true;
     (async () => {
+      if (!eid) return;  // pt.186 — wait for auth store to hydrate; avoids a 422 empty-state flash on direct nav
       setLoading(true);
       try {
         const res = await api.get('/sales-dashboard/stock-turn/value-report', {
@@ -251,6 +279,11 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                       </View>
                     ) : null}
                   </View>
+                  {(c.series && c.series.length >= 2) ? (
+                    <View testID={`st-value-spark-${b.branch}-${c.code}`}>
+                      <StvSpark series={c.series} prop={isVal ? (c.proposal_val || 0) : (c.proposal_wt || 0)} prevAvg={c.prev_avg || 0} />
+                    </View>
+                  ) : null}
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
                 <View style={{ flex: 1.3, alignItems: 'flex-end' }}>
@@ -481,6 +514,7 @@ export default function StockTurnPage() {
 
   // pt.130 — 'Till Date' = first day stock was ever uploaded (in scope) → today.
   const applyTillDate = async () => {
+    if (!eid) return;  // pt.186 — guard until auth store hydrates
     let f = inceptionISO;
     if (!f) {
       try {

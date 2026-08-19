@@ -2894,6 +2894,7 @@ async def stock_turn_value_report(
             "overstock_val": overstock_val, "overstock_pct": over_pct,
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
             "prev_turn": prev_turn, "prev_label": prev_label,
+            "prev_avg": (round(pm_avg, 2 if basis == "value" else 3) if pm_avg else None),
             "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
             "snapshot_days": snap_days, "has_stock": snap_days > 0,
             "dead_stock": dead_stock,
@@ -3689,6 +3690,44 @@ async def restore_scrap_for_branch(
         await db[STOCK_SCRAP_COL].insert_many(clean)
     _clear_stock_turn_cache()
     return {"success": True, "restored": len(clean)}
+
+
+@router.post("/stock-turn/daily-stock/scrap/clear-all")
+async def clear_all_scrap(
+    employee_id: str = Query(...),
+):
+    """pt.186 — Bulk "clear all old-gold": remove EVERY store's Scrap/Dust
+    snapshot within the caller's branch scope in one action. Returns all removed
+    docs so the UI can offer ONE combined undo (restore re-inserts them all).
+    Same permission rules as the per-store clear."""
+    from datetime import datetime, timezone
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to clear old-gold.")
+    final, _ = await _stock_scope(employee_id, None)
+    q: Dict = {}
+    if final is not None:
+        q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    removed = await db[STOCK_SCRAP_COL].find(q, {"_id": 0}).to_list(None)
+    res = await db[STOCK_SCRAP_COL].delete_many(q)
+    branches = sorted({d.get("branch") for d in removed if d.get("branch")})
+    if res.deleted_count:
+        try:
+            await db[STOCK_AUDIT_COL].insert_one({
+                "action": "scrap_clear_all",
+                "branch": ", ".join(branches) or "ALL",
+                "date": None,
+                "employee_id": str(employee_id),
+                "files": ["OLD-GOLD (Scrap / Dust) — bulk"],
+                "codes": [],
+                "snapshot_count": res.deleted_count,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception:
+            pass
+    _clear_stock_turn_cache()
+    return {"success": True, "branches": branches, "deleted": res.deleted_count, "removed": removed}
+
+
 
 
 

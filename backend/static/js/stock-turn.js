@@ -563,7 +563,7 @@ function _stvRender() {
         <td style="padding:8px 12px">${sale}</td>
         <td style="padding:8px 12px;color:#64748B" data-testid="stv-proposed-${b.branch}-${cat.code}">${proposed}</td>
         <td style="padding:8px 12px;font-weight:700;color:#1A1A2E" data-testid="stv-current-${b.branch}-${cat.code}">${current}</td>
-        <td style="padding:8px 12px;color:#64748B" data-testid="stv-avg-${b.branch}-${cat.code}">${avgStock}${_stvSparkline(cat)}</td>
+        <td style="padding:8px 12px;color:#64748B" data-testid="stv-avg-${b.branch}-${cat.code}">${avgStock}${_stvSparkline(cat, b.branch)}</td>
         <td style="padding:8px 12px" data-testid="stv-diff-${b.branch}-${cat.code}">${diffCell}</td>
         <td style="padding:8px 12px" data-testid="stv-turn-${b.branch}-${cat.code}">${turn}${targetNote}${prevNote}</td>
         <td style="padding:8px 12px" data-testid="stv-wtturn-${b.branch}-${cat.code}">${wt2}</td>
@@ -1072,15 +1072,17 @@ function _stMissingDaysHtml() {
 // pt.185 — Proposal-vs-Actual sparkline: a tiny inline SVG plotting the daily
 // closing stock across the month (line) against the flat proposal (dashed).
 // Green when the latest actual sits at/above proposal, red when below.
-function _stvSparkline(cat) {
+function _stvSparkline(cat, branch) {
   const s = (cat && cat.series) || [];
   if (s.length < 2) return '';
   const isVal = cat.basis === 'value';
   const prop = isVal ? (cat.proposal_val || 0) : (cat.proposal_wt || 0);
+  const prevAvg = (cat.prev_avg != null && cat.prev_avg > 0) ? cat.prev_avg : 0;
   const vals = s.map(function (p) { return p.v; });
   const W = 96, H = 26, PAD = 3;
   let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
   if (prop > 0) { lo = Math.min(lo, prop); hi = Math.max(hi, prop); }
+  if (prevAvg > 0) { lo = Math.min(lo, prevAvg); hi = Math.max(hi, prevAvg); }
   if (hi === lo) { hi = lo + 1; }
   const x = function (i) { return PAD + (i * (W - 2 * PAD) / (s.length - 1)); };
   const y = function (v) { return H - PAD - ((v - lo) / (hi - lo)) * (H - 2 * PAD); };
@@ -1088,15 +1090,22 @@ function _stvSparkline(cat) {
   const last = vals[vals.length - 1];
   const above = prop > 0 && last >= prop;
   const lineCol = prop > 0 ? (above ? '#15803D' : '#B91C1C') : '#64748B';
-  let svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" style="display:block;margin-top:3px" data-testid="stv-spark-' + cat.code + '">';
+  let svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" style="display:block;margin-top:3px" data-testid="stv-spark-' + (branch || '') + '-' + cat.code + '">';
+  // pt.186 — faint LAST-MONTH average line (blue, thin dots) for quick trend read
+  if (prevAvg > 0) {
+    const qy = y(prevAvg).toFixed(1);
+    svg += '<line x1="' + PAD + '" y1="' + qy + '" x2="' + (W - PAD) + '" y2="' + qy + '" stroke="#93C5FD" stroke-width="1" stroke-dasharray="1,2"/>';
+  }
   if (prop > 0) {
     const py = y(prop).toFixed(1);
     svg += '<line x1="' + PAD + '" y1="' + py + '" x2="' + (W - PAD) + '" y2="' + py + '" stroke="#94A3B8" stroke-width="1" stroke-dasharray="3,2"/>';
   }
   svg += '<polyline points="' + pts + '" fill="none" stroke="' + lineCol + '" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>';
   svg += '<circle cx="' + x(s.length - 1).toFixed(1) + '" cy="' + y(last).toFixed(1) + '" r="1.8" fill="' + lineCol + '"/></svg>';
-  const tip = prop > 0 ? ('Daily stock vs proposed ' + (isVal ? _stvAED(prop) : _stvFmtWt(prop)) + ' (dashed line)') : 'Daily stock trend this period';
-  return '<div title="' + tip.replace(/"/g, '&quot;') + '" style="display:inline-block">' + svg + '</div>';
+  const parts = ['Daily stock trend'];
+  if (prop > 0) parts.push('· proposed ' + (isVal ? _stvAED(prop) : _stvFmtWt(prop)) + ' (grey dash)');
+  if (prevAvg > 0) parts.push('· ' + (cat.prev_label || 'last mo') + ' avg ' + (isVal ? _stvAED(prevAvg) : _stvFmtWt(prevAvg)) + ' (blue dots)');
+  return '<div title="' + parts.join(' ').replace(/"/g, '&quot;') + '" style="display:inline-block">' + svg + '</div>';
 }
 
 function _stvScrapPanelHtml(scrap) {
@@ -1129,6 +1138,7 @@ function _stvScrapPanelHtml(scrap) {
     + (isAdmin ? '<button onclick="_stvScrapNumbers()" data-testid="stv-scrap-numbers" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-address-book" style="margin-right:4px"></i>Numbers</button>' : '')
     + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
     + '<button onclick="_stvScrapExport(\'pdf\')" data-testid="stv-scrap-export-pdf" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:4px"></i>PDF</button>'
+    + (_st_can_delete ? '<button onclick="_stvScrapClearAll()" data-testid="stv-scrap-clearall" title="Clear the tracked old-gold for EVERY store at once (with one combined Undo)" style="padding:5px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-trash-can" style="margin-right:4px"></i>Clear all</button>' : '')
     + '</span></div>'
     + growBanner
     + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:660px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
@@ -1228,6 +1238,21 @@ function _stvScrapShowUndo(branch, removed, deleted) {
   const tm = setTimeout(close, 9000);
   bar.querySelector('[data-testid="stv-scrap-undo-btn"]').onclick = function () { close(); _stvScrapUndo(branch, removed); };
   bar.querySelector('[data-testid="stv-scrap-undo-dismiss"]').onclick = close;
+}
+// pt.186 — Bulk "Clear all old-gold": clear every store's tracked scrap in one
+// action, with ONE combined Undo (restores them all).
+async function _stvScrapClearAll() {
+  const latest = (_stv_scrap && _stv_scrap.latest) || [];
+  const names = latest.map(function (r) { return r.branch; });
+  if (!names.length) { if (typeof showToast === 'function') showToast('No old-gold to clear right now.'); return; }
+  if (!window.confirm('Clear old-gold (Scrap & Dust) for ALL ' + names.length + ' store' + (names.length === 1 ? '' : 's') + '?\n\n' + names.join(', ') + '\n\nYou can Undo this in one tap right after.')) return;
+  try {
+    const res = await fetch(API + '/sales-dashboard/stock-turn/daily-stock/scrap/clear-all?employee_id=' + encodeURIComponent(_stEid()), { method: 'POST' });
+    const j = await res.json().catch(function () { return {}; });
+    if (!res.ok || !j.success) { if (typeof showToast === 'function') showToast(j.detail || 'Could not clear old-gold.'); return; }
+    _stvLoad();
+    _stvScrapShowUndo('all stores', j.removed || [], j.deleted || 0);
+  } catch (e) { if (typeof showToast === 'function') showToast('Could not clear old-gold.'); }
 }
 async function _stvScrapUndo(branch, removed) {
   if (!removed || !removed.length) { if (typeof showToast === 'function') showToast('Nothing to restore for ' + branch + '.'); _stvLoad(); return; }
