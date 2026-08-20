@@ -29,6 +29,7 @@ import time as _st_time  # noqa: E402
 _ST_REPORT_CACHE: Dict[str, tuple] = {}
 _ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
 _ST_SCRAP_CACHE: Dict[str, tuple] = {}  # pt.196 — scrap + old-jewellery panel cache
+_ST_PURITY_CACHE: Dict[str, tuple] = {}  # pt.197.1 — purity-audit (data-quality) cache
 _ST_REPORT_TTL = 300.0  # pt.174 — cache harder (5 min) so repeat loads feel instant
 
 # pt.196 — background warmer. All users with the same branch access get identical
@@ -41,12 +42,28 @@ _ST_WARM_ACCESS_TTL = 900.0      # keep-warm anything opened in the last 15 min
 _ST_WARM_INTERVAL = 120.0        # refresh cadence (< the 300s cache TTL)
 _ST_WARM_MAX = 60                # safety cap on entries refreshed per cycle
 _ST_WARM_TASK = None
+_ST_REWARM_TASK = None
+
+
+def _kick_rewarm():
+    """pt.197 — after an upload/change clears the cache, immediately re-warm the
+    common presets in the background so the numbers are hot again within seconds
+    (deduped so rapid changes don't pile up)."""
+    global _ST_REWARM_TASK
+    if _ST_REWARM_TASK is not None and not _ST_REWARM_TASK.done():
+        return
+    try:
+        _ST_REWARM_TASK = _st_asyncio.create_task(_prewarm_leadership())
+    except RuntimeError:
+        pass
 
 
 def _clear_stock_turn_cache():
     _ST_REPORT_CACHE.clear()
     _ST_VALUE_CACHE.clear()
     _ST_SCRAP_CACHE.clear()
+    _ST_PURITY_CACHE.clear()
+    _kick_rewarm()   # pt.197 — warm-on-change: rebuild the common presets now
 
 
 def _scope_sig(final) -> str:
@@ -81,7 +98,8 @@ _ST_CACHE_BY_KIND = None  # (reserved)
 
 
 def _cache_for(kind):
-    return {"report": _ST_REPORT_CACHE, "value": _ST_VALUE_CACHE, "scrap": _ST_SCRAP_CACHE}.get(kind)
+    return {"report": _ST_REPORT_CACHE, "value": _ST_VALUE_CACHE, "scrap": _ST_SCRAP_CACHE,
+            "purity": _ST_PURITY_CACHE}.get(kind)
 
 
 async def _warm_one(kind: str, params: dict):
@@ -92,17 +110,20 @@ async def _warm_one(kind: str, params: dict):
             await stock_turn_value_report(refresh=True, **params)
         elif kind == "scrap":
             await list_scrap_snapshots(refresh=True, **params)
+        elif kind == "purity":
+            await stock_turn_purity_audit(refresh=True, **params)
     except Exception:
         pass
 
 
 async def _prewarm_leadership():
     # Warm the leadership (superadmin) scope across the common presets for
-    # report + value-report + scrap so the first open after a deploy is hot.
+    # report + value-report + scrap + purity so the first open after a deploy is hot.
     for (f, t) in _preset_ranges():
         await _warm_one("report", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None, "category": None})
         await _warm_one("value", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
         await _warm_one("scrap", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
+        await _warm_one("purity", {"employee_id": "superadmin", "from_date": f, "to_date": t})
         await _st_asyncio.sleep(1)
 
 
@@ -239,6 +260,11 @@ async def _get_turn_settings() -> dict:
         out["diamond_aed_per_ct_override"] = round(ov, 2) if ov > 0 else 0.0
     except (TypeError, ValueError):
         out["diamond_aed_per_ct_override"] = 0.0
+    # pt.197 — optional ERP invoice deep-link template. When set (e.g.
+    # "https://erp.example.com/invoice/{invoice_no}"), the Purity Data Alert
+    # drill-down turns each invoice number into a real clickable link.
+    _erp = doc.get("erp_invoice_url")
+    out["erp_invoice_url"] = _erp.strip() if isinstance(_erp, str) else ""
     # pt.160.1 — per-store × per-category turn targets (Value-Turn scale). Shape:
     # { "<BRANCH>": { "<CODE>": target_float } }. A branch+category with a
     # target colours its Value-Turn cell against that target; otherwise the
@@ -981,6 +1007,7 @@ async def update_stock_turn_settings(
     weight_turn_green: Optional[float] = Query(None),
     weight_turn_amber: Optional[float] = Query(None),
     old_stock_days: Optional[float] = Query(None),
+    erp_invoice_url: Optional[str] = Query(None),
 ):
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
@@ -1000,6 +1027,12 @@ async def update_stock_turn_settings(
         if diamond_aed_per_ct < 0 or diamond_aed_per_ct > 10_000_000:
             raise HTTPException(status_code=400, detail="diamond_aed_per_ct out of range.")
         upd["diamond_aed_per_ct_override"] = round(float(diamond_aed_per_ct), 2)
+    # pt.197 — optional ERP invoice deep-link template (blank clears it).
+    if erp_invoice_url is not None:
+        s = erp_invoice_url.strip()
+        if s and (not s.lower().startswith("http") or "{invoice_no}" not in s):
+            raise HTTPException(status_code=400, detail="ERP invoice URL must start with http and contain {invoice_no}.")
+        upd["erp_invoice_url"] = s
     if not upd:
         raise HTTPException(status_code=400, detail="No goals provided.")
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -2078,11 +2111,12 @@ def _canonical_purity(cat_label, product_name, source_purity):
     return (str(source_purity or "").strip().upper()) or "—"
 
 
-def _add_purity_mismatch(acc: dict, branch, article_type, product, purity, source, n, last):
+def _add_purity_mismatch(acc: dict, branch, article_type, product, purity, source, n, last, refs=None):
     """pt.196 — accumulate a data-quality mismatch: a product whose NAME states a
     karat that disagrees with its typed `purity` column. Platinum is skipped (its
     purity is intentionally normalised to PT950); products with no explicit karat
-    in the name are skipped (nothing to compare)."""
+    in the name are skipped (nothing to compare). pt.197 — carries up to 25 source
+    invoice refs so the team can find & fix each row at source."""
     cat = _cat_label(article_type)
     if cat == PLATINUM_LABEL:
         return
@@ -2098,11 +2132,21 @@ def _add_purity_mismatch(acc: dict, branch, article_type, product, purity, sourc
     if not e:
         e = acc[key] = {"branch": b, "category": cat, "product": (product or "").strip(),
                         "name_karat": nk, "typed_purity": typed, "source": source,
-                        "count": 0, "last_date": None, "last_display": None}
+                        "count": 0, "last_date": None, "last_display": None, "invoices": []}
     e["count"] += int(n or 0)
     if last and (not e["last_date"] or last > e["last_date"]):
         e["last_date"] = last
         e["last_display"] = _iso_to_ddmmyyyy(last)
+    for rf in (refs or []):
+        if len(e["invoices"]) >= 25:
+            break
+        e["invoices"].append({
+            "invoice_no": (rf.get("invoice_no") or "").strip() or None,
+            "date": rf.get("date"),
+            "date_display": _iso_to_ddmmyyyy(rf.get("date")) if rf.get("date") else None,
+            "sales_person": (rf.get("sales_person") or "").strip() or None,
+            "barcode": (rf.get("barcode") or "").strip() or None,
+        })
 
 
 
@@ -3584,22 +3628,39 @@ async def stock_turn_purity_audit(
     employee_id: str = Query(..., description="Caller — drives branch scope"),
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
+    refresh: bool = Query(False, include_in_schema=False),
 ):
     """pt.196 — Data-quality alert: source rows whose typed karat (purity column)
     disagrees with the karat stated in the product NAME (e.g. a '22 KARAT NOSEPIN'
     tagged 14K). Scans BOTH sales invoices and daily stock snapshots so the team
-    can clean the bad rows at source. Scope-aware (branch), platinum excluded."""
+    can clean the bad rows at source. Scope-aware (branch), platinum excluded.
+    pt.197.1 — cached + warmed; sales runs in TWO passes (detect mismatches with a
+    cheap group, then fetch invoice refs ONLY for the few mismatched groups) —
+    the old single-pass `$push` of refs over EVERY product group made it ~51s."""
     _ensure_warmer_started()
     final, clause = await _stock_scope(employee_id, None)
     match: Dict = {}
     if clause:
         match["branch"] = clause
+    date_clause = None
     if from_date and to_date:
         d_from, d_to, _ = _parse_range(from_date, to_date)
-        match["date"] = {"$gte": d_from, "$lte": d_to}
+        date_clause = {"$gte": d_from, "$lte": d_to}
+        match["date"] = date_clause
+
+    _pck = f"{_scope_sig(final)}|{from_date}|{to_date}"
+    _register_warm("purity", _pck, {"employee_id": employee_id, "from_date": from_date, "to_date": to_date})
+    if not refresh:
+        _phit = _ST_PURITY_CACHE.get(_pck)
+        if _phit and (_st_time.time() - _phit[0]) < _ST_REPORT_TTL:
+            return _phit[1]
 
     acc: Dict[tuple, dict] = {}
-    # Sales invoices — group by (branch, effective code, product, purity).
+    settings = await _get_turn_settings()
+
+    # Sales — PASS 1: find mismatched (branch, code, product, purity) groups with a
+    # cheap group (count + last date, NO refs push → ~2s vs ~51s with the push).
+    sales_mismatch = []
     async for r in db.sales_invoices.aggregate([
         {"$match": match},
         {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
@@ -3607,25 +3668,143 @@ async def stock_turn_purity_audit(
                     "n": {"$sum": 1}, "last": {"$max": "$date"}}},
     ]):
         _id = r["_id"]
-        _add_purity_mismatch(acc, _id.get("b"), _id.get("at"), _id.get("p"), _id.get("pur"),
-                             "sales", r.get("n"), r.get("last"))
-    # Daily stock snapshots — unwind products.
+        if _cat_label(_id.get("at")) == PLATINUM_LABEL:
+            continue
+        nk = _karat_from_name(_id.get("p"))
+        if not nk:
+            continue
+        typed = (str(_id.get("pur") or "").strip().upper()) or "—"
+        if typed == nk:
+            continue
+        sales_mismatch.append({**_id, "n": r.get("n"), "last": r.get("last")})
+
+    # Sales — PASS 2: fetch up to 25 invoice refs ONLY for the mismatched groups
+    # (very few), by branch+product+purity within the same window.
+    for g in sales_mismatch[:500]:
+        rq: Dict = {"branch": g.get("b"), "product": g.get("p"), "purity": g.get("pur")}
+        if date_clause:
+            rq["date"] = date_clause
+        refs = await db.sales_invoices.find(
+            rq, {"_id": 0, "invoice_no": 1, "date": 1, "sales_person": 1, "barcode": 1}
+        ).sort("date", -1).limit(25).to_list(25)
+        _add_purity_mismatch(acc, g.get("b"), g.get("at"), g.get("p"), g.get("pur"),
+                             "sales", g.get("n"), g.get("last"), refs)
+
+    # Daily stock snapshots — unwind products (snapshot dates, no invoice numbers).
     smatch = dict(match)
     smatch["article_type"] = {"$in": list(DAILY_STOCK_CODES)}
     async for r in db[DAILY_STOCK_COL].aggregate([
         {"$match": smatch},
         {"$unwind": "$products"},
         {"$group": {"_id": {"b": "$branch", "at": "$article_type", "p": "$products.product", "pur": "$products.purity"},
-                    "n": {"$sum": 1}, "last": {"$max": "$date"}}},
+                    "n": {"$sum": 1}, "last": {"$max": "$date"}, "dates": {"$addToSet": "$date"}}},
     ]):
         _id = r["_id"]
+        _refs = [{"date": dt} for dt in sorted(r.get("dates") or [], reverse=True)[:25]]
         _add_purity_mismatch(acc, _id.get("b"), _id.get("at"), _id.get("p"), _id.get("pur"),
-                             "stock", r.get("n"), r.get("last"))
+                             "stock", r.get("n"), r.get("last"), _refs)
 
     out = sorted(acc.values(), key=lambda x: (-x["count"], x["branch"], x["product"]))
-    return {"mismatches": out, "total": len(out),
-            "total_rows": sum(x["count"] for x in out),
-            "branches_affected": len({x["branch"] for x in out})}
+    payload = {"mismatches": out, "total": len(out),
+               "total_rows": sum(x["count"] for x in out),
+               "branches_affected": len({x["branch"] for x in out}),
+               "erp_invoice_url": settings.get("erp_invoice_url") or ""}
+    _ST_PURITY_CACHE[_pck] = (_st_time.time(), payload)
+    return payload
+
+
+
+_NUDGE_ROLES = {"superadmin", "chairman", "coo", "md", "director", "hr"}
+
+
+async def _stale_old_items(branch_norm: str, old_days: int):
+    """pt.197 — old/exchanged pieces for ONE store held longer than `old_days`
+    (age from the FIRST date each piece appeared in daily uploads). Latest closing
+    weight/value per piece."""
+    from datetime import date as _date
+    today = _uae_today()
+
+    def _age(iso):
+        try:
+            y, m, d2 = (int(x) for x in str(iso).split("-")[:3])
+            return (today - _date(y, m, d2)).days
+        except Exception:
+            return None
+
+    items = []
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": {"article_type": {"$in": list(DAILY_STOCK_CODES)},
+                    "branch": {"$regex": f"^{_re.escape(branch_norm)}$", "$options": "i"}}},
+        {"$unwind": "$products"},
+        {"$match": {"products.product": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}},
+        {"$sort": {"date": -1}},
+        {"$group": {"_id": {"c": "$article_type", "p": {"$toUpper": "$products.product"}},
+                    "latest": {"$first": "$date"}, "product": {"$first": "$products.product"},
+                    "gross_wt": {"$first": {"$ifNull": ["$products.gross_wt", 0]}},
+                    "value": {"$first": {"$ifNull": ["$products.purchase_amount", 0]}},
+                    "first": {"$min": "$date"}}},
+    ]):
+        a = _age(r.get("first"))
+        if a is not None and a > old_days:
+            items.append({"product": r.get("product"), "category": _cat_label(r["_id"].get("c")),
+                          "gross_wt": round(float(r.get("gross_wt") or 0), 3),
+                          "value": round(float(r.get("value") or 0), 2),
+                          "age_days": a, "first_display": _iso_to_ddmmyyyy(r.get("first"))})
+    items.sort(key=lambda x: -x["age_days"])
+    return items
+
+
+@router.post("/stock-turn/old-stock-nudge")
+async def old_stock_nudge(payload: dict = Body(...)):
+    """pt.197 — a director sends a store's STALE old-jewellery list straight to
+    that store's assigned manager on WhatsApp, to chase melting/selling."""
+    employee_id = str(payload.get("employee_id") or "").strip()
+    branch = (payload.get("branch") or "").strip()
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1})
+    if not u or (u.get("role") or "").lower() not in _NUDGE_ROLES:
+        raise HTTPException(status_code=403, detail="Only directors/leadership can nudge store managers.")
+    branch_norm = normalize_branch(branch) or branch.upper()
+    if not branch_norm:
+        raise HTTPException(status_code=400, detail="Branch is required.")
+    settings = await _get_turn_settings()
+    old_days = int(settings.get("old_stock_days") or 90)
+    items = await _stale_old_items(branch_norm, old_days)
+    if not items:
+        raise HTTPException(status_code=400, detail=f"No old jewellery held over {old_days} days in {branch_norm}.")
+    mgr = await db.users.find_one(
+        {"role": "manager", "is_active": True,
+         "branch_id": {"$regex": f"^{_re.escape(branch_norm)}$", "$options": "i"},
+         "mobile_number": {"$nin": [None, ""]}},
+        {"_id": 0, "name": 1, "mobile_number": 1, "employee_id": 1})
+    if not mgr:
+        raise HTTPException(status_code=404, detail=f"No active manager with a WhatsApp number found for {branch_norm}.")
+    phone = str(mgr.get("mobile_number") or "").strip()
+
+    total_wt = sum(i["gross_wt"] for i in items)
+    total_val = sum(i["value"] for i in items)
+    lines = [f"*Nishka One — Old Stock to clear ({branch_norm})*",
+             f"{len(items)} old/exchanged piece(s) held over {old_days} days. Please push to melt or sell:", ""]
+    for it in items[:20]:
+        val = f", AED {round(it['value']):,}" if it["value"] else ""
+        lines.append(f"• {it['product']} — {it['gross_wt']:.1f}g{val} (held {it['age_days']}d)")
+    if len(items) > 20:
+        lines.append(f"…and {len(items) - 20} more.")
+    lines.append("")
+    lines.append(f"Total: {total_wt:.1f}g" + (f" · AED {round(total_val):,}" if total_val else ""))
+    lines.append(f"— sent by {u.get('name') or employee_id}")
+    msg = "\n".join(lines)
+
+    from routes.whatsapp_service import send_whatsapp_text
+    res = await send_whatsapp_text(phone, msg)
+    ok = bool(res.get("success"))
+    suppressed = bool(res.get("suppressed"))
+    masked = (phone[:5] + "xxxx" + phone[-2:]) if len(phone) > 8 else phone
+    return {"sent": ok, "suppressed": suppressed, "branch": branch_norm,
+            "recipient_name": mgr.get("name"), "recipient_employee_id": mgr.get("employee_id"),
+            "recipient_phone_masked": masked, "count": len(items),
+            "message_preview": msg,
+            "error": None if (ok or suppressed) else (res.get("error") or "WhatsApp send failed")}
+
 
 
 

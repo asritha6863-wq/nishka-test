@@ -1,30 +1,39 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. Features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent focus is on the **Stock Turn (Inventory Velocity)** module, **Dashboard loading performance**, **Sales Analysis Gross Profit (GP) transparency**, and **Daily Sales Report WhatsApp automation**. 
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. Features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent focus is on the **Stock Turn (Inventory Velocity)** module, including data purity alerts, WhatsApp nudges for stale inventory, fast caching, and ERP deep links for fixing data at the source.
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo frontend, Vanilla JS admin portal). Core features include GP Auto-capping transparency with tunable sliders and a whitelist, optimized parallel dashboard loading logic, size-guarded user avatars, and a human-gated WhatsApp daily sales reporting system (preventing premature partial-data sends). A standalone ERP Procurement frontend has also been scaffolded (Vite/React/Tailwind) but awaits features.
+**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo frontend, Vanilla JS web admin portal). Core features include GP Auto-capping transparency, parallel dashboard loading, human-gated WhatsApp daily sales reports, Stock Turn analytics with old-jewellery segregation, canonical product purity extraction, tunable stale inventory thresholds, and pre-warmed dashboard caching. An ERP Procurement frontend is scaffolded but empty. 
 
 **Last working item**:
-    - Last item agent was working: Building a **Cancel Window / Stop send**, a **Send Confirmation / Delivery Receipt**, and making the Daily Sales PDF generation **Non-Blocking** (using ).
+    - Last item agent was working: Implementing three features: **Old-Stock Nudge** (WhatsApp store manager with stale old-gold list), **Fix-at-Source Link** (Show invoice number/barcode on purity mismatches with a clickable ERP deep-link), and **Warm-on-Upload** (Invalidate and re-warm Stock Turn cache when new Excel files are uploaded).
     - Status: IN PROGRESS
     - Agent Testing Done: N
-    - Which testing method agent to use?: Both (Backend curl for the publish-cancel status, Frontend screenshot for the receipt/cancel UI, and testing_agent for complete regression of the send flow).
+    - Which testing method agent to use?: Both (Backend curl for nudge/cache invalidation, screenshot tool for web/mobile UI, and testing_agent for full regression).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:  
-  Issue 1: Test and Verify the Stop send, Delivery Receipt, and Non-blocking PDF generation - P0
-     - Attempted fixes: The agent has written the code across , , and . A syntax error related to  arguments was just patched. 
-     - Next debug checklist: Verify the backend syntax is correct. Test the  and  endpoints via curl to simulate Stop send. Use screenshot tools to verify the UI receipts in the Admin portal after the 5-minute wait, and confirm the backend does not block/freeze other requests while  runs.
-     - Why fix this issue and what will be achieved with the fix?: Protects against accidental bad data sends, provides visibility to admins on who received the message, and stops the entire portal from freezing during the CPU-intensive 40s PDF build.
+  Issue 1: Test Web Portal UI for Nudge and ERP Links - P0
+     - Attempted fixes: The agent updated  to render the WhatsApp nudge button and the invoice drill-down (with ) but the session ended before verifying if the Web UI renders correctly.
+     - Next debug checklist: Take a screenshot of the web admin portal  -> Stock Turn -> Alerts tab to ensure the invoice drill-down and Nudge button render without JS errors.
+     - Why fix this issue and what will be achieved with the fix?: Ensures web users can utilize the new features requested.
      - Status: TESTING PENDING
      - Is recurring issue?: N
-     - Should Test frontend/backend/both after fix?: Both
+     - Should Test frontend/backend/both after fix?: Frontend
+     - Blocked on other issue: None
+
+  Issue 2: Implement Nudge and ERP Links on Mobile App - P0
+     - Attempted fixes: The agent finished the backend and updated the Web JS, but **forgot to implement the UI on the mobile app ()**. 
+     - Next debug checklist: Update  to include the Nudge Manager button on the Old Jewellery card and expand the Purity Mismatch alerts to show invoice details + the ERP deep link. 
+     - Why fix this issue and what will be achieved with the fix?: Feature parity. Directors primarily use the mobile app and need the ability to nudge managers via WhatsApp and see invoice details.
+     - Status: NOT STARTED
+     - Is recurring issue?: N
+     - Should Test frontend/backend/both after fix?: Both (use testing_agent after UI is complete)
      - Blocked on other issue: None
 
 **In progress Task List**:
   Task 1: ERP Procurement Frontend build - P1
-     - Where to resume: The agent scaffolded a Vite + React + Tailwind frontend inside  based on a user-provided . 
-     - What will be achieved with this?: A completely decoupled standalone web app for ERP/procurement.
+     - Where to resume: Standalone Vite + React + Tailwind frontend inside .
+     - What will be achieved with this?: Decoupled web app for ERP/procurement.
      - Status: IN PROGRESS
      - Should Test frontend/backend/both after fix?: Frontend
      - Blocked on something: Waiting for user to provide the exact feature list/requirements for this portal.
@@ -36,11 +45,10 @@
   - Excel Match Badge: Show a green matches Excel tick on the GP card once reported GP + reclaimed profit lines up with the raw upload. (Priority: P2)
 
 **Completed work in this session**
-- GP Exclusions UI & Endpoint (DONE)
-- GP Exclusions v2: Reclaim Sales Whitelist, Tunable Cap Slider, Store-by-Store View, Gold Exclusions Transparency (DONE)
-- Production Slowness Fix: Diagnosed and fixed 18s API hangs by downscaling a 1.66MB superadmin avatar to 7.4KB and stripping it from hot paths like  (DONE)
-- Photo Size Guard: Built  health check and auto-downscale logic for future avatar uploads (DONE)
-- WhatsApp Premature Send Fix: Disabled automatic data-landing auto-fire for the Daily Sales report and replaced it with a human-gated Send Daily Sales Report confirmation dialog (DONE)
+- Daily Sales Report — Stop send, Delivery Receipt, and Non-blocking PDF generation (DONE)
+- Stock Turn: Platinum grouped to PT950 + Old-Jewellery segregated from velocity calculations (DONE)
+- Bug Fix: Stock Turn purity mis-grouping (Canonical purity derived from product name) (DONE)
+- Faster Stock Turn load (shared scope caching & warmer), Purity Data Alerts UI, Tunable Old-Stock Nudge thresholds (DONE)
 
 **Earlier issues found/mentioned but not fixed**
 None
@@ -52,72 +60,70 @@ None
 
 **Code Architecture**
 -  - FastAPI backend.
--  - React Native Expo frontend.
--  - Vanilla JS/HTML wrapper for Admin portal (Served at ).
--  - Standalone Vite/React project (New).
+-  - React Native Expo frontend (Mobile).
+-  - Vanilla JS/HTML wrapper for Admin portal (Web, Served at ).
+-  - Standalone Vite/React project.
 
 **Key Technical Concepts**
-FastAPI, MongoDB (PyMongo), Vanilla JS DOM manipulation, React Native Web, React Native SVG. 
-*CRITICAL*: Preview DB and Production DB are currently sharing the **same live MongoDB instance**. Any destructive operation without targeted restore capabilities WILL wipe out real customer data.
+FastAPI, MongoDB (PyMongo), Vanilla JS DOM manipulation, React Native Web, Asyncio background tasks (warmer), custom caching mechanisms.
 
 **key DB schema**
-  - : Core sales records.
-  - : Contains  (base64) - Now auto-downscaled.
-  - : Tracks Daily Sales WhatsApp delivery and scheduler locks.
+  - : Core sales records (now utilized for invoice_no, barcode, sales_person drill-downs).
+  - : Daily snapshots of inventory.
+  - : Stores tunable thresholds (, ).
+  - : Contains HR data (roles, , ).
 
 **changes in tech stack**
-  - Vite + React + Tailwind scaffolded for the ERP frontend (inside ).
+  - None in this session.
 
 **All files of reference** 
-  -  (Currently modifying for Cancel Window / Receipt).
-  -  (Currently modifying  for non-blocking PDF generation).
-  -  (Frontend for Send Confirmations / Stop Send UI).
-  -  &  (Modified for avatar size guards).
-  -  (Modified for GP thresholds and whitelisting).
+  - : Contains massive logic for Stock Turn, caching, scrap extraction, purity audits, and WhatsApp nudges. 
+  - : Updated to clear the stock turn cache upon successful uploads.
+  - : Web frontend logic (recently modified, pending test).
+  - : Mobile frontend logic (REQUIRES UPDATES for Nudge/Invoice links).
 
 **Areas that need refactoring**: 
-None currently identified.
+None currently identified. 
 
 **key api endpoints**
-  -  (Newly modified)
+  -  
   -  (Newly added)
-  -  (Newly added)
-  -  (Newly added for manual report triggering)
+  -  
+  -  (Updated to accept )
 
 **Critical Info for New Agent** 
-- **Database Safety**: The database environment is LIVE and shared. Do not mutate or delete records in  or  for testing purposes without an exact rollback strategy.
-- **WhatsApp Suppression**: In preview,  suppresses WhatsApp sending via Engati. Testing the report scheduler is safe and will not message real leaders.
-- When creating threads using , remember it accepts  and , but make sure keyword arguments map correctly if altering function signatures.
+- **Database Safety**: The database environment is LIVE and shared. Do not mutate or delete records in  without extreme care.
+- **WhatsApp Suppression**:  is active in preview. Sending WhatsApp nudges via Engati is safe to trigger as it will be caught and suppressed (returning ). 
+- **Caching**: The Stock Turn dashboard utilizes a complex shared-scope caching mechanism (). 
 
 **documents and test reports created in this job** 
-  -  (Avatar slowness fix - 100% pass)
-  -  (Human-gated WhatsApp fix - 100% pass)
+  - 
+  - 
   - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-- (User) Approved plan to add Reclaim (whitelist), Cap Slider, Store-by-store view, and Gold Exclusions transparency for admins.
-- (User) Clarified that Gold Exclusions should show implausible margin rows AND start capping gold on Sales Analysis.
-- (User) Provided  for a new ERP Procurement frontend.
-- (Agent) Scaffolded the ERP frontend but paused to address a critical priority issue.
-- (User) Reported major production slowness (Loading modules... frozen).
-- (Agent) Diagnosed as 1.66MB avatar on . Fixed, tested, and resolved.
-- (User) Requested adding a Photo Size Guard and splitting out instructions for Render deployments.
-- (User) Reported a bug where the WhatsApp Nishka Daily Sales fires prematurely when only the diamond file is uploaded.
-- (Agent) Fixed the premature sending by making it a human-gated confirmation. Verified via testing agent.
-- (User) Requested adding a Cancel Window, Send Confirmation receipts, and making the PDF build non-blocking. 
-- (Agent) Made changes to backend and frontend. **(PENDING TESTING)**
+- (User) Reported a bug where purity was splitting into multiple categories (e.g., 22K Nosepin in 14K).
+- (Agent) Fixed using name-based canonical purity, verified via testing agent.
+- (User) Requested 3 features: Faster Stock Turn Load, Purity Data Alert, and Old-Stock Nudge.
+- (Agent) Asked clarifying questions regarding cache scope, threshold values, and alert placements.
+- (User) Provided criteria (30/60/90 tunable days, leadership warming, purity alert everywhere).
+- (Agent) Built and verified via testing agent.
+- (User) Requested 3 more features: Old-Stock WhatsApp Nudge, Fix-at-Source ERP Links, Warm-on-Upload cache clearing.
+- (Agent) Clarified WhatsApp recipient and ERP linking behavior.
+- (User) Confirmed sending to the store manager and provided ERP deep link intent.
+- (Agent) Wrote backend logic and updated Web JS, but **session ended before updating the mobile UI or testing**. 
 
 **Project Health Check:**
 Broken: None
 Mocked: WhatsApp Delivery (suppressed in preview via ).
 
 **3rd Party Integrations** 
-- Gemini via  (Active) — uses Emergent LLM Key
-- Microsoft 365 SMTP (Active) — requires User Credentials
-- Engati / ConnectPanels (Active for WhatsApp OTP) — requires User API Key
+- Gemini via  — uses Emergent LLM Key
+- Microsoft 365 SMTP — requires User Credentials
+- Engati / ConnectPanels (WhatsApp) — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (iterations 371, 372).
+  - Testing agent used after significant changes: YES
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: 
   - Known regressions: None
@@ -128,4 +134,4 @@ Mocked: WhatsApp Delivery (suppressed in preview via ).
 - Tharique (Director):  / 
 
 **What agent forgot to execute**
-The agent applied the edits for the Cancel Window, Send Delivery Receipt, and Non-blocking PDF render (fixing a keyword arg bug on ), but did not execute Bash tests, Curl requests, or launch the testing agent to verify the flow works. You must test these immediately before proceeding to the ERP Procurement Frontend.</analysis>
+The previous agent successfully updated the backend for the Old-Stock Nudge and Fix-at-Source ERP Links, and wrote the UI code for the Web portal (). However, it completely **forgot to implement the UI for these features in the React Native mobile app ()**. It also forgot to run tests (screenshot or testing_agent) on the Web UI changes it just made before the session cut off. You must build the mobile UI and test both frontends.</analysis>

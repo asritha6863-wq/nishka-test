@@ -11,7 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
-import { showAlert } from '../../utils/dialog';
+import { showAlert, confirmDialog } from '../../utils/dialog';
 
 // Roles allowed to configure turn goals + the diamond valuation rate.
 const GOAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hr'];
@@ -418,6 +418,9 @@ export default function StockTurnPage() {
   const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
   const [oldStockDays, setOldStockDays] = useState(90);          // pt.196 — stale threshold
   const [purityAudit, setPurityAudit] = useState<any[]>([]);     // pt.196 — data-quality karat mismatches
+  const [erpInvoiceUrl, setErpInvoiceUrl] = useState('');        // pt.197 — ERP invoice deep-link template
+  const [expandedPa, setExpandedPa] = useState<Record<number, boolean>>({});  // pt.197 — purity row invoice drill-down
+  const [nudging, setNudging] = useState<string>('');            // pt.197 — branch currently sending an old-stock nudge
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
@@ -497,6 +500,7 @@ export default function StockTurnPage() {
       setOldJewellery(sc?.data?.old_jewellery || []);
       setOldStockDays(sc?.data?.old_stock_days || 90);
       setPurityAudit(pa?.data?.mismatches || []);
+      setErpInvoiceUrl(pa?.data?.erp_invoice_url || '');
       const pmap: Record<string, { wt: number | null; pcs: number | null }> = {};
       (pr?.data?.branches || []).forEach((b: BranchRow) => b.categories.forEach((c) => {
         pmap[`${b.branch}::${c.category}`] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
@@ -652,6 +656,44 @@ export default function StockTurnPage() {
   const openUrl = (url: string) => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
     else import('expo-linking').then((L) => L.openURL(url)).catch(() => {});
+  };
+
+  // pt.197 — ERP deep-link: turn an invoice number into a real link when an ERP
+  // URL template ({invoice_no}) is configured; otherwise it stays plain text.
+  const erpHasLink = !!(erpInvoiceUrl && erpInvoiceUrl.indexOf('{invoice_no}') >= 0);
+  const openErpInvoice = (no: string) => {
+    if (!erpHasLink || !no) return;
+    const url = erpInvoiceUrl.replace('{invoice_no}', encodeURIComponent(no));
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
+    else Linking.openURL(url).catch(() => {});
+  };
+
+  // pt.197 — Old-Stock Nudge: send a store's overdue old-jewellery list straight
+  // to its assigned manager on WhatsApp (directors/leadership only, server-gated).
+  const nudgeManager = async (branch: string) => {
+    if (nudging) return;
+    const ok = await confirmDialog(
+      'Nudge store manager',
+      `Send ${branch}'s overdue old-stock list to its store manager on WhatsApp?`,
+      'Send',
+    );
+    if (!ok) return;
+    setNudging(branch);
+    try {
+      const res = await api.post('/sales-dashboard/stock-turn/old-stock-nudge', { employee_id: eid, branch });
+      const j = res.data || {};
+      if (j.suppressed) {
+        showAlert('Preview mode', `WhatsApp is suppressed here. On the live app this would message ${j.recipient_name || 'the manager'} (${j.recipient_phone_masked || ''}) with ${j.count} old item(s).`);
+      } else if (j.sent) {
+        showAlert('Nudge sent', `Sent to ${j.recipient_name || 'manager'} (${j.recipient_phone_masked || ''}) — ${j.count} old item(s) to chase.`);
+      } else {
+        showAlert('Not sent', j.error || 'Nudge could not be sent.');
+      }
+    } catch (e: any) {
+      showAlert('Could not send', e?.response?.data?.detail || 'Please try again.');
+    } finally {
+      setNudging('');
+    }
   };
 
   const doUpload = () => {
@@ -1010,18 +1052,52 @@ export default function StockTurnPage() {
                       <Text style={styles.paTitle}>Data Quality — Purity mismatches</Text>
                       <View style={styles.paBadge}><Text style={styles.paBadgeTxt}>{purityAudit.length}</Text></View>
                     </View>
-                    <Text style={styles.paSub}>Typed karat ≠ product name — fix these rows at source.</Text>
-                    {purityAudit.slice(0, 25).map((m: any, i: number) => (
-                      <View key={m.product + m.branch + i} style={styles.paRow} testID={`st-purity-row-${i}`}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.paProd} numberOfLines={1}>{m.product}</Text>
-                          <Text style={styles.paMeta}>{m.branch} · {m.category} · {m.source} ×{m.count}</Text>
+                    <Text style={styles.paSub}>Typed karat ≠ product name — {erpHasLink ? 'tap a row, then an invoice to open it in your ERP' : 'tap a row to see the exact invoices to fix at source'}.</Text>
+                    {purityAudit.slice(0, 25).map((m: any, i: number) => {
+                      const open = !!expandedPa[i];
+                      const invs = (m.invoices || []);
+                      return (
+                        <View key={m.product + m.branch + i}>
+                          <TouchableOpacity style={styles.paRow} onPress={() => setExpandedPa((p) => ({ ...p, [i]: !open }))} testID={`st-purity-row-${i}`}>
+                            <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color="#B91C1C" style={{ marginRight: 4 }} />
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.paProd} numberOfLines={1}>{m.product}</Text>
+                              <Text style={styles.paMeta}>{m.branch} · {m.category} · {m.source} ×{m.count}</Text>
+                            </View>
+                            <Text style={styles.paKarat}>{m.name_karat}</Text>
+                            <Ionicons name="arrow-forward" size={12} color="#94A3B8" style={{ marginHorizontal: 4 }} />
+                            <Text style={styles.paTyped}>{m.typed_purity}</Text>
+                          </TouchableOpacity>
+                          {open && (
+                            <View style={styles.paDetail} testID={`st-purity-det-${i}`}>
+                              {m.source === 'sales' && invs.length > 0 ? (
+                                invs.map((v: any, j: number) => (
+                                  <View key={(v.invoice_no || '') + j} style={styles.paInvRow}>
+                                    {v.invoice_no ? (
+                                      erpHasLink ? (
+                                        <TouchableOpacity onPress={() => openErpInvoice(v.invoice_no)} testID={`st-erp-link-${i}-${j}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                                          <Text style={styles.paInvLink}>{v.invoice_no}</Text>
+                                          <Ionicons name="open-outline" size={11} color="#1D4ED8" />
+                                        </TouchableOpacity>
+                                      ) : (
+                                        <Text style={styles.paInvNo}>{v.invoice_no}</Text>
+                                      )
+                                    ) : (
+                                      <Text style={styles.paInvMuted}>—</Text>
+                                    )}
+                                    <Text style={styles.paInvMeta} numberOfLines={1}>{v.date_display || ''}{v.sales_person ? ` · ${v.sales_person}` : ''}{v.barcode ? ` · ${v.barcode}` : ''}</Text>
+                                  </View>
+                                ))
+                              ) : invs.length > 0 ? (
+                                <Text style={styles.paInvMeta}>Seen in stock snapshots on: {invs.map((v: any) => v.date_display).filter(Boolean).join(', ')}</Text>
+                              ) : (
+                                <Text style={styles.paInvMuted}>No source rows captured.</Text>
+                              )}
+                            </View>
+                          )}
                         </View>
-                        <Text style={styles.paKarat}>{m.name_karat}</Text>
-                        <Ionicons name="arrow-forward" size={12} color="#94A3B8" style={{ marginHorizontal: 4 }} />
-                        <Text style={styles.paTyped}>{m.typed_purity}</Text>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 )}
                 {flagged.length === 0 ? (
@@ -1208,7 +1284,22 @@ export default function StockTurnPage() {
                 </TouchableOpacity>
                 {oldOpen && oldJewellery.map((o: any) => (
                   <View key={o.branch} style={styles.oldBranch} testID={`st-old-branch-${o.branch}`}>
-                    <Text style={styles.oldBranchName}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}{o.stale_count ? `  · ${o.stale_count} stale` : ''}</Text></Text>
+                    <View style={styles.oldBranchHeadRow}>
+                      <Text style={[styles.oldBranchName, { flex: 1, marginBottom: 0 }]} numberOfLines={2}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}{o.stale_count ? `  · ${o.stale_count} stale` : ''}</Text></Text>
+                      {o.stale_count > 0 && (
+                        <TouchableOpacity
+                          style={[styles.nudgeBtn, nudging === o.branch && { opacity: 0.6 }]}
+                          onPress={() => nudgeManager(o.branch)}
+                          disabled={!!nudging}
+                          testID={`st-nudge-${o.branch}`}
+                        >
+                          {nudging === o.branch
+                            ? <ActivityIndicator size="small" color="#fff" />
+                            : <Ionicons name="logo-whatsapp" size={13} color="#fff" />}
+                          <Text style={styles.nudgeBtnTxt}>{nudging === o.branch ? 'Sending…' : 'Nudge manager'}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                     {(o.items || []).map((it: any, i: number) => (
                       <View key={it.product + i} style={[styles.oldItemRow, it.stale && styles.oldItemRowStale]}>
                         <Text style={styles.oldItemProd} numberOfLines={1}>{it.product}</Text>
@@ -1412,6 +1503,15 @@ const styles = StyleSheet.create({
   paMeta: { fontSize: 10, color: '#64748B', marginTop: 1 },
   paKarat: { fontSize: 12, fontWeight: '800', color: '#166534' },
   paTyped: { fontSize: 12, fontWeight: '800', color: '#B91C1C', minWidth: 40, textAlign: 'right' },
+  paDetail: { backgroundColor: '#FFFAFA', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginTop: 2, marginBottom: 2 },
+  paInvRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 3 },
+  paInvLink: { fontSize: 12, fontWeight: '800', color: '#1D4ED8', textDecorationLine: 'underline' },
+  paInvNo: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
+  paInvMeta: { flex: 1, fontSize: 10.5, color: '#64748B' },
+  paInvMuted: { fontSize: 11, color: '#94A3B8' },
+  nudgeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#166534', borderRadius: 8, paddingVertical: 5, paddingHorizontal: 10, marginLeft: 8 },
+  nudgeBtnTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  oldBranchHeadRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },

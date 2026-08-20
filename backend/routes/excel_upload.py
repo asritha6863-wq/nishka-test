@@ -1013,6 +1013,17 @@ async def upload_and_save(
         await db[SALES_COLLECTION].create_index("date")
         await db[SALES_COLLECTION].create_index("branch")
         await db[SALES_COLLECTION].create_index("sales_person")
+
+        # pt.197 — a sales upload changes the numbers behind Stock Turn, so drop
+        # its (scope-keyed) caches and trigger an immediate background re-warm so
+        # the report is hot again within seconds of the upload landing.
+        if inserted_count or refreshed_count:
+            try:
+                from routes.sales_dashboard.stock_turn import _clear_stock_turn_cache
+                _clear_stock_turn_cache()
+            except Exception:
+                pass
+
         await db[SALES_COLLECTION].create_index([("date", 1), ("branch", 1)])
 
         # Refresh CRM customer purchase totals (sales file carries the customer

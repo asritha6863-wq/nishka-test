@@ -1181,8 +1181,9 @@ function _stvOldJewelleryHtml(scrap) {
         + '</tr>';
     }).join('');
     const bStale = o.stale_count ? (' <span style="color:#b91c1c;font-weight:800">· ' + o.stale_count + ' held >' + oldDays + 'd</span>') : '';
-    body += '<tr data-testid="stv-old-branch-' + o.branch + '" style="background:#FEF9C3"><td colspan="6" style="padding:7px 12px;font-weight:800;color:#92400E">'
-      + o.branch + ' <span style="font-weight:600;color:#B45309;font-size:11px">— as of ' + o.date_display + ' · ' + _stvFmtWt(o.total_gross_wt) + (o.total_value ? (' · ' + money(o.total_value)) : '') + '</span>' + bStale + '</td></tr>'
+    const nudgeBtn = o.stale_count ? ('<button data-testid="stv-nudge-' + o.branch + '" onclick="_stvNudgeOldStock(\'' + String(o.branch).replace(/'/g, '') + '\')" style="background:#166534;color:#fff;border:none;padding:4px 11px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Nudge manager</button>') : '';
+    body += '<tr data-testid="stv-old-branch-' + o.branch + '" style="background:#FEF9C3"><td colspan="6" style="padding:7px 12px;font-weight:800;color:#92400E"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>'
+      + o.branch + ' <span style="font-weight:600;color:#B45309;font-size:11px">— as of ' + o.date_display + ' · ' + _stvFmtWt(o.total_gross_wt) + (o.total_value ? (' · ' + money(o.total_value)) : '') + '</span>' + bStale + '</span>' + nudgeBtn + '</div></td></tr>'
       + items;
   });
   const hdrBadge = staleTotal
@@ -1201,21 +1202,75 @@ function _stvOldJewelleryHtml(scrap) {
 function _stvPurityAuditHtml(pa) {
   const rows = (pa && pa.mismatches) || [];
   if (!rows.length) return '';
-  const body = rows.map(function (m) {
-    return '<tr style="border-top:1px solid #FEE2E2">'
-      + '<td style="padding:6px 12px;color:#1A1A2E">' + m.product + '</td>'
+  const erp = (pa && pa.erp_invoice_url) || '';
+  const hasErp = erp && erp.indexOf('{invoice_no}') >= 0;
+  const invLink = function (no) {
+    if (!no) return '<span style="color:#94a3b8">—</span>';
+    if (hasErp) {
+      const url = erp.replace('{invoice_no}', encodeURIComponent(no));
+      return '<a href="' + url + '" target="_blank" rel="noopener" data-testid="stv-erp-link" style="color:#1d4ed8;font-weight:700;text-decoration:underline">' + no + ' <i class="fas fa-arrow-up-right-from-square" style="font-size:9px"></i></a>';
+    }
+    return '<span style="font-weight:700;color:#0f172a">' + no + '</span>';
+  };
+  const body = rows.map(function (m, i) {
+    const invs = (m.invoices || []);
+    let det;
+    if (m.source === 'sales' && invs.length) {
+      det = '<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="background:#FFF1F1;color:#991B1B;text-align:left"><th style="padding:4px 12px">Invoice</th><th style="padding:4px 12px">Date</th><th style="padding:4px 12px">Salesperson</th><th style="padding:4px 12px">Barcode</th></tr></thead><tbody>'
+        + invs.map(function (v) {
+          return '<tr style="border-top:1px solid #FEE2E2">'
+            + '<td style="padding:4px 12px">' + invLink(v.invoice_no) + '</td>'
+            + '<td style="padding:4px 12px;color:#475569">' + (v.date_display || '') + '</td>'
+            + '<td style="padding:4px 12px;color:#475569">' + (v.sales_person || '—') + '</td>'
+            + '<td style="padding:4px 12px;color:#94a3b8">' + (v.barcode || '—') + '</td>'
+            + '</tr>';
+        }).join('') + '</tbody></table>';
+    } else if (invs.length) {
+      det = '<div style="padding:6px 12px;color:#64748B;font-size:11px">Seen in stock snapshots on: ' + invs.map(function (v) { return v.date_display; }).filter(Boolean).join(', ') + '</div>';
+    } else {
+      det = '<div style="padding:6px 12px;color:#94a3b8;font-size:11px">No source rows captured.</div>';
+    }
+    return '<tr data-testid="stv-purity-row-' + i + '" onclick="_stvTogglePurity(' + i + ')" style="border-top:1px solid #FEE2E2;cursor:pointer">'
+      + '<td style="padding:6px 12px;color:#1A1A2E"><i class="fas fa-caret-right" id="stv-pa-caret-' + i + '" style="margin-right:6px;color:#b91c1c"></i>' + m.product + '</td>'
       + '<td style="padding:6px 12px;color:#64748B;font-size:11px">' + m.branch + ' · ' + m.category + '</td>'
       + '<td style="padding:6px 12px;text-align:center;color:#166534;font-weight:800">' + m.name_karat + '</td>'
       + '<td style="padding:6px 12px;text-align:center;color:#b91c1c;font-weight:800">' + m.typed_purity + '</td>'
       + '<td style="padding:6px 12px;text-align:center;color:#64748B;font-size:11px">' + m.source + ' ×' + m.count + '</td>'
       + '<td style="padding:6px 12px;text-align:right;color:#64748B;font-size:11px">' + (m.last_display || '') + '</td>'
-      + '</tr>';
+      + '</tr>'
+      + '<tr id="stv-pa-det-' + i + '" data-testid="stv-purity-det-' + i + '" style="display:none"><td colspan="6" style="padding:0;background:#FFFAFA">' + det + '</td></tr>';
   }).join('');
+  const hint = hasErp ? ' — tap a row, then click an invoice to open it in your ERP' : ' — tap a row to see the exact invoices to fix at source';
   return '<div data-testid="stv-purity-audit" style="margin-top:14px;border:1px solid #FCA5A5;border-radius:12px;overflow:hidden">'
-    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#991B1B;background:#FEF2F2;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-triangle-exclamation"></i>Data Quality — Purity mismatches <span data-testid="stv-purity-count" style="background:#b91c1c;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:800">' + rows.length + '</span><span style="font-weight:600;color:#b45309;font-size:11px">— typed karat ≠ product name; fix these rows at source</span></div>'
+    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#991B1B;background:#FEF2F2;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-triangle-exclamation"></i>Data Quality — Purity mismatches <span data-testid="stv-purity-count" style="background:#b91c1c;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:800">' + rows.length + '</span><span style="font-weight:600;color:#b45309;font-size:11px">— typed karat ≠ product name' + hint + '</span></div>'
     + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:620px"><thead><tr style="background:#FEF2F2;color:#991B1B;text-align:left">'
     + '<th style="padding:7px 12px">Product</th><th style="padding:7px 12px">Branch · Category</th><th style="padding:7px 12px;text-align:center">Name Karat</th><th style="padding:7px 12px;text-align:center">Typed</th><th style="padding:7px 12px;text-align:center">Source</th><th style="padding:7px 12px;text-align:right">Last Seen</th></tr></thead><tbody>'
     + body + '</tbody></table></div></div>';
+}
+
+function _stvTogglePurity(i) {
+  const el = document.getElementById('stv-pa-det-' + i);
+  const c = document.getElementById('stv-pa-caret-' + i);
+  if (!el) return;
+  const show = el.style.display === 'none';
+  el.style.display = show ? '' : 'none';
+  if (c) c.className = 'fas fa-caret-' + (show ? 'down' : 'right') + '';
+  if (c) c.style.color = '#b91c1c';
+}
+
+async function _stvNudgeOldStock(branch) {
+  if (!confirm('Send ' + branch + '\u2019s overdue old-stock list to its store manager on WhatsApp?')) return;
+  try {
+    const res = await fetch(API + '/sales-dashboard/stock-turn/old-stock-nudge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: _stEid(), branch: branch }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Could not send nudge.'); return; }
+    if (j.suppressed) alert('Preview mode: WhatsApp is suppressed here.\nOn the live app this would message ' + (j.recipient_name || 'the manager') + ' (' + (j.recipient_phone_masked || '') + ') with ' + j.count + ' old item(s).');
+    else if (j.sent) alert('Sent to ' + (j.recipient_name || 'manager') + ' (' + (j.recipient_phone_masked || '') + ') — ' + j.count + ' old item(s) to chase.');
+    else alert('Nudge not sent: ' + (j.error || 'unknown error'));
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 // pt.167 — Old-Gold Trend Alert: badge a store whose pile grew (or shrank) vs
