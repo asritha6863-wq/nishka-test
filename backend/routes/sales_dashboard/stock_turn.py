@@ -462,7 +462,7 @@ async def get_stock_turn_report(
             continue
         if _is_old_jewellery(prod):            # pt.194 — old/exchanged pieces never enter velocity
             continue
-        pur = _norm_purity(cat, _id.get("purity"))   # pt.194 — platinum → single PT950
+        pur = _canonical_purity(cat, prod, _id.get("purity"))   # pt.194 platinum→PT950 · pt.195 name-authoritative karat
         if cat_filter and cat != cat_filter:
             continue
         k = (b, cat, pur, prod)
@@ -491,7 +491,7 @@ async def get_stock_turn_report(
             continue
         _clbl = (d.get("category") or "").strip().upper()
         key = (normalize_branch(d.get("branch") or ""), _clbl,
-               _norm_purity(_clbl, d.get("purity")), _pname)
+               _canonical_purity(_clbl, _pname, d.get("purity")), _pname)
         inv_map[key] = d
 
     # pt.126.8 — Auto-fill Average Stock from the daily current-stock uploads,
@@ -526,7 +526,7 @@ async def get_stock_turn_report(
                 continue
             e = daily_prod.setdefault((b_, cat_, pname.upper()), {
                 "gwt": 0.0, "qty": 0.0, "carat": 0.0, "pur": 0.0,
-                "purity": _norm_purity(cat_, p.get("purity")), "product": pname, "dates": set(),
+                "purity": _canonical_purity(cat_, pname, p.get("purity")), "product": pname, "dates": set(),
             })
             e["gwt"] += float(p.get("gross_wt") or 0)
             e["qty"] += float(p.get("qty") or 0)
@@ -1926,6 +1926,38 @@ def _purity_from_name(name: Optional[str]) -> str:
     if any(w in n for w in ("99.9", "999", "INGOT", "COIN", "BULLION", "BISCUIT", "TOLA")):
         return "24K"
     return "OTHER"
+
+
+_KARAT_SET = {f"{k}K" for k in _KARATS}   # {"24K","22K","21K","18K","14K","10K","9K"}
+# Explicit karat stated in a product name: "22 KARAT …", "18KT …", "14K …".
+_KARAT_NAME_RE = _re.compile(r"(?<!\d)(\d{1,2})\s*(?:KARAT|KT|K)(?![A-Z0-9])")
+
+
+def _karat_from_name(name):
+    """Return the karat purity EXPLICITLY stated in a product name
+    ('22 KARAT NOSEPIN'→'22K', '18KT …'→'18K', '14K …'→'14K'); else None.
+    Unlike _purity_from_name this does NOT fall back to coin/999 heuristics, so
+    it only overrides the source purity when the name is unambiguous."""
+    for m in _KARAT_NAME_RE.finditer((name or "").upper()):
+        k = m.group(1)
+        if f"{k}K" in _KARAT_SET:
+            return f"{k}K"
+    return None
+
+
+def _canonical_purity(cat_label, product_name, source_purity):
+    """pt.195 — authoritative purity for grouping. Platinum → PT950. Otherwise
+    the karat stated in the product NAME wins over the source purity column, so a
+    product can never split across purity buckets from a stray mis-keyed row
+    (e.g. one of 600 '22 KARAT NOSEPIN' invoices wrongly tagged 14K, or a lone
+    '24 KARAT 99.9' tagged 14K/22K). Falls back to the source purity column only
+    when the name has no explicit karat (e.g. 'INGOT')."""
+    if cat_label == PLATINUM_LABEL:
+        return "PT950"
+    nk = _karat_from_name(product_name)
+    if nk:
+        return nk
+    return (str(source_purity or "").strip().upper()) or "—"
 
 
 def _add_product(a: dict, product: str, gwt: float, nwt: float, qty: float, pur: float, carat: float):
