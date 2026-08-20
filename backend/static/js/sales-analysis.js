@@ -1452,9 +1452,11 @@ async function loadSalesUploadHistory() {
       html += '<button onclick="promptDailySalesReport()" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
     }
     html += '<button onclick="fixAllRecords()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<div id="sa-report-status" data-testid="report-status-panel" style="margin-top:10px"></div>';
     html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;
     renderDataQualityTrend();
+    loadReportStatus();
   } catch(e) { /* ignore */ }
 }
 
@@ -1809,6 +1811,7 @@ function promptDailySalesReport() {
     + '<div style="padding:18px 22px;font-size:13px;color:#444;line-height:1.6">'
       + 'Please confirm the day\u2019s data is <b>complete</b> \u2014 both the <b>Gold</b> and <b>Diamond/Stone</b> files uploaded and <b>Fix Everything</b> run.'
       + '<br><br>This sends the WhatsApp Daily Sales report (for <b>yesterday</b>) to all leadership recipients.'
+      + '<br><span style="color:#8a6d1a">\u201cNot yet\u201d schedules it with a <b>5-minute grace window</b> \u2014 you can still <b>Stop send</b> before it fires.</span>'
       + '<div id="daily-report-dialog-status" style="margin-top:10px;font-size:12px;color:#666;min-height:16px"></div>'
     + '</div>'
     + '<div style="padding:14px 22px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:10px">'
@@ -1830,14 +1833,164 @@ async function sendDailySalesReport(action) {
     const j = await res.json();
     if (!res.ok) { if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">' + (j.detail || 'Failed to send') + '</span>'; return; }
     closeDailyReportDialog();
-    if (action === 'send_now') {
-      alert('Daily Sales report sent to leadership.');
-    } else {
-      alert('Okay \u2014 the report will send automatically in 5 minutes unless you send it sooner via "Send Daily Sales Report".');
-    }
+    _reportPanelDismissed = false;
+    // send_later gives a 5-minute grace window; remember the target so the
+    // status panel can tick down and offer a "Stop send" button.
+    _reportGraceTarget = (action === 'send_later') ? (Date.now() + 5 * 60 * 1000) : null;
+    loadReportStatus();
+    _startPublishPoll();
   } catch (e) {
     if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">Error: ' + e.message + '</span>';
   }
+}
+
+// ── pt.193 — Stop-send (cancel window) + delivery receipt ──────────
+let _reportGraceTarget = null;    // ms-epoch when a send_later will fire (countdown)
+let _publishPollTimer = null;
+let _reportCountdownTimer = null;
+let _reportPanelDismissed = false;
+
+function _stopPublishPoll() {
+  if (_publishPollTimer) { clearInterval(_publishPollTimer); _publishPollTimer = null; }
+}
+function _startPublishPoll() {
+  _stopPublishPoll();
+  _publishPollTimer = setInterval(loadReportStatus, 5000);
+}
+
+async function loadReportStatus() {
+  const host = document.getElementById('sa-report-status');
+  if (!host) { _stopPublishPoll(); return; }
+  if (!canSendReport()) { host.innerHTML = ''; return; }
+  try {
+    const res = await fetch(API + '/sales-report/publish-status');
+    if (!res.ok) { host.innerHTML = ''; return; }
+    const d = await res.json();
+    renderReportStatusPanel(host, d.publish);
+  } catch (e) { /* ignore */ }
+}
+
+function renderReportStatusPanel(host, p) {
+  if (_reportCountdownTimer) { clearInterval(_reportCountdownTimer); _reportCountdownTimer = null; }
+  if (!p || !p.status) { host.innerHTML = ''; _stopPublishPoll(); return; }
+  const status = p.status;
+  const terminal = (status === 'sent' || status === 'canceled' || status === 'error');
+  if (terminal && _reportPanelDismissed) { host.innerHTML = ''; _stopPublishPoll(); return; }
+
+  if (status === 'pending') {
+    const fireHM = (p.fire_after || '').slice(11, 16);   // HH:MM (GST) — no tz math
+    host.innerHTML =
+      '<div data-testid="report-pending-panel" style="border:1px solid #f0c36d;background:#fffaf0;border-radius:10px;padding:12px 14px">'
+      + '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">'
+        + '<div style="font-size:13px;color:#7a5900">'
+          + '<i class="fa fa-clock-o"></i> <b>Daily Sales report scheduled</b> \u2014 will send around <b>' + (fireHM || 'shortly') + '</b> GST'
+          + '<span id="sa-report-countdown" style="margin-left:8px;color:#b45309;font-weight:700"></span>'
+          + '<div style="font-size:11px;color:#9a7b3a;margin-top:2px">Requested by ' + (p.requested_by_name || p.requested_by || '?') + '. Stop it if the day\u2019s data isn\u2019t complete yet.</div>'
+        + '</div>'
+        + '<div style="display:flex;gap:8px">'
+          + '<button data-testid="stop-send-btn" onclick="stopDailySalesReport()" style="background:#c1121f;color:#fff;border:none;padding:7px 14px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700">Stop send</button>'
+          + '<button data-testid="send-now-btn" onclick="sendDailySalesReport(\'send_now\')" style="background:#2d6a4f;color:#fff;border:none;padding:7px 14px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700">Send now</button>'
+        + '</div>'
+      + '</div></div>';
+    const cd = document.getElementById('sa-report-countdown');
+    if (cd && _reportGraceTarget) {
+      const tick = () => {
+        const ms = _reportGraceTarget - Date.now();
+        if (ms <= 0) { cd.textContent = '(sending soon\u2026)'; return; }
+        const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000);
+        cd.textContent = '(' + m + 'm ' + (s < 10 ? '0' : '') + s + 's left)';
+      };
+      tick();
+      _reportCountdownTimer = setInterval(tick, 1000);
+    }
+    _startPublishPoll();
+    return;
+  }
+
+  if (status === 'sending') {
+    host.innerHTML =
+      '<div data-testid="report-sending-panel" style="border:1px solid #93c5fd;background:#eff6ff;border-radius:10px;padding:12px 14px;font-size:13px;color:#1e40af">'
+      + '<i class="fa fa-spinner fa-spin"></i> <b>Sending Daily Sales report\u2026</b> building the PDF and delivering to leadership (this can take up to a minute).'
+      + '</div>';
+    _startPublishPoll();
+    return;
+  }
+
+  if (status === 'sent') {
+    _stopPublishPoll();
+    const when = (p.sent_at || '').slice(11, 16);
+    const rows = (p.wa_results || []);
+    let list;
+    if (rows.length) {
+      list = '<table data-testid="report-receipt-table" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">'
+        + '<thead><tr style="background:#f0f7f2"><th style="text-align:left;padding:5px 8px;border:1px solid #d6e6dc">Recipient</th><th style="padding:5px 8px;border:1px solid #d6e6dc">WhatsApp</th></tr></thead><tbody>';
+      rows.forEach(r => {
+        const st = r.status || 'sent';
+        let badge;
+        if (st === 'sent') badge = '<span style="color:#2d6a4f;font-weight:700">\u2713 Sent</span>';
+        else if (st === 'suppressed') badge = '<span style="color:#b45309;font-weight:700">Suppressed (preview)</span>';
+        else badge = '<span style="color:#c1121f;font-weight:700" title="' + ((r.error || '').replace(/"/g, "'")) + '">\u2717 Failed</span>';
+        list += '<tr><td style="padding:5px 8px;border:1px solid #e5efe9">' + (r.name || '?') + '</td><td style="padding:5px 8px;border:1px solid #e5efe9;text-align:center">' + badge + '</td></tr>';
+      });
+      list += '</tbody></table>';
+    } else {
+      list = '<div style="font-size:12px;color:#4b5563;margin-top:6px">No WhatsApp recipients were configured for this send (check Email Settings if you expected some).</div>';
+    }
+    host.innerHTML =
+      '<div data-testid="report-receipt" style="border:1px solid #86c9a3;background:#f0fdf4;border-radius:10px;padding:12px 14px">'
+      + '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px">'
+        + '<div style="font-size:13px;color:#166534;font-weight:700"><i class="fa fa-check-circle"></i> Daily Sales report sent' + (when ? ' \u00b7 ' + when + ' GST' : '') + '</div>'
+        + '<button data-testid="report-receipt-dismiss" onclick="dismissReportReceipt()" style="background:transparent;border:none;color:#6b7280;cursor:pointer;font-size:18px;line-height:1">\u00d7</button>'
+      + '</div>'
+      + '<div style="font-size:11px;color:#3f7d54;margin-top:2px">' + (p.whatsapp_sent || 0) + ' WhatsApp message(s) delivered to ' + (p.recipients_total || rows.length) + ' recipient(s).</div>'
+      + list
+      + '</div>';
+    return;
+  }
+
+  if (status === 'error') {
+    _stopPublishPoll();
+    host.innerHTML =
+      '<div data-testid="report-error-panel" style="border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;padding:12px 14px;font-size:13px;color:#991b1b;display:flex;align-items:center;justify-content:space-between;gap:10px">'
+      + '<span><i class="fa fa-exclamation-triangle"></i> <b>Report send failed.</b> ' + (p.error || '') + '</span>'
+      + '<button data-testid="report-error-dismiss" onclick="dismissReportReceipt()" style="background:transparent;border:none;color:#991b1b;cursor:pointer;font-size:18px;line-height:1">\u00d7</button>'
+      + '</div>';
+    return;
+  }
+
+  if (status === 'canceled') {
+    _stopPublishPoll();
+    host.innerHTML =
+      '<div data-testid="report-canceled-panel" style="border:1px solid #d1d5db;background:#f9fafb;border-radius:10px;padding:10px 14px;font-size:12px;color:#4b5563;display:flex;align-items:center;justify-content:space-between">'
+      + '<span><i class="fa fa-ban"></i> Daily Sales send was stopped' + (p.canceled_by_name ? ' by ' + p.canceled_by_name : '') + '. Use \u201cSend Daily Sales Report\u201d when the data is ready.</span>'
+      + '<button data-testid="report-canceled-dismiss" onclick="dismissReportReceipt()" style="background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:18px;line-height:1">\u00d7</button>'
+      + '</div>';
+    return;
+  }
+
+  host.innerHTML = '';
+}
+
+async function stopDailySalesReport() {
+  if (!canSendReport()) return;
+  if (!confirm('Stop the scheduled Daily Sales report?\n\nIt will NOT be sent until you trigger it again.')) return;
+  try {
+    const res = await fetch(API + '/sales-report/cancel-send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Could not stop the send.'); loadReportStatus(); return; }
+    _reportGraceTarget = null;
+    loadReportStatus();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+function dismissReportReceipt() {
+  _reportPanelDismissed = true;
+  const host = document.getElementById('sa-report-status');
+  if (host) host.innerHTML = '';
+  _stopPublishPoll();
 }
 
 // Clear all sales data

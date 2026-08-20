@@ -1,109 +1,115 @@
-<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. Features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent focus is on the **Stock Turn (Inventory Velocity)** module, **Dashboard loading performance**, and **Sales Analysis Gross Profit (GP) transparency**.
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. Features robust CRM tracking, WhatsApp quick-adds, leaderboards, and screenshot protection. Recent focus is on the **Stock Turn (Inventory Velocity)** module, **Dashboard loading performance**, **Sales Analysis Gross Profit (GP) transparency**, and **Daily Sales Report WhatsApp automation**. 
 
 **User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
 
-**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo frontend, Vanilla JS admin portal). Features include an advanced Stock Turn module with Coverage grids, proposal-vs-actual sparklines (with previous month comparisons) in both web and mobile, auto-capping of implausible GP margins, and heavily optimized parallel dashboard loading logic with lightweight user endpoints.
+**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo frontend, Vanilla JS admin portal). Core features include GP Auto-capping transparency with tunable sliders and a whitelist, optimized parallel dashboard loading logic, size-guarded user avatars, and a human-gated WhatsApp daily sales reporting system (preventing premature partial-data sends). A standalone ERP Procurement frontend has also been scaffolded (Vite/React/Tailwind) but awaits features.
 
 **Last working item**:
-    - Last item agent was working: Building a **GP Exclusions** UI/endpoint. The user noticed differences in gross profit for studded ornaments. The agent discovered that the backend silently neutralises/auto-caps profit for rows where margin > 85% (). The agent was about to build a way for the user to view exactly which categories/barcodes/products were excluded.
+    - Last item agent was working: Building a **Cancel Window / Stop send**, a **Send Confirmation / Delivery Receipt**, and making the Daily Sales PDF generation **Non-Blocking** (using ).
     - Status: IN PROGRESS
     - Agent Testing Done: N
-    - Which testing method agent to use?: Both (Backend curl for the new endpoint, Frontend testing agent for the modal/list in Sales Analysis).
+    - Which testing method agent to use?: Both (Backend curl for the publish-cancel status, Frontend screenshot for the receipt/cancel UI, and testing_agent for complete regression of the send flow).
     - User Testing Done: N
 
-**All Pending/In progress Issue list**:
-  Issue 1: Gross Profit Exclusions Visibility (Sales Analysis) - P0
-     - Attempted fixes: The agent successfully traced the root cause to  and , where studded invoices with >85% margins (e.g., 35 Diamond Nose Pin rows) are silently auto-capped, causing a discrepancy between the Excel raw profit and the portal GP. The session ended before writing the code to expose this.
-     - Next debug checklist: 
-       - Create a new endpoint (e.g., ) in  that queries  for rows where .
-       - Add a UI element/modal in  (near the KPI panels) that fetches and lists these auto-capped rows.
-     - Why fix this issue and what will be achieved with the fix?: Provides transparency so admins can see exactly which high-margin items are being ignored by the system's implausible-GP guard, resolving their confusion.
-     - Status: IN PROGRESS
+**All Pending/In progress Issue list**:  
+  Issue 1: Test and Verify the Stop send, Delivery Receipt, and Non-blocking PDF generation - P0
+     - Attempted fixes: The agent has written the code across , , and . A syntax error related to  arguments was just patched. 
+     - Next debug checklist: Verify the backend syntax is correct. Test the  and  endpoints via curl to simulate Stop send. Use screenshot tools to verify the UI receipts in the Admin portal after the 5-minute wait, and confirm the backend does not block/freeze other requests while  runs.
+     - Why fix this issue and what will be achieved with the fix?: Protects against accidental bad data sends, provides visibility to admins on who received the message, and stops the entire portal from freezing during the CPU-intensive 40s PDF build.
+     - Status: TESTING PENDING
      - Is recurring issue?: N
      - Should Test frontend/backend/both after fix?: Both
      - Blocked on other issue: None
 
 **In progress Task List**:
-  None. 
+  Task 1: ERP Procurement Frontend build - P1
+     - Where to resume: The agent scaffolded a Vite + React + Tailwind frontend inside  based on a user-provided . 
+     - What will be achieved with this?: A completely decoupled standalone web app for ERP/procurement.
+     - Status: IN PROGRESS
+     - Should Test frontend/backend/both after fix?: Frontend
+     - Blocked on something: Waiting for user to provide the exact feature list/requirements for this portal.
 
 **Upcoming and Future Tasks**
   Future Tasks:
   - Tap-to-Expand Chart: Let a director tap a mobile trend line to open a larger day-by-day stock chart. (Priority: P2)
   - Clear History Log: Show admins a small log of who cleared which store's old-gold and when, with a restore action. (Priority: P2)
+  - Excel Match Badge: Show a green matches Excel tick on the GP card once reported GP + reclaimed profit lines up with the raw upload. (Priority: P2)
 
 **Completed work in this session**
-- Coverage Grid Completion & Orphaned Scrap Fix (DONE)
-- Proposal Copy Everywhere (Web) (DONE)
-- Faster Value Turn: Server-side MongoDB aggregation cut cold load from 24s -> 7.4s (DONE)
-- Scrap Cleanup Button & Bulk Clear Old-Gold with Undo capability (DONE)
-- Proposal vs Actual Chart & Month Compare Line: SVG sparklines on Web (DONE)
-- Chart on Mobile: SVG sparklines mirrored into Expo app (DONE)
-- Performance Fix - Dashboard Stuck: Parallelized fetches and stripped 1.6MB base64 avatars from list payloads via  and , dropping dashboard load time from 40s to ~1.3s (DONE)
+- GP Exclusions UI & Endpoint (DONE)
+- GP Exclusions v2: Reclaim Sales Whitelist, Tunable Cap Slider, Store-by-Store View, Gold Exclusions Transparency (DONE)
+- Production Slowness Fix: Diagnosed and fixed 18s API hangs by downscaling a 1.66MB superadmin avatar to 7.4KB and stripping it from hot paths like  (DONE)
+- Photo Size Guard: Built  health check and auto-downscale logic for future avatar uploads (DONE)
+- WhatsApp Premature Send Fix: Disabled automatic data-landing auto-fire for the Daily Sales report and replaced it with a human-gated Send Daily Sales Report confirmation dialog (DONE)
 
 **Earlier issues found/mentioned but not fixed**
-  None.
+None
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: None
-  - Recurrence count: 0
-  - Status: RESOLVED
+- Issue recurrence in previous fork: None
+- Recurrence count: 0
+- Status: RESOLVED
 
 **Code Architecture**
 -  - FastAPI backend.
 -  - React Native Expo frontend.
 -  - Vanilla JS/HTML wrapper for Admin portal (Served at ).
+-  - Standalone Vite/React project (New).
 
 **Key Technical Concepts**
 FastAPI, MongoDB (PyMongo), Vanilla JS DOM manipulation, React Native Web, React Native SVG. 
-*CRITICAL*: Preview DB and Production DB are currently sharing the **same live MongoDB instance**. Any destructive operation (deletions, updates) without targeted restore capabilities WILL wipe out real customer data.
+*CRITICAL*: Preview DB and Production DB are currently sharing the **same live MongoDB instance**. Any destructive operation without targeted restore capabilities WILL wipe out real customer data.
 
 **key DB schema**
-  - : Core sales records (Fields: , , , ).
-  -  & : Inventory data.
-  - : Contains  (base64).
+  - : Core sales records.
+  - : Contains  (base64) - Now auto-downscaled.
+  - : Tracks Daily Sales WhatsApp delivery and scheduler locks.
 
 **changes in tech stack**
-  - None. (Utilized existing  package for mobile sparklines).
+  - Vite + React + Tailwind scaffolded for the ERP frontend (inside ).
 
 **All files of reference** 
-  -  (Current focus: where the GP Exclusions endpoint needs to be added).
-  -  (Contains the  logic).
-  -  (Frontend target for GP Exclusions).
-  -  &  (Edited extensively for Value Turn / Scrap features).
-  -  (Mobile UI edits for sparkline charts).
-  - , ,  (Edited for Dashboard performance fixes).
+  -  (Currently modifying for Cancel Window / Receipt).
+  -  (Currently modifying  for non-blocking PDF generation).
+  -  (Frontend for Send Confirmations / Stop Send UI).
+  -  &  (Modified for avatar size guards).
+  -  (Modified for GP thresholds and whitelisting).
 
 **Areas that need refactoring**: 
- is extremely large and complex. Treat with caution.
+None currently identified.
 
 **key api endpoints**
+  -  (Newly modified)
   -  (Newly added)
-  -  (Newly modified to omit base64 images)
-  - 
-  - 
+  -  (Newly added)
+  -  (Newly added for manual report triggering)
 
 **Critical Info for New Agent** 
 - **Database Safety**: The database environment is LIVE and shared. Do not mutate or delete records in  or  for testing purposes without an exact rollback strategy.
-- **HTTP Methods**: Do not use  HTTP methods for new backend routes. The preview proxy blocks it. Use  for any deletions or clearances.
+- **WhatsApp Suppression**: In preview,  suppresses WhatsApp sending via Engati. Testing the report scheduler is safe and will not message real leaders.
+- When creating threads using , remember it accepts  and , but make sure keyword arguments map correctly if altering function signatures.
 
 **documents and test reports created in this job** 
-  -  to  (Heavy usage of testing agent).
+  -  (Avatar slowness fix - 100% pass)
+  -  (Human-gated WhatsApp fix - 100% pass)
+  - 
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. (User) Requested 3 features: Proposal Copy, Faster Value Turn, Scrap Cleanup.
-2. (Agent) Implemented and verified all 3.
-3. (User) Requested 3 features: Chart on Mobile, Month Compare Line, Bulk Clear Old-Gold.
-4. (Agent) Implemented and verified all 3.
-5. (User) Reported major performance issues: Dashboard stuck on Loading.
-6. (Agent) Diagnosed base64 image bloat in . Fixed and parallelized endpoints. Verified.
-7. (User) Asked why Sales Analysis shows data when upload history is supposedly empty.
-8. (Agent) Traced DB and proved the data belongs to a valid, massive 8-month upload file present in the history. Asked user to confirm.
-9. (User) Stated they are seeing a difference in Gross Profit for studded ornaments, and asked how they can know which categories/barcodes are not considered as profit due to margin percentage caps.
-**(Pending Action):** Agent identified that the system silently caps GP when margins exceed 85%. You need to implement an endpoint and UI in Sales Analysis to show the user these GP Exclusions.
+- (User) Approved plan to add Reclaim (whitelist), Cap Slider, Store-by-store view, and Gold Exclusions transparency for admins.
+- (User) Clarified that Gold Exclusions should show implausible margin rows AND start capping gold on Sales Analysis.
+- (User) Provided  for a new ERP Procurement frontend.
+- (Agent) Scaffolded the ERP frontend but paused to address a critical priority issue.
+- (User) Reported major production slowness (Loading modules... frozen).
+- (Agent) Diagnosed as 1.66MB avatar on . Fixed, tested, and resolved.
+- (User) Requested adding a Photo Size Guard and splitting out instructions for Render deployments.
+- (User) Reported a bug where the WhatsApp Nishka Daily Sales fires prematurely when only the diamond file is uploaded.
+- (Agent) Fixed the premature sending by making it a human-gated confirmation. Verified via testing agent.
+- (User) Requested adding a Cancel Window, Send Confirmation receipts, and making the PDF build non-blocking. 
+- (Agent) Made changes to backend and frontend. **(PENDING TESTING)**
 
 **Project Health Check:**
-- Broken: None.
-- Mocked: Email SMTP (via Safety Mode), WhatsApp Delivery (suppressed in preview).
+Broken: None
+Mocked: WhatsApp Delivery (suppressed in preview via ).
 
 **3rd Party Integrations** 
 - Gemini via  (Active) — uses Emergent LLM Key
@@ -111,14 +117,15 @@ FastAPI, MongoDB (PyMongo), Vanilla JS DOM manipulation, React Native Web, React
 - Engati / ConnectPanels (Active for WhatsApp OTP) — requires User API Key
 
 **Testing status**
-  - Testing agent used after significant changes: YES (Iterations 365-370).
+  - Testing agent used after significant changes: YES (iterations 371, 372).
   - Troubleshoot agent used after agent stuck in loop: NO
-  - Test files created:  (Latest)
-  - Known regressions: None.
+  - Test files created: 
+  - Known regressions: None
 
 **Credentials to test flow:**
 - SuperAdmin:  / 
-- Zeba (All Stores - Full Access):  /  (Use this for OTP flow testing;  usually returns ).
+- Zeba (All Stores - Full Access):  / 
+- Tharique (Director):  / 
 
 **What agent forgot to execute**
-The agent found the exact data explaining the user's Gross Profit discrepancy (35 Diamond Nose Pin rows being auto-capped due to the 85% rule) but the session disconnected before the agent could write the  endpoint and its accompanying frontend modal in . This should be your first action.</analysis>
+The agent applied the edits for the Cancel Window, Send Delivery Receipt, and Non-blocking PDF render (fixing a keyword arg bug on ), but did not execute Bash tests, Curl requests, or launch the testing agent to verify the flow works. You must test these immediately before proceeding to the ERP Procurement Frontend.</analysis>

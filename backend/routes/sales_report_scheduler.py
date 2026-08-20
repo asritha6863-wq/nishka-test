@@ -498,6 +498,7 @@ async def fire_sales_report(force: bool = False) -> dict:
     wa_sent = 0
     failures: list = []
     wa_failures: list = []
+    wa_results: list = []  # pt.192 — per-recipient WhatsApp receipt
 
     for rc in recips:
         branches = rc.get("branches") or []
@@ -533,28 +534,36 @@ async def fire_sales_report(force: bool = False) -> dict:
         if do_whatsapp and rc.get("phone"):
             link = _file_link(token)
             wa_text = _wa_text(scope_name, yday_disp, kpi, link)
+            disp_name = rc.get("name") or rc.get("phone")
             try:
                 res = await _send_whatsapp(rc["phone"], wa_text, link, filename)
                 ok = bool(res.get("success"))
+                suppressed = bool(res.get("suppressed"))
                 await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
                                recipient=f"WA {rc['phone']}", subject="Daily Sales Report",
                                error="" if ok else str(res.get("error")))
                 if ok:
                     wa_sent += 1
                     await _seed_wa_sent(rc["phone"])
+                    wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "sent"})
+                elif suppressed:
+                    wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "suppressed"})
                 else:
                     wa_failures.append({"recipient": rc["phone"], "error": res.get("error")})
+                    wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "failed",
+                                       "error": str(res.get("error") or res.get("reason") or "failed")})
             except Exception as e:
                 await log_send(scheduler_key="sales_report", status="failed",
                                recipient=f"WA {rc['phone']}", subject="Daily Sales Report", error=str(e))
                 wa_failures.append({"recipient": rc["phone"], "error": str(e)})
+                wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "failed", "error": str(e)})
 
     success = (sent > 0 or wa_sent > 0) and not failures and not wa_failures
     await _record_fire(day_key, [r.get("email") or f"WA {r.get('phone')}" for r in recips], success,
                        "; ".join(f["error"] for f in (failures + wa_failures) if f.get("error")))
     return {"sent": sent, "whatsapp_sent": wa_sent, "failures": failures,
-            "whatsapp_failures": wa_failures, "day": yday, "scopes": list(pdf_cache.keys()),
-            "force": force}
+            "whatsapp_failures": wa_failures, "wa_results": wa_results,
+            "day": yday, "scopes": list(pdf_cache.keys()), "force": force}
 
 
 # ── pt.192 — Human-gated publishing ──────────────────────────────
@@ -572,6 +581,37 @@ class ConfirmSendBody(BaseModel):
     delay_minutes: int | None = 5
 
 
+class PublishActionBody(BaseModel):
+    requested_by: str | None = None
+    requested_by_name: str | None = None
+
+
+async def _run_and_record(day_key: str):
+    """Run the report send and persist a per-recipient receipt on the publish
+    doc. Called as a BACKGROUND task (send_now) or by the grace-timer loop
+    (send_later) so a ~40s PDF build never blocks the request/event loop path."""
+    try:
+        res = await fire_sales_report(force=True)
+        await db[PUBLISH_COL].update_one(
+            {"day_key": day_key},
+            {"$set": {"status": "sent", "sent_at": _now_uae().isoformat(),
+                      "wa_results": res.get("wa_results", []),
+                      "whatsapp_sent": res.get("whatsapp_sent", 0),
+                      "recipients_total": len(res.get("wa_results", [])),
+                      "result_day": res.get("day")}},
+            upsert=True,
+        )
+        logger.info(f"[sales-report] send complete (day {day_key}, wa_sent={res.get('whatsapp_sent')})")
+        return res
+    except Exception as e:
+        logger.exception(f"[sales-report] send failed (day {day_key}): {e}")
+        await db[PUBLISH_COL].update_one(
+            {"day_key": day_key},
+            {"$set": {"status": "error", "error": str(e), "sent_at": _now_uae().isoformat()}},
+            upsert=True,
+        )
+
+
 @router.post("/confirm-send")
 async def confirm_send_daily_report(body: ConfirmSendBody):
     rb = (body.requested_by or "").strip()
@@ -581,15 +621,18 @@ async def confirm_send_daily_report(body: ConfirmSendBody):
     day_key = now.strftime("%Y-%m-%d")
 
     if body.action == "send_now":
-        res = await fire_sales_report(force=True)
+        # Non-blocking: mark 'sending', run the build in the background, and let
+        # the client poll /publish-status for the delivery receipt.
         await db[PUBLISH_COL].update_one(
             {"day_key": day_key},
-            {"$set": {"day_key": day_key, "status": "sent", "sent_at": now.isoformat(),
-                      "requested_by": rb, "requested_by_name": body.requested_by_name or rb,
-                      "result": str(res)[:500]}},
+            {"$set": {"day_key": day_key, "status": "sending", "requested_by": rb,
+                      "requested_by_name": body.requested_by_name or rb,
+                      "started_at": now.isoformat()},
+             "$unset": {"fire_after": "", "wa_results": "", "error": ""}},
             upsert=True,
         )
-        return {"status": "sent", "day": res.get("day"), "result": res}
+        asyncio.create_task(_run_and_record(day_key))
+        return {"status": "sending", "day_key": day_key}
 
     if body.action == "send_later":
         delay = max(1, int(body.delay_minutes or 5))
@@ -598,12 +641,33 @@ async def confirm_send_daily_report(body: ConfirmSendBody):
             {"day_key": day_key},
             {"$set": {"day_key": day_key, "status": "pending", "fire_after": fire_after.isoformat(),
                       "requested_by": rb, "requested_by_name": body.requested_by_name or rb,
-                      "created_at": now.isoformat()}},
+                      "created_at": now.isoformat()},
+             "$unset": {"wa_results": "", "error": ""}},
             upsert=True,
         )
         return {"status": "scheduled", "fire_after": fire_after.isoformat(), "delay_minutes": delay}
 
     raise HTTPException(status_code=400, detail="action must be 'send_now' or 'send_later'")
+
+
+@router.post("/cancel-send")
+async def cancel_send_daily_report(body: PublishActionBody):
+    """Stop a scheduled (5-min grace) send before it fires."""
+    rb = (body.requested_by or "").strip()
+    if rb and rb not in PUBLISH_MANAGERS:
+        raise HTTPException(status_code=403, detail="Only Tariq, Javeed or Super Admin can stop the Daily Sales report.")
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    rec = await db[PUBLISH_COL].find_one({"day_key": day_key})
+    if not rec or rec.get("status") != "pending":
+        raise HTTPException(status_code=400, detail="There is no scheduled send to stop.")
+    await db[PUBLISH_COL].update_one(
+        {"day_key": day_key},
+        {"$set": {"status": "canceled", "canceled_by": rb,
+                  "canceled_by_name": body.requested_by_name or rb,
+                  "canceled_at": _now_uae().isoformat()},
+         "$unset": {"fire_after": ""}},
+    )
+    return {"status": "canceled"}
 
 
 @router.get("/publish-status")
@@ -629,13 +693,9 @@ async def _process_pending_publish():
         await db[PUBLISH_COL].update_one({"_id": pend["_id"]},
             {"$set": {"status": "sent", "note": "already fired", "sent_at": _now_uae().isoformat()}})
         return
-    try:
-        res = await fire_sales_report(force=True)
-        await db[PUBLISH_COL].update_one({"_id": pend["_id"]},
-            {"$set": {"status": "sent", "sent_at": _now_uae().isoformat(), "result": str(res)[:500]}})
-        logger.info(f"[sales-report] auto-sent after grace window (day {day_key})")
-    except Exception as e:
-        logger.exception(f"[sales-report] pending publish fire failed: {e}")
+    await db[PUBLISH_COL].update_one({"_id": pend["_id"]},
+        {"$set": {"status": "sending", "started_at": _now_uae().isoformat()}})
+    await _run_and_record(day_key)
 
 
 # ── Loop + lifecycle ─────────────────────────────────────────────

@@ -260,8 +260,10 @@ async def build_pdf_for_job(job: dict):
     except Exception as _trd:
         logger.warning(f"[sales-report] making-pct 4w trend failed (non-fatal): {_trd}")
 
-    # Generate the PDF
-    resp = _generate_pdf(
+    # Generate the PDF (reportlab render is CPU-bound → run off the event loop
+    # so a report send never freezes other requests). pt.192
+    resp = await asyncio.to_thread(
+        _generate_pdf,
         dash.get("kpi", {}),
         period_info,
         branch_breakdown,

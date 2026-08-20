@@ -13,7 +13,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://nishka-gp-exclusions.preview.emergentagent.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://stock-velocity-9.preview.emergentagent.com"
       }
     },
     "preview": {
