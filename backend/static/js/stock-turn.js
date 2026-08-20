@@ -1110,7 +1110,8 @@ function _stvSparkline(cat, branch) {
 
 function _stvScrapPanelHtml(scrap) {
   const latest = (scrap && scrap.latest) || [];
-  if (!latest.length) return '';
+  const oldJ = (scrap && scrap.old_jewellery) || [];
+  if (!latest.length && !oldJ.length) return '';
   const rows = latest.map(function (r) {
     const prodCount = (r.products || []).length;
     const prodTip = (r.products || []).map(function (p) { return p.product + ': ' + _stvFmtWt(p.gross_wt); }).join(' · ');
@@ -1141,11 +1142,41 @@ function _stvScrapPanelHtml(scrap) {
     + (_st_can_delete ? '<button onclick="_stvScrapClearAll()" data-testid="stv-scrap-clearall" title="Clear the tracked old-gold for EVERY store at once (with one combined Undo)" style="padding:5px 10px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-trash-can" style="margin-right:4px"></i>Clear all</button>' : '')
     + '</span></div>'
     + growBanner
-    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:660px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
+    + (latest.length ? ('<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:660px"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left">'
     + '<th style="padding:8px 12px">Branch</th><th style="padding:8px 12px">Latest Date</th><th style="padding:8px 12px;text-align:right">Closing Gross Wt</th><th style="padding:8px 12px;text-align:right">Pieces</th><th style="padding:8px 12px">Detail</th><th style="padding:8px 12px;text-align:right">Old-Gold Alert</th></tr></thead><tbody>'
     + rows + '</tbody></table></div>'
-    + _stvScrapTrendHtml(scrap)
+    + _stvScrapTrendHtml(scrap)) : '')
+    + _stvOldJewelleryHtml(scrap)
     + '</div>';
+}
+
+// pt.194 — Old / exchanged jewellery (product name has the word OLD) is pulled
+// OUT of every Stock-Turn velocity view and shown HERE, inside the Scrap &
+// Dust / Old-Gold panel, per store. Fed by scrap.old_jewellery from the backend.
+function _stvOldJewelleryHtml(scrap) {
+  const oj = (scrap && scrap.old_jewellery) || [];
+  if (!oj.length) return '';
+  const money = function (v) { return v ? ('AED ' + Math.round(v).toLocaleString()) : '—'; };
+  let body = '';
+  oj.forEach(function (o) {
+    const items = (o.items || []).map(function (it) {
+      return '<tr style="border-top:1px solid #FDE68A">'
+        + '<td style="padding:6px 12px;color:#1A1A2E">' + it.product + '</td>'
+        + '<td style="padding:6px 12px;color:#64748B;font-size:11px">' + (it.category || '') + '</td>'
+        + '<td style="padding:6px 12px;text-align:right;color:#7C2D12;font-weight:700">' + _stvFmtWt(it.gross_wt) + '</td>'
+        + '<td style="padding:6px 12px;text-align:right;color:#475569">' + (it.qty || 0) + ' pcs</td>'
+        + '<td style="padding:6px 12px;text-align:right;color:#475569">' + money(it.value) + '</td>'
+        + '</tr>';
+    }).join('');
+    body += '<tr data-testid="stv-old-branch-' + o.branch + '" style="background:#FEF9C3"><td colspan="5" style="padding:7px 12px;font-weight:800;color:#92400E">'
+      + o.branch + ' <span style="font-weight:600;color:#B45309;font-size:11px">— as of ' + o.date_display + ' · ' + _stvFmtWt(o.total_gross_wt) + (o.total_value ? (' · ' + money(o.total_value)) : '') + '</span></td></tr>'
+      + items;
+  });
+  return '<div data-testid="stv-old-jewellery" style="border-top:1px solid #FDE68A">'
+    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#92400E;background:#FEF9C3;display:flex;align-items:center;gap:7px"><i class="fas fa-clock-rotate-left"></i>Old / Exchanged Jewellery <span style="font-weight:600;color:#A16207;font-size:11px">— pulled out of Stock Turn (not sellable new stock); held per store</span></div>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:560px"><thead><tr style="background:#FEF9C3;color:#92400E;text-align:left">'
+    + '<th style="padding:7px 12px">Old Item</th><th style="padding:7px 12px">Category</th><th style="padding:7px 12px;text-align:right">Gross Wt</th><th style="padding:7px 12px;text-align:right">Pieces</th><th style="padding:7px 12px;text-align:right">Stock Value</th></tr></thead><tbody>'
+    + body + '</tbody></table></div></div>';
 }
 
 // pt.167 — Old-Gold Trend Alert: badge a store whose pile grew (or shrank) vs

@@ -431,7 +431,7 @@ def extract_sales_row(row, col_map, file_type):
         "article_type": article_type,
         "article_type_base": article_type_base,
         "product_name": product_name,
-        "purity": parse_purity(get_cell(row, col_map, "Purity"), product_name),
+        "purity": ("PT950" if article_type == "PTJW" else parse_purity(get_cell(row, col_map, "Purity"), product_name)),
         "sales_amount": sales_amount,
         "net_amount": net_amount,
         "is_return": is_return,

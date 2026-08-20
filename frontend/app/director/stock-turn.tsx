@@ -415,6 +415,8 @@ export default function StockTurnPage() {
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
+  const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
+  const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -483,11 +485,13 @@ export default function StockTurnPage() {
     const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
     const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
     try {
-      const [r, pr] = await Promise.all([
+      const [r, pr, sc] = await Promise.all([
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }),
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) } }).catch(() => null),
+        api.get('/sales-dashboard/stock-turn/daily-stock/scrap', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
       ]);
       setData(r.data);
+      setOldJewellery(sc?.data?.old_jewellery || []);
       const pmap: Record<string, { wt: number | null; pcs: number | null }> = {};
       (pr?.data?.branches || []).forEach((b: BranchRow) => b.categories.forEach((c) => {
         pmap[`${b.branch}::${c.category}`] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
@@ -1162,6 +1166,29 @@ export default function StockTurnPage() {
                 })}
               </View>
             ))}
+            {oldJewellery.length > 0 && (
+              <View style={styles.oldCard} testID="st-old-jewellery">
+                <TouchableOpacity style={styles.oldHead} onPress={() => setOldOpen((v) => !v)} testID="st-old-toggle">
+                  <Ionicons name={oldOpen ? 'chevron-down' : 'chevron-forward'} size={16} color="#92400E" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.oldTitle}>Old / Exchanged Jewellery</Text>
+                    <Text style={styles.oldSub}>{oldJewellery.length} store{oldJewellery.length === 1 ? '' : 's'} · pulled out of Stock Turn (not sellable new stock)</Text>
+                  </View>
+                </TouchableOpacity>
+                {oldOpen && oldJewellery.map((o: any) => (
+                  <View key={o.branch} style={styles.oldBranch} testID={`st-old-branch-${o.branch}`}>
+                    <Text style={styles.oldBranchName}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}</Text></Text>
+                    {(o.items || []).map((it: any, i: number) => (
+                      <View key={it.product + i} style={styles.oldItemRow}>
+                        <Text style={styles.oldItemProd} numberOfLines={1}>{it.product}</Text>
+                        <Text style={styles.oldItemWt}>{(it.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                        <Text style={styles.oldItemVal}>{it.value ? `AED ${Math.round(it.value).toLocaleString()}` : '—'}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            )}
             <View style={{ height: 40 }} />
           </>
         ))}
@@ -1326,6 +1353,17 @@ const styles = StyleSheet.create({
   turnPillSm: { paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, minWidth: 46, alignItems: 'center' },
   turnPillTxtSm: { fontSize: 12, fontWeight: '800' },
   catCard: { borderWidth: 1, borderColor: '#F1E7EB', borderRadius: 10, marginBottom: 8, overflow: 'hidden' },
+  oldCard: { backgroundColor: '#FFFBEB', borderRadius: 14, borderWidth: 1, borderColor: '#FDE68A', padding: 4, marginBottom: 12 },
+  oldHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 10 },
+  oldTitle: { fontSize: 14, fontWeight: '800', color: '#92400E' },
+  oldSub: { fontSize: 11, color: '#A16207', marginTop: 1 },
+  oldBranch: { paddingHorizontal: 12, paddingBottom: 8, paddingTop: 4, borderTopWidth: 1, borderTopColor: '#FDE68A' },
+  oldBranchName: { fontSize: 12, fontWeight: '800', color: '#92400E', marginBottom: 4 },
+  oldBranchSub: { fontSize: 11, fontWeight: '600', color: '#B45309' },
+  oldItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 3, gap: 8 },
+  oldItemProd: { flex: 1, fontSize: 12, color: '#1A1A2E' },
+  oldItemWt: { fontSize: 12, color: '#7C2D12', fontWeight: '700', minWidth: 64, textAlign: 'right' },
+  oldItemVal: { fontSize: 12, color: '#475569', minWidth: 92, textAlign: 'right' },
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },

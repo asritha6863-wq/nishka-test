@@ -57,6 +57,29 @@ CARAT_ARTICLE_TYPES = {"DJW"}
 # formula as the Value Turn view (Cost of Sale ÷ Average Stock Value).
 STUDDED_LABELS = {_cat_label(c) for c in STUDDED_TYPES}
 
+# pt.194 — "Old jewellery" (customer's exchanged / old pieces) is named with the
+# standalone word OLD, e.g. "22 KARAT OLD UD BANGLE", "18 KARAT OLD DMD PENDANT"
+# (the \b word boundary never matches GOLD). It is EXCLUDED from every Stock-Turn
+# velocity view AND from each category's Average-Stock / turn math, then surfaced
+# ONLY in the Old-Gold / Scrap panel. Platinum has no karat — all platinum is
+# fineness 950 — so its purity collapses to a single "PT950" bucket (the source
+# data carries spurious 18K/22K/24K/OTHER values for platinum).
+import re as _re  # noqa: E402
+_OLD_WORD_RE = _re.compile(r"\bOLD\b")
+_OLD_MONGO_REGEX = r"\bOLD\b"            # PCRE word-boundary, used in $regexMatch
+PLATINUM_LABEL = _cat_label("PTJW")     # "PLATINUM JEWELLERY"
+
+
+def _is_old_jewellery(name) -> bool:
+    return bool(_OLD_WORD_RE.search((name or "").upper()))
+
+
+def _norm_purity(cat_label, purity) -> str:
+    """Platinum → single 'PT950' bucket; every other category keeps its purity."""
+    if cat_label == PLATINUM_LABEL:
+        return "PT950"
+    return (str(purity or "").strip().upper()) or "—"
+
 
 def _cat_unit(cat: Optional[str]) -> str:
     return "ct" if (cat or "").strip().upper() in CARAT_CATEGORIES else "g"
@@ -434,10 +457,12 @@ async def get_stock_turn_report(
         _id = r["_id"]
         b = normalize_branch(_id.get("branch") or "")
         cat = _cat_label(_id.get("article_type"))
-        pur = (_id.get("purity") or "").strip().upper() or "—"
         prod = (_id.get("product") or "").strip().upper()
         if not b or not prod:
             continue
+        if _is_old_jewellery(prod):            # pt.194 — old/exchanged pieces never enter velocity
+            continue
+        pur = _norm_purity(cat, _id.get("purity"))   # pt.194 — platinum → single PT950
         if cat_filter and cat != cat_filter:
             continue
         k = (b, cat, pur, prod)
@@ -461,8 +486,12 @@ async def get_stock_turn_report(
         inv_q["category"] = cat_filter
     inv_map: Dict[tuple, dict] = {}
     async for d in db[STOCK_INV_COL].find(inv_q, {"_id": 0}):
-        key = (normalize_branch(d.get("branch") or ""), (d.get("category") or "").strip().upper(),
-               (d.get("purity") or "").strip().upper() or "—", (d.get("product") or "").strip().upper())
+        _pname = (d.get("product") or "").strip().upper()
+        if _is_old_jewellery(_pname):          # pt.194 — old pieces excluded from velocity
+            continue
+        _clbl = (d.get("category") or "").strip().upper()
+        key = (normalize_branch(d.get("branch") or ""), _clbl,
+               _norm_purity(_clbl, d.get("purity")), _pname)
         inv_map[key] = d
 
     # pt.126.8 — Auto-fill Average Stock from the daily current-stock uploads,
@@ -493,9 +522,11 @@ async def get_stock_turn_report(
             pname = (p.get("product") or "").strip()
             if not pname:
                 continue
+            if _is_old_jewellery(pname):        # pt.194 — old pieces kept OUT of velocity + totals
+                continue
             e = daily_prod.setdefault((b_, cat_, pname.upper()), {
                 "gwt": 0.0, "qty": 0.0, "carat": 0.0, "pur": 0.0,
-                "purity": (p.get("purity") or "OTHER"), "product": pname, "dates": set(),
+                "purity": _norm_purity(cat_, p.get("purity")), "product": pname, "dates": set(),
             })
             e["gwt"] += float(p.get("gross_wt") or 0)
             e["qty"] += float(p.get("qty") or 0)
@@ -2621,6 +2652,8 @@ async def stock_turn_value_report(
     ]):
         b = normalize_branch(r["_id"].get("branch") or "")
         code = (r["_id"].get("at") or "").upper()
+        if _is_old_jewellery(r["_id"].get("product")):   # pt.194 — old pieces excluded
+            continue
         pt = _product_type(r["_id"].get("product"))
         if not b or not pt or code not in DAILY_STOCK_CODES:
             continue
@@ -2665,9 +2698,43 @@ async def stock_turn_value_report(
         bd["wt"] += float(r.get("wt") or 0)
         bd["carat"] += float(r.get("carat") or 0)
         bd["qty"] += float(r.get("qty") or 0)
+    # pt.194 — subtract OLD (exchanged) pieces from the category snapshot totals
+    # so the Value Turn reflects only sellable NEW stock. Doc-level totals equal
+    # the sum of product rows (verified 0-mismatch), so subtracting the old
+    # products' figures per (branch,code,date) is exact.
     async for r in db[DAILY_STOCK_COL].aggregate([
         {"$match": snap_match},
         {"$unwind": "$products"},
+        {"$match": {"products.product": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}},
+        {"$group": {
+            "_id": {"b": "$branch", "c": "$article_type", "d": "$date"},
+            "value": {"$sum": {"$ifNull": ["$products.purchase_amount", 0]}},
+            "wt": {"$sum": {"$ifNull": ["$products.gross_wt", 0]}},
+            "carat": {"$sum": {"$ifNull": ["$products.carat", 0]}},
+            "qty": {"$sum": {"$ifNull": ["$products.qty", 0]}},
+        }},
+    ]):
+        b = normalize_branch(r["_id"].get("b") or "")
+        code = (r["_id"].get("c") or "").upper()
+        dt = r["_id"].get("d")
+        s = snaps.get((b, code))
+        if not s:
+            continue
+        ov, ow, oc, oq = (float(r.get("value") or 0), float(r.get("wt") or 0),
+                          float(r.get("carat") or 0), float(r.get("qty") or 0))
+        s["value"] = max(0.0, s["value"] - ov)
+        s["wt"] = max(0.0, s["wt"] - ow)
+        s["carat"] = max(0.0, s["carat"] - oc)
+        bd = s["by_date"].get(dt)
+        if bd:
+            bd["value"] = max(0.0, bd["value"] - ov)
+            bd["wt"] = max(0.0, bd["wt"] - ow)
+            bd["carat"] = max(0.0, bd["carat"] - oc)
+            bd["qty"] = max(0.0, bd["qty"] - oq)
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": snap_match},
+        {"$unwind": "$products"},
+        {"$match": {"products.product": {"$not": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}}},
         {"$group": {
             "_id": {"b": "$branch", "c": "$article_type", "p": "$products.product"},
             "value": {"$sum": {"$ifNull": ["$products.purchase_amount", 0]}},
@@ -2728,6 +2795,21 @@ async def stock_turn_value_report(
         a["value"] += float(r.get("value") or 0)
         a["wt"] += float(r.get("wt") or 0)
         a["dates"].update(r.get("dates") or [])
+    # pt.194 — subtract OLD pieces from last month's snapshot totals too, so the
+    # "vs last month" comparison stays on a like-for-like (new-stock-only) basis.
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": pm_snap_match},
+        {"$unwind": "$products"},
+        {"$match": {"products.product": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}},
+        {"$group": {"_id": {"b": "$branch", "c": "$article_type"},
+                    "value": {"$sum": {"$ifNull": ["$products.purchase_amount", 0]}},
+                    "wt": {"$sum": {"$ifNull": ["$products.gross_wt", 0]}}}},
+    ]):
+        b = normalize_branch(r["_id"].get("b") or "")
+        a = pm_snaps.get((b, (r["_id"].get("c") or "").upper()))
+        if a:
+            a["value"] = max(0.0, a["value"] - float(r.get("value") or 0))
+            a["wt"] = max(0.0, a["wt"] - float(r.get("wt") or 0))
 
     per_branch: Dict[str, list] = {}
     # pt.169 — proposal stock (admin's Avg+Proposal template) per branch×category,
@@ -3403,8 +3485,61 @@ async def list_scrap_snapshots(
             lt["growing"] = False
             lt["shrinking"] = False
     latest_list = sorted(latest.values(), key=lambda x: x["branch"])
+
+    # pt.194 — OLD / exchanged jewellery (product name has the standalone word
+    # OLD) is pulled OUT of every Stock-Turn velocity view; surface it HERE in the
+    # Old-Gold / Scrap panel so directors can still see and push it. Latest
+    # closing per (branch, category, product), scope-aware.
+    old_q = dict(q)
+    old_q["article_type"] = {"$in": list(DAILY_STOCK_CODES)}
+    old_by_branch: Dict[str, dict] = {}
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": old_q},
+        {"$unwind": "$products"},
+        {"$match": {"products.product": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}},
+        {"$sort": {"date": -1}},
+        {"$group": {
+            "_id": {"b": "$branch", "c": "$article_type", "p": {"$toUpper": "$products.product"}},
+            "date": {"$first": "$date"},
+            "product": {"$first": "$products.product"},
+            "gross_wt": {"$first": {"$ifNull": ["$products.gross_wt", 0]}},
+            "net_wt": {"$first": {"$ifNull": ["$products.net_wt", 0]}},
+            "qty": {"$first": {"$ifNull": ["$products.qty", 0]}},
+            "value": {"$first": {"$ifNull": ["$products.purchase_amount", 0]}},
+            "carat": {"$first": {"$ifNull": ["$products.carat", 0]}},
+        }},
+    ]):
+        _id = r["_id"]
+        b = normalize_branch(_id.get("b") or "")
+        if not b:
+            continue
+        cat = _cat_label(_id.get("c"))
+        ob = old_by_branch.setdefault(b, {"branch": b, "date": r.get("date"), "items": [],
+                                          "total_gross_wt": 0.0, "total_qty": 0.0, "total_value": 0.0})
+        if str(r.get("date") or "") > str(ob["date"] or ""):
+            ob["date"] = r.get("date")
+        gwt = round(float(r.get("gross_wt") or 0), 3)
+        val = round(float(r.get("value") or 0), 2)
+        ob["items"].append({
+            "product": r.get("product"), "category": cat,
+            "gross_wt": gwt, "net_wt": round(float(r.get("net_wt") or 0), 3),
+            "qty": round(float(r.get("qty") or 0), 2), "value": val,
+            "carat": round(float(r.get("carat") or 0), 3), "date": r.get("date"),
+        })
+        ob["total_gross_wt"] = round(ob["total_gross_wt"] + gwt, 3)
+        ob["total_qty"] = round(ob["total_qty"] + float(r.get("qty") or 0), 2)
+        ob["total_value"] = round(ob["total_value"] + val, 2)
+    old_jewellery = []
+    for _b, ob in sorted(old_by_branch.items()):
+        ob["date_display"] = _iso_to_ddmmyyyy(ob["date"])
+        ob["items"].sort(key=lambda x: x["value"], reverse=True)
+        old_jewellery.append(ob)
+
     return {"snapshots": rows, "latest": latest_list,
-            "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3)}
+            "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3),
+            "old_jewellery": old_jewellery,
+            "old_total_gross_wt": round(sum(o["total_gross_wt"] for o in old_jewellery), 3),
+            "old_total_value": round(sum(o["total_value"] for o in old_jewellery), 2)}
 
 
 def _scrap_wa_message(r: dict) -> str:
