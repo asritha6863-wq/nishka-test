@@ -421,6 +421,13 @@ export default function StockTurnPage() {
   const [erpInvoiceUrl, setErpInvoiceUrl] = useState('');        // pt.197 — ERP invoice deep-link template
   const [expandedPa, setExpandedPa] = useState<Record<number, boolean>>({});  // pt.197 — purity row invoice drill-down
   const [nudging, setNudging] = useState<string>('');            // pt.197 — branch currently sending an old-stock nudge
+  const [scrapLatest, setScrapLatest] = useState<any[]>([]);     // pt.200 — Scrap & Dust (regular old gold / melting) per store
+  const [scrapWa, setScrapWa] = useState<any[]>([]);             // pt.200 — per-store WhatsApp number + pre-filled message
+  const [scrapOpen, setScrapOpen] = useState(false);             // pt.200 — Scrap & Dust panel collapse
+  const [scrapExpanded, setScrapExpanded] = useState<Record<string, boolean>>({}); // pt.200 — per-store product breakdown
+  const [scrapUndo, setScrapUndo] = useState<{ label: string; docs: any[] } | null>(null); // pt.200 — clear undo
+  const [clearingScrap, setClearingScrap] = useState('');        // pt.200 — branch currently being cleared
+  const [sendAllOpen, setSendAllOpen] = useState(false);         // pt.200 — Send-All modal
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
@@ -490,15 +497,18 @@ export default function StockTurnPage() {
     const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
     const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
     try {
-      const [r, pr, sc, pa] = await Promise.all([
+      const [r, pr, sc, pa, wa] = await Promise.all([
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }),
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) } }).catch(() => null),
         api.get('/sales-dashboard/stock-turn/daily-stock/scrap', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
         api.get('/sales-dashboard/stock-turn/purity-audit', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
+        api.get('/sales-dashboard/stock-turn/scrap/whatsapp', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
       ]);
       setData(r.data);
       setOldJewellery(sc?.data?.old_jewellery || []);
       setOldStockDays(sc?.data?.old_stock_days || 90);
+      setScrapLatest(sc?.data?.latest || []);
+      setScrapWa(wa?.data?.stores || []);
       setPurityAudit(pa?.data?.mismatches || []);
       setErpInvoiceUrl(pa?.data?.erp_invoice_url || '');
       const pmap: Record<string, { wt: number | null; pcs: number | null }> = {};
@@ -695,6 +705,62 @@ export default function StockTurnPage() {
       setNudging('');
     }
   };
+
+  // pt.200 — Scrap & Dust (regular old gold / melting). These per-store closing
+  // weights are NEVER part of any stock turn; the panel lets leadership push each
+  // store to melt via a pre-filled WhatsApp (wa.me) message.
+  const canClearScrap = role === 'superadmin' || isGoalAdmin || canUpload;
+  const scrapWaFor = (branch: string) => scrapWa.find((s: any) => s.branch === branch);
+  const openScrapWa = (branch: string) => {
+    const s = scrapWaFor(branch);
+    const num = (s?.wa_number || '').toString();
+    const msg = s?.message || '';
+    const url = `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
+    else Linking.openURL(url).catch(() => {});
+  };
+  const exportScrap = (fmt: 'xlsx' | 'pdf') => {
+    openUrl(`${dlUrl('daily-stock/scrap/export')}&format=${fmt}`);
+  };
+  const clearScrapBranch = async (branch: string) => {
+    if (clearingScrap) return;
+    const ok = await confirmDialog('Clear old-gold?', `Clear all Scrap & Dust for ${branch}? It returns only when a new gold file with scrap is uploaded. You can Undo right after.`, 'Clear');
+    if (!ok) return;
+    setClearingScrap(branch);
+    try {
+      const res = await api.post(`/sales-dashboard/stock-turn/daily-stock/scrap/clear?employee_id=${encodeURIComponent(eid || '')}&branch=${encodeURIComponent(branch)}`);
+      const j = res.data || {};
+      if (j.success) { setScrapUndo({ label: branch, docs: j.removed || [] }); await load(); }
+      else showAlert('Could not clear', j.detail || 'Please try again.');
+    } catch (e: any) {
+      showAlert('Could not clear', e?.response?.data?.detail || 'Please try again.');
+    } finally { setClearingScrap(''); }
+  };
+  const clearAllScrap = async () => {
+    if (!scrapLatest.length) return;
+    const names = scrapLatest.map((r: any) => r.branch).join(', ');
+    const ok = await confirmDialog('Clear ALL old-gold?', `Clear Scrap & Dust for all ${scrapLatest.length} store(s)?\n${names}\nYou can Undo this in one tap right after.`, 'Clear all');
+    if (!ok) return;
+    setClearingScrap('__all__');
+    try {
+      const res = await api.post(`/sales-dashboard/stock-turn/daily-stock/scrap/clear-all?employee_id=${encodeURIComponent(eid || '')}`);
+      const j = res.data || {};
+      if (j.success) { setScrapUndo({ label: 'all stores', docs: j.removed || [] }); await load(); }
+      else showAlert('Could not clear', j.detail || 'Please try again.');
+    } catch (e: any) {
+      showAlert('Could not clear', e?.response?.data?.detail || 'Please try again.');
+    } finally { setClearingScrap(''); }
+  };
+  const undoScrapClear = async () => {
+    const u = scrapUndo;
+    setScrapUndo(null);
+    if (!u || !u.docs.length) return;
+    try {
+      await api.post(`/sales-dashboard/stock-turn/daily-stock/scrap/restore?employee_id=${encodeURIComponent(eid || '')}`, { docs: u.docs });
+      await load();
+    } catch { showAlert('Could not undo', 'Please try again.'); }
+  };
+
 
   const doUpload = () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -985,12 +1051,94 @@ export default function StockTurnPage() {
                 <Text style={[styles.bannerTxt, { color: '#1E40AF' }]}>Category &amp; branch Average Stock is auto-filled from your daily current-stock uploads (÷ days uploaded). Diamond weight (carats) &amp; per-product detail still need the template.</Text>
               </View>
             )}
+            {scrapLatest.length > 0 && (
+              <View style={styles.scrapCard} testID="st-scrap">
+                <TouchableOpacity style={styles.scrapHead} onPress={() => setScrapOpen((v) => !v)} testID="st-scrap-toggle">
+                  <Ionicons name="sync-circle-outline" size={18} color="#9A3412" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.scrapTitle}>Scrap &amp; Dust <Text style={styles.scrapTitleSub}>(old gold on hand)</Text></Text>
+                    <Text style={styles.scrapSub}>{scrapLatest.length} store{scrapLatest.length === 1 ? '' : 's'} · tracked separately · never part of any turn</Text>
+                  </View>
+                  {(() => { const g = scrapLatest.filter((r: any) => r.growing).length; return g > 0 ? (
+                    <View style={styles.scrapGrowBadge} testID="st-scrap-grow-badge"><Ionicons name="trending-up" size={11} color="#B91C1C" /><Text style={styles.scrapGrowBadgeTxt}>{g} building up</Text></View>
+                  ) : null; })()}
+                  <Ionicons name={scrapOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#9A3412" style={{ marginLeft: 6 }} />
+                </TouchableOpacity>
+                {scrapOpen && (
+                  <>
+                    <View style={styles.scrapActions}>
+                      <TouchableOpacity style={styles.scrapSendAllBtn} onPress={() => setSendAllOpen(true)} testID="st-scrap-sendall">
+                        <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+                        <Text style={styles.scrapSendAllTxt}>Send All{scrapWa.length ? ` (${scrapWa.length})` : ''}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
+                        <Ionicons name="document-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Excel</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('pdf')} testID="st-scrap-export-pdf">
+                        <Ionicons name="document-text-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>PDF</Text>
+                      </TouchableOpacity>
+                      {canClearScrap && (
+                        <TouchableOpacity style={styles.scrapClearAllBtn} onPress={clearAllScrap} disabled={clearingScrap === '__all__'} testID="st-scrap-clearall">
+                          {clearingScrap === '__all__' ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={13} color="#B91C1C" />}
+                          <Text style={styles.scrapClearAllTxt}>Clear all</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                    {scrapLatest.map((r: any) => {
+                      const open = !!scrapExpanded[r.branch];
+                      const waStore = scrapWaFor(r.branch);
+                      return (
+                        <View key={r.branch} style={styles.scrapBranch} testID={`st-scrap-branch-${r.branch}`}>
+                          <View style={styles.scrapRow}>
+                            <TouchableOpacity style={{ flex: 1 }} onPress={() => setScrapExpanded((p) => ({ ...p, [r.branch]: !open }))} testID={`st-scrap-row-${r.branch}`}>
+                              <View style={styles.scrapRowNameLine}>
+                                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color="#9A3412" />
+                                <Text style={styles.scrapBranchName}>{r.branch}</Text>
+                                {r.growing && (
+                                  <View style={styles.scrapTrendUp} testID={`st-scrap-growing-${r.branch}`}><Ionicons name="trending-up" size={9} color="#B91C1C" /><Text style={styles.scrapTrendUpTxt}>building up{r.wow_delta != null ? ` +${(r.wow_delta).toLocaleString(undefined, { maximumFractionDigits: 1 })}g` : ''}</Text></View>
+                                )}
+                                {r.shrinking && (
+                                  <View style={styles.scrapTrendDown} testID={`st-scrap-melting-${r.branch}`}><Ionicons name="trending-down" size={9} color="#047857" /><Text style={styles.scrapTrendDownTxt}>melting</Text></View>
+                                )}
+                              </View>
+                              <Text style={styles.scrapMeta}>as of {r.date_display} · {(r.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g · {Math.round(r.qty || 0)} pcs</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(r.branch)} testID={`st-scrap-wa-${r.branch}`}>
+                              <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+                              <Text style={styles.scrapWaTxt}>Send</Text>
+                            </TouchableOpacity>
+                            {canClearScrap && (
+                              <TouchableOpacity style={styles.scrapClearBtn} onPress={() => clearScrapBranch(r.branch)} disabled={clearingScrap === r.branch} testID={`st-scrap-clear-${r.branch}`}>
+                                {clearingScrap === r.branch ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={15} color="#B91C1C" />}
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                          {waStore && !waStore.has_phone && (
+                            <Text style={styles.scrapNoNum} testID={`st-scrap-nonum-${r.branch}`}>no number on file — WhatsApp opens so you can pick the contact</Text>
+                          )}
+                          {open && (
+                            <View style={styles.scrapDetail} testID={`st-scrap-det-${r.branch}`}>
+                              {(r.products || []).length ? (r.products || []).map((p: any, i: number) => (
+                                <View key={(p.product || '') + i} style={styles.scrapItemRow}>
+                                  <Text style={styles.scrapItemProd} numberOfLines={1}>{p.product}</Text>
+                                  <Text style={styles.scrapItemWt}>{(p.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                                </View>
+                              )) : <Text style={styles.scrapNoNum}>No product breakdown captured.</Text>}
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </>
+                )}
+              </View>
+            )}
             {oldJewellery.length > 0 && (
               <View style={styles.oldCard} testID="st-old-jewellery">
                 <TouchableOpacity style={styles.oldHead} onPress={() => setOldOpen((v) => !v)} testID="st-old-toggle">
                   <Ionicons name={oldOpen ? 'chevron-down' : 'chevron-forward'} size={16} color="#92400E" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.oldTitle}>Old / Exchanged (Scrap) Jewellery</Text>
+                    <Text style={styles.oldTitle}>Old / Exchanged Jewellery</Text>
                     <Text style={styles.oldSub}>{oldJewellery.length} store{oldJewellery.length === 1 ? '' : 's'} · pulled out of Stock Turn (not sellable new stock)</Text>
                   </View>
                   {(() => { const st = oldJewellery.reduce((s: number, o: any) => s + (o.stale_count || 0), 0); return st > 0 ? (
@@ -1355,6 +1503,44 @@ export default function StockTurnPage() {
           </View>
         </View>
       </Modal>
+
+      {/* pt.200 — Scrap "Send All": WhatsApp opens one chat at a time */}
+      <Modal visible={sendAllOpen} transparent animationType="fade" onRequestClose={() => setSendAllOpen(false)}>
+        <View style={styles.goalsOverlay}>
+          <View style={styles.sendAllSheet} testID="st-sendall-modal">
+            <View style={styles.goalsHeadRow}>
+              <Text style={styles.sendAllTitle}><Ionicons name="logo-whatsapp" size={15} color="#166534" /> Send Old-Gold to {scrapWa.length} store{scrapWa.length === 1 ? '' : 's'}</Text>
+              <TouchableOpacity onPress={() => setSendAllOpen(false)} testID="st-sendall-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+            </View>
+            <Text style={styles.goalsHint}>WhatsApp opens one chat at a time — tap Send for each store to push it for melting.</Text>
+            <ScrollView style={{ maxHeight: 380 }}>
+              {scrapWa.map((s: any) => (
+                <View key={s.branch} style={styles.sendAllRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sendAllBranch}>{s.branch}{s.growing ? '  ↑' : ''}</Text>
+                    <Text style={styles.sendAllMeta} numberOfLines={1}>{(s.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g · {Math.round(s.qty || 0)} pcs · {s.has_phone ? `${s.contact_role || 'Contact'}${s.contact_name ? ` ${s.contact_name}` : ''}` : 'no number — pick a contact'}</Text>
+                  </View>
+                  <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(s.branch)} testID={`st-sendall-item-${s.branch}`}>
+                    <Ionicons name="logo-whatsapp" size={13} color="#fff" /><Text style={styles.scrapWaTxt}>Send</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {scrapWa.length === 0 && <Text style={styles.scrapNoNum}>No stores with old gold right now.</Text>}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* pt.200 — Clear-scrap Undo snackbar */}
+      {scrapUndo && (
+        <View style={styles.undoBar} testID="st-scrap-undo">
+          <Ionicons name="sync-circle-outline" size={16} color="#FDBA74" />
+          <Text style={styles.undoTxt}>Cleared old-gold for {scrapUndo.label} ({scrapUndo.docs.length} record{scrapUndo.docs.length === 1 ? '' : 's'}).</Text>
+          <TouchableOpacity style={styles.undoBtn} onPress={undoScrapClear} testID="st-scrap-undo-btn"><Text style={styles.undoBtnTxt}>Undo</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => setScrapUndo(null)} testID="st-scrap-undo-dismiss"><Ionicons name="close" size={16} color="#94A3B8" /></TouchableOpacity>
+        </View>
+      )}
+
     </SafeAreaView>
   );
 }
@@ -1512,6 +1698,47 @@ const styles = StyleSheet.create({
   nudgeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#166534', borderRadius: 8, paddingVertical: 5, paddingHorizontal: 10, marginLeft: 8 },
   nudgeBtnTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
   oldBranchHeadRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  scrapCard: { backgroundColor: '#FFF7ED', borderRadius: 14, borderWidth: 1, borderColor: '#FED7AA', padding: 4, marginBottom: 12 },
+  scrapHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 10 },
+  scrapTitle: { fontSize: 14, fontWeight: '800', color: '#9A3412' },
+  scrapTitleSub: { fontSize: 11, fontWeight: '600', color: '#C2703E' },
+  scrapSub: { fontSize: 11, color: '#C2703E', marginTop: 1 },
+  scrapGrowBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  scrapGrowBadgeTxt: { color: '#B91C1C', fontSize: 10, fontWeight: '800' },
+  scrapActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingHorizontal: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: '#FED7AA', paddingTop: 8 },
+  scrapSendAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#25D366', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12 },
+  scrapSendAllTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  scrapGhostBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff', borderWidth: 1, borderColor: '#FDBA74', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
+  scrapGhostTxt: { color: '#9A3412', fontSize: 11, fontWeight: '700' },
+  scrapClearAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
+  scrapClearAllTxt: { color: '#B91C1C', fontSize: 11, fontWeight: '800' },
+  scrapBranch: { paddingHorizontal: 12, paddingBottom: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#FED7AA' },
+  scrapRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scrapRowNameLine: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
+  scrapBranchName: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  scrapMeta: { fontSize: 11, color: '#9A3412', marginTop: 2 },
+  scrapTrendUp: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  scrapTrendUpTxt: { color: '#B91C1C', fontSize: 9.5, fontWeight: '800' },
+  scrapTrendDown: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#6EE7B7', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  scrapTrendDownTxt: { color: '#047857', fontSize: 9.5, fontWeight: '800' },
+  scrapWaBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#25D366', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
+  scrapWaTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  scrapClearBtn: { padding: 6, borderRadius: 8, borderWidth: 1, borderColor: '#FCA5A5', backgroundColor: '#fff' },
+  scrapNoNum: { fontSize: 10.5, color: '#B45309', marginTop: 3 },
+  scrapDetail: { backgroundColor: '#FFFBF5', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginTop: 6 },
+  scrapItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 3, gap: 8 },
+  scrapItemProd: { flex: 1, fontSize: 12, color: '#1A1A2E' },
+  scrapItemWt: { fontSize: 12, color: '#9A3412', fontWeight: '700', minWidth: 64, textAlign: 'right' },
+  sendAllSheet: { width: '100%', maxWidth: 480, backgroundColor: '#fff', borderRadius: 18, padding: 20 },
+  sendAllTitle: { fontSize: 15, fontWeight: '800', color: '#9A3412' },
+  sendAllRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  sendAllBranch: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  sendAllMeta: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  undoBar: { position: 'absolute', left: 16, right: 16, bottom: 24, backgroundColor: '#1A1A2E', borderRadius: 12, paddingVertical: 11, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  undoTxt: { flex: 1, color: '#fff', fontSize: 12.5 },
+  undoBtn: { backgroundColor: '#FDBA74', borderRadius: 7, paddingVertical: 6, paddingHorizontal: 12 },
+  undoBtnTxt: { color: '#7C2D12', fontWeight: '800', fontSize: 12 },
+
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },
