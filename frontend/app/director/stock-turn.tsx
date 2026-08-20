@@ -985,6 +985,48 @@ export default function StockTurnPage() {
                 <Text style={[styles.bannerTxt, { color: '#1E40AF' }]}>Category &amp; branch Average Stock is auto-filled from your daily current-stock uploads (÷ days uploaded). Diamond weight (carats) &amp; per-product detail still need the template.</Text>
               </View>
             )}
+            {oldJewellery.length > 0 && (
+              <View style={styles.oldCard} testID="st-old-jewellery">
+                <TouchableOpacity style={styles.oldHead} onPress={() => setOldOpen((v) => !v)} testID="st-old-toggle">
+                  <Ionicons name={oldOpen ? 'chevron-down' : 'chevron-forward'} size={16} color="#92400E" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.oldTitle}>Old / Exchanged (Scrap) Jewellery</Text>
+                    <Text style={styles.oldSub}>{oldJewellery.length} store{oldJewellery.length === 1 ? '' : 's'} · pulled out of Stock Turn (not sellable new stock)</Text>
+                  </View>
+                  {(() => { const st = oldJewellery.reduce((s: number, o: any) => s + (o.stale_count || 0), 0); return st > 0 ? (
+                    <View style={styles.oldStaleBadge} testID="st-old-stale-badge"><Text style={styles.oldStaleBadgeTxt}>{st} held &gt;{oldStockDays}d</Text></View>
+                  ) : null; })()}
+                </TouchableOpacity>
+                {oldOpen && oldJewellery.map((o: any) => (
+                  <View key={o.branch} style={styles.oldBranch} testID={`st-old-branch-${o.branch}`}>
+                    <View style={styles.oldBranchHeadRow}>
+                      <Text style={[styles.oldBranchName, { flex: 1, marginBottom: 0 }]} numberOfLines={2}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}{o.stale_count ? `  · ${o.stale_count} stale` : ''}</Text></Text>
+                      {o.stale_count > 0 && (
+                        <TouchableOpacity
+                          style={[styles.nudgeBtn, nudging === o.branch && { opacity: 0.6 }]}
+                          onPress={() => nudgeManager(o.branch)}
+                          disabled={!!nudging}
+                          testID={`st-nudge-${o.branch}`}
+                        >
+                          {nudging === o.branch
+                            ? <ActivityIndicator size="small" color="#fff" />
+                            : <Ionicons name="logo-whatsapp" size={13} color="#fff" />}
+                          <Text style={styles.nudgeBtnTxt}>{nudging === o.branch ? 'Sending…' : 'Nudge manager'}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                    {(o.items || []).map((it: any, i: number) => (
+                      <View key={it.product + i} style={[styles.oldItemRow, it.stale && styles.oldItemRowStale]}>
+                        <Text style={styles.oldItemProd} numberOfLines={1}>{it.product}</Text>
+                        <Text style={[styles.oldItemAge, it.stale && styles.oldItemAgeStale]}>{it.age_days != null ? `${it.age_days}d${it.stale ? ' ⚠' : ''}` : '—'}</Text>
+                        <Text style={styles.oldItemWt}>{(it.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                        <Text style={styles.oldItemVal}>{it.value ? `AED ${Math.round(it.value).toLocaleString()}` : '—'}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            )}
             {compareMode ? (
               compareData.categoryList.length === 0 ? (
                 <View style={styles.center}><Text style={styles.empty} testID="st-compare-empty">No data to compare.</Text></View>
@@ -1270,48 +1312,6 @@ export default function StockTurnPage() {
                 })}
               </View>
             ))}
-            {oldJewellery.length > 0 && (
-              <View style={styles.oldCard} testID="st-old-jewellery">
-                <TouchableOpacity style={styles.oldHead} onPress={() => setOldOpen((v) => !v)} testID="st-old-toggle">
-                  <Ionicons name={oldOpen ? 'chevron-down' : 'chevron-forward'} size={16} color="#92400E" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.oldTitle}>Old / Exchanged Jewellery</Text>
-                    <Text style={styles.oldSub}>{oldJewellery.length} store{oldJewellery.length === 1 ? '' : 's'} · pulled out of Stock Turn (not sellable new stock)</Text>
-                  </View>
-                  {(() => { const st = oldJewellery.reduce((s: number, o: any) => s + (o.stale_count || 0), 0); return st > 0 ? (
-                    <View style={styles.oldStaleBadge} testID="st-old-stale-badge"><Text style={styles.oldStaleBadgeTxt}>{st} held &gt;{oldStockDays}d</Text></View>
-                  ) : null; })()}
-                </TouchableOpacity>
-                {oldOpen && oldJewellery.map((o: any) => (
-                  <View key={o.branch} style={styles.oldBranch} testID={`st-old-branch-${o.branch}`}>
-                    <View style={styles.oldBranchHeadRow}>
-                      <Text style={[styles.oldBranchName, { flex: 1, marginBottom: 0 }]} numberOfLines={2}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}{o.stale_count ? `  · ${o.stale_count} stale` : ''}</Text></Text>
-                      {o.stale_count > 0 && (
-                        <TouchableOpacity
-                          style={[styles.nudgeBtn, nudging === o.branch && { opacity: 0.6 }]}
-                          onPress={() => nudgeManager(o.branch)}
-                          disabled={!!nudging}
-                          testID={`st-nudge-${o.branch}`}
-                        >
-                          {nudging === o.branch
-                            ? <ActivityIndicator size="small" color="#fff" />
-                            : <Ionicons name="logo-whatsapp" size={13} color="#fff" />}
-                          <Text style={styles.nudgeBtnTxt}>{nudging === o.branch ? 'Sending…' : 'Nudge manager'}</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                    {(o.items || []).map((it: any, i: number) => (
-                      <View key={it.product + i} style={[styles.oldItemRow, it.stale && styles.oldItemRowStale]}>
-                        <Text style={styles.oldItemProd} numberOfLines={1}>{it.product}</Text>
-                        <Text style={[styles.oldItemAge, it.stale && styles.oldItemAgeStale]}>{it.age_days != null ? `${it.age_days}d${it.stale ? ' ⚠' : ''}` : '—'}</Text>
-                        <Text style={styles.oldItemWt}>{(it.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
-                        <Text style={styles.oldItemVal}>{it.value ? `AED ${Math.round(it.value).toLocaleString()}` : '—'}</Text>
-                      </View>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            )}
             <View style={{ height: 40 }} />
           </>
         ))}
