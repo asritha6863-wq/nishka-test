@@ -416,6 +416,8 @@ export default function StockTurnPage() {
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
   const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
+  const [oldStockDays, setOldStockDays] = useState(90);          // pt.196 — stale threshold
+  const [purityAudit, setPurityAudit] = useState<any[]>([]);     // pt.196 — data-quality karat mismatches
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
@@ -485,13 +487,16 @@ export default function StockTurnPage() {
     const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
     const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
     try {
-      const [r, pr, sc] = await Promise.all([
+      const [r, pr, sc, pa] = await Promise.all([
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }),
         api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) } }).catch(() => null),
         api.get('/sales-dashboard/stock-turn/daily-stock/scrap', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
+        api.get('/sales-dashboard/stock-turn/purity-audit', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
       ]);
       setData(r.data);
       setOldJewellery(sc?.data?.old_jewellery || []);
+      setOldStockDays(sc?.data?.old_stock_days || 90);
+      setPurityAudit(pa?.data?.mismatches || []);
       const pmap: Record<string, { wt: number | null; pcs: number | null }> = {};
       (pr?.data?.branches || []).forEach((b: BranchRow) => b.categories.forEach((c) => {
         pmap[`${b.branch}::${c.category}`] = { wt: c.stock_turn_wt, pcs: c.stock_turn_pcs };
@@ -997,11 +1002,34 @@ export default function StockTurnPage() {
                 </>
               )
             ) : alertsMode ? (
-              flagged.length === 0 ? (
-                <View style={styles.center}><Text style={styles.empty} testID="st-alerts-empty">No stock alerts — nothing dead, slow, or overstocked in range. Upload Average Stock to enable alerts.</Text></View>
-              ) : (
-                <View style={styles.alertsWrap}>
-                  {flagged.map((r, i) => {
+              <View style={styles.alertsWrap}>
+                {purityAudit.length > 0 && (
+                  <View style={styles.paCard} testID="st-purity-audit">
+                    <View style={styles.paHead}>
+                      <Ionicons name="warning-outline" size={16} color="#991B1B" />
+                      <Text style={styles.paTitle}>Data Quality — Purity mismatches</Text>
+                      <View style={styles.paBadge}><Text style={styles.paBadgeTxt}>{purityAudit.length}</Text></View>
+                    </View>
+                    <Text style={styles.paSub}>Typed karat ≠ product name — fix these rows at source.</Text>
+                    {purityAudit.slice(0, 25).map((m: any, i: number) => (
+                      <View key={m.product + m.branch + i} style={styles.paRow} testID={`st-purity-row-${i}`}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.paProd} numberOfLines={1}>{m.product}</Text>
+                          <Text style={styles.paMeta}>{m.branch} · {m.category} · {m.source} ×{m.count}</Text>
+                        </View>
+                        <Text style={styles.paKarat}>{m.name_karat}</Text>
+                        <Ionicons name="arrow-forward" size={12} color="#94A3B8" style={{ marginHorizontal: 4 }} />
+                        <Text style={styles.paTyped}>{m.typed_purity}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+                {flagged.length === 0 ? (
+                  purityAudit.length === 0 ? (
+                    <View style={styles.center}><Text style={styles.empty} testID="st-alerts-empty">No stock alerts — nothing dead, slow, or overstocked in range. Upload Average Stock to enable alerts.</Text></View>
+                  ) : null
+                ) : (
+                  flagged.map((r, i) => {
                     const u = catUnit(r.category);
                     const sold = unit === 'wt' ? fmtW(r.p.sales_wt, u) : `${r.p.sales_pcs.toLocaleString()} pcs`;
                     const avg = unit === 'wt' ? fmtW(r.p.avg_stock_wt, u) : `${r.p.avg_stock_pcs.toLocaleString()} pcs`;
@@ -1022,9 +1050,9 @@ export default function StockTurnPage() {
                         <Text style={[styles.alertTurn, { color: turnColor(turn, groupGoal(r.category)).fg }]}>{fmtTurn(turn)}</Text>
                       </View>
                     );
-                  })}
-                </View>
-              )
+                  })
+                )}
+              </View>
             ) : shownBranches.map((b) => (
               <View key={b.branch} style={styles.branchCard} testID={`st-branch-card-${b.branch}`}>
                 <View style={styles.branchHead}>
@@ -1174,13 +1202,17 @@ export default function StockTurnPage() {
                     <Text style={styles.oldTitle}>Old / Exchanged Jewellery</Text>
                     <Text style={styles.oldSub}>{oldJewellery.length} store{oldJewellery.length === 1 ? '' : 's'} · pulled out of Stock Turn (not sellable new stock)</Text>
                   </View>
+                  {(() => { const st = oldJewellery.reduce((s: number, o: any) => s + (o.stale_count || 0), 0); return st > 0 ? (
+                    <View style={styles.oldStaleBadge} testID="st-old-stale-badge"><Text style={styles.oldStaleBadgeTxt}>{st} held &gt;{oldStockDays}d</Text></View>
+                  ) : null; })()}
                 </TouchableOpacity>
                 {oldOpen && oldJewellery.map((o: any) => (
                   <View key={o.branch} style={styles.oldBranch} testID={`st-old-branch-${o.branch}`}>
-                    <Text style={styles.oldBranchName}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}</Text></Text>
+                    <Text style={styles.oldBranchName}>{o.branch}<Text style={styles.oldBranchSub}>  · as of {o.date_display} · {(o.total_gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g{o.total_value ? ` · AED ${Math.round(o.total_value).toLocaleString()}` : ''}{o.stale_count ? `  · ${o.stale_count} stale` : ''}</Text></Text>
                     {(o.items || []).map((it: any, i: number) => (
-                      <View key={it.product + i} style={styles.oldItemRow}>
+                      <View key={it.product + i} style={[styles.oldItemRow, it.stale && styles.oldItemRowStale]}>
                         <Text style={styles.oldItemProd} numberOfLines={1}>{it.product}</Text>
+                        <Text style={[styles.oldItemAge, it.stale && styles.oldItemAgeStale]}>{it.age_days != null ? `${it.age_days}d${it.stale ? ' ⚠' : ''}` : '—'}</Text>
                         <Text style={styles.oldItemWt}>{(it.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
                         <Text style={styles.oldItemVal}>{it.value ? `AED ${Math.round(it.value).toLocaleString()}` : '—'}</Text>
                       </View>
@@ -1364,6 +1396,22 @@ const styles = StyleSheet.create({
   oldItemProd: { flex: 1, fontSize: 12, color: '#1A1A2E' },
   oldItemWt: { fontSize: 12, color: '#7C2D12', fontWeight: '700', minWidth: 64, textAlign: 'right' },
   oldItemVal: { fontSize: 12, color: '#475569', minWidth: 92, textAlign: 'right' },
+  oldItemAge: { fontSize: 11, color: '#78716C', minWidth: 48, textAlign: 'right' },
+  oldItemAgeStale: { color: '#B91C1C', fontWeight: '800' },
+  oldItemRowStale: { backgroundColor: '#FEF2F2', borderRadius: 6 },
+  oldStaleBadge: { backgroundColor: '#B91C1C', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  oldStaleBadgeTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  paCard: { backgroundColor: '#FEF2F2', borderRadius: 14, borderWidth: 1, borderColor: '#FCA5A5', padding: 10, marginBottom: 12 },
+  paHead: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  paTitle: { flex: 1, fontSize: 14, fontWeight: '800', color: '#991B1B' },
+  paBadge: { backgroundColor: '#B91C1C', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  paBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  paSub: { fontSize: 11, color: '#B45309', marginTop: 2, marginBottom: 6 },
+  paRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, borderTopWidth: 1, borderTopColor: '#FEE2E2' },
+  paProd: { fontSize: 12, color: '#1A1A2E', fontWeight: '600' },
+  paMeta: { fontSize: 10, color: '#64748B', marginTop: 1 },
+  paKarat: { fontSize: 12, fontWeight: '800', color: '#166534' },
+  paTyped: { fontSize: 12, fontWeight: '800', color: '#B91C1C', minWidth: 40, textAlign: 'right' },
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   catName: { fontSize: 13, fontWeight: '700', color: '#1A1A2E' },

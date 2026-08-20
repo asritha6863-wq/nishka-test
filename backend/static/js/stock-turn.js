@@ -46,6 +46,7 @@ let _st_missing = null;        // missing-days payload (gap detection)
 let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
 let _stv_expanded = {};        // pt.162 — expanded product-type drill-downs, keyed "branch|code"
 let _stv_scrap = null;         // scrap/dust snapshots payload
+let _stv_purity = null;        // pt.196 — purity data-quality audit (name karat ≠ typed)
 let _stv_scrap_wa = null;      // pt.167 — per-store old-gold WhatsApp send data
 function _stTrend(cur, prev) {
   if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
@@ -387,12 +388,13 @@ async function _stvLoad() {
   const listQs = new URLSearchParams({ employee_id: eid }).toString();
   const missQs = new URLSearchParams({ employee_id: eid, from_date: _st_from || '', to_date: _st_to || '', days: '90' }).toString();
   const _getJson = async (url) => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch (e) { return null; } };
-  const [vr, ls, ms, sc, wa] = await Promise.all([
+  const [vr, ls, ms, sc, wa, pa] = await Promise.all([
     _getJson(API + '/sales-dashboard/stock-turn/value-report?' + rangeQs),
     _getJson(API + '/sales-dashboard/stock-turn/daily-stock/list?' + listQs),
     _getJson(API + '/sales-dashboard/stock-turn/daily-stock/missing-days?' + missQs),
     _getJson(API + '/sales-dashboard/stock-turn/daily-stock/scrap?' + rangeQs),
     _getJson(API + '/sales-dashboard/stock-turn/scrap/whatsapp?' + rangeQs),
+    _getJson(API + '/sales-dashboard/stock-turn/purity-audit?' + rangeQs),
     _stLoadAudit('val').catch(() => {}),   // audit in-parallel (sets globals itself)
   ]);
   _stv_data = vr || { branches: [] };
@@ -402,6 +404,7 @@ async function _stvLoad() {
   _st_missing = ms;            // Missing-Day gaps (best-effort)
   _stv_scrap = sc;             // Scrap/Dust snapshots (best-effort)
   _stv_scrap_wa = wa;          // Old-Gold WhatsApp payload (best-effort)
+  _stv_purity = pa;            // pt.196 — purity data-quality audit (best-effort)
   _stvRender();
 }
 function _stvFmtVal(n) { return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }); }
@@ -574,6 +577,7 @@ function _stvRender() {
   });
 
   html += _stvScrapPanelHtml(_stv_scrap);
+  html += _stvPurityAuditHtml(_stv_purity);
   html += _stUploadsPanelHtml(_stv_snaps, _stv_snaps_total_files, 'val', _st_can_delete);
   html += _stAuditPanelHtml(_st_audit, _st_audit_counts, 'val');
   wrap.innerHTML = html;
@@ -1157,25 +1161,60 @@ function _stvOldJewelleryHtml(scrap) {
   const oj = (scrap && scrap.old_jewellery) || [];
   if (!oj.length) return '';
   const money = function (v) { return v ? ('AED ' + Math.round(v).toLocaleString()) : '—'; };
+  const staleTotal = oj.reduce(function (s, o) { return s + (o.stale_count || 0); }, 0);
+  const oldDays = (scrap && scrap.old_stock_days) || 90;
   let body = '';
   oj.forEach(function (o) {
     const items = (o.items || []).map(function (it) {
-      return '<tr style="border-top:1px solid #FDE68A">'
+      const st = it.stale;
+      const ageTxt = (it.age_days != null) ? ('held ' + it.age_days + 'd') : '—';
+      const ageCell = st
+        ? '<span style="color:#b91c1c;font-weight:800" title="First seen ' + (it.first_seen_display || '?') + '">' + ageTxt + ' ⚠</span>'
+        : '<span style="color:#78716c" title="First seen ' + (it.first_seen_display || '?') + '">' + ageTxt + '</span>';
+      return '<tr style="border-top:1px solid #FDE68A;' + (st ? 'background:#FEF2F2' : '') + '">'
         + '<td style="padding:6px 12px;color:#1A1A2E">' + it.product + '</td>'
         + '<td style="padding:6px 12px;color:#64748B;font-size:11px">' + (it.category || '') + '</td>'
         + '<td style="padding:6px 12px;text-align:right;color:#7C2D12;font-weight:700">' + _stvFmtWt(it.gross_wt) + '</td>'
         + '<td style="padding:6px 12px;text-align:right;color:#475569">' + (it.qty || 0) + ' pcs</td>'
         + '<td style="padding:6px 12px;text-align:right;color:#475569">' + money(it.value) + '</td>'
+        + '<td style="padding:6px 12px;text-align:right">' + ageCell + '</td>'
         + '</tr>';
     }).join('');
-    body += '<tr data-testid="stv-old-branch-' + o.branch + '" style="background:#FEF9C3"><td colspan="5" style="padding:7px 12px;font-weight:800;color:#92400E">'
-      + o.branch + ' <span style="font-weight:600;color:#B45309;font-size:11px">— as of ' + o.date_display + ' · ' + _stvFmtWt(o.total_gross_wt) + (o.total_value ? (' · ' + money(o.total_value)) : '') + '</span></td></tr>'
+    const bStale = o.stale_count ? (' <span style="color:#b91c1c;font-weight:800">· ' + o.stale_count + ' held >' + oldDays + 'd</span>') : '';
+    body += '<tr data-testid="stv-old-branch-' + o.branch + '" style="background:#FEF9C3"><td colspan="6" style="padding:7px 12px;font-weight:800;color:#92400E">'
+      + o.branch + ' <span style="font-weight:600;color:#B45309;font-size:11px">— as of ' + o.date_display + ' · ' + _stvFmtWt(o.total_gross_wt) + (o.total_value ? (' · ' + money(o.total_value)) : '') + '</span>' + bStale + '</td></tr>'
       + items;
   });
+  const hdrBadge = staleTotal
+    ? '<span data-testid="stv-old-stale-badge" style="margin-left:8px;background:#b91c1c;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:800">' + staleTotal + ' held >' + oldDays + 'd — chase to melt/sell</span>'
+    : '';
   return '<div data-testid="stv-old-jewellery" style="border-top:1px solid #FDE68A">'
-    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#92400E;background:#FEF9C3;display:flex;align-items:center;gap:7px"><i class="fas fa-clock-rotate-left"></i>Old / Exchanged Jewellery <span style="font-weight:600;color:#A16207;font-size:11px">— pulled out of Stock Turn (not sellable new stock); held per store</span></div>'
-    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:560px"><thead><tr style="background:#FEF9C3;color:#92400E;text-align:left">'
-    + '<th style="padding:7px 12px">Old Item</th><th style="padding:7px 12px">Category</th><th style="padding:7px 12px;text-align:right">Gross Wt</th><th style="padding:7px 12px;text-align:right">Pieces</th><th style="padding:7px 12px;text-align:right">Stock Value</th></tr></thead><tbody>'
+    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#92400E;background:#FEF9C3;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-clock-rotate-left"></i>Old / Exchanged Jewellery <span style="font-weight:600;color:#A16207;font-size:11px">— pulled out of Stock Turn (not sellable new stock); held per store</span>' + hdrBadge + '</div>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:620px"><thead><tr style="background:#FEF9C3;color:#92400E;text-align:left">'
+    + '<th style="padding:7px 12px">Old Item</th><th style="padding:7px 12px">Category</th><th style="padding:7px 12px;text-align:right">Gross Wt</th><th style="padding:7px 12px;text-align:right">Pieces</th><th style="padding:7px 12px;text-align:right">Stock Value</th><th style="padding:7px 12px;text-align:right">Age</th></tr></thead><tbody>'
+    + body + '</tbody></table></div></div>';
+}
+
+// pt.196 — Data-Quality: source rows whose typed karat disagrees with the karat
+// in the product NAME (e.g. a "22 KARAT NOSEPIN" tagged 14K). Lets the team fix
+// the bad rows at source.
+function _stvPurityAuditHtml(pa) {
+  const rows = (pa && pa.mismatches) || [];
+  if (!rows.length) return '';
+  const body = rows.map(function (m) {
+    return '<tr style="border-top:1px solid #FEE2E2">'
+      + '<td style="padding:6px 12px;color:#1A1A2E">' + m.product + '</td>'
+      + '<td style="padding:6px 12px;color:#64748B;font-size:11px">' + m.branch + ' · ' + m.category + '</td>'
+      + '<td style="padding:6px 12px;text-align:center;color:#166534;font-weight:800">' + m.name_karat + '</td>'
+      + '<td style="padding:6px 12px;text-align:center;color:#b91c1c;font-weight:800">' + m.typed_purity + '</td>'
+      + '<td style="padding:6px 12px;text-align:center;color:#64748B;font-size:11px">' + m.source + ' ×' + m.count + '</td>'
+      + '<td style="padding:6px 12px;text-align:right;color:#64748B;font-size:11px">' + (m.last_display || '') + '</td>'
+      + '</tr>';
+  }).join('');
+  return '<div data-testid="stv-purity-audit" style="margin-top:14px;border:1px solid #FCA5A5;border-radius:12px;overflow:hidden">'
+    + '<div style="padding:9px 14px;font-size:12px;font-weight:800;color:#991B1B;background:#FEF2F2;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-triangle-exclamation"></i>Data Quality — Purity mismatches <span data-testid="stv-purity-count" style="background:#b91c1c;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:800">' + rows.length + '</span><span style="font-weight:600;color:#b45309;font-size:11px">— typed karat ≠ product name; fix these rows at source</span></div>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:620px"><thead><tr style="background:#FEF2F2;color:#991B1B;text-align:left">'
+    + '<th style="padding:7px 12px">Product</th><th style="padding:7px 12px">Branch · Category</th><th style="padding:7px 12px;text-align:center">Name Karat</th><th style="padding:7px 12px;text-align:center">Typed</th><th style="padding:7px 12px;text-align:center">Source</th><th style="padding:7px 12px;text-align:right">Last Seen</th></tr></thead><tbody>'
     + body + '</tbody></table></div></div>';
 }
 
@@ -1994,6 +2033,8 @@ function _stOpenGoals() {
       <div style="flex:1">${_stGoalField('GOLD green (×)', 'st-goal-wgreen', g.weight_turn_green, '1.0')}</div>
       <div style="flex:1">${_stGoalField('GOLD amber (×)', 'st-goal-wamber', g.weight_turn_amber, '0.4')}</div>
     </div></div>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#92400E;margin-bottom:2px"><i class="fas fa-clock-rotate-left" style="margin-right:5px"></i>Old-Stock Alert — held too long</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Old / exchanged pieces (product name has the word OLD) held longer than this many days are flagged so directors can chase them to melt or sell.</p>
+    <div style="width:170px">${_stGoalField('Flag after (days)', 'st-old-days', g.old_stock_days || 90, '90')}</div></div>
     <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#B45309;margin-bottom:2px"><i class="fas fa-code-compare" style="margin-right:5px"></i>Preview Diff — amber jump %</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">In the upload preview, a category total that changes by at least this % vs the previous day is flagged amber. Set a global %, or override per category (blank = use global).</p>
     <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
       <div style="width:120px">${_stGoalField('GLOBAL (%)', 'st-diff-global', diffG, '10')}</div>
@@ -2231,10 +2272,13 @@ async function _stSaveGoals() {
   const diffGlobalRaw = ((document.getElementById('st-diff-global') || {}).value || '').trim();
   const diff_amber_pct = diffGlobalRaw === '' ? 10 : parseFloat(diffGlobalRaw);
   if (isNaN(diff_amber_pct) || diff_amber_pct <= 0) { if (err) err.textContent = 'Global diff % must be a positive number.'; return; }
+  const oldDaysRaw = ((document.getElementById('st-old-days') || {}).value || '').trim();
+  const old_stock_days = oldDaysRaw === '' ? 90 : parseFloat(oldDaysRaw);
+  if (isNaN(old_stock_days) || old_stock_days < 1) { if (err) err.textContent = 'Old-stock days must be at least 1.'; return; }
   const btn = document.getElementById('st-goals-save-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
-    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa });
+    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa, old_stock_days: old_stock_days });
     const r = await fetch(API + '/sales-dashboard/stock-turn/settings?' + params.toString(), { method: 'PUT' });
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {

@@ -28,12 +28,119 @@ STOCK_INV_COL = "stock_turn_inventory"
 import time as _st_time  # noqa: E402
 _ST_REPORT_CACHE: Dict[str, tuple] = {}
 _ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
+_ST_SCRAP_CACHE: Dict[str, tuple] = {}  # pt.196 — scrap + old-jewellery panel cache
 _ST_REPORT_TTL = 300.0  # pt.174 — cache harder (5 min) so repeat loads feel instant
+
+# pt.196 — background warmer. All users with the same branch access get identical
+# report data, so the cache is keyed by resolved SCOPE (see _scope_sig) and a
+# background task keeps the common presets + recently-used ranges hot, so the
+# first open is instant instead of a ~25s cold aggregation.
+import asyncio as _st_asyncio  # noqa: E402
+_ST_WARM_REGISTRY: Dict[str, dict] = {}
+_ST_WARM_ACCESS_TTL = 900.0      # keep-warm anything opened in the last 15 min
+_ST_WARM_INTERVAL = 120.0        # refresh cadence (< the 300s cache TTL)
+_ST_WARM_MAX = 60                # safety cap on entries refreshed per cycle
+_ST_WARM_TASK = None
 
 
 def _clear_stock_turn_cache():
     _ST_REPORT_CACHE.clear()
     _ST_VALUE_CACHE.clear()
+    _ST_SCRAP_CACHE.clear()
+
+
+def _scope_sig(final) -> str:
+    """Stable signature for a resolved branch scope so every user who can see the
+    same branches shares ONE cache entry ('ALL' for full/HQ access)."""
+    return "ALL" if final is None else ",".join(sorted(final))
+
+
+def _register_warm(kind: str, dedupe_key: str, params: dict):
+    _ST_WARM_REGISTRY[f"{kind}|{dedupe_key}"] = {
+        "kind": kind, "ck": dedupe_key, "params": dict(params), "last": _st_time.time()}
+
+
+def _uae_today():
+    from datetime import datetime, timedelta
+    return (datetime.utcnow() + timedelta(hours=4)).date()
+
+
+def _preset_ranges():
+    """The common Stock-Turn presets, computed in UAE time to match what the
+    (UAE-based) clients send: This Month + Last Month (the ~90% case)."""
+    from datetime import timedelta
+    t = _uae_today()
+    first_this = t.replace(day=1)
+    last_prev = first_this - timedelta(days=1)
+    first_prev = last_prev.replace(day=1)
+    s = lambda d: d.isoformat()
+    return [(s(first_this), s(t)), (s(first_prev), s(last_prev))]
+
+
+_ST_CACHE_BY_KIND = None  # (reserved)
+
+
+def _cache_for(kind):
+    return {"report": _ST_REPORT_CACHE, "value": _ST_VALUE_CACHE, "scrap": _ST_SCRAP_CACHE}.get(kind)
+
+
+async def _warm_one(kind: str, params: dict):
+    try:
+        if kind == "report":
+            await get_stock_turn_report(refresh=True, **params)
+        elif kind == "value":
+            await stock_turn_value_report(refresh=True, **params)
+        elif kind == "scrap":
+            await list_scrap_snapshots(refresh=True, **params)
+    except Exception:
+        pass
+
+
+async def _prewarm_leadership():
+    # Warm the leadership (superadmin) scope across the common presets for
+    # report + value-report + scrap so the first open after a deploy is hot.
+    for (f, t) in _preset_ranges():
+        await _warm_one("report", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None, "category": None})
+        await _warm_one("value", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
+        await _warm_one("scrap", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
+        await _st_asyncio.sleep(1)
+
+
+async def _warm_loop():
+    await _st_asyncio.sleep(3)
+    try:
+        await _prewarm_leadership()
+    except Exception:
+        pass
+    while True:
+        try:
+            await _st_asyncio.sleep(_ST_WARM_INTERVAL)
+            now = _st_time.time()
+            done = 0
+            for k, e in list(_ST_WARM_REGISTRY.items()):
+                idle = now - e["last"]
+                if idle >= _ST_WARM_ACCESS_TTL:
+                    _ST_WARM_REGISTRY.pop(k, None)     # drop queries nobody opened lately
+                    continue
+                # Only refresh entries whose cache is MISSING or about to expire,
+                # so we don't re-run heavy aggregations that are still fresh.
+                cache = _cache_for(e["kind"])
+                hit = cache.get(e["ck"]) if cache is not None else None
+                age = (now - hit[0]) if hit else 1e9
+                if age >= (_ST_REPORT_TTL - _ST_WARM_INTERVAL) and done < _ST_WARM_MAX:
+                    await _warm_one(e["kind"], e["params"])   # serial → no DB burst
+                    done += 1
+        except Exception:
+            pass
+
+
+def _ensure_warmer_started():
+    global _ST_WARM_TASK
+    if _ST_WARM_TASK is None:
+        try:
+            _ST_WARM_TASK = _st_asyncio.create_task(_warm_loop())
+        except RuntimeError:
+            pass
 
 
 def _cat_label(article_type: Optional[str]) -> str:
@@ -110,6 +217,7 @@ _ST_SETTINGS_DEFAULTS = {
     "weight_turn_green": 1.0, "weight_turn_amber": 0.4,
     "diff_amber_pct": 10.0,
     "overstock_pct": 25.0,
+    "old_stock_days": 90.0,
 }
 _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
@@ -425,20 +533,27 @@ async def get_stock_turn_report(
     to_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
     branch: Optional[str] = Query(None, description="Optional CSV of branches on top of role scope"),
     category: Optional[str] = Query(None, description="Optional exact category filter"),
+    refresh: bool = Query(False, include_in_schema=False),
 ):
+    _ensure_warmer_started()
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
     settings = await _get_turn_settings()
+    cat_filter = category.strip().upper() if category else None
 
-    _ck = f"{employee_id}|{d_from}|{d_to}|{branch}|{category}"
-    _hit = _ST_REPORT_CACHE.get(_ck)
-    if _hit and (_st_time.time() - _hit[0]) < _ST_REPORT_TTL:
-        return _hit[1]
+    # pt.196 — cache keyed by resolved SCOPE (not employee_id) so every user with
+    # the same branch access shares one warm entry; the warmer keeps it hot.
+    _ck = f"{_scope_sig(final)}|{d_from}|{d_to}|{cat_filter}"
+    _register_warm("report", _ck, {"employee_id": employee_id, "from_date": from_date,
+                                   "to_date": to_date, "branch": branch, "category": category})
+    if not refresh:
+        _hit = _ST_REPORT_CACHE.get(_ck)
+        if _hit and (_st_time.time() - _hit[0]) < _ST_REPORT_TTL:
+            return _hit[1]
 
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
         match["branch"] = clause
-    cat_filter = category.strip().upper() if category else None
 
     pipeline = [
         {"$match": match},
@@ -865,6 +980,7 @@ async def update_stock_turn_settings(
     value_turn_amber: Optional[float] = Query(None),
     weight_turn_green: Optional[float] = Query(None),
     weight_turn_amber: Optional[float] = Query(None),
+    old_stock_days: Optional[float] = Query(None),
 ):
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
@@ -873,7 +989,8 @@ async def update_stock_turn_settings(
     upd: Dict = {}
     for k, v in {"jewellery_turn": jewellery_turn, "coins_turn": coins_turn, "diamond_turn": diamond_turn,
                  "value_turn_green": value_turn_green, "value_turn_amber": value_turn_amber,
-                 "weight_turn_green": weight_turn_green, "weight_turn_amber": weight_turn_amber}.items():
+                 "weight_turn_green": weight_turn_green, "weight_turn_amber": weight_turn_amber,
+                 "old_stock_days": old_stock_days}.items():
         if v is not None:
             if v <= 0 or v > 100000:
                 raise HTTPException(status_code=400, detail=f"{k} must be greater than 0.")
@@ -1718,6 +1835,7 @@ DAILY_STOCK_COL = "stock_daily_snapshots"
 STUDDED_CODES = {"DJW", "PRJW", "UDJW", "PTJW"}
 GOLD_CODES = {"GJW", "GCGB"}
 DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
+_CODE_BY_LABEL = {_cat_label(c): c for c in DAILY_STOCK_CODES}  # pt.196 — reverse label→code
 # pt.129 (user Aug 2026) — Diamond, Precious & Uncut ALSO get a weight/carat
 # rotation shown BESIDE their existing value turn. Diamond is measured in CARATS
 # (diamond stone weight); Precious & Uncut in GRAMS (the source data carries no
@@ -1958,6 +2076,34 @@ def _canonical_purity(cat_label, product_name, source_purity):
     if nk:
         return nk
     return (str(source_purity or "").strip().upper()) or "—"
+
+
+def _add_purity_mismatch(acc: dict, branch, article_type, product, purity, source, n, last):
+    """pt.196 — accumulate a data-quality mismatch: a product whose NAME states a
+    karat that disagrees with its typed `purity` column. Platinum is skipped (its
+    purity is intentionally normalised to PT950); products with no explicit karat
+    in the name are skipped (nothing to compare)."""
+    cat = _cat_label(article_type)
+    if cat == PLATINUM_LABEL:
+        return
+    nk = _karat_from_name(product)
+    if not nk:
+        return
+    typed = (str(purity or "").strip().upper()) or "—"
+    if typed == nk:
+        return
+    b = normalize_branch(branch or "")
+    key = (b, cat, (product or "").strip().upper(), typed, source)
+    e = acc.get(key)
+    if not e:
+        e = acc[key] = {"branch": b, "category": cat, "product": (product or "").strip(),
+                        "name_karat": nk, "typed_purity": typed, "source": source,
+                        "count": 0, "last_date": None, "last_display": None}
+    e["count"] += int(n or 0)
+    if last and (not e["last_date"] or last > e["last_date"]):
+        e["last_date"] = last
+        e["last_display"] = _iso_to_ddmmyyyy(last)
+
 
 
 def _add_product(a: dict, product: str, gwt: float, nwt: float, qty: float, pur: float, carat: float):
@@ -2635,19 +2781,25 @@ async def stock_turn_value_report(
     from_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
     to_date: str = Query(..., description="YYYY-MM-DD (inclusive)"),
     branch: Optional[str] = Query(None, description="Optional CSV of branches on top of role scope"),
+    refresh: bool = Query(False, include_in_schema=False),
 ):
     """The NEW value/weight Stock Turn (per user, Aug 2026), branch × category.
     Avg Stock = Σ(daily snapshots in range) ÷ CALENDAR days. Raw ratio."""
+    _ensure_warmer_started()
     final, clause = await _stock_scope(employee_id, branch)
     d_from, d_to, days = _parse_range(from_date, to_date)
     settings = await _get_turn_settings()
     # pt.173 — cache the Value Turn payload (mirrors the report cache). This
     # endpoint runs two full sales_invoices aggregations, so an uncached call is
     # ~8s; the cache is cleared on any upload / delete / settings change.
-    _vck = f"{employee_id}|{d_from}|{d_to}|{branch}"
-    _vhit = _ST_VALUE_CACHE.get(_vck)
-    if _vhit and (_st_time.time() - _vhit[0]) < _ST_REPORT_TTL:
-        return _vhit[1]
+    # pt.196 — keyed by resolved scope so users with the same access share it.
+    _vck = f"{_scope_sig(final)}|{d_from}|{d_to}"
+    _register_warm("value", _vck, {"employee_id": employee_id, "from_date": from_date,
+                                   "to_date": to_date, "branch": branch})
+    if not refresh:
+        _vhit = _ST_VALUE_CACHE.get(_vck)
+        if _vhit and (_st_time.time() - _vhit[0]) < _ST_REPORT_TTL:
+            return _vhit[1]
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if clause:
         match["branch"] = clause
@@ -3427,20 +3579,79 @@ async def daily_stock_coverage(
 
 
 
+@router.get("/stock-turn/purity-audit")
+async def stock_turn_purity_audit(
+    employee_id: str = Query(..., description="Caller — drives branch scope"),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+):
+    """pt.196 — Data-quality alert: source rows whose typed karat (purity column)
+    disagrees with the karat stated in the product NAME (e.g. a '22 KARAT NOSEPIN'
+    tagged 14K). Scans BOTH sales invoices and daily stock snapshots so the team
+    can clean the bad rows at source. Scope-aware (branch), platinum excluded."""
+    _ensure_warmer_started()
+    final, clause = await _stock_scope(employee_id, None)
+    match: Dict = {}
+    if clause:
+        match["branch"] = clause
+    if from_date and to_date:
+        d_from, d_to, _ = _parse_range(from_date, to_date)
+        match["date"] = {"$gte": d_from, "$lte": d_to}
+
+    acc: Dict[tuple, dict] = {}
+    # Sales invoices — group by (branch, effective code, product, purity).
+    async for r in db.sales_invoices.aggregate([
+        {"$match": match},
+        {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
+        {"$group": {"_id": {"b": "$branch", "at": "$_eff", "p": "$product", "pur": "$purity"},
+                    "n": {"$sum": 1}, "last": {"$max": "$date"}}},
+    ]):
+        _id = r["_id"]
+        _add_purity_mismatch(acc, _id.get("b"), _id.get("at"), _id.get("p"), _id.get("pur"),
+                             "sales", r.get("n"), r.get("last"))
+    # Daily stock snapshots — unwind products.
+    smatch = dict(match)
+    smatch["article_type"] = {"$in": list(DAILY_STOCK_CODES)}
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": smatch},
+        {"$unwind": "$products"},
+        {"$group": {"_id": {"b": "$branch", "at": "$article_type", "p": "$products.product", "pur": "$products.purity"},
+                    "n": {"$sum": 1}, "last": {"$max": "$date"}}},
+    ]):
+        _id = r["_id"]
+        _add_purity_mismatch(acc, _id.get("b"), _id.get("at"), _id.get("p"), _id.get("pur"),
+                             "stock", r.get("n"), r.get("last"))
+
+    out = sorted(acc.values(), key=lambda x: (-x["count"], x["branch"], x["product"]))
+    return {"mismatches": out, "total": len(out),
+            "total_rows": sum(x["count"] for x in out),
+            "branches_affected": len({x["branch"] for x in out})}
+
+
+
 @router.get("/stock-turn/daily-stock/scrap")
 async def list_scrap_snapshots(
     employee_id: str = Query(...),
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
     branch: Optional[str] = Query(None),
+    refresh: bool = Query(False, include_in_schema=False),
 ):
     """pt.158.2 — Scrap & Dust snapshots (from gold Stock Summary uploads),
     branch-scoped like the upload list. These closing weights are shown on a
     side panel and are NEVER part of any stock turn."""
+    _ensure_warmer_started()
     if str(employee_id) in STOCK_UPLOAD_HISTORY_ALL_IDS:
         final = ({normalize_branch(x) for x in branch.split(",") if x.strip()} if branch else None)
     else:
         final, _ = await _stock_scope(employee_id, branch)
+    _sck = f"{_scope_sig(final)}|{from_date}|{to_date}"
+    _register_warm("scrap", _sck, {"employee_id": employee_id, "from_date": from_date,
+                                   "to_date": to_date, "branch": branch})
+    if not refresh:
+        _shit = _ST_SCRAP_CACHE.get(_sck)
+        if _shit and (_st_time.time() - _shit[0]) < _ST_REPORT_TTL:
+            return _shit[1]
     q: Dict = {}
     if final is not None:
         q["branch"] = {"$in": [normalize_branch(x) for x in final]}
@@ -3561,17 +3772,65 @@ async def list_scrap_snapshots(
         ob["total_gross_wt"] = round(ob["total_gross_wt"] + gwt, 3)
         ob["total_qty"] = round(ob["total_qty"] + float(r.get("qty") or 0), 2)
         ob["total_value"] = round(ob["total_value"] + val, 2)
+
+    # pt.196 — Old-Stock aging. Each old piece's AGE = days since it FIRST
+    # appeared in the daily uploads (all-time, ignoring the current range). Pieces
+    # held longer than `old_stock_days` (admin-tunable, default 90) are flagged
+    # STALE so directors can chase them to melt or sell.
+    settings = await _get_turn_settings()
+    old_days = int(settings.get("old_stock_days") or 90)
+    all_scope_q: Dict = {"article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if final is not None:
+        all_scope_q["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    first_seen: Dict[tuple, str] = {}
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": all_scope_q},
+        {"$unwind": "$products"},
+        {"$match": {"products.product": {"$regex": _OLD_MONGO_REGEX, "$options": "i"}}},
+        {"$group": {"_id": {"b": "$branch", "c": "$article_type", "p": {"$toUpper": "$products.product"}},
+                    "first": {"$min": "$date"}}},
+    ]):
+        _id = r["_id"]
+        first_seen[(normalize_branch(_id.get("b") or ""), (_id.get("c") or ""), _id.get("p") or "")] = r.get("first")
+
+    from datetime import date as _date
+    today = _uae_today()
+
+    def _age_days(iso):
+        try:
+            y, m, d2 = (int(x) for x in str(iso).split("-")[:3])
+            return (today - _date(y, m, d2)).days
+        except Exception:
+            return None
+
     old_jewellery = []
+    old_stale_count = 0
     for _b, ob in sorted(old_by_branch.items()):
         ob["date_display"] = _iso_to_ddmmyyyy(ob["date"])
-        ob["items"].sort(key=lambda x: x["value"], reverse=True)
+        stale_here = 0
+        for it in ob["items"]:
+            fs = first_seen.get((ob["branch"], _CODE_BY_LABEL.get(it["category"], ""), (it["product"] or "").upper()))
+            age = _age_days(fs) if fs else None
+            it["first_seen"] = fs
+            it["first_seen_display"] = _iso_to_ddmmyyyy(fs) if fs else None
+            it["age_days"] = age
+            it["stale"] = bool(age is not None and age > old_days)
+            if it["stale"]:
+                stale_here += 1
+        old_stale_count += stale_here
+        ob["stale_count"] = stale_here
+        # stale first, then by value
+        ob["items"].sort(key=lambda x: (0 if x.get("stale") else 1, -(x.get("value") or 0)))
         old_jewellery.append(ob)
 
-    return {"snapshots": rows, "latest": latest_list,
-            "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3),
-            "old_jewellery": old_jewellery,
-            "old_total_gross_wt": round(sum(o["total_gross_wt"] for o in old_jewellery), 3),
-            "old_total_value": round(sum(o["total_value"] for o in old_jewellery), 2)}
+    payload = {"snapshots": rows, "latest": latest_list,
+               "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3),
+               "old_jewellery": old_jewellery,
+               "old_total_gross_wt": round(sum(o["total_gross_wt"] for o in old_jewellery), 3),
+               "old_total_value": round(sum(o["total_value"] for o in old_jewellery), 2),
+               "old_stock_days": old_days, "old_stale_count": old_stale_count}
+    _ST_SCRAP_CACHE[_sck] = (_st_time.time(), payload)
+    return payload
 
 
 def _scrap_wa_message(r: dict) -> str:
