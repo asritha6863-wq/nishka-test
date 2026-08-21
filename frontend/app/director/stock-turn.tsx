@@ -428,6 +428,11 @@ export default function StockTurnPage() {
   const [scrapUndo, setScrapUndo] = useState<{ label: string; docs: any[] } | null>(null); // pt.200 — clear undo
   const [clearingScrap, setClearingScrap] = useState('');        // pt.200 — branch currently being cleared
   const [sendAllOpen, setSendAllOpen] = useState(false);         // pt.200 — Send-All modal
+  const [scrapSnapshots, setScrapSnapshots] = useState<any[]>([]); // pt.201 — daily scrap weights for the trend chart
+  const [historyOpen, setHistoryOpen] = useState(false);         // pt.201 — clear-history log modal
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [restoringId, setRestoringId] = useState('');
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
@@ -508,6 +513,7 @@ export default function StockTurnPage() {
       setOldJewellery(sc?.data?.old_jewellery || []);
       setOldStockDays(sc?.data?.old_stock_days || 90);
       setScrapLatest(sc?.data?.latest || []);
+      setScrapSnapshots(sc?.data?.snapshots || []);
       setScrapWa(wa?.data?.stores || []);
       setPurityAudit(pa?.data?.mismatches || []);
       setErpInvoiceUrl(pa?.data?.erp_invoice_url || '');
@@ -760,6 +766,29 @@ export default function StockTurnPage() {
       await load();
     } catch { showAlert('Could not undo', 'Please try again.'); }
   };
+  // pt.201 — Clear History Log: who cleared which store's old-gold + one-tap restore.
+  const openHistory = async () => {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    try {
+      const res = await api.get('/sales-dashboard/stock-turn/daily-stock/scrap/clear-history', { params: { employee_id: eid } });
+      setHistoryRows(res.data?.events || []);
+    } catch { setHistoryRows([]); } finally { setHistoryLoading(false); }
+  };
+  const restoreHistory = async (id: string) => {
+    if (restoringId) return;
+    setRestoringId(id);
+    try {
+      await api.post(`/sales-dashboard/stock-turn/daily-stock/scrap/restore-from-history?employee_id=${encodeURIComponent(eid || '')}`, { audit_id: id });
+      await openHistory();
+      await load();
+    } catch (e: any) {
+      showAlert('Could not restore', e?.response?.data?.detail || 'Please try again.');
+    } finally { setRestoringId(''); }
+  };
+  // pt.201 — a store's scrap-weight series (oldest→newest) for the mini trend chart.
+  const scrapSeriesFor = (branch: string) =>
+    scrapSnapshots.filter((s: any) => s.branch === branch).slice().sort((a: any, b: any) => (String(a.date) < String(b.date) ? -1 : 1));
 
 
   const doUpload = () => {
@@ -1083,6 +1112,11 @@ export default function StockTurnPage() {
                           <Text style={styles.scrapClearAllTxt}>Clear all</Text>
                         </TouchableOpacity>
                       )}
+                      {canClearScrap && (
+                        <TouchableOpacity style={styles.scrapGhostBtn} onPress={openHistory} testID="st-scrap-history-btn">
+                          <Ionicons name="time-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>History</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                     {scrapLatest.map((r: any) => {
                       const open = !!scrapExpanded[r.branch];
@@ -1118,6 +1152,27 @@ export default function StockTurnPage() {
                           )}
                           {open && (
                             <View style={styles.scrapDetail} testID={`st-scrap-det-${r.branch}`}>
+                              {(() => {
+                                const series = scrapSeriesFor(r.branch);
+                                if (series.length < 2) return null;
+                                const max = Math.max(...series.map((s: any) => s.gross_wt || 0)) || 1;
+                                return (
+                                  <View style={styles.scrapChart} testID={`st-scrap-trend-${r.branch}`}>
+                                    <Text style={styles.scrapChartLabel}>Scrap gross wt · {series.length} days · peak {max.toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                                    <View style={styles.scrapChartBars}>
+                                      {series.map((s: any, i: number) => {
+                                        const h = Math.max(2, Math.round(((s.gross_wt || 0) / max) * 46));
+                                        const last = i === series.length - 1;
+                                        return <View key={i} style={[styles.scrapBar, { height: h, backgroundColor: last ? '#EA580C' : '#FDBA74' }]} />;
+                                      })}
+                                    </View>
+                                    <View style={styles.scrapChartAxis}>
+                                      <Text style={styles.scrapChartAxisTxt}>{series[0].date_display}</Text>
+                                      <Text style={styles.scrapChartAxisTxt}>{series[series.length - 1].date_display}</Text>
+                                    </View>
+                                  </View>
+                                );
+                              })()}
                               {(r.products || []).length ? (r.products || []).map((p: any, i: number) => (
                                 <View key={(p.product || '') + i} style={styles.scrapItemRow}>
                                   <Text style={styles.scrapItemProd} numberOfLines={1}>{p.product}</Text>
@@ -1531,6 +1586,44 @@ export default function StockTurnPage() {
         </View>
       </Modal>
 
+      {/* pt.201 — Old-Gold Clear History log with restore */}
+      <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
+        <View style={styles.goalsOverlay}>
+          <View style={styles.sendAllSheet} testID="st-history-modal">
+            <View style={styles.goalsHeadRow}>
+              <Text style={styles.sendAllTitle}><Ionicons name="time-outline" size={15} color="#9A3412" /> Old-Gold Clear Log</Text>
+              <TouchableOpacity onPress={() => setHistoryOpen(false)} testID="st-history-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+            </View>
+            <Text style={styles.goalsHint}>Who cleared which store's old-gold, and when. Restore re-inserts the exact cleared records.</Text>
+            {historyLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+            ) : (
+              <ScrollView style={{ maxHeight: 400 }}>
+                {historyRows.map((h: any) => (
+                  <View key={h.id} style={styles.histRow} testID={`st-history-row-${h.id}`}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.histBranch}>{h.action === 'scrap_clear_all' ? 'All stores' : h.branch}</Text>
+                      <Text style={styles.histMeta}>{h.by_name} · {h.at_display} · {h.snapshot_count} record{h.snapshot_count === 1 ? '' : 's'}</Text>
+                    </View>
+                    {h.restored ? (
+                      <View style={styles.histDone} testID={`st-history-done-${h.id}`}><Ionicons name="checkmark-circle" size={14} color="#047857" /><Text style={styles.histDoneTxt}>Restored</Text></View>
+                    ) : h.restorable ? (
+                      <TouchableOpacity style={styles.histRestoreBtn} onPress={() => restoreHistory(h.id)} disabled={restoringId === h.id} testID={`st-history-restore-${h.id}`}>
+                        {restoringId === h.id ? <ActivityIndicator size="small" color="#7C2D12" /> : <Ionicons name="arrow-undo" size={13} color="#7C2D12" />}
+                        <Text style={styles.histRestoreTxt}>Restore</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.histOld}>—</Text>
+                    )}
+                  </View>
+                ))}
+                {historyRows.length === 0 && <Text style={styles.scrapNoNum}>No clear history yet.</Text>}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
+
       {/* pt.200 — Clear-scrap Undo snackbar */}
       {scrapUndo && (
         <View style={styles.undoBar} testID="st-scrap-undo">
@@ -1738,6 +1831,20 @@ const styles = StyleSheet.create({
   undoTxt: { flex: 1, color: '#fff', fontSize: 12.5 },
   undoBtn: { backgroundColor: '#FDBA74', borderRadius: 7, paddingVertical: 6, paddingHorizontal: 12 },
   undoBtnTxt: { color: '#7C2D12', fontWeight: '800', fontSize: 12 },
+  scrapChart: { backgroundColor: '#FFF3E6', borderRadius: 8, padding: 8, marginBottom: 6 },
+  scrapChartLabel: { fontSize: 10.5, fontWeight: '700', color: '#9A3412', marginBottom: 4 },
+  scrapChartBars: { flexDirection: 'row', alignItems: 'flex-end', height: 50, gap: 1 },
+  scrapBar: { flex: 1, borderRadius: 1, minWidth: 1 },
+  scrapChartAxis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
+  scrapChartAxisTxt: { fontSize: 9, color: '#C2703E' },
+  histRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  histBranch: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  histMeta: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  histRestoreBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FDBA74', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12 },
+  histRestoreTxt: { color: '#7C2D12', fontSize: 11, fontWeight: '800' },
+  histDone: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  histDoneTxt: { color: '#047857', fontSize: 11, fontWeight: '700' },
+  histOld: { color: '#94A3B8', fontSize: 12 },
 
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },

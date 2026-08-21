@@ -4261,6 +4261,8 @@ async def clear_scrap_for_branch(
                 "files": ["OLD-GOLD (Scrap / Dust)"],
                 "codes": [],
                 "snapshot_count": res.deleted_count,
+                "removed": removed,
+                "restored": False,
                 "at": datetime.now(timezone.utc).isoformat(),
             })
         except Exception:
@@ -4320,17 +4322,105 @@ async def clear_all_scrap(
             await db[STOCK_AUDIT_COL].insert_one({
                 "action": "scrap_clear_all",
                 "branch": ", ".join(branches) or "ALL",
+                "branches": branches,
                 "date": None,
                 "employee_id": str(employee_id),
                 "files": ["OLD-GOLD (Scrap / Dust) — bulk"],
                 "codes": [],
                 "snapshot_count": res.deleted_count,
+                "removed": removed,
+                "restored": False,
                 "at": datetime.now(timezone.utc).isoformat(),
             })
         except Exception:
             pass
     _clear_stock_turn_cache()
     return {"success": True, "branches": branches, "deleted": res.deleted_count, "removed": removed}
+
+
+@router.get("/stock-turn/daily-stock/scrap/clear-history")
+async def scrap_clear_history(
+    employee_id: str = Query(...),
+    limit: int = Query(30, ge=1, le=200),
+):
+    """pt.201 — audit log of who cleared which store's old-gold (Scrap/Dust) and
+    when. Entries whose removed docs are still stored are one-tap restorable.
+    Admin/named-deleter only, branch-scoped."""
+    from helpers.date_fmt import fmt_ddmmyyyy_hhmm
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to view the old-gold clear log.")
+    final, _ = await _stock_scope(employee_id, None)
+    scope = set(final) if final is not None else None
+    rows = []
+    async for d in db[STOCK_AUDIT_COL].find(
+        {"action": {"$in": ["scrap_clear", "scrap_clear_all"]}}
+    ).sort("at", -1).limit(200):
+        ent_branches = d.get("branches") or ([d.get("branch")] if d.get("branch") and d.get("branch") != "ALL" else [])
+        ent_branches = [normalize_branch(b) for b in ent_branches if b]
+        if scope is not None and ent_branches and not any(b in scope for b in ent_branches):
+            continue
+        removed = d.get("removed") or []
+        rows.append({
+            "id": str(d.get("_id")),
+            "action": d.get("action"),
+            "branch": d.get("branch"),
+            "snapshot_count": d.get("snapshot_count") or len(removed),
+            "employee_id": d.get("employee_id"),
+            "restored": bool(d.get("restored")),
+            "restorable": (not bool(d.get("restored"))) and len(removed) > 0,
+            "at_iso": d.get("at") or "",
+        })
+        if len(rows) >= limit:
+            break
+    names = await _emp_name_map({r["employee_id"] for r in rows})
+    for r in rows:
+        r["by_name"] = names.get(str(r["employee_id"]), r["employee_id"] or "—")
+        r["at_display"] = fmt_ddmmyyyy_hhmm(r["at_iso"])
+    return {"events": rows, "total": len(rows)}
+
+
+@router.post("/stock-turn/daily-stock/scrap/restore-from-history")
+async def scrap_restore_from_history(
+    employee_id: str = Query(...),
+    payload: dict = Body(...),
+):
+    """pt.201 — restore a previously-cleared old-gold entry straight from the
+    clear log (re-inserts the exact stored docs and marks the entry restored)."""
+    from bson import ObjectId
+    if not await _can_delete_stock_upload(employee_id):
+        raise HTTPException(status_code=403, detail="You don't have permission to restore old-gold.")
+    audit_id = payload.get("audit_id") or payload.get("id")
+    if not audit_id:
+        raise HTTPException(status_code=400, detail="audit_id required.")
+    try:
+        oid = ObjectId(str(audit_id))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid audit id.")
+    doc = await db[STOCK_AUDIT_COL].find_one({"_id": oid, "action": {"$in": ["scrap_clear", "scrap_clear_all"]}})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Clear entry not found.")
+    if doc.get("restored"):
+        return {"success": True, "restored": 0, "already": True}
+    removed = doc.get("removed") or []
+    if not removed:
+        raise HTTPException(status_code=410, detail="This entry can no longer be restored (records not stored).")
+    final, _ = await _stock_scope(employee_id, None)
+    if final is not None:
+        brs = {normalize_branch(d.get("branch") or "") for d in removed if isinstance(d, dict)}
+        if not brs.issubset(set(final)):
+            raise HTTPException(status_code=403, detail="Branch outside your scope.")
+    clean = []
+    for d in removed:
+        if not isinstance(d, dict):
+            continue
+        d = dict(d)
+        d.pop("_id", None)
+        clean.append(d)
+    if clean:
+        await db[STOCK_SCRAP_COL].insert_many(clean)
+    await db[STOCK_AUDIT_COL].update_one({"_id": oid}, {"$set": {"restored": True}})
+    _clear_stock_turn_cache()
+    return {"success": True, "restored": len(clean)}
 
 
 
