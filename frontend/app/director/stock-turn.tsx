@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking,
+  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,6 +12,44 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 import { showAlert, confirmDialog } from '../../utils/dialog';
+
+// pt.202 — lightweight shimmer skeleton shown while Stock Turn data loads
+// (the "This Year" fetch can take a few seconds) so the screen never looks blank.
+const Shimmer = ({ w, h, style }: { w?: any; h?: number; style?: any }) => {
+  const op = useRef(new Animated.Value(0.4)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(op, { toValue: 0.9, duration: 650, useNativeDriver: true }),
+      Animated.timing(op, { toValue: 0.4, duration: 650, useNativeDriver: true }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, []);
+  return <Animated.View style={[{ width: w ?? '100%', height: h ?? 12, backgroundColor: '#E2E8F0', borderRadius: 6, opacity: op }, style]} />;
+};
+
+const StockTurnSkeleton = () => (
+  <View testID="st-skeleton" style={{ paddingTop: 6 }}>
+    <View style={skel.card}>
+      <View style={skel.rowBetween}><Shimmer w={150} h={15} /><Shimmer w={70} h={20} style={{ borderRadius: 999 }} /></View>
+      <Shimmer w={'70%'} h={10} style={{ marginTop: 8 }} />
+    </View>
+    {[0, 1, 2].map((i) => (
+      <View key={i} style={skel.card}>
+        <View style={skel.rowBetween}><Shimmer w={120} h={14} /><Shimmer w={54} h={14} /></View>
+        <Shimmer h={10} style={{ marginTop: 12 }} />
+        <Shimmer w={'85%'} h={10} style={{ marginTop: 8 }} />
+        <Shimmer w={'60%'} h={10} style={{ marginTop: 8 }} />
+      </View>
+    ))}
+  </View>
+);
+
+const skel = StyleSheet.create({
+  card: { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#EEF2F7' },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+});
+
 
 // Roles allowed to configure turn goals + the diamond valuation rate.
 const GOAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hr'];
@@ -1063,7 +1101,7 @@ export default function StockTurnPage() {
         )}
 
         {!valueMode && !trendMode && (loading ? (
-          <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
+          <StockTurnSkeleton />
         ) : !data || branches.length === 0 ? (
           <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
         ) : (

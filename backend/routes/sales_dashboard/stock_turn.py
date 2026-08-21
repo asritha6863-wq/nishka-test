@@ -4013,18 +4013,23 @@ async def list_scrap_snapshots(
 
 
 def _scrap_wa_message(r: dict) -> str:
-    """pt.167 — the WhatsApp text a store gets for its old-gold (scrap) holding."""
+    """pt.167 — the WhatsApp text a store gets for its old-gold (scrap) holding.
+    pt.202 — the Net line is shown ONLY when it is physically sane (0 < net ≤
+    gross). Some Stock-Summary exports carry an unusable 'closing net wt' value
+    for the scrap section (net > gross), so we suppress it rather than send a
+    wrong figure. Gross + pieces are the numbers a store needs to melt anyway."""
     gross = float(r.get("gross_wt") or 0)
     net = float(r.get("net_wt") or 0)
     pcs = int(round(float(r.get("qty") or 0)))
-    return (
-        f"*Old-Gold (Scrap) — {r.get('branch')}*\n"
-        f"As of {r.get('date_display')}\n"
-        f"• Gross: {gross:,.3f} g\n"
-        f"• Net: {net:,.3f} g\n"
-        f"• Pieces: {pcs}\n\n"
-        f"Please push this old gold for melting this week. — Nishka"
-    )
+    lines = [
+        f"*Old-Gold (Scrap) — {r.get('branch')}*",
+        f"As of {r.get('date_display')}",
+        f"• Gross: {gross:,.3f} g",
+    ]
+    if 0 < net <= gross:
+        lines.append(f"• Net: {net:,.3f} g")
+    lines.append(f"• Pieces: {pcs}")
+    return "\n".join(lines) + "\n\nPlease push this old gold for melting this week. — Nishka"
 
 
 @router.get("/stock-turn/scrap/whatsapp")
