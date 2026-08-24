@@ -46,6 +46,14 @@ async def get_escalation_recipients() -> list:
     s = await get_settings()
     return [e for e in (s.get("escalation_recipients") or []) if is_official_email(e)]
 
+
+async def get_security_mute_ids() -> list:
+    """pt.203 — employee ids who should NOT receive the screenshot / security
+    (spike + repeat-offender) alert emails, even though they remain on the
+    general oversight/CRM list. Managed via Email Settings."""
+    s = await get_settings()
+    return [str(x).strip() for x in (s.get("security_mute_ids") or []) if str(x).strip()]
+
 # v213.77 — Canonical scheduler keys + defaults. The portal UI iterates
 # this list so adding a new scheduler is a one-line change here.
 SCHEDULER_DEFAULTS: list = [
@@ -144,6 +152,7 @@ def _default_settings() -> dict:
         "schedulers": SCHEDULER_DEFAULTS,
         "default_recipient": "javeed@nishkajewellery.com",
         "escalation_recipients": [],
+        "security_mute_ids": [],
         "updated_at": None,
         "updated_by": None,
     }
@@ -230,6 +239,13 @@ async def save_settings(patch: dict, updated_by: str = "") -> dict:
         current["escalation_recipients"] = list(dict.fromkeys(
             e.strip().lower() for e in raw
             if isinstance(e, str) and is_official_email(e)
+        ))
+    if "security_mute_ids" in patch:
+        raw = patch.get("security_mute_ids") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        current["security_mute_ids"] = list(dict.fromkeys(
+            str(x).strip() for x in raw if str(x).strip()
         ))
 
     current["updated_at"] = datetime.now(timezone.utc).isoformat()

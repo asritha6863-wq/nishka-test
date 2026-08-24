@@ -18,6 +18,27 @@ SETTINGS_COL = "settings"
 _CFG_KEY = "screenshot_protection"
 
 
+async def _security_alert_emails() -> list:
+    """pt.203 — recipients for screenshot/security (spike + repeat-offender)
+    alerts: the shared oversight list MINUS anyone the admin has muted from
+    security alerts (Email Settings → security_mute_ids). They still get CRM
+    oversight; they just stop getting the screenshot emails."""
+    from routes.crm_wishing_report_scheduler import _oversight_emails
+    from helpers.email_settings import get_security_mute_ids, official_email
+    base = await _oversight_emails()
+    mute_ids = await get_security_mute_ids()
+    if not mute_ids:
+        return base
+    muted_emails = set()
+    async for u in db.users.find({"employee_id": {"$in": mute_ids}},
+                                 {"_id": 0, "work_email": 1, "email": 1}):
+        em = official_email(u)
+        if em:
+            muted_emails.add(em.lower())
+    return [e for e in base if (e or "").lower() not in muted_emails]
+
+
+
 def _now_iso():
     return (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
 
@@ -163,7 +184,7 @@ async def _check_repeat_offender(eid: str, name: str):
     try:
         from routes.crm_wishing_report_scheduler import _oversight_emails
         from routes.email_service import send_email
-        emails = await _oversight_emails()
+        emails = await _security_alert_emails()
         if emails:
             subj = f"[Nishka] Security alert \u2014 {name} ({eid}) hit {count} screenshot attempts"
             html = (
@@ -283,7 +304,7 @@ async def _check_spike(eid: str):
     try:
         from routes.crm_wishing_report_scheduler import _oversight_emails
         from routes.email_service import send_email
-        emails = await _oversight_emails()
+        emails = await _security_alert_emails()
         if emails:
             subj = f"[Nishka] Security spike \u2014 {branch}: {sp['current']} capture attempts this week"
             html = (

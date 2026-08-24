@@ -62,6 +62,7 @@ class SettingsPatch(BaseModel):
     schedulers: Optional[List[SchedulerPatch]] = None
     default_recipient: Optional[str] = None
     escalation_recipients: Optional[List[str]] = None
+    security_mute_ids: Optional[List[str]] = None
     updated_by: Optional[str] = ""
 
 
@@ -142,6 +143,26 @@ async def test_send(body: TestSendBody):
 async def recent_log(limit: int = 50):
     rows = await get_recent_log(limit=min(max(limit, 1), 100))
     return {"count": len(rows), "rows": rows}
+
+
+@router.get("/security-recipients")
+async def security_recipients():
+    """pt.203 — who actually receives the screenshot/security alert emails:
+    the shared oversight list, the muted employee ids, and the effective list
+    after muting. Lets admins confirm someone (e.g. Keerthi #064) is off."""
+    from routes.security import _security_alert_emails
+    from routes.crm_wishing_report_scheduler import _oversight_emails
+    from helpers.email_settings import get_security_mute_ids
+    base = await _oversight_emails()
+    muted_ids = await get_security_mute_ids()
+    effective = await _security_alert_emails()
+    muted = []
+    if muted_ids:
+        async for u in db.users.find({"employee_id": {"$in": muted_ids}},
+                                     {"_id": 0, "employee_id": 1, "name": 1, "work_email": 1, "email": 1}):
+            muted.append({"employee_id": u.get("employee_id"), "name": u.get("name"),
+                          "email": (u.get("work_email") or u.get("email") or "")})
+    return {"oversight_all": base, "muted_ids": muted_ids, "muted": muted, "effective": effective}
 
 
 @router.get("/recipients-directory")
