@@ -1912,6 +1912,27 @@ async def _can_delete_stock_upload(employee_id: Optional[str]) -> bool:
     return bool(u.get("is_admin")) or is_full_access(employee_id, u.get("role") or "")
 
 
+async def _stock_upload_allowed_branches(employee_id: Optional[str]):
+    """pt.204 — branches a user may UPLOAD daily stock for. This is WIDER than the
+    read scope (`_stock_scope`): back-office stock staff (e.g. BIMAL #081) are
+    stationed at HO — so `_stock_scope` returns just {'HO'} and blocked every
+    store file with '<branch> is outside your branch scope' — yet they are
+    explicitly assigned the stores via `portal_branches`, and the designated
+    all-branch stock uploaders (STOCK_UPLOAD_HISTORY_ALL_IDS) may upload for any
+    branch. Returns None = every branch, or a set of allowed canonical names."""
+    if str(employee_id) in STOCK_UPLOAD_HISTORY_ALL_IDS:
+        return None
+    final, _ = await _stock_scope(employee_id, None)
+    if final is None:
+        return None
+    allowed = set(final)
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "portal_branches": 1})
+    for b in (u or {}).get("portal_branches") or []:
+        if b:
+            allowed.add(normalize_branch(b))
+    return allowed
+
+
 # pt.128 — Upload Audit Trail: uploads already carry `uploaded_by`/`uploaded_at`
 # on each snapshot, but a delete HARD-removes the docs, losing all trace of who
 # removed a file. We log every delete into `stock_upload_audit` so finance can
@@ -2676,7 +2697,7 @@ async def upload_daily_current_stock(
     b = content_b or _detect_branch_from_filename(file.filename) or (normalize_branch(branch) if branch else None)
     if not b:
         raise HTTPException(status_code=400, detail="Couldn't tell which branch this file is for. Please pick a Branch above, or use a file whose header shows the branch address.")
-    final, _ = await _stock_scope(employee_id, None)
+    final = await _stock_upload_allowed_branches(employee_id)
     if final is not None and b not in final:
         raise HTTPException(status_code=403, detail=f"'{b}' is outside your branch scope.")
 
@@ -2737,7 +2758,7 @@ async def bulk_upload_daily_current_stock(
     if not employee_id or not await verify_permission(employee_id, "stock_turn", "add"):
         raise HTTPException(status_code=403, detail="You don't have permission to upload stock. Ask an admin to enable Stock Turn upload for your role.")
     picker_b = normalize_branch(branch) if (branch and str(branch).strip().lower() != "auto") else None
-    final, _ = await _stock_scope(employee_id, None)
+    final = await _stock_upload_allowed_branches(employee_id)
     if picker_b and final is not None and picker_b not in final:
         raise HTTPException(status_code=403, detail="Branch outside your scope.")
 
