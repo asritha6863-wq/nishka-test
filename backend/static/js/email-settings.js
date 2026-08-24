@@ -24,6 +24,7 @@ async function renderEmailSettings(c) {
       <div id="es-smtp-section"></div>
       <div id="es-schedulers-section" style="margin-top:24px"></div>
       <div id="es-escalation-section" style="margin-top:24px"></div>
+      <div id="es-security-mute-section" style="margin-top:24px"></div>
       <div id="es-log-section" style="margin-top:24px"></div>
     </div>
   `;
@@ -44,6 +45,7 @@ async function _esLoad() {
   _esRenderSmtp();
   _esRenderSchedulers();
   _esRenderEscalation();
+  _esRenderSecurityMute();
   _esRenderLog(log.rows || []);
 }
 
@@ -82,6 +84,70 @@ async function _esSaveEscalation() {
     document.getElementById('es-escalation-input').value = kept.join(', ');
     msg.style.color = kept.length ? '#059669' : '#B45309';
     msg.textContent = 'Saved — ' + kept.length + ' official recipient(s)' + (bad.length ? (' · ignored ' + bad.length + ' non-@nishkajewellery.com') : '');
+  } catch (e) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
+}
+
+// Security Alert Mute List — people who should NOT receive screenshot / security-spike
+// alert emails (they still keep their normal CRM access). Managed here by employee.
+function _esRenderSecurityMute() {
+  const host = document.getElementById('es-security-mute-section');
+  if (!host) return;
+  const muted = (_esState.security_mute_ids || []).map(String);
+  const opts = (_esDir.employees || [])
+    .filter(e => !muted.includes(String(e.employee_id)))
+    .map(e => '<option value="' + e.employee_id + '">' + e.employee_id + ' · ' + (e.name || '') + '</option>')
+    .join('');
+  const chips = muted.length
+    ? muted.map(id =>
+        '<span style="display:inline-flex;align-items:center;gap:4px;background:#FEE2E2;color:#991B1B;border:1px solid #FECACA;border-radius:12px;padding:3px 9px;font-size:12px;margin:3px">'
+        + '🔕 ' + _esEmpLabel(id)
+        + '<span data-testid="es-mute-remove-' + id + '" onclick="_esRemoveMute(\'' + id + '\')" style="cursor:pointer;color:#DC2626;font-weight:700;font-size:15px;line-height:1;padding:0 2px">&times;</span></span>'
+      ).join('')
+    : '<span style="font-size:12px;color:#9CA3AF;font-style:italic">Nobody muted — all oversight staff receive security alerts.</span>';
+  const sel = 'padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px';
+  host.innerHTML = `
+    <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px">
+      <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">🔕 Security Alert Mute List</h3>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 12px">People here will <b>NOT</b> receive <b>screenshot / security-spike</b> alert emails (their normal CRM access is unchanged). Pick a person and click <b>Add</b>, then <b>Save</b>.</p>
+      <div id="es-mute-chips" data-testid="es-mute-chips" style="margin-bottom:12px">${chips}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="es-mute-select" data-testid="es-mute-select" style="${sel};min-width:280px">
+          <option value="">Select an employee to mute…</option>
+          ${opts}
+        </select>
+        <button onclick="_esAddMute()" data-testid="es-mute-add" style="padding:8px 16px;background:#475569;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Add</button>
+        <button onclick="_esSaveMute()" data-testid="es-mute-save" style="padding:8px 16px;background:#9D174D;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Save Mute List</button>
+        <span id="es-mute-msg" style="font-size:12px"></span>
+      </div>
+    </div>`;
+}
+
+function _esAddMute() {
+  const sel = document.getElementById('es-mute-select');
+  if (!sel || !sel.value) return;
+  _esState.security_mute_ids = (_esState.security_mute_ids || []).map(String);
+  if (!_esState.security_mute_ids.includes(String(sel.value))) _esState.security_mute_ids.push(String(sel.value));
+  _esRenderSecurityMute();
+}
+function _esRemoveMute(id) {
+  _esState.security_mute_ids = (_esState.security_mute_ids || []).filter(x => String(x) !== String(id));
+  _esRenderSecurityMute();
+}
+async function _esSaveMute() {
+  const list = (_esState.security_mute_ids || []).map(String);
+  const msg = document.getElementById('es-mute-msg');
+  msg.style.color = '#6B7280'; msg.textContent = 'Saving…';
+  try {
+    const r = await fetch(API + '/email-settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ security_mute_ids: list, updated_by: (window.currentUser && window.currentUser.employee_id) || '' }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _esState = await r.json();
+    _esRenderSecurityMute();
+    const n = (_esState.security_mute_ids || []).length;
+    const m2 = document.getElementById('es-mute-msg');
+    m2.style.color = '#059669'; m2.textContent = 'Saved — ' + n + ' muted';
   } catch (e) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
 }
 

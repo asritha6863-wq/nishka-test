@@ -574,6 +574,14 @@ export default function StockTurnPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Most-recent daily-stock upload date across the caller's scope — shown top-right.
+  const lastStockUpdate = useMemo(() => {
+    const rows = (uploadStatus?.branches || []).filter((r: any) => r.last_upload);
+    if (!rows.length) return null;
+    const top = rows.reduce((a: any, b: any) => (String(b.last_upload) > String(a.last_upload) ? b : a));
+    return { display: top.last_upload_display as string, days: top.days_since as number | null };
+  }, [uploadStatus]);
+
   const applyPreset = (p: typeof PRESETS[number]) => {
     const [f, t] = p.range();
     setFromISO(f); setToISO(t); setFromText(isoToDisplayDate(f)); setToText(isoToDisplayDate(t)); setActivePreset(p.key);
@@ -865,6 +873,15 @@ export default function StockTurnPage() {
           <Text style={styles.title} testID="stock-turn-title">Stock Turn</Text>
           <Text style={styles.subtitle}>Inventory velocity by category & product</Text>
         </View>
+        {lastStockUpdate && (
+          <View style={styles.lastUpd} testID="st-last-updated">
+            <Text style={styles.lastUpdLabel}>Stock updated</Text>
+            <Text style={styles.lastUpdDate} testID="st-last-updated-date">{lastStockUpdate.display}</Text>
+            {lastStockUpdate.days != null && (
+              <Text style={styles.lastUpdAgo}>{lastStockUpdate.days === 0 ? 'today' : `${lastStockUpdate.days}d ago`}</Text>
+            )}
+          </View>
+        )}
       </View>
 
       {permsReady && !canView ? (
@@ -1692,6 +1709,10 @@ const styles = StyleSheet.create({
   topbar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10 },
   title: { fontSize: 22, fontWeight: '800', color: Colors.primaryDark },
   subtitle: { fontSize: 12, color: '#94A3B8', marginTop: 1 },
+  lastUpd: { alignItems: 'flex-end', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
+  lastUpdLabel: { fontSize: 9, color: '#94A3B8', fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.3 },
+  lastUpdDate: { fontSize: 13, color: Colors.primaryDark, fontWeight: '800', marginTop: 1 },
+  lastUpdAgo: { fontSize: 9, color: '#94A3B8', fontWeight: '600', marginTop: 1 },
   scroll: { flex: 1, paddingHorizontal: 14 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   chip: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },

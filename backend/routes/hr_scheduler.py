@@ -2,13 +2,14 @@
 HR Notification Scheduler - Daily automated birthday & anniversary emails.
 Checks employee DOB/joining dates and sends configured notification templates.
 """
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import asyncio
 import logging
 
 from database import db
+from helpers.date_fmt import fmt_ddmmyyyy
 
 router = APIRouter(prefix="/api/hr-scheduler", tags=["HR Scheduler"])
 logger = logging.getLogger(__name__)
@@ -136,6 +137,10 @@ async def send_hr_notifications(celebrations: dict, dry_run: bool = False):
             "branch": emp.get("branch_id", ""),
             "department": emp.get("department", ""),
             "designation": emp.get("designation", ""),
+            # pt.205 — template uses {{years}} and {{joining_date}}; these keys
+            # were missing, so the email showed raw placeholders.
+            "years": str(emp.get("years_of_service", "")),
+            "joining_date": fmt_ddmmyyyy(emp.get("date_of_joining")) or "",
             "years_of_service": str(emp.get("years_of_service", "")),
         }
         if dry_run:
@@ -155,6 +160,45 @@ async def send_hr_notifications(celebrations: dict, dry_run: bool = False):
             results["errors"].append(f"Work anniversary email for {emp['name']}: {str(e)}")
 
     return results
+
+
+@router.get("/preview-anniversary")
+async def preview_anniversary(employee_id: str = Query(...)):
+    """pt.205 — render (WITHOUT sending) the Work Anniversary email for an
+    employee, so HR/QA can confirm {{years}} and {{joining_date}} resolve and no
+    raw placeholders leak. Returns the merged data, rendered subject/body and any
+    unresolved {{...}} tokens (should be empty)."""
+    import re
+    from routes.notification_center import _fill, DEFAULT_TEMPLATES
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    doj = u.get("date_of_joining")
+    years = ""
+    if doj:
+        try:
+            d = doj if isinstance(doj, datetime) else datetime.fromisoformat(str(doj).replace("Z", "").split("T")[0])
+            today = datetime.now(timezone.utc)
+            years = str(today.year - d.year - ((today.month, today.day) < (d.month, d.day)))
+        except Exception:
+            years = ""
+    data = {
+        "employee_name": u.get("name", ""),
+        "employee_id": u.get("employee_id", ""),
+        "branch": u.get("branch_id", ""),
+        "department": u.get("department", ""),
+        "designation": u.get("designation", ""),
+        "years": years,
+        "joining_date": fmt_ddmmyyyy(doj) or "",
+        "years_of_service": years,
+    }
+    tmpl = DEFAULT_TEMPLATES.get("work_anniversary_wishes", {}).get("email", {})
+    subject = _fill(tmpl.get("subject", ""), data)
+    body = _fill(tmpl.get("body", ""), data)
+    unresolved = re.findall(r"\{\{[^}]+\}\}", subject + body)
+    return {"employee_id": employee_id, "data": data, "subject": subject,
+            "body": body, "unresolved_placeholders": unresolved}
+
 
 
 async def run_daily_check():

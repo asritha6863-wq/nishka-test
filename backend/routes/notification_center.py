@@ -8,11 +8,28 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field
 import logging
+import re
 
 from database import db
 
 router = APIRouter(prefix="/api/notification-config", tags=["Notification Center"])
 logger = logging.getLogger(__name__)
+
+# pt.205 — matches an unresolved {{placeholder}} left in a template.
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*[\w.]+\s*\}\}")
+
+
+def _fill(text: str, data: Optional[Dict[str, Any]]) -> str:
+    """Substitute {{key}} tokens from `data`, then STRIP any placeholder we
+    couldn't fill so recipients never see raw '{{years}}'-style text (this was
+    the cause of the broken Work Anniversary email)."""
+    if not text:
+        return text or ""
+    if data:
+        for k, v in data.items():
+            text = text.replace(f"{{{{{k}}}}}", "" if v is None else str(v))
+    return _PLACEHOLDER_RE.sub("", text)
+
 
 CHANNEL_COL = "notification_channels"
 EVENT_CONFIG_COL = "notification_event_config"
@@ -983,10 +1000,8 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
                 template = DEFAULT_TEMPLATES.get(event_type, {}).get("email", {})
             subject = (template or {}).get("subject", f"Nishka One - {event_type}")
             body = (template or {}).get("body", "")
-            if body and data:
-                for k, v in data.items():
-                    body = body.replace(f"{{{{{k}}}}}", str(v))
-                    subject = subject.replace(f"{{{{{k}}}}}", str(v))
+            body = _fill(body, data)
+            subject = _fill(subject, data)
 
             from routes.email_service import send_email
             result = await send_email(recipients["email"], subject, body)
@@ -1011,9 +1026,7 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
             if not template or not template.get("body"):
                 template = DEFAULT_TEMPLATES.get(event_type, {}).get("whatsapp", {})
             msg_body = (template or {}).get("body", f"Nishka One notification: {event_type}")
-            if msg_body and data:
-                for k, v in data.items():
-                    msg_body = msg_body.replace(f"{{{{{k}}}}}", str(v))
+            msg_body = _fill(msg_body, data)
 
             wa_results = []
             for phone in recipients["whatsapp"]:
@@ -1040,12 +1053,8 @@ async def send_notification(event_type: str, recipients: Dict[str, List[str]], d
         try:
             from routes.push_service import send_push_to_employees
             push_template = DEFAULT_TEMPLATES.get(event_type, {}).get("push", {})
-            title = push_template.get("title", f"Nishka One - {event_type}")
-            body = push_template.get("body", "")
-            if data:
-                for k, v in data.items():
-                    title = title.replace(f"{{{{{k}}}}}", str(v))
-                    body = body.replace(f"{{{{{k}}}}}", str(v))
+            title = _fill(push_template.get("title", f"Nishka One - {event_type}"), data)
+            body = _fill(push_template.get("body", ""), data)
 
             result = await send_push_to_employees(
                 recipients["push_employee_ids"], title, body, data
