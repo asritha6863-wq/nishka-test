@@ -125,7 +125,7 @@ async def create_form(form_data: FormCreate, created_by: str):
     form_dict.pop("_id", None); return form_dict
 
 @router.get("/forms", response_model=List[Form])
-async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None):
+async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None, viewer_id: Optional[str] = None):
     query = {}
     if status:
         query["status"] = status
@@ -135,6 +135,41 @@ async def get_forms(status: Optional[str] = None, form_type: Optional[str] = Non
         query["year"] = year
     
     forms = await db.forms.find(query).sort("created_at", -1).to_list(1000)
+
+    # Branch scoping: a store director (or cluster/zonal director) only sees
+    # forms relevant to their branch — forms they created, global forms (no
+    # branch targeting) and forms whose active assignment targets their branch.
+    # Forms explicitly targeted only at OTHER branches are hidden. Any other
+    # role (HR/COO/admin/superadmin) is unaffected. No viewer_id => no scoping.
+    if viewer_id:
+        viewer = await db.users.find_one(
+            {"employee_id": viewer_id},
+            {"_id": 0, "role": 1, "is_admin": 1, "assigned_branches": 1, "branch_id": 1},
+        )
+        scoped_roles = {"director", "cluster_director", "zonal_director"}
+        if viewer and viewer.get("role") in scoped_roles and not viewer.get("is_admin"):
+            raw_branches = viewer.get("assigned_branches") or ([viewer.get("branch_id")] if viewer.get("branch_id") else [])
+            my_branches = {str(b).strip().upper() for b in raw_branches if b}
+            if my_branches:
+                assigns = await db.form_assignments.find({}, {"_id": 0, "form_id": 1, "target_branches": 1}).to_list(5000)
+                by_form: Dict[str, list] = {}
+                for a in assigns:
+                    by_form.setdefault(a.get("form_id"), []).append(
+                        [str(b).strip().upper() for b in (a.get("target_branches") or [])]
+                    )
+                kept = []
+                for form in forms:
+                    fid = form.get("form_id", "")
+                    if form.get("created_by") == viewer_id:
+                        kept.append(form); continue
+                    assignment_branches = by_form.get(fid)
+                    if not assignment_branches:
+                        kept.append(form); continue  # unassigned / global template
+                    show = any((not tb) or (my_branches & set(tb)) for tb in assignment_branches)
+                    if show:
+                        kept.append(form)
+                forms = kept
+
     result = []
     for form in forms:
         form["id"] = str(form["_id"])

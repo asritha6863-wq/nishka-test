@@ -166,7 +166,21 @@ export default function ManageUsers() {
 
   const filterUsers = () => {
     let filtered = [...users];
-    
+
+    // Branch-scoped directors (store/cluster/zonal) only see employees in their
+    // own branch(es). Admins/superadmin/HR/COO/etc. see everyone (unchanged).
+    const cu: any = currentUser || {};
+    const scopedRoles = ['director', 'cluster_director', 'zonal_director'];
+    if (scopedRoles.includes(cu.role) && !cu.is_admin) {
+      const rawBranches = (Array.isArray(cu.assigned_branches) && cu.assigned_branches.length)
+        ? cu.assigned_branches
+        : (cu.branch_id ? [cu.branch_id] : []);
+      const myBranches = rawBranches.map((b: string) => (b || '').trim().toUpperCase()).filter(Boolean);
+      if (myBranches.length) {
+        filtered = filtered.filter(u => myBranches.includes((u.branch_id || '').trim().toUpperCase()));
+      }
+    }
+
     // Search filter
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -631,7 +645,7 @@ export default function ManageUsers() {
         
         {filteredUsers.map(user => (
           <TouchableOpacity
-            key={user.id}
+            key={user.employee_id || user.id}
             style={styles.userCard}
             onPress={() => openEditModal(user)}
             activeOpacity={0.7}

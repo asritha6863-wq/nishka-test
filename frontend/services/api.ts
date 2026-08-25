@@ -169,9 +169,12 @@ export const branchAPI = {
 export const formAPI = {
   createForm: (data: any, created_by: string) => 
     api.post(`/forms?created_by=${created_by}`, data),
-  getAllForms: (status?: string) => {
+  getAllForms: (status?: string, viewer_id?: string) => {
     let url = '/forms';
-    if (status) url += `?status=${status}`;
+    const params = new URLSearchParams();
+    if (status) params.append('status', status);
+    if (viewer_id) params.append('viewer_id', viewer_id);
+    if (params.toString()) url += `?${params.toString()}`;
     return api.get(url);
   },
   getForm: (form_id: string) => api.get(`/forms/${form_id}`),

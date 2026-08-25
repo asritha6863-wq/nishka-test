@@ -385,6 +385,11 @@ def extract_sales_row(row, col_map, file_type):
 
     sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
     invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
+    # Customer identity for CRM linkage. The sales export's "Ledger Name" is the
+    # customer (retail ledger). Captured SEPARATELY from invoice_no (which is the
+    # branch-prefixed BILL number) so CRM can compute each customer's lifetime
+    # spend and VIP/Elite tier by matching this against the contact name.
+    ledger_name = str(get_cell(row, col_map, "Ledger Name", "Ledger_Name", "Ledger", "Customer Name", "Customer_Name", "Customer", "Party Name", "Party_Name", "Party", "A/c Name", "Account Name") or "").strip()
     is_return = is_sales_return(invoice_no) or sales_amount < 0
 
     net_amount_raw = get_cell(row, col_map, "Net Amount", "Net_Amount", "Net Amt", "Net_Amt", "Net_Amt_")
@@ -459,6 +464,7 @@ def extract_sales_row(row, col_map, file_type):
         "pcs": pcs,
         "diamond_carat": diamond_carat,
         "gemstone_carat": gemstone_carat,
+        "ledger_name": ledger_name,
     }
 
 
@@ -835,6 +841,7 @@ async def upload_and_save(
             pcs = f["pcs"]
             diamond_carat = f["diamond_carat"]
             gemstone_carat = f["gemstone_carat"]
+            ledger_name = f.get("ledger_name") or ""
 
             # Extract category (Gold: col M, Diamond: col H - header-based, not position-based).
             # Uses the PRE-fallback article type (article_type_base) for the
@@ -858,6 +865,7 @@ async def upload_and_save(
 
             rows_to_insert.append({
                 "invoice_no": invoice_no,
+                "ledger_name": ledger_name,
                 "row_fingerprint": row_fingerprint,
                 "date": date_str,
                 "branch": branch_name,
@@ -956,7 +964,7 @@ async def upload_and_save(
         REFRESH_FIELDS = {
             "category", "sub_category", "sub_brand", "collection",
             "gender", "metal_color", "supplier_name", "product",
-            "barcode",
+            "barcode", "ledger_name",
         }
         refresh_by_key: dict = {}  # stable-key tuple -> (match_filter, $set-dict)
 

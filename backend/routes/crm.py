@@ -1960,13 +1960,15 @@ _recompute_lock = asyncio.Lock()
 
 
 async def recompute_contact_purchases(branch_filter=None):
-    """Link the customer master to the sales upload: the sales file stores the
-    customer name in `invoice_no`. Sum each customer's net sales (returns count
-    as negatives) and stamp total_value / total_purchases (distinct visit days)
-    / last_purchase_date onto the matching contact (exact name match).
-    Serialised via a single-flight lock so overlapping triggers (upload +
-    manual Sync) don't race the bulk write. `branch_filter` (list) limits the
-    refresh to specific store(s) for store-scoped CRM users."""
+    """Link the customer master to the sales upload. The sales file's
+    **Ledger Name** column (the customer) is stored on each invoice row as
+    `ledger_name`; sum each customer's net sales (returns count as negatives)
+    and stamp total_value / total_purchases (distinct visit days) /
+    last_purchase_date onto the matching contact (exact name match). Falls back
+    to the legacy `invoice_no`-as-name behaviour only for old rows that predate
+    the ledger_name capture. Serialised via a single-flight lock so overlapping
+    triggers (upload + manual Sync) don't race the bulk write. `branch_filter`
+    (list) limits the refresh to specific store(s) for store-scoped CRM users."""
     async with _recompute_lock:
         return await _recompute_contact_purchases_inner(branch_filter)
 
@@ -1976,9 +1978,10 @@ async def _recompute_contact_purchases_inner(branch_filter=None):
     settings = await get_crm_settings()
     tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
     agg = {}
-    cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "net_amount": 1, "is_return": 1, "date": 1})
+    cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "ledger_name": 1, "net_amount": 1, "is_return": 1, "date": 1})
     async for d in cur:
-        nm = _norm_name(d.get("invoice_no"))
+        # Prefer the customer Ledger Name; fall back to invoice_no for legacy rows.
+        nm = _norm_name(d.get("ledger_name") or d.get("invoice_no"))
         if not nm:
             continue
         v = d.get("net_amount") or 0

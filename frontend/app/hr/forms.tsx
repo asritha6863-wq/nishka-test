@@ -40,7 +40,7 @@ export default function FormsList() {
   const loadForms = async () => {
     try {
       console.log('Loading forms...');
-      const response = await formAPI.getAllForms();
+      const response = await formAPI.getAllForms(undefined, user?.employee_id);
       console.log('Forms loaded:', response.data.length);
       setForms(response.data);
     } catch (error) {
