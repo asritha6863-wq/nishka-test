@@ -2352,7 +2352,8 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
                 rows_used += 1
             elif current == "__SCRAP__":
                 scrap["gross_wt"] += _cell_float(row, i_cgwt)
-                scrap["net_wt"] += _cell_float(row, i_cnwt)
+                # pt.209 — the source ERP's scrap 'Closing Net Wt' is unreliable
+                # (net > gross, negatives); track Gross + Pieces only, never net.
                 scrap["qty"] += _cell_float(row, i_cpcs)
                 scrap["lines"] += 1
             elif current:
@@ -2367,7 +2368,8 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
             a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
             _add_product(a, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)
         elif current == "__SCRAP__":
-            _add_product(scrap, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)
+            # pt.209 — scrap net wt is unreliable in the source (net > gross) → 0
+            _add_product(scrap, cell, _cell_float(row, i_cgwt), 0.0, _cell_float(row, i_cpcs), 0.0, 0.0)
     scrap_out = scrap if (scrap["lines"] or scrap["products"]) else None
     return acc, unmapped, rows_used, scrap_out
 
@@ -4035,21 +4037,17 @@ async def list_scrap_snapshots(
 
 def _scrap_wa_message(r: dict) -> str:
     """pt.167 — the WhatsApp text a store gets for its old-gold (scrap) holding.
-    pt.202 — the Net line is shown ONLY when it is physically sane (0 < net ≤
-    gross). Some Stock-Summary exports carry an unusable 'closing net wt' value
-    for the scrap section (net > gross), so we suppress it rather than send a
-    wrong figure. Gross + pieces are the numbers a store needs to melt anyway."""
+    pt.209 — the Net line is intentionally omitted: the source ERP's scrap
+    'closing net wt' is unreliable (net > gross), so we send Gross + Pieces —
+    the figures a store actually needs to melt."""
     gross = float(r.get("gross_wt") or 0)
-    net = float(r.get("net_wt") or 0)
     pcs = int(round(float(r.get("qty") or 0)))
     lines = [
         f"*Old-Gold (Scrap) — {r.get('branch')}*",
         f"As of {r.get('date_display')}",
         f"• Gross: {gross:,.3f} g",
+        f"• Pieces: {pcs}",
     ]
-    if 0 < net <= gross:
-        lines.append(f"• Net: {net:,.3f} g")
-    lines.append(f"• Pieces: {pcs}")
     return "\n".join(lines) + "\n\nPlease push this old gold for melting this week. — Nishka"
 
 
@@ -4150,8 +4148,8 @@ async def export_scrap_snapshots(
     for b in by_branch:
         by_branch[b] = sorted(by_branch[b], key=lambda x: x["date"])
 
-    SUM_HEAD = ["Branch", "Latest Date", "Closing Gross Wt (g)", "Closing Net Wt (g)", "Pieces", "Lines"]
-    HIST_HEAD = ["Branch", "Date", "Closing Gross Wt (g)", "Closing Net Wt (g)", "Pieces", "Lines"]
+    SUM_HEAD = ["Branch", "Latest Date", "Closing Gross Wt (g)", "Pieces", "Lines"]
+    HIST_HEAD = ["Branch", "Date", "Closing Gross Wt (g)", "Pieces", "Lines"]
     fmt = (format or "xlsx").lower()
 
     if fmt == "pdf":
@@ -4173,10 +4171,10 @@ async def export_scrap_snapshots(
             elems.append(Paragraph(period + "  ·  never part of any stock turn", sub_st))
         elems.append(Spacer(1, 8))
         elems.append(Paragraph("Current old-gold on hand (latest upload per store)", h2_st))
-        srows = [SUM_HEAD] + [[l["branch"], l["date_display"], f"{l['gross_wt']:,.3f}", f"{l['net_wt']:,.3f}",
+        srows = [SUM_HEAD] + [[l["branch"], l["date_display"], f"{l['gross_wt']:,.3f}",
                                f"{l['qty']:,.0f}", str(l.get("lines") or 0)] for l in latest]
         if len(srows) == 1:
-            srows.append(["—", "no scrap uploaded yet", "", "", "", ""])
+            srows.append(["—", "no scrap uploaded yet", "", "", ""])
         st = Table(srows, repeatRows=1, hAlign="LEFT")
         st.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EA580C")),
@@ -4202,7 +4200,7 @@ async def export_scrap_snapshots(
                 chart.bars[0].fillColor = colors.HexColor("#EA580C")
                 d.add(chart)
                 elems.append(d)
-            hrows = [HIST_HEAD] + [[br, s["date_display"], f"{s['gross_wt']:,.3f}", f"{s['net_wt']:,.3f}",
+            hrows = [HIST_HEAD] + [[br, s["date_display"], f"{s['gross_wt']:,.3f}",
                                     f"{s['qty']:,.0f}", str(s.get("lines") or 0)] for s in series]
             ht = Table(hrows, repeatRows=1, hAlign="LEFT")
             ht.setStyle(TableStyle([
@@ -4229,9 +4227,9 @@ async def export_scrap_snapshots(
         c.fill = PatternFill("solid", fgColor="EA580C")
         c.alignment = Alignment(horizontal="center", vertical="center")
     for l in latest:
-        ws.append([l["branch"], l["date_display"], round(l["gross_wt"], 3), round(l["net_wt"], 3), round(l["qty"], 0), l.get("lines") or 0])
+        ws.append([l["branch"], l["date_display"], round(l["gross_wt"], 3), round(l["qty"], 0), l.get("lines") or 0])
     ws.freeze_panes = "A2"
-    for col, w in zip("ABCDEF", [16, 14, 20, 20, 10, 8]):
+    for col, w in zip("ABCDE", [16, 14, 20, 10, 8]):
         ws.column_dimensions[col].width = w
     ws2 = wb.create_sheet("Daily History")
     ws2.append(HIST_HEAD)
@@ -4241,9 +4239,9 @@ async def export_scrap_snapshots(
         c.alignment = Alignment(horizontal="center", vertical="center")
     for br in sorted(by_branch):
         for s in by_branch[br]:
-            ws2.append([br, s["date_display"], round(s["gross_wt"], 3), round(s["net_wt"], 3), round(s["qty"], 0), s.get("lines") or 0])
+            ws2.append([br, s["date_display"], round(s["gross_wt"], 3), round(s["qty"], 0), s.get("lines") or 0])
     ws2.freeze_panes = "A2"
-    for col, w in zip("ABCDEF", [16, 14, 20, 20, 10, 8]):
+    for col, w in zip("ABCDE", [16, 14, 20, 10, 8]):
         ws2.column_dimensions[col].width = w
     try:
         from helpers.excel_branding import brand_workbook

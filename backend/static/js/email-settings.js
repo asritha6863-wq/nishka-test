@@ -8,6 +8,8 @@ const ES_DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']; // 0=Mon..6=Sun
 let _esState = null;
 let _esDir = { employees: [], roles: [] };   // recipient directory
 let _esHealth = {};                          // per-scheduler last-send
+let _esDigest = null;                        // target_digest settings
+let _esGp = null;                            // gp_alert settings
 
 async function renderEmailSettings(c) {
   c.innerHTML = `
@@ -24,6 +26,7 @@ async function renderEmailSettings(c) {
       <div id="es-smtp-section"></div>
       <div id="es-schedulers-section" style="margin-top:24px"></div>
       <div id="es-escalation-section" style="margin-top:24px"></div>
+      <div id="es-digestgp-section" style="margin-top:24px"></div>
       <div id="es-security-mute-section" style="margin-top:24px"></div>
       <div id="es-log-section" style="margin-top:24px"></div>
     </div>
@@ -32,21 +35,162 @@ async function renderEmailSettings(c) {
 }
 
 async function _esLoad() {
-  const [r1, r2, r3, r4] = await Promise.all([
+  const [r1, r2, r3, r4, r5, r6] = await Promise.all([
     fetch(API + '/email-settings'),
     fetch(API + '/email-settings/log?limit=50'),
     fetch(API + '/email-settings/recipients-directory'),
     fetch(API + '/email-settings/scheduler-health'),
+    fetch(API + '/target-digest/settings'),
+    fetch(API + '/gp-alerts/settings'),
   ]);
   _esState = await r1.json();
   const log = await r2.json();
   try { _esDir = await r3.json(); } catch (e) { _esDir = { employees: [], roles: [] }; }
   try { _esHealth = await r4.json(); } catch (e) { _esHealth = {}; }
+  try { _esDigest = await r5.json(); } catch (e) { _esDigest = {}; }
+  try { _esGp = await r6.json(); } catch (e) { _esGp = {}; }
   _esRenderSmtp();
   _esRenderSchedulers();
   _esRenderEscalation();
+  _esRenderDigestGp();
   _esRenderSecurityMute();
   _esRenderLog(log.rows || []);
+}
+
+// ── Automated-alert recipients: Daily Target Digest + Gold GP Alerts ──────────
+// These two nightly emails were bouncing because their recipients were saved
+// with an invalid domain (…@nishka.ae). This card lets an admin fix/clear the
+// addresses and turn each alert on/off — official @nishkajewellery.com only.
+function _esRenderDigestGp() {
+  const host = document.getElementById('es-digestgp-section');
+  if (!host) return;
+  host.innerHTML = `
+    <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px">
+      <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">📧 Automated Alert Recipients</h3>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 14px">Who receives the nightly <b>Daily Target Digest</b> and the <b>Gold GP Alert</b> emails. <b>Official @nishkajewellery.com addresses only</b> — invalid domains bounce and are dropped on save. For full scheduling/thresholds use <b>Notification Center → Rules &amp; Recipients</b>.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px" id="es-dgp-grid"></div>
+    </div>`;
+  const grid = document.getElementById('es-dgp-grid');
+  grid.innerHTML = _esDgpCard('digest', _esDigest || {}) + _esDgpCard('gp', _esGp || {});
+}
+
+function _esDgpMeta(kind) {
+  return kind === 'digest'
+    ? { title: 'Daily Target Digest', enabled: (_esDigest || {}).enabled === true,
+        recipients: (_esDigest || {}).recipients || [], note: (_esDigest || {}).last_sent_date ? ('Last sent: ' + (_esDigest.last_sent_date)) : 'Not sent yet' }
+    : { title: 'Gold GP Alerts', enabled: (_esGp || {}).enabled !== false,
+        recipients: (_esGp || {}).recipients || [], note: (_esGp || {}).last_evaluated_at ? ('Last evaluated: ' + String(_esGp.last_evaluated_at).slice(0, 10)) : 'Evaluated on each sales upload' };
+}
+
+function _esDgpCard(kind, s) {
+  const m = _esDgpMeta(kind);
+  const chips = (m.recipients.length
+    ? m.recipients.map(e =>
+        '<span style="display:inline-flex;align-items:center;gap:4px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;border-radius:12px;padding:3px 9px;font-size:12px;margin:3px">'
+        + escapeHtmlEs(e)
+        + '<span data-testid="es-dgp-remove-' + kind + '-' + escapeHtmlEs(e) + '" onclick="_esDgpRemove(\'' + kind + '\',\'' + escapeHtmlEs(e) + '\')" style="cursor:pointer;color:#DC2626;font-weight:700;font-size:15px;line-height:1;padding:0 2px">&times;</span></span>'
+      ).join('')
+    : '<span style="font-size:12px;color:#DC2626;font-style:italic">⚠ No recipients — this alert will not email anyone.</span>');
+  const inp = 'padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px';
+  return `
+    <div style="border:1px solid ${m.enabled ? '#D1FAE5' : '#FEE2E2'};border-radius:10px;padding:14px;background:${m.enabled ? '#F9FFFB' : '#FEF7F7'}" data-testid="es-dgp-card-${kind}">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <span style="font-weight:700;color:#0F172A;font-size:14px">${m.title}</span>
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;background:${m.enabled ? '#D1FAE5' : '#FEE2E2'};color:${m.enabled ? '#065F46' : '#991B1B'};padding:3px 10px;border-radius:12px;font-weight:700">
+          <input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="_esDgpToggle('${kind}', this.checked)" data-testid="es-dgp-enabled-${kind}" style="margin:0">
+          ${m.enabled ? 'ENABLED' : 'DISABLED'}
+        </label>
+      </div>
+      <div data-testid="es-dgp-chips-${kind}" style="margin-bottom:8px">${chips}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input type="text" id="es-dgp-input-${kind}" data-testid="es-dgp-input-${kind}" placeholder="name@nishkajewellery.com" style="${inp};flex:1;min-width:160px"
+          onkeydown="if(event.key==='Enter'||event.key===','){event.preventDefault();_esDgpAdd('${kind}')}">
+        <button onclick="_esDgpAdd('${kind}')" data-testid="es-dgp-add-${kind}" style="padding:7px 14px;background:#475569;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Add</button>
+        <button onclick="_esDgpSave('${kind}')" data-testid="es-dgp-save-${kind}" style="padding:7px 14px;background:#9D174D;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save</button>
+      </div>
+      <div style="font-size:10px;color:#9CA3AF;margin-top:6px">${m.note}</div>
+      <div id="es-dgp-msg-${kind}" style="font-size:11px;margin-top:4px"></div>
+    </div>`;
+}
+
+function _esDgpState(kind) { return kind === 'digest' ? (_esDigest = _esDigest || {}) : (_esGp = _esGp || {}); }
+
+function _esDgpAdd(kind) {
+  const el = document.getElementById('es-dgp-input-' + kind);
+  const msg = document.getElementById('es-dgp-msg-' + kind);
+  if (!el) return;
+  const v = (el.value || '').trim().replace(/,$/, '');
+  if (!v) return;
+  if (!/@nishkajewellery\.com$/i.test(v)) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Only official @nishkajewellery.com addresses are allowed.'; }
+    return;
+  }
+  const s = _esDgpState(kind);
+  s.recipients = s.recipients || [];
+  if (!s.recipients.includes(v)) s.recipients.push(v);
+  el.value = '';
+  _esRenderDigestGp();
+}
+
+function _esDgpRemove(kind, email) {
+  const s = _esDgpState(kind);
+  s.recipients = (s.recipients || []).filter(x => String(x) !== String(email));
+  _esRenderDigestGp();
+}
+
+function _esDgpToggle(kind, checked) {
+  _esDgpState(kind).enabled = checked;
+  _esRenderDigestGp();
+}
+
+async function _esDgpSave(kind) {
+  const msg = document.getElementById('es-dgp-msg-' + kind);
+  if (msg) { msg.style.color = '#6B7280'; msg.textContent = 'Saving…'; }
+  let url, body;
+  if (kind === 'digest') {
+    const s = _esDigest || {};
+    url = '/target-digest/settings';
+    body = {
+      enabled: s.enabled === true,
+      hour_uae: s.hour_uae ?? 21,
+      minute_uae: s.minute_uae ?? 0,
+      recipients: s.recipients || [],
+      employee_ids: s.employee_ids || [],
+      amber_threshold_pct: s.amber_threshold_pct ?? 70,
+      green_threshold_pct: s.green_threshold_pct ?? 95,
+    };
+  } else {
+    const s = _esGp || {};
+    url = '/gp-alerts/settings';
+    body = {
+      enabled: s.enabled !== false,
+      floors: s.floors || { '22K': 2.0, '24K': 0.5, '18K': 5.0, '14K': 5.0 },
+      ceiling_pct: s.ceiling_pct ?? 60,
+      making_discount_ceiling_pct: s.making_discount_ceiling_pct ?? 0,
+      net_discount_ceiling_pct: s.net_discount_ceiling_pct ?? 0,
+      notify_employee_ids: s.notify_employee_ids || [],
+      recipients: s.recipients || [],
+      years_to_check: s.years_to_check || [],
+    };
+  }
+  try {
+    const r = await fetch(API + url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (kind === 'digest') _esDigest = j; else _esGp = j;
+    _esRenderDigestGp();
+    const m2 = document.getElementById('es-dgp-msg-' + kind);
+    const n = ((j.recipients || []).length);
+    if (m2) { m2.style.color = '#059669'; m2.textContent = 'Saved — ' + n + ' recipient(s).'; }
+  } catch (e) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
+  }
+}
+
+function escapeHtmlEs(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 // pt.174 — Escalation Recipients: who gets CRM-escalation + security-spike mail.

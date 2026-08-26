@@ -20,6 +20,24 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 router = APIRouter(prefix="/api", tags=["Reports"])
 
+import re as _re_email
+
+_OFFICIAL_EMAIL_RE = _re_email.compile(r"@nishkajewellery\.com$", _re_email.I)
+
+
+def _official_recipients(emails) -> List[str]:
+    """Keep only official @nishkajewellery.com addresses for automated mail.
+    Invalid/typo domains (e.g. '…@nishka.ae') silently bounce, so they are
+    dropped on save — the source of truth for who can receive these alerts."""
+    out: List[str] = []
+    for e in (emails or []):
+        e = str(e).strip()
+        if e and _OFFICIAL_EMAIL_RE.search(e) and e not in out:
+            out.append(e)
+    return out
+
+
+
 
 def _build_date_filter(start_date: str = None, end_date: str = None, period: str = None):
     """Build a MongoDB date filter dict from start/end dates or period preset."""
@@ -2496,6 +2514,8 @@ async def api_get_target_digest_settings():
 @router.put("/target-digest/settings")
 async def api_put_target_digest_settings(payload: TargetDigestSettings):
     doc = payload.dict()
+    # Guard: only official @nishkajewellery.com addresses (invalid domains bounce).
+    doc["recipients"] = _official_recipients(doc.get("recipients"))
     await db.app_settings.update_one(
         {"key": _DIGEST_SETTINGS_KEY},
         {"$set": {**doc, "key": _DIGEST_SETTINGS_KEY, "updated_at": datetime.utcnow().isoformat()}},
@@ -3401,9 +3421,12 @@ async def api_get_gp_alert_settings():
 
 @router.put("/gp-alerts/settings")
 async def api_put_gp_alert_settings(payload: GPAlertSettings):
+    doc = payload.dict()
+    # Guard: only official @nishkajewellery.com addresses (invalid domains bounce).
+    doc["recipients"] = _official_recipients(doc.get("recipients"))
     await db.app_settings.update_one(
         {"key": _GP_ALERT_SETTINGS_KEY},
-        {"$set": {**payload.dict(), "key": _GP_ALERT_SETTINGS_KEY, "updated_at": datetime.utcnow().isoformat()}},
+        {"$set": {**doc, "key": _GP_ALERT_SETTINGS_KEY, "updated_at": datetime.utcnow().isoformat()}},
         upsert=True,
     )
     return await get_gp_alert_settings()
