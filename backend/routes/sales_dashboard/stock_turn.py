@@ -2117,6 +2117,56 @@ def _karat_from_name(name):
     return None
 
 
+# pt.209 — Scrap melt-yield estimate. Scrap karats can include 19/20/21 (which
+# only ever appear in the scrap section), so this uses a WIDER range than
+# _karat_from_name (limited to _KARATS for the velocity report).
+def _scrap_fine_karat(name):
+    """Gold karat (8..24) stated in a scrap product name, for melt-yield
+    estimation ('22 KT SCRAP …'→22, '19 KT …'→19). Returns int or None
+    (e.g. DUST, SCRAP BAR — purity unknown)."""
+    for m in _KARAT_NAME_RE.finditer((name or "").upper()):
+        try:
+            k = int(m.group(1))
+        except (TypeError, ValueError):
+            continue
+        if 8 <= k <= 24:
+            return k
+    return None
+
+
+def _scrap_fine_gold(products):
+    """Estimated melt-yield = pure 24K-equivalent grams from the RELIABLE gross
+    weight × karat/24 of each karat-marked scrap item (net wt is ignored — it is
+    unreliable in the source ERP). Karat-less items (DUST, SCRAP BAR) can't be
+    estimated, so their gross is returned separately as `unclassified_gross`."""
+    fine = classified = unclassified = 0.0
+    by_karat: Dict[str, dict] = {}
+    for p in (products or []):
+        g = float(p.get("gross_wt") or 0)
+        if g <= 0:
+            continue
+        k = _scrap_fine_karat(p.get("product"))
+        if k:
+            f = g * k / 24.0
+            fine += f
+            classified += g
+            bk = by_karat.setdefault(f"{k}K", {"karat": f"{k}K", "gross_wt": 0.0, "fine_wt": 0.0})
+            bk["gross_wt"] += g
+            bk["fine_wt"] += f
+        else:
+            unclassified += g
+    return {
+        "fine_gold_est": round(fine, 3),
+        "classified_gross": round(classified, 3),
+        "unclassified_gross": round(unclassified, 3),
+        "fine_by_karat": sorted(
+            [{"karat": v["karat"], "gross_wt": round(v["gross_wt"], 3), "fine_wt": round(v["fine_wt"], 3)}
+             for v in by_karat.values()],
+            key=lambda x: -int(x["karat"][:-1])),
+    }
+
+
+
 def _canonical_purity(cat_label, product_name, source_purity):
     """pt.195 — authoritative purity for grouping. Platinum → PT950. Otherwise
     the karat stated in the product NAME wins over the source purity column, so a
@@ -3891,6 +3941,7 @@ async def list_scrap_snapshots(
             "products": d.get("products") or [],
             "source_file": d.get("source_file"),
         }
+        r.update(_scrap_fine_gold(r["products"]))  # pt.209 — est. melt-yield
         rows.append(r)
         if d.get("branch") not in latest:   # rows are date-desc → first = latest
             latest[d.get("branch")] = r
@@ -4042,12 +4093,15 @@ def _scrap_wa_message(r: dict) -> str:
     the figures a store actually needs to melt."""
     gross = float(r.get("gross_wt") or 0)
     pcs = int(round(float(r.get("qty") or 0)))
+    fine = float(r.get("fine_gold_est") or 0)
     lines = [
         f"*Old-Gold (Scrap) — {r.get('branch')}*",
         f"As of {r.get('date_display')}",
         f"• Gross: {gross:,.3f} g",
         f"• Pieces: {pcs}",
     ]
+    if fine > 0:
+        lines.append(f"• Est. fine gold (24K eq): {fine:,.3f} g")
     return "\n".join(lines) + "\n\nPlease push this old gold for melting this week. — Nishka"
 
 
@@ -4105,6 +4159,9 @@ async def scrap_whatsapp(
             "date_display": r.get("date_display"),
             "gross_wt": r.get("gross_wt"),
             "net_wt": r.get("net_wt"),
+            "fine_gold_est": r.get("fine_gold_est"),
+            "unclassified_gross": r.get("unclassified_gross"),
+            "fine_by_karat": r.get("fine_by_karat"),
             "qty": r.get("qty"),
             "lines": r.get("lines"),
             "growing": r.get("growing", False),
@@ -4148,8 +4205,8 @@ async def export_scrap_snapshots(
     for b in by_branch:
         by_branch[b] = sorted(by_branch[b], key=lambda x: x["date"])
 
-    SUM_HEAD = ["Branch", "Latest Date", "Closing Gross Wt (g)", "Pieces", "Lines"]
-    HIST_HEAD = ["Branch", "Date", "Closing Gross Wt (g)", "Pieces", "Lines"]
+    SUM_HEAD = ["Branch", "Latest Date", "Closing Gross Wt (g)", "Est. Fine Gold 24K (g)", "Pieces", "Lines"]
+    HIST_HEAD = ["Branch", "Date", "Closing Gross Wt (g)", "Est. Fine Gold 24K (g)", "Pieces", "Lines"]
     fmt = (format or "xlsx").lower()
 
     if fmt == "pdf":
@@ -4171,10 +4228,10 @@ async def export_scrap_snapshots(
             elems.append(Paragraph(period + "  ·  never part of any stock turn", sub_st))
         elems.append(Spacer(1, 8))
         elems.append(Paragraph("Current old-gold on hand (latest upload per store)", h2_st))
-        srows = [SUM_HEAD] + [[l["branch"], l["date_display"], f"{l['gross_wt']:,.3f}",
+        srows = [SUM_HEAD] + [[l["branch"], l["date_display"], f"{l['gross_wt']:,.3f}", f"{l.get('fine_gold_est', 0):,.3f}",
                                f"{l['qty']:,.0f}", str(l.get("lines") or 0)] for l in latest]
         if len(srows) == 1:
-            srows.append(["—", "no scrap uploaded yet", "", "", ""])
+            srows.append(["—", "no scrap uploaded yet", "", "", "", ""])
         st = Table(srows, repeatRows=1, hAlign="LEFT")
         st.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EA580C")),
@@ -4200,7 +4257,7 @@ async def export_scrap_snapshots(
                 chart.bars[0].fillColor = colors.HexColor("#EA580C")
                 d.add(chart)
                 elems.append(d)
-            hrows = [HIST_HEAD] + [[br, s["date_display"], f"{s['gross_wt']:,.3f}",
+            hrows = [HIST_HEAD] + [[br, s["date_display"], f"{s['gross_wt']:,.3f}", f"{s.get('fine_gold_est', 0):,.3f}",
                                     f"{s['qty']:,.0f}", str(s.get("lines") or 0)] for s in series]
             ht = Table(hrows, repeatRows=1, hAlign="LEFT")
             ht.setStyle(TableStyle([
@@ -4227,9 +4284,9 @@ async def export_scrap_snapshots(
         c.fill = PatternFill("solid", fgColor="EA580C")
         c.alignment = Alignment(horizontal="center", vertical="center")
     for l in latest:
-        ws.append([l["branch"], l["date_display"], round(l["gross_wt"], 3), round(l["qty"], 0), l.get("lines") or 0])
+        ws.append([l["branch"], l["date_display"], round(l["gross_wt"], 3), round(l.get("fine_gold_est", 0), 3), round(l["qty"], 0), l.get("lines") or 0])
     ws.freeze_panes = "A2"
-    for col, w in zip("ABCDE", [16, 14, 20, 10, 8]):
+    for col, w in zip("ABCDEF", [16, 14, 20, 22, 10, 8]):
         ws.column_dimensions[col].width = w
     ws2 = wb.create_sheet("Daily History")
     ws2.append(HIST_HEAD)
@@ -4239,9 +4296,9 @@ async def export_scrap_snapshots(
         c.alignment = Alignment(horizontal="center", vertical="center")
     for br in sorted(by_branch):
         for s in by_branch[br]:
-            ws2.append([br, s["date_display"], round(s["gross_wt"], 3), round(s["qty"], 0), s.get("lines") or 0])
+            ws2.append([br, s["date_display"], round(s["gross_wt"], 3), round(s.get("fine_gold_est", 0), 3), round(s["qty"], 0), s.get("lines") or 0])
     ws2.freeze_panes = "A2"
-    for col, w in zip("ABCDE", [16, 14, 20, 10, 8]):
+    for col, w in zip("ABCDEF", [16, 14, 20, 22, 10, 8]):
         ws2.column_dimensions[col].width = w
     try:
         from helpers.excel_branding import brand_workbook

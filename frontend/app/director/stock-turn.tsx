@@ -1191,6 +1191,9 @@ export default function StockTurnPage() {
                                 )}
                               </View>
                               <Text style={styles.scrapMeta}>as of {r.date_display} · {(r.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g · {Math.round(r.qty || 0)} pcs</Text>
+                              {r.fine_gold_est > 0 ? (
+                                <Text style={styles.scrapFine} testID={`st-scrap-fine-${r.branch}`}>≈ {(r.fine_gold_est).toLocaleString(undefined, { maximumFractionDigits: 1 })} g fine gold (24K eq){r.unclassified_gross > 0 ? ` · +${(r.unclassified_gross).toLocaleString(undefined, { maximumFractionDigits: 1 })} g unmarked` : ''}</Text>
+                              ) : null}
                             </TouchableOpacity>
                             <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(r.branch)} testID={`st-scrap-wa-${r.branch}`}>
                               <Ionicons name="logo-whatsapp" size={13} color="#fff" />
@@ -1869,6 +1872,7 @@ const styles = StyleSheet.create({
   scrapRowNameLine: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
   scrapBranchName: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
   scrapMeta: { fontSize: 11, color: '#9A3412', marginTop: 2 },
+  scrapFine: { fontSize: 11, color: '#047857', fontWeight: '700', marginTop: 1 },
   scrapTrendUp: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
   scrapTrendUpTxt: { color: '#B91C1C', fontSize: 9.5, fontWeight: '800' },
   scrapTrendDown: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#6EE7B7', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
