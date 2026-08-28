@@ -664,7 +664,7 @@ async def migrate_data(req: EmergencyResetRequest, request: Request):
     if req.secret_key != reset_secret:
         raise HTTPException(status_code=403, detail="Invalid secret key")
     
-    import json, os
+    import json
     
     # Load migration data
     data_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "migration_data.json")

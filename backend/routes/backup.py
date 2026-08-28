@@ -148,7 +148,7 @@ async def sync_production_data(requested_by: str = Query(...)):
                         if 'T' in value and ('+' in value or value.endswith('Z') or '.' in value):
                             from dateutil.parser import parse
                             doc[key] = parse(value)
-                    except:
+                    except Exception:
                         pass
         
         # Insert all documents

@@ -52,7 +52,7 @@ def safe_date(val):
     for fmt in ['%d-%b-%Y', '%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%d-%m-%Y']:
         try:
             return datetime.strptime(s, fmt).strftime('%Y-%m-%d')
-        except:
+        except Exception:
             pass
     return s
 
@@ -61,7 +61,7 @@ def safe_num(val, default=0):
         return default
     try:
         return float(val)
-    except:
+    except Exception:
         return default
 
 async def main():

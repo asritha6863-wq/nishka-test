@@ -66,7 +66,7 @@ async def check_overdue_tasks() -> dict:
     alerts_sent = 0
 
     overdue_tasks = await db.tasks.find({
-        "due_date": {"$lt": today, "$ne": None, "$ne": ""},
+        "due_date": {"$lt": today, "$nin": [None, ""]},
         "status": {"$nin": ["approved", "cancelled"]},
     }, {"_id": 0}).to_list(2000)
 
@@ -307,7 +307,7 @@ async def alert_summary():
 
     # Overdue tasks count
     overdue_tasks = await db.tasks.count_documents({
-        "due_date": {"$lt": today, "$ne": None, "$ne": ""},
+        "due_date": {"$lt": today, "$nin": [None, ""]},
         "status": {"$nin": ["approved", "cancelled"]},
     })
 

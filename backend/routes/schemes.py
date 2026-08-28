@@ -1,16 +1,14 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel
+from typing import List, Optional
 from datetime import datetime, timedelta
 from bson import ObjectId
 import uuid
-import logging
 
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import SCHEME_INCENTIVE_PERCENTAGE, MIN_FIRST_INSTALLMENT, MIN_INSTALLMENTS_REQUIRED, MIN_DAYS_REQUIRED
-from helpers.notifications import create_notification
 import io
 from openpyxl import Workbook, load_workbook
 
@@ -85,7 +83,7 @@ def calculate_scheme_incentive_status(record: dict) -> dict:
         try:
             invoice_date = datetime.strptime(invoice_date_str, "%Y-%m-%d")
             days_elapsed = (datetime.utcnow() - invoice_date).days
-        except:
+        except Exception:
             pass
     
     # Determine eligibility status
@@ -854,8 +852,6 @@ async def process_scheme_payout(payout: SchemePayoutBatch):
     }
 async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: str = "system"):
     """Upload scheme incentives from Excel file - also handles payment data if present"""
-    import io
-    from openpyxl import load_workbook
     
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Please upload an Excel file (.xlsx or .xls)")
@@ -910,7 +906,7 @@ async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: st
                         inv_dt = datetime.strptime(invoice_date, "%Y-%m-%d")
                         week_number = inv_dt.isocalendar()[1]
                         year = inv_dt.year
-                    except:
+                    except Exception:
                         pass
                 
                 # Generate scheme_id if not provided
@@ -1033,8 +1029,6 @@ async def get_employee_payments(employee_id: str):
 @router.get("/scheme-incentives/template")
 async def download_scheme_template():
     """Download Excel template for scheme incentive upload"""
-    import io
-    from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     
     wb = Workbook()
@@ -1304,8 +1298,6 @@ async def process_bulk_payment(request: BulkPaymentRequest):
 @router.get("/scheme-incentives/payment-template")
 async def download_payment_template(branch_id: Optional[str] = None):
     """Download Excel template with pending balances for bulk payment"""
-    import io
-    from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     
     # Get pending balances
@@ -1380,8 +1372,6 @@ async def download_payment_template(branch_id: Optional[str] = None):
 @router.post("/scheme-incentives/upload-payments")
 async def upload_bulk_payments(file: UploadFile = File(...), recorded_by: str = "system"):
     """Upload bulk payments from Excel file"""
-    import io
-    from openpyxl import load_workbook
     
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Please upload an Excel file")
@@ -1484,7 +1474,6 @@ async def get_payment_history(
 @router.delete("/scheme-incentives/payment/{payment_id}")
 async def delete_payment(payment_id: str):
     """Delete a payment record (for corrections)"""
-    from bson import ObjectId
     try:
         result = await db.scheme_incentive_payments.delete_one({"_id": ObjectId(payment_id)})
         if result.deleted_count == 0:

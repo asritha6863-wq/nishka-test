@@ -166,10 +166,13 @@ def validate_all_emails(data: dict) -> list:
             err = validate_email(val, label)
             if err:
                 errors.append(err)
-    # pt.174 — the Official (Work) Email must be a company-domain address.
+    # pt.174/pt.210 — the Official (Work) Email must be a company-group domain
+    # (nishkajewellery.com or morickapgroup.com — see helpers.email_settings).
+    from helpers.email_settings import is_official_email, COMPANY_EMAIL_DOMAINS
     wk = (data.get("work_email") or "").strip().lower()
-    if wk and not wk.endswith("@nishkajewellery.com"):
-        errors.append("Work Email (Official) must be a @nishkajewellery.com address")
+    if wk and not is_official_email(wk):
+        allowed = " or ".join("@" + d for d in COMPANY_EMAIL_DOMAINS)
+        errors.append(f"Work Email (Official) must be a company address ({allowed})")
     return errors
 
 class UserCreate(BaseModel):
@@ -393,6 +396,8 @@ class UserUpdate(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: Optional[str] = None
     email: Optional[str] = None
+    work_email: Optional[str] = None
+    personal_email: Optional[str] = None
     role: Optional[str] = None
     designation: Optional[str] = None
     branch_id: Optional[str] = None

@@ -22,12 +22,16 @@ _TTL = 60.0  # seconds
 # pt.174 — company-mail policy: EVERY system email goes ONLY to an official
 # (company-domain) address. Personal addresses are kept on the profile for
 # records but are never used for system mail.
-COMPANY_EMAIL_DOMAIN = "nishkajewellery.com"
+COMPANY_EMAIL_DOMAIN = "nishkajewellery.com"   # primary company domain
+# pt.210 — the group also operates under morickapgroup.com (Chairman, MD, COO
+# etc.). Any address on these domains counts as an OFFICIAL company address for
+# system mail, employee Work Email, escalations and automated-report recipients.
+COMPANY_EMAIL_DOMAINS = ("nishkajewellery.com", "morickapgroup.com")
 
 
 def is_official_email(addr) -> bool:
     a = (addr or "").strip().lower()
-    return "@" in a and a.endswith("@" + COMPANY_EMAIL_DOMAIN)
+    return "@" in a and any(a.endswith("@" + d) for d in COMPANY_EMAIL_DOMAINS)
 
 
 def official_email(user: dict) -> str:

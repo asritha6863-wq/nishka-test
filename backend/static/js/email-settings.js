@@ -10,6 +10,8 @@ let _esDir = { employees: [], roles: [] };   // recipient directory
 let _esHealth = {};                          // per-scheduler last-send
 let _esDigest = null;                        // target_digest settings
 let _esGp = null;                            // gp_alert settings
+// pt.210 — official company-group domains allowed for automated mail.
+const _ES_OFFICIAL_RE = /@(nishkajewellery|morickapgroup)\.com$/i;
 
 async function renderEmailSettings(c) {
   c.innerHTML = `
@@ -67,7 +69,7 @@ function _esRenderDigestGp() {
   host.innerHTML = `
     <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px">
       <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">📧 Automated Alert Recipients</h3>
-      <p style="color:#6B7280;font-size:12px;margin:0 0 14px">Who receives the nightly <b>Daily Target Digest</b> and the <b>Gold GP Alert</b> emails. <b>Official @nishkajewellery.com addresses only</b> — invalid domains bounce and are dropped on save. For full scheduling/thresholds use <b>Notification Center → Rules &amp; Recipients</b>.</p>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 14px">Who receives the nightly <b>Daily Target Digest</b> and the <b>Gold GP Alert</b> emails. <b>Official company addresses only (@nishkajewellery.com / @morickapgroup.com)</b> — invalid domains bounce and are dropped on save. For full scheduling/thresholds use <b>Notification Center → Rules &amp; Recipients</b>.</p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px" id="es-dgp-grid"></div>
     </div>`;
   const grid = document.getElementById('es-dgp-grid');
@@ -121,8 +123,8 @@ function _esDgpAdd(kind) {
   if (!el) return;
   const v = (el.value || '').trim().replace(/,$/, '');
   if (!v) return;
-  if (!/@nishkajewellery\.com$/i.test(v)) {
-    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Only official @nishkajewellery.com addresses are allowed.'; }
+  if (!_ES_OFFICIAL_RE.test(v)) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Only official company addresses are allowed (@nishkajewellery.com or @morickapgroup.com).'; }
     return;
   }
   const s = _esDgpState(kind);
@@ -202,7 +204,7 @@ function _esRenderEscalation() {
   host.innerHTML = `
     <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px">
       <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">🚨 Escalation Recipients</h3>
-      <p style="color:#6B7280;font-size:12px;margin:0 0 12px">Exactly who receives <b>CRM escalation</b> and <b>security-spike</b> emails — no permission juggling. When set, this list is used directly; leave blank to auto-use all Admins + CRM heads. <b>Official @nishkajewellery.com addresses only</b> — anything else is dropped on save.</p>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 12px">Exactly who receives <b>CRM escalation</b> and <b>security-spike</b> emails — no permission juggling. When set, this list is used directly; leave blank to auto-use all Admins + CRM heads. <b>Official company addresses only (@nishkajewellery.com / @morickapgroup.com)</b> — anything else is dropped on save.</p>
       <textarea id="es-escalation-input" data-testid="es-escalation-input" rows="3" placeholder="name1@nishkajewellery.com, name2@nishkajewellery.com" style="${inp};width:100%;max-width:640px;box-sizing:border-box;resize:vertical">${list}</textarea>
       <div style="margin-top:10px">
         <button onclick="_esSaveEscalation()" data-testid="es-save-escalation" style="padding:8px 16px;background:#9D174D;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">Save Escalation Recipients</button>
@@ -214,7 +216,7 @@ function _esRenderEscalation() {
 async function _esSaveEscalation() {
   const raw = (document.getElementById('es-escalation-input').value || '');
   const list = raw.split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
-  const bad = list.filter(e => !/@nishkajewellery\.com$/i.test(e));
+  const bad = list.filter(e => !_ES_OFFICIAL_RE.test(e));
   const msg = document.getElementById('es-escalation-msg');
   msg.style.color = '#6B7280'; msg.textContent = 'Saving…';
   try {
@@ -227,7 +229,7 @@ async function _esSaveEscalation() {
     const kept = (j.escalation_recipients || []);
     document.getElementById('es-escalation-input').value = kept.join(', ');
     msg.style.color = kept.length ? '#059669' : '#B45309';
-    msg.textContent = 'Saved — ' + kept.length + ' official recipient(s)' + (bad.length ? (' · ignored ' + bad.length + ' non-@nishkajewellery.com') : '');
+    msg.textContent = 'Saved — ' + kept.length + ' official recipient(s)' + (bad.length ? (' · ignored ' + bad.length + ' non-company-domain') : '');
   } catch (e) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
 }
 

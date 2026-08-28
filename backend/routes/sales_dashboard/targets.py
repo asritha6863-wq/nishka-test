@@ -684,7 +684,7 @@ async def download_employee_target_template(
     # 2a) Add any salesperson seen in `sales_invoices` recently but missing here
     #     (skip anyone who has since resigned).
     fallback_pipeline = [
-        {"$match": {"sales_person": {"$ne": None, "$ne": ""}}},
+        {"$match": {"sales_person": {"$nin": [None, ""]}}},
         {"$group": {
             "_id": {"name": {"$toUpper": "$sales_person"}, "branch": {"$toUpper": "$branch"}},
         }},
@@ -2223,7 +2223,7 @@ async def get_target_suggestions(
         })
 
     pipeline = [
-        {"$match": {"$or": date_clauses, "sales_person": {"$ne": None, "$exists": True, "$ne": ""}}},
+        {"$match": {"$or": date_clauses, "sales_person": {"$exists": True, "$nin": [None, ""]}}},
         {"$group": {
             "_id": {
                 "sp": "$sales_person",

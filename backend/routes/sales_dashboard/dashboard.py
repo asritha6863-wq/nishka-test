@@ -173,7 +173,6 @@ async def get_performance_dashboard(
             "total_gross_wt": round(s["total_gross_wt"], 3),
             "total_bills": s["total_bills"],
             "target_amount": target,
-            "gp_target_amount": gp_target,
             "sales_target_amount": sales_target,
             "target_metric": target_metric,
             "achievement_pct": round(achievement_pct, 1),

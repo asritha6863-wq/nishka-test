@@ -20,19 +20,17 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 router = APIRouter(prefix="/api", tags=["Reports"])
 
-import re as _re_email
-
-_OFFICIAL_EMAIL_RE = _re_email.compile(r"@nishkajewellery\.com$", _re_email.I)
+from helpers.email_settings import is_official_email as _is_official_email
 
 
 def _official_recipients(emails) -> List[str]:
-    """Keep only official @nishkajewellery.com addresses for automated mail.
-    Invalid/typo domains (e.g. '…@nishka.ae') silently bounce, so they are
-    dropped on save — the source of truth for who can receive these alerts."""
+    """Keep only official company-group addresses (nishkajewellery.com /
+    morickapgroup.com) for automated mail. Invalid/typo domains (e.g.
+    '…@nishka.ae') silently bounce, so they are dropped on save."""
     out: List[str] = []
     for e in (emails or []):
         e = str(e).strip()
-        if e and _OFFICIAL_EMAIL_RE.search(e) and e not in out:
+        if e and _is_official_email(e) and e not in out:
             out.append(e)
     return out
 
@@ -154,7 +152,7 @@ def _parse_date(val):
     if not s: return None
     for fmt in ['%d-%b-%Y', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d', '%d/%m/%Y']:
         try: return datetime.strptime(s, fmt).strftime('%Y-%m-%d')
-        except: continue
+        except Exception: continue
     return s
 
 # Column name mapping: Excel header → DB field
@@ -345,8 +343,6 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
 
 
 # ============ Excel Upload APIs ============
-import io
-from openpyxl import Workbook, load_workbook
 
 @router.post("/excel/upload-targets")
 async def upload_targets_excel(
@@ -441,7 +437,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
         )
 
     from helpers.branch_scope import normalize_branch as _nb
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import datetime as _dt
 
     rows_processed = 0
     branches_seen = set()
@@ -476,7 +472,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
     async def _sales_persons_for_branch(branch: str) -> list[str]:
         if branch not in branch_sp_cache:
             names = await db.sales_invoices.distinct(
-                "sales_person", {"branch": branch, "sales_person": {"$ne": None, "$ne": ""}},
+                "sales_person", {"branch": branch, "sales_person": {"$nin": [None, ""]}},
             )
             branch_sp_cache[branch] = [(n or "").strip().upper() for n in names if n]
         return branch_sp_cache[branch]
@@ -1038,7 +1034,6 @@ async def get_submission_status(form_id: str):
 async def download_submissions_excel(form_id: str):
     """Download all submissions for a form as Excel - with Employee, Manager, Director scores"""
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment
     
     form = await db.forms.find_one({"form_id": form_id}, {"_id": 0})
     if not form:
@@ -1289,7 +1284,7 @@ async def get_annual_summary(year: int = None):
                     created_date = created
                 if created_date.year == year:
                     year_responses.append(r)
-            except:
+            except Exception:
                 pass
     
     # Group by employee

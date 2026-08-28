@@ -878,6 +878,85 @@ async def get_sop_dashboard_stats():
 
 # ==================== DAILY SOP TASKS SYSTEM ====================
 
+@router.get("/sops/daily-tasks/report")
+async def get_daily_tasks_report(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    employee_id: Optional[str] = None,
+    branch_id: Optional[str] = None
+):
+    """Get daily tasks completion report for HR/Admin - monthly view"""
+    # Default to current month if no dates provided
+    if not start_date:
+        today = datetime.utcnow()
+        start_date = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    if not end_date:
+        today = datetime.utcnow()
+        # Last day of current month
+        next_month = today.replace(day=28) + timedelta(days=4)
+        end_date = (next_month - timedelta(days=next_month.day)).replace(hour=23, minute=59, second=59).isoformat()
+    
+    start = datetime.fromisoformat(start_date.replace('Z', '+00:00').replace('+00:00', ''))
+    end = datetime.fromisoformat(end_date.replace('Z', '+00:00').replace('+00:00', ''))
+    
+    # Build query for completions
+    query = {
+        "completed_date": {"$gte": start, "$lte": end}
+    }
+    if employee_id:
+        query["employee_id"] = employee_id
+    
+    # Get all completions in date range
+    completions = await db.sop_daily_completions.find(query, {"_id": 0}).to_list(10000)
+    
+    # Get users for filtering by branch
+    users_query = {}
+    if branch_id:
+        users_query["branch_id"] = branch_id
+    users = await db.users.find(users_query, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1}).to_list(1000)
+    user_map = {u["employee_id"]: u for u in users}
+    
+    if branch_id:
+        valid_employees = set(user_map.keys())
+        completions = [c for c in completions if c["employee_id"] in valid_employees]
+    
+    # Aggregate by date and employee
+    daily_stats = {}
+    for comp in completions:
+        date_key = comp["completed_date"].strftime("%Y-%m-%d")
+        emp_id = comp["employee_id"]
+        
+        if date_key not in daily_stats:
+            daily_stats[date_key] = {}
+        if emp_id not in daily_stats[date_key]:
+            daily_stats[date_key][emp_id] = {"completed": 0, "user": user_map.get(emp_id, {"name": emp_id})}
+        
+        daily_stats[date_key][emp_id]["completed"] += 1
+    
+    # Format report
+    report = []
+    for date_key in sorted(daily_stats.keys(), reverse=True):
+        day_data = {
+            "date": date_key,
+            "employees": []
+        }
+        for emp_id, data in daily_stats[date_key].items():
+            day_data["employees"].append({
+                "employee_id": emp_id,
+                "name": data["user"].get("name", emp_id),
+                "role": data["user"].get("role", ""),
+                "branch_id": data["user"].get("branch_id", ""),
+                "tasks_completed": data["completed"]
+            })
+        report.append(day_data)
+    
+    return {
+        "start_date": start_date,
+        "end_date": end_date,
+        "total_completions": len(completions),
+        "report": report
+    }
+
 @router.get("/sops/daily-tasks/{employee_id}")
 async def get_daily_tasks(employee_id: str):
     """Get today's daily tasks for an employee based on acknowledged SOPs with daily checklist enabled.
@@ -1107,85 +1186,6 @@ async def get_daily_task_stats(employee_id: str):
         "pending_tasks": total_tasks - completed_tasks,
         "completion_percentage": completion_percentage,
         "is_complete": completed_tasks >= total_tasks and total_tasks > 0
-    }
-
-@router.get("/sops/daily-tasks/report")
-async def get_daily_tasks_report(
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    employee_id: Optional[str] = None,
-    branch_id: Optional[str] = None
-):
-    """Get daily tasks completion report for HR/Admin - monthly view"""
-    # Default to current month if no dates provided
-    if not start_date:
-        today = datetime.utcnow()
-        start_date = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
-    if not end_date:
-        today = datetime.utcnow()
-        # Last day of current month
-        next_month = today.replace(day=28) + timedelta(days=4)
-        end_date = (next_month - timedelta(days=next_month.day)).replace(hour=23, minute=59, second=59).isoformat()
-    
-    start = datetime.fromisoformat(start_date.replace('Z', '+00:00').replace('+00:00', ''))
-    end = datetime.fromisoformat(end_date.replace('Z', '+00:00').replace('+00:00', ''))
-    
-    # Build query for completions
-    query = {
-        "completed_date": {"$gte": start, "$lte": end}
-    }
-    if employee_id:
-        query["employee_id"] = employee_id
-    
-    # Get all completions in date range
-    completions = await db.sop_daily_completions.find(query, {"_id": 0}).to_list(10000)
-    
-    # Get users for filtering by branch
-    users_query = {}
-    if branch_id:
-        users_query["branch_id"] = branch_id
-    users = await db.users.find(users_query, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1}).to_list(1000)
-    user_map = {u["employee_id"]: u for u in users}
-    
-    if branch_id:
-        valid_employees = set(user_map.keys())
-        completions = [c for c in completions if c["employee_id"] in valid_employees]
-    
-    # Aggregate by date and employee
-    daily_stats = {}
-    for comp in completions:
-        date_key = comp["completed_date"].strftime("%Y-%m-%d")
-        emp_id = comp["employee_id"]
-        
-        if date_key not in daily_stats:
-            daily_stats[date_key] = {}
-        if emp_id not in daily_stats[date_key]:
-            daily_stats[date_key][emp_id] = {"completed": 0, "user": user_map.get(emp_id, {"name": emp_id})}
-        
-        daily_stats[date_key][emp_id]["completed"] += 1
-    
-    # Format report
-    report = []
-    for date_key in sorted(daily_stats.keys(), reverse=True):
-        day_data = {
-            "date": date_key,
-            "employees": []
-        }
-        for emp_id, data in daily_stats[date_key].items():
-            day_data["employees"].append({
-                "employee_id": emp_id,
-                "name": data["user"].get("name", emp_id),
-                "role": data["user"].get("role", ""),
-                "branch_id": data["user"].get("branch_id", ""),
-                "tasks_completed": data["completed"]
-            })
-        report.append(day_data)
-    
-    return {
-        "start_date": start_date,
-        "end_date": end_date,
-        "total_completions": len(completions),
-        "report": report
     }
 
 @router.put("/sops/{sop_code}/toggle-daily-checklist")

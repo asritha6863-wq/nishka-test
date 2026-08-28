@@ -215,7 +215,7 @@ async def get_response(response_id: str):
         try:
             from bson import ObjectId
             response = await db.responses.find_one({"_id": ObjectId(response_id)})
-        except:
+        except Exception:
             pass
     
     if not response:
@@ -259,7 +259,7 @@ async def submit_review(response_id: str, review_data: dict):
         try:
             from bson import ObjectId
             response = await db.responses.find_one({"_id": ObjectId(response_id)})
-        except:
+        except Exception:
             pass
     
     if not response:

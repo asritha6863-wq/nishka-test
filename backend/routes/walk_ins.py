@@ -5,7 +5,7 @@ Supports daily/weekly/monthly/yearly analysis and branch comparison.
 """
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict
 from datetime import datetime, timezone, timedelta
 from database import db
 from bson import ObjectId

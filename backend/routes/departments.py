@@ -103,7 +103,7 @@ async def list_departments(include_inactive: bool = False):
 
     # Employee counts per department name (case-insensitive)
     pipeline = [
-        {"$match": {"department": {"$exists": True, "$ne": None, "$ne": ""}}},
+        {"$match": {"department": {"$exists": True, "$nin": [None, ""]}}},
         {"$group": {"_id": {"$toUpper": "$department"}, "count": {"$sum": 1}}}
     ]
     dept_counts_cursor = await db.users.aggregate(pipeline).to_list(1000)

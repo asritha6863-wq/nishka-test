@@ -109,6 +109,7 @@ async def record_sales(sales_data: dict):
     
     result = await db.sales_achievements.insert_one(sales_record)
     sales_record["id"] = str(result.inserted_id)
+    sales_record.pop("_id", None)
     return sales_record
 
 @router.get("/sales/employee/{employee_id}")
@@ -590,6 +591,7 @@ async def create_category(name: str, display_name: str, color: str = "#D4AF37"):
     }
     result = await db.product_categories.insert_one(category)
     category["id"] = str(result.inserted_id)
+    category.pop("_id", None)
     return category
 
 # ========== ADDITIONAL METRICS (Google Reviews, Leads) ==========
