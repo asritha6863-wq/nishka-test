@@ -265,6 +265,51 @@ function confirmAndSave(type) {
   doSalesUpload(type);
 }
 
+// pt.212 — Today's 24K gold rate prompt (shown after a gold sales upload). Sets
+// the GLOBAL default rate of the day used to value scrap fine-gold in AED.
+async function _saPromptGoldRate() {
+  let cur = 0, upd = '';
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/gold-rate');
+    if (r.ok) { const j = await r.json(); cur = j.rate_24k_aed_per_g || 0; upd = j.updated_at ? (' (last set ' + (typeof fmtDate === 'function' ? fmtDate(String(j.updated_at).slice(0, 10)) : String(j.updated_at).slice(0, 10)) + (j.updated_by ? ' by ' + j.updated_by : '') + ')') : ''; }
+  } catch (e) { /* non-blocking */ }
+  const old = document.getElementById('sa-gold-rate-dialog');
+  if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'sa-gold-rate-dialog';
+  ov.setAttribute('data-testid', 'sa-gold-rate-dialog');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = '<div style="background:#fff;border-radius:16px;max-width:420px;width:100%;padding:22px;box-sizing:border-box">'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="width:34px;height:34px;border-radius:50%;background:#FEF3C7;display:inline-flex;align-items:center;justify-content:center;color:#B45309"><i class="fa fa-coins"></i></span><h3 style="margin:0;font-size:17px;color:#1A1A2E">Today\u2019s 24K gold rate</h3></div>'
+    + '<p style="font-size:12px;color:#64748B;margin:0 0 14px;line-height:1.5">Enter the shop rate of the day for 24K gold (AED per gram). It values the estimated fine gold of every store\u2019s scrap. Each store can still set its own rate in Stock Turn.' + (upd ? ('<span style="color:#94A3B8">' + upd + '</span>') : '') + '</p>'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:16px"><span style="font-size:13px;font-weight:700;color:#9A3412">AED / g</span><input id="sa-gold-rate-input" data-testid="sa-gold-rate-input" type="number" min="0" step="0.01" value="' + (cur || '') + '" placeholder="e.g. 250" style="flex:1;padding:9px 11px;border:1px solid #FDBA74;border-radius:8px;font-size:14px" autofocus /></div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end">'
+    + '<button onclick="document.getElementById(\'sa-gold-rate-dialog\').remove()" data-testid="sa-gold-rate-skip" style="padding:9px 16px;border:1px solid #E2E8F0;border-radius:8px;background:#fff;color:#475569;font-size:13px;font-weight:600;cursor:pointer">Skip</button>'
+    + '<button onclick="_saSaveGoldRate()" data-testid="sa-gold-rate-save" style="padding:9px 18px;border:0;border-radius:8px;background:#B45309;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Save rate</button>'
+    + '</div></div>';
+  document.body.appendChild(ov);
+  const inp = document.getElementById('sa-gold-rate-input');
+  if (inp) { inp.focus(); inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') _saSaveGoldRate(); }); }
+}
+
+async function _saSaveGoldRate() {
+  const el = document.getElementById('sa-gold-rate-input');
+  if (!el) return;
+  const rate = parseFloat(el.value || '0') || 0;
+  const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) ? currentUser.employee_id : 'SUPERADMIN';
+  const btn = document.querySelector('[data-testid="sa-gold-rate-save"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await fetch(API + '/sales-dashboard/stock-turn/gold-rate?rate_24k_aed_per_g=' + encodeURIComponent(rate) + '&updated_by=' + encodeURIComponent(uid), { method: 'PUT' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const dlg = document.getElementById('sa-gold-rate-dialog');
+    if (dlg) dlg.remove();
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save rate'; }
+    alert('Could not save the gold rate: ' + e.message);
+  }
+}
+
 function cancelSalesUpload(type) {
   const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
   if (fileInput) fileInput.value = '';
@@ -505,6 +550,10 @@ async function doSalesUpload(type) {
     // Auto-reload
     loadSalesAnalysis();
     loadSalesUploadHistory();
+
+    // pt.212 — right after a GOLD upload, prompt for today's 24K rate so scrap
+    // fine-gold gets valued in AED (Tharique sets the rate of the day here).
+    if (type === 'gold') { _saPromptGoldRate(); }
 
   } catch(e) {
     statusDiv.innerHTML = `<span style="color:#e76f51"><i class="fa fa-exclamation-circle"></i> ${e.message}</span>`;

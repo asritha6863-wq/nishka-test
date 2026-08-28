@@ -467,6 +467,12 @@ export default function StockTurnPage() {
   const [clearingScrap, setClearingScrap] = useState('');        // pt.200 — branch currently being cleared
   const [sendAllOpen, setSendAllOpen] = useState(false);         // pt.200 — Send-All modal
   const [scrapSnapshots, setScrapSnapshots] = useState<any[]>([]); // pt.201 — daily scrap weights for the trend chart
+  const [scrapGlobalRate, setScrapGlobalRate] = useState<number>(0); // pt.212 — global default 24K AED/g
+  const [scrapRateBy, setScrapRateBy] = useState<Record<string, any>>({}); // pt.212 — per-store rate overrides
+  const [scrapGlobalUpd, setScrapGlobalUpd] = useState<{ at?: string; by?: string }>({}); // pt.212 — global rate audit
+  const [rateModal, setRateModal] = useState(false);              // pt.212 — Set gold rates modal
+  const [rateDraft, setRateDraft] = useState<Record<string, string>>({}); // pt.212 — draft edits {__global__|BRANCH: value}
+  const [savingRate, setSavingRate] = useState(false);            // pt.212 — saving indicator
   const [historyOpen, setHistoryOpen] = useState(false);         // pt.201 — clear-history log modal
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -552,6 +558,9 @@ export default function StockTurnPage() {
       setOldStockDays(sc?.data?.old_stock_days || 90);
       setScrapLatest(sc?.data?.latest || []);
       setScrapSnapshots(sc?.data?.snapshots || []);
+      setScrapGlobalRate(sc?.data?.gold_rate_24k || 0);
+      setScrapRateBy(sc?.data?.gold_rate_by_branch || {});
+      setScrapGlobalUpd({ at: sc?.data?.gold_rate_global_updated_at, by: sc?.data?.gold_rate_global_updated_by });
       setScrapWa(wa?.data?.stores || []);
       setPurityAudit(pa?.data?.mismatches || []);
       setErpInvoiceUrl(pa?.data?.erp_invoice_url || '');
@@ -762,6 +771,42 @@ export default function StockTurnPage() {
   // weights are NEVER part of any stock turn; the panel lets leadership push each
   // store to melt via a pre-filled WhatsApp (wa.me) message.
   const canClearScrap = role === 'superadmin' || isGoalAdmin || canUpload;
+  // pt.212 — setting the 24K gold rate is admins-only (backend also enforces it).
+  const canEditGoldRate = role === 'superadmin' || isGoalAdmin || eid === '107' || eid === '007';
+  const openRateModal = () => {
+    const draft: Record<string, string> = { __global__: scrapGlobalRate ? String(scrapGlobalRate) : '' };
+    scrapLatest.forEach((r: any) => {
+      const ov = scrapRateBy[r.branch];
+      draft[r.branch] = ov && ov.rate_24k_aed_per_g ? String(ov.rate_24k_aed_per_g) : '';
+    });
+    setRateDraft(draft);
+    setRateModal(true);
+  };
+  const saveGoldRates = async () => {
+    if (savingRate) return;
+    setSavingRate(true);
+    try {
+      const put = (rate: number, branch?: string) => {
+        const p: any = { rate_24k_aed_per_g: rate, updated_by: eid || '' };
+        if (branch) p.branch = branch;
+        return api.put('/sales-dashboard/stock-turn/gold-rate', null, { params: p });
+      };
+      // Global default first.
+      const gNew = parseFloat(rateDraft.__global__ || '0') || 0;
+      if (gNew !== (scrapGlobalRate || 0)) await put(gNew);
+      // Per-store overrides that changed (blank/0 clears → falls back to default).
+      for (const r of scrapLatest) {
+        const cur = scrapRateBy[r.branch]?.rate_24k_aed_per_g || 0;
+        const raw = (rateDraft[r.branch] || '').trim();
+        const nv = raw === '' ? 0 : (parseFloat(raw) || 0);
+        if (nv !== cur) await put(nv, r.branch);
+      }
+      setRateModal(false);
+      await load();
+    } catch (e: any) {
+      showAlert('Could not save rates', e?.response?.data?.detail || 'Please try again.');
+    } finally { setSavingRate(false); }
+  };
   const scrapWaFor = (branch: string) => scrapWa.find((s: any) => s.branch === branch);
   const openScrapWa = (branch: string) => {
     const s = scrapWaFor(branch);
@@ -1155,6 +1200,11 @@ export default function StockTurnPage() {
                         <Ionicons name="logo-whatsapp" size={13} color="#fff" />
                         <Text style={styles.scrapSendAllTxt}>Send All{scrapWa.length ? ` (${scrapWa.length})` : ''}</Text>
                       </TouchableOpacity>
+                      {canEditGoldRate && (
+                        <TouchableOpacity style={styles.scrapGhostBtn} onPress={openRateModal} testID="st-scrap-rate-btn">
+                          <Ionicons name="pricetag-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Rate{scrapGlobalRate ? ` (${scrapGlobalRate})` : ''}</Text>
+                        </TouchableOpacity>
+                      )}
                       <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
                         <Ionicons name="document-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Excel</Text>
                       </TouchableOpacity>
@@ -1195,8 +1245,10 @@ export default function StockTurnPage() {
                                 <Text style={styles.scrapFine} testID={`st-scrap-fine-${r.branch}`}>≈ {(r.fine_gold_est).toLocaleString(undefined, { maximumFractionDigits: 1 })} g fine gold (24K eq){r.unclassified_gross > 0 ? ` · +${(r.unclassified_gross).toLocaleString(undefined, { maximumFractionDigits: 1 })} g unmarked` : ''}</Text>
                               ) : null}
                               {r.fine_gold_value_aed > 0 ? (
-                                <Text style={styles.scrapValue} testID={`st-scrap-value-${r.branch}`}>≈ AED {(r.fine_gold_value_aed).toLocaleString()} at today's 24K rate</Text>
-                              ) : null}
+                                <Text style={styles.scrapValue} testID={`st-scrap-value-${r.branch}`}>≈ AED {(r.fine_gold_value_aed).toLocaleString()} · AED {(r.gold_rate_used || 0).toLocaleString()}/g {r.gold_rate_source === 'branch' ? '(store rate)' : '(default rate)'}</Text>
+                              ) : (
+                                <Text style={styles.scrapRateHint} testID={`st-scrap-rate-${r.branch}`}>24K rate not set — {canEditGoldRate ? 'tap Rate to set it' : 'ask an admin to set it'}</Text>
+                              )}
                             </TouchableOpacity>
                             <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(r.branch)} testID={`st-scrap-wa-${r.branch}`}>
                               <Ionicons name="logo-whatsapp" size={13} color="#fff" />
@@ -1647,6 +1699,63 @@ export default function StockTurnPage() {
         </View>
       </Modal>
 
+      {/* pt.212 — Set 24K gold rates (default + per-store) */}
+      <Modal visible={rateModal} transparent animationType="fade" onRequestClose={() => setRateModal(false)}>
+        <View style={styles.goalsOverlay}>
+          <View style={styles.sendAllSheet} testID="st-rate-modal">
+            <View style={styles.goalsHeadRow}>
+              <Text style={styles.sendAllTitle}><Ionicons name="pricetag" size={15} color="#B45309" /> Set 24K gold rate (AED/g)</Text>
+              <TouchableOpacity onPress={() => setRateModal(false)} testID="st-rate-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+            </View>
+            <Text style={styles.goalsHint}>The default is used for every store; enter a store rate to override it (blank = use default). Values scrap fine-gold in AED.</Text>
+            <ScrollView style={{ maxHeight: 400 }}>
+              <View style={styles.rateRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateBranch}>Default (all stores)</Text>
+                  {!!scrapGlobalUpd.at && <Text style={styles.rateMeta}>upd {isoToDisplayDate(String(scrapGlobalUpd.at).slice(0, 10))}{scrapGlobalUpd.by ? ` · ${scrapGlobalUpd.by}` : ''}</Text>}
+                </View>
+                <TextInput
+                  style={styles.rateInput}
+                  keyboardType="numeric"
+                  value={rateDraft.__global__ ?? ''}
+                  onChangeText={(t) => setRateDraft((p) => ({ ...p, __global__: t }))}
+                  placeholder="e.g. 250"
+                  placeholderTextColor="#94A3B8"
+                  testID="st-rate-input-global"
+                />
+              </View>
+              {scrapLatest.map((r: any) => {
+                const ov = scrapRateBy[r.branch];
+                return (
+                  <View key={r.branch} style={styles.rateRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rateBranch}>{r.branch}</Text>
+                      <Text style={styles.rateMeta}>
+                        eff AED {(r.gold_rate_used || scrapGlobalRate || 0).toLocaleString()}/g · {r.gold_rate_source === 'branch' ? 'store' : (r.gold_rate_source === 'global' ? 'default' : 'not set')}
+                        {ov?.updated_at ? ` · upd ${isoToDisplayDate(String(ov.updated_at).slice(0, 10))}` : ''}
+                      </Text>
+                    </View>
+                    <TextInput
+                      style={styles.rateInput}
+                      keyboardType="numeric"
+                      value={rateDraft[r.branch] ?? ''}
+                      onChangeText={(t) => setRateDraft((p) => ({ ...p, [r.branch]: t }))}
+                      placeholder={scrapGlobalRate ? String(scrapGlobalRate) : 'default'}
+                      placeholderTextColor="#94A3B8"
+                      testID={`st-rate-input-${r.branch}`}
+                    />
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <TouchableOpacity style={styles.goalSaveBtn} onPress={saveGoldRates} disabled={savingRate} testID="st-rate-save">
+              {savingRate ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark" size={18} color="#fff" />}
+              <Text style={styles.goalSaveTxt}>{savingRate ? 'Saving…' : 'Save rates'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* pt.201 — Old-Gold Clear History log with restore */}
       <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
         <View style={styles.goalsOverlay}>
@@ -1876,6 +1985,11 @@ const styles = StyleSheet.create({
   scrapBranchName: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
   scrapMeta: { fontSize: 11, color: '#9A3412', marginTop: 2 },
   scrapFine: { fontSize: 11, color: '#047857', fontWeight: '700', marginTop: 1 },
+  scrapRateHint: { fontSize: 10, color: '#B45309', fontWeight: '600', marginTop: 1, fontStyle: 'italic' },
+  rateRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  rateBranch: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
+  rateMeta: { fontSize: 10, color: '#94A3B8', marginTop: 2 },
+  rateInput: { width: 90, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: '#FDBA74', borderRadius: 8, fontSize: 14, color: '#1A1A2E', textAlign: 'right', backgroundColor: '#FFFBEB' },
   scrapValue: { fontSize: 11, color: '#B45309', fontWeight: '700', marginTop: 1 },
   scrapTrendUp: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
   scrapTrendUpTxt: { color: '#B91C1C', fontSize: 9.5, fontWeight: '800' },

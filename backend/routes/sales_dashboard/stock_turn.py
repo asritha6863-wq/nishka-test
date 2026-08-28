@@ -3903,18 +3903,10 @@ async def list_scrap_snapshots(
     if not refresh:
         _shit = _ST_SCRAP_CACHE.get(_sck)
         if _shit and (_st_time.time() - _shit[0]) < _ST_REPORT_TTL:
-            # pt.211 — the gold 'rate of the day' is NOT part of the cache key, so
-            # recompute the AED melt values on the cached payload before returning;
-            # otherwise a rate change wouldn't reflect until the 5-min TTL expires.
-            _cached = _shit[1]
-            _gr = await _get_gold_rate_24k()
-            if _cached.get("gold_rate_24k") != _gr:
-                for _r in _cached.get("snapshots", []):
-                    _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gr) if _gr else None
-                for _r in _cached.get("latest", []):
-                    _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gr) if _gr else None
-                _cached["gold_rate_24k"] = _gr
-            return _cached
+            # pt.211/212 — gold rates (global default + per-store overrides) are NOT
+            # part of the cache key, so re-apply them to the cached payload before
+            # returning (cheap, idempotent) so a rate change reflects immediately.
+            return _apply_gold_rates(_shit[1], await _get_gold_rate_doc())
     q: Dict = {}
     if final is not None:
         q["branch"] = {"$in": [normalize_branch(x) for x in final]}
@@ -4087,55 +4079,136 @@ async def list_scrap_snapshots(
         ob["items"].sort(key=lambda x: (0 if x.get("stale") else 1, -(x.get("value") or 0)))
         old_jewellery.append(ob)
 
-    _gold_rate = await _get_gold_rate_24k()  # pt.211 — 24K AED/g rate of the day
-    for _r in rows:
-        _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gold_rate) if _gold_rate else None
-    for _r in latest_list:
-        _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gold_rate) if _gold_rate else None
     payload = {"snapshots": rows, "latest": latest_list,
-               "gold_rate_24k": _gold_rate,
                "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3),
                "old_jewellery": old_jewellery,
                "old_total_gross_wt": round(sum(o["total_gross_wt"] for o in old_jewellery), 3),
                "old_total_value": round(sum(o["total_value"] for o in old_jewellery), 2),
                "old_stock_days": old_days, "old_stale_count": old_stale_count}
+    _apply_gold_rates(payload, await _get_gold_rate_doc())  # pt.211/212 — AED melt values
     _ST_SCRAP_CACHE[_sck] = (_st_time.time(), payload)
     return payload
 
 
+async def _get_gold_rate_doc() -> dict:
+    """pt.211/212 — the raw gold_rate singleton (global default + per-store overrides)."""
+    return await db.app_settings.find_one({"key": "gold_rate"}, {"_id": 0}) or {}
+
+
 async def _get_gold_rate_24k() -> float:
-    """pt.211 — the shop 'rate of the day' (24K AED per gram) used to value scrap."""
-    doc = await db.app_settings.find_one({"key": "gold_rate"}, {"_id": 0})
+    """pt.211 — the shop 'rate of the day' (24K AED per gram) GLOBAL default used to value scrap."""
+    doc = await _get_gold_rate_doc()
     try:
-        return float((doc or {}).get("rate_24k_aed_per_g") or 0)
+        return float(doc.get("rate_24k_aed_per_g") or 0)
     except (TypeError, ValueError):
         return 0.0
 
 
+def _gold_rate_view(doc: dict) -> dict:
+    """pt.212 — normalise the gold_rate singleton into a UI-friendly view: a global
+    default rate + optional per-store overrides (each carrying who/when set it)."""
+    doc = doc or {}
+    try:
+        g = float(doc.get("rate_24k_aed_per_g") or 0)
+    except (TypeError, ValueError):
+        g = 0.0
+    branches: Dict[str, dict] = {}
+    for b, v in (doc.get("by_branch") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            r = float(v.get("rate_24k_aed_per_g") or 0)
+        except (TypeError, ValueError):
+            r = 0.0
+        if r > 0:
+            branches[normalize_branch(b)] = {
+                "rate_24k_aed_per_g": r,
+                "updated_at": v.get("updated_at"),
+                "updated_by": v.get("updated_by"),
+            }
+    return {"global": g, "global_updated_at": doc.get("updated_at"),
+            "global_updated_by": doc.get("updated_by"), "branches": branches}
+
+
+def _effective_rate_for(branch: str, view: dict):
+    """pt.212 — (rate, source) for a store: its own override if set, else the global."""
+    ov = (view.get("branches") or {}).get(normalize_branch(branch or ""))
+    if ov and ov.get("rate_24k_aed_per_g"):
+        return float(ov["rate_24k_aed_per_g"]), "branch"
+    g = float(view.get("global") or 0)
+    return (g, "global") if g else (0.0, None)
+
+
+def _apply_gold_rates(payload: dict, doc: dict) -> dict:
+    """pt.211/212 — value each scrap row's estimated fine gold in AED using that
+    store's effective 24K rate (per-store override else global default). Idempotent
+    — safe on a fresh payload OR a cached one."""
+    view = _gold_rate_view(doc)
+
+    def _do(r):
+        rate, src = _effective_rate_for(r.get("branch"), view)
+        r["fine_gold_value_aed"] = round((r.get("fine_gold_est") or 0) * rate) if rate else None
+        r["gold_rate_used"] = rate or None
+        r["gold_rate_source"] = src
+
+    for r in payload.get("snapshots", []):
+        _do(r)
+    for r in payload.get("latest", []):
+        _do(r)
+    payload["gold_rate_24k"] = view["global"]
+    payload["gold_rate_global_updated_at"] = view["global_updated_at"]
+    payload["gold_rate_global_updated_by"] = view["global_updated_by"]
+    payload["gold_rate_by_branch"] = view["branches"]
+    return payload
+
+
 @router.get("/stock-turn/gold-rate")
 async def get_gold_rate():
-    doc = await db.app_settings.find_one({"key": "gold_rate"}, {"_id": 0})
+    view = _gold_rate_view(await _get_gold_rate_doc())
     return {
-        "rate_24k_aed_per_g": float((doc or {}).get("rate_24k_aed_per_g") or 0),
-        "updated_at": (doc or {}).get("updated_at"),
-        "updated_by": (doc or {}).get("updated_by"),
+        "rate_24k_aed_per_g": view["global"],
+        "updated_at": view["global_updated_at"],
+        "updated_by": view["global_updated_by"],
+        "by_branch": view["branches"],
     }
 
 
 @router.put("/stock-turn/gold-rate")
-async def put_gold_rate(rate_24k_aed_per_g: float = Query(...), updated_by: str = Query("")):
+async def put_gold_rate(rate_24k_aed_per_g: float = Query(...), updated_by: str = Query(""),
+                        branch: Optional[str] = Query(None)):
+    """pt.211/212 — set the 24K AED/g rate. With no `branch` this sets the GLOBAL
+    default (rate of the day); with a `branch` it sets that store's override (a rate
+    of 0 clears the override so the store falls back to the global). Admins only."""
     from datetime import datetime as _dt
+    who = (updated_by or "").strip()
+    if not await _can_delete_stock_upload(who):
+        raise HTTPException(status_code=403, detail="Only admins can set the gold rate.")
     rate = max(0.0, float(rate_24k_aed_per_g or 0))
-    await db.app_settings.update_one(
-        {"key": "gold_rate"},
-        {"$set": {"key": "gold_rate", "rate_24k_aed_per_g": rate,
-                  "updated_at": _dt.utcnow().isoformat(), "updated_by": (updated_by or "").strip()}},
-        upsert=True,
-    )
+    now = _dt.now(timezone.utc).isoformat()
+    if branch and branch.strip():
+        b = normalize_branch(branch.strip())
+        if rate > 0:
+            await db.app_settings.update_one(
+                {"key": "gold_rate"},
+                {"$set": {"key": "gold_rate",
+                          f"by_branch.{b}": {"rate_24k_aed_per_g": rate, "updated_at": now, "updated_by": who}}},
+                upsert=True,
+            )
+        else:
+            await db.app_settings.update_one(
+                {"key": "gold_rate"}, {"$unset": {f"by_branch.{b}": ""}})
+    else:
+        await db.app_settings.update_one(
+            {"key": "gold_rate"},
+            {"$set": {"key": "gold_rate", "rate_24k_aed_per_g": rate, "updated_at": now, "updated_by": who}},
+            upsert=True,
+        )
     # pt.211 — the scrap/value/report caches embed AED melt values derived from this
-    # rate; invalidate them so the new 'rate of the day' reflects immediately.
+    # rate; invalidate them so the new rate reflects immediately.
     _clear_stock_turn_cache()
-    return {"rate_24k_aed_per_g": rate}
+    view = _gold_rate_view(await _get_gold_rate_doc())
+    return {"rate_24k_aed_per_g": view["global"], "by_branch": view["branches"],
+            "branch": (normalize_branch(branch) if branch else None)}
 
 
 def _scrap_wa_message(r: dict) -> str:
