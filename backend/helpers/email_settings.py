@@ -12,6 +12,7 @@ don't hit Mongo on every fire.
 from datetime import datetime, timezone
 from database import db
 import time as _t
+import re
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,15 +24,41 @@ _TTL = 60.0  # seconds
 # (company-domain) address. Personal addresses are kept on the profile for
 # records but are never used for system mail.
 COMPANY_EMAIL_DOMAIN = "nishkajewellery.com"   # primary company domain
-# pt.210 — the group also operates under morickapgroup.com (Chairman, MD, COO
-# etc.). Any address on these domains counts as an OFFICIAL company address for
-# system mail, employee Work Email, escalations and automated-report recipients.
-COMPANY_EMAIL_DOMAINS = ("nishkajewellery.com", "morickapgroup.com")
+# pt.210/pt.211 — the group also operates under morickapgroup.com (Chairman, MD,
+# COO). These two are the CORE domains: always official, never removable. Admins
+# can add EXTRA allowed domains from Email Settings (self-serve). The effective
+# set is cached in-process; is_official_email() is sync so it reads the cache,
+# which is refreshed on every settings read and write-through on save.
+_CORE_EMAIL_DOMAINS = ("nishkajewellery.com", "morickapgroup.com")
+COMPANY_EMAIL_DOMAINS = _CORE_EMAIL_DOMAINS   # backward-compat alias
+_ALLOWED_DOMAINS: set = set(d.lower() for d in _CORE_EMAIL_DOMAINS)
+_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+
+def _normalize_domain(d) -> str:
+    return (d or "").strip().lower().lstrip("@")
+
+
+def _set_allowed_domains_cache(domains) -> None:
+    global _ALLOWED_DOMAINS
+    s = set(d.lower() for d in _CORE_EMAIL_DOMAINS)
+    for d in (domains or []):
+        nd = _normalize_domain(d)
+        if nd:
+            s.add(nd)
+    _ALLOWED_DOMAINS = s
+
+
+def get_allowed_email_domains() -> list:
+    """Effective allowed domains — core first (locked), then custom (sorted)."""
+    core = [d.lower() for d in _CORE_EMAIL_DOMAINS]
+    custom = sorted(d for d in _ALLOWED_DOMAINS if d not in core)
+    return core + custom
 
 
 def is_official_email(addr) -> bool:
     a = (addr or "").strip().lower()
-    return "@" in a and any(a.endswith("@" + d) for d in COMPANY_EMAIL_DOMAINS)
+    return "@" in a and any(a.endswith("@" + d) for d in _ALLOWED_DOMAINS)
 
 
 def official_email(user: dict) -> str:
@@ -157,6 +184,7 @@ def _default_settings() -> dict:
         "default_recipient": "javeed@nishkajewellery.com",
         "escalation_recipients": [],
         "security_mute_ids": [],
+        "allowed_email_domains": list(_CORE_EMAIL_DOMAINS),
         "updated_at": None,
         "updated_by": None,
     }
@@ -189,6 +217,7 @@ async def get_settings(force: bool = False) -> dict:
         return _CACHE["settings"]
     stored = await db.email_settings.find_one({"_id": "singleton"}, {})
     settings = _merge_with_defaults(stored or {})
+    _set_allowed_domains_cache(settings.get("allowed_email_domains"))
     _CACHE["settings"] = settings
     _CACHE["expires"] = now + _TTL
     return settings
@@ -251,6 +280,19 @@ async def save_settings(patch: dict, updated_by: str = "") -> dict:
         current["security_mute_ids"] = list(dict.fromkeys(
             str(x).strip() for x in raw if str(x).strip()
         ))
+
+    if "allowed_email_domains" in patch:
+        raw = patch.get("allowed_email_domains") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        core = [d.lower() for d in _CORE_EMAIL_DOMAINS]
+        cleaned = list(core)  # core domains are always present, never removable
+        for d in raw:
+            nd = _normalize_domain(d)
+            if nd and _DOMAIN_RE.match(nd) and nd not in cleaned:
+                cleaned.append(nd)
+        current["allowed_email_domains"] = cleaned
+        _set_allowed_domains_cache(cleaned)
 
     current["updated_at"] = datetime.now(timezone.utc).isoformat()
     current["updated_by"] = updated_by or "unknown"

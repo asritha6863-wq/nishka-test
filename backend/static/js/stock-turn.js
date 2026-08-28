@@ -1125,6 +1125,7 @@ function _stvScrapPanelHtml(scrap) {
       + '<td style="padding:8px 12px;text-align:right;font-weight:800;color:#9A3412">' + _stvFmtWt(r.gross_wt) + '</td>'
       + '<td data-testid="stv-scrap-fine-' + r.branch + '" style="padding:8px 12px;text-align:right;font-weight:700;color:#047857" title="Estimated pure gold (24K equivalent) = gross weight x karat/24. Net weight from the ERP is unreliable for scrap, so yield is estimated from the karat mix.">'
       + (r.fine_gold_est ? ('&#8776; ' + _stvFmtWt(r.fine_gold_est)) : '<span style="color:#CBD5E1">&mdash;</span>')
+      + (r.fine_gold_value_aed ? ('<div style="font-size:10px;color:#B45309;font-weight:700">&#8776; AED ' + Number(r.fine_gold_value_aed).toLocaleString() + '</div>') : '')
       + (r.unclassified_gross ? ('<div style="font-size:10px;color:#94A3B8;font-weight:400">+' + _stvFmtWt(r.unclassified_gross) + ' unmarked</div>') : '')
       + '</td>'
       + '<td style="padding:8px 12px;text-align:right;color:#475569">' + r.qty + ' pcs</td>'
@@ -1142,7 +1143,8 @@ function _stvScrapPanelHtml(scrap) {
   const isAdmin = (typeof currentUser !== 'undefined' && currentUser && ['superadmin', 'coo', 'chairman', 'md', 'hr'].indexOf((currentUser.role || '').toLowerCase()) >= 0);
   return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
     + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · tap <b>Send</b> to WhatsApp each store to push for melting</span>'
-    + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">'
+    + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
+    + (isAdmin ? ('<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#9A3412;font-weight:700" title="Your shop rate of the day for 24K gold (AED per gram). Used to value the estimated fine gold of scrap.">24K AED/g:<input id="stv-gold-rate" data-testid="stv-gold-rate-input" type="number" min="0" step="0.01" value="' + (scrap.gold_rate_24k || '') + '" style="width:80px;padding:4px 6px;border:1px solid #FDBA74;border-radius:6px;font-size:11px" /><button onclick="_stvSaveGoldRate()" data-testid="stv-gold-rate-save" style="padding:5px 9px;border:0;border-radius:6px;background:#B45309;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Set</button></span>') : '')
     + '<button onclick="_stvScrapSendAll()" data-testid="stv-scrap-sendall" style="padding:5px 12px;border:0;border-radius:6px;background:#25D366;color:#fff;font-size:11px;font-weight:800;cursor:pointer">Send All' + (waCount ? (' (' + waCount + ')') : '') + '</button>'
     + (isAdmin ? '<button onclick="_stvScrapNumbers()" data-testid="stv-scrap-numbers" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-address-book" style="margin-right:4px"></i>Numbers</button>' : '')
     + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
@@ -1156,6 +1158,21 @@ function _stvScrapPanelHtml(scrap) {
     + _stvScrapTrendHtml(scrap)) : '')
     + _stvOldJewelleryHtml(scrap)
     + '</div>';
+}
+
+// pt.211 — set the shop 'rate of the day' (24K AED/g) used to value scrap fine gold.
+async function _stvSaveGoldRate() {
+  const el = document.getElementById('stv-gold-rate');
+  if (!el) return;
+  const rate = parseFloat(el.value || '0') || 0;
+  const uid = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+  try {
+    const res = await fetch(API + '/sales-dashboard/stock-turn/gold-rate?rate_24k_aed_per_g=' + encodeURIComponent(rate) + '&updated_by=' + encodeURIComponent(uid), { method: 'PUT' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (typeof _stvLoad === 'function') { await _stvLoad(); }
+  } catch (e) {
+    alert('Could not save the gold rate: ' + e.message);
+  }
 }
 
 // pt.194 — Old / exchanged jewellery (product name has the word OLD) is pulled

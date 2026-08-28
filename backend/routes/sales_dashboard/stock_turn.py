@@ -3903,7 +3903,18 @@ async def list_scrap_snapshots(
     if not refresh:
         _shit = _ST_SCRAP_CACHE.get(_sck)
         if _shit and (_st_time.time() - _shit[0]) < _ST_REPORT_TTL:
-            return _shit[1]
+            # pt.211 — the gold 'rate of the day' is NOT part of the cache key, so
+            # recompute the AED melt values on the cached payload before returning;
+            # otherwise a rate change wouldn't reflect until the 5-min TTL expires.
+            _cached = _shit[1]
+            _gr = await _get_gold_rate_24k()
+            if _cached.get("gold_rate_24k") != _gr:
+                for _r in _cached.get("snapshots", []):
+                    _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gr) if _gr else None
+                for _r in _cached.get("latest", []):
+                    _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gr) if _gr else None
+                _cached["gold_rate_24k"] = _gr
+            return _cached
     q: Dict = {}
     if final is not None:
         q["branch"] = {"$in": [normalize_branch(x) for x in final]}
@@ -4076,7 +4087,13 @@ async def list_scrap_snapshots(
         ob["items"].sort(key=lambda x: (0 if x.get("stale") else 1, -(x.get("value") or 0)))
         old_jewellery.append(ob)
 
+    _gold_rate = await _get_gold_rate_24k()  # pt.211 — 24K AED/g rate of the day
+    for _r in rows:
+        _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gold_rate) if _gold_rate else None
+    for _r in latest_list:
+        _r["fine_gold_value_aed"] = round((_r.get("fine_gold_est") or 0) * _gold_rate) if _gold_rate else None
     payload = {"snapshots": rows, "latest": latest_list,
+               "gold_rate_24k": _gold_rate,
                "total": len(rows), "total_gross_wt": round(sum(r["gross_wt"] for r in rows), 3),
                "old_jewellery": old_jewellery,
                "old_total_gross_wt": round(sum(o["total_gross_wt"] for o in old_jewellery), 3),
@@ -4084,6 +4101,41 @@ async def list_scrap_snapshots(
                "old_stock_days": old_days, "old_stale_count": old_stale_count}
     _ST_SCRAP_CACHE[_sck] = (_st_time.time(), payload)
     return payload
+
+
+async def _get_gold_rate_24k() -> float:
+    """pt.211 — the shop 'rate of the day' (24K AED per gram) used to value scrap."""
+    doc = await db.app_settings.find_one({"key": "gold_rate"}, {"_id": 0})
+    try:
+        return float((doc or {}).get("rate_24k_aed_per_g") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+@router.get("/stock-turn/gold-rate")
+async def get_gold_rate():
+    doc = await db.app_settings.find_one({"key": "gold_rate"}, {"_id": 0})
+    return {
+        "rate_24k_aed_per_g": float((doc or {}).get("rate_24k_aed_per_g") or 0),
+        "updated_at": (doc or {}).get("updated_at"),
+        "updated_by": (doc or {}).get("updated_by"),
+    }
+
+
+@router.put("/stock-turn/gold-rate")
+async def put_gold_rate(rate_24k_aed_per_g: float = Query(...), updated_by: str = Query("")):
+    from datetime import datetime as _dt
+    rate = max(0.0, float(rate_24k_aed_per_g or 0))
+    await db.app_settings.update_one(
+        {"key": "gold_rate"},
+        {"$set": {"key": "gold_rate", "rate_24k_aed_per_g": rate,
+                  "updated_at": _dt.utcnow().isoformat(), "updated_by": (updated_by or "").strip()}},
+        upsert=True,
+    )
+    # pt.211 — the scrap/value/report caches embed AED melt values derived from this
+    # rate; invalidate them so the new 'rate of the day' reflects immediately.
+    _clear_stock_turn_cache()
+    return {"rate_24k_aed_per_g": rate}
 
 
 def _scrap_wa_message(r: dict) -> str:
@@ -4102,6 +4154,9 @@ def _scrap_wa_message(r: dict) -> str:
     ]
     if fine > 0:
         lines.append(f"• Est. fine gold (24K eq): {fine:,.3f} g")
+    val = float(r.get("fine_gold_value_aed") or 0)
+    if val > 0:
+        lines.append(f"• Est. value: AED {val:,.0f}")
     return "\n".join(lines) + "\n\nPlease push this old gold for melting this week. — Nishka"
 
 
@@ -4160,6 +4215,7 @@ async def scrap_whatsapp(
             "gross_wt": r.get("gross_wt"),
             "net_wt": r.get("net_wt"),
             "fine_gold_est": r.get("fine_gold_est"),
+            "fine_gold_value_aed": r.get("fine_gold_value_aed"),
             "unclassified_gross": r.get("unclassified_gross"),
             "fine_by_karat": r.get("fine_by_karat"),
             "qty": r.get("qty"),
@@ -4176,6 +4232,7 @@ async def scrap_whatsapp(
             "message": _scrap_wa_message(r),
         })
     return {"stores": stores, "count": len(stores),
+            "gold_rate_24k": data.get("gold_rate_24k"),
             "with_phone": sum(1 for s in stores if s["has_phone"])}
 
 

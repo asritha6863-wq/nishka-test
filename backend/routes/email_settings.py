@@ -8,6 +8,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from helpers.email_settings import (
     get_settings, save_settings, get_recent_log, log_send, normalize_phone_intl,
+    get_allowed_email_domains, _CORE_EMAIL_DOMAINS,
 )
 from database import db
 import logging
@@ -28,6 +29,29 @@ async def read_settings():
     out = dict(s)
     out["smtp"] = smtp
     return out
+
+
+# pt.211 — Self-serve allowed company email domains.
+@router.get("/allowed-domains")
+async def get_allowed_domains_api():
+    await get_settings()  # refreshes the in-process domain cache
+    core = [d.lower() for d in _CORE_EMAIL_DOMAINS]
+    alld = get_allowed_email_domains()
+    return {"core": core, "custom": [d for d in alld if d not in core], "all": alld}
+
+
+class AllowedDomainsPatch(BaseModel):
+    domains: List[str] = []
+    updated_by: Optional[str] = None
+
+
+@router.put("/allowed-domains")
+async def put_allowed_domains_api(payload: AllowedDomainsPatch):
+    await save_settings({"allowed_email_domains": payload.domains}, updated_by=payload.updated_by or "")
+    await get_settings(force=True)
+    core = [d.lower() for d in _CORE_EMAIL_DOMAINS]
+    alld = get_allowed_email_domains()
+    return {"core": core, "custom": [d for d in alld if d not in core], "all": alld}
 
 
 class SmtpPatch(BaseModel):

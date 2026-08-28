@@ -10,8 +10,17 @@ let _esDir = { employees: [], roles: [] };   // recipient directory
 let _esHealth = {};                          // per-scheduler last-send
 let _esDigest = null;                        // target_digest settings
 let _esGp = null;                            // gp_alert settings
-// pt.210 — official company-group domains allowed for automated mail.
-const _ES_OFFICIAL_RE = /@(nishkajewellery|morickapgroup)\.com$/i;
+let _esDomains = null;                        // {core, custom, all} allowed email domains
+
+// pt.211 — official-domain check reads the admin-managed allowed list.
+function _esIsOfficial(email) {
+  const s = String(email || '').toLowerCase().trim();
+  const at = s.lastIndexOf('@');
+  if (at < 0) return false;
+  const dom = s.slice(at + 1);
+  const list = (_esDomains && _esDomains.all && _esDomains.all.length) ? _esDomains.all : ['nishkajewellery.com', 'morickapgroup.com'];
+  return list.indexOf(dom) >= 0;
+}
 
 async function renderEmailSettings(c) {
   c.innerHTML = `
@@ -28,6 +37,7 @@ async function renderEmailSettings(c) {
       <div id="es-smtp-section"></div>
       <div id="es-schedulers-section" style="margin-top:24px"></div>
       <div id="es-escalation-section" style="margin-top:24px"></div>
+      <div id="es-domains-section" style="margin-top:24px"></div>
       <div id="es-digestgp-section" style="margin-top:24px"></div>
       <div id="es-security-mute-section" style="margin-top:24px"></div>
       <div id="es-log-section" style="margin-top:24px"></div>
@@ -37,13 +47,14 @@ async function renderEmailSettings(c) {
 }
 
 async function _esLoad() {
-  const [r1, r2, r3, r4, r5, r6] = await Promise.all([
+  const [r1, r2, r3, r4, r5, r6, r7] = await Promise.all([
     fetch(API + '/email-settings'),
     fetch(API + '/email-settings/log?limit=50'),
     fetch(API + '/email-settings/recipients-directory'),
     fetch(API + '/email-settings/scheduler-health'),
     fetch(API + '/target-digest/settings'),
     fetch(API + '/gp-alerts/settings'),
+    fetch(API + '/email-settings/allowed-domains'),
   ]);
   _esState = await r1.json();
   const log = await r2.json();
@@ -51,9 +62,11 @@ async function _esLoad() {
   try { _esHealth = await r4.json(); } catch (e) { _esHealth = {}; }
   try { _esDigest = await r5.json(); } catch (e) { _esDigest = {}; }
   try { _esGp = await r6.json(); } catch (e) { _esGp = {}; }
+  try { _esDomains = await r7.json(); } catch (e) { _esDomains = { core: [], custom: [], all: [] }; }
   _esRenderSmtp();
   _esRenderSchedulers();
   _esRenderEscalation();
+  _esRenderDomains();
   _esRenderDigestGp();
   _esRenderSecurityMute();
   _esRenderLog(log.rows || []);
@@ -123,8 +136,8 @@ function _esDgpAdd(kind) {
   if (!el) return;
   const v = (el.value || '').trim().replace(/,$/, '');
   if (!v) return;
-  if (!_ES_OFFICIAL_RE.test(v)) {
-    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Only official company addresses are allowed (@nishkajewellery.com or @morickapgroup.com).'; }
+  if (!_esIsOfficial(v)) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Only official company addresses are allowed (see Allowed Company Email Domains above).'; }
     return;
   }
   const s = _esDgpState(kind);
@@ -195,6 +208,76 @@ function escapeHtmlEs(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// pt.211 — Allowed Company Email Domains (self-serve). Core domains are locked.
+function _esRenderDomains() {
+  const host = document.getElementById('es-domains-section');
+  if (!host || !_esDomains) return;
+  const core = _esDomains.core || [];
+  const custom = _esDomains.custom || [];
+  const coreChips = core.map(d => '<span style="display:inline-flex;align-items:center;gap:4px;background:#F1F5F9;color:#475569;border:1px solid #E2E8F0;border-radius:12px;padding:3px 10px;font-size:12px;margin:3px" title="Core company domain — always allowed, cannot be removed">' + escapeHtmlEs(d) + ' &#128274;</span>').join('');
+  const customChips = custom.length
+    ? custom.map(d => '<span data-testid="es-domain-chip-' + escapeHtmlEs(d) + '" style="display:inline-flex;align-items:center;gap:4px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;border-radius:12px;padding:3px 9px;font-size:12px;margin:3px">' + escapeHtmlEs(d) + '<span data-testid="es-domain-remove-' + escapeHtmlEs(d) + '" onclick="_esDomainsRemove(\'' + escapeHtmlEs(d) + '\')" style="cursor:pointer;color:#DC2626;font-weight:700;font-size:15px;line-height:1;padding:0 2px">&times;</span></span>').join('')
+    : '<span style="font-size:12px;color:#9CA3AF;font-style:italic">No extra domains yet.</span>';
+  host.innerHTML = `
+    <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:18px" data-testid="es-domains-card">
+      <h3 style="margin:0 0 4px;font-size:15px;font-weight:700;color:#1E1B2E">🌐 Allowed Company Email Domains</h3>
+      <p style="color:#6B7280;font-size:12px;margin:0 0 12px">Only addresses on these domains count as official — used for employee Work Email, escalation recipients and automated-report recipients. The two core domains are locked; add or remove your own group domains freely.</p>
+      <div style="margin-bottom:8px">${coreChips}${customChips}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input type="text" id="es-domain-input" data-testid="es-domain-input" placeholder="e.g. mygroup.com" style="padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;flex:1;min-width:180px" onkeydown="if(event.key==='Enter'||event.key===','){event.preventDefault();_esDomainsAdd()}">
+        <button onclick="_esDomainsAdd()" data-testid="es-domain-add" style="padding:7px 14px;background:#475569;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Add</button>
+        <button onclick="_esDomainsSave()" data-testid="es-domain-save" style="padding:7px 14px;background:#9D174D;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save</button>
+      </div>
+      <div id="es-domain-msg" style="font-size:11px;margin-top:6px"></div>
+    </div>`;
+}
+
+function _esDomainsAdd() {
+  const el = document.getElementById('es-domain-input');
+  const msg = document.getElementById('es-domain-msg');
+  if (!el) return;
+  const v = (el.value || '').trim().toLowerCase().replace(/^@/, '').replace(/,$/, '');
+  if (!v) return;
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(v)) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Enter a valid domain like mygroup.com'; }
+    return;
+  }
+  _esDomains = _esDomains || { core: [], custom: [], all: [] };
+  const all = new Set([...(_esDomains.core || []), ...(_esDomains.custom || [])]);
+  if (!all.has(v)) {
+    _esDomains.custom = [...(_esDomains.custom || []), v];
+    _esDomains.all = [...(_esDomains.core || []), ...(_esDomains.custom || [])];
+  }
+  el.value = '';
+  _esRenderDomains();
+}
+
+function _esDomainsRemove(dom) {
+  if (!_esDomains) return;
+  _esDomains.custom = (_esDomains.custom || []).filter(d => d !== dom);
+  _esDomains.all = [...(_esDomains.core || []), ...(_esDomains.custom || [])];
+  _esRenderDomains();
+}
+
+async function _esDomainsSave() {
+  const msg = document.getElementById('es-domain-msg');
+  if (msg) { msg.style.color = '#6B7280'; msg.textContent = 'Saving…'; }
+  const domains = [...((_esDomains && _esDomains.core) || []), ...((_esDomains && _esDomains.custom) || [])];
+  try {
+    const uid = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+    const r = await fetch(API + '/email-settings/allowed-domains', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ domains: domains, updated_by: uid }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _esDomains = await r.json();
+    _esRenderDomains();
+    const m2 = document.getElementById('es-domain-msg');
+    if (m2) { m2.style.color = '#059669'; m2.textContent = 'Saved — ' + ((_esDomains.all || []).length) + ' domain(s) allowed.'; }
+  } catch (e) {
+    if (msg) { msg.style.color = '#DC2626'; msg.textContent = 'Save failed: ' + e.message; }
+  }
+}
+
 // pt.174 — Escalation Recipients: who gets CRM-escalation + security-spike mail.
 function _esRenderEscalation() {
   const host = document.getElementById('es-escalation-section');
@@ -216,7 +299,7 @@ function _esRenderEscalation() {
 async function _esSaveEscalation() {
   const raw = (document.getElementById('es-escalation-input').value || '');
   const list = raw.split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
-  const bad = list.filter(e => !_ES_OFFICIAL_RE.test(e));
+  const bad = list.filter(e => !_esIsOfficial(e));
   const msg = document.getElementById('es-escalation-msg');
   msg.style.color = '#6B7280'; msg.textContent = 'Saving…';
   try {

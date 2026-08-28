@@ -352,6 +352,12 @@ async def startup_db_client():
     try:
         await client.admin.command('ping')
         logger.info("MongoDB connection established successfully")
+        # pt.211 — prime the allowed-email-domains cache for sync validators.
+        try:
+            from helpers.email_settings import get_settings as _es_prime
+            await _es_prime(force=True)
+        except Exception as _e:
+            logger.warning(f"[email-domains] cache prime skipped: {_e}")
         # Auto-seed master data if empty
         from routes.masters import seed_masters
         try:
