@@ -34,6 +34,20 @@ const MANUAL_SECTIONS = [
     `,
   },
   {
+    id: 'whats-new', part: 'intro', title: "What's New",
+    html: `
+      <p class="m-muted">Recent updates to Nishka One — newest first.</p>
+      <div class="m-changelog">
+        <div class="m-cl"><span class="m-cl-date">Jun 2026</span><div><strong>This manual.</strong> A searchable, printable guide to every module — now also opens from a <em>Manual / Help</em> link in the phone app, and shows each person only the modules they use.</div></div>
+        <div class="m-cl"><span class="m-cl-date">Jun 2026</span><div><strong>Dynamic branches.</strong> Add a store in Branch Management and it works everywhere instantly — reports, stock and Excel name-matching — with no developer needed.</div></div>
+        <div class="m-cl"><span class="m-cl-date">Jun 2026</span><div><strong>"Matches Excel" badge.</strong> The Gross-Profit card shows a green ✓ when the reported profit (including reclaimed barcodes) reconciles 1:1 with the raw Excel upload.</div></div>
+        <div class="m-cl"><span class="m-cl-date">Jun 2026</span><div><strong>Per-store gold rates + change log.</strong> Each store can hold its own daily 24K rate (or use the default); every change is logged with who &amp; when.</div></div>
+        <div class="m-cl"><span class="m-cl-date">Jun 2026</span><div><strong>Scrap on the phone's Value Turn.</strong> The Scrap &amp; Dust card and its AED melt value now appear in the mobile Value Turn view, matching the web portal.</div></div>
+      </div>
+      <p class="m-muted" style="font-size:11px">Older changes are tracked in the technical changelog.</p>
+    `,
+  },
+  {
     id: 'roles-privacy', part: 'intro', title: 'Roles & Privacy Model',
     html: `
       <p>Every person has a <strong>role</strong> and a <strong>branch scope</strong>. Together they decide what data is visible.</p>
@@ -427,6 +441,79 @@ const MANUAL_SECTIONS = [
   },
 ];
 
+/* ------------------------------------- Per-role access + module screenshots */
+
+// Which portal module(s) each Part-1 section documents. A viewer sees the
+// section if they can see any of those modules (mirrors the sidebar), or if
+// they're an admin. Sections not listed here (intro) are shown to everyone;
+// all Part-2 (tech) sections are admin/developer only.
+const MANUAL_ACCESS = {
+  'ops-stock-turn': ['stock-turn'],
+  'ops-scrap': ['stock-turn'],
+  'ops-sales-gp': ['sales-analysis'],
+  'ops-dashboard-leaderboard': ['sales-dashboard', 'store-ranking', 'scores'],
+  'ops-crm': ['crm-admin'],
+  'ops-hr': ['users', 'team-assignment', 'hr-scheduler', 'scores'],
+  'ops-walkins': ['walkins-admin'],
+  'ops-nudges': ['email-settings', 'notification-center', 'scheduled-reports'],
+  'ops-incentives': ['incentive-settings', 'incentive-pool', 'incentive-calculator'],
+  'ops-tickets': ['ticket-dashboard', 'helpdesk-settings'],
+  'ops-security': ['security-log', 'login-audit', 'trusted-devices-admin'],
+  'ops-branches': ['branches-admin'],
+};
+
+// One illustrative screenshot per section (prepended to the body). onerror hides
+// any that haven't been captured yet, so the manual never breaks.
+const MANUAL_SHOTS = {
+  'getting-started': { src: 'manual-mobile-home.png', cap: 'The phone app — where directors and sales staff work day-to-day.' },
+  'ops-dashboard-leaderboard': { src: 'manual-sales-dashboard.png', cap: 'Sales Dashboard — KPIs, targets and the leaderboard.' },
+  'ops-crm': { src: 'manual-crm.png', cap: 'CRM — customer contacts, occasions and wishes.' },
+  'ops-hr': { src: 'manual-hr.png', cap: 'Employee Management — staff records, roles and branches.' },
+  'ops-walkins': { src: 'manual-walkins.png', cap: 'Walk-Ins Admin — footfall, bills and conversion.' },
+  'ops-incentives': { src: 'manual-incentives.png', cap: 'Incentive Settings — the slabs that turn performance into payouts.' },
+  'ops-tickets': { src: 'manual-tickets.png', cap: 'Ticketing Dashboard — internal support requests.' },
+  'ops-security': { src: 'manual-security.png', cap: 'Security Log — screenshot attempts and security events.' },
+  'ops-branches': { src: 'manual-branches.png', cap: 'Branch Management — the master list of stores.' },
+};
+
+const _MANUAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'it'];
+let _manualShowAll = false;      // "Show all modules" toggle (portal)
+
+// True if THIS viewer may see a section. Works in the portal (uses currentUser +
+// canSeeModule) and in standalone/mobile mode (uses ?role=/?admin=/?modules=).
+function _manualCanSee(section) {
+  if (_manualShowAll) return true;
+  const standalone = (typeof window !== 'undefined' && window.__MANUAL_STANDALONE__);
+  if (standalone) {
+    const p = new URLSearchParams(location.search);
+    const isAdmin = p.get('all') === '1' || p.get('admin') === '1'
+      || _MANUAL_ADMIN_ROLES.indexOf((p.get('role') || '').toLowerCase()) >= 0;
+    if (section.part === 'intro') return true;
+    if (section.part === 'tech') return isAdmin;
+    if (isAdmin) return true;
+    const mods = (p.get('modules') || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!mods.length) return true;              // no filter → show all how-to
+    const acc = MANUAL_ACCESS[section.id];
+    if (!acc) return true;
+    return acc.some(function (k) { return mods.indexOf(k) >= 0; });
+  }
+  // Portal mode.
+  const cu = (typeof currentUser !== 'undefined') ? currentUser : null;
+  const isAdmin = !!(cu && (cu.is_admin === true || _MANUAL_ADMIN_ROLES.indexOf((cu.role || '').toLowerCase()) >= 0));
+  if (section.part === 'intro') return true;
+  if (section.part === 'tech') return isAdmin;
+  if (isAdmin) return true;
+  const acc = MANUAL_ACCESS[section.id];
+  if (!acc) return true;
+  if (typeof canSeeModule === 'function') return acc.some(function (k) { return canSeeModule(k); });
+  return true;
+}
+
+function _manualToggleAll(on) {
+  _manualShowAll = !!on;
+  if (window.__manualContainer) renderManual(window.__manualContainer);
+}
+
 /* -------------------------------------------------------- Render + search */
 
 function _manualPartMeta(part) {
@@ -441,7 +528,7 @@ function _manualToc() {
   let html = '';
   ['intro', 'ops', 'tech'].forEach(function (part) {
     const meta = _manualPartMeta(part);
-    const items = MANUAL_SECTIONS.filter(function (s) { return s.part === part; });
+    const items = MANUAL_SECTIONS.filter(function (s) { return s.part === part && _manualCanSee(s); });
     if (!items.length) return;
     html += '<div class="m-toc-group" style="border-left:3px solid ' + meta.color + '">'
       + '<div class="m-toc-head" style="color:' + meta.color + '">' + meta.label + '</div>';
@@ -457,14 +544,17 @@ function _manualBody() {
   let html = '';
   let lastPart = null;
   MANUAL_SECTIONS.forEach(function (s) {
+    if (!_manualCanSee(s)) return;
     if (s.part !== lastPart) {
       const meta = _manualPartMeta(s.part);
       html += '<h2 class="m-part" style="color:' + meta.color + ';border-color:' + meta.color + '">' + meta.label + '</h2>';
       lastPart = s.part;
     }
+    const shot = MANUAL_SHOTS[s.id];
+    const shotHtml = shot ? ('<img class="m-shot" src="/api/portal-assets/img/' + shot.src + '" onerror="this.style.display=\'none\';var c=this.nextSibling;if(c&&c.className===\'m-cap\')c.style.display=\'none\'" alt="' + s.title + '"><div class="m-cap">' + shot.cap + '</div>') : '';
     html += '<section class="m-sec" id="m-sec-' + s.id + '" data-title="' + s.title.toLowerCase() + '">'
       + '<h3 class="m-sec-title">' + s.title + '</h3>'
-      + '<div class="m-sec-body">' + s.html + '</div></section>';
+      + '<div class="m-sec-body">' + shotHtml + s.html + '</div></section>';
   });
   return html;
 }
@@ -509,12 +599,16 @@ function _manualPrint() {
     .m-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700}
     .m-shot{max-width:100%;border:1px solid #e5e7eb;border-radius:8px;margin:8px 0;display:block} .m-cap{font-size:10.5px;color:#6b7280;margin:-2px 0 10px}
     .m-muted{color:#6b7280} section{page-break-inside:avoid}
+    .m-changelog{border-left:2px solid #f1d0da;padding-left:12px} .m-cl{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #e5e7eb;font-size:11.5px} .m-cl-date{flex:0 0 60px;font-weight:700;color:#C04365}
   `;
   let body = '<h1>Nishka One — Operations &amp; Technical Manual</h1><p class="sub">' + MANUAL_VERSION + ' · Print with your browser to save as PDF.</p>';
   let lastPart = null;
   MANUAL_SECTIONS.forEach(function (s) {
+    if (!_manualCanSee(s)) return;
     if (s.part !== lastPart) { body += '<h2>' + _manualPartMeta(s.part).label + '</h2>'; lastPart = s.part; }
-    body += '<h3>' + s.title + '</h3>' + s.html;
+    const shot = MANUAL_SHOTS[s.id];
+    const shotHtml = shot ? ('<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + shot.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">' + shot.cap + '</div>') : '';
+    body += '<h3>' + s.title + '</h3>' + shotHtml + s.html;
   });
   w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Nishka One Manual</title><style>' + css + '</style></head><body>' + body + '</body></html>');
   w.document.close();
@@ -522,6 +616,7 @@ function _manualPrint() {
 }
 
 function renderManual(container) {
+  window.__manualContainer = container;
   const styleId = 'manual-style';
   if (!document.getElementById(styleId)) {
     const st = document.createElement('style');
@@ -552,19 +647,26 @@ function renderManual(container) {
       #manual-root .m-shot{max-width:100%;border:1px solid #e5e7eb;border-radius:10px;margin:10px 0;display:block}
       #manual-root .m-cap{font-size:11px;color:#94a3b8;margin:-4px 0 8px}
       #manual-root .m-muted{color:#64748b}
+      #manual-root .m-changelog{border-left:2px solid #f1d0da;margin:6px 0 4px;padding-left:14px}
+      #manual-root .m-cl{display:flex;gap:12px;padding:8px 0;border-bottom:1px dashed #eef0f4}
+      #manual-root .m-cl:last-child{border-bottom:0}
+      #manual-root .m-cl-date{flex:0 0 66px;font-size:11px;font-weight:800;color:#C04365}
+      #manual-root .m-cl div{font-size:13px;color:#374151}
       @media(max-width:900px){#manual-root{flex-direction:column}#manual-root .m-toc{position:static;flex:none;max-height:none;width:100%}}
     `;
     document.head.appendChild(st);
   }
 
   container.innerHTML =
-    '<div class="card" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
+    '<div style="background:#fff;border:1px solid #eef0f4;border-radius:12px;padding:14px 16px;margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
     + '<div style="flex:1;min-width:220px">'
     + '<div style="font-size:20px;font-weight:800;color:#1A1A2E">Nishka One — Manual &amp; Help</div>'
     + '<div style="font-size:12px;color:#94a3b8">' + MANUAL_VERSION + ' · everything the app does, in one place.</div>'
     + '</div>'
     + '<input id="m-search" data-testid="manual-search" placeholder="Search the manual… (e.g. gold rate, GP, walk-ins)" oninput="_manualSearch(this.value)" '
-    + 'style="flex:1;min-width:220px;padding:9px 12px;border:1px solid #E2E8F0;border-radius:9px;font-size:13px">'
+    + 'style="flex:1;min-width:200px;padding:9px 12px;border:1px solid #E2E8F0;border-radius:9px;font-size:13px">'
+    + '<label data-testid="manual-showall" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#475569;cursor:pointer;white-space:nowrap">'
+    + '<input type="checkbox" ' + (_manualShowAll ? 'checked' : '') + ' onchange="_manualToggleAll(this.checked)"> Show all modules</label>'
     + '<button data-testid="manual-print-btn" onclick="_manualPrint()" style="padding:9px 16px;border:0;border-radius:9px;background:#C04365;color:#fff;font-weight:700;font-size:13px;cursor:pointer"><i class="fa fa-print" style="margin-right:6px"></i>Print / Save as PDF</button>'
     + '</div>'
     + '<div id="manual-root">'

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
+import * as WebBrowser from 'expo-web-browser';
 import Colors from '../../constants/Colors';
 
 export default function Profile() {
@@ -76,6 +77,16 @@ export default function Profile() {
       input.click();
     }
   };
+
+  // pt.215 — open the in-app Manual/Help (standalone page), filtered to this
+  // person's role so they don't see admin-only/technical sections.
+  const openManual = useCallback(async () => {
+    const base = api.defaults.baseURL || '';
+    const role = (user?.role || '').toLowerCase();
+    const admin = (['superadmin', 'coo', 'chairman', 'md', 'it'].includes(role) || (user as any)?.is_admin) ? '1' : '0';
+    const url = `${base}/manual?role=${encodeURIComponent(role)}&admin=${admin}`;
+    try { await WebBrowser.openBrowserAsync(url); } catch (e) { /* ignore */ }
+  }, [user]);
 
   const performLogout = async () => {
     try {
@@ -310,6 +321,16 @@ export default function Profile() {
               <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
             
+            <TouchableOpacity 
+              style={styles.menuItem}
+              onPress={openManual}
+              data-testid="user-manual-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>M</Text></View>
+              <Text style={styles.menuItemText}>User Manual</Text>
+              <Text style={styles.chevron}>{'>'}</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity 
               style={[styles.menuItem, { borderBottomWidth: 0 }]}
               onPress={() => router.push('/faq')}

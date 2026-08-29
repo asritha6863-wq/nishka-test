@@ -668,6 +668,16 @@ async def serve_portal_js(filename: str):
 # Serve portal images (e.g. dirham.png) via the same prefix
 _portal_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "img")
 
+# pt.215 — standalone Manual page (no portal login needed). Powers the mobile
+# app's "Manual / Help" link and doubles as a printable/shareable document.
+# Per-role filtering via query params: ?role=&admin=1&modules=key1,key2&all=1
+@app.get("/api/manual", include_in_schema=False)
+async def serve_manual_page():
+    _manual_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "manual.html")
+    if os.path.exists(_manual_html):
+        return FileResponse(_manual_html, headers={"Cache-Control": "no-cache"})
+    raise HTTPException(status_code=404, detail="Manual not found")
+
 @app.get("/api/portal-assets/img/{filename}", include_in_schema=False)
 async def serve_portal_image(filename: str):
     file_path = os.path.join(_portal_img_dir, filename)
