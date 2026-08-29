@@ -678,6 +678,39 @@ async def serve_manual_page():
         return FileResponse(_manual_html, headers={"Cache-Control": "no-cache"})
     raise HTTPException(status_code=404, detail="Manual not found")
 
+
+# pt.216 — Manual usage analytics: track which sections staff open most.
+@app.post("/api/manual/track", include_in_schema=False)
+async def manual_track(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    section = str((payload or {}).get("section") or "").strip()[:80]
+    role = str((payload or {}).get("role") or "").strip()[:40].lower()
+    if not section:
+        return {"ok": False}
+    from database import db as _db
+    from datetime import datetime, timezone
+    update = {
+        "$inc": {"count": 1},
+        "$set": {"last_viewed": datetime.now(timezone.utc).isoformat()},
+        "$setOnInsert": {"section": section},
+    }
+    if role:
+        update["$inc"]["roles." + role.replace(".", "_")] = 1
+    await _db.manual_analytics.update_one({"section": section}, update, upsert=True)
+    return {"ok": True}
+
+
+@app.get("/api/manual/analytics", include_in_schema=False)
+async def manual_analytics():
+    from database import db as _db
+    rows = []
+    async for r in _db.manual_analytics.find({}, {"_id": 0}).sort("count", -1).limit(200):
+        rows.append(r)
+    return {"sections": rows, "total": sum(r.get("count", 0) for r in rows)}
+
 @app.get("/api/portal-assets/img/{filename}", include_in_schema=False)
 async def serve_portal_image(filename: str):
     file_path = os.path.join(_portal_img_dir, filename)

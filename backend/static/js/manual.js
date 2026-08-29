@@ -29,8 +29,6 @@ const MANUAL_SECTIONS = [
         </ul>
       </div>
       <p class="m-muted">This manual has two parts. <strong>Part 1 — How to use</strong> is plain-English, step-by-step, for everyday staff. <strong>Part 2 — Technical reference</strong> is for developers (APIs, database, files, rules). Use the search box at the top to jump to anything.</p>
-      <img class="m-shot" src="/api/portal-assets/img/manual-portal.png" onerror="this.style.display='none'" alt="Admin Portal overview">
-      <div class="m-cap">The Admin Portal — modules are listed in the left sidebar; each opens in the main panel.</div>
     `,
   },
   {
@@ -91,8 +89,6 @@ const MANUAL_SECTIONS = [
     html: `
       <p><strong>What it is:</strong> shows how fast each store's inventory is selling, by category. A high "turn" means stock is moving; a low turn means it's sitting.</p>
       <p><strong>Who uses it:</strong> directors (their store) and leadership/admins (all stores). Open it from the sidebar → <em>Stock Turn</em>, or on the phone under the director tools.</p>
-      <img class="m-shot" src="/api/portal-assets/img/manual-stock-turn.png" onerror="this.style.display='none'" alt="Stock Turn">
-      <div class="m-cap">Stock Turn — each branch card breaks down turn by category with a colour band (green = healthy, amber = slow, red = dead/overstocked).</div>
 
       <h4>Two ways to look at turn</h4>
       <ul>
@@ -125,8 +121,6 @@ const MANUAL_SECTIONS = [
     id: 'ops-scrap', part: 'ops', title: 'Scrap & Dust + Gold Rates',
     html: `
       <p><strong>What it is:</strong> "Scrap &amp; Dust" is the old / exchanged gold each store is holding for melting. It is tracked <em>separately</em> and is <strong>never</strong> counted in stock turn. The panel estimates the pure gold in that scrap and its AED melt value.</p>
-      <img class="m-shot" src="/api/portal-assets/img/manual-value-scrap.png" onerror="this.style.display='none'" alt="Scrap & Dust panel with gold rate column">
-      <div class="m-cap">The Scrap &amp; Dust panel — estimated fine gold (24K eq) and its AED value per store, with a per-store 24K rate column.</div>
 
       <h4>Estimated Fine Gold (24K)</h4>
       <p>ERP net-weight for scrap is unreliable, so the app estimates the pure gold from the <em>karat mix × gross weight</em> (e.g. 22K contributes 22/24 of its gross). "Unmarked" grams (no karat) are shown separately.</p>
@@ -151,8 +145,6 @@ const MANUAL_SECTIONS = [
     id: 'ops-sales-gp', part: 'ops', title: 'Sales Analysis & Gross Profit',
     html: `
       <p><strong>What it is:</strong> upload the daily/period sales Excel and get sales, gross profit, margins, and per-salesperson / per-branch breakdowns. Open <em>Sales Analysis</em> in the sidebar.</p>
-      <img class="m-shot" src="/api/portal-assets/img/manual-sales-gp.png" onerror="this.style.display='none'" alt="Sales Analysis Gross Profit card">
-      <div class="m-cap">The Gross Profit summary card. The small line under it shows the Excel-match status.</div>
 
       <h4>Uploading</h4>
       <ol>
@@ -295,6 +287,48 @@ const MANUAL_SECTIONS = [
     `,
   },
 
+  {
+    id: 'ops-ai', part: 'ops', title: 'Ask Nishka (AI Assistant)',
+    html: `
+      <p><strong>What it is:</strong> a built-in assistant you can chat with in plain English. Ask about performance, sales, walk-ins, incentives or a colleague, and it answers from <em>live data</em> — always within the branches you're allowed to see. Open <em>Ask Nishka</em> from the phone home screen.</p>
+      <h4>How to use</h4>
+      <ol>
+        <li>Type a question the way you'd say it out loud, then tap send.</li>
+        <li>It replies with the numbers plus a short, plain explanation.</li>
+        <li>Your recent questions are saved so you can tap to re-run them.</li>
+      </ol>
+      <h4>Things you can ask</h4>
+      <ul>
+        <li>"Who are the top performers this month?"</li>
+        <li>"Walk-ins today at HAMDAN" · "Yesterday's sales"</li>
+        <li>"What's my incentive so far?" · "How is BARSHA doing this month?"</li>
+        <li>"Show me &lt;staff name&gt;'s numbers"</li>
+      </ul>
+      <div class="m-callout m-tip"><strong>Tips:</strong> be specific — name a store and a month for the sharpest answer. It only answers about data your role can see, and it's fair-use rate-limited.</div>
+      <div class="m-callout m-warn">It's an AI helper — for anything you'll act on financially, double-check against the dashboards.</div>
+    `,
+  },
+  {
+    id: 'ops-sop', part: 'ops', title: 'SOP Platform (Procedures & Checklists)',
+    html: `
+      <p><strong>What it is:</strong> the "how we do things" library — your Standard Operating Procedures. Each role/designation is automatically assigned the SOPs that apply to it, plus any daily checklists. Open <em>SOPs</em> from the phone tab bar.</p>
+      <h4>For staff</h4>
+      <ol>
+        <li>Open <strong>SOPs</strong> to see the procedures assigned to you and today's checklist.</li>
+        <li>Tap one to read it.</li>
+        <li><strong>Acknowledge</strong> that you've read it — this is recorded for compliance.</li>
+      </ol>
+      <h4>For HR / managers</h4>
+      <ul>
+        <li><strong>Create / edit</strong> SOPs and route them through a <strong>submit → approve</strong> workflow.</li>
+        <li><strong>Assign by role/designation</strong> using the assignment matrix, so the right people get the right SOPs.</li>
+        <li><strong>Acknowledgement reports</strong> show who has and hasn't read each SOP.</li>
+        <li><strong>Knowledge Base:</strong> upload documents/PDFs — they're turned into searchable, department-scoped SOPs with a draft → review → publish flow.</li>
+      </ul>
+      <div class="m-callout m-tip"><strong>Tip:</strong> use the acknowledgement report before an audit to prove every staff member has read the required procedures.</div>
+    `,
+  },
+
   /* ------------------------------------------- PART 2 — TECHNICAL REFERENCE */
   {
     id: 'tech-architecture', part: 'tech', title: 'Architecture & Stack',
@@ -414,6 +448,29 @@ const MANUAL_SECTIONS = [
     `,
   },
   {
+    id: 'tech-ai-sop', part: 'tech', title: 'Technical — Ask Nishka AI & SOP Platform',
+    html: `
+      <h4>Ask Nishka (AI)</h4>
+      <p><strong>Files:</strong> <code>routes/ai_search.py</code>, <code>frontend/app/ai-search.tsx</code>.</p>
+      <ul>
+        <li><code>POST /api/ai-search/ask</code> — the LLM (Emergent LLM key) parses the question into an <em>intent</em> + spec, then runs the matching data query: top performers, branch performance, walk-ins, daily sales, employee incentive, employee lookup. Answers are composed from real data and constrained to the caller's branch scope; per-user rate-limited.</li>
+        <li><code>GET /api/ai-search/recent</code> — recent questions for the user.</li>
+        <li>Requires <code>EMERGENT_AVAILABLE</code> + <code>EMERGENT_LLM_KEY</code>; returns a clear message if the assistant is unavailable.</li>
+      </ul>
+      <h4>SOP Platform</h4>
+      <p><strong>Files:</strong> <code>routes/sops.py</code>, <code>routes/sop_knowledge_base.py</code>; <code>frontend/app/(tabs)/sops.tsx</code>, <code>app/sop-kb/*</code>, <code>app/hr/sop-*.tsx</code>.</p>
+      <table class="m-tbl"><tbody>
+        <tr><td><code>GET /api/sops</code>, <code>/sops/{code}</code></td><td>List / fetch SOPs.</td></tr>
+        <tr><td><code>GET /sops/assignment-matrix</code>, <code>PUT /sops/{code}/assignments</code></td><td>Role/designation → SOP mapping.</td></tr>
+        <tr><td><code>GET /sops/for-employee/{id}</code></td><td>SOPs + daily checklist for a person.</td></tr>
+        <tr><td><code>POST /sops/submit-for-approval</code>, <code>/sops/approval-action</code>, <code>GET /sops/pending-approvals/{id}</code></td><td>Draft → approve workflow.</td></tr>
+        <tr><td><code>POST /sops/acknowledge</code>, <code>GET /sops/{code}/acknowledgment-report</code></td><td>Read-acknowledgement + compliance report.</td></tr>
+        <tr><td><code>GET /kb/search</code>, <code>POST /kb/upload-batch</code>, <code>/kb/upload-doc</code>, <code>/kb/sop/{id}/publish</code></td><td>Knowledge Base: upload docs/PDFs → searchable, department-scoped SOPs (draft → review → publish).</td></tr>
+      </tbody></table>
+      <p><strong>Collections:</strong> <code>sops</code> and related assignment/acknowledgement stores; KB document store.</p>
+    `,
+  },
+  {
     id: 'tech-integrations', part: 'tech', title: 'Technical — Integrations',
     html: `
       <table class="m-tbl">
@@ -465,15 +522,46 @@ const MANUAL_ACCESS = {
 // One illustrative screenshot per section (prepended to the body). onerror hides
 // any that haven't been captured yet, so the manual never breaks.
 const MANUAL_SHOTS = {
+  'overview': { src: 'manual-portal.png', cap: 'The Admin Portal — modules are listed in the left sidebar; each opens in the main panel.' },
   'getting-started': { src: 'manual-mobile-home.png', cap: 'The phone app — where directors and sales staff work day-to-day.' },
+  'ops-stock-turn': { src: 'manual-stock-turn.png', cap: 'Stock Turn — each branch card breaks turn down by category with a colour band (green healthy · amber slow · red dead/overstocked).' },
+  'ops-scrap': { src: 'manual-value-scrap.png', cap: 'The Scrap & Dust panel — estimated fine gold (24K eq) and AED value per store, with a per-store 24K rate column.' },
+  'ops-sales-gp': { src: 'manual-sales-gp.png', cap: 'The Gross Profit card — the line under it shows the Excel-match status.' },
   'ops-dashboard-leaderboard': { src: 'manual-sales-dashboard.png', cap: 'Sales Dashboard — KPIs, targets and the leaderboard.' },
   'ops-crm': { src: 'manual-crm.png', cap: 'CRM — customer contacts, occasions and wishes.' },
   'ops-hr': { src: 'manual-hr.png', cap: 'Employee Management — staff records, roles and branches.' },
   'ops-walkins': { src: 'manual-walkins.png', cap: 'Walk-Ins Admin — footfall, bills and conversion.' },
+  'ops-ai': { src: 'manual-ai.png', cap: 'Ask Nishka — chat in plain English; answers come from live, scoped data.' },
+  'ops-sop': { src: 'manual-sop.png', cap: 'SOP Platform — procedures assigned by role, with checklists and acknowledgements.' },
   'ops-incentives': { src: 'manual-incentives.png', cap: 'Incentive Settings — the slabs that turn performance into payouts.' },
   'ops-tickets': { src: 'manual-tickets.png', cap: 'Ticketing Dashboard — internal support requests.' },
   'ops-security': { src: 'manual-security.png', cap: 'Security Log — screenshot attempts and security events.' },
   'ops-branches': { src: 'manual-branches.png', cap: 'Branch Management — the master list of stores.' },
+};
+
+// pt.216 — numbered ①②③ callouts drawn OVER a section's screenshot (percent
+// coordinates) plus a matching legend. Best-effort positions per fixed image.
+const MANUAL_CALLOUTS = {
+  'ops-scrap': [
+    { n: 1, x: 61.5, y: 11.3, label: 'Per-store 24K rate — type a rate and press Set (blank = use the default)' },
+    { n: 2, x: 60, y: 14.5, label: 'Effective rate & source — shows "store" if overridden, else "default"' },
+    { n: 3, x: 54.5, y: 10.6, label: 'AED melt value of that store\'s fine gold at the current rate' },
+    { n: 4, x: 82.5, y: 10.6, label: 'Send nudges the store to melt · Clear removes scrap once melted' },
+  ],
+  'ops-sales-gp': [
+    { n: 1, x: 24.5, y: 53.5, label: 'Gross Profit for the selected period — Gold + Diamond combined' },
+    { n: 2, x: 24.5, y: 57.8, label: 'Matches Excel — green ✓ when it reconciles 1:1 with the raw upload' },
+  ],
+  'getting-started': [
+    { n: 1, x: 25, y: 68, label: 'Module cards — tap to open a tool (Ask Nishka, SOPs, Sales…)' },
+    { n: 2, x: 50, y: 97, label: 'Bottom tabs — Home · My Incentives · Sales · Team · Admin · Profile' },
+  ],
+};
+
+// pt.216 — animated GIF walkthroughs for the trickiest flows.
+const MANUAL_VIDEOS = {
+  'ops-scrap': { src: 'manual-vid-goldrate.gif', cap: 'Walkthrough: setting the daily 24K rate (default + a store override).' },
+  'ops-sales-gp': { src: 'manual-vid-reclaim.gif', cap: 'Walkthrough: reviewing GP exclusions to reconcile with Excel.' },
 };
 
 const _MANUAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'it'];
@@ -514,6 +602,66 @@ function _manualToggleAll(on) {
   if (window.__manualContainer) renderManual(window.__manualContainer);
 }
 
+/* ------------------------------------------------- Usage analytics (pt.216) */
+
+const _manualTracked = {};
+function _manualRole() {
+  const cu = (typeof currentUser !== 'undefined') ? currentUser : null;
+  if (cu && cu.role) return String(cu.role).toLowerCase();
+  if (typeof window !== 'undefined' && window.__MANUAL_STANDALONE__) {
+    try { return (new URLSearchParams(location.search).get('role') || '').toLowerCase(); } catch (e) { return ''; }
+  }
+  return '';
+}
+function _manualIsAdmin() {
+  if (typeof window !== 'undefined' && window.__MANUAL_STANDALONE__) {
+    const p = new URLSearchParams(location.search);
+    return p.get('admin') === '1' || p.get('all') === '1' || _MANUAL_ADMIN_ROLES.indexOf((p.get('role') || '').toLowerCase()) >= 0;
+  }
+  const cu = (typeof currentUser !== 'undefined') ? currentUser : null;
+  return !!(cu && (cu.is_admin === true || _MANUAL_ADMIN_ROLES.indexOf((cu.role || '').toLowerCase()) >= 0));
+}
+function _manualTrack(section) {
+  if (!section || _manualTracked[section]) return;
+  _manualTracked[section] = true;
+  try {
+    fetch('/api/manual/track', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: section, role: _manualRole() }), keepalive: true,
+    });
+  } catch (e) { /* non-blocking */ }
+}
+function _manualTitle(id) {
+  const s = MANUAL_SECTIONS.filter(function (x) { return x.id === id; })[0];
+  return s ? s.title : id;
+}
+async function _manualInsights() {
+  let data = { sections: [], total: 0 };
+  try {
+    const r = await fetch('/api/manual/analytics');
+    if (r.ok) data = await r.json();
+  } catch (e) { /* ignore */ }
+  const old = document.getElementById('m-insights-dialog');
+  if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'm-insights-dialog';
+  ov.setAttribute('data-testid', 'manual-insights-dialog');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
+  const max = (data.sections[0] && data.sections[0].count) || 1;
+  const rows = data.sections.length ? data.sections.map(function (s) {
+    const pct = Math.max(4, Math.round((s.count / max) * 100));
+    return '<div style="margin:7px 0"><div style="display:flex;justify-content:space-between;font-size:12px;color:#334155"><span>' + _manualTitle(s.section) + '</span><b>' + s.count + '</b></div>'
+      + '<div style="height:8px;background:#f1f5f9;border-radius:6px;overflow:hidden"><div style="width:' + pct + '%;height:100%;background:#C04365"></div></div></div>';
+  }).join('') : '<div style="padding:16px;text-align:center;color:#94a3b8">No views recorded yet.</div>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:80vh;overflow:auto;padding:20px;box-sizing:border-box">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0;font-size:16px;color:#1A1A2E"><i class="fa fa-chart-simple" style="color:#C04365"></i> Manual usage — most opened</h3>'
+    + '<button onclick="document.getElementById(\'m-insights-dialog\').remove()" data-testid="manual-insights-close" style="border:0;background:#F1F5F9;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;color:#475569">Close</button></div>'
+    + '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px">' + (data.total || 0) + ' section opens tracked · shows what staff read most.</div>'
+    + rows + '</div>';
+  ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
+
 /* -------------------------------------------------------- Render + search */
 
 function _manualPartMeta(part) {
@@ -540,6 +688,31 @@ function _manualToc() {
   return html;
 }
 
+function _manualShotHtml(id) {
+  const shot = MANUAL_SHOTS[id];
+  const vid = MANUAL_VIDEOS[id];
+  const cos = MANUAL_CALLOUTS[id];
+  let out = '';
+  if (shot) {
+    const img = '<img class="m-shot" src="/api/portal-assets/img/' + shot.src + '" loading="lazy" onerror="var w=this.closest(\'.m-shot-wrap\');(w||this).style.display=\'none\';" alt="' + id + '">';
+    if (cos && cos.length) {
+      let dots = '';
+      cos.forEach(function (c) { dots += '<span class="m-dot" style="left:' + c.x + '%;top:' + c.y + '%">' + c.n + '</span>'; });
+      out += '<div class="m-shot-wrap" style="position:relative;display:inline-block;max-width:100%;line-height:0">' + img + dots + '</div>';
+      out += '<div class="m-cap">' + shot.cap + '</div>';
+      out += '<ol class="m-legend">' + cos.map(function (c) { return '<li><span class="m-dot-mini">' + c.n + '</span><span>' + c.label + '</span></li>'; }).join('') + '</ol>';
+    } else {
+      out += img + '<div class="m-cap">' + shot.cap + '</div>';
+    }
+  }
+  if (vid) {
+    out += '<div class="m-vid"><span class="m-vid-tag"><i class="fa fa-circle-play"></i> Walkthrough</span>'
+      + '<img class="m-shot m-vid-img" src="/api/portal-assets/img/' + vid.src + '" loading="lazy" onerror="this.closest(\'.m-vid\').style.display=\'none\'" alt="' + id + ' walkthrough">'
+      + '<div class="m-cap">' + vid.cap + '</div></div>';
+  }
+  return out;
+}
+
 function _manualBody() {
   let html = '';
   let lastPart = null;
@@ -550,11 +723,9 @@ function _manualBody() {
       html += '<h2 class="m-part" style="color:' + meta.color + ';border-color:' + meta.color + '">' + meta.label + '</h2>';
       lastPart = s.part;
     }
-    const shot = MANUAL_SHOTS[s.id];
-    const shotHtml = shot ? ('<img class="m-shot" src="/api/portal-assets/img/' + shot.src + '" onerror="this.style.display=\'none\';var c=this.nextSibling;if(c&&c.className===\'m-cap\')c.style.display=\'none\'" alt="' + s.title + '"><div class="m-cap">' + shot.cap + '</div>') : '';
     html += '<section class="m-sec" id="m-sec-' + s.id + '" data-title="' + s.title.toLowerCase() + '">'
       + '<h3 class="m-sec-title">' + s.title + '</h3>'
-      + '<div class="m-sec-body">' + shotHtml + s.html + '</div></section>';
+      + '<div class="m-sec-body">' + _manualShotHtml(s.id) + s.html + '</div></section>';
   });
   return html;
 }
@@ -562,6 +733,7 @@ function _manualBody() {
 function _manualGo(id) {
   const el = document.getElementById('m-sec-' + id);
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  _manualTrack(id);
 }
 
 function _manualSearch(q) {
@@ -607,7 +779,18 @@ function _manualPrint() {
     if (!_manualCanSee(s)) return;
     if (s.part !== lastPart) { body += '<h2>' + _manualPartMeta(s.part).label + '</h2>'; lastPart = s.part; }
     const shot = MANUAL_SHOTS[s.id];
-    const shotHtml = shot ? ('<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + shot.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">' + shot.cap + '</div>') : '';
+    let shotHtml = '';
+    if (shot) {
+      shotHtml += '<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + shot.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">' + shot.cap + '</div>';
+      const cos = MANUAL_CALLOUTS[s.id];
+      if (cos && cos.length) {
+        shotHtml += '<ol class="m-legend">' + cos.map(function (c) { return '<li><b>' + c.n + '.</b> ' + c.label + '</li>'; }).join('') + '</ol>';
+      }
+    }
+    const vid = MANUAL_VIDEOS[s.id];
+    if (vid) {
+      shotHtml += '<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + vid.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">Walkthrough: ' + vid.cap + '</div>';
+    }
     body += '<h3>' + s.title + '</h3>' + shotHtml + s.html;
   });
   w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Nishka One Manual</title><style>' + css + '</style></head><body>' + body + '</body></html>');
@@ -652,6 +835,13 @@ function renderManual(container) {
       #manual-root .m-cl:last-child{border-bottom:0}
       #manual-root .m-cl-date{flex:0 0 66px;font-size:11px;font-weight:800;color:#C04365}
       #manual-root .m-cl div{font-size:13px;color:#374151}
+      #manual-root .m-shot-wrap .m-dot{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:#C04365;color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(192,67,101,.28);border:2px solid #fff;z-index:2}
+      #manual-root .m-legend{list-style:none;margin:6px 0 12px;padding:0}
+      #manual-root .m-legend li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:#475569;padding:3px 0}
+      #manual-root .m-dot-mini{flex:0 0 19px;height:19px;border-radius:50%;background:#C04365;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;margin-top:1px}
+      #manual-root .m-vid{margin:10px 0}
+      #manual-root .m-vid-tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:#C04365;background:#fdeef2;border:1px solid #f1d0da;border-radius:999px;padding:3px 10px;margin-bottom:6px}
+      #manual-root .m-vid-img{border:2px solid #f1d0da}
       @media(max-width:900px){#manual-root{flex-direction:column}#manual-root .m-toc{position:static;flex:none;max-height:none;width:100%}}
     `;
     document.head.appendChild(st);
@@ -667,6 +857,7 @@ function renderManual(container) {
     + 'style="flex:1;min-width:200px;padding:9px 12px;border:1px solid #E2E8F0;border-radius:9px;font-size:13px">'
     + '<label data-testid="manual-showall" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#475569;cursor:pointer;white-space:nowrap">'
     + '<input type="checkbox" ' + (_manualShowAll ? 'checked' : '') + ' onchange="_manualToggleAll(this.checked)"> Show all modules</label>'
+    + (_manualIsAdmin() ? ('<button data-testid="manual-insights-btn" onclick="_manualInsights()" title="See which sections staff open most" style="padding:9px 14px;border:1px solid #f1d0da;border-radius:9px;background:#fff;color:#C04365;font-weight:700;font-size:13px;cursor:pointer"><i class="fa fa-chart-simple" style="margin-right:6px"></i>Insights</button>') : '')
     + '<button data-testid="manual-print-btn" onclick="_manualPrint()" style="padding:9px 16px;border:0;border-radius:9px;background:#C04365;color:#fff;font-weight:700;font-size:13px;cursor:pointer"><i class="fa fa-print" style="margin-right:6px"></i>Print / Save as PDF</button>'
     + '</div>'
     + '<div id="manual-root">'
@@ -675,6 +866,8 @@ function renderManual(container) {
     + '<div id="m-empty" style="display:none;padding:24px;text-align:center;color:#94a3b8">No sections match your search.</div>'
     + _manualBody()
     + '</div></div>';
+
+  _manualTrack('manual:opened');
 }
 
 // Expose for the portal's renderPage switch + inline handlers.
@@ -682,3 +875,5 @@ window.renderManual = renderManual;
 window._manualGo = _manualGo;
 window._manualSearch = _manualSearch;
 window._manualPrint = _manualPrint;
+window._manualToggleAll = _manualToggleAll;
+window._manualInsights = _manualInsights;
