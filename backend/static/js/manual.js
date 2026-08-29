@@ -1,0 +1,582 @@
+/* ==========================================================================
+   Nishka One — In-App Manual / Help  (pt.214)
+   A browsable + printable operations & technical manual for the whole app.
+   Rendered inside the Admin Portal via renderManual(container). All content
+   lives in MANUAL_SECTIONS so the table-of-contents, live search and the
+   printable/PDF version are all built from one source of truth.
+   ========================================================================== */
+
+const MANUAL_VERSION = 'Edition 1 · June 2026';
+
+// Each section: { id, part('intro'|'ops'|'tech'), title, html }
+const MANUAL_SECTIONS = [
+  /* ---------------------------------------------------------------- INTRO */
+  {
+    id: 'overview', part: 'intro', title: 'Welcome & Overview',
+    html: `
+      <p><strong>Nishka One</strong> is the performance, inventory and customer-management platform for Nishka Jewellery (UAE). It has two faces that share one database:</p>
+      <ul>
+        <li><strong>Mobile app</strong> — for directors, managers and sales staff (dashboards, targets, walk-ins, stock turn, CRM on the phone).</li>
+        <li><strong>Web Admin Portal</strong> — for the head office / admins (uploads, deep analysis, settings, HR, tickets, security). You are reading this manual inside the portal.</li>
+      </ul>
+      <div class="m-callout m-info"><strong>House rules baked into the whole app:</strong>
+        <ul>
+          <li><strong>Dates</strong> are always shown as <code>DD/MM/YYYY</code>.</li>
+          <li>All times/aggregations use the <strong>UAE timezone</strong>.</li>
+          <li>Money is in <strong>AED</strong>; gold weight in <strong>grams</strong>; diamonds in <strong>carats</strong>.</li>
+          <li><strong>Role-based privacy</strong> is strict — people only ever see the branches and staff they are entitled to (see the next section).</li>
+          <li><strong>Screenshot protection</strong> is active on sensitive screens.</li>
+        </ul>
+      </div>
+      <p class="m-muted">This manual has two parts. <strong>Part 1 — How to use</strong> is plain-English, step-by-step, for everyday staff. <strong>Part 2 — Technical reference</strong> is for developers (APIs, database, files, rules). Use the search box at the top to jump to anything.</p>
+      <img class="m-shot" src="/api/portal-assets/img/manual-portal.png" onerror="this.style.display='none'" alt="Admin Portal overview">
+      <div class="m-cap">The Admin Portal — modules are listed in the left sidebar; each opens in the main panel.</div>
+    `,
+  },
+  {
+    id: 'roles-privacy', part: 'intro', title: 'Roles & Privacy Model',
+    html: `
+      <p>Every person has a <strong>role</strong> and a <strong>branch scope</strong>. Together they decide what data is visible.</p>
+      <table class="m-tbl">
+        <thead><tr><th>Role</th><th>Typical person</th><th>Sees</th></tr></thead>
+        <tbody>
+          <tr><td><strong>SuperAdmin</strong></td><td>System owner</td><td>Everything, all branches, all settings.</td></tr>
+          <tr><td><strong>Chairman / MD / COO</strong></td><td>Leadership</td><td>All branches, company-wide analytics &amp; settings.</td></tr>
+          <tr><td><strong>HR</strong></td><td>HR team</td><td>All staff records, HR modules, reviews, scheduler.</td></tr>
+          <tr><td><strong>Director</strong></td><td>Store head</td><td>Only their assigned branch(es) — staff, targets, sales, stock, walk-ins for those stores.</td></tr>
+          <tr><td><strong>Manager</strong></td><td>Store manager</td><td>Their store's operational views (some admin actions hidden).</td></tr>
+          <tr><td><strong>Employee</strong></td><td>Sales staff</td><td>Their own performance + their store leaderboard; extra views only if explicitly granted.</td></tr>
+        </tbody>
+      </table>
+      <div class="m-callout m-info"><strong>Portal Access whitelist:</strong> beyond the role, a person can be granted specific portal modules (e.g. a CRM incharge who only sees the CRM module). Leadership/admins bypass the whitelist and see all permitted modules.</div>
+      <p><strong>Why this matters:</strong> a HAMDAN director cannot see BARSHA's numbers; a store employee cannot see another store's leaderboard. Privacy is enforced on the <em>server</em>, not just hidden in the UI.</p>
+    `,
+  },
+  {
+    id: 'getting-started', part: 'intro', title: 'Logging In & Getting Around',
+    html: `
+      <h4>Logging in</h4>
+      <ol>
+        <li>Open the app (mobile) or the portal (web).</li>
+        <li>Enter your <strong>Employee ID</strong> and <strong>password</strong>. (Default password is your date of birth as <code>DDMMYYYY</code> unless changed.)</li>
+        <li>Optionally use the <strong>WhatsApp OTP</strong> login tab (enter your Employee ID; a one-time code is sent to your registered number).</li>
+      </ol>
+      <h4>Getting around the portal</h4>
+      <ul>
+        <li>The <strong>left sidebar</strong> lists every module you're allowed to open. Click one to load it in the main panel.</li>
+        <li>Modules are colour-grouped (Sales in gold, Stock in teal, Security in red, etc.).</li>
+        <li>This <strong>Manual / Help</strong> item is always at the top — come back any time.</li>
+      </ul>
+      <div class="m-callout m-warn"><strong>Preview vs Live:</strong> the test/preview site runs in <strong>Safety Mode</strong> — bulk uploads and deletes are disabled so nothing real is changed. The live site (Render) has them enabled. After code changes, the backend must be <strong>redeployed on Render</strong> for staff to see them.</div>
+    `,
+  },
+
+  /* --------------------------------------------------- PART 1 — HOW TO USE */
+  {
+    id: 'ops-stock-turn', part: 'ops', title: 'Stock Turn (Inventory Velocity)',
+    html: `
+      <p><strong>What it is:</strong> shows how fast each store's inventory is selling, by category. A high "turn" means stock is moving; a low turn means it's sitting.</p>
+      <p><strong>Who uses it:</strong> directors (their store) and leadership/admins (all stores). Open it from the sidebar → <em>Stock Turn</em>, or on the phone under the director tools.</p>
+      <img class="m-shot" src="/api/portal-assets/img/manual-stock-turn.png" onerror="this.style.display='none'" alt="Stock Turn">
+      <div class="m-cap">Stock Turn — each branch card breaks down turn by category with a colour band (green = healthy, amber = slow, red = dead/overstocked).</div>
+
+      <h4>Two ways to look at turn</h4>
+      <ul>
+        <li><strong>Weight Turn</strong> (default) — turn measured by grams sold vs average grams in stock. Best for gold.</li>
+        <li><strong>Value Turn</strong> — tap <em>Value Turn</em> to switch to AED value sold vs AED stock. Best for studded/diamond. It also shows dead-stock and overstock flags and a <em>proposed stock</em> level per line.</li>
+      </ul>
+
+      <h4>Reading the colours</h4>
+      <ul>
+        <li><span class="m-pill" style="background:#d1fae5;color:#047857">Green</span> — meeting or beating the target turn.</li>
+        <li><span class="m-pill" style="background:#fef3c7;color:#92400e">Amber</span> — slow, watch it.</li>
+        <li><span class="m-pill" style="background:#fee2e2;color:#b91c1c">Red / Dead / Overstocked</span> — not moving; act (promote, transfer, reduce buying).</li>
+      </ul>
+
+      <h4>Setting the target turn (Turn Goals)</h4>
+      <p>Click <strong>Turn Goals</strong> (also called <em>Targets</em> in Value Turn). You can set targets at three levels:</p>
+      <ol>
+        <li><strong>Company defaults</strong> — Gold/Other Jewellery (×), Gold Coins &amp; Bars (×), Diamond Jewellery (×), and a Diamond value rate.</li>
+        <li><strong>Per-store grid</strong> — a table of every store × the 6 categories; type a number to override the default for that store + category (blank = use default).</li>
+        <li><strong>Product-type targets</strong> — the finest level: pick a store + category, then set a target per product type (Chain / Bangle / Ring…).</li>
+      </ol>
+      <p>Then click <strong>Save goals &amp; targets</strong>.</p>
+
+      <h4>Uploading stock</h4>
+      <p>Stock Turn needs a <strong>Daily Current Stock</strong> file (per branch &amp; date). Use <em>Upload</em> in Stock Turn (admins). Category &amp; branch average stock is auto-filled from your daily uploads; per-product diamond weight still needs the stock template.</p>
+      <div class="m-callout m-tip"><strong>Tip:</strong> alerts (dead / slow / overstocked counts) sit at the top — tap them to jump straight to the problem lines.</div>
+    `,
+  },
+  {
+    id: 'ops-scrap', part: 'ops', title: 'Scrap & Dust + Gold Rates',
+    html: `
+      <p><strong>What it is:</strong> "Scrap &amp; Dust" is the old / exchanged gold each store is holding for melting. It is tracked <em>separately</em> and is <strong>never</strong> counted in stock turn. The panel estimates the pure gold in that scrap and its AED melt value.</p>
+      <img class="m-shot" src="/api/portal-assets/img/manual-value-scrap.png" onerror="this.style.display='none'" alt="Scrap & Dust panel with gold rate column">
+      <div class="m-cap">The Scrap &amp; Dust panel — estimated fine gold (24K eq) and its AED value per store, with a per-store 24K rate column.</div>
+
+      <h4>Estimated Fine Gold (24K)</h4>
+      <p>ERP net-weight for scrap is unreliable, so the app estimates the pure gold from the <em>karat mix × gross weight</em> (e.g. 22K contributes 22/24 of its gross). "Unmarked" grams (no karat) are shown separately.</p>
+
+      <h4>The daily 24K gold rate</h4>
+      <ul>
+        <li><strong>Default rate</strong> — set the shop's 24K AED/gram in the panel header ("Default 24K AED/g"). It values every store's scrap.</li>
+        <li><strong>Per-store override</strong> — each store row has its own rate box. Enter a rate to override the default for that store (blank/0 = use the default). The panel shows the effective rate and whether it's the <em>store</em> or <em>default</em> rate.</li>
+        <li><strong>Set from the phone too</strong> — admins get a <em>Rate</em> button on the mobile Scrap card that opens a modal to set the default + each store's rate.</li>
+        <li><strong>On upload</strong> — when Tharique uploads gold sales, the app prompts for "Today's 24K gold rate" so it's never forgotten.</li>
+      </ul>
+      <div class="m-callout m-info"><strong>Who can set the rate:</strong> admins only (leadership + the named uploader). Everyone else sees the values read-only.</div>
+
+      <h4>Rate change log</h4>
+      <p>Every rate change is recorded. On the web, click <strong>Rate log</strong> in the panel header; on the phone, open the <em>Rate</em> modal and tap <strong>Change log</strong>. Each entry shows the scope (default / store), the old → new value, when, and who changed it.</p>
+
+      <h4>Nudging a store</h4>
+      <p>Each store row has a <strong>Send</strong> (WhatsApp) button to nudge that branch to send its scrap for melting; <strong>Send All</strong> pushes every store. Admins can <strong>Clear</strong> a store's scrap once melted (with an Undo and a clear-history log).</p>
+    `,
+  },
+  {
+    id: 'ops-sales-gp', part: 'ops', title: 'Sales Analysis & Gross Profit',
+    html: `
+      <p><strong>What it is:</strong> upload the daily/period sales Excel and get sales, gross profit, margins, and per-salesperson / per-branch breakdowns. Open <em>Sales Analysis</em> in the sidebar.</p>
+      <img class="m-shot" src="/api/portal-assets/img/manual-sales-gp.png" onerror="this.style.display='none'" alt="Sales Analysis Gross Profit card">
+      <div class="m-cap">The Gross Profit summary card. The small line under it shows the Excel-match status.</div>
+
+      <h4>Uploading</h4>
+      <ol>
+        <li>Upload the <strong>Gold</strong> sales file and (separately) the <strong>Diamond/studded</strong> file.</li>
+        <li>Pick a date range and click <strong>Load Data</strong>.</li>
+        <li>After a gold upload you'll be asked for <strong>today's 24K gold rate</strong> (used by Stock Turn scrap).</li>
+      </ol>
+
+      <h4>Gross Profit safeguards (reclaim &amp; caps)</h4>
+      <p>Some invoice rows show an implausibly high profit (data quirks). The app auto-<strong>caps</strong> such rows so totals aren't inflated. If a high-profit row is genuine, an authorised user (Tharique / Javeed / SuperAdmin) can <strong>reclaim</strong> its barcode so its profit counts in full again.</p>
+
+      <h4>The "Matches Excel" badge <span class="m-pill" style="background:#059669;color:#fff">✓</span></h4>
+      <p>On the Gross Profit card:</p>
+      <ul>
+        <li>A green <strong>✓ Matches Excel</strong> means the reported profit (including everything you've reclaimed) reconciles <strong>1:1 with the raw uploaded Excel</strong> — nothing is being capped away.</li>
+        <li>An amber <strong>"N rows capped · AED X vs Excel — View GP exclusions"</strong> means some profit is still being held back. Click it to review the flagged rows and reclaim any that are genuine — the badge turns green once it all reconciles.</li>
+      </ul>
+      <div class="m-callout m-tip"><strong>Tip:</strong> use the green tick as your "reconciliation done" signal for the day's numbers.</div>
+
+      <h4>GP alerts</h4>
+      <p>The app watches Gross-Profit % against floors/ceilings per purity and flags branches that fall outside. Recipients and thresholds are configured in the GP-alert settings; alerts also appear in-app for leadership.</p>
+    `,
+  },
+  {
+    id: 'ops-dashboard-leaderboard', part: 'ops', title: 'Sales Dashboard & Leaderboards',
+    html: `
+      <p><strong>What it is:</strong> the day-to-day sales picture — turnover, gross profit, bills, targets and rankings.</p>
+      <ul>
+        <li><strong>KPI cards</strong> — turnover (net), gross profit, average sale/day, bills. Tap a card for its breakdown.</li>
+        <li><strong>Targets &amp; incentive forecast</strong> — how you're tracking against the month's target and the incentive it implies.</li>
+        <li><strong>Leaderboard / Store Ranking</strong> — staff and stores ranked by performance. Staff see their own store; leadership see all.</li>
+        <li><strong>Stock Velocity Radar</strong> — a visual of which categories are moving vs stuck, with save-able views and drill-downs.</li>
+        <li><strong>Trends &amp; pivots</strong> — compare periods, pivot by branch/category/salesperson, export to Excel.</li>
+      </ul>
+      <div class="m-callout m-info">Everything here respects your branch scope automatically.</div>
+    `,
+  },
+  {
+    id: 'ops-crm', part: 'ops', title: 'CRM (Customers, Occasions & Wishes)',
+    html: `
+      <p><strong>What it is:</strong> the customer book — contacts, their special occasions (birthdays, anniversaries) and wish-lists, so stores can reach out at the right time.</p>
+      <ul>
+        <li><strong>Contacts</strong> — customer directory with purchase history and notes.</li>
+        <li><strong>Occasions</strong> — upcoming birthdays/anniversaries to trigger a friendly message.</li>
+        <li><strong>Wishes</strong> — items a customer is interested in.</li>
+        <li><strong>Import / Sync</strong> — bring customers in from your source; store-scoped users only import their own store.</li>
+        <li><strong>Wishing reports</strong> — scheduled reminders so no occasion is missed.</li>
+      </ul>
+      <div class="m-callout m-info"><strong>Scope:</strong> "view-all" CRM users see every store; store-scoped CRM users (e.g. a branch coordinator) see and manage only their branch's customers.</div>
+    `,
+  },
+  {
+    id: 'ops-hr', part: 'ops', title: 'HR, Team & Performance Reviews',
+    html: `
+      <p><strong>What it is:</strong> managing people — records, positions, targets, reviews and scheduling.</p>
+      <ul>
+        <li><strong>Employee Management</strong> — staff records (role, branch, contact, work email, DOB). New hires auto-inherit their branch's director.</li>
+        <li><strong>Team Assignment / Bulk Branch Assignment</strong> — set who reports to which director / branch, in bulk.</li>
+        <li><strong>Sales Targets</strong> — directors set a single monthly Gross-Profit target per branch, then distribute it across the team.</li>
+        <li><strong>Performance Reviews / Score Dashboard</strong> — periodic reviews and scores; a director only sees their own branch's roster.</li>
+        <li><strong>HR Scheduler</strong> — shifts, weekly-offs, holidays, leave accrual.</li>
+      </ul>
+    `,
+  },
+  {
+    id: 'ops-walkins', part: 'ops', title: 'Walk-Ins',
+    html: `
+      <p><strong>What it is:</strong> capturing store footfall — how many people walked in, how many bills, and the conversion %. This powers the daily WhatsApp store summary.</p>
+      <ul>
+        <li>Staff log walk-ins for the day; the app computes conversion (bills ÷ walk-ins).</li>
+        <li><strong>Walk-Ins Admin</strong> (portal) manages the data and the combined report.</li>
+        <li>A <strong>daily combined WhatsApp report</strong> lists each store's walk-ins / bills / conversion for today and yesterday.</li>
+      </ul>
+    `,
+  },
+  {
+    id: 'ops-nudges', part: 'ops', title: 'WhatsApp & Email Nudges',
+    html: `
+      <p><strong>What it is:</strong> automated messages that keep everyone on track without manual chasing.</p>
+      <ul>
+        <li><strong>WhatsApp</strong> (via ConnectPanels/Engati): scrap-for-melting nudges, daily walk-in summary, morning brief, target/leaderboard pushes.</li>
+        <li><strong>Email</strong> (via Microsoft 365): target digests, GP-alert emails, scheduled reports.</li>
+      </ul>
+      <div class="m-callout m-info"><strong>Email Settings</strong> (portal) controls who receives target digests &amp; GP alerts, and the <strong>allowed company email domains</strong> (so only real company mailboxes are used). <strong>Scheduled Reports</strong> controls timing.</div>
+      <div class="m-callout m-warn">WhatsApp delivery depends on the ConnectPanels account being configured on your side. The approved "combined" WhatsApp template has fixed store slots — adding a store to that specific template needs re-approval with the provider.</div>
+    `,
+  },
+  {
+    id: 'ops-incentives', part: 'ops', title: 'Incentives',
+    html: `
+      <p><strong>What it is:</strong> turning performance into payouts.</p>
+      <ul>
+        <li><strong>Incentive Settings</strong> — the slabs/rules that convert achievement into incentive.</li>
+        <li><strong>Incentive Calculator</strong> — preview what a given performance earns.</li>
+        <li><strong>Pool Distribution</strong> — share a pool across a team; the sidebar shows a red badge for outstanding payouts.</li>
+        <li><strong>Zero-Making Exemptions</strong> — items excluded from making-charge based incentive.</li>
+      </ul>
+    `,
+  },
+  {
+    id: 'ops-tickets', part: 'ops', title: 'Helpdesk / Ticketing',
+    html: `
+      <p><strong>What it is:</strong> an internal support desk. Staff raise tickets; they route to the right department (Finance, IT, HR…) and to that department's head.</p>
+      <ul>
+        <li><strong>Ticketing Dashboard</strong> — see and action tickets you're allowed to see.</li>
+        <li><strong>Routing / Categories / SLA</strong> — admins configure who gets what, categories, and response-time targets.</li>
+        <li><strong>Visibility</strong> — controls which roles see which tickets.</li>
+      </ul>
+    `,
+  },
+  {
+    id: 'ops-security', part: 'ops', title: 'Security & Screenshot Protection',
+    html: `
+      <p><strong>What it is:</strong> protecting sensitive business data.</p>
+      <ul>
+        <li><strong>Screenshot protection</strong> — sensitive screens block/deter screenshots; attempts are recorded.</li>
+        <li><strong>Security Log</strong> — a record of screenshot attempts and other security events.</li>
+        <li><strong>Login Audit</strong> — who logged in, when, from where; repeated failures lock an account.</li>
+        <li><strong>Trusted Devices</strong> — manage which devices are recognised.</li>
+        <li><strong>Alert Mute List</strong> — silence specific security alerts where appropriate.</li>
+      </ul>
+    `,
+  },
+  {
+    id: 'ops-branches', part: 'ops', title: 'Branch Management',
+    html: `
+      <p><strong>What it is:</strong> the master list of stores. Open <em>Branches</em> in the sidebar.</p>
+      <ul>
+        <li><strong>Add / edit / deactivate</strong> a store, set its manager and director.</li>
+        <li>Deactivating a store stops it polluting company aggregations (a soft delete) while keeping history.</li>
+      </ul>
+      <div class="m-callout m-tip"><strong>Adding a store now needs zero developer steps.</strong> When you add a branch, the app automatically:
+        <ul>
+          <li>starts including it in stock/scrap and report lists;</li>
+          <li>recognises its name in uploaded Excel files, including spacing/punctuation variants (e.g. "AL QUSAIS" / "Al-Qusais");</li>
+          <li>accepts any extra spellings you list as <em>aliases</em> on the branch, so odd Excel names map correctly.</li>
+        </ul>
+        The only thing still needing provider action is the fixed combined-WhatsApp template (see WhatsApp &amp; Email Nudges).
+      </div>
+    `,
+  },
+
+  /* ------------------------------------------- PART 2 — TECHNICAL REFERENCE */
+  {
+    id: 'tech-architecture', part: 'tech', title: 'Architecture & Stack',
+    html: `
+      <ul>
+        <li><strong>Backend:</strong> FastAPI (Python), MongoDB (Motor/PyMongo async).</li>
+        <li><strong>Mobile app:</strong> React Native (Expo), also served as web build.</li>
+        <li><strong>Admin Portal:</strong> a Vanilla-JS single-page app served by the backend at <code>/api/portal</code> (and at <code>/</code> on the API host). Module scripts load from <code>/api/portal-assets/&lt;name&gt;.js</code>.</li>
+        <li><strong>Serving:</strong> the backend runs on <code>0.0.0.0:8001</code>; the frontend dev server on <code>3000</code>. All backend routes are prefixed <code>/api</code> and reached via <code>REACT_APP_BACKEND_URL</code>.</li>
+      </ul>
+      <h4>Repository layout</h4>
+      <table class="m-tbl"><tbody>
+        <tr><td><code>/app/backend/</code></td><td>FastAPI app, routes, helpers.</td></tr>
+        <tr><td><code>/app/backend/routes/</code></td><td>API routers (one area per file/folder).</td></tr>
+        <tr><td><code>/app/backend/routes/sales_dashboard/</code></td><td>Sales/stock package (<code>core.py</code>, <code>stock_turn.py</code>, <code>targets.py</code>, …).</td></tr>
+        <tr><td><code>/app/backend/static/</code></td><td>Admin Portal (<code>portal.html</code> + <code>js/*.js</code> + <code>img/*</code>).</td></tr>
+        <tr><td><code>/app/frontend/app/</code></td><td>Expo/React-Native screens (e.g. <code>director/stock-turn.tsx</code>).</td></tr>
+      </tbody></table>
+      <div class="m-callout m-info"><strong>Config &amp; deploy:</strong> all URLs/keys come from <code>.env</code> only. The preview pod runs with <code>SAFETY_MODE=true</code> (schedulers off, bulk-upload/delete blocked). Production is on <strong>Render</strong>; code changes require a Render redeploy. Use "Save to GitHub" from the chat to push.</div>
+    `,
+  },
+  {
+    id: 'tech-auth', part: 'tech', title: 'Authentication & Access Control',
+    html: `
+      <ul>
+        <li><strong>Login:</strong> Employee ID + password. Default password = DOB (<code>DDMMYYYY</code>). A WhatsApp-OTP login is available (ID → one-time code).</li>
+        <li><strong>Brute-force:</strong> repeated failures record to a login-failure store and lock the account; cleared by admin reset.</li>
+        <li><strong>RBAC:</strong> role + a per-user <code>portal_access</code> whitelist and module/permission overrides. Leadership/admin roles bypass the whitelist.</li>
+        <li><strong>Branch scope:</strong> enforced server-side in every aggregation (directors → assigned branches; employees → own store).</li>
+      </ul>
+      <div class="m-callout m-warn"><strong>Any change to auth logic must go through the integration playbook.</strong> Do not hand-roll password hashing, tokens, or seeding.</div>
+    `,
+  },
+  {
+    id: 'tech-stock-turn', part: 'tech', title: 'Technical — Stock Turn, Scrap & Gold Rate',
+    html: `
+      <p><strong>Files:</strong> <code>routes/sales_dashboard/stock_turn.py</code> (backend), <code>static/js/stock-turn.js</code> (portal), <code>frontend/app/director/stock-turn.tsx</code> (mobile).</p>
+      <h4>Key endpoints (prefix <code>/api/sales-dashboard/stock-turn</code>)</h4>
+      <table class="m-tbl"><tbody>
+        <tr><td><code>GET /report</code></td><td>Weight-turn report (per branch × category), with previous-period comparison.</td></tr>
+        <tr><td><code>GET /value-report</code></td><td>Value-turn report (AED), dead/overstock flags, proposed stock.</td></tr>
+        <tr><td><code>GET /daily-stock/scrap</code></td><td>Scrap &amp; Dust per store: gross wt, <code>fine_gold_est</code>, and AED values.</td></tr>
+        <tr><td><code>GET/PUT /gold-rate</code></td><td>Read/set the 24K AED/g rate. PUT with <code>&branch=</code> sets a store override (rate 0 clears it). Admins only (403 otherwise).</td></tr>
+        <tr><td><code>GET /gold-rate/history</code></td><td>Rate change log (newest first).</td></tr>
+        <tr><td><code>GET /purity-audit</code>, <code>GET /scrap/whatsapp</code></td><td>Data-purity mismatches; per-store scrap WhatsApp payloads.</td></tr>
+        <tr><td><code>POST /upload</code>, <code>GET /upload-status</code></td><td>Daily current-stock upload + freshness.</td></tr>
+      </tbody></table>
+      <h4>Gold-rate model &amp; business rules</h4>
+      <ul>
+        <li><strong>Storage:</strong> <code>app_settings</code> singleton <code>{key:'gold_rate'}</code> holds <code>rate_24k_aed_per_g</code> (global default) + <code>by_branch:{BRANCH:{rate_24k_aed_per_g,updated_at,updated_by}}</code>.</li>
+        <li><strong>Effective rate</strong> = store override if set, else global default. Each scrap row returns <code>fine_gold_value_aed</code>, <code>gold_rate_used</code>, <code>gold_rate_source</code> ('branch'|'global').</li>
+        <li><strong>Fine gold estimate</strong> = derived from karat mix × gross weight (ERP net wt is treated as 0 for scrap).</li>
+        <li><strong>Caching:</strong> scrap/value/report responses are cached (~5 min); a rate change clears the caches and rates are re-applied on cache hits, so a new rate reflects immediately.</li>
+        <li><strong>Rate log:</strong> each changing PUT appends to <code>gold_rate_history</code> {scope, branch, rate, prev_rate, updated_by, updated_by_name, updated_at}; unchanged values are not logged.</li>
+        <li><strong>Auth gate:</strong> setting a rate requires the admin/uploader permission (<code>_can_delete_stock_upload</code>).</li>
+      </ul>
+      <h4>Collections</h4>
+      <p><code>stock_scrap_snapshots</code>, daily-stock snapshots, <code>app_settings</code> (gold_rate), <code>gold_rate_history</code>.</p>
+    `,
+  },
+  {
+    id: 'tech-sales-gp', part: 'tech', title: 'Technical — Sales Analysis & Gross Profit',
+    html: `
+      <p><strong>Files:</strong> <code>routes/excel_upload.py</code>, <code>routes/reports.py</code>, <code>static/js/sales-analysis.js</code>.</p>
+      <h4>Key endpoints</h4>
+      <table class="m-tbl"><tbody>
+        <tr><td><code>GET /api/excel-upload/sales-data</code></td><td>Period summary + rows (params <code>from_date,to_date,cap_gold</code>). Feeds the portal card &amp; tables.</td></tr>
+        <tr><td><code>GET /api/excel-upload/gp-exclusions</code></td><td>Auto-capped high-GP rows with <code>raw_profit</code> / <code>capped_gp</code> / <code>excluded_profit</code> (overall + by branch/category). Drives the Excel-match badge.</td></tr>
+        <tr><td><code>GET /api/reports/gold-sales-gp</code></td><td>Stored GP rows per branch × purity.</td></tr>
+        <tr><td><code>GET/PUT /api/reports/gp-alerts/settings</code>, <code>GET /gp-alerts</code></td><td>GP-alert floors/ceilings, recipients; current violations.</td></tr>
+        <tr><td><code>POST /api/sales-report/confirm-send</code> …</td><td>Daily sales-report publishing flow.</td></tr>
+      </tbody></table>
+      <h4>Business rules</h4>
+      <ul>
+        <li><strong>Cap &amp; reclaim:</strong> rows whose primary GP exceeds the cap % of net are capped unless the barcode is on the reclaim whitelist. Studded is always capped; gold only when the cap toggle is on.</li>
+        <li><strong>Excel-match badge:</strong> green when the applied <code>excluded_profit</code> ≈ 0 (≤ AED 1) — reported GP (incl. reclaimed) reconciles with the raw upload; otherwise amber with the AED gap.</li>
+        <li><strong>Recipients</strong> are validated against allowed company email domains.</li>
+      </ul>
+      <h4>Collections</h4>
+      <p>Sales invoices (<code>SALES_COLLECTION</code>), <code>gold_sales_gp</code>, <code>gold_sales_gp_monthly</code>, <code>gp_alerts</code>, GP thresholds/whitelist in <code>settings</code>.</p>
+    `,
+  },
+  {
+    id: 'tech-branches', part: 'tech', title: 'Technical — Dynamic Branches & Canonicalisation',
+    html: `
+      <p><strong>Files:</strong> <code>routes/branches.py</code>, <code>routes/sales_dashboard/core.py</code>, startup hook in <code>server.py</code>.</p>
+      <h4>Branch master</h4>
+      <ul>
+        <li>Branches live in the <code>masters</code> collection as <code>master_type='branch'</code> docs (<code>value</code> = display name; <code>metadata</code> = branch_id, manager/director, is_active, <code>aliases</code>).</li>
+        <li>Endpoints: <code>GET/POST/PUT/DELETE /api/branches</code>, plus <code>POST /api/branches/relearn-aliases</code> (rebuilds + returns the maps).</li>
+      </ul>
+      <h4>Canonicalisation (<code>normalize_branch</code>) — resolution order</h4>
+      <ol>
+        <li><strong>Hardcoded <code>BRANCH_CANONICAL_MAP</code></strong> — always wins (existing sales attribution never changes).</li>
+        <li><strong>Learned aliases</strong> — from branch <code>metadata.aliases</code>, branch_id, and the <code>branch_aliases</code> collection.</li>
+        <li><strong>Active-branch alnum-key match</strong> — auto-handles spacing/punctuation spellings of any active store.</li>
+        <li>Identity (unchanged input).</li>
+      </ol>
+      <p><code>refresh_branch_aliases()</code> builds the in-memory maps (<code>_DYN_BRANCH_ALIASES</code>) from the master + learned store; it runs on <strong>startup</strong> and after <strong>every branch write</strong> (via <code>_bump_branches_cache</code>). <code>learn_branch_alias(raw)</code> persists a spelling→canonical mapping when a raw name alnum-matches an active branch. The design is purely additive and safe.</p>
+      <div class="m-callout m-warn"><strong>Constraint:</strong> the ConnectPanels-approved combined WhatsApp template has fixed store slots and cannot auto-reorder without re-approval; other report lists (<code>_active_report_stores()</code>) are already dynamic.</div>
+    `,
+  },
+  {
+    id: 'tech-crm-hr-others', part: 'tech', title: 'Technical — CRM, HR, Walk-Ins, Tickets, Security',
+    html: `
+      <table class="m-tbl">
+        <thead><tr><th>Area</th><th>Backend</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>CRM</td><td><code>routes/crm_*</code>, <code>crm_wishing_report_scheduler.py</code></td><td>Contacts / occasions / wishes; view-all vs branch-scoped via <code>crm_view_all</code> / <code>crm_branches</code>.</td></tr>
+          <tr><td>Walk-Ins</td><td><code>routes/walk_ins.py</code>, <code>walk_in_summary.py</code></td><td>Footfall + conversion; combined WhatsApp report (fixed store slots).</td></tr>
+          <tr><td>HR / Team</td><td><code>routes/users.py</code>, performance/review routes, HR scheduler</td><td>Staff records, branch-director backfill, targets, reviews, shifts.</td></tr>
+          <tr><td>Tickets</td><td><code>routes/tickets*</code> / helpdesk routes</td><td>Routing to department HOD, categories, SLA, visibility.</td></tr>
+          <tr><td>Security</td><td>screenshot-guard, security-log routes</td><td>Screenshot attempts, login audit, trusted devices, alert mute list.</td></tr>
+          <tr><td>Incentives</td><td>incentive settings/pool/calculator routes</td><td>Slabs, pool distribution, zero-making exemptions.</td></tr>
+        </tbody>
+      </table>
+    `,
+  },
+  {
+    id: 'tech-integrations', part: 'tech', title: 'Technical — Integrations',
+    html: `
+      <table class="m-tbl">
+        <thead><tr><th>Integration</th><th>Used for</th><th>Needs</th></tr></thead>
+        <tbody>
+          <tr><td><strong>ConnectPanels / Engati</strong> (WhatsApp)</td><td>Scrap nudges, walk-in summary, morning brief, leaderboard pushes.</td><td>Provider API key/config on the client side; approved templates for fixed-slot messages.</td></tr>
+          <tr><td><strong>Microsoft 365 SMTP</strong> (Email)</td><td>Target digests, GP-alert emails, scheduled reports.</td><td>Licensed mailbox credentials; sender must be an allowed company domain.</td></tr>
+          <tr><td><strong>Object Storage</strong></td><td>Any file/image uploads.</td><td>Configured storage bucket (never store binaries in Mongo).</td></tr>
+        </tbody>
+      </table>
+      <div class="m-callout m-info">All third-party integrations are implemented via verified playbooks; keys live in <code>.env</code> only.</div>
+    `,
+  },
+  {
+    id: 'tech-conventions', part: 'tech', title: 'Technical — Data & Conventions',
+    html: `
+      <ul>
+        <li><strong>Dates:</strong> stored ISO; displayed <code>DD/MM/YYYY</code>. Timestamps use <code>datetime.now(timezone.utc)</code>.</li>
+        <li><strong>Mongo:</strong> never return raw ObjectIds; models coerce <code>_id</code>→<code>id</code> as string.</li>
+        <li><strong>Env:</strong> backend uses <code>MONGO_URL</code>/<code>DB_NAME</code>; frontend uses <code>REACT_APP_BACKEND_URL</code>. No hardcoded URLs/keys.</li>
+        <li><strong>Test IDs:</strong> interactive elements carry <code>data-testid</code> for automated testing.</li>
+        <li><strong>Change history:</strong> the running technical changelog lives in <code>/app/memory/PRD.md</code> (referenced as pt.NNN).</li>
+      </ul>
+    `,
+  },
+];
+
+/* -------------------------------------------------------- Render + search */
+
+function _manualPartMeta(part) {
+  return {
+    intro: { label: 'Getting Started', color: '#C04365' },
+    ops: { label: 'Part 1 · How to use', color: '#0D9488' },
+    tech: { label: 'Part 2 · Technical reference', color: '#4361ee' },
+  }[part] || { label: part, color: '#334155' };
+}
+
+function _manualToc() {
+  let html = '';
+  ['intro', 'ops', 'tech'].forEach(function (part) {
+    const meta = _manualPartMeta(part);
+    const items = MANUAL_SECTIONS.filter(function (s) { return s.part === part; });
+    if (!items.length) return;
+    html += '<div class="m-toc-group" style="border-left:3px solid ' + meta.color + '">'
+      + '<div class="m-toc-head" style="color:' + meta.color + '">' + meta.label + '</div>';
+    items.forEach(function (s) {
+      html += '<a class="m-toc-link" data-target="' + s.id + '" onclick="_manualGo(\'' + s.id + '\')">' + s.title + '</a>';
+    });
+    html += '</div>';
+  });
+  return html;
+}
+
+function _manualBody() {
+  let html = '';
+  let lastPart = null;
+  MANUAL_SECTIONS.forEach(function (s) {
+    if (s.part !== lastPart) {
+      const meta = _manualPartMeta(s.part);
+      html += '<h2 class="m-part" style="color:' + meta.color + ';border-color:' + meta.color + '">' + meta.label + '</h2>';
+      lastPart = s.part;
+    }
+    html += '<section class="m-sec" id="m-sec-' + s.id + '" data-title="' + s.title.toLowerCase() + '">'
+      + '<h3 class="m-sec-title">' + s.title + '</h3>'
+      + '<div class="m-sec-body">' + s.html + '</div></section>';
+  });
+  return html;
+}
+
+function _manualGo(id) {
+  const el = document.getElementById('m-sec-' + id);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function _manualSearch(q) {
+  q = (q || '').trim().toLowerCase();
+  const secs = document.querySelectorAll('#manual-root .m-sec');
+  let shown = 0;
+  secs.forEach(function (sec) {
+    const hay = (sec.getAttribute('data-title') || '') + ' ' + (sec.textContent || '').toLowerCase();
+    const match = !q || hay.indexOf(q) >= 0;
+    sec.style.display = match ? '' : 'none';
+    if (match) shown++;
+  });
+  // Dim TOC links that have no visible section
+  document.querySelectorAll('#manual-root .m-toc-link').forEach(function (a) {
+    const sec = document.getElementById('m-sec-' + a.getAttribute('data-target'));
+    a.style.opacity = (sec && sec.style.display !== 'none') ? '1' : '0.35';
+  });
+  const parts = document.querySelectorAll('#manual-root .m-part');
+  parts.forEach(function (p) { p.style.display = q ? 'none' : ''; });
+  const empty = document.getElementById('m-empty');
+  if (empty) empty.style.display = shown ? 'none' : 'block';
+}
+
+function _manualPrint() {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Please allow pop-ups to open the printable manual.'); return; }
+  const css = `
+    *{box-sizing:border-box} body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2937;line-height:1.55;margin:0;padding:32px 40px;max-width:900px}
+    h1{font-size:26px;color:#C04365;margin:0 0 4px} .sub{color:#6b7280;margin:0 0 24px;font-size:13px}
+    h2{font-size:19px;margin:34px 0 8px;padding-bottom:6px;border-bottom:2px solid #C04365}
+    h3{font-size:15px;margin:20px 0 6px;color:#111827} h4{font-size:13px;margin:14px 0 4px;color:#374151}
+    p,li{font-size:12.5px} code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:11.5px}
+    table{width:100%;border-collapse:collapse;margin:8px 0;font-size:11.5px} th,td{border:1px solid #e5e7eb;padding:5px 8px;text-align:left;vertical-align:top} th{background:#f8fafc}
+    .m-callout{border-radius:8px;padding:9px 12px;margin:10px 0;font-size:11.5px;border:1px solid #e5e7eb;background:#f8fafc}
+    .m-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700}
+    .m-shot{max-width:100%;border:1px solid #e5e7eb;border-radius:8px;margin:8px 0;display:block} .m-cap{font-size:10.5px;color:#6b7280;margin:-2px 0 10px}
+    .m-muted{color:#6b7280} section{page-break-inside:avoid}
+  `;
+  let body = '<h1>Nishka One — Operations &amp; Technical Manual</h1><p class="sub">' + MANUAL_VERSION + ' · Print with your browser to save as PDF.</p>';
+  let lastPart = null;
+  MANUAL_SECTIONS.forEach(function (s) {
+    if (s.part !== lastPart) { body += '<h2>' + _manualPartMeta(s.part).label + '</h2>'; lastPart = s.part; }
+    body += '<h3>' + s.title + '</h3>' + s.html;
+  });
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Nishka One Manual</title><style>' + css + '</style></head><body>' + body + '</body></html>');
+  w.document.close();
+  setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500);
+}
+
+function renderManual(container) {
+  const styleId = 'manual-style';
+  if (!document.getElementById(styleId)) {
+    const st = document.createElement('style');
+    st.id = styleId;
+    st.textContent = `
+      #manual-root{display:flex;gap:22px;align-items:flex-start}
+      #manual-root .m-toc{position:sticky;top:12px;flex:0 0 240px;max-height:calc(100vh - 40px);overflow:auto;padding-right:6px}
+      #manual-root .m-toc-group{padding:2px 0 8px 10px;margin-bottom:10px}
+      #manual-root .m-toc-head{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;margin:6px 0 4px}
+      #manual-root .m-toc-link{display:block;font-size:12.5px;color:#334155;padding:4px 6px;border-radius:6px;cursor:pointer;text-decoration:none}
+      #manual-root .m-toc-link:hover{background:#f1f5f9;color:#0f172a}
+      #manual-root .m-content{flex:1;min-width:0}
+      #manual-root .m-part{font-size:18px;margin:26px 0 10px;padding-bottom:6px;border-bottom:2px solid}
+      #manual-root .m-sec{background:#fff;border:1px solid #eef0f4;border-radius:12px;padding:16px 18px;margin-bottom:14px;scroll-margin-top:12px}
+      #manual-root .m-sec-title{font-size:16px;margin:0 0 8px;color:#111827}
+      #manual-root .m-sec-body p,#manual-root .m-sec-body li{font-size:13px;line-height:1.6;color:#374151}
+      #manual-root .m-sec-body h4{font-size:13px;margin:14px 0 4px;color:#0f172a;font-weight:800}
+      #manual-root code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12px;color:#9a3412}
+      #manual-root .m-tbl{width:100%;border-collapse:collapse;margin:8px 0;font-size:12.5px}
+      #manual-root .m-tbl th,#manual-root .m-tbl td{border:1px solid #e5e7eb;padding:6px 9px;text-align:left;vertical-align:top}
+      #manual-root .m-tbl th{background:#f8fafc;color:#334155}
+      #manual-root .m-callout{border-radius:9px;padding:10px 13px;margin:12px 0;font-size:12.5px}
+      #manual-root .m-callout ul{margin:6px 0 0 0}
+      #manual-root .m-info{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}
+      #manual-root .m-tip{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}
+      #manual-root .m-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412}
+      #manual-root .m-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700}
+      #manual-root .m-shot{max-width:100%;border:1px solid #e5e7eb;border-radius:10px;margin:10px 0;display:block}
+      #manual-root .m-cap{font-size:11px;color:#94a3b8;margin:-4px 0 8px}
+      #manual-root .m-muted{color:#64748b}
+      @media(max-width:900px){#manual-root{flex-direction:column}#manual-root .m-toc{position:static;flex:none;max-height:none;width:100%}}
+    `;
+    document.head.appendChild(st);
+  }
+
+  container.innerHTML =
+    '<div class="card" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
+    + '<div style="flex:1;min-width:220px">'
+    + '<div style="font-size:20px;font-weight:800;color:#1A1A2E">Nishka One — Manual &amp; Help</div>'
+    + '<div style="font-size:12px;color:#94a3b8">' + MANUAL_VERSION + ' · everything the app does, in one place.</div>'
+    + '</div>'
+    + '<input id="m-search" data-testid="manual-search" placeholder="Search the manual… (e.g. gold rate, GP, walk-ins)" oninput="_manualSearch(this.value)" '
+    + 'style="flex:1;min-width:220px;padding:9px 12px;border:1px solid #E2E8F0;border-radius:9px;font-size:13px">'
+    + '<button data-testid="manual-print-btn" onclick="_manualPrint()" style="padding:9px 16px;border:0;border-radius:9px;background:#C04365;color:#fff;font-weight:700;font-size:13px;cursor:pointer"><i class="fa fa-print" style="margin-right:6px"></i>Print / Save as PDF</button>'
+    + '</div>'
+    + '<div id="manual-root">'
+    + '<aside class="m-toc" data-testid="manual-toc">' + _manualToc() + '</aside>'
+    + '<div class="m-content" data-testid="manual-content">'
+    + '<div id="m-empty" style="display:none;padding:24px;text-align:center;color:#94a3b8">No sections match your search.</div>'
+    + _manualBody()
+    + '</div></div>';
+}
+
+// Expose for the portal's renderPage switch + inline handlers.
+window.renderManual = renderManual;
+window._manualGo = _manualGo;
+window._manualSearch = _manualSearch;
+window._manualPrint = _manualPrint;
