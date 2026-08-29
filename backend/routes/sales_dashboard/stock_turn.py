@@ -4581,25 +4581,46 @@ async def clear_all_scrap(
 async def scrap_clear_history(
     employee_id: str = Query(...),
     limit: int = Query(30, ge=1, le=200),
+    branch: Optional[str] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
 ):
     """pt.201 — audit log of who cleared which store's old-gold (Scrap/Dust) and
     when. Entries whose removed docs are still stored are one-tap restorable.
-    Admin/named-deleter only, branch-scoped."""
+    Admin/named-deleter only, branch-scoped. pt.217 — optional store + date-range
+    filters; `all_branches` lists every store present (for the filter picker)."""
     from helpers.date_fmt import fmt_ddmmyyyy_hhmm
     if not await _can_delete_stock_upload(employee_id):
         raise HTTPException(status_code=403, detail="You don't have permission to view the old-gold clear log.")
     final, _ = await _stock_scope(employee_id, None)
     scope = set(final) if final is not None else None
-    rows = []
+    want_branch = normalize_branch(branch) if branch else None
+    fd = (from_date or "")[:10] or None
+    td = (to_date or "")[:10] or None
+    all_branches: set = set()
+    matched = []
     async for d in db[STOCK_AUDIT_COL].find(
         {"action": {"$in": ["scrap_clear", "scrap_clear_all"]}}
-    ).sort("at", -1).limit(200):
+    ).sort("at", -1).limit(400):
         ent_branches = d.get("branches") or ([d.get("branch")] if d.get("branch") and d.get("branch") != "ALL" else [])
         ent_branches = [normalize_branch(b) for b in ent_branches if b]
         if scope is not None and ent_branches and not any(b in scope for b in ent_branches):
             continue
+        # full in-scope store set (drives the filter picker — before store/date filter)
+        for b in ent_branches:
+            if scope is None or b in scope:
+                all_branches.add(b)
+        # store filter
+        if want_branch and want_branch not in ent_branches:
+            continue
+        # date-range filter (on the clear day)
+        at_day = (d.get("at") or "")[:10]
+        if fd and at_day and at_day < fd:
+            continue
+        if td and at_day and at_day > td:
+            continue
         removed = d.get("removed") or []
-        rows.append({
+        matched.append({
             "id": str(d.get("_id")),
             "action": d.get("action"),
             "branch": d.get("branch"),
@@ -4609,13 +4630,12 @@ async def scrap_clear_history(
             "restorable": (not bool(d.get("restored"))) and len(removed) > 0,
             "at_iso": d.get("at") or "",
         })
-        if len(rows) >= limit:
-            break
+    rows = matched[:limit]
     names = await _emp_name_map({r["employee_id"] for r in rows})
     for r in rows:
         r["by_name"] = names.get(str(r["employee_id"]), r["employee_id"] or "—")
         r["at_display"] = fmt_ddmmyyyy_hhmm(r["at_iso"])
-    return {"events": rows, "total": len(rows)}
+    return {"events": rows, "total": len(rows), "all_branches": sorted(all_branches)}
 
 
 @router.post("/stock-turn/daily-stock/scrap/restore-from-history")

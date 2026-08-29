@@ -552,16 +552,38 @@ const MANUAL_CALLOUTS = {
     { n: 1, x: 24.5, y: 53.5, label: 'Gross Profit for the selected period — Gold + Diamond combined' },
     { n: 2, x: 24.5, y: 57.8, label: 'Matches Excel — green ✓ when it reconciles 1:1 with the raw upload' },
   ],
+  'ops-stock-turn': [
+    { n: 1, x: 25.9, y: 21.5, label: 'Turn Goals — set your target turn per store & category' },
+    { n: 2, x: 81.4, y: 17.7, label: 'Value Turn — switch to AED value (best for studded/diamond)' },
+    { n: 3, x: 27.4, y: 37.9, label: 'Dead · slow · overstocked counts — tap to jump to those lines' },
+    { n: 4, x: 85.9, y: 88.5, label: 'Turn multiplier per category — green healthy · amber slow · red dead' },
+  ],
+  'ops-walkins': [
+    { n: 1, x: 30, y: 20, label: "Pick a date & store, then Apply to see that day's walk-ins" },
+    { n: 2, x: 85, y: 20, label: 'Export CSV — download the walk-in log' },
+    { n: 3, x: 38, y: 33.6, label: "Check Routing — see who gets each store's walk-in alert before it sends" },
+    { n: 4, x: 30, y: 46.2, label: 'Daily Logger — who logs walk-ins for each store' },
+  ],
+  'ops-crm': [
+    { n: 1, x: 24, y: 8.8, label: 'Tabs — Dashboard · Leads · Contacts · Occasions' },
+    { n: 2, x: 88, y: 8.8, label: 'Add a customer — New Lead · From WhatsApp · New Contact' },
+    { n: 3, x: 30, y: 20, label: 'Reach out today — birthdays & anniversaries with Call/Wish (VIP flagged)' },
+    { n: 4, x: 30, y: 50.3, label: 'VIP / Elite tier upgrades — flagged from lifetime spend after each upload' },
+  ],
   'getting-started': [
     { n: 1, x: 25, y: 68, label: 'Module cards — tap to open a tool (Ask Nishka, SOPs, Sales…)' },
     { n: 2, x: 50, y: 97, label: 'Bottom tabs — Home · My Incentives · Sales · Team · Admin · Profile' },
   ],
 };
 
-// pt.216 — animated GIF walkthroughs for the trickiest flows.
+// pt.216 — animated GIF walkthroughs for the trickiest flows. A section may
+// carry one or more walkthroughs (array).
 const MANUAL_VIDEOS = {
-  'ops-scrap': { src: 'manual-vid-goldrate.gif', cap: 'Walkthrough: setting the daily 24K rate (default + a store override).' },
-  'ops-sales-gp': { src: 'manual-vid-reclaim.gif', cap: 'Walkthrough: reviewing GP exclusions to reconcile with Excel.' },
+  'ops-scrap': [{ src: 'manual-vid-goldrate.gif', cap: 'Walkthrough: setting the daily 24K rate (default + a store override).' }],
+  'ops-sales-gp': [
+    { src: 'manual-vid-upload.gif', cap: "Walkthrough: uploading the day's Gold + Diamond sales files." },
+    { src: 'manual-vid-reclaim.gif', cap: 'Walkthrough: reviewing GP exclusions to reconcile with Excel.' },
+  ],
 };
 
 const _MANUAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'it'];
@@ -690,7 +712,7 @@ function _manualToc() {
 
 function _manualShotHtml(id) {
   const shot = MANUAL_SHOTS[id];
-  const vid = MANUAL_VIDEOS[id];
+  const vids = MANUAL_VIDEOS[id];
   const cos = MANUAL_CALLOUTS[id];
   let out = '';
   if (shot) {
@@ -705,10 +727,12 @@ function _manualShotHtml(id) {
       out += img + '<div class="m-cap">' + shot.cap + '</div>';
     }
   }
-  if (vid) {
-    out += '<div class="m-vid"><span class="m-vid-tag"><i class="fa fa-circle-play"></i> Walkthrough</span>'
-      + '<img class="m-shot m-vid-img" src="/api/portal-assets/img/' + vid.src + '" loading="lazy" onerror="this.closest(\'.m-vid\').style.display=\'none\'" alt="' + id + ' walkthrough">'
-      + '<div class="m-cap">' + vid.cap + '</div></div>';
+  if (vids) {
+    (Array.isArray(vids) ? vids : [vids]).forEach(function (vid) {
+      out += '<div class="m-vid"><span class="m-vid-tag"><i class="fa fa-circle-play"></i> Walkthrough</span>'
+        + '<img class="m-shot m-vid-img" src="/api/portal-assets/img/' + vid.src + '" loading="lazy" onerror="this.closest(\'.m-vid\').style.display=\'none\'" alt="' + id + ' walkthrough">'
+        + '<div class="m-cap">' + vid.cap + '</div></div>';
+    });
   }
   return out;
 }
@@ -787,9 +811,11 @@ function _manualPrint() {
         shotHtml += '<ol class="m-legend">' + cos.map(function (c) { return '<li><b>' + c.n + '.</b> ' + c.label + '</li>'; }).join('') + '</ol>';
       }
     }
-    const vid = MANUAL_VIDEOS[s.id];
-    if (vid) {
-      shotHtml += '<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + vid.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">Walkthrough: ' + vid.cap + '</div>';
+    const vids = MANUAL_VIDEOS[s.id];
+    if (vids) {
+      (Array.isArray(vids) ? vids : [vids]).forEach(function (vid) {
+        shotHtml += '<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + vid.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">Walkthrough: ' + vid.cap + '</div>';
+      });
     }
     body += '<h3>' + s.title + '</h3>' + shotHtml + s.html;
   });

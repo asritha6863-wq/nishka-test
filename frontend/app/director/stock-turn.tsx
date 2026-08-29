@@ -479,6 +479,16 @@ export default function StockTurnPage() {
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [restoringId, setRestoringId] = useState('');
+  // pt.217 — clear-log filters (store + date range)
+  const [historyBranch, setHistoryBranch] = useState('');
+  const [historyRange, setHistoryRange] = useState<'all' | '7' | '30' | 'month'>('all');
+  const [historyAllBranches, setHistoryAllBranches] = useState<string[]>([]);
+  // pt.217 — Store WhatsApp Numbers editor (admin)
+  const [numbersModal, setNumbersModal] = useState(false);
+  const [numbersLoading, setNumbersLoading] = useState(false);
+  const [savingNumbers, setSavingNumbers] = useState(false);
+  const [numberBranches, setNumberBranches] = useState<string[]>([]);
+  const [numberDraft, setNumberDraft] = useState<Record<string, string>>({});
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
@@ -866,13 +876,60 @@ export default function StockTurnPage() {
       await load();
     } catch { showAlert('Could not undo', 'Please try again.'); }
   };
+  // pt.217 — Store WhatsApp Numbers: admins set/override each store's scrap alert number.
+  const openNumbers = async () => {
+    setNumbersModal(true); setNumbersLoading(true);
+    try {
+      const [br, st] = await Promise.all([
+        api.get('/branches'),
+        api.get('/sales-dashboard/stock-turn/settings'),
+      ]);
+      const list = (Array.isArray(br.data) ? br.data : []).map((b: any) => b.branch_id || b.name).filter(Boolean).sort();
+      setNumberBranches(list);
+      const saved = st.data?.branch_whatsapp || {};
+      const draft: Record<string, string> = {};
+      list.forEach((b: string) => { draft[b] = saved[b] || ''; });
+      setNumberDraft(draft);
+    } catch { showAlert('Could not load', 'Please try again.'); } finally { setNumbersLoading(false); }
+  };
+  const saveNumbers = async () => {
+    if (savingNumbers) return;
+    setSavingNumbers(true);
+    const payload: any = { branch_whatsapp: {} };
+    numberBranches.forEach((b) => { payload.branch_whatsapp[b] = (numberDraft[b] || '').trim(); });
+    try {
+      await api.put(`/sales-dashboard/stock-turn/settings/whatsapp?employee_id=${encodeURIComponent(eid || '')}`, payload);
+      setNumbersModal(false);
+      try {
+        const wres = await api.get('/sales-dashboard/stock-turn/scrap/whatsapp', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } });
+        setScrapWa(wres.data?.stores || []);
+      } catch {}
+      showAlert('Saved', 'Store WhatsApp numbers updated.');
+    } catch (e: any) { showAlert('Save failed', e?.response?.data?.detail || 'Please try again.'); }
+    finally { setSavingNumbers(false); }
+  };
   // pt.201 — Clear History Log: who cleared which store's old-gold + one-tap restore.
-  const openHistory = async () => {
+  // pt.217 — with store + date-range filters.
+  const openHistory = async (opts: { branch?: string; range?: 'all' | '7' | '30' | 'month' } = {}) => {
+    const b = opts.branch !== undefined ? opts.branch : historyBranch;
+    const rng = opts.range !== undefined ? opts.range : historyRange;
     setHistoryOpen(true);
     setHistoryLoading(true);
+    const params: any = { employee_id: eid };
+    if (b) params.branch = b;
+    if (rng !== 'all') {
+      const now = new Date();
+      params.to_date = iso(now);
+      const f = new Date(now);
+      if (rng === '7') f.setDate(f.getDate() - 6);
+      else if (rng === '30') f.setDate(f.getDate() - 29);
+      else if (rng === 'month') f.setDate(1);
+      params.from_date = iso(f);
+    }
     try {
-      const res = await api.get('/sales-dashboard/stock-turn/daily-stock/scrap/clear-history', { params: { employee_id: eid } });
+      const res = await api.get('/sales-dashboard/stock-turn/daily-stock/scrap/clear-history', { params });
       setHistoryRows(res.data?.events || []);
+      setHistoryAllBranches(res.data?.all_branches || []);
     } catch { setHistoryRows([]); } finally { setHistoryLoading(false); }
   };
   const restoreHistory = async (id: string) => {
@@ -946,6 +1003,11 @@ export default function StockTurnPage() {
               {canEditGoldRate && (
                 <TouchableOpacity style={styles.scrapGhostBtn} onPress={openRateModal} testID="st-scrap-rate-btn">
                   <Ionicons name="pricetag-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Rate{scrapGlobalRate ? ` (${scrapGlobalRate})` : ''}</Text>
+                </TouchableOpacity>
+              )}
+              {canEditGoldRate && (
+                <TouchableOpacity style={styles.scrapGhostBtn} onPress={openNumbers} testID="st-scrap-numbers-btn">
+                  <Ionicons name="call-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Numbers</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
@@ -1717,6 +1779,46 @@ export default function StockTurnPage() {
         </View>
       </Modal>
 
+      {/* pt.217 — Store WhatsApp Numbers (admin): set/override each store's scrap alert number */}
+      <Modal visible={numbersModal} transparent animationType="fade" onRequestClose={() => setNumbersModal(false)}>
+        <View style={styles.goalsOverlay}>
+          <View style={styles.sendAllSheet} testID="st-numbers-modal">
+            <View style={styles.goalsHeadRow}>
+              <Text style={styles.sendAllTitle}><Ionicons name="logo-whatsapp" size={15} color="#166534" /> Store WhatsApp Numbers</Text>
+              <TouchableOpacity onPress={() => setNumbersModal(false)} testID="st-numbers-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+            </View>
+            <Text style={styles.goalsHint}>The number each store gets its Old-Gold alert on. Leave blank to use the branch Manager's number.</Text>
+            {numbersLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+            ) : (
+              <>
+                <ScrollView style={{ maxHeight: 400 }}>
+                  {numberBranches.map((b) => (
+                    <View key={b} style={styles.rateRow}>
+                      <View style={{ flex: 1 }}><Text style={styles.rateBranch}>{b}</Text></View>
+                      <TextInput
+                        style={styles.numInput}
+                        keyboardType="phone-pad"
+                        value={numberDraft[b] ?? ''}
+                        onChangeText={(t) => setNumberDraft((p) => ({ ...p, [b]: t }))}
+                        placeholder="+9715XXXXXXXX"
+                        placeholderTextColor="#94A3B8"
+                        testID={`st-number-input-${b}`}
+                      />
+                    </View>
+                  ))}
+                  {numberBranches.length === 0 && <Text style={styles.scrapNoNum}>No branches found.</Text>}
+                </ScrollView>
+                <TouchableOpacity style={styles.goalSaveBtn} onPress={saveNumbers} disabled={savingNumbers} testID="st-numbers-save">
+                  {savingNumbers ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark" size={18} color="#fff" />}
+                  <Text style={styles.goalSaveTxt}>{savingNumbers ? 'Saving…' : 'Save numbers'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
       {/* pt.212 — Set 24K gold rates (default + per-store) · pt.213 — with change log */}
       <Modal visible={rateModal} transparent animationType="fade" onRequestClose={() => setRateModal(false)}>
         <View style={styles.goalsOverlay}>
@@ -1808,6 +1910,25 @@ export default function StockTurnPage() {
               <TouchableOpacity onPress={() => setHistoryOpen(false)} testID="st-history-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
             </View>
             <Text style={styles.goalsHint}>Who cleared which store's old-gold, and when. Restore re-inserts the exact cleared records.</Text>
+            <View style={styles.histFilters}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
+                <TouchableOpacity style={[styles.histChip, historyBranch === '' && styles.histChipOn]} onPress={() => { setHistoryBranch(''); openHistory({ branch: '' }); }} testID="st-history-branch-all">
+                  <Text style={[styles.histChipTxt, historyBranch === '' && styles.histChipTxtOn]}>All stores</Text>
+                </TouchableOpacity>
+                {historyAllBranches.map((b) => (
+                  <TouchableOpacity key={b} style={[styles.histChip, historyBranch === b && styles.histChipOn]} onPress={() => { setHistoryBranch(b); openHistory({ branch: b }); }} testID={`st-history-branch-${b}`}>
+                    <Text style={[styles.histChipTxt, historyBranch === b && styles.histChipTxtOn]}>{b}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {([['all', 'All time'], ['7', '7 days'], ['30', '30 days'], ['month', 'This month']] as const).map(([k, lbl]) => (
+                  <TouchableOpacity key={k} style={[styles.histChip, historyRange === k && styles.histChipOn]} onPress={() => { setHistoryRange(k as any); openHistory({ range: k as any }); }} testID={`st-history-range-${k}`}>
+                    <Text style={[styles.histChipTxt, historyRange === k && styles.histChipTxtOn]}>{lbl}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
             {historyLoading ? (
               <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
             ) : (
@@ -2033,6 +2154,7 @@ const styles = StyleSheet.create({
   rateBranch: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
   rateMeta: { fontSize: 10, color: '#94A3B8', marginTop: 2 },
   rateInput: { width: 90, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: '#FDBA74', borderRadius: 8, fontSize: 14, color: '#1A1A2E', textAlign: 'right', backgroundColor: '#FFFBEB' },
+  numInput: { width: 190, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 8, fontSize: 13, color: '#1A1A2E', backgroundColor: '#fff' },
   rateLogLink: { fontSize: 12, color: '#B45309', fontWeight: '800' },
   rateLogRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   rateLogChange: { fontSize: 12, color: '#64748B', fontWeight: '600', textAlign: 'right' },
@@ -2072,6 +2194,11 @@ const styles = StyleSheet.create({
   histDone: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   histDoneTxt: { color: '#047857', fontSize: 11, fontWeight: '700' },
   histOld: { color: '#94A3B8', fontSize: 12 },
+  histFilters: { paddingTop: 4, paddingBottom: 2 },
+  histChip: { paddingVertical: 5, paddingHorizontal: 11, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: '#FED7AA', marginRight: 6 },
+  histChipOn: { backgroundColor: '#9A3412', borderColor: '#9A3412' },
+  histChipTxt: { fontSize: 11, fontWeight: '700', color: '#9A3412' },
+  histChipTxtOn: { color: '#fff' },
 
   catHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FBF6F8' },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },

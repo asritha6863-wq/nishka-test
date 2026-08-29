@@ -168,9 +168,22 @@ RECLAIM_STEPS = [
      "text": "If it shows amber 'N rows capped - View GP exclusions', open it, review the flagged rows and reclaim any genuine barcode - the tick turns green once it all reconciles."},
 ]
 
+UPLOAD_STEPS = [
+    {"hi": (0.145, 0.148, 0.446, 0.246), "marker": (1, 0.145, 0.148),
+     "text": "Upload the Gold sales file first - tap 'Upload Gold Excel'."},
+    {"hi": (0.56, 0.148, 0.865, 0.246), "marker": (2, 0.56, 0.148),
+     "text": "Then upload the Diamond & Stone file separately - the app combines the two."},
+    {"hi": (0.145, 0.288, 0.62, 0.325), "marker": (3, 0.145, 0.288),
+     "text": "The record count and 'Data till' date confirm exactly what's loaded."},
+    {"hi": (0.155, 0.352, 0.66, 0.402), "marker": (4, 0.155, 0.352),
+     "text": "Pick the date range and tap Load Data - you'll then be asked for the day's 24K rate."},
+]
+
 if __name__ == "__main__":
     build_gif("manual-value-scrap.png", "manual-vid-goldrate.gif",
               "Setting the daily 24K gold rate", "Stock Turn  >  Scrap & Dust", GOLDRATE_STEPS)
+    build_gif("manual-sales-gp.png", "manual-vid-upload.gif",
+              "Uploading the daily sales files", "Sales Analysis  >  Gold + Diamond", UPLOAD_STEPS)
     build_gif("manual-sales-gp.png", "manual-vid-reclaim.gif",
               "Reconciling Gross Profit with Excel", "Sales Analysis", RECLAIM_STEPS)
     print("DONE")
