@@ -780,12 +780,25 @@ function _gpRenderBadge() {
   if (!el) return;
   el.innerHTML = '';
   if (!_gpExclusions) return;
-  const n = _gpApplied(_gpExclusions).rows;
+  const applied = _gpApplied(_gpExclusions);
+  const gap = Math.round((applied.excluded || 0) * 100) / 100;
+  const n = applied.rows;
+  // pt.213 — Excel Match Badge. When nothing is capped away, the reported Gross
+  // Profit (which already counts reclaimed barcodes in full) reconciles 1:1 with
+  // the raw uploaded Excel → show a green "Matches Excel" tick. Otherwise show the
+  // amber capped link, annotated with the AED gap still to reconcile.
+  if (gap <= 1) {
+    el.innerHTML = '<span data-testid="sa-gp-match-badge" title="Reported Gross Profit (including reclaimed barcodes) matches the raw uploaded Excel — nothing is being capped away." '
+      + 'style="display:inline-flex;align-items:center;gap:3px;color:#059669;font-size:10px;font-weight:800;line-height:1.3">'
+      + '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" style="vertical-align:-1px"><circle cx="12" cy="12" r="10" fill="#059669"/><path d="M7 12.5l3 3 7-7" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      + 'Matches Excel</span>';
+    return;
+  }
   if (n <= 0) return;
   const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" style="vertical-align:-1px;margin-right:3px"><path d="M12 3L2 20h20L12 3z" fill="#ffd166"/><path d="M12 10v4M12 17v.5" stroke="#7a5901" stroke-width="1.8" stroke-linecap="round"/></svg>';
   el.innerHTML = '<span onclick="openGpExclusionsModal()" data-testid="sa-gp-exclusions-link" '
     + 'style="cursor:pointer;color:#ffd166;font-size:10px;font-weight:700;text-decoration:underline;line-height:1.3">'
-    + warn + n + ' row' + (n > 1 ? 's' : '') + ' capped — View GP exclusions</span>';
+    + warn + n + ' row' + (n > 1 ? 's' : '') + ' capped \u00b7 AED ' + _saNum(gap) + ' vs Excel \u2014 View GP exclusions</span>';
 }
 
 // Fetch the auto-capped GP rows for the current filters + render the badge.

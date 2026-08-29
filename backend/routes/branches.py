@@ -24,6 +24,15 @@ _BRANCHES_TTL = 60.0
 
 def _bump_branches_cache():
     _BRANCHES_CACHE.clear()
+    # pt.213 — Dynamic Branches: any branch create/edit/toggle/delete also
+    # refreshes the dynamic branch-alias maps (fire-and-forget) so a new store
+    # canonicalises everywhere with zero developer steps.
+    try:
+        import asyncio as _asyncio
+        from routes.sales_dashboard import refresh_branch_aliases
+        _asyncio.get_running_loop().create_task(refresh_branch_aliases())
+    except Exception:
+        pass
 
 
 class BranchCreate(BaseModel):
@@ -32,6 +41,7 @@ class BranchCreate(BaseModel):
     location: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    aliases: Optional[list] = None  # pt.213 — extra spellings that map to this store
 
 
 class BranchUpdate(BaseModel):
@@ -186,6 +196,7 @@ async def create_branch(branch_data: BranchCreate):
             "country": "",
             "manager_id": branch_data.manager_id or "",
             "director_id": branch_data.director_id or "",
+            "aliases": [str(a).strip().upper() for a in (branch_data.aliases or []) if str(a).strip()],
             "is_active": True,
         },
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -235,6 +246,8 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
         set_fields["metadata.director_id"] = update_data["director_id"] or ""
     if "is_active" in update_data:
         set_fields["metadata.is_active"] = update_data["is_active"]
+    if "aliases" in update_data:
+        set_fields["metadata.aliases"] = [str(a).strip().upper() for a in (update_data["aliases"] or []) if str(a).strip()]
 
     # v213.137 — Allow renaming the internal Branch CODE (metadata.branch_id).
     # The code (e.g. the legacy "BR005") is a separate concept from the
@@ -392,6 +405,19 @@ async def delete_branch(branch_id: str):
         raise HTTPException(status_code=404, detail="Branch not found")
     _bump_branches_cache()
     return {"message": "Branch deleted successfully"}
+
+
+@router.post("/branches/relearn-aliases")
+async def relearn_branch_aliases():
+    """pt.213 — rebuild the dynamic branch-alias maps from the master + learned
+    store, and return the effective maps (verification / self-heal trigger)."""
+    from routes.sales_dashboard import refresh_branch_aliases, _DYN_BRANCH_ALIASES
+    counts = await refresh_branch_aliases()
+    return {
+        "counts": counts,
+        "learned": _DYN_BRANCH_ALIASES.get("learned", {}),
+        "active_alnum": _DYN_BRANCH_ALIASES.get("alnum", {}),
+    }
 
 
 # v213.68 — Canonical-branch-name migration.

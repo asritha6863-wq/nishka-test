@@ -493,9 +493,98 @@ BRANCH_CANONICAL_MAP = {
 }
 
 def normalize_branch(name: str) -> str:
-    """Convert any branch variant to its canonical name."""
+    """Convert any branch variant to its canonical name.
+
+    pt.213 — Dynamic Branches: resolution order is (1) the hardcoded
+    BRANCH_CANONICAL_MAP — ALWAYS wins, so existing attribution never changes;
+    (2) admin-supplied aliases learned from the branch master; (3) an alnum-key
+    match against any ACTIVE branch (auto-handles spacing/punctuation spellings
+    of a newly-added store, e.g. 'AL QUSAIS' / 'Al-Qusais' → 'AL QUSAIS'); then
+    (4) identity. Everything past (1) is purely additive, so adding a store in
+    Branch Management needs zero code changes."""
     upper = (name or "").strip().upper()
-    return BRANCH_CANONICAL_MAP.get(upper, upper)
+    if not upper:
+        return upper
+    if upper in BRANCH_CANONICAL_MAP:
+        return BRANCH_CANONICAL_MAP[upper]
+    learned = _DYN_BRANCH_ALIASES.get("learned", {})
+    if upper in learned:
+        return learned[upper]
+    alnum = "".join(ch for ch in upper if ch.isalnum())
+    alnum_map = _DYN_BRANCH_ALIASES.get("alnum", {})
+    if alnum and alnum in alnum_map:
+        return alnum_map[alnum]
+    return upper
+
+
+# pt.213 — Dynamic branch alias maps, populated from the branch master (masters
+# collection) + a `branch_aliases` learned store. Refreshed on startup and after
+# any Branch-Management write. normalize_branch() is sync + hot, so it reads
+# these prebuilt dicts (never the DB). The hardcoded BRANCH_CANONICAL_MAP always
+# takes precedence, so a stale/empty cache can only fail to canonicalise a
+# brand-new spelling — never regress an existing one.
+_DYN_BRANCH_ALIASES: dict = {"learned": {}, "alnum": {}}
+
+
+async def refresh_branch_aliases() -> dict:
+    """Rebuild the dynamic branch-alias maps from the masters collection and the
+    `branch_aliases` learned store. Returns the counts (handy for verification)."""
+    learned: dict = {}
+    alnum: dict = {}
+    async for m in db["masters"].find(
+        {"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}
+    ):
+        meta = m.get("metadata") or {}
+        if meta.get("is_active") is False:
+            continue  # inactive branches shouldn't capture stray spellings
+        canonical = (m.get("value") or "").strip().upper()
+        if not canonical:
+            continue
+        # alnum-key of the canonical name → canonical (spacing/punct variants).
+        ak = "".join(ch for ch in canonical if ch.isalnum())
+        if ak:
+            alnum.setdefault(ak, canonical)
+        # branch_id + admin-supplied aliases → canonical (arbitrary spellings).
+        legacy = (meta.get("branch_id") or "").strip().upper()
+        if legacy and legacy != canonical:
+            learned.setdefault(legacy, canonical)
+        for a in (meta.get("aliases") or []):
+            au = str(a or "").strip().upper()
+            if au and au != canonical:
+                learned.setdefault(au, canonical)
+    # Learned spellings persisted by the Excel auto-learner.
+    async for r in db["branch_aliases"].find({}, {"_id": 0, "alias": 1, "canonical": 1}):
+        au = str(r.get("alias") or "").strip().upper()
+        cv = str(r.get("canonical") or "").strip().upper()
+        if au and cv and au not in BRANCH_CANONICAL_MAP:
+            learned.setdefault(au, cv)
+    _DYN_BRANCH_ALIASES["learned"] = learned
+    _DYN_BRANCH_ALIASES["alnum"] = alnum
+    return {"learned": len(learned), "alnum": len(alnum)}
+
+
+async def learn_branch_alias(raw: str) -> Optional[str]:
+    """pt.213 — Excel auto-learn: if `raw` is an unknown branch spelling whose
+    alnum-key matches exactly one ACTIVE branch, persist alias→canonical so the
+    exact spelling canonicalises everywhere from now on. Returns the canonical it
+    was mapped to, else None. Safe: only ever maps to an existing active branch."""
+    upper = (raw or "").strip().upper()
+    if not upper or upper in BRANCH_CANONICAL_MAP:
+        return None
+    if upper in _DYN_BRANCH_ALIASES.get("learned", {}):
+        return _DYN_BRANCH_ALIASES["learned"][upper]
+    ak = "".join(ch for ch in upper if ch.isalnum())
+    canonical = _DYN_BRANCH_ALIASES.get("alnum", {}).get(ak)
+    if not canonical or canonical == upper:
+        return None
+    await db["branch_aliases"].update_one(
+        {"alias": upper},
+        {"$set": {"alias": upper, "canonical": canonical,
+                  "learned_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    _DYN_BRANCH_ALIASES["learned"][upper] = canonical
+    return canonical
 
 def get_all_variants(canonical: str) -> list:
     """Given a canonical branch name, return all DB variants that map to it."""

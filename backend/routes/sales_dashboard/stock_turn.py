@@ -4185,8 +4185,12 @@ async def put_gold_rate(rate_24k_aed_per_g: float = Query(...), updated_by: str 
         raise HTTPException(status_code=403, detail="Only admins can set the gold rate.")
     rate = max(0.0, float(rate_24k_aed_per_g or 0))
     now = _dt.now(timezone.utc).isoformat()
+    # pt.213 — capture the previous value so the change log can show old → new.
+    _prev_doc = await _get_gold_rate_doc()
+    _prev_view = _gold_rate_view(_prev_doc)
     if branch and branch.strip():
         b = normalize_branch(branch.strip())
+        _prev_rate = float((_prev_view["branches"].get(b) or {}).get("rate_24k_aed_per_g") or 0)
         if rate > 0:
             await db.app_settings.update_one(
                 {"key": "gold_rate"},
@@ -4198,17 +4202,41 @@ async def put_gold_rate(rate_24k_aed_per_g: float = Query(...), updated_by: str 
             await db.app_settings.update_one(
                 {"key": "gold_rate"}, {"$unset": {f"by_branch.{b}": ""}})
     else:
+        b = None
+        _prev_rate = float(_prev_view["global"] or 0)
         await db.app_settings.update_one(
             {"key": "gold_rate"},
             {"$set": {"key": "gold_rate", "rate_24k_aed_per_g": rate, "updated_at": now, "updated_by": who}},
             upsert=True,
         )
+    # pt.213 — write an audit trail entry (only when the value actually changed).
+    if rate != _prev_rate:
+        _u = await db.users.find_one({"employee_id": who}, {"_id": 0, "name": 1}) or {}
+        await db.gold_rate_history.insert_one({
+            "id": str(uuid.uuid4()),
+            "scope": "branch" if b else "global",
+            "branch": b,
+            "rate_24k_aed_per_g": rate,
+            "prev_rate_24k_aed_per_g": _prev_rate,
+            "updated_by": who,
+            "updated_by_name": _u.get("name") or who,
+            "updated_at": now,
+        })
     # pt.211 — the scrap/value/report caches embed AED melt values derived from this
     # rate; invalidate them so the new rate reflects immediately.
     _clear_stock_turn_cache()
     view = _gold_rate_view(await _get_gold_rate_doc())
     return {"rate_24k_aed_per_g": view["global"], "by_branch": view["branches"],
             "branch": (normalize_branch(branch) if branch else None)}
+
+
+@router.get("/stock-turn/gold-rate/history")
+async def get_gold_rate_history(limit: int = Query(60, ge=1, le=300)):
+    """pt.213 — recent 24K rate changes (global + per-store) for the audit log."""
+    rows: List[dict] = []
+    async for r in db.gold_rate_history.find({}, {"_id": 0}).sort("updated_at", -1).limit(limit):
+        rows.append(r)
+    return {"history": rows, "count": len(rows)}
 
 
 def _scrap_wa_message(r: dict) -> str:

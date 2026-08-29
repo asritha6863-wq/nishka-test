@@ -609,6 +609,19 @@ async def _load_gp_thresholds():
         logger.warning(f"Could not load GP thresholds at startup: {e}")
 
 
+@app.on_event("startup")
+async def _load_branch_aliases():
+    """pt.213 — Dynamic Branches: build the branch-alias maps from the branch
+    master on boot so a store added in Branch Management canonicalises across the
+    app with zero code changes."""
+    try:
+        from routes.sales_dashboard import refresh_branch_aliases
+        counts = await refresh_branch_aliases()
+        logger.info(f"Branch aliases loaded: {counts}")
+    except Exception as e:
+        logger.warning(f"Could not load branch aliases at startup: {e}")
+
+
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()

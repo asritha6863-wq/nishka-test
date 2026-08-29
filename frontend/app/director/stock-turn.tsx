@@ -473,6 +473,8 @@ export default function StockTurnPage() {
   const [rateModal, setRateModal] = useState(false);              // pt.212 — Set gold rates modal
   const [rateDraft, setRateDraft] = useState<Record<string, string>>({}); // pt.212 — draft edits {__global__|BRANCH: value}
   const [savingRate, setSavingRate] = useState(false);            // pt.212 — saving indicator
+  const [rateLog, setRateLog] = useState<any[]>([]);              // pt.213 — 24K rate change log
+  const [rateLogOpen, setRateLogOpen] = useState(false);          // pt.213 — log vs editor view in the rate modal
   const [historyOpen, setHistoryOpen] = useState(false);         // pt.201 — clear-history log modal
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -782,6 +784,13 @@ export default function StockTurnPage() {
     setRateDraft(draft);
     setRateModal(true);
   };
+  const openRateLog = async () => {
+    setRateLogOpen(true);
+    try {
+      const r = await api.get('/sales-dashboard/stock-turn/gold-rate/history', { params: { limit: 100 } });
+      setRateLog(r.data?.history || []);
+    } catch { setRateLog([]); }
+  };
   const saveGoldRates = async () => {
     if (savingRate) return;
     setSavingRate(true);
@@ -909,6 +918,134 @@ export default function StockTurnPage() {
     };
     input.click();
   };
+
+  // pt.213 — Scrap & Dust card, extracted so it renders in BOTH the standard
+  // (weight) view AND the Value Turn view (parity with the web portal).
+  const renderScrapCard = () => {
+    if (scrapLatest.length === 0) return null;
+    return (
+      <View style={styles.scrapCard} testID="st-scrap">
+        <TouchableOpacity style={styles.scrapHead} onPress={() => setScrapOpen((v) => !v)} testID="st-scrap-toggle">
+          <Ionicons name="sync-circle-outline" size={18} color="#9A3412" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.scrapTitle}>Scrap &amp; Dust <Text style={styles.scrapTitleSub}>(old gold on hand)</Text></Text>
+            <Text style={styles.scrapSub}>{scrapLatest.length} store{scrapLatest.length === 1 ? '' : 's'} · tracked separately · never part of any turn</Text>
+          </View>
+          {(() => { const g = scrapLatest.filter((r: any) => r.growing).length; return g > 0 ? (
+            <View style={styles.scrapGrowBadge} testID="st-scrap-grow-badge"><Ionicons name="trending-up" size={11} color="#B91C1C" /><Text style={styles.scrapGrowBadgeTxt}>{g} building up</Text></View>
+          ) : null; })()}
+          <Ionicons name={scrapOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#9A3412" style={{ marginLeft: 6 }} />
+        </TouchableOpacity>
+        {scrapOpen && (
+          <>
+            <View style={styles.scrapActions}>
+              <TouchableOpacity style={styles.scrapSendAllBtn} onPress={() => setSendAllOpen(true)} testID="st-scrap-sendall">
+                <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+                <Text style={styles.scrapSendAllTxt}>Send All{scrapWa.length ? ` (${scrapWa.length})` : ''}</Text>
+              </TouchableOpacity>
+              {canEditGoldRate && (
+                <TouchableOpacity style={styles.scrapGhostBtn} onPress={openRateModal} testID="st-scrap-rate-btn">
+                  <Ionicons name="pricetag-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Rate{scrapGlobalRate ? ` (${scrapGlobalRate})` : ''}</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
+                <Ionicons name="document-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Excel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('pdf')} testID="st-scrap-export-pdf">
+                <Ionicons name="document-text-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>PDF</Text>
+              </TouchableOpacity>
+              {canClearScrap && (
+                <TouchableOpacity style={styles.scrapClearAllBtn} onPress={clearAllScrap} disabled={clearingScrap === '__all__'} testID="st-scrap-clearall">
+                  {clearingScrap === '__all__' ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={13} color="#B91C1C" />}
+                  <Text style={styles.scrapClearAllTxt}>Clear all</Text>
+                </TouchableOpacity>
+              )}
+              {canClearScrap && (
+                <TouchableOpacity style={styles.scrapGhostBtn} onPress={openHistory} testID="st-scrap-history-btn">
+                  <Ionicons name="time-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>History</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            {scrapLatest.map((r: any) => {
+              const open = !!scrapExpanded[r.branch];
+              const waStore = scrapWaFor(r.branch);
+              return (
+                <View key={r.branch} style={styles.scrapBranch} testID={`st-scrap-branch-${r.branch}`}>
+                  <View style={styles.scrapRow}>
+                    <TouchableOpacity style={{ flex: 1 }} onPress={() => setScrapExpanded((p) => ({ ...p, [r.branch]: !open }))} testID={`st-scrap-row-${r.branch}`}>
+                      <View style={styles.scrapRowNameLine}>
+                        <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color="#9A3412" />
+                        <Text style={styles.scrapBranchName}>{r.branch}</Text>
+                        {r.growing && (
+                          <View style={styles.scrapTrendUp} testID={`st-scrap-growing-${r.branch}`}><Ionicons name="trending-up" size={9} color="#B91C1C" /><Text style={styles.scrapTrendUpTxt}>building up{r.wow_delta != null ? ` +${(r.wow_delta).toLocaleString(undefined, { maximumFractionDigits: 1 })}g` : ''}</Text></View>
+                        )}
+                        {r.shrinking && (
+                          <View style={styles.scrapTrendDown} testID={`st-scrap-melting-${r.branch}`}><Ionicons name="trending-down" size={9} color="#047857" /><Text style={styles.scrapTrendDownTxt}>melting</Text></View>
+                        )}
+                      </View>
+                      <Text style={styles.scrapMeta}>as of {r.date_display} · {(r.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g · {Math.round(r.qty || 0)} pcs</Text>
+                      {r.fine_gold_est > 0 ? (
+                        <Text style={styles.scrapFine} testID={`st-scrap-fine-${r.branch}`}>≈ {(r.fine_gold_est).toLocaleString(undefined, { maximumFractionDigits: 1 })} g fine gold (24K eq){r.unclassified_gross > 0 ? ` · +${(r.unclassified_gross).toLocaleString(undefined, { maximumFractionDigits: 1 })} g unmarked` : ''}</Text>
+                      ) : null}
+                      {r.fine_gold_value_aed > 0 ? (
+                        <Text style={styles.scrapValue} testID={`st-scrap-value-${r.branch}`}>≈ AED {(r.fine_gold_value_aed).toLocaleString()} · AED {(r.gold_rate_used || 0).toLocaleString()}/g {r.gold_rate_source === 'branch' ? '(store rate)' : '(default rate)'}</Text>
+                      ) : (
+                        <Text style={styles.scrapRateHint} testID={`st-scrap-rate-${r.branch}`}>24K rate not set — {canEditGoldRate ? 'tap Rate to set it' : 'ask an admin to set it'}</Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(r.branch)} testID={`st-scrap-wa-${r.branch}`}>
+                      <Ionicons name="logo-whatsapp" size={13} color="#fff" />
+                      <Text style={styles.scrapWaTxt}>Send</Text>
+                    </TouchableOpacity>
+                    {canClearScrap && (
+                      <TouchableOpacity style={styles.scrapClearBtn} onPress={() => clearScrapBranch(r.branch)} disabled={clearingScrap === r.branch} testID={`st-scrap-clear-${r.branch}`}>
+                        {clearingScrap === r.branch ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={15} color="#B91C1C" />}
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  {waStore && !waStore.has_phone && (
+                    <Text style={styles.scrapNoNum} testID={`st-scrap-nonum-${r.branch}`}>no number on file — WhatsApp opens so you can pick the contact</Text>
+                  )}
+                  {open && (
+                    <View style={styles.scrapDetail} testID={`st-scrap-det-${r.branch}`}>
+                      {(() => {
+                        const series = scrapSeriesFor(r.branch);
+                        if (series.length < 2) return null;
+                        const max = Math.max(...series.map((s: any) => s.gross_wt || 0)) || 1;
+                        return (
+                          <View style={styles.scrapChart} testID={`st-scrap-trend-${r.branch}`}>
+                            <Text style={styles.scrapChartLabel}>Scrap gross wt · {series.length} days · peak {max.toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                            <View style={styles.scrapChartBars}>
+                              {series.map((s: any, i: number) => {
+                                const h = Math.max(2, Math.round(((s.gross_wt || 0) / max) * 46));
+                                const last = i === series.length - 1;
+                                return <View key={i} style={[styles.scrapBar, { height: h, backgroundColor: last ? '#EA580C' : '#FDBA74' }]} />;
+                              })}
+                            </View>
+                            <View style={styles.scrapChartAxis}>
+                              <Text style={styles.scrapChartAxisTxt}>{series[0].date_display}</Text>
+                              <Text style={styles.scrapChartAxisTxt}>{series[series.length - 1].date_display}</Text>
+                            </View>
+                          </View>
+                        );
+                      })()}
+                      {(r.products || []).length ? (r.products || []).map((p: any, i: number) => (
+                        <View key={(p.product || '') + i} style={styles.scrapItemRow}>
+                          <Text style={styles.scrapItemProd} numberOfLines={1}>{p.product}</Text>
+                          <Text style={styles.scrapItemWt}>{(p.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
+                        </View>
+                      )) : <Text style={styles.scrapNoNum}>No product breakdown captured.</Text>}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </>
+        )}
+      </View>
+    );
+  };
+
 
   return (
     <SafeAreaView style={styles.container}>
@@ -1146,6 +1283,7 @@ export default function StockTurnPage() {
         )}
 
         {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} />}
+        {valueMode && renderScrapCard()}
         {trendMode && <MonthTrendView eid={eid} branchFilter={branchFilter} />}
 
         {/* Branch filter */}
@@ -1180,127 +1318,7 @@ export default function StockTurnPage() {
                 <Text style={[styles.bannerTxt, { color: '#1E40AF' }]}>Category &amp; branch Average Stock is auto-filled from your daily current-stock uploads (÷ days uploaded). Diamond weight (carats) &amp; per-product detail still need the template.</Text>
               </View>
             )}
-            {scrapLatest.length > 0 && (
-              <View style={styles.scrapCard} testID="st-scrap">
-                <TouchableOpacity style={styles.scrapHead} onPress={() => setScrapOpen((v) => !v)} testID="st-scrap-toggle">
-                  <Ionicons name="sync-circle-outline" size={18} color="#9A3412" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.scrapTitle}>Scrap &amp; Dust <Text style={styles.scrapTitleSub}>(old gold on hand)</Text></Text>
-                    <Text style={styles.scrapSub}>{scrapLatest.length} store{scrapLatest.length === 1 ? '' : 's'} · tracked separately · never part of any turn</Text>
-                  </View>
-                  {(() => { const g = scrapLatest.filter((r: any) => r.growing).length; return g > 0 ? (
-                    <View style={styles.scrapGrowBadge} testID="st-scrap-grow-badge"><Ionicons name="trending-up" size={11} color="#B91C1C" /><Text style={styles.scrapGrowBadgeTxt}>{g} building up</Text></View>
-                  ) : null; })()}
-                  <Ionicons name={scrapOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#9A3412" style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
-                {scrapOpen && (
-                  <>
-                    <View style={styles.scrapActions}>
-                      <TouchableOpacity style={styles.scrapSendAllBtn} onPress={() => setSendAllOpen(true)} testID="st-scrap-sendall">
-                        <Ionicons name="logo-whatsapp" size={13} color="#fff" />
-                        <Text style={styles.scrapSendAllTxt}>Send All{scrapWa.length ? ` (${scrapWa.length})` : ''}</Text>
-                      </TouchableOpacity>
-                      {canEditGoldRate && (
-                        <TouchableOpacity style={styles.scrapGhostBtn} onPress={openRateModal} testID="st-scrap-rate-btn">
-                          <Ionicons name="pricetag-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Rate{scrapGlobalRate ? ` (${scrapGlobalRate})` : ''}</Text>
-                        </TouchableOpacity>
-                      )}
-                      <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
-                        <Ionicons name="document-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Excel</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('pdf')} testID="st-scrap-export-pdf">
-                        <Ionicons name="document-text-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>PDF</Text>
-                      </TouchableOpacity>
-                      {canClearScrap && (
-                        <TouchableOpacity style={styles.scrapClearAllBtn} onPress={clearAllScrap} disabled={clearingScrap === '__all__'} testID="st-scrap-clearall">
-                          {clearingScrap === '__all__' ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={13} color="#B91C1C" />}
-                          <Text style={styles.scrapClearAllTxt}>Clear all</Text>
-                        </TouchableOpacity>
-                      )}
-                      {canClearScrap && (
-                        <TouchableOpacity style={styles.scrapGhostBtn} onPress={openHistory} testID="st-scrap-history-btn">
-                          <Ionicons name="time-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>History</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                    {scrapLatest.map((r: any) => {
-                      const open = !!scrapExpanded[r.branch];
-                      const waStore = scrapWaFor(r.branch);
-                      return (
-                        <View key={r.branch} style={styles.scrapBranch} testID={`st-scrap-branch-${r.branch}`}>
-                          <View style={styles.scrapRow}>
-                            <TouchableOpacity style={{ flex: 1 }} onPress={() => setScrapExpanded((p) => ({ ...p, [r.branch]: !open }))} testID={`st-scrap-row-${r.branch}`}>
-                              <View style={styles.scrapRowNameLine}>
-                                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color="#9A3412" />
-                                <Text style={styles.scrapBranchName}>{r.branch}</Text>
-                                {r.growing && (
-                                  <View style={styles.scrapTrendUp} testID={`st-scrap-growing-${r.branch}`}><Ionicons name="trending-up" size={9} color="#B91C1C" /><Text style={styles.scrapTrendUpTxt}>building up{r.wow_delta != null ? ` +${(r.wow_delta).toLocaleString(undefined, { maximumFractionDigits: 1 })}g` : ''}</Text></View>
-                                )}
-                                {r.shrinking && (
-                                  <View style={styles.scrapTrendDown} testID={`st-scrap-melting-${r.branch}`}><Ionicons name="trending-down" size={9} color="#047857" /><Text style={styles.scrapTrendDownTxt}>melting</Text></View>
-                                )}
-                              </View>
-                              <Text style={styles.scrapMeta}>as of {r.date_display} · {(r.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g · {Math.round(r.qty || 0)} pcs</Text>
-                              {r.fine_gold_est > 0 ? (
-                                <Text style={styles.scrapFine} testID={`st-scrap-fine-${r.branch}`}>≈ {(r.fine_gold_est).toLocaleString(undefined, { maximumFractionDigits: 1 })} g fine gold (24K eq){r.unclassified_gross > 0 ? ` · +${(r.unclassified_gross).toLocaleString(undefined, { maximumFractionDigits: 1 })} g unmarked` : ''}</Text>
-                              ) : null}
-                              {r.fine_gold_value_aed > 0 ? (
-                                <Text style={styles.scrapValue} testID={`st-scrap-value-${r.branch}`}>≈ AED {(r.fine_gold_value_aed).toLocaleString()} · AED {(r.gold_rate_used || 0).toLocaleString()}/g {r.gold_rate_source === 'branch' ? '(store rate)' : '(default rate)'}</Text>
-                              ) : (
-                                <Text style={styles.scrapRateHint} testID={`st-scrap-rate-${r.branch}`}>24K rate not set — {canEditGoldRate ? 'tap Rate to set it' : 'ask an admin to set it'}</Text>
-                              )}
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.scrapWaBtn} onPress={() => openScrapWa(r.branch)} testID={`st-scrap-wa-${r.branch}`}>
-                              <Ionicons name="logo-whatsapp" size={13} color="#fff" />
-                              <Text style={styles.scrapWaTxt}>Send</Text>
-                            </TouchableOpacity>
-                            {canClearScrap && (
-                              <TouchableOpacity style={styles.scrapClearBtn} onPress={() => clearScrapBranch(r.branch)} disabled={clearingScrap === r.branch} testID={`st-scrap-clear-${r.branch}`}>
-                                {clearingScrap === r.branch ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={15} color="#B91C1C" />}
-                              </TouchableOpacity>
-                            )}
-                          </View>
-                          {waStore && !waStore.has_phone && (
-                            <Text style={styles.scrapNoNum} testID={`st-scrap-nonum-${r.branch}`}>no number on file — WhatsApp opens so you can pick the contact</Text>
-                          )}
-                          {open && (
-                            <View style={styles.scrapDetail} testID={`st-scrap-det-${r.branch}`}>
-                              {(() => {
-                                const series = scrapSeriesFor(r.branch);
-                                if (series.length < 2) return null;
-                                const max = Math.max(...series.map((s: any) => s.gross_wt || 0)) || 1;
-                                return (
-                                  <View style={styles.scrapChart} testID={`st-scrap-trend-${r.branch}`}>
-                                    <Text style={styles.scrapChartLabel}>Scrap gross wt · {series.length} days · peak {max.toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
-                                    <View style={styles.scrapChartBars}>
-                                      {series.map((s: any, i: number) => {
-                                        const h = Math.max(2, Math.round(((s.gross_wt || 0) / max) * 46));
-                                        const last = i === series.length - 1;
-                                        return <View key={i} style={[styles.scrapBar, { height: h, backgroundColor: last ? '#EA580C' : '#FDBA74' }]} />;
-                                      })}
-                                    </View>
-                                    <View style={styles.scrapChartAxis}>
-                                      <Text style={styles.scrapChartAxisTxt}>{series[0].date_display}</Text>
-                                      <Text style={styles.scrapChartAxisTxt}>{series[series.length - 1].date_display}</Text>
-                                    </View>
-                                  </View>
-                                );
-                              })()}
-                              {(r.products || []).length ? (r.products || []).map((p: any, i: number) => (
-                                <View key={(p.product || '') + i} style={styles.scrapItemRow}>
-                                  <Text style={styles.scrapItemProd} numberOfLines={1}>{p.product}</Text>
-                                  <Text style={styles.scrapItemWt}>{(p.gross_wt || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} g</Text>
-                                </View>
-                              )) : <Text style={styles.scrapNoNum}>No product breakdown captured.</Text>}
-                            </View>
-                          )}
-                        </View>
-                      );
-                    })}
-                  </>
-                )}
-              </View>
-            )}
+            {renderScrapCard()}
             {oldJewellery.length > 0 && (
               <View style={styles.oldCard} testID="st-old-jewellery">
                 <TouchableOpacity style={styles.oldHead} onPress={() => setOldOpen((v) => !v)} testID="st-old-toggle">
@@ -1699,14 +1717,37 @@ export default function StockTurnPage() {
         </View>
       </Modal>
 
-      {/* pt.212 — Set 24K gold rates (default + per-store) */}
+      {/* pt.212 — Set 24K gold rates (default + per-store) · pt.213 — with change log */}
       <Modal visible={rateModal} transparent animationType="fade" onRequestClose={() => setRateModal(false)}>
         <View style={styles.goalsOverlay}>
           <View style={styles.sendAllSheet} testID="st-rate-modal">
             <View style={styles.goalsHeadRow}>
-              <Text style={styles.sendAllTitle}><Ionicons name="pricetag" size={15} color="#B45309" /> Set 24K gold rate (AED/g)</Text>
-              <TouchableOpacity onPress={() => setRateModal(false)} testID="st-rate-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+              <Text style={styles.sendAllTitle}><Ionicons name="pricetag" size={15} color="#B45309" /> {rateLogOpen ? '24K rate change log' : 'Set 24K gold rate (AED/g)'}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <TouchableOpacity onPress={() => (rateLogOpen ? setRateLogOpen(false) : openRateLog())} testID="st-rate-log-toggle">
+                  <Text style={styles.rateLogLink}>{rateLogOpen ? '‹ Rates' : 'Change log'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { setRateModal(false); setRateLogOpen(false); }} testID="st-rate-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity>
+              </View>
             </View>
+            {rateLogOpen ? (
+              <ScrollView style={{ maxHeight: 420 }} testID="st-rate-log-list">
+                {rateLog.length === 0 ? (
+                  <Text style={styles.rateMeta}>No rate changes logged yet.</Text>
+                ) : rateLog.map((h: any) => (
+                  <View key={h.id} style={styles.rateLogRow} testID={`st-rate-log-row-${h.id}`}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rateBranch}>{h.scope === 'branch' ? h.branch : 'Default (all stores)'}</Text>
+                      <Text style={styles.rateMeta}>{h.updated_by_name || h.updated_by} · {isoToDisplayDate(String(h.updated_at).slice(0, 10))} {String(h.updated_at).slice(11, 16)}</Text>
+                    </View>
+                    <Text style={styles.rateLogChange}>
+                      {h.prev_rate_24k_aed_per_g ? `AED ${Number(h.prev_rate_24k_aed_per_g).toLocaleString()}` : '—'} → <Text style={{ color: '#B45309', fontWeight: '800' }}>{h.rate_24k_aed_per_g ? `AED ${Number(h.rate_24k_aed_per_g).toLocaleString()}` : 'cleared'}</Text>/g
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+            <>
             <Text style={styles.goalsHint}>The default is used for every store; enter a store rate to override it (blank = use default). Values scrap fine-gold in AED.</Text>
             <ScrollView style={{ maxHeight: 400 }}>
               <View style={styles.rateRow}>
@@ -1752,6 +1793,8 @@ export default function StockTurnPage() {
               {savingRate ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark" size={18} color="#fff" />}
               <Text style={styles.goalSaveTxt}>{savingRate ? 'Saving…' : 'Save rates'}</Text>
             </TouchableOpacity>
+            </>
+            )}
           </View>
         </View>
       </Modal>
@@ -1990,6 +2033,9 @@ const styles = StyleSheet.create({
   rateBranch: { fontSize: 13, fontWeight: '800', color: '#1A1A2E' },
   rateMeta: { fontSize: 10, color: '#94A3B8', marginTop: 2 },
   rateInput: { width: 90, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: '#FDBA74', borderRadius: 8, fontSize: 14, color: '#1A1A2E', textAlign: 'right', backgroundColor: '#FFFBEB' },
+  rateLogLink: { fontSize: 12, color: '#B45309', fontWeight: '800' },
+  rateLogRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  rateLogChange: { fontSize: 12, color: '#64748B', fontWeight: '600', textAlign: 'right' },
   scrapValue: { fontSize: 11, color: '#B45309', fontWeight: '700', marginTop: 1 },
   scrapTrendUp: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
   scrapTrendUpTxt: { color: '#B91C1C', fontSize: 9.5, fontWeight: '800' },

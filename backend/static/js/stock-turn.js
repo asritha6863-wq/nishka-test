@@ -1149,7 +1149,7 @@ function _stvScrapPanelHtml(scrap) {
   return '<div data-testid="stv-scrap-panel" style="background:#fff;border:1px solid #FED7AA;border-radius:10px;overflow:hidden;margin-bottom:14px">'
     + '<div style="padding:10px 14px;font-size:13px;font-weight:800;color:#9A3412;border-bottom:1px solid #FFEDD5;background:#FFF7ED;display:flex;align-items:center;gap:7px;flex-wrap:wrap"><i class="fas fa-recycle"></i>Scrap &amp; Dust <span style="font-weight:600;color:#C2703E;font-size:11px">— old gold on hand · tracked separately · tap <b>Send</b> to WhatsApp each store to push for melting</span>'
     + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
-    + (isAdmin ? ('<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#9A3412;font-weight:700" title="Default shop rate of the day for 24K gold (AED per gram). Each store can override it with its own rate in the table below.">Default 24K AED/g:<input id="stv-gold-rate" data-testid="stv-gold-rate-input" type="number" min="0" step="0.01" value="' + (scrap.gold_rate_24k || '') + '" style="width:80px;padding:4px 6px;border:1px solid #FDBA74;border-radius:6px;font-size:11px" /><button onclick="_stvSaveGoldRate()" data-testid="stv-gold-rate-save" style="padding:5px 9px;border:0;border-radius:6px;background:#B45309;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Set</button>' + (scrap.gold_rate_global_updated_at ? ('<span data-testid="stv-gold-rate-updated" style="font-size:9px;color:#C2703E;font-weight:600;margin-left:2px">upd ' + _stvFmtDate(scrap.gold_rate_global_updated_at) + (scrap.gold_rate_global_updated_by ? ' \u00b7 ' + scrap.gold_rate_global_updated_by : '') + '</span>') : '') + '</span>') : '')
+    + (isAdmin ? ('<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#9A3412;font-weight:700" title="Default shop rate of the day for 24K gold (AED per gram). Each store can override it with its own rate in the table below.">Default 24K AED/g:<input id="stv-gold-rate" data-testid="stv-gold-rate-input" type="number" min="0" step="0.01" value="' + (scrap.gold_rate_24k || '') + '" style="width:80px;padding:4px 6px;border:1px solid #FDBA74;border-radius:6px;font-size:11px" /><button onclick="_stvSaveGoldRate()" data-testid="stv-gold-rate-save" style="padding:5px 9px;border:0;border-radius:6px;background:#B45309;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Set</button>' + (scrap.gold_rate_global_updated_at ? ('<span data-testid="stv-gold-rate-updated" style="font-size:9px;color:#C2703E;font-weight:600;margin-left:2px">upd ' + _stvFmtDate(scrap.gold_rate_global_updated_at) + (scrap.gold_rate_global_updated_by ? ' \u00b7 ' + scrap.gold_rate_global_updated_by : '') + '</span>') : '') + '<button onclick="_stvShowRateLog()" data-testid="stv-rate-log-btn" title="See who changed the 24K rate and when" style="padding:5px 9px;border:1px solid #FED7AA;border-radius:6px;background:#FFF7ED;color:#9A3412;font-size:10px;font-weight:700;cursor:pointer">Rate log</button></span>') : '')
     + '<button onclick="_stvScrapSendAll()" data-testid="stv-scrap-sendall" style="padding:5px 12px;border:0;border-radius:6px;background:#25D366;color:#fff;font-size:11px;font-weight:800;cursor:pointer">Send All' + (waCount ? (' (' + waCount + ')') : '') + '</button>'
     + (isAdmin ? '<button onclick="_stvScrapNumbers()" data-testid="stv-scrap-numbers" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-address-book" style="margin-right:4px"></i>Numbers</button>' : '')
     + '<button onclick="_stvScrapExport(\'xlsx\')" data-testid="stv-scrap-export-xlsx" style="padding:5px 10px;border:1px solid #FDBA74;border-radius:6px;background:#fff;color:#9A3412;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:4px"></i>Excel</button>'
@@ -1211,7 +1211,41 @@ async function _stvSaveStoreGoldRate(branch) {
   }
 }
 
-// pt.211 — set the shop 'rate of the day' (24K AED/g) used to value scrap fine gold.
+// pt.213 — DD/MM/YYYY HH:MM from an ISO datetime string (rate change log).
+function _stvFmtDateTime(iso) {
+  if (!iso) return '';
+  const d = String(iso).slice(0, 10).split('-');
+  const t = String(iso).slice(11, 16);
+  return d.length === 3 ? (d[2] + '/' + d[1] + '/' + d[0] + (t ? ' ' + t : '')) : String(iso);
+}
+
+// pt.213 — 24K rate change log modal (who changed which store's rate & when).
+async function _stvShowRateLog() {
+  let rows = [];
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/gold-rate/history?limit=100');
+    if (r.ok) { const j = await r.json(); rows = j.history || []; }
+  } catch (e) { /* non-blocking */ }
+  const old = document.getElementById('stv-rate-log-dialog');
+  if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'stv-rate-log-dialog';
+  ov.setAttribute('data-testid', 'stv-rate-log-dialog');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
+  const body = rows.length ? rows.map(function (h) {
+    const scope = h.scope === 'branch' ? (h.branch || '') : 'Default (all stores)';
+    const prev = h.prev_rate_24k_aed_per_g ? ('AED ' + Number(h.prev_rate_24k_aed_per_g).toLocaleString()) : '\u2014';
+    const nw = h.rate_24k_aed_per_g ? ('AED ' + Number(h.rate_24k_aed_per_g).toLocaleString()) : 'cleared';
+    return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:6px 10px;font-weight:700;color:#1A1A2E">' + scope + '</td><td style="padding:6px 10px;color:#64748B">' + prev + ' &rarr; <b style="color:#B45309">' + nw + '</b>/g</td><td style="padding:6px 10px;color:#64748B">' + _stvFmtDateTime(h.updated_at) + '</td><td style="padding:6px 10px;color:#64748B">' + (h.updated_by_name || h.updated_by || '') + '</td></tr>';
+  }).join('') : '<tr><td colspan="4" style="padding:16px;text-align:center;color:#94A3B8">No rate changes logged yet.</td></tr>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:640px;width:100%;max-height:80vh;overflow:auto;padding:20px;box-sizing:border-box">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0;font-size:16px;color:#1A1A2E"><i class="fa fa-clock-rotate-left" style="color:#B45309"></i> 24K rate change log</h3><button onclick="document.getElementById(\'stv-rate-log-dialog\').remove()" data-testid="stv-rate-log-close" style="border:0;background:#F1F5F9;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;color:#475569">Close</button></div>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="stv-rate-log-table"><thead><tr style="background:#FFF7ED;color:#9A3412;text-align:left"><th style="padding:6px 10px">Scope</th><th style="padding:6px 10px">Change</th><th style="padding:6px 10px">When</th><th style="padding:6px 10px">By</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+  ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
+
+// pt.212 — set the shop 'rate of the day' (24K AED/g) used to value scrap fine gold.
 async function _stvSaveGoldRate() {
   const el = document.getElementById('stv-gold-rate');
   if (!el) return;
