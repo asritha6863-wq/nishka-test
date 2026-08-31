@@ -424,19 +424,20 @@ async def startup_db_client():
                 else:
                     logger.info("Auto-sync: all collections already populated, no changes made")
                 
-                # Populate email from work_email/personal_email for users missing it
+                # Populate legacy `email` mirror from the OFFICIAL email only
+                # (never the personal one) for users missing it.
                 no_email_users = await db.users.find(
                     {"$or": [{"email": None}, {"email": ""}, {"email": {"$exists": False}}]},
-                    {"_id": 1, "work_email": 1, "personal_email": 1}
+                    {"_id": 1, "work_email": 1}
                 ).to_list(None)
                 email_fixed = 0
                 for u in no_email_users:
-                    new_email = u.get("work_email") or u.get("personal_email")
+                    new_email = u.get("work_email")
                     if new_email:
                         await db.users.update_one({"_id": u["_id"]}, {"$set": {"email": new_email}})
                         email_fixed += 1
                 if email_fixed > 0:
-                    logger.info(f"  Populated email for {email_fixed} users from work_email/personal_email")
+                    logger.info(f"  Populated email for {email_fixed} users from work_email")
             except Exception as sync_err:
                 logger.warning(f"Auto-sync skipped: {sync_err}")
 

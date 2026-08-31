@@ -10,7 +10,7 @@
 
 > **pt.219 (2026-06 fork) — Staff List re-import (contact split + HR core).** Imported "Staff List - New updated.xlsx" (125 active staff): **123 existing updated** (Official Email `work_email` + Personal Email + Official/Personal Mobile with +country-code, plus Designation/Branch/Department/Division/DOB/DOJ) — matched by Employee ID normalised to 3-digit (file drops leading zeros). **Passwords were NOT reset** in this import (existing staff keep their prior DOB password; note some DOB *fields* were refreshed from the file, so a person's stored password may reflect their OLD DOB, not the new field value). **2 new joiners created**, login = DOB DDMMYYYY, verified working:
 > - **004 — ROSHAN FAWAZ (Group Director), pwd `17021992`**, branch "India", roshan@morickapgroup.com
-> - **181 — DAMBAR KUMARI KHADKA (Trainee-Guest Relations), pwd `22022002`**, branch MUSAFFAH. ⚠️ Official email is a PLACEHOLDER `dambar.khadka@nishkajewellery.com` (file had no official email); personal = namithanamu2002@gmail.com — HR to correct.
+> - **181 — DAMBAR KUMARI KHADKA (Trainee-Guest Relations), pwd `22022002`**, branch MUSAFFAH. (pt.221) Official email is now BLANK — the placeholder `dambar.khadka@nishkajewellery.com` was cleared per user request; personal = namithanamu2002@gmail.com (preserved). Login still works via employee_id + DOB.
 > No one was deactivated (44 app users not in the file were left active per user's choice). Import script kept at `backend/scripts/_staff_import/import_staff.py`; PII xlsx deleted after run.
 
 

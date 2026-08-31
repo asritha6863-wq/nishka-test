@@ -1194,9 +1194,13 @@ async def update_employee_full(employee_id: str, update_data: dict):
     
     # Keep legacy `email`/`mobile_number` in sync as hidden fallbacks so older
     # display + notification paths still work after the official/personal split.
-    if update_data.get("work_email"):
-        update_data["work_email"] = str(update_data["work_email"]).strip().lower()
-        update_data["email"] = update_data["work_email"]
+    # IMPORTANT: clearing the Official Email must ALSO clear the legacy `email`
+    # mirror, otherwise the list view keeps showing the stale value.
+    if "work_email" in update_data:
+        _we = (str(update_data["work_email"]).strip().lower()
+               if update_data.get("work_email") else None)
+        update_data["work_email"] = _we
+        update_data["email"] = _we
     if ("official_mobile" in update_data) or ("personal_mobile" in update_data):
         _off = update_data.get("official_mobile") or existing.get("official_mobile")
         _per = update_data.get("personal_mobile") or existing.get("personal_mobile")
@@ -1323,7 +1327,8 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
     # Populate email and ensure required fields have non-null defaults
     for u in users:
         if not u.get("email"):
-            u["email"] = u.get("work_email") or u.get("personal_email") or None
+            # Official email only — never leak the personal email into this slot.
+            u["email"] = u.get("work_email") or None
         # Use 'or' instead of setdefault to also handle explicit null values
         u["employee_id"] = u.get("employee_id") or ""
         u["name"] = u.get("name") or u.get("first_name") or "Unknown"
@@ -1396,9 +1401,9 @@ async def get_user(employee_id: str):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    # Populate email from work_email (official) or personal_email if not set
+    # Populate email from the official (work) email only if not set — never the personal one.
     if not user.get("email"):
-        user["email"] = user.get("work_email") or user.get("personal_email") or None
+        user["email"] = user.get("work_email") or None
     # Ensure required fields are non-null
     user["name"] = user.get("name") or user.get("first_name") or "Unknown"
     user["role"] = user.get("role") or "employee"
@@ -1746,9 +1751,17 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
     }
 
     # Keep legacy `email`/`mobile_number` in sync as hidden fallbacks (official → personal).
-    if update_dict.get("work_email"):
-        update_dict["work_email"] = str(update_dict["work_email"]).strip().lower()
-        update_dict["email"] = update_dict["work_email"]
+    # Clearing the Official Email must also null the legacy `email` mirror. The client
+    # may clear it as "" (mobile) or explicit null (web) — handle both, since the
+    # dict() filter above drops None values.
+    _sent = update_data.dict(exclude_unset=True)
+    if "work_email" not in update_dict and "work_email" in _sent:
+        update_dict["work_email"] = _sent["work_email"]
+    if "work_email" in update_dict:
+        _we = (str(update_dict["work_email"]).strip().lower()
+               if update_dict.get("work_email") else None)
+        update_dict["work_email"] = _we
+        update_dict["email"] = _we
     if ("official_mobile" in update_dict) or ("personal_mobile" in update_dict):
         _off = update_dict.get("official_mobile") or existing.get("official_mobile")
         _per = update_dict.get("personal_mobile") or existing.get("personal_mobile")
