@@ -3110,11 +3110,39 @@ async def get_salesperson_history(
     employee_id: Optional[str] = Query(None),
 ):
     """Feature: Trend on Sparkline Tap — fuller N-month (default 6) net-bills +
-    net-GP% history for one salesperson."""
+    net-GP% history for one salesperson. pt.220 — scoped to this person's raw
+    sales_person spellings so it responds in <2s (was ~34s computing all staff)."""
     months = max(2, min(months, 12))
-    hist_map, _ = await aggregate_month_history(year, month, months_back=months)
-    key = (salesperson or "").strip().upper()
-    hist = hist_map.get(key) or hist_map.get(" ".join(key.split())) or []
+    target = " ".join((salesperson or "").strip().upper().split())
+    from helpers.salesperson_match import resolve_salesperson_codes
+
+    # window bounds (mirror aggregate_month_history)
+    y, m = year, month
+    yms = []
+    for _ in range(months):
+        yms.append((y, m))
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    fy, fm = yms[-1]
+    from_date = f"{fy:04d}-{fm:02d}-01"
+    to_date = f"{year:04d}-{month:02d}-31"
+
+    # Resolve which raw sales_person spellings in the window map to this person,
+    # then aggregate ONLY those.
+    distinct_sp = [s for s in await db[SALES_COL].distinct(
+        "sales_person", {"date": {"$gte": from_date, "$lte": to_date}}) if s and str(s).strip()]
+    resolved = await resolve_salesperson_codes(db, distinct_sp)
+
+    def _canon(raw):
+        info = resolved.get(raw) or resolved.get(str(raw).strip())
+        nm = (info.get("name") if info else "") or raw
+        return " ".join(str(nm).strip().upper().split())
+
+    only = [s for s in distinct_sp if _canon(s) == target]
+    if not only:
+        return {"salesperson": salesperson, "year": year, "month": month, "months": months, "history": []}
+
+    hist_map, _ = await aggregate_month_history(year, month, months_back=months, only_sales_persons=only)
+    hist = hist_map.get(target) or (list(hist_map.values())[0] if len(hist_map) == 1 else [])
     return {"salesperson": salesperson, "year": year, "month": month, "months": months, "history": hist}
 
 

@@ -644,7 +644,7 @@ async def get_inactive_branch_aliases() -> set:
 # are guaranteed identical. Set-Targets is the source of truth, so this is a
 # verbatim extraction of get_performance_dashboard's aggregation block.
 # ---------------------------------------------------------------------------
-async def aggregate_month_history(year: int, month: int, months_back: int = 3):
+async def aggregate_month_history(year: int, month: int, months_back: int = 3, only_sales_persons: Optional[List[str]] = None):
     """Lightweight per-salesperson net-bills + net-GP% history for the last
     `months_back` months (incl. the given month) — powers the 3-month sparkline
     on the Performance Review. ONE aggregation over the whole window (grouped by
@@ -673,6 +673,13 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
 
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
+    ]
+    # pt.220 — optional scope to one person's raw sales_person spellings so the
+    # 6-month modal aggregates a few hundred lines (sub-second) instead of the
+    # whole company (~34s, which blew past the 30s client timeout).
+    if only_sales_persons is not None:
+        pipeline.append({"$match": {"sales_person": {"$in": only_sales_persons}}})
+    pipeline.append(
         # Roll up to per (salesperson, month, invoice) so the bill count can use
         # the 2026-06 NET definition: a bill counts if it has a SALE line AND a
         # POSITIVE net (a partial return that leaves items on the bill still
@@ -685,8 +692,8 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3):
             "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
             "gp": {"$sum": _inc_gp},
             "net": {"$sum": "$net_amount"},
-        }},
-    ]
+        }}
+    )
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
     _distinct_sp = list({(r["_id"]["sp"] or "").strip() for r in rows if (r["_id"]["sp"] or "").strip()})
