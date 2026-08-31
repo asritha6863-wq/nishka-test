@@ -266,7 +266,9 @@ async function renderUsers(c) {
       const color = roleColors[(u.role||'').toLowerCase()]||'#999';
       const isActive = u.is_active !== false;
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      const _noMobile = !(u.official_mobile && String(u.official_mobile).trim());
+      const _mobBadge = _noMobile ? ' <span class="no-mobile-badge" data-testid="no-mobile-badge-'+u.employee_id+'" title="No Official Mobile on file — OTP login & WhatsApp alerts may not reach this staffer" style="display:inline-block;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-mobile-screen-button" style="margin-right:3px"></i>No Mobile</span>' : '';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';

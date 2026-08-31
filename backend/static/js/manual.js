@@ -576,6 +576,23 @@ const MANUAL_CALLOUTS = {
   ],
 };
 
+// pt.221 — extra annotated figures (beyond the one MANUAL_SHOTS image) for a
+// section, e.g. a modal/window close-up. Same dot+legend treatment.
+const MANUAL_FIGURES = {
+  'ops-stock-turn': [
+    {
+      src: 'manual-turn-goals.png',
+      cap: 'The Turn Goals & Targets window (Stock Turn → Turn Goals) — this is exactly where you set the target turns that drive every colour band, alert and template.',
+      callouts: [
+        { n: 1, x: 50, y: 8.4, label: 'Target turn per category (× per year) — GOLD/other jewellery, gold COINS & bars, and DIAMOND jewellery. This is your core goal; it drives the colour bands and below-target alerts.' },
+        { n: 2, x: 50, y: 23.4, label: 'Value Turn — global health colours. Fallback green/amber cut-offs used when a store has no specific target set below.' },
+        { n: 3, x: 50, y: 54.4, label: 'Per-store turn targets — give each store its own target turn per category. A cell turns 🟢 at/above target, 🟡 at half, 🔴 below (blank = use the global colours). Upload stock first to populate the store rows.' },
+        { n: 4, x: 50, y: 96.4, label: 'Save goals & targets — applies your changes everywhere (colours, alerts and template prefill).' },
+      ],
+    },
+  ],
+};
+
 // pt.216 — animated GIF walkthroughs for the trickiest flows. A section may
 // carry one or more walkthroughs (array).
 const MANUAL_VIDEOS = {
@@ -727,6 +744,22 @@ function _manualShotHtml(id) {
       out += img + '<div class="m-cap">' + shot.cap + '</div>';
     }
   }
+  const figs = MANUAL_FIGURES[id];
+  if (figs) {
+    figs.forEach(function (f) {
+      const fimg = '<img class="m-shot" src="/api/portal-assets/img/' + f.src + '" loading="lazy" onerror="var w=this.closest(\'.m-shot-wrap\');(w||this).style.display=\'none\';" alt="' + id + ' figure">';
+      const fcos = f.callouts;
+      if (fcos && fcos.length) {
+        let fdots = '';
+        fcos.forEach(function (c) { fdots += '<span class="m-dot" style="left:' + c.x + '%;top:' + c.y + '%">' + c.n + '</span>'; });
+        out += '<div class="m-shot-wrap" style="position:relative;display:inline-block;max-width:100%;line-height:0;margin-top:14px">' + fimg + fdots + '</div>';
+        out += '<div class="m-cap">' + f.cap + '</div>';
+        out += '<ol class="m-legend">' + fcos.map(function (c) { return '<li><span class="m-dot-mini">' + c.n + '</span><span>' + c.label + '</span></li>'; }).join('') + '</ol>';
+      } else {
+        out += fimg + '<div class="m-cap">' + f.cap + '</div>';
+      }
+    });
+  }
   if (vids) {
     (Array.isArray(vids) ? vids : [vids]).forEach(function (vid) {
       out += '<div class="m-vid"><span class="m-vid-tag"><i class="fa fa-circle-play"></i> Walkthrough</span>'
@@ -810,6 +843,15 @@ function _manualPrint() {
       if (cos && cos.length) {
         shotHtml += '<ol class="m-legend">' + cos.map(function (c) { return '<li><b>' + c.n + '.</b> ' + c.label + '</li>'; }).join('') + '</ol>';
       }
+    }
+    const figs = MANUAL_FIGURES[s.id];
+    if (figs) {
+      figs.forEach(function (f) {
+        shotHtml += '<img class="m-shot" src="' + location.origin + '/api/portal-assets/img/' + f.src + '" onerror="this.style.display=\'none\'"><div class="m-cap">' + f.cap + '</div>';
+        if (f.callouts && f.callouts.length) {
+          shotHtml += '<ol class="m-legend">' + f.callouts.map(function (c) { return '<li><b>' + c.n + '.</b> ' + c.label + '</li>'; }).join('') + '</ol>';
+        }
+      });
     }
     const vids = MANUAL_VIDEOS[s.id];
     if (vids) {
