@@ -8,6 +8,12 @@
 > **pt.104 (2026-06 fork) — Branch-director backfill:** 52 active non-senior retail staff with an empty `director_id` were assigned to their branch's configured Store Director (KARAMA→012 incl. PRADEEP 180 + SUSHMITA 184, BARSHA→178, SAFARI MALL→043, MUSAFFAH→057, HAMDAN→152; HO skipped). New hires/transfers now auto-inherit the branch director via `routes/users.py` (`auto_fill_branch_director`). So a director's Set-Targets roster now includes ALL their branch's retail staff — e.g. Shinoj (012) now sees 17 KARAMA staff (was 15).
 
 
+> **pt.219 (2026-06 fork) — Staff List re-import (contact split + HR core).** Imported "Staff List - New updated.xlsx" (125 active staff): **123 existing updated** (Official Email `work_email` + Personal Email + Official/Personal Mobile with +country-code, plus Designation/Branch/Department/Division/DOB/DOJ) — matched by Employee ID normalised to 3-digit (file drops leading zeros). **Passwords were NOT reset** in this import (existing staff keep their prior DOB password; note some DOB *fields* were refreshed from the file, so a person's stored password may reflect their OLD DOB, not the new field value). **2 new joiners created**, login = DOB DDMMYYYY, verified working:
+> - **004 — ROSHAN FAWAZ (Group Director), pwd `17021992`**, branch "India", roshan@morickapgroup.com
+> - **181 — DAMBAR KUMARI KHADKA (Trainee-Guest Relations), pwd `22022002`**, branch MUSAFFAH. ⚠️ Official email is a PLACEHOLDER `dambar.khadka@nishkajewellery.com` (file had no official email); personal = namithanamu2002@gmail.com — HR to correct.
+> No one was deactivated (44 app users not in the file were left active per user's choice). Import script kept at `backend/scripts/_staff_import/import_staff.py`; PII xlsx deleted after run.
+
+
 | Role | Employee ID | Password (DOB DDMMYYYY) | Branch | Notes |
 |------|------------|----------|--------|-------|
 | SuperAdmin | superadmin | 25101986 | ALL | Manually set 2026-06-09 (was `1`, no DOB). Same account for frontend + portal. Email: javeed@nishkajewellery.com |
