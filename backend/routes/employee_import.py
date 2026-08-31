@@ -263,15 +263,15 @@ def parse_excel_row(headers, row_values, is_resigned=False):
             role = "hod"
 
     # Emails
-    work_email = clean_text(get('bussiness email') or get('bussiness   email') or get('email'))
+    work_email = clean_text(get('official email') or get('bussiness email') or get('bussiness   email') or get('business email') or get('company email') or get('email'))
     if work_email:
         work_email = work_email.lower()
     personal_email = clean_text(get('personal email'))
     if personal_email:
         personal_email = personal_email.lower()
 
-    # Phones
-    business_contact = clean_phone(get('bussiness contact'))
+    # Phones — official/company first, then personal
+    business_contact = clean_phone(get('official mobile') or get('official mobile (company)') or get('company mobile') or get('official number') or get('bussiness contact') or get('business contact'))
     personal_mobile = clean_phone(get('personal mobile'))
     # 'mobile no' + 'prefix' (international dialling code) — combine into one
     # E.164-ish number, e.g. prefix "+971" + "502800896" → "+971502800896".
@@ -337,6 +337,8 @@ def parse_excel_row(headers, row_values, is_resigned=False):
         "work_email": work_email,
         "email": work_email,
         "personal_email": personal_email,
+        "official_mobile": business_contact or mobile_with_prefix,
+        "personal_mobile": personal_mobile,
         "mobile_number": business_contact or personal_mobile or mobile_with_prefix,
         "alternate_phone": personal_mobile if business_contact and personal_mobile and business_contact != personal_mobile else None,
         "blood_group": clean_text_upper(get('bloodgroup')),

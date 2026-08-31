@@ -663,10 +663,13 @@ export default function CreateEmployeePage() {
     if (!formData.password) return 'Password is required';
     if (!formData.first_name) return 'First name is required';
     if (!formData.last_name) return 'Last name is required';
-    if (!formData.work_email) return 'Work email is required';
-    if (!formData.mobile_number) return 'Mobile number is required';
-    if (!validatePhoneNumber(formData.mobile_number, formData.mobile_country_code)) {
-      return `Mobile number must be ${getPhoneValidationHint(formData.mobile_country_code)}`;
+    if (!formData.work_email) return 'Official email is required';
+    if (!formData.official_mobile) return 'Official mobile is required';
+    if (!validatePhoneNumber(formData.official_mobile, formData.official_mobile_country_code)) {
+      return `Official mobile must be ${getPhoneValidationHint(formData.official_mobile_country_code)}`;
+    }
+    if (formData.personal_mobile && !validatePhoneNumber(formData.personal_mobile, formData.personal_mobile_country_code)) {
+      return `Personal mobile must be ${getPhoneValidationHint(formData.personal_mobile_country_code)}`;
     }
     if (formData.alternate_phone && !validatePhoneNumber(formData.alternate_phone, formData.alternate_country_code)) {
       return `Alternate phone must be ${getPhoneValidationHint(formData.alternate_country_code)}`;
@@ -731,7 +734,7 @@ export default function CreateEmployeePage() {
         last_name: formData.last_name,
         personal_email: formData.personal_email,
         work_email: formData.work_email,
-        mobile_number: fullMobile,
+        mobile_number: fullOfficialMobile || fullPersonalMobile,
         official_mobile: fullOfficialMobile,
         personal_mobile: fullPersonalMobile,
         alternate_phone: fullAlternate,
@@ -1057,11 +1060,10 @@ export default function CreateEmployeePage() {
       </View>
       
       {renderInput('Last Name', 'last_name', { required: true })}
-      {renderInput('Work Email', 'work_email', { required: true, keyboardType: 'email-address' })}
+      {renderInput('Official Email', 'work_email', { required: true, keyboardType: 'email-address' })}
       {renderInput('Personal Email', 'personal_email', { keyboardType: 'email-address' })}
       
-      {renderPhoneInput('Mobile Number', 'mobile_country_code', 'mobile_number', true)}
-      {renderPhoneInput('Official Mobile (Company)', 'official_mobile_country_code', 'official_mobile')}
+      {renderPhoneInput('Official Mobile (Company)', 'official_mobile_country_code', 'official_mobile', true)}
       {renderPhoneInput('Personal Mobile', 'personal_mobile_country_code', 'personal_mobile')}
       <Text style={styles.phoneHint}>WhatsApp login codes are sent to the Official Mobile first, then Personal if none is set.</Text>
       {renderPhoneInput('Alternate Phone', 'alternate_country_code', 'alternate_phone')}

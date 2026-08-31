@@ -45,6 +45,9 @@ async def submit_profile_update(req: ProfileUpdateRequest):
             changes[field] = changes[field].strip().upper()
     if 'email' in changes and isinstance(changes['email'], str):
         changes['email'] = changes['email'].strip().lower()
+    for _ef in ('work_email', 'personal_email'):
+        if _ef in changes and isinstance(changes[_ef], str):
+            changes[_ef] = changes[_ef].strip().lower()
     # Hobbies array - uppercase each item
     if 'hobbies' in changes and isinstance(changes['hobbies'], list):
         changes['hobbies'] = [h.strip().upper() for h in changes['hobbies'] if isinstance(h, str)]
@@ -155,7 +158,8 @@ async def review_profile_update(request_id: str, action: ProfileUpdateAction):
     # If approved, apply changes to user document
     if action.action == "approve":
         changes = req.get("changes", {})
-        allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "phone", "address",
+        allowed_fields = ["name", "first_name", "middle_name", "last_name", "email", "work_email", "personal_email",
+                         "phone", "address",
                          "emergency_contact", "emergency_phone", "emergency_contact_name",
                          "emergency_contact_relationship", "nationality", "date_of_birth",
                          "religion", "mother_tongue", "hobbies", "profile_picture",
@@ -163,6 +167,8 @@ async def review_profile_update(request_id: str, action: ProfileUpdateAction):
                          "passport_number", "passport_name", "passport_issue_date", "passport_expiry",
                          "visa_number", "visa_issue_date", "visa_expiry", "emirates_id"]
         safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
+        if safe_changes.get("work_email"):
+            safe_changes["email"] = str(safe_changes["work_email"]).strip().lower()
         if safe_changes:
             safe_changes["updated_at"] = datetime.utcnow()
             await db.users.update_one(

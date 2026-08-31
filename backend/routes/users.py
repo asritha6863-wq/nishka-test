@@ -206,7 +206,7 @@ class EmployeeCreateFull(BaseModel):
     last_name: str
     personal_email: Optional[str] = None
     work_email: str
-    mobile_number: str
+    mobile_number: Optional[str] = None
     official_mobile: Optional[str] = None
     personal_mobile: Optional[str] = None
     alternate_phone: Optional[str] = None
@@ -683,7 +683,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: 
         name_parts.append(employee_data.middle_name)
     name_parts.append(employee_data.last_name)
     employee_dict["name"] = " ".join(name_parts)
-    employee_dict["email"] = employee_data.work_email
+    employee_dict["email"] = (employee_data.work_email or "").strip().lower()
+    # Legacy `mobile_number` is kept only as a hidden fallback for notifications/OTP
+    # (official → personal). The UI now collects just Official + Personal.
+    if not employee_dict.get("mobile_number"):
+        employee_dict["mobile_number"] = employee_dict.get("official_mobile") or employee_dict.get("personal_mobile")
     
     # Calculate gross salary
     basic = employee_data.basic_salary or 0
@@ -1188,6 +1192,18 @@ async def update_employee_full(employee_id: str, update_data: dict):
             if _did and _did != employee_id:
                 update_data["director_id"] = _did
     
+    # Keep legacy `email`/`mobile_number` in sync as hidden fallbacks so older
+    # display + notification paths still work after the official/personal split.
+    if update_data.get("work_email"):
+        update_data["work_email"] = str(update_data["work_email"]).strip().lower()
+        update_data["email"] = update_data["work_email"]
+    if ("official_mobile" in update_data) or ("personal_mobile" in update_data):
+        _off = update_data.get("official_mobile") or existing.get("official_mobile")
+        _per = update_data.get("personal_mobile") or existing.get("personal_mobile")
+        _legacy = _off or _per
+        if _legacy:
+            update_data["mobile_number"] = _legacy
+
     update_data["updated_at"] = datetime.utcnow().isoformat()
     
     await db.users.update_one(
@@ -1729,6 +1745,17 @@ async def update_user(employee_id: str, update_data: UserUpdate, requested_by: O
         k: v for k, v in update_dict.items() if k not in {"branch_id", "director_id", "hod_id", "manager_id", "department"}
     }
 
+    # Keep legacy `email`/`mobile_number` in sync as hidden fallbacks (official → personal).
+    if update_dict.get("work_email"):
+        update_dict["work_email"] = str(update_dict["work_email"]).strip().lower()
+        update_dict["email"] = update_dict["work_email"]
+    if ("official_mobile" in update_dict) or ("personal_mobile" in update_dict):
+        _off = update_dict.get("official_mobile") or existing.get("official_mobile")
+        _per = update_dict.get("personal_mobile") or existing.get("personal_mobile")
+        _legacy = _off or _per
+        if _legacy:
+            update_dict["mobile_number"] = _legacy
+
     result = await db.users.update_one(
         {"employee_id": employee_id},
         {"$set": update_dict}
@@ -1816,10 +1843,12 @@ async def direct_profile_update(employee_id: str, changes: dict):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    allowed_fields = ["first_name", "middle_name", "last_name", "email", "phone", "address",
+    allowed_fields = ["first_name", "middle_name", "last_name", "email", "work_email", "personal_email", "phone", "address",
                      "emergency_contact", "emergency_phone", "nationality", "date_of_birth",
                      "religion", "mother_tongue", "hobbies"]
     safe_changes = {k: v for k, v in changes.items() if k in allowed_fields and v}
+    if safe_changes.get("work_email"):
+        safe_changes["email"] = str(safe_changes["work_email"]).strip().lower()
     if not safe_changes:
         raise HTTPException(status_code=400, detail="No valid fields to update")
     

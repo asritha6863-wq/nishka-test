@@ -233,7 +233,7 @@ function getPhoneError(p: string): string {
 }
 
 const ALL_FIELDS = [
-  'first_name','middle_name','last_name','email','phone','address',
+  'first_name','middle_name','last_name','email','work_email','personal_email','phone','address',
   'nationality','religion','mother_tongue','date_of_birth','hobbies',
   'emergency_contact','emergency_phone',
   'passport_number','passport_issue_date','passport_expiry',
@@ -316,7 +316,8 @@ export default function EditProfile() {
     if (f.first_name && !isAlphaOnly(f.first_name)) errs.first_name = 'Letters only';
     if (f.middle_name && !isAlphaOnly(f.middle_name)) errs.middle_name = 'Letters only';
     if (f.last_name && !isAlphaOnly(f.last_name)) errs.last_name = 'Letters only';
-    if (f.email && !isValidEmail(f.email)) errs.email = 'Must be valid email with @';
+    if (f.work_email && !isValidEmail(f.work_email)) errs.work_email = 'Must be valid email with @';
+    if (f.personal_email && !isValidEmail(f.personal_email)) errs.personal_email = 'Must be valid email with @';
     if (f.phone && !isValidPhone(f.phone)) errs.phone = getPhoneError(f.phone);
     if (f.emergency_contact && !isAlphaOnly(f.emergency_contact)) errs.emergency_contact = 'Letters only';
     if (f.emergency_phone && !isValidPhone(f.emergency_phone)) errs.emergency_phone = getPhoneError(f.emergency_phone);
@@ -436,9 +437,15 @@ export default function EditProfile() {
           <Text style={[s.sectionLabel, { marginTop: 20 }]}>Contact</Text>
 
           <View style={s.fieldWrap}>
-            <Text style={s.label}>Email</Text>
-            <TextInput style={[s.input, errors.email && s.inputError]} value={fields.email || ''} onChangeText={t => updateField('email', t)} placeholder="your.email@example.com" placeholderTextColor={Colors.textDisabled} keyboardType="email-address" autoCapitalize="none" />
-            {errors.email && <Text style={s.errorText}>{errors.email}</Text>}
+            <Text style={s.label}>Official Email (Company)</Text>
+            <TextInput style={[s.input, errors.work_email && s.inputError]} value={fields.work_email || ''} onChangeText={t => updateField('work_email', t)} placeholder="name@nishkajewellery.com" placeholderTextColor={Colors.textDisabled} keyboardType="email-address" autoCapitalize="none" />
+            {errors.work_email && <Text style={s.errorText}>{errors.work_email}</Text>}
+          </View>
+
+          <View style={s.fieldWrap}>
+            <Text style={s.label}>Personal Email</Text>
+            <TextInput style={[s.input, errors.personal_email && s.inputError]} value={fields.personal_email || ''} onChangeText={t => updateField('personal_email', t)} placeholder="your.email@example.com" placeholderTextColor={Colors.textDisabled} keyboardType="email-address" autoCapitalize="none" />
+            {errors.personal_email && <Text style={s.errorText}>{errors.personal_email}</Text>}
           </View>
 
           <PhoneField label="Phone Number" value={fields.phone || ''} error={errors.phone} onChange={v => updateField('phone', v)} />
