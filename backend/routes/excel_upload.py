@@ -71,10 +71,45 @@ def parse_purity(purity_str, product_str=None) -> str:
     return "OTHER"
 
 
+# pt.228 — Silver line. A silver product name is a coin/bar/bullion when it
+# matches this pattern (→ SCSB), else it's Silver Jewellery (→ SJW). Only used
+# as a safety net for silver rows whose Article code is blank/unknown; coded
+# rows (SJW/SCSB/SA) are classified directly in detect_article_type below.
+_SILVER_COINBAR_RE = re.compile(r"COIN|INGOT|BULLION|BISCUIT|IDOL|BULK|\bBAR\b")
+
+
+def parse_silver_purity(purity_str, product_str=None) -> str:
+    """pt.228 — Silver purity buckets: 925 (sterling), 999 (fine), 45 (low-grade).
+    Read from the dedicated Purity column, falling back to the product name."""
+    s = str(purity_str or "").upper().strip()
+    if s:
+        if "92.5" in s or s in ("925", "92"):
+            return "925"
+        if "99.9" in s or "999" in s:
+            return "999"
+        if s.startswith("45"):
+            return "45"
+    p = str(product_str or "").upper()
+    if "92.5" in p or "925 SILVER" in p:
+        return "925"
+    if "99.9" in p or "999 SILVER" in p:
+        return "999"
+    if "45 SILVER" in p or p.startswith("45 "):
+        return "45"
+    return "925"
+
+
 def detect_article_type(article_str: str) -> str:
     if not article_str:
         return "OTHER"
     s = article_str.upper().strip()
+    # pt.228 — Silver codes recognised BEFORE the gold OTHER→GJW fallback so
+    # silver is never mislabeled as Gold Jewellery. SCSB = Silver Coins & Bars;
+    # SJW & SA (silver anklets/accessories) → Silver Jewellery.
+    if s == "SCSB" or s.startswith("SCSB") or s.startswith("SCS "):
+        return "SCSB"
+    if s == "SJW" or s.startswith("SJW") or s == "SA" or s.startswith("SA "):
+        return "SJW"
     if "PTJW" in s or s.startswith("PT "):
         return "PTJW"
     if "UDJW" in s or s.startswith("UD "):
@@ -383,6 +418,15 @@ def extract_sales_row(row, col_map, file_type):
     article_type = article_type_base
     product_name = str(get_cell(row, col_map, "Product") or "").strip()
 
+    # pt.228 — Silver safety net: a row whose Article code was blank/unknown but
+    # whose PRODUCT name is clearly silver must not fall through to the gold
+    # OTHER→GJW fallback below. Coded silver rows already resolve in
+    # detect_article_type; this only rescues blank-code silver rows.
+    if article_type == "OTHER":
+        _pu = product_name.upper()
+        if "SILVER" in _pu or _pu.startswith("92.5 ") or _pu.startswith("99.9 SILVER"):
+            article_type = "SCSB" if _SILVER_COINBAR_RE.search(_pu) else "SJW"
+
     sales_amount = safe_float(get_cell(row, col_map, "Sales Amount", "Sales_Amount"))
     invoice_no = str(get_cell(row, col_map, "Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No", "Ledger Name") or "").strip()
     # Customer identity for CRM linkage. The sales export's "Ledger Name" is the
@@ -436,7 +480,11 @@ def extract_sales_row(row, col_map, file_type):
         "article_type": article_type,
         "article_type_base": article_type_base,
         "product_name": product_name,
-        "purity": ("PT950" if article_type == "PTJW" else parse_purity(get_cell(row, col_map, "Purity"), product_name)),
+        "purity": (
+            "PT950" if article_type == "PTJW"
+            else parse_silver_purity(get_cell(row, col_map, "Purity"), product_name) if article_type in ("SJW", "SCSB")
+            else parse_purity(get_cell(row, col_map, "Purity"), product_name)
+        ),
         "sales_amount": sales_amount,
         "net_amount": net_amount,
         "is_return": is_return,
@@ -499,7 +547,7 @@ async def get_data_coverage():
                 "min_date_ddmm": "", "max_date_ddmm": ""}
 
     gold = await _range({"article_type": {"$in": ["GJW", "GCGB"]}})
-    diamond = await _range({"article_type": {"$in": ["DJW", "SJW", "PRJW", "UDJW", "PTJW"]}})
+    diamond = await _range({"article_type": {"$in": ["DJW", "PRJW", "UDJW", "PTJW"]}})
 
     # Identify divergence: gold has data past diamond's latest, or vice versa.
     gap_warning = None
@@ -856,6 +904,8 @@ async def upload_and_save(
                     "PRJW": "PRECIOUS STONES",
                     "UDJW": "UNCUT DIAMOND",
                     "PTJW": "PLATINUM",
+                    "SJW": "SILVER JEWELLERY",
+                    "SCSB": "SILVER COINS & BARS",
                 }
                 category_raw = ARTICLE_TO_CATEGORY.get(f["article_type_base"], f["article_type_base"] or "UNCATEGORIZED")
 
@@ -3453,6 +3503,8 @@ ARTICLE_TO_CATEGORY = {
     "PRJW": "PRECIOUS STONES",
     "UDJW": "UNCUT DIAMOND",
     "PTJW": "PLATINUM",
+    "SJW": "SILVER JEWELLERY",
+    "SCSB": "SILVER COINS & BARS",
 }
 
 @router.post("/migrate-unknown-categories")

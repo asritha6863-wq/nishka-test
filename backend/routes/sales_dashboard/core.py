@@ -319,6 +319,8 @@ ARTICLE_LABELS = {
     "PRJW": "Precious Stone",
     "UDJW": "Uncut Diamond",
     "PTJW": "Platinum Jewellery",
+    "SJW": "Silver Jewellery",
+    "SCSB": "Silver Coins & Bars",
     "OTHER": "Other"
 }
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
@@ -490,6 +492,14 @@ BRANCH_CANONICAL_MAP = {
     "SAFARI MALL SHARJAH": "SAFARI MALL",
     "SAFARI": "SAFARI MALL",
     "HEAD OFFICE": "HO",
+    # pt.228 — Silver store: the JewelStep export spells it "SILVER - MUSAFFAH"
+    # (spaces, double-F); the existing inactive branch master is "SILVER-MUSSAFAH"
+    # (double-S). Unify every spelling to the master so all wiring stays intact.
+    "SILVER - MUSAFFAH": "SILVER-MUSSAFAH",
+    "SILVER-MUSAFFAH": "SILVER-MUSSAFAH",
+    "SILVER MUSAFFAH": "SILVER-MUSSAFAH",
+    "SILVER - MUSSAFAH": "SILVER-MUSSAFAH",
+    "SILVER MUSSAFAH": "SILVER-MUSSAFAH",
 }
 
 def normalize_branch(name: str) -> str:
@@ -940,7 +950,7 @@ async def aggregate_salespeople_performance(
         dst["total_pieces"] += int(r.get("pcs") or 0)
         dst.setdefault("_inv", set()).update(r.get("invoices") or [])
         dst.setdefault("_ret", set()).update(r.get("return_invoices") or [])
-        if cat in ("GJW", "GCGB"):
+        if cat in ("GJW", "GCGB", "SJW", "SCSB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
             dst["gold_gp"] += r["profit"]
         elif cat == "DJW":
