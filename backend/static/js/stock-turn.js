@@ -45,6 +45,7 @@ let _stv_gapPending = null;    // pt.159 — {branch,date} to prep upload after 
 let _st_missing = null;        // missing-days payload (gap detection)
 let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
 let _stv_expanded = {};        // pt.162 — expanded product-type drill-downs, keyed "branch|code"
+let _stv_type_expanded = {};   // pt.227 — expanded karat drill-downs, keyed "branch|code|type"
 let _stv_scrap = null;         // scrap/dust snapshots payload
 let _stv_purity = null;        // pt.196 — purity data-quality audit (name karat ≠ typed)
 let _stv_scrap_wa = null;      // pt.167 — per-store old-gold WhatsApp send data
@@ -174,6 +175,7 @@ function _stPropUnit(code) { return code === 'DJW' ? 'ct' : 'g'; }
 // pt.162 — product types for the per-store×category×type targets editor.
 const _STV_PTYPES = [['CHAIN', 'Chain'], ['BANGLE', 'Bangle'], ['RING', 'Ring'], ['EARRING', 'Earring'], ['PENDANT', 'Pendant'], ['NECKLACE', 'Necklace'], ['BRACELET', 'Bracelet'], ['SET', 'Set'], ['COINBAR', 'Coin / Bar']];
 let _stTypeDraft = {};         // pt.162 — draft {BRANCH:{CODE:{TYPE:val}}} in the dialog
+let _stTypeKaratDraft = {};    // pt.227 — draft {BRANCH:{CODE:{TYPE:{KARAT:val}}}} in the dialog
 function _stAllBranches() {
   const set = {};
   (((_stv_data && _stv_data.branches) || [])).forEach(b => { if (b && b.branch) set[b.branch] = 1; });
@@ -590,6 +592,33 @@ function _stvToggleTypes(branch, code) {
   _stv_expanded[k] = !_stv_expanded[k];
   _stvRender();
 }
+// pt.227 — expand/collapse a product-type's karat drill-down.
+function _stvToggleTypeKarats(branch, code, type) {
+  const k = branch + '|' + code + '|' + type;
+  _stv_type_expanded[k] = !_stv_type_expanded[k];
+  _stvRender();
+}
+function _stvKaratRow(branch, cat, k, annF, annSuffix) {
+  const isVal = cat.basis === 'value';
+  const sale = isVal ? _stvAED(k.sale_metric) : _stvFmtWt(k.sale_metric);
+  const avg = isVal ? _stvAED(k.avg_stock) : _stvFmtWt(k.avg_stock);
+  const turn = (k.turn === null || k.turn === undefined)
+    ? '<span style="color:#9CA3AF">—</span>'
+    : (function () { const h = _stvHealth(k.health); return '<span data-health="' + (k.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:1px 8px;font-size:10px">' + Number(k.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
+  const hasTgt = (k.target !== null && k.target !== undefined);
+  const tnote = hasTgt
+    ? '<div data-testid="stv-karat-target-' + branch + '-' + cat.code + '-' + k.karat + '" style="font-size:8.5px;margin-top:2px;font-weight:800;color:' + (k.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(k.target * annF).toFixed(2) + annSuffix + ' ' + (k.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
+    : '';
+  return '<tr style="background:#fcfcff;text-align:right" data-testid="stv-karat-row-' + branch + '-' + cat.code + '-' + k.karat + '">'
+    + '<td style="padding:4px 12px 4px 54px;text-align:left;color:#64748B;font-weight:700;font-size:11px"><i class="fas fa-gem" style="color:#DDD6FE;margin-right:6px;font-size:8px"></i>' + k.karat + '</td>'
+    + '<td style="padding:4px 12px;font-size:11px;color:#64748B">' + sale + '</td>'
+    + '<td></td>'
+    + '<td></td>'
+    + '<td style="padding:4px 12px;font-size:11px;color:#94A3B8">' + avg + (k.snapshot_days ? ' <span style="color:#94A3B8;font-size:9px">· ' + k.snapshot_days + 'd</span>' : '') + '</td>'
+    + '<td></td>'
+    + '<td style="padding:4px 12px">' + turn + tnote + '</td>'
+    + '<td></td></tr>';
+}
 function _stvTypeRows(branch, cat, annF, annSuffix) {
   const isVal = cat.basis === 'value';
   return (cat.types || []).map(function (t) {
@@ -602,8 +631,14 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
     const tnote = hasTgt
       ? '<div data-testid="stv-type-target-' + branch + '-' + cat.code + '-' + t.type + '" style="font-size:9px;margin-top:2px;font-weight:800;color:' + (t.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(t.target * annF).toFixed(2) + annSuffix + ' ' + (t.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
       : '';
-    return '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
-      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px"><i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label
+    const karats = t.karats || [];
+    const kKey = branch + '|' + cat.code + '|' + t.type;
+    const kExpanded = !!_stv_type_expanded[kKey];
+    const kCaret = karats.length
+      ? '<span data-testid="stv-karat-expand-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvToggleTypeKarats(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\')" title="Show karats (18K, 22K…)" style="cursor:pointer;color:#7C3AED;margin-right:5px;font-size:10px;user-select:none"><i class="fas fa-chevron-' + (kExpanded ? 'down' : 'right') + '"></i></span>'
+      : '';
+    let row = '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
+      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px">' + kCaret + '<i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label
       + ' <span data-testid="stv-type-trend-btn-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvTypeTrend(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\',\'' + t.label + '\')" title="Turn trend over time" style="cursor:pointer;color:#7C3AED;margin-left:5px;font-size:11px"><i class="fas fa-chart-line"></i></span></td>'
       + '<td style="padding:5px 12px;font-size:12px;color:#475569">' + sale + '</td>'
       + '<td></td>'
@@ -612,6 +647,10 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
       + '<td></td>'
       + '<td style="padding:5px 12px">' + turn + tnote + '</td>'
       + '<td></td></tr>';
+    if (kExpanded && karats.length) {
+      row += karats.map(function (k) { return _stvKaratRow(branch, cat, k, annF, annSuffix); }).join('');
+    }
+    return row;
   }).join('');
 }
 // pt.163 — Type Trend: month-by-month turn chart for one store×category×type.
@@ -2140,6 +2179,7 @@ function _stOpenGoals() {
   const overPct = (st && st.overstock_pct) || 25;    // pt.171 overstock threshold %
   const dth = (st && st.diff_thresholds) || {};
   _stTypeDraft = JSON.parse(JSON.stringify((st && st.branch_type_targets) || {}));  // pt.162 draft
+  _stTypeKaratDraft = JSON.parse(JSON.stringify((st && st.branch_type_karat_targets) || {}));  // pt.227 draft
   const diffG = (st && st.diff_amber_pct) || 10;
   _stCloseGoals();
   const wrap = document.createElement('div');
@@ -2220,7 +2260,7 @@ function _stOpenGoals() {
       ${_STV_CATS.map(cc => '<span style="display:inline-flex;flex-direction:column;font-size:8px;color:#0F766E;font-weight:700"><span>' + cc[1].toUpperCase() + '</span><input class="st-setall-input" data-testid="st-setall-' + cc[0] + '" data-code="' + cc[0] + '" type="number" step="0.1" min="0" style="width:58px;padding:5px;border:1px solid #A7F3D0;border-radius:6px;font-size:11px;background:#F0FDFA"></span>').join('')}
       <button type="button" onclick="_stSetAllStores()" data-testid="st-setall-btn" style="padding:5px 10px;border:none;border-radius:6px;background:#0F766E;color:#fff;font-weight:800;font-size:11px;cursor:pointer">Apply to all</button>
     </div>` : ''}</div>
-    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). These colour the drill-down rows in the Value Turn view.</p>
+    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). Under each type you can also set a target per <b>karat</b> (18K, 22K …) — only karats with stock/sales are shown. A karat with no target falls back to the type target, then the category target. These colour the drill-down rows in the Value Turn view.</p>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
       <select id="st-type-store" data-testid="st-type-store" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${branches.length ? branches.map(x => '<option value="' + x + '">' + x + '</option>').join('') : '<option value="">(no stores)</option>'}</select>
       <select id="st-type-cat" data-testid="st-type-cat" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
@@ -2350,9 +2390,12 @@ function _stTypeApplyAll() {
   const code = (document.getElementById('st-type-cat') || {}).value;
   if (!br || !code) return;
   const src = JSON.parse(JSON.stringify(((_stTypeDraft[br] || {})[code]) || {}));
+  const srcK = JSON.parse(JSON.stringify(((_stTypeKaratDraft[br] || {})[code]) || {}));  // pt.227
   _stAllBranches().forEach(function (b2) {
     _stTypeDraft[b2] = _stTypeDraft[b2] || {};
     _stTypeDraft[b2][code] = JSON.parse(JSON.stringify(src));
+    _stTypeKaratDraft[b2] = _stTypeKaratDraft[b2] || {};
+    _stTypeKaratDraft[b2][code] = JSON.parse(JSON.stringify(srcK));
   });
   _stRenderTypeEditor();
 }
@@ -2363,10 +2406,59 @@ function _stRenderTypeEditor() {
   const code = (document.getElementById('st-type-cat') || {}).value;
   if (!br || !code) { box.innerHTML = '<span style="font-size:11px;color:#94A3B8">No store.</span>'; return; }
   const cur = ((_stTypeDraft[br] || {})[code]) || {};
+  const karCur = ((_stTypeKaratDraft[br] || {})[code]) || {};  // pt.227
   box.innerHTML = _STV_PTYPES.map(function (p) {
     const v = (cur[p[0]] !== undefined && cur[p[0]] !== null) ? cur[p[0]] : '';
-    return '<div style="width:110px"><div style="font-size:9px;font-weight:800;color:#7C3AED;margin-bottom:3px">' + p[1].toUpperCase() + '</div><input class="st-type-input" data-testid="st-type-input-' + p[0] + '" data-type="' + p[0] + '" oninput="_stTypeDraftSet(this)" type="number" step="0.1" min="0" value="' + v + '" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#FAF5FF"></div>';
+    // pt.227 — data-driven karats for this store×category×type (∪ any already-set)
+    const karats = _stvKaratsFor(br, code, p[0], karCur[p[0]] || {});
+    const karInputs = karats.map(function (kar) {
+      const kobj = karCur[p[0]] || {};
+      const kv = (kobj[kar] !== undefined && kobj[kar] !== null) ? kobj[kar] : '';
+      return '<div style="display:flex;align-items:center;gap:5px;margin-top:3px"><span style="font-size:9px;font-weight:800;color:#0369A1;width:36px;flex:none">' + kar + '</span><input class="st-typekarat-input" data-testid="st-typekarat-input-' + p[0] + '-' + kar + '" data-type="' + p[0] + '" data-karat="' + kar + '" oninput="_stTypeKaratDraftSet(this)" type="number" step="0.1" min="0" value="' + kv + '" placeholder="—" style="width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid #BAE6FD;border-radius:6px;font-size:11px;font-weight:700;color:#075985;background:#F0F9FF"></div>';
+    }).join('');
+    const karBlock = karats.length
+      ? '<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #E9D5FF"><div style="font-size:8px;font-weight:800;color:#0369A1;letter-spacing:.3px;margin-bottom:2px">BY KARAT</div>' + karInputs + '</div>'
+      : '<div style="margin-top:6px;font-size:8.5px;color:#CBD5E1">No karat stock yet</div>';
+    return '<div style="width:132px;border:1px solid #F1E9FF;border-radius:9px;padding:8px;background:#FCFAFF"><div style="font-size:9px;font-weight:800;color:#7C3AED;margin-bottom:3px">' + p[1].toUpperCase() + '</div><input class="st-type-input" data-testid="st-type-input-' + p[0] + '" data-type="' + p[0] + '" oninput="_stTypeDraftSet(this)" type="number" step="0.1" min="0" value="' + v + '" placeholder="type target" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#FAF5FF">' + karBlock + '</div>';
   }).join('');
+}
+// pt.227 — karats present (with stock/sales) for a store×category×type, unioned
+// with any karats already set in the draft, sorted 24K→9K then PT950/OTHER.
+function _stvKaratsFor(branch, code, type, existing) {
+  const set = {};
+  const brs = ((_stv_data && _stv_data.branches) || []);
+  const b = brs.find(function (x) { return x.branch === branch; });
+  if (b) {
+    (b.categories || []).forEach(function (c) {
+      if (c.code !== code) return;
+      (c.types || []).forEach(function (t) {
+        if (t.type !== type) return;
+        (t.karats || []).forEach(function (k) { if (k.karat) set[k.karat] = 1; });
+      });
+    });
+  }
+  Object.keys(existing || {}).forEach(function (k) { set[k] = 1; });
+  return Object.keys(set).sort(_stKaratSort);
+}
+function _stKaratSort(a, b) {
+  const ma = /^(\d+)K$/.exec(a), mb = /^(\d+)K$/.exec(b);
+  if (ma && mb) return parseInt(mb[1], 10) - parseInt(ma[1], 10);
+  if (ma) return -1;
+  if (mb) return 1;
+  return a < b ? -1 : (a > b ? 1 : 0);
+}
+function _stTypeKaratDraftSet(el) {
+  const br = (document.getElementById('st-type-store') || {}).value;
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  const type = el.getAttribute('data-type');
+  const kar = el.getAttribute('data-karat');
+  if (!br || !code || !type || !kar) return;
+  const v = (el.value || '').trim();
+  _stTypeKaratDraft[br] = _stTypeKaratDraft[br] || {};
+  _stTypeKaratDraft[br][code] = _stTypeKaratDraft[br][code] || {};
+  _stTypeKaratDraft[br][code][type] = _stTypeKaratDraft[br][code][type] || {};
+  if (v === '' || parseFloat(v) <= 0 || isNaN(parseFloat(v))) { delete _stTypeKaratDraft[br][code][type][kar]; }
+  else { _stTypeKaratDraft[br][code][type][kar] = parseFloat(v); }
 }
 function _stTypeDraftSet(el) {
   const br = (document.getElementById('st-type-store') || {}).value;
@@ -2444,7 +2536,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();

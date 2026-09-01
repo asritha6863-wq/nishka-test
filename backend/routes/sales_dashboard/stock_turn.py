@@ -367,6 +367,44 @@ async def _get_turn_settings() -> dict:
             if keep_cats:
                 btt[nb] = keep_cats
     out["branch_type_targets"] = btt
+    # pt.227 — per-store × category × product-TYPE × KARAT targets. Shape:
+    # { "<BRANCH>": { "<CODE>": { "<PTYPE>": { "<KARAT>": target_float } } } }.
+    # A finer 4th dimension under a product type (e.g. 18K vs 14K Necklace).
+    btk_raw = doc.get("branch_type_karat_targets") or {}
+    btk: Dict[str, dict] = {}
+    if isinstance(btk_raw, dict):
+        for br, cats in btk_raw.items():
+            if not isinstance(cats, dict):
+                continue
+            nb = normalize_branch(br) or br
+            keep_cats: Dict[str, dict] = {}
+            for code, types in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES or not isinstance(types, dict):
+                    continue
+                keep_types: Dict[str, dict] = {}
+                for pt, karats in types.items():
+                    pc = str(pt).strip().upper()
+                    if pc not in _PTYPE_CODES or not isinstance(karats, dict):
+                        continue
+                    keep_k = {}
+                    for kar, val in karats.items():
+                        kc = str(kar).strip().upper()
+                        if not kc:
+                            continue
+                        try:
+                            fv = float(val)
+                        except (TypeError, ValueError):
+                            continue
+                        if fv > 0:
+                            keep_k[kc] = round(fv, 3)
+                    if keep_k:
+                        keep_types[pc] = keep_k
+                if keep_types:
+                    keep_cats[c] = keep_types
+            if keep_cats:
+                btk[nb] = keep_cats
+    out["branch_type_karat_targets"] = btk
     # pt.160.1 — per-category "amber jump" thresholds for the upload Preview Diff.
     dt_raw = doc.get("diff_thresholds") or {}
     dt: Dict[str, float] = {}
@@ -439,6 +477,18 @@ def _branch_proposal_val(branch: str, code: str, settings: dict):
 def _branch_type_target(branch: str, code: str, ptype: str, settings: dict):
     """pt.162 — resolved per-store×category×product-type target (or None)."""
     t = (((settings.get("branch_type_targets") or {}).get(branch) or {}).get((code or "").strip().upper()) or {}).get((ptype or "").strip().upper())
+    try:
+        t = float(t)
+    except (TypeError, ValueError):
+        return None
+    return t if t > 0 else None
+
+
+def _branch_type_karat_target(branch: str, code: str, ptype: str, karat: str, settings: dict):
+    """pt.227 — resolved per-store×category×product-type×KARAT target (or None)."""
+    t = ((((settings.get("branch_type_karat_targets") or {}).get(branch) or {})
+          .get((code or "").strip().upper()) or {})
+         .get((ptype or "").strip().upper()) or {}).get((karat or "").strip().upper())
     try:
         t = float(t)
     except (TypeError, ValueError):
@@ -1170,6 +1220,44 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
             if keep_c:
                 clean_bt[nb] = keep_c
         upd["branch_type_targets"] = clean_bt
+    # pt.227 — per-store × category × product-type × KARAT targets.
+    if "branch_type_karat_targets" in payload:
+        raw = payload.get("branch_type_karat_targets") or {}
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="branch_type_karat_targets must be an object.")
+        clean_btk: Dict[str, dict] = {}
+        for br, cats in raw.items():
+            nb = normalize_branch(br) or (br or "").strip().upper()
+            if not nb or not isinstance(cats, dict):
+                continue
+            bk_cats: Dict[str, dict] = {}
+            for code, types in cats.items():
+                c = str(code).strip().upper()
+                if c not in DAILY_STOCK_CODES or not isinstance(types, dict):
+                    continue
+                bk_types: Dict[str, dict] = {}
+                for pt, karats in types.items():
+                    pc = str(pt).strip().upper()
+                    if pc not in _PTYPE_CODES or not isinstance(karats, dict):
+                        continue
+                    bk_k = {}
+                    for kar, val in karats.items():
+                        kc = str(kar).strip().upper()
+                        if not kc or val in (None, ""):
+                            continue
+                        try:
+                            fv = float(val)
+                        except (TypeError, ValueError):
+                            raise HTTPException(status_code=400, detail=f"Target for {nb}/{c}/{pc}/{kc} must be a number.")
+                        if 0 < fv <= 100000:
+                            bk_k[kc] = round(fv, 3)
+                    if bk_k:
+                        bk_types[pc] = bk_k
+                if bk_types:
+                    bk_cats[c] = bk_types
+            if bk_cats:
+                clean_btk[nb] = bk_cats
+        upd["branch_type_karat_targets"] = clean_btk
     if "diff_amber_pct" in payload and payload.get("diff_amber_pct") not in (None, ""):
         try:
             p = float(payload["diff_amber_pct"])
@@ -2182,6 +2270,24 @@ def _canonical_purity(cat_label, product_name, source_purity):
     return (str(source_purity or "").strip().upper()) or "—"
 
 
+def _karat_bucket(code, product_name) -> str:
+    """pt.227 — karat label for the Value-Turn product-type drill-down. Platinum
+    collapses to PT950; everything else uses the karat stated in the product name
+    (falling back to the coin/999 → 24K heuristic, else 'OTHER')."""
+    if _cat_label(code) == PLATINUM_LABEL:
+        return "PT950"
+    return _purity_from_name(product_name)
+
+
+def _karat_sort_key(karat):
+    """Numeric karats first, descending (24K→9K), then PT950/OTHER alphabetically."""
+    k = (karat or "").upper()
+    m = _re.match(r"^(\d+)K$", k)
+    if m:
+        return (0, -int(m.group(1)), k)
+    return (1, 0, k)
+
+
 def _add_purity_mismatch(acc: dict, branch, article_type, product, purity, source, n, last, refs=None):
     """pt.196 — accumulate a data-quality mismatch: a product whose NAME states a
     karat that disagrees with its typed `purity` column. Platinum is skipped (its
@@ -2941,6 +3047,7 @@ async def stock_turn_value_report(
     # pt.162 — per product-TYPE sales (group also by product name, classify in
     # Python) for the Chain/Bangle/Ring drill-down + per-type targets.
     sales_by_type: Dict[tuple, dict] = {}
+    sales_by_type_karat: Dict[tuple, dict] = {}  # pt.227 — karat drill-down under a type
     async for r in db.sales_invoices.aggregate([
         {"$match": match},
         {"$addFields": {"_eff": _EFF_SALES_CODE_EXPR}},
@@ -2962,11 +3069,17 @@ async def stock_turn_value_report(
         a["cost"] += r.get("cost") or 0
         a["gross_wt"] += r.get("gross_wt") or 0
         a["carat"] += r.get("carat") or 0
+        kar = _karat_bucket(code, r["_id"].get("product"))
+        ak = sales_by_type_karat.setdefault((b, code, pt, kar), {"cost": 0.0, "gross_wt": 0.0, "carat": 0.0})
+        ak["cost"] += r.get("cost") or 0
+        ak["gross_wt"] += r.get("gross_wt") or 0
+        ak["carat"] += r.get("carat") or 0
     snap_match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if final is not None:
         snap_match["branch"] = {"$in": [normalize_branch(x) for x in final]}
     snaps: Dict[tuple, dict] = {}
     snaps_by_type: Dict[tuple, dict] = {}
+    snaps_by_type_karat: Dict[tuple, dict] = {}  # pt.227 — karat drill-down under a type
     # pt.184 — was a Python loop over EVERY daily doc (with its heavy `products`
     # array) → ~22s cold over the remote DB. Crunch the numbers in MongoDB now:
     # (A) doc-level totals per (branch,code,date); (B) per-product totals per
@@ -3054,6 +3167,12 @@ async def stock_turn_value_report(
         a["wt"] += float(r.get("wt") or 0)
         a["carat"] += float(r.get("carat") or 0)
         a["dates"].update(r.get("dates") or [])
+        kar = _karat_bucket(code, r["_id"].get("p"))
+        ak = snaps_by_type_karat.setdefault((b, code, pt, kar), {"value": 0.0, "wt": 0.0, "carat": 0.0, "dates": set()})
+        ak["value"] += float(r.get("value") or 0)
+        ak["wt"] += float(r.get("wt") or 0)
+        ak["carat"] += float(r.get("carat") or 0)
+        ak["dates"].update(r.get("dates") or [])
 
     # pt.163 — previous CALENDAR month turn per (branch,code) → "vs last month".
     from datetime import date as _date
@@ -3241,6 +3360,44 @@ async def stock_turn_value_report(
             t_turn = round(t_sale / t_avg, 2) if t_avg > 0 else None
             t_target = _branch_type_target(b, code, tt, settings)
             t_health = _band_for_target(t_turn, t_target) if t_target is not None else _turn_health(t_turn, basis, settings)
+            # pt.227 — karat drill-down under each product type (data-driven).
+            k_codes = set()
+            for (bb2, cc2, tt2, kk2) in set(sales_by_type_karat) | set(snaps_by_type_karat):
+                if bb2 == b and cc2 == code and tt2 == tt:
+                    k_codes.add(kk2)
+            _cat_target = _branch_target(b, code, settings)   # fallback #3
+            k_rows = []
+            for kk in k_codes:
+                skv = sales_by_type_karat.get((b, code, tt, kk), {})
+                snk = snaps_by_type_karat.get((b, code, tt, kk), {})
+                k_days = len(snk.get("dates", []) or [])
+                if basis == "value":
+                    k_sale = round(skv.get("cost", 0.0), 2)
+                    k_stock = snk.get("value", 0.0)
+                else:
+                    k_sale = round(skv.get("gross_wt", 0.0), 3)
+                    k_stock = snk.get("wt", 0.0)
+                k_avg = round(k_stock / k_days, 2 if basis == "value" else 3) if k_days else 0.0
+                k_turn = round(k_sale / k_avg, 2) if k_avg > 0 else None
+                k_target = _branch_type_karat_target(b, code, tt, kk, settings)
+                # fallback chain: karat target → type target → category target → global
+                if k_target is not None:
+                    k_health = _band_for_target(k_turn, k_target)
+                elif t_target is not None:
+                    k_health = _band_for_target(k_turn, t_target)
+                elif _cat_target is not None:
+                    k_health = _band_for_target(k_turn, _cat_target)
+                else:
+                    k_health = _turn_health(k_turn, basis, settings)
+                k_rows.append({
+                    "karat": kk, "basis": basis,
+                    "unit": "AED" if basis == "value" else "g",
+                    "sale_metric": k_sale, "avg_stock": k_avg, "turn": k_turn, "health": k_health,
+                    "target": k_target,
+                    "target_hit": (None if (k_turn is None or k_target is None) else bool(k_turn >= k_target)),
+                    "snapshot_days": k_days, "has_stock": k_days > 0,
+                })
+            k_rows.sort(key=lambda x: _karat_sort_key(x["karat"]))
             types_out.append({
                 "type": tt, "label": _ptype_label(tt), "basis": basis,
                 "unit": "AED" if basis == "value" else "g",
@@ -3248,6 +3405,7 @@ async def stock_turn_value_report(
                 "target": t_target,
                 "target_hit": (None if (t_turn is None or t_target is None) else bool(t_turn >= t_target)),
                 "snapshot_days": t_days, "has_stock": t_days > 0,
+                "karats": k_rows,
             })
         types_out.sort(key=lambda x: _PTYPE_ORDER.get(x["type"], 99))
         # pt.185 — Proposal-vs-Actual sparkline: daily closing stock across the
@@ -3313,6 +3471,14 @@ async def stock_turn_value_report(
                         "turn": t["turn"], "target": t["target"], "basis": t["basis"], "unit": t.get("unit"),
                         "shortfall_pct": round((t["target"] - t["turn"]) / t["target"] * 100),
                     })
+                for k in t.get("karats", []):
+                    if k.get("target") and k.get("turn") is not None and k.get("has_stock") and k["turn"] < k["target"]:
+                        target_misses.append({
+                            "branch": b, "level": "karat", "code": c["code"], "category": c["category"],
+                            "type": t["type"], "type_label": t["label"], "karat": k["karat"],
+                            "turn": k["turn"], "target": k["target"], "basis": k["basis"], "unit": k.get("unit"),
+                            "shortfall_pct": round((k["target"] - k["turn"]) / k["target"] * 100),
+                        })
     target_misses.sort(key=lambda x: x["shortfall_pct"], reverse=True)
     _payload = {
         "from": d_from, "to": d_to, "from_display": _iso_to_ddmmyyyy(d_from), "to_display": _iso_to_ddmmyyyy(d_to),
