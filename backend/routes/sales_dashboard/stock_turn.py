@@ -4859,6 +4859,7 @@ async def export_value_report(
     to_date: str = Query(...),
     branch: Optional[str] = Query(None),
     format: str = Query("xlsx", description="xlsx | pdf"),
+    karat_detail: bool = Query(True, description="include per-product-type × karat sub-rows"),
 ):
     """Download the Value/Weight Stock Turn table (per branch × category) as a
     branded Excel or PDF."""
@@ -4963,6 +4964,7 @@ async def export_value_report(
         _HEALTH_BG = {"green": colors.HexColor("#DCFCE7"), "amber": colors.HexColor("#FEF9C3"), "red": colors.HexColor("#FEE2E2")}
         table_rows = [pdf_head]
         health_cells = []  # (row_idx, band)
+        karat_rows_idx = []  # pt.227 — indices of karat detail rows (styled dim/italic)
         for b in data.get("branches", []):
             for c in b.get("categories", []):
                 r = len(table_rows)
@@ -4971,6 +4973,17 @@ async def export_value_report(
                                    _diff_str(c), _turn_str(c), _wt2_turn(c), _spark(c.get("series"))])
                 if c.get("health"):
                     health_cells.append((r, c["health"]))
+                if karat_detail:
+                    for tp in c.get("types", []):
+                        for k in (tp.get("karats") or []):
+                            kr = len(table_rows)
+                            tgt = "" if k.get("target") is None else f"tgt {k['target']:.2f}\u00D7 {'hit' if k.get('target_hit') else 'miss'}"
+                            table_rows.append(["", f"    \u21B3 {tp.get('label')} \u00B7 {k.get('karat')}",
+                                               _sale_str(k), "", "", _stock_str(k, "avg_stock"),
+                                               tgt, _turn_str(k), "", ""])
+                            karat_rows_idx.append(kr)
+                            if k.get("health"):
+                                health_cells.append((kr, k["health"]))
         if len(table_rows) == 1:
             table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", "", ""])
         t = Table(table_rows, repeatRows=1, hAlign="LEFT")
@@ -4989,6 +5002,10 @@ async def export_value_report(
         ]
         for (r, band) in health_cells:
             style.append(("BACKGROUND", (7, r), (7, r), _HEALTH_BG[band]))
+        for kr in karat_rows_idx:
+            style.append(("TEXTCOLOR", (1, kr), (1, kr), colors.HexColor("#64748B")))
+            style.append(("FONTNAME", (1, kr), (1, kr), "Helvetica-Oblique"))
+            style.append(("FONTSIZE", (0, kr), (-1, kr), 7))
         t.setStyle(TableStyle(style))
         elems.append(t)
         doc.build(elems, onFirstPage=_footer, onLaterPages=_footer)
@@ -5019,6 +5036,17 @@ async def export_value_report(
             if c.get("health"):
                 ws.cell(row=r, column=8).fill = _HEALTH_FILL[c["health"]]
             r += 1
+            if karat_detail:
+                for tp in c.get("types", []):
+                    for k in (tp.get("karats") or []):
+                        tgt = "" if k.get("target") is None else f"tgt {k['target']:.2f}\u00D7 {'hit' if k.get('target_hit') else 'miss'}"
+                        ws.append(["", f"    \u21B3 {tp.get('label')} \u00B7 {k.get('karat')}",
+                                   _sale_str(k), "", "", _stock_str(k, "avg_stock"), tgt,
+                                   ("" if k.get("turn") is None else round(k["turn"], 2)), ""])
+                        if k.get("health"):
+                            ws.cell(row=r, column=8).fill = _HEALTH_FILL[k["health"]]
+                        ws.cell(row=r, column=2).font = Font(italic=True, size=9, color="FF64748B")
+                        r += 1
     ws.freeze_panes = "A2"
     for col, w in zip("ABCDEFGHI", [16, 22, 18, 22, 18, 18, 20, 12, 16]):
         ws.column_dimensions[col].width = w

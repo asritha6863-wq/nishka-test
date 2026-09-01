@@ -437,20 +437,37 @@ async function openReminderModal() {
   const orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Loading…';
   try {
     const res = await fetch(API + '/staff-reminders/missing-info/preview', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap, cooldown_hours: 48 })
     });
     const p = await res.json();
-    _showReminderModal(gap, p);
+    _showReminderModal(gap, p, 48);
   } catch (e) { alert('Failed to load reminder preview: ' + e); }
   btn.disabled = false; btn.innerHTML = orig;
 }
 
-function _showReminderModal(gap, p) {
+// pt.227 — re-fetch the preview when the cooldown window changes so the
+// "skipped (recently nudged)" numbers update live.
+async function _refreshReminderPreview(gap) {
+  const sel = document.getElementById('reminder-cooldown');
+  const cd = sel ? parseFloat(sel.value) || 0 : 48;
+  try {
+    const res = await fetch(API + '/staff-reminders/missing-info/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap, cooldown_hours: cd })
+    });
+    const p = await res.json();
+    _showReminderModal(gap, p, cd);
+  } catch (e) { /* keep current modal */ }
+}
+
+function _showReminderModal(gap, p, cooldown) {
+  cooldown = (cooldown === undefined || cooldown === null) ? 48 : cooldown;
   const t = p.totals || {};
   const staffCh = (p.staff_reachable || []).reduce((a, s) => {
     (s.channels || []).forEach(c => { a[c.channel] = (a[c.channel] || 0) + 1; }); return a;
   }, {});
   const unreach = (p.unreachable || []);
+  const skipped = (p.skipped_cooldown || []);
+  const _CD_OPTS = [['0', 'Off'], ['6', '6 hours'], ['12', '12 hours'], ['24', '24 hours'], ['48', '48 hours'], ['72', '72 hours'], ['168', '7 days']];
   const old = document.getElementById('reminder-overlay'); if (old) old.remove();
   const ov = document.createElement('div');
   ov.id = 'reminder-overlay';
@@ -460,8 +477,14 @@ function _showReminderModal(gap, p) {
     '<div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">' +
     '<h3 style="margin:0 0 4px;color:#0F172A">Send "' + (_GAP_TITLE[gap] || gap) + '" reminder</h3>' +
     '<p style="color:#64748B;font-size:13px;margin:0 0 16px">' + (p.affected_count || 0) + ' active staff are missing their ' + (p.label || gap) + '.</p>' +
+    '<div style="display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:10px 12px">' +
+    '<label for="reminder-cooldown" style="font-weight:700;color:#1E40AF"><i class="fas fa-hourglass-half" style="margin-right:5px"></i>Don\'t re-nudge the same person within</label>' +
+    '<select id="reminder-cooldown" data-testid="reminder-cooldown" onchange="_refreshReminderPreview(\'' + gap + '\')" style="padding:6px 10px;border:1px solid #93C5FD;border-radius:8px;font-size:13px;font-weight:700;color:#1E3A8A;background:#fff;cursor:pointer">' +
+    _CD_OPTS.map(o => '<option value="' + o[0] + '"' + (String(cooldown) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
+    '</select></div>' +
     '<div style="background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px;font-size:13px;line-height:1.9">' +
     '<div><b>Staff to nudge:</b> ' + (t.staff_reachable || 0) + (staffCh.email ? ' · ' + staffCh.email + ' by email' : '') + (staffCh.whatsapp ? ' · ' + staffCh.whatsapp + ' by WhatsApp' : '') + '</div>' +
+    (skipped.length ? '<div data-testid="reminder-skipped" style="color:#0369A1"><b>Skipped (recently nudged):</b> ' + skipped.length + ' (' + skipped.map(s => s.name + (s.hours_ago != null ? ' · ' + s.hours_ago + 'h ago' : '')).slice(0, 5).join(', ') + (skipped.length > 5 ? '…' : '') + ')</div>' : '') +
     '<div><b>Managers to inform:</b> ' + (t.managers || 0) + '</div>' +
     '<div><b>HR summary to:</b> ' + (t.hr_recipients || 0) + ' recipient(s)</div>' +
     (unreach.length ? '<div style="color:#B91C1C"><b>Cannot reach directly:</b> ' + unreach.length + ' (' + unreach.map(u => u.name).slice(0, 5).join(', ') + (unreach.length > 5 ? '…' : '') + ') — included in the manager & HR summaries</div>' : '') +
@@ -478,19 +501,22 @@ function _showReminderModal(gap, p) {
 async function _confirmSendReminder(gap) {
   const sb = document.getElementById('reminder-send-btn');
   const rd = document.getElementById('reminder-result');
+  const sel = document.getElementById('reminder-cooldown');
+  const cd = sel ? parseFloat(sel.value) || 0 : 0;
   if (sb) { sb.disabled = true; sb.innerHTML = 'Sending…'; }
   try {
     const res = await fetch(API + '/staff-reminders/missing-info/send', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap, dry_run: false })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap, dry_run: false, cooldown_hours: cd })
     });
     const r = await res.json();
     const st = r.results && r.results.staff || {};
     const supp = (st.suppressed || 0) + ((r.results && r.results.managers && r.results.managers.suppressed) || 0) + ((r.results && r.results.hr && r.results.hr.suppressed) || 0);
+    const skipNote = (r.skipped_cooldown ? ' · Skipped ' + r.skipped_cooldown + ' (recently nudged)' : '');
     let msg;
     if (supp > 0 && (st.email || 0) + (st.whatsapp || 0) === 0) {
-      msg = '<div style="background:#FEF9C3;color:#854D0E;border:1px solid #FDE68A;padding:10px;border-radius:8px">Preview environment — sends were <b>suppressed</b> (' + supp + '). On the live site these will be delivered.</div>';
+      msg = '<div style="background:#FEF9C3;color:#854D0E;border:1px solid #FDE68A;padding:10px;border-radius:8px">Preview environment — sends were <b>suppressed</b> (' + supp + ').' + skipNote + ' On the live site these will be delivered.</div>';
     } else {
-      msg = '<div style="background:#DCFCE7;color:#166534;border:1px solid #86EFAC;padding:10px;border-radius:8px">Sent ✓ — Staff: ' + (st.email || 0) + ' email, ' + (st.whatsapp || 0) + ' WhatsApp · Managers: ' + ((r.results.managers || {}).sent || 0) + ' · HR: ' + ((r.results.hr || {}).sent || 0) + '</div>';
+      msg = '<div style="background:#DCFCE7;color:#166534;border:1px solid #86EFAC;padding:10px;border-radius:8px">Sent ✓ — Staff: ' + (st.email || 0) + ' email, ' + (st.whatsapp || 0) + ' WhatsApp · Managers: ' + ((r.results.managers || {}).sent || 0) + ' · HR: ' + ((r.results.hr || {}).sent || 0) + skipNote + '</div>';
     }
     if (rd) rd.innerHTML = msg;
     if (sb) { sb.style.display = 'none'; }

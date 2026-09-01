@@ -460,7 +460,8 @@ const _STV_HEALTH = {
 };
 function _stvHealth(h) { return _STV_HEALTH[h] || { bg: '#F1F5F9', fg: '#64748B', label: '' }; }
 function _stvExport(fmt) {
-  const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt });
+  const kd = document.getElementById('stv-karat-detail');
+  const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt, karat_detail: (kd && !kd.checked) ? 'false' : 'true' });
   window.open(API + '/sales-dashboard/stock-turn/value-report/export?' + p.toString(), '_blank');
 }
 function _stvRender() {
@@ -505,6 +506,7 @@ function _stvRender() {
       <button onclick="_st_annualised=!_st_annualised;_stvRender()" data-testid="stv-annualise-toggle" id="stv-annualise-toggle" title="Project the turn to a full-year equivalent: (sold ÷ days in range) × 365 ÷ average stock. Lets you compare periods of different lengths." style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_annualised ? '#4338CA' : '#EEF2FF'};color:${_st_annualised ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-calendar-day" style="margin-right:5px"></i>Annualised /yr ${_st_annualised ? 'ON' : 'OFF'}</button>
       ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="stv-goals-btn" title="Set per-store turn targets, health colours and the preview-diff threshold" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Targets</button>` : ''}
       <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
+      <label data-testid="stv-karat-detail-label" title="Include an indented 18K / 22K / 14K row under each product type so buyers can review purity offline" style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#475569;cursor:pointer;border:1px solid #E2E8F0;border-radius:6px;padding:6px 10px;background:#fff"><input type="checkbox" id="stv-karat-detail" data-testid="stv-karat-detail" checked style="cursor:pointer">Karat detail</label>
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
     </div>`;
   }
@@ -2414,7 +2416,7 @@ function _stRenderTypeEditor() {
     const karInputs = karats.map(function (kar) {
       const kobj = karCur[p[0]] || {};
       const kv = (kobj[kar] !== undefined && kobj[kar] !== null) ? kobj[kar] : '';
-      return '<div style="display:flex;align-items:center;gap:5px;margin-top:3px"><span style="font-size:9px;font-weight:800;color:#0369A1;width:36px;flex:none">' + kar + '</span><input class="st-typekarat-input" data-testid="st-typekarat-input-' + p[0] + '-' + kar + '" data-type="' + p[0] + '" data-karat="' + kar + '" oninput="_stTypeKaratDraftSet(this)" type="number" step="0.1" min="0" value="' + kv + '" placeholder="—" style="width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid #BAE6FD;border-radius:6px;font-size:11px;font-weight:700;color:#075985;background:#F0F9FF"></div>';
+      return '<div style="display:flex;align-items:center;gap:5px;margin-top:3px"><span style="font-size:9px;font-weight:800;color:#0369A1;width:36px;flex:none">' + kar + '</span><input class="st-typekarat-input" data-testid="st-typekarat-input-' + p[0] + '-' + kar + '" data-type="' + p[0] + '" data-karat="' + kar + '" oninput="_stTypeKaratDraftSet(this)" type="number" step="0.1" min="0" value="' + kv + '" placeholder="—" style="width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid #BAE6FD;border-radius:6px;font-size:11px;font-weight:700;color:#075985;background:#F0F9FF"><button type="button" data-testid="st-typekarat-all-' + p[0] + '-' + kar + '" onclick="_stTypeKaratApplyAll(\'' + p[0] + '\',\'' + kar + '\')" title="Apply this ' + kar + ' ' + p[1] + ' target to EVERY store (same category)" style="flex:none;padding:4px 6px;border:1px solid #BAE6FD;border-radius:6px;background:#E0F2FE;color:#0369A1;font-size:9px;font-weight:800;cursor:pointer"><i class="fas fa-arrows-turn-to-dots"></i></button></div>';
     }).join('');
     const karBlock = karats.length
       ? '<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #E9D5FF"><div style="font-size:8px;font-weight:800;color:#0369A1;letter-spacing:.3px;margin-bottom:2px">BY KARAT</div>' + karInputs + '</div>'
@@ -2459,6 +2461,30 @@ function _stTypeKaratDraftSet(el) {
   _stTypeKaratDraft[br][code][type] = _stTypeKaratDraft[br][code][type] || {};
   if (v === '' || parseFloat(v) <= 0 || isNaN(parseFloat(v))) { delete _stTypeKaratDraft[br][code][type][kar]; }
   else { _stTypeKaratDraft[br][code][type][kar] = parseFloat(v); }
+}
+// pt.227 — Karat Bulk-Fill: push one karat's target to EVERY store (same cat+type).
+function _stTypeKaratApplyAll(type, karat) {
+  const br = (document.getElementById('st-type-store') || {}).value;
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  if (!br || !code || !type || !karat) return;
+  const v = (((_stTypeKaratDraft[br] || {})[code] || {})[type] || {})[karat];
+  _stAllBranches().forEach(function (b2) {
+    _stTypeKaratDraft[b2] = _stTypeKaratDraft[b2] || {};
+    _stTypeKaratDraft[b2][code] = _stTypeKaratDraft[b2][code] || {};
+    _stTypeKaratDraft[b2][code][type] = _stTypeKaratDraft[b2][code][type] || {};
+    if (v === undefined || v === null || v === '') { delete _stTypeKaratDraft[b2][code][type][karat]; }
+    else { _stTypeKaratDraft[b2][code][type][karat] = v; }
+  });
+  _stRenderTypeEditor();
+  const el = document.getElementById('st-type-editor');
+  if (el) {
+    const note = document.createElement('div');
+    note.setAttribute('data-testid', 'st-typekarat-all-note');
+    note.style.cssText = 'font-size:10px;font-weight:800;color:#0369A1;margin-top:6px';
+    note.textContent = (v === undefined || v === null || v === '' ? 'Cleared' : 'Applied ' + v + '×') + ' — ' + karat + ' ' + type + ' target across all stores.';
+    el.parentNode.insertBefore(note, el.nextSibling);
+    setTimeout(function () { if (note && note.parentNode) note.parentNode.removeChild(note); }, 3500);
+  }
 }
 function _stTypeDraftSet(el) {
   const br = (document.getElementById('st-type-store') || {}).value;

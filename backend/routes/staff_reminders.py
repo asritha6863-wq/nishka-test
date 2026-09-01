@@ -14,7 +14,7 @@ the shared send chokepoints regardless — so no preview pod can message real st
 """
 import logging
 from typing import Optional, List, Dict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Body
 from pydantic import BaseModel
@@ -88,7 +88,24 @@ def _staff_email_html(name: str, label: str) -> str:
       </div></div>"""
 
 
-async def _build_plan(gap: str) -> dict:
+async def _recent_nudged(gap: str, cooldown_hours: float) -> Dict[str, str]:
+    """pt.227 — {employee_id: most-recent ISO 'at'} for staff already nudged for
+    THIS gap within the cooldown window, so we don't nudge the same person twice."""
+    if not cooldown_hours or cooldown_hours <= 0:
+        return {}
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=cooldown_hours)).isoformat()
+    recent: Dict[str, str] = {}
+    async for doc in db.staff_reminder_log.find(
+        {"gap": gap, "at": {"$gte": cutoff}}, {"_id": 0, "nudged_ids": 1, "at": 1}
+    ):
+        at = doc.get("at") or ""
+        for eid in (doc.get("nudged_ids") or []):
+            if eid and (eid not in recent or at > recent[eid]):
+                recent[eid] = at
+    return recent
+
+
+async def _build_plan(gap: str, cooldown_hours: Optional[float] = None) -> dict:
     proj = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1,
             "manager_id": 1, "director_id": 1, "work_email": 1, "email": 1,
             "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1,
@@ -134,6 +151,24 @@ async def _build_plan(gap: str) -> dict:
                 "email": _email_of(mgr), "mobile": _mobile_of(mgr), "reports": []})
             g["reports"].append(f"{name} ({eid})")
 
+    # pt.227 — skip staff already nudged for THIS gap within the cooldown window.
+    skipped_cooldown = []
+    recent = await _recent_nudged(gap, cooldown_hours) if cooldown_hours else {}
+    if recent:
+        now = datetime.now(timezone.utc)
+        kept = []
+        for s in staff_reachable:
+            last = recent.get(s["employee_id"])
+            if last:
+                try:
+                    hours_ago = round((now - datetime.fromisoformat(last)).total_seconds() / 3600, 1)
+                except Exception:
+                    hours_ago = None
+                skipped_cooldown.append({"employee_id": s["employee_id"], "name": s["name"], "hours_ago": hours_ago})
+            else:
+                kept.append(s)
+        staff_reachable = kept
+
     settings = await get_settings()
     hr_emails = []
     dr = settings.get("default_recipient")
@@ -148,6 +183,8 @@ async def _build_plan(gap: str) -> dict:
         "affected_count": len(affected),
         "staff_reachable": staff_reachable,
         "unreachable": unreachable,
+        "skipped_cooldown": skipped_cooldown,
+        "cooldown_hours": cooldown_hours,
         "manager_summaries": list(manager_groups.values()),
         "hr_recipients": hr_emails,
     }
@@ -156,16 +193,18 @@ async def _build_plan(gap: str) -> dict:
 class ReminderReq(BaseModel):
     gap: str
     dry_run: bool = True
+    cooldown_hours: Optional[float] = None
 
 
 @router.post("/missing-info/preview")
 async def preview(req: ReminderReq):
     if req.gap not in VALID_GAPS:
         return {"error": f"invalid gap '{req.gap}'", "valid": sorted(VALID_GAPS)}
-    plan = await _build_plan(req.gap)
+    plan = await _build_plan(req.gap, req.cooldown_hours)
     plan["totals"] = {
         "staff_reachable": len(plan["staff_reachable"]),
         "staff_unreachable": len(plan["unreachable"]),
+        "skipped_cooldown": len(plan["skipped_cooldown"]),
         "managers": len(plan["manager_summaries"]),
         "hr_recipients": len(plan["hr_recipients"]),
     }
@@ -176,7 +215,7 @@ async def preview(req: ReminderReq):
 async def send(req: ReminderReq):
     if req.gap not in VALID_GAPS:
         return {"error": f"invalid gap '{req.gap}'", "valid": sorted(VALID_GAPS)}
-    plan = await _build_plan(req.gap)
+    plan = await _build_plan(req.gap, req.cooldown_hours)
     label = plan["label"]
     results = {"staff": {"email": 0, "whatsapp": 0, "suppressed": 0, "failed": 0},
                "managers": {"sent": 0, "suppressed": 0, "failed": 0},
@@ -187,6 +226,7 @@ async def send(req: ReminderReq):
                 "would_message": {
                     "staff_reachable": len(plan["staff_reachable"]),
                     "staff_unreachable": len(plan["unreachable"]),
+                    "skipped_cooldown": len(plan["skipped_cooldown"]),
                     "managers": len(plan["manager_summaries"]),
                     "hr_recipients": len(plan["hr_recipients"]),
                 },
@@ -259,9 +299,14 @@ async def send(req: ReminderReq):
 
     await db.staff_reminder_log.insert_one({
         "gap": req.gap, "label": label, "affected": plan["affected_count"],
+        "nudged_ids": [s["employee_id"] for s in plan["staff_reachable"]],
+        "skipped_cooldown": len(plan["skipped_cooldown"]),
+        "cooldown_hours": req.cooldown_hours,
         "results": results, "at": datetime.now(timezone.utc).isoformat()})
     return {"dry_run": False, "gap": req.gap, "label": label,
-            "affected_count": plan["affected_count"], "results": results}
+            "affected_count": plan["affected_count"],
+            "skipped_cooldown": len(plan["skipped_cooldown"]),
+            "results": results}
 
 
 @router.get("/history")
