@@ -4742,39 +4742,80 @@ async def export_value_report(
 
     fmt = (format or "xlsx").lower()
     if fmt == "pdf":
+        import os
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import A4, landscape
         from reportlab.lib.units import mm
-        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.graphics.shapes import Drawing, PolyLine
+        gen_ts = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%d/%m/%Y %H:%M GST")
+        _logo_path = os.path.join(os.path.dirname(__file__), "..", "..", "static", "img", "nishka-icon-512.png")
+
+        def _footer(cv, dc):
+            cv.saveState()
+            cv.setFont("Helvetica", 7)
+            cv.setFillColor(colors.HexColor("#94A3B8"))
+            cv.drawString(14 * mm, 8 * mm, "Nishka One · Stock Turn (Value / Weight)")
+            cv.drawRightString(landscape(A4)[0] - 14 * mm, 8 * mm, f"Generated {gen_ts}  ·  Page {dc.page}")
+            cv.restoreState()
+
+        def _spark(series):
+            """Tiny per-row trend line from the daily stock series."""
+            vals = [p.get("v", 0) for p in (series or [])]
+            if len(vals) < 2:
+                return ""
+            w, h = 78, 20
+            lo, hi = min(vals), max(vals)
+            if hi == lo:
+                hi = lo + 1
+            n = len(vals)
+            pts = []
+            for i, v in enumerate(vals):
+                pts.append(1 + i * (w - 2) / (n - 1))
+                pts.append(2 + (v - lo) / (hi - lo) * (h - 4))
+            up = vals[-1] >= vals[0]
+            d = Drawing(w, h)
+            d.add(PolyLine(pts, strokeColor=colors.HexColor("#15803D" if up else "#B91C1C"), strokeWidth=1.1))
+            return d
+
         buf = io.BytesIO()
-        doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=14 * mm)
         styles = getSampleStyleSheet()
-        title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#1A1A2E"))
+        title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=15, alignment=0, textColor=colors.HexColor("#1A1A2E"))
         sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
-        elems = [Paragraph("Stock Turn — Value / Weight", title_st),
-                 Paragraph(period, sub_st), Spacer(1, 8)]
+        # Branded header band: logo + title/period.
+        try:
+            _logo = RLImage(_logo_path, width=13 * mm, height=13 * mm)
+            head_cells = [[_logo, [Paragraph("Stock Turn — Value / Weight", title_st), Paragraph(period, sub_st)]]]
+            head_tbl = Table(head_cells, colWidths=[16 * mm, None])
+            head_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
+            elems = [head_tbl, Spacer(1, 8)]
+        except Exception:
+            elems = [Paragraph("Stock Turn — Value / Weight", title_st), Paragraph(period, sub_st), Spacer(1, 8)]
+        pdf_head = HEAD + ["Trend"]
         _HEALTH_BG = {"green": colors.HexColor("#DCFCE7"), "amber": colors.HexColor("#FEF9C3"), "red": colors.HexColor("#FEE2E2")}
-        table_rows = [HEAD]
+        table_rows = [pdf_head]
         health_cells = []  # (row_idx, band)
         for b in data.get("branches", []):
             for c in b.get("categories", []):
                 r = len(table_rows)
                 table_rows.append([b["branch"], c["category"], _sale_str(c), _proposed_str(c),
                                    _stock_str(c, "current_stock"), _stock_str(c, "avg_stock"),
-                                   _diff_str(c), _turn_str(c), _wt2_turn(c)])
+                                   _diff_str(c), _turn_str(c), _wt2_turn(c), _spark(c.get("series"))])
                 if c.get("health"):
                     health_cells.append((r, c["health"]))
         if len(table_rows) == 1:
-            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", ""])
+            table_rows.append(["—", "No value-turn data for this period", "", "", "", "", "", "", "", ""])
         t = Table(table_rows, repeatRows=1, hAlign="LEFT")
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
             ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+            ("ALIGN", (2, 0), (8, -1), "RIGHT"),
             ("ALIGN", (1, 0), (1, -1), "LEFT"),
+            ("ALIGN", (9, 0), (9, -1), "CENTER"),
             ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -4784,7 +4825,7 @@ async def export_value_report(
             style.append(("BACKGROUND", (7, r), (7, r), _HEALTH_BG[band]))
         t.setStyle(TableStyle(style))
         elems.append(t)
-        doc.build(elems)
+        doc.build(elems, onFirstPage=_footer, onLaterPages=_footer)
         buf.seek(0)
         return StreamingResponse(buf, media_type="application/pdf",
                                  headers={"Content-Disposition": f'attachment; filename="stock-turn-value_{data["from"]}_to_{data["to"]}.pdf"'})

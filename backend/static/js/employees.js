@@ -220,10 +220,22 @@ function _validateDateLogic(prefix){
 
 
 
+// pt.224 — expiring-soon pill for the list (colour by urgency). `d` is a row
+// from /documents/expiring (has days_until_expiry, status, expiry_date_ddmm).
+function _expBadgePill(d, label, icon, eid) {
+  if (!d) return '';
+  const dd = d.days_until_expiry;
+  const col = d.status === 'expired' ? { bg: '#FEE2E2', fg: '#991B1B', b: '#FCA5A5' }
+    : d.status === 'critical' ? { bg: '#FEF3C7', fg: '#92400E', b: '#FCD34D' }
+    : { bg: '#FFE4E6', fg: '#9F1239', b: '#FDA4AF' };
+  const txt = (dd < 0) ? (label + ' EXPIRED') : (label + ' ' + dd + 'd');
+  return ' <span class="exp-badge" data-testid="exp-badge-' + (label || '').toLowerCase() + '-' + eid + '" title="' + label + ' expiry ' + (d.expiry_date_ddmm || '') + ' (' + (dd < 0 ? 'expired ' + (-dd) + ' days ago' : dd + ' days left') + ')" style="display:inline-block;background:' + col.bg + ';color:' + col.fg + ';border:1px solid ' + col.b + ';padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas ' + icon + '" style="margin-right:3px"></i>' + txt + '</span>';
+}
+
 async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
   try {
-    const [usersRes, branchRes, deptRes, mastersRes] = await Promise.all([fetch(API+'/users?light=true&_t='+Date.now(), {cache:'no-store'}), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters')]);
+    const [usersRes, branchRes, deptRes, mastersRes, expRes] = await Promise.all([fetch(API+'/users?light=true&_t='+Date.now(), {cache:'no-store'}), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters'), fetch(API+'/documents/expiring').catch(()=>null)]);
     if (!usersRes.ok) throw new Error('Failed to load employees (Server returned ' + usersRes.status + ')');
     const usersRaw = await usersRes.json();
     const users = Array.isArray(usersRaw) ? usersRaw : [];
@@ -234,6 +246,19 @@ async function renderUsers(c) {
     window._portalDepts = depts;
     window._portalUsers = users;
     window._portalMasters = mastersData;
+    // pt.224 — expiring-doc map (reuses /documents/expiring which honours the configured thresholds).
+    let expMap = {};
+    try {
+      const ed = expRes && expRes.ok ? await expRes.json() : null;
+      ((ed && ed.documents) || []).forEach(d => {
+        const k = d.employee_id; if (!k) return;
+        if (!expMap[k]) expMap[k] = {};
+        const t = (d.document_type || '').toLowerCase();
+        if (t.indexOf('passport') >= 0) expMap[k].passport = d;
+        else if (t.indexOf('visa') >= 0) expMap[k].visa = d;
+      });
+    } catch (e) {}
+    window._portalExpMap = expMap;
     const roleColors = {superadmin:'#7C3AED',hr:'#EC4899',coo:'#F59E0B',chairman:'#6366F1',director:'#3B82F6',hod:'#06B6D4',manager:'#10B981',employee:'#6B7280'};
     
     const activeCount = users.filter(u => u.is_active !== false).length;
@@ -242,6 +267,8 @@ async function renderUsers(c) {
     const noEmailCount = users.filter(u => !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()))).length;
     const noPassportCount = users.filter(u => !(u.passport_expiry && String(u.passport_expiry).trim())).length;
     const noVisaCount = users.filter(u => !(u.visa_expiry && String(u.visa_expiry).trim())).length;
+    const passExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].passport).length;
+    const visaExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].visa).length;
 
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
@@ -259,6 +286,9 @@ async function renderUsers(c) {
     html += '<button class="btn status-filter-btn" data-filter="noemail" data-restbg="#FFEDD5" data-restfg="#9A3412" onclick="filterByStatus(\'noemail\')" title="Show only staff with no Official Email" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;cursor:pointer"><i class="fas fa-envelope" style="margin-right:4px"></i>No Email ('+noEmailCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="nopassport" data-restbg="#DBEAFE" data-restfg="#1E40AF" onclick="filterByStatus(\'nopassport\')" title="Show only staff with no Passport Expiry date on file" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#DBEAFE;color:#1E40AF;border:1px solid #93C5FD;cursor:pointer"><i class="fas fa-passport" style="margin-right:4px"></i>No Passport Exp ('+noPassportCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="novisa" data-restbg="#EDE9FE" data-restfg="#5B21B6" onclick="filterByStatus(\'novisa\')" title="Show only staff with no Visa Expiry date on file" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#EDE9FE;color:#5B21B6;border:1px solid #C4B5FD;cursor:pointer"><i class="fas fa-id-card" style="margin-right:4px"></i>No Visa Exp ('+noVisaCount+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="passexp" data-restbg="#FFE4E6" data-restfg="#9F1239" onclick="filterByStatus(\'passexp\')" title="Show only staff whose Passport is expiring soon or expired (per configured thresholds)" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFE4E6;color:#9F1239;border:1px solid #FDA4AF;cursor:pointer"><i class="fas fa-passport" style="margin-right:4px"></i>Passport Expiring ('+passExpSoonCount+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="visaexp" data-restbg="#FFE4E6" data-restfg="#9F1239" onclick="filterByStatus(\'visaexp\')" title="Show only staff whose Visa is expiring soon or expired (per configured thresholds)" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFE4E6;color:#9F1239;border:1px solid #FDA4AF;cursor:pointer"><i class="fas fa-id-card" style="margin-right:4px"></i>Visa Expiring ('+visaExpSoonCount+')</button>';
+    html += '<button id="send-reminder-btn" data-testid="send-reminder-btn" onclick="openReminderModal()" style="display:none;margin-left:6px;padding:6px 16px;font-size:12px;font-weight:700;border-radius:20px;background:#0F766E;color:#fff;border:none;cursor:pointer"><i class="fas fa-paper-plane" style="margin-right:5px"></i>Send reminder</button>';
     html += '</div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
@@ -278,9 +308,13 @@ async function renderUsers(c) {
       const _noEmail = !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()));
       const _noPassport = !(u.passport_expiry && String(u.passport_expiry).trim());
       const _noVisa = !(u.visa_expiry && String(u.visa_expiry).trim());
+      const _pExp = (window._portalExpMap || {})[u.employee_id] && window._portalExpMap[u.employee_id].passport;
+      const _vExp = (window._portalExpMap || {})[u.employee_id] && window._portalExpMap[u.employee_id].visa;
       const _mobBadge = _noMobile ? ' <span class="no-mobile-badge" data-testid="no-mobile-badge-'+u.employee_id+'" title="No Official Mobile on file — OTP login & WhatsApp alerts may not reach this staffer" style="display:inline-block;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-mobile-screen-button" style="margin-right:3px"></i>No Mobile</span>' : '';
       const _emailBadge = _noEmail ? ' <span class="no-email-badge" data-testid="no-email-badge-'+u.employee_id+'" title="No Official Email on file" style="display:inline-block;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-envelope" style="margin-right:3px"></i>No Email</span>' : '';
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      const _passBadge = _expBadgePill(_pExp, 'Passport', 'fa-passport', u.employee_id);
+      const _visaBadge = _expBadgePill(_vExp, 'Visa', 'fa-id-card', u.employee_id);
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
@@ -330,6 +364,8 @@ function filterUsers() {
     else if (activeFilter === 'noemail') matchStatus = r.dataset.email === 'no';
     else if (activeFilter === 'nopassport') matchStatus = r.dataset.passport === 'no';
     else if (activeFilter === 'novisa') matchStatus = r.dataset.visa === 'no';
+    else if (activeFilter === 'passexp') matchStatus = r.dataset.passexp === 'yes';
+    else if (activeFilter === 'visaexp') matchStatus = r.dataset.visaexp === 'yes';
     else matchStatus = activeFilter === 'all' || r.dataset.status === activeFilter;
     r.style.display = (matchSearch && matchStatus) ? '' : 'none';
   });
@@ -348,7 +384,86 @@ function filterByStatus(status) {
       btn.style.color = btn.dataset.restfg || '#333';
     }
   });
+  // pt.224 — the "Send reminder" button is only relevant for the MISSING-info gaps.
+  const _gapMap = { nomobile: 'mobile', noemail: 'email', nopassport: 'passport', novisa: 'visa' };
+  const _rbtn = document.getElementById('send-reminder-btn');
+  if (_rbtn) {
+    if (_gapMap[status]) { _rbtn.style.display = 'inline-block'; _rbtn.dataset.gap = _gapMap[status]; }
+    else { _rbtn.style.display = 'none'; }
+  }
   filterUsers();
+}
+
+const _GAP_TITLE = { mobile: 'Official Mobile', email: 'Official Email', passport: 'Passport expiry date', visa: 'Visa expiry date' };
+
+async function openReminderModal() {
+  const btn = document.getElementById('send-reminder-btn');
+  const gap = btn && btn.dataset.gap;
+  if (!gap) return;
+  const orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Loading…';
+  try {
+    const res = await fetch(API + '/staff-reminders/missing-info/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap })
+    });
+    const p = await res.json();
+    _showReminderModal(gap, p);
+  } catch (e) { alert('Failed to load reminder preview: ' + e); }
+  btn.disabled = false; btn.innerHTML = orig;
+}
+
+function _showReminderModal(gap, p) {
+  const t = p.totals || {};
+  const staffCh = (p.staff_reachable || []).reduce((a, s) => {
+    (s.channels || []).forEach(c => { a[c.channel] = (a[c.channel] || 0) + 1; }); return a;
+  }, {});
+  const unreach = (p.unreachable || []);
+  const old = document.getElementById('reminder-overlay'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'reminder-overlay';
+  ov.setAttribute('data-testid', 'reminder-modal');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
+  ov.innerHTML =
+    '<div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">' +
+    '<h3 style="margin:0 0 4px;color:#0F172A">Send "' + (_GAP_TITLE[gap] || gap) + '" reminder</h3>' +
+    '<p style="color:#64748B;font-size:13px;margin:0 0 16px">' + (p.affected_count || 0) + ' active staff are missing their ' + (p.label || gap) + '.</p>' +
+    '<div style="background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px;font-size:13px;line-height:1.9">' +
+    '<div><b>Staff to nudge:</b> ' + (t.staff_reachable || 0) + (staffCh.email ? ' · ' + staffCh.email + ' by email' : '') + (staffCh.whatsapp ? ' · ' + staffCh.whatsapp + ' by WhatsApp' : '') + '</div>' +
+    '<div><b>Managers to inform:</b> ' + (t.managers || 0) + '</div>' +
+    '<div><b>HR summary to:</b> ' + (t.hr_recipients || 0) + ' recipient(s)</div>' +
+    (unreach.length ? '<div style="color:#B91C1C"><b>Cannot reach directly:</b> ' + unreach.length + ' (' + unreach.map(u => u.name).slice(0, 5).join(', ') + (unreach.length > 5 ? '…' : '') + ') — included in the manager & HR summaries</div>' : '') +
+    '</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">' +
+    '<button data-testid="reminder-cancel-btn" onclick="document.getElementById(\'reminder-overlay\').remove()" style="padding:9px 18px;border-radius:10px;border:1px solid #CBD5E1;background:#fff;color:#334155;font-weight:600;cursor:pointer">Cancel</button>' +
+    '<button data-testid="reminder-send-btn" id="reminder-send-btn" onclick="_confirmSendReminder(\'' + gap + '\')" style="padding:9px 18px;border-radius:10px;border:none;background:#0F766E;color:#fff;font-weight:700;cursor:pointer">Send now</button>' +
+    '</div>' +
+    '<div id="reminder-result" style="margin-top:14px;font-size:13px"></div>' +
+    '</div>';
+  document.body.appendChild(ov);
+}
+
+async function _confirmSendReminder(gap) {
+  const sb = document.getElementById('reminder-send-btn');
+  const rd = document.getElementById('reminder-result');
+  if (sb) { sb.disabled = true; sb.innerHTML = 'Sending…'; }
+  try {
+    const res = await fetch(API + '/staff-reminders/missing-info/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gap, dry_run: false })
+    });
+    const r = await res.json();
+    const st = r.results && r.results.staff || {};
+    const supp = (st.suppressed || 0) + ((r.results && r.results.managers && r.results.managers.suppressed) || 0) + ((r.results && r.results.hr && r.results.hr.suppressed) || 0);
+    let msg;
+    if (supp > 0 && (st.email || 0) + (st.whatsapp || 0) === 0) {
+      msg = '<div style="background:#FEF9C3;color:#854D0E;border:1px solid #FDE68A;padding:10px;border-radius:8px">Preview environment — sends were <b>suppressed</b> (' + supp + '). On the live site these will be delivered.</div>';
+    } else {
+      msg = '<div style="background:#DCFCE7;color:#166534;border:1px solid #86EFAC;padding:10px;border-radius:8px">Sent ✓ — Staff: ' + (st.email || 0) + ' email, ' + (st.whatsapp || 0) + ' WhatsApp · Managers: ' + ((r.results.managers || {}).sent || 0) + ' · HR: ' + ((r.results.hr || {}).sent || 0) + '</div>';
+    }
+    if (rd) rd.innerHTML = msg;
+    if (sb) { sb.style.display = 'none'; }
+  } catch (e) {
+    if (rd) rd.innerHTML = '<div style="color:#B91C1C">Failed to send: ' + e + '</div>';
+    if (sb) { sb.disabled = false; sb.innerHTML = 'Send now'; }
+  }
 }
 
 async function viewEmployee(eid) {
