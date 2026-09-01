@@ -582,6 +582,16 @@ const MANUAL_CALLOUTS = {
     { n: 3, x: 49, y: 24, label: 'GP-achievement slabs — the rates applied to Gold GP %, Gold AED/gm and Other GP % at each performance tier.' },
     { n: 4, x: 91, y: 11, label: 'Add a New Incentive Setting, or Edit / Deactivate the active one.' },
   ],
+  'ops-sop': [
+    { n: 1, x: 26, y: 8.5, label: 'Daily Checklist — the SOP tasks assigned to you to tick off and acknowledge each day.' },
+    { n: 2, x: 74, y: 8.5, label: 'All SOPs — browse every procedure assigned to your role (count shown on the tab).' },
+    { n: 3, x: 50, y: 31, label: 'View SOPs — open the full library to read a procedure and acknowledge it.' },
+  ],
+  'ops-tickets': [
+    { n: 1, x: 22, y: 15.5, label: 'At-a-glance counts — Total, Open, In Progress, Resolved and High-Priority tickets.' },
+    { n: 2, x: 17, y: 27, label: 'By Department — how many tickets are routed to each department (e.g. IT, Finance).' },
+    { n: 3, x: 40, y: 37, label: 'All Tickets — each request with its subject, who raised it, priority and current status.' },
+  ],
   'getting-started': [
     { n: 1, x: 25, y: 68, label: 'Module cards — tap to open a tool (Ask Nishka, SOPs, Sales…)' },
     { n: 2, x: 50, y: 97, label: 'Bottom tabs — Home · My Incentives · Sales · Team · Admin · Profile' },

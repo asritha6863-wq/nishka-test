@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated, Dimensions,
+  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated, Dimensions, Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -201,7 +201,8 @@ function StvSpark({ series, prop, prevAvg }: { series: any[]; prop: number; prev
 // pt.222 — tap a mini trend to open this larger day-by-day stock chart: actual
 // daily stock line + dots, dashed PROPOSAL and faint LAST-MONTH reference lines,
 // dated x-axis and value labels. Green when latest sits at/above proposal, red below.
-function BigTrendChart({ series, prop, prevAvg, isVal, unit }: { series: any[]; prop: number; prevAvg: number; isVal: boolean; unit: string }) {
+function BigTrendChart({ series, prop, prevAvg, isVal, unit, category, branch }: { series: any[]; prop: number; prevAvg: number; isVal: boolean; unit: string; category?: string; branch?: string }) {
+  const svgRef = useRef<any>(null);
   if (!series || series.length < 2) return null;
   const W = Math.min(Dimensions.get('window').width - 76, 440), H = 210;
   const padL = 8, padR = 12, padT = 16, padB = 26;
@@ -222,31 +223,78 @@ function BigTrendChart({ series, prop, prevAvg, isVal, unit }: { series: any[]; 
     : Number(v).toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 2 : 0 }) + ' ' + (unit || 'g');
   const shortDate = (d: string) => (d && d.length >= 10) ? d.slice(8, 10) + '/' + d.slice(5, 7) : (d || '');
   const step = Math.max(1, Math.ceil(n / 6));
+
+  // pt.223 — export/share the chart as a PNG. Web: rasterise the rendered <svg>
+  // to a canvas and trigger a download. Native: react-native-svg toDataURL → Share.
+  const doExport = () => {
+    const clean = (s?: string) => (s || '').replace(/[^A-Za-z0-9]+/g, '_');
+    const fname = `stock_${clean(branch)}_${clean(category)}.png`;
+    const deliver = (dataUrl: string) => {
+      if (Platform.OS === 'web') {
+        try { const a = document.createElement('a'); a.href = dataUrl; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); } catch (e) {}
+      } else {
+        try { Share.share({ url: dataUrl, message: `${category || ''} · ${branch || ''} daily stock` }); } catch (e) {}
+      }
+    };
+    const node: any = svgRef.current;
+    if (Platform.OS !== 'web' && node && typeof node.toDataURL === 'function') {
+      node.toDataURL((b64: string) => deliver('data:image/png;base64,' + b64));
+      return;
+    }
+    if (Platform.OS === 'web') {
+      try {
+        const el: any = document.querySelector('[data-testid="st-bigchart-canvas"] svg');
+        if (!el) return;
+        const xml = new XMLSerializer().serializeToString(el);
+        const svg64 = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml)));
+        const img = new (window as any).Image();
+        img.onload = () => {
+          const scale = 2;
+          const canvas = document.createElement('canvas');
+          canvas.width = W * scale; canvas.height = H * scale;
+          const ctx: any = canvas.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          deliver(canvas.toDataURL('image/png'));
+        };
+        img.src = svg64;
+      } catch (e) {}
+    }
+  };
+
   return (
-    <Svg width={W} height={H}>
-      <SvgLine x1={padL} y1={y(hi)} x2={W - padR} y2={y(hi)} stroke="#EEF2F7" strokeWidth={1} />
-      <SvgLine x1={padL} y1={y(lo)} x2={W - padR} y2={y(lo)} stroke="#EEF2F7" strokeWidth={1} />
-      {prevAvg > 0 ? (
-        <>
-          <SvgLine x1={padL} y1={y(prevAvg)} x2={W - padR} y2={y(prevAvg)} stroke="#93C5FD" strokeWidth={1.2} strokeDasharray="2,3" />
-          <SvgText x={W - padR} y={y(prevAvg) - 3} fontSize={9} fill="#2563EB" textAnchor="end">last mo {fmt(prevAvg)}</SvgText>
-        </>
-      ) : null}
-      {prop > 0 ? (
-        <>
-          <SvgLine x1={padL} y1={y(prop)} x2={W - padR} y2={y(prop)} stroke="#94A3B8" strokeWidth={1.2} strokeDasharray="4,3" />
-          <SvgText x={padL} y={y(prop) - 3} fontSize={9} fill="#475569">proposal {fmt(prop)}</SvgText>
-        </>
-      ) : null}
-      <Polyline points={pts} fill="none" stroke={col} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-      {series.map((p: any, i: number) => (
-        <SvgCircle key={'c' + i} cx={x(i)} cy={y(p.v)} r={i === n - 1 ? 3 : 1.8} fill={col} />
-      ))}
-      {series.map((p: any, i: number) => ((i % step === 0 || i === n - 1) ? (
-        <SvgText key={'d' + i} x={x(i)} y={H - 8} fontSize={9} fill="#64748B" textAnchor="middle">{shortDate(p.date)}</SvgText>
-      ) : null))}
-      <SvgText x={x(n - 1)} y={y(last) - 6} fontSize={10} fontWeight="700" fill={col} textAnchor="end">{fmt(last)}</SvgText>
-    </Svg>
+    <View>
+      <View testID="st-bigchart-canvas">
+        <Svg ref={svgRef} width={W} height={H}>
+          <SvgLine x1={padL} y1={y(hi)} x2={W - padR} y2={y(hi)} stroke="#EEF2F7" strokeWidth={1} />
+          <SvgLine x1={padL} y1={y(lo)} x2={W - padR} y2={y(lo)} stroke="#EEF2F7" strokeWidth={1} />
+          {prevAvg > 0 ? (
+            <>
+              <SvgLine x1={padL} y1={y(prevAvg)} x2={W - padR} y2={y(prevAvg)} stroke="#93C5FD" strokeWidth={1.2} strokeDasharray="2,3" />
+              <SvgText x={W - padR} y={y(prevAvg) - 3} fontSize={9} fill="#2563EB" textAnchor="end">last mo {fmt(prevAvg)}</SvgText>
+            </>
+          ) : null}
+          {prop > 0 ? (
+            <>
+              <SvgLine x1={padL} y1={y(prop)} x2={W - padR} y2={y(prop)} stroke="#94A3B8" strokeWidth={1.2} strokeDasharray="4,3" />
+              <SvgText x={padL} y={y(prop) - 3} fontSize={9} fill="#475569">proposal {fmt(prop)}</SvgText>
+            </>
+          ) : null}
+          <Polyline points={pts} fill="none" stroke={col} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {series.map((p: any, i: number) => (
+            <SvgCircle key={'c' + i} cx={x(i)} cy={y(p.v)} r={i === n - 1 ? 3 : 1.8} fill={col} />
+          ))}
+          {series.map((p: any, i: number) => ((i % step === 0 || i === n - 1) ? (
+            <SvgText key={'d' + i} x={x(i)} y={H - 8} fontSize={9} fill="#64748B" textAnchor="middle">{shortDate(p.date)}</SvgText>
+          ) : null))}
+          <SvgText x={x(n - 1)} y={y(last) - 6} fontSize={10} fontWeight="700" fill={col} textAnchor="end">{fmt(last)}</SvgText>
+        </Svg>
+      </View>
+      <TouchableOpacity onPress={doExport} testID="st-bigchart-export" style={styles.bigChartExportBtn} activeOpacity={0.7}>
+        <Ionicons name="share-outline" size={14} color="#4338CA" />
+        <Text style={styles.bigChartExportTxt}>{Platform.OS === 'web' ? 'Download image' : 'Share image'}</Text>
+      </TouchableOpacity>
+    </View>
   );
 }
 
@@ -435,7 +483,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
               </TouchableOpacity>
             </View>
             {bigChart ? (
-              <BigTrendChart series={bigChart.series} prop={bigChart.prop} prevAvg={bigChart.prevAvg} isVal={bigChart.isVal} unit={bigChart.unit} />
+              <BigTrendChart series={bigChart.series} prop={bigChart.prop} prevAvg={bigChart.prevAvg} isVal={bigChart.isVal} unit={bigChart.unit} category={bigChart.category} branch={bigChart.branch} />
             ) : null}
             <View style={styles.bigChartLegend}>
               <View style={styles.bigChartLegRow}><View style={[styles.bigChartSwatch, { backgroundColor: '#15803D' }]} /><Text style={styles.bigChartLegTxt}>Actual daily stock (green at/above proposal, red below)</Text></View>
@@ -2138,6 +2186,8 @@ const styles = StyleSheet.create({
   bigChartTitle: { fontSize: 16, fontWeight: '800', color: '#1A1A2E' },
   bigChartSub: { fontSize: 12, color: '#64748B', marginTop: 1 },
   bigChartLegend: { marginTop: 12, gap: 5 },
+  bigChartExportBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: '#C7D2FE', backgroundColor: '#EEF2FF' },
+  bigChartExportTxt: { fontSize: 13, fontWeight: '700', color: '#4338CA' },
   bigChartLegRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   bigChartSwatch: { width: 14, height: 3, borderRadius: 2 },
   bigChartLegTxt: { fontSize: 11, color: '#475569', flex: 1 },
