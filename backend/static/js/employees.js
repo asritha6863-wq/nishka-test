@@ -289,6 +289,7 @@ async function renderUsers(c) {
     html += '<button class="btn status-filter-btn" data-filter="passexp" data-restbg="#FFE4E6" data-restfg="#9F1239" onclick="filterByStatus(\'passexp\')" title="Show only staff whose Passport is expiring soon or expired (per configured thresholds)" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFE4E6;color:#9F1239;border:1px solid #FDA4AF;cursor:pointer"><i class="fas fa-passport" style="margin-right:4px"></i>Passport Expiring ('+passExpSoonCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="visaexp" data-restbg="#FFE4E6" data-restfg="#9F1239" onclick="filterByStatus(\'visaexp\')" title="Show only staff whose Visa is expiring soon or expired (per configured thresholds)" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFE4E6;color:#9F1239;border:1px solid #FDA4AF;cursor:pointer"><i class="fas fa-id-card" style="margin-right:4px"></i>Visa Expiring ('+visaExpSoonCount+')</button>';
     html += '<button id="send-reminder-btn" data-testid="send-reminder-btn" onclick="openReminderModal()" style="display:none;margin-left:6px;padding:6px 16px;font-size:12px;font-weight:700;border-radius:20px;background:#0F766E;color:#fff;border:none;cursor:pointer"><i class="fas fa-paper-plane" style="margin-right:5px"></i>Send reminder</button>';
+    html += '<button id="reminder-history-btn" data-testid="reminder-history-btn" onclick="openReminderHistory()" title="See who was nudged for what and when" style="margin-left:6px;padding:6px 14px;font-size:12px;font-weight:600;border-radius:20px;background:#fff;color:#0F766E;border:1px solid #99F6E4;cursor:pointer"><i class="fas fa-clock-rotate-left" style="margin-right:5px"></i>Reminder log</button>';
     html += '</div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
@@ -395,6 +396,39 @@ function filterByStatus(status) {
 }
 
 const _GAP_TITLE = { mobile: 'Official Mobile', email: 'Official Email', passport: 'Passport expiry date', visa: 'Visa expiry date' };
+
+async function openReminderHistory() {
+  const old = document.getElementById('reminder-history-overlay'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'reminder-history-overlay';
+  ov.setAttribute('data-testid', 'reminder-history-modal');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
+  ov.innerHTML = '<div style="background:#fff;border-radius:16px;max-width:660px;width:100%;padding:22px;max-height:80vh;display:flex;flex-direction:column">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0;color:#0F172A">Reminder history</h3>' +
+    '<button data-testid="reminder-history-close" onclick="document.getElementById(\'reminder-history-overlay\').remove()" style="border:none;background:none;font-size:24px;cursor:pointer;color:#64748B;line-height:1">&times;</button></div>' +
+    '<div id="reminder-history-body" style="overflow-y:auto;font-size:13px">Loading…</div></div>';
+  document.body.appendChild(ov);
+  try {
+    const r = await fetch(API + '/staff-reminders/history?limit=50');
+    const d = await r.json();
+    const body = document.getElementById('reminder-history-body');
+    if (!d.history || !d.history.length) { body.innerHTML = '<p style="color:#64748B">No reminders have been sent yet.</p>'; return; }
+    let h = '<table style="width:100%;border-collapse:collapse"><tr style="background:#F8FAFC;text-align:left"><th style="padding:8px">When</th><th style="padding:8px">Missing detail</th><th style="padding:8px">Staff</th><th style="padding:8px">Reached</th></tr>';
+    d.history.forEach(x => {
+      const when = x.at ? new Date(x.at).toLocaleString() : '-';
+      const rs = x.results || {}; const st = rs.staff || {};
+      const staffOk = (st.email || 0) + (st.whatsapp || 0);
+      const supp = (st.suppressed || 0) + ((rs.managers || {}).suppressed || 0) + ((rs.hr || {}).suppressed || 0);
+      const reached = 'Staff ' + staffOk + ' · Mgr ' + ((rs.managers || {}).sent || 0) + ' · HR ' + ((rs.hr || {}).sent || 0) + (supp ? ' <span style="color:#B45309">(' + supp + ' suppressed)</span>' : '');
+      h += '<tr style="border-top:1px solid #E5E7EB"><td style="padding:8px;white-space:nowrap">' + when + '</td><td style="padding:8px">' + (x.label || x.gap || '') + '</td><td style="padding:8px">' + (x.affected || 0) + '</td><td style="padding:8px;font-size:12px">' + reached + '</td></tr>';
+    });
+    h += '</table>';
+    body.innerHTML = h;
+  } catch (e) {
+    const body = document.getElementById('reminder-history-body');
+    if (body) body.innerHTML = '<p style="color:#DC2626">Failed to load history: ' + e + '</p>';
+  }
+}
 
 async function openReminderModal() {
   const btn = document.getElementById('send-reminder-btn');

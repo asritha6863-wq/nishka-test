@@ -974,6 +974,7 @@ async def get_expiring_documents():
                             "branch": emp.get("branch_id"),
                             "department": emp.get("department"),
                             "document_type": info["name"],
+                            "document_field": field,
                             "expiry_date": date_str,
                             "expiry_date_ddmm": exp_date.strftime("%d/%m/%Y"),
                             "days_until_expiry": days_until,
@@ -1005,6 +1006,40 @@ async def get_expiring_documents():
             "warning": warning
         }
     }
+
+# pt.225 — Renewal Tracker: update a single document's expiry date (renew-and-clear).
+ALLOWED_DOC_FIELDS = {"passport_expiry", "emirates_id_expiry", "visa_expiry",
+                      "labour_card_expiry", "insurance_card_expiry"}
+
+
+@router.post("/documents/renew")
+async def renew_document(payload: dict):
+    """Renew one document's expiry date so it clears from the expiring list."""
+    eid = payload.get("employee_id")
+    field = payload.get("field")
+    new_date = (payload.get("new_expiry") or "").strip()
+    if not eid or field not in ALLOWED_DOC_FIELDS:
+        raise HTTPException(status_code=400, detail="employee_id and a valid document field are required")
+    # Accept ISO (YYYY-MM-DD) or DD/MM/YYYY
+    d = None
+    try:
+        if "/" in new_date:
+            dd, mm, yy = new_date.split("/")
+            d = datetime(int(yy), int(mm), int(dd)).date()
+        else:
+            d = datetime.fromisoformat(new_date.replace("Z", "")).date()
+    except Exception:
+        raise HTTPException(status_code=400, detail="new_expiry must be YYYY-MM-DD or DD/MM/YYYY")
+    if d.year < 2000:
+        raise HTTPException(status_code=400, detail="new_expiry looks invalid (before year 2000)")
+    res = await db.users.update_one({"employee_id": eid}, {"$set": {field: d.isoformat()}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    days = (d - datetime.utcnow().date()).days
+    return {"success": True, "employee_id": eid, "field": field,
+            "new_expiry": d.isoformat(), "new_expiry_ddmm": d.strftime("%d/%m/%Y"),
+            "days_until_expiry": days}
+
 
 @router.get("/employees/{employee_id}/full")
 async def get_employee_full(employee_id: str):

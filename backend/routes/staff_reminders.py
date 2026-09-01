@@ -262,3 +262,10 @@ async def send(req: ReminderReq):
         "results": results, "at": datetime.now(timezone.utc).isoformat()})
     return {"dry_run": False, "gap": req.gap, "label": label,
             "affected_count": plan["affected_count"], "results": results}
+
+
+@router.get("/history")
+async def history(limit: int = 50):
+    """Recent bulk-reminder sends so HR can see who was nudged for what and when."""
+    docs = await db.staff_reminder_log.find({}, {"_id": 0}).sort("at", -1).limit(min(max(limit, 1), 200)).to_list(200)
+    return {"count": len(docs), "history": docs}

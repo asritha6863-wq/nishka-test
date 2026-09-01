@@ -1247,6 +1247,42 @@ async function renderPage(page) {
   }
 }
 
+// pt.225 — Renewal Tracker: renew a document's expiry inline from the dashboard.
+function renewDoc(eid, field, docType, empName, currentIso){
+  const old=document.getElementById('renew-overlay'); if(old) old.remove();
+  const ov=document.createElement('div');
+  ov.id='renew-overlay'; ov.setAttribute('data-testid','renew-modal');
+  ov.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,0.5);display:flex;align-items:center;justify-content:center;z-index:10000;padding:20px';
+  ov.innerHTML='<div style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">'+
+    '<h3 style="margin:0 0 4px;color:#0F172A">Renew '+docType+'</h3>'+
+    '<p style="color:#64748B;font-size:13px;margin:0 0 14px">'+empName+' ('+eid+')'+(currentIso?' · current expiry '+fmtDate(currentIso):'')+'</p>'+
+    '<label style="font-size:12px;font-weight:600;color:#334155">New expiry date</label>'+
+    '<input id="renew-date-input" data-testid="renew-date-input" type="date" style="width:100%;padding:9px;border:1px solid #CBD5E1;border-radius:8px;margin-top:5px;font-size:14px;box-sizing:border-box" />'+
+    '<div id="renew-msg" style="font-size:12px;margin-top:8px"></div>'+
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">'+
+    '<button onclick="document.getElementById(\'renew-overlay\').remove()" style="padding:8px 16px;border:1px solid #CBD5E1;background:#fff;border-radius:8px;cursor:pointer;font-weight:600">Cancel</button>'+
+    '<button id="renew-save-btn" data-testid="renew-save-btn" onclick="_doRenew(\''+eid+'\',\''+field+'\')" style="padding:8px 16px;border:none;background:#0F766E;color:#fff;border-radius:8px;cursor:pointer;font-weight:700">Save &amp; clear</button>'+
+    '</div></div>';
+  document.body.appendChild(ov);
+}
+async function _doRenew(eid, field){
+  const inp=document.getElementById('renew-date-input');
+  const msg=document.getElementById('renew-msg');
+  const val=inp && inp.value;
+  if(!val){ msg.innerHTML='<span style="color:#DC2626">Please pick a date.</span>'; return; }
+  const btn=document.getElementById('renew-save-btn'); btn.disabled=true; btn.innerHTML='Saving…';
+  try{
+    const r=await fetch(API+'/documents/renew',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:eid,field:field,new_expiry:val})});
+    const data=await r.json();
+    if(!r.ok) throw new Error(data.detail||'HTTP '+r.status);
+    msg.innerHTML='<span style="color:#16A34A;font-weight:600">Updated to '+data.new_expiry_ddmm+' ('+data.days_until_expiry+' days left). Refreshing…</span>';
+    setTimeout(()=>{ const o=document.getElementById('renew-overlay'); if(o) o.remove(); dashboardPage(); }, 900);
+  }catch(e){
+    msg.innerHTML='<span style="color:#DC2626">Failed: '+e.message+'</span>';
+    btn.disabled=false; btn.innerHTML='Save & clear';
+  }
+}
+
 async function dashboardPage() {
   let stats = {users:0,forms:0,branches:0,responses:0};
   let expiringDocs = {summary:{total_expiring:0,expired:0,critical:0,warning:0},documents:[]};
@@ -1296,7 +1332,7 @@ async function dashboardPage() {
     if(expiringDocs.summary.critical > 0) expiryHtml += '<div style="background:#FFF3CD;color:#856404;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.critical+' Critical (&le;30 days)</div>';
     if(expiringDocs.summary.warning > 0) expiryHtml += '<div style="background:#D1ECF1;color:#0C5460;padding:8px 16px;border-radius:8px;font-weight:600">'+expiringDocs.summary.warning+' Warning</div>';
     expiryHtml += '</div>';
-    expiryHtml += '<div style="max-height:400px;overflow-y:auto"><table style="width:100%;font-size:13px"><tr style="background:#f8f8f8;position:sticky;top:0"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Document</th><th style="padding:8px;text-align:left">Expiry Date</th><th style="padding:8px;text-align:left">Days Left</th><th style="padding:8px;text-align:left">Status</th></tr>';
+    expiryHtml += '<div style="max-height:400px;overflow-y:auto"><table style="width:100%;font-size:13px"><tr style="background:#f8f8f8;position:sticky;top:0"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Document</th><th style="padding:8px;text-align:left">Expiry Date</th><th style="padding:8px;text-align:left">Days Left</th><th style="padding:8px;text-align:left">Status</th>'+(currentUser.is_admin?'<th style="padding:8px;text-align:left">Action</th>':'')+'</tr>';
     expiringDocs.documents.forEach(d => {
       const statusColor = d.status==='expired'?'#DC3545':d.status==='critical'?'#FFC107':'#17A2B8';
       const statusBg = d.status==='expired'?'#FEE2E2':d.status==='critical'?'#FFF3CD':'#D1ECF1';
@@ -1304,7 +1340,11 @@ async function dashboardPage() {
       expiryHtml += '<td style="padding:8px;font-weight:500">'+d.document_type+'</td>';
       expiryHtml += '<td style="padding:8px;font-family:monospace">'+fmtDate(d.expiry_date)+'</td>';
       expiryHtml += '<td style="padding:8px;font-weight:600;color:'+statusColor+'">'+d.days_until_expiry+'</td>';
-      expiryHtml += '<td style="padding:8px"><span style="background:'+statusBg+';color:'+statusColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+d.status+'</span></td></tr>';
+      expiryHtml += '<td style="padding:8px"><span style="background:'+statusBg+';color:'+statusColor+';padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:uppercase">'+d.status+'</span></td>';
+      if(currentUser.is_admin && d.document_field){
+        expiryHtml += '<td style="padding:8px"><button data-testid="renew-doc-btn-'+d.employee_id+'-'+d.document_field+'" onclick="renewDoc(\''+d.employee_id+'\',\''+d.document_field+'\',\''+(d.document_type||'').replace(/'/g,"")+'\',\''+(d.employee_name||'').replace(/'/g,"")+'\',\''+(d.expiry_date||'')+'\')" style="padding:3px 12px;background:#0F766E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600"><i class="fas fa-rotate"></i> Renew</button></td>';
+      }
+      expiryHtml += '</tr>';
     });
     expiryHtml += '</table></div></div>';
   }

@@ -632,6 +632,9 @@ function _esRenderSchedulers() {
               ${s.key === 'sales_report'
                 ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button><button onclick="_esRunDeliveryAudit()" data-testid="es-run-delivery-audit" style="margin-left:6px;padding:3px 10px;background:#DC2626;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run delivery check</button>'
                 : ''}
+              ${s.key === 'document_expiry'
+                ? '<button onclick="_esRunDocExpiry()" data-testid="es-run-doc-expiry" style="margin-left:8px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test now</button>'
+                : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
           </div>
@@ -855,8 +858,33 @@ async function _esRunWeeklyRadar() {
 }
 
 
-async function _esRunSalesReport() {
+async function _esRunDocExpiry() {
   const t = document.getElementById('es-sched-toast');
+  t.innerHTML = '<span style="color:#6B7280">Building & sending the Document Expiry digest…</span>';
+  try {
+    const r = await fetch(API + '/doc-expiry/run-now', { method: 'POST' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    const parts = [];
+    if (data.sent > 0) parts.push(data.sent + ' email(s)');
+    if (data.whatsapp_sent > 0) parts.push(data.whatsapp_sent + ' WhatsApp');
+    const suppressed = (data.failures || []).some(f => ((f.error || '').indexOf('safety_mode') >= 0));
+    if (parts.length) {
+      t.innerHTML = '<span style="color:#10B981;font-weight:600">Document Expiry digest sent: ' + parts.join(' + ') + '.</span>';
+    } else if (suppressed) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Preview environment — suppressed. On the live site it would send to: ' + ((data.recipients || []).join(', ') || '—') + ((data.phones && data.phones.length) ? ' + ' + data.phones.length + ' WhatsApp' : '') + '. Set recipients & enable, then Save.</span>';
+    } else if (data.skipped) {
+      t.innerHTML = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + ' — set recipients & enable this card, then Save and retry.</span>';
+    } else {
+      t.innerHTML = '<span style="color:#DC2626">Nothing sent. Check recipients/config below.</span>';
+    }
+    setTimeout(() => _esLoad(), 1500);
+  } catch (e) {
+    t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
+
+async function _esRunSalesReport() {  const t = document.getElementById('es-sched-toast');
   t.innerHTML = '<span style="color:#6B7280">Building & sending the Daily Sales Report…</span>';
   try {
     const r = await fetch(API + '/email-settings/sales-report/run-now', { method: 'POST' });
