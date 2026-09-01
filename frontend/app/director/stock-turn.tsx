@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated,
+  ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated, Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import Svg, { Polyline, Line as SvgLine, Circle as SvgCircle } from 'react-native-svg';
+import Svg, { Polyline, Line as SvgLine, Circle as SvgCircle, Text as SvgText } from 'react-native-svg';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
@@ -198,6 +198,58 @@ function StvSpark({ series, prop, prevAvg }: { series: any[]; prop: number; prev
   );
 }
 
+// pt.222 — tap a mini trend to open this larger day-by-day stock chart: actual
+// daily stock line + dots, dashed PROPOSAL and faint LAST-MONTH reference lines,
+// dated x-axis and value labels. Green when latest sits at/above proposal, red below.
+function BigTrendChart({ series, prop, prevAvg, isVal, unit }: { series: any[]; prop: number; prevAvg: number; isVal: boolean; unit: string }) {
+  if (!series || series.length < 2) return null;
+  const W = Math.min(Dimensions.get('window').width - 76, 440), H = 210;
+  const padL = 8, padR = 12, padT = 16, padB = 26;
+  const vals = series.map((p: any) => p.v);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (prop > 0) { lo = Math.min(lo, prop); hi = Math.max(hi, prop); }
+  if (prevAvg > 0) { lo = Math.min(lo, prevAvg); hi = Math.max(hi, prevAvg); }
+  if (hi === lo) hi = lo + 1;
+  const room = (hi - lo) * 0.12; lo -= room; hi += room;
+  const n = series.length;
+  const x = (i: number) => padL + (i * (W - padL - padR)) / (n - 1);
+  const y = (v: number) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const pts = series.map((p: any, i: number) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const last = vals[n - 1];
+  const col = prop > 0 ? (last >= prop ? '#15803D' : '#B91C1C') : '#4338CA';
+  const fmt = (v: number) => isVal
+    ? 'AED ' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 })
+    : Number(v).toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 2 : 0 }) + ' ' + (unit || 'g');
+  const shortDate = (d: string) => (d && d.length >= 10) ? d.slice(8, 10) + '/' + d.slice(5, 7) : (d || '');
+  const step = Math.max(1, Math.ceil(n / 6));
+  return (
+    <Svg width={W} height={H}>
+      <SvgLine x1={padL} y1={y(hi)} x2={W - padR} y2={y(hi)} stroke="#EEF2F7" strokeWidth={1} />
+      <SvgLine x1={padL} y1={y(lo)} x2={W - padR} y2={y(lo)} stroke="#EEF2F7" strokeWidth={1} />
+      {prevAvg > 0 ? (
+        <>
+          <SvgLine x1={padL} y1={y(prevAvg)} x2={W - padR} y2={y(prevAvg)} stroke="#93C5FD" strokeWidth={1.2} strokeDasharray="2,3" />
+          <SvgText x={W - padR} y={y(prevAvg) - 3} fontSize={9} fill="#2563EB" textAnchor="end">last mo {fmt(prevAvg)}</SvgText>
+        </>
+      ) : null}
+      {prop > 0 ? (
+        <>
+          <SvgLine x1={padL} y1={y(prop)} x2={W - padR} y2={y(prop)} stroke="#94A3B8" strokeWidth={1.2} strokeDasharray="4,3" />
+          <SvgText x={padL} y={y(prop) - 3} fontSize={9} fill="#475569">proposal {fmt(prop)}</SvgText>
+        </>
+      ) : null}
+      <Polyline points={pts} fill="none" stroke={col} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+      {series.map((p: any, i: number) => (
+        <SvgCircle key={'c' + i} cx={x(i)} cy={y(p.v)} r={i === n - 1 ? 3 : 1.8} fill={col} />
+      ))}
+      {series.map((p: any, i: number) => ((i % step === 0 || i === n - 1) ? (
+        <SvgText key={'d' + i} x={x(i)} y={H - 8} fontSize={9} fill="#64748B" textAnchor="middle">{shortDate(p.date)}</SvgText>
+      ) : null))}
+      <SvgText x={x(n - 1)} y={y(last) - 6} fontSize={10} fontWeight="700" fill={col} textAnchor="end">{fmt(last)}</SvgText>
+    </Svg>
+  );
+}
+
 // pt.126 — Value/Weight Stock Turn from daily current-stock uploads (read-only on mobile).
 // Studded (Diamond/Precious/Uncut/Platinum): Cost of Sale ÷ Avg Stock Value.
 // Gold (GJW/GCGB): Sale Gross Wt ÷ Avg Stock Gross Wt. Avg = Σ daily uploads ÷ calendar days.
@@ -205,6 +257,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   const [loading, setLoading] = useState(true);
   const [vd, setVd] = useState<any>(null);
   const [ann, setAnn] = useState(false);  // pt.130 — annualise the turn to a full-year projection
+  const [bigChart, setBigChart] = useState<any>(null);   // pt.222 — tap-to-expand day-by-day stock chart
 
   useEffect(() => {
     let alive = true;
@@ -318,9 +371,15 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                     ) : null}
                   </View>
                   {(c.series && c.series.length >= 2) ? (
-                    <View testID={`st-value-spark-${b.branch}-${c.code}`}>
+                    <TouchableOpacity
+                      testID={`st-value-spark-${b.branch}-${c.code}`}
+                      activeOpacity={0.6}
+                      onPress={() => setBigChart({ branch: b.branch, category: c.category, series: c.series, prop: isVal ? (c.proposal_val || 0) : (c.proposal_wt || 0), prevAvg: c.prev_avg || 0, isVal, unit: c.unit || (isVal ? 'AED' : 'g') })}
+                      style={{ flexDirection: 'row', alignItems: 'center' }}
+                    >
                       <StvSpark series={c.series} prop={isVal ? (c.proposal_val || 0) : (c.proposal_wt || 0)} prevAvg={c.prev_avg || 0} />
-                    </View>
+                      <Ionicons name="expand-outline" size={11} color="#94A3B8" style={{ marginLeft: 3 }} />
+                    </TouchableOpacity>
                   ) : null}
                 </View>
                 <Text style={[styles.prodTxt, styles.rt, { flex: 1.3 }]}>{isVal ? fmtVal(c.sale_metric) : fmtWt(c.sale_metric)}</Text>
@@ -361,6 +420,31 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
       ))}
       </>)}
       <View style={{ height: 40 }} />
+
+      {/* pt.222 — tap-to-expand day-by-day stock chart */}
+      <Modal visible={!!bigChart} transparent animationType="fade" onRequestClose={() => setBigChart(null)}>
+        <View style={styles.bigChartOverlay}>
+          <View style={styles.bigChartSheet} testID="st-bigchart-modal">
+            <View style={styles.bigChartHead}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.bigChartTitle} numberOfLines={1}>{bigChart?.category}</Text>
+                <Text style={styles.bigChartSub}>{bigChart?.branch} · daily {bigChart?.isVal ? 'stock value' : 'stock weight'}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setBigChart(null)} testID="st-bigchart-close" hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Ionicons name="close" size={24} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            {bigChart ? (
+              <BigTrendChart series={bigChart.series} prop={bigChart.prop} prevAvg={bigChart.prevAvg} isVal={bigChart.isVal} unit={bigChart.unit} />
+            ) : null}
+            <View style={styles.bigChartLegend}>
+              <View style={styles.bigChartLegRow}><View style={[styles.bigChartSwatch, { backgroundColor: '#15803D' }]} /><Text style={styles.bigChartLegTxt}>Actual daily stock (green at/above proposal, red below)</Text></View>
+              <View style={styles.bigChartLegRow}><View style={[styles.bigChartSwatch, { backgroundColor: '#94A3B8' }]} /><Text style={styles.bigChartLegTxt}>Proposal (target stock level)</Text></View>
+              <View style={styles.bigChartLegRow}><View style={[styles.bigChartSwatch, { backgroundColor: '#93C5FD' }]} /><Text style={styles.bigChartLegTxt}>Last month's average</Text></View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2048,6 +2132,15 @@ const styles = StyleSheet.create({
   goalsBtnTxt: { fontSize: 12, fontWeight: '700', color: '#4338CA' },
   goalsOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   goalsSheet: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 18, padding: 20 },
+  bigChartOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  bigChartSheet: { width: '100%', maxWidth: 460, backgroundColor: '#fff', borderRadius: 18, padding: 18 },
+  bigChartHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  bigChartTitle: { fontSize: 16, fontWeight: '800', color: '#1A1A2E' },
+  bigChartSub: { fontSize: 12, color: '#64748B', marginTop: 1 },
+  bigChartLegend: { marginTop: 12, gap: 5 },
+  bigChartLegRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  bigChartSwatch: { width: 14, height: 3, borderRadius: 2 },
+  bigChartLegTxt: { fontSize: 11, color: '#475569', flex: 1 },
   goalsHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   goalsTitle: { fontSize: 18, fontWeight: '800', color: Colors.primaryDark },
   goalsHint: { fontSize: 12, color: '#64748B', marginTop: 6, marginBottom: 14, lineHeight: 17 },

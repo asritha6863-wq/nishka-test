@@ -238,6 +238,7 @@ async function renderUsers(c) {
     
     const activeCount = users.filter(u => u.is_active !== false).length;
     const inactiveCount = users.filter(u => u.is_active === false).length;
+    const noMobileCount = users.filter(u => !(u.official_mobile && String(u.official_mobile).trim())).length;
 
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
@@ -251,6 +252,7 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
     html += '<button class="btn status-filter-btn" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">All ('+users.length+')</button>';
     html += '<button class="btn status-filter-btn active-filter" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">Active ('+activeCount+')</button>';
+    html += '<button class="btn status-filter-btn" data-filter="nomobile" data-restbg="#FEF3C7" data-restfg="#92400E" onclick="filterByStatus(\'nomobile\')" title="Show only staff with no Official Mobile — OTP login & WhatsApp alerts may not reach them" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;cursor:pointer"><i class="fas fa-mobile-screen-button" style="margin-right:4px"></i>No Mobile ('+noMobileCount+')</button>';
     html += '</div>';
     
     html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
@@ -268,7 +270,7 @@ async function renderUsers(c) {
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
       const _noMobile = !(u.official_mobile && String(u.official_mobile).trim());
       const _mobBadge = _noMobile ? ' <span class="no-mobile-badge" data-testid="no-mobile-badge-'+u.employee_id+'" title="No Official Mobile on file — OTP login & WhatsApp alerts may not reach this staffer" style="display:inline-block;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-mobile-screen-button" style="margin-right:3px"></i>No Mobile</span>' : '';
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-mobile="'+(_noMobile?'no':'yes')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
@@ -313,7 +315,9 @@ function filterUsers() {
   const activeFilter = document.querySelector('.status-filter-btn.active-filter')?.dataset.filter || 'all';
   document.querySelectorAll('.user-row').forEach(r => {
     const matchSearch = !q || r.dataset.search.includes(q);
-    const matchStatus = activeFilter === 'all' || r.dataset.status === activeFilter;
+    let matchStatus;
+    if (activeFilter === 'nomobile') matchStatus = r.dataset.mobile === 'no';
+    else matchStatus = activeFilter === 'all' || r.dataset.status === activeFilter;
     r.style.display = (matchSearch && matchStatus) ? '' : 'none';
   });
 }
@@ -327,8 +331,8 @@ function filterByStatus(status) {
       btn.style.color = '#fff';
     } else {
       btn.classList.remove('active-filter');
-      btn.style.background = '#E5E7EB';
-      btn.style.color = '#333';
+      btn.style.background = btn.dataset.restbg || '#E5E7EB';
+      btn.style.color = btn.dataset.restfg || '#333';
     }
   });
   filterUsers();

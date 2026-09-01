@@ -19,10 +19,10 @@ PWD = os.environ.get("SHOT_PWD", "25101986")
 def capture(module_key, out_name, wait_secs=16):
     out = os.path.join(IMG_DIR, out_name)
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = p.chromium.launch(headless=True, executable_path="/pw-browsers/chromium_headless_shell-1208/chrome-linux/headless_shell", args=["--no-sandbox", "--disable-dev-shm-usage"])
         page = browser.new_page(viewport={"width": 1920, "height": 1080})
-        page.goto(API + "/api/portal", wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_selector("#login-emp-id", timeout=30000)
+        page.goto(API + "/api/portal", wait_until="load", timeout=90000)
+        time.sleep(3)
         page.fill("#login-emp-id", EMP)
         page.fill("#login-pwd", PWD)
         page.click("#login-btn")

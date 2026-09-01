@@ -570,6 +570,18 @@ const MANUAL_CALLOUTS = {
     { n: 3, x: 30, y: 20, label: 'Reach out today — birthdays & anniversaries with Call/Wish (VIP flagged)' },
     { n: 4, x: 30, y: 50.3, label: 'VIP / Elite tier upgrades — flagged from lifetime spend after each upload' },
   ],
+  'ops-dashboard-leaderboard': [
+    { n: 1, x: 22, y: 15.5, label: 'Data freshness — when the latest Gold & Diamond sales Excel was uploaded (green = fresh). Figures are only as current as this.' },
+    { n: 2, x: 31, y: 25.5, label: 'Pick Month · Year · Branch, then Load Dashboard to refresh the view for that period/store.' },
+    { n: 3, x: 33, y: 42, label: 'Per-store cards — achievement %, sales, bills, team size, gross profit vs GP target, and incentive earned.' },
+    { n: 4, x: 22, y: 70.5, label: 'Salesperson leaderboard — ranked by sales, with each person\'s GP target, achievement %, gross profit and incentive.' },
+  ],
+  'ops-incentives': [
+    { n: 1, x: 37, y: 17, label: 'The ACTIVE policy — only one incentive policy applies at a time (with its effective date).' },
+    { n: 2, x: 19, y: 21, label: 'Key rules at a glance — GP eligibility floor, common-pool %, special-duty daily rate and scheme %.' },
+    { n: 3, x: 49, y: 24, label: 'GP-achievement slabs — the rates applied to Gold GP %, Gold AED/gm and Other GP % at each performance tier.' },
+    { n: 4, x: 91, y: 11, label: 'Add a New Incentive Setting, or Edit / Deactivate the active one.' },
+  ],
   'getting-started': [
     { n: 1, x: 25, y: 68, label: 'Module cards — tap to open a tool (Ask Nishka, SOPs, Sales…)' },
     { n: 2, x: 50, y: 97, label: 'Bottom tabs — Home · My Incentives · Sales · Team · Admin · Profile' },
