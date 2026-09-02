@@ -482,12 +482,21 @@ async def _detect_combined_store_drift(settings: dict) -> dict:
     declared_set, active_set = set(declared), set(active)
     missing = [s for s in active if s not in declared_set]
     extra = [s for s in declared if s not in active_set]
+    # pt.229 — recommend the SMALLEST change from the current approved template:
+    # keep the existing slot order, drop any deactivated store, then append the
+    # newly-active ones (e.g. the reopened SILVER-MUSSAFAH) at the end.
+    recommended = [s for s in declared if s in active_set] + missing
     return {
         "has_drift": bool(missing or extra),
         "template_stores": declared,
         "active_stores": active,
         "missing_from_template": missing,
         "extra_in_template": extra,
+        # The exact store list + WhatsApp variable count a re-approved template
+        # should target, so a reopened store can be switched on safely once
+        # ConnectPanels approves a matching template.
+        "recommended_template_stores": recommended,
+        "recommended_param_count": 2 * len(recommended) + 4,
     }
 
 
@@ -1058,6 +1067,43 @@ async def update_settings_endpoint(update: GlobalSettingsUpdate, employee_id: st
     if patch:
         await _save_summary_settings(patch)
     return await get_summary_settings()
+
+
+class AdoptCombinedReq(BaseModel):
+    coo_template_name: str
+
+
+@router.post("/combined-template/adopt-active")
+async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str = Query(...)):
+    """pt.229 — One-call ATOMIC 'switch on' for a re-approved combined WhatsApp
+    template. Sets `combined_template_stores` = the current ACTIVE stores (so a
+    reopened store like SILVER-MUSSAFAH is included) AND the new template name
+    TOGETHER, so the variable count always matches the approved template body.
+    Call this ONLY after ConnectPanels has approved a template whose body has
+    exactly `recommended_param_count` (see GET /settings → template_drift)
+    variables — otherwise the WhatsApp send will fail on a slot mismatch."""
+    role = await _get_role(employee_id)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can switch the combined WhatsApp template.")
+    name = (req.coo_template_name or "").strip()
+    if not name:
+        raise HTTPException(400, "coo_template_name is required (the newly-approved template name).")
+    settings = await get_summary_settings()
+    drift = await _detect_combined_store_drift(settings)
+    recommended = drift["recommended_template_stores"]
+    wa = {**(settings.get("whatsapp") or {})}
+    wa["combined_template_stores"] = recommended
+    wa["coo_template_name"] = name
+    wa["template_mode"] = True
+    await _save_summary_settings({"whatsapp": wa})
+    n = len(recommended)
+    return {
+        "ok": True,
+        "combined_template_stores": recommended,
+        "coo_template_name": name,
+        "expected_param_count": 2 * n + 4,
+        "note": f"Combined report now covers {n} stores. The '{name}' template body must have exactly {2 * n + 4} variables.",
+    }
 
 
 @router.put("/branch-time")
