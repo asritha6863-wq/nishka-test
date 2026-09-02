@@ -1955,7 +1955,8 @@ async def export_stock_turn_compare(
 DAILY_STOCK_COL = "stock_daily_snapshots"
 STUDDED_CODES = {"DJW", "PRJW", "UDJW", "PTJW"}
 GOLD_CODES = {"GJW", "GCGB"}
-DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES
+SILVER_CODES = {"SJW", "SCSB"}   # pt.229 — silver line, weight-based like gold
+DAILY_STOCK_CODES = STUDDED_CODES | GOLD_CODES | SILVER_CODES
 _CODE_BY_LABEL = {_cat_label(c): c for c in DAILY_STOCK_CODES}  # pt.196 — reverse label→code
 # pt.129 (user Aug 2026) — Diamond, Precious & Uncut ALSO get a weight/carat
 # rotation shown BESIDE their existing value turn. Diamond is measured in CARATS
@@ -1964,7 +1965,7 @@ _CODE_BY_LABEL = {_cat_label(c): c for c in DAILY_STOCK_CODES}  # pt.196 — rev
 # Platinum (PTJW) stays VALUE-ONLY. Gold (GJW/GCGB) is weight-only as before.
 WEIGHT_ALSO_CODES = {"DJW", "PRJW", "UDJW"}
 CARAT_WEIGHT_CODES = {"DJW"}
-_DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "DJW", "PRJW", "UDJW", "PTJW"])}
+_DAILY_CAT_ORDER = {c: i for i, c in enumerate(["GJW", "GCGB", "SJW", "SCSB", "DJW", "PRJW", "UDJW", "PTJW"])}
 
 # pt.158.2 — Scrap / Dust snapshots. A gold Stock Summary Report carries a
 # non-jewellery SCRAP section (scrap, dust, melting gold). We capture its
@@ -2086,7 +2087,7 @@ _EFF_SALES_CODE_EXPR = {
 
 
 def _daily_basis(code: Optional[str]) -> str:
-    return "weight" if (code or "").strip().upper() in GOLD_CODES else "value"
+    return "weight" if (code or "").strip().upper() in (GOLD_CODES | SILVER_CODES) else "value"
 
 
 def _infer_stock_code(product_name: Optional[str]) -> str:
@@ -2094,6 +2095,10 @@ def _infer_stock_code(product_name: Optional[str]) -> str:
     code cell is blank. Studded keywords are checked BEFORE gold so a diamond
     item that also says 'KARAT' isn't mis-tagged as gold."""
     n = (product_name or "").upper()
+    if "SILVER" in n:   # pt.229 — silver line (weight-based like gold)
+        if any(w in n for w in ("COIN", "BAR", "INGOT", "BULLION", "BISCUIT", "IDOL", "BULK")):
+            return "SCSB"
+        return "SJW"
     if "PLATINUM" in n or "PTJW" in n:
         return "PTJW"
     if "UNCUT" in n or " UD " in n or n.startswith("UD ") or "UDJW" in n or "OUNJW" in n:
@@ -2180,6 +2185,12 @@ def _purity_from_name(name: Optional[str]) -> str:
     '22 KARAT CHAIN'. Coins/bars/ingots default to 24K. Used only when a
     product has stock but no sales row to inherit the purity from."""
     n = (name or "").upper()
+    if "SILVER" in n:   # pt.229 — silver purities (925 sterling / 999 fine / 45)
+        if "99.9" in n or "999" in n:
+            return "999"
+        if n.strip().startswith("45 ") or "45 SILVER" in n:
+            return "45"
+        return "925"
     for k in _KARATS:
         if f"{k} KARAT" in n or f"{k}KARAT" in n or f"{k}KT" in n or f"{k}K " in n or n.strip() == f"{k}K":
             return f"{k}K"
@@ -2374,7 +2385,7 @@ def _classify_current_stock(ws, header_idx: int, data_rows, i_art, i_prod) -> st
         (weight basis).
     Classify from the sheet title/metadata banner plus the codes actually
     present. Returns 'gold' or 'studded'."""
-    n_gold = n_stud = 0
+    n_gold = n_stud = n_silver = 0
     for row in data_rows:
         prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
         code_raw = str(row[i_art]).strip().upper() if (i_art is not None and i_art < len(row) and row[i_art] not in (None, "")) else ""
@@ -2383,6 +2394,8 @@ def _classify_current_stock(ws, header_idx: int, data_rows, i_art, i_prod) -> st
         code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
         if code in GOLD_CODES:
             n_gold += 1
+        elif code in SILVER_CODES:
+            n_silver += 1
         elif code in STUDDED_CODES:
             n_stud += 1
     blob = f"{ws.title or ''} " + " ".join(
@@ -2392,6 +2405,10 @@ def _classify_current_stock(ws, header_idx: int, data_rows, i_art, i_prod) -> st
     )
     blob = blob.upper()
     title_gold = "GOLD" in blob and "DIAMOND" not in blob
+    # pt.229 — a silver-only file (SJW/SCSB, no gold/studded rows) is a silver
+    # current-stock report (weight basis).
+    if n_silver > 0 and n_gold == 0 and n_stud == 0:
+        return "silver"
     # A file with gold rows and no studded rows is a gold current-stock report;
     # a gold-titled file with gold rows likewise. Otherwise treat as studded so
     # a stray gold row in a diamond file can't clash with the gold snapshot.
@@ -2420,7 +2437,12 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
         raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
     data_rows = list(ws.iter_rows(min_row=header_idx + 1, values_only=True))
     flavour = _classify_current_stock(ws, header_idx, data_rows, i_art, i_prod)
-    target_codes = GOLD_CODES if flavour == "gold" else STUDDED_CODES
+    if flavour == "gold":
+        target_codes = GOLD_CODES
+    elif flavour == "silver":      # pt.229 — silver current-stock report
+        target_codes = SILVER_CODES
+    else:
+        target_codes = STUDDED_CODES
     acc: Dict[str, dict] = {}
     unmapped: Dict[str, int] = {}
     rows_used = 0
