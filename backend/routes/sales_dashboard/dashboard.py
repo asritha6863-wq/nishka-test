@@ -17,6 +17,15 @@ import time as _tva_time  # noqa: E402
 _TVA_CACHE: Dict[str, tuple] = {}
 _TVA_TTL = 120.0
 
+# --- /v2/dashboard TTL cache -----------------------------------------------
+# The v2 dashboard fans out ~16 concurrent aggregations (see get_dashboard_v2).
+# A short per-params in-memory cache serves repeat / concurrent loads instantly
+# so a cold ~11s load isn't paid on every navigation and concurrent cold loads
+# don't stack up at the ingress. TTL-only — a fresh upload reflects within
+# _V2_TTL seconds (acceptable for this read view).
+_V2_CACHE: Dict[str, tuple] = {}
+_V2_TTL = 90.0
+
 
 def clear_targets_vs_actuals_cache():
     """Invalidate the Target-vs-Actual cache (call after bulk target writes if
@@ -547,6 +556,13 @@ async def get_dashboard_v2(
     """
     import calendar
 
+    # v.pt230 — serve a recent identical response instantly (see _V2_CACHE).
+    _v2_key = repr((employee_id, period, year, month, from_date, to_date,
+                    branch, article_type, purity))
+    _v2_hit = _V2_CACHE.get(_v2_key)
+    if _v2_hit and (_tva_time.time() - _v2_hit[0]) < _V2_TTL:
+        return _v2_hit[1]
+
     # Lookup user
     user = await db["users"].find_one(
         {"employee_id": employee_id},
@@ -700,9 +716,7 @@ async def get_dashboard_v2(
     _ret_bc = await _get_ret_bc(date_from, date_to)
     _exempt_mc = _exempt_cost_expr("making_cost", _exempt_bc, _zm_threshold, _ret_bc)
     _exempt_sc = _exempt_cost_expr("stone_cost", _exempt_bc, _zm_threshold, _ret_bc)
-    pipeline = [
-        {"$match": match_filter},
-        {"$facet": {
+    _facet_defs = {
             "by_sp": [
                 {"$group": {
                     "_id": {"sp": "$sales_person", "branch": "$branch"},
@@ -926,11 +940,24 @@ async def get_dashboard_v2(
                 }},
                 {"$sort": {"profit": -1}}
             ]
-        }}
-    ]
+    }
 
-    result = await db[SALES_COL].aggregate(pipeline).to_list(1)
-    facets = result[0] if result else {}
+    # v.pt230 (2026-06) — Performance fix. The former monolithic $facet ran ~16
+    # heavy $addToSet groups back-to-back on the same 35k-doc scan (~62s cold,
+    # ingress-502 risk under concurrency). We now run each branch as its OWN
+    # aggregation CONCURRENTLY (asyncio.gather). Grouping logic / numbers are
+    # byte-for-byte identical — only the execution is parallelised (~62s → ~11s
+    # cold, ~7s warm). allowDiskUse lets the big $addToSet sets spill safely.
+    async def _run_facet_branch(_key, _sub):
+        _rows = await db[SALES_COL].aggregate(
+            [{"$match": match_filter}] + _sub, allowDiskUse=True
+        ).to_list(None)
+        return _key, _rows
+
+    _facet_pairs = await asyncio.gather(
+        *[_run_facet_branch(_k, _v) for _k, _v in _facet_defs.items()]
+    )
+    facets = {_k: _v for _k, _v in _facet_pairs}
 
     overall = facets.get("overall", [{}])[0] if facets.get("overall") else {}
     gold_wt_data = facets.get("gold_weight", [{}])[0] if facets.get("gold_weight") else {}
@@ -1638,7 +1665,7 @@ async def get_dashboard_v2(
     else:
         access = "employee"
 
-    return {
+    _v2_payload = {
         "access": access,
         "role": role,
         "user_name": user_name,
@@ -1659,6 +1686,16 @@ async def get_dashboard_v2(
         "available_articles": available_articles,
         "available_branches": available_branches,
     }
+    _v2_now = _tva_time.time()
+    # Bound the cache: prune expired entries, then hard-cap total size so many
+    # distinct param combos over the TTL window can't bloat memory.
+    if len(_V2_CACHE) > 200:
+        for _ck in [k for k, v in _V2_CACHE.items() if _v2_now - v[0] > _V2_TTL]:
+            _V2_CACHE.pop(_ck, None)
+        if len(_V2_CACHE) > 200:
+            _V2_CACHE.clear()
+    _V2_CACHE[_v2_key] = (_v2_now, _v2_payload)
+    return _v2_payload
 
 
 # ============ LATEST DATA DATE ============

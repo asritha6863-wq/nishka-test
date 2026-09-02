@@ -32,6 +32,21 @@ LEAD_PRIORITIES = ["hot", "warm", "cold"]
 ACTIVITY_TYPES = ["call", "meeting", "email", "whatsapp", "follow_up", "site_visit", "demo", "other"]
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB per design photo
 
+# pt230 — slim projections for the occasion/wishing reads. Pulling the full
+# contact doc (heavy `wished`/`call_attempts` history + address/notes/tags)
+# made /occasions ~4.6s for only ~240 rows; projecting just the fields the
+# builders use cuts it to ~1.4s.
+_OCCASION_PROJECTION = {
+    "_id": 0, "contact_id": 1, "name": 1, "phone": 1, "email": 1, "country": 1,
+    "city": 1, "branch": 1, "nationality": 1, "dob": 1, "special_day": 1,
+    "vip_tier": 1, "total_value": 1, "total_purchases": 1, "dob_md": 1,
+    "special_day_md": 1, "wished": 1, "call_attempts": 1,
+}
+_WISHING_PROJECTION = {
+    "_id": 0, "contact_id": 1, "name": 1, "phone": 1, "branch": 1,
+    "vip_tier": 1, "dob_md": 1, "special_day_md": 1, "wished": 1,
+}
+
 
 async def ensure_crm_indexes():
     """Indexes for the occasion/wishing queries (dob_md / special_day_md scans)."""
@@ -630,7 +645,7 @@ async def crm_occasions(employee_id: str = Query(None), days: int = Query(7)):
     window_mds = list(md_offset.keys())
     occ_q = {"$or": [{"dob_md": {"$in": window_mds}}, {"special_day_md": {"$in": window_mds}}]}
     q = {"$and": [occ_q, sf]} if sf else occ_q
-    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    contacts = await db[CONTACTS_COL].find(q, _OCCASION_PROJECTION).to_list(20000)
 
     settings = await get_crm_settings()
     templates = settings["wish_templates"]
@@ -747,7 +762,7 @@ async def crm_occasions_missed(employee_id: str = Query(None), days: int = Query
     window_mds = list(md_back.keys())
     occ_q = {"$or": [{"dob_md": {"$in": window_mds}}, {"special_day_md": {"$in": window_mds}}]}
     q = {"$and": [occ_q, sf]} if sf else occ_q
-    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    contacts = await db[CONTACTS_COL].find(q, _OCCASION_PROJECTION).to_list(20000)
     settings = await get_crm_settings()
     templates = settings["wish_templates"]
     access = await resolve_crm_access(employee_id)
@@ -784,7 +799,7 @@ async def compute_wishing_report(sf: dict = None) -> dict:
     # DB-side match on today's month-day only (uncapped, exact counts).
     occ_q = {"$or": [{"dob_md": md_today}, {"special_day_md": md_today}]}
     q = {"$and": [occ_q, sf]} if sf else occ_q
-    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    contacts = await db[CONTACTS_COL].find(q, _WISHING_PROJECTION).to_list(20000)
 
     stores: dict = defaultdict(lambda: {"total": 0, "wished": 0, "pending_list": [], "wishers": defaultdict(int)})
     for c in contacts:
@@ -844,7 +859,7 @@ async def compute_vip_nudge(scope_filter=None):
     year = str(today.year)
     occ_q = {"$or": [{"dob_md": md}, {"special_day_md": md}], "vip_tier": {"$in": ["VIP", "Elite"]}}
     q = {"$and": [occ_q, scope_filter]} if scope_filter else occ_q
-    contacts = await db[CONTACTS_COL].find(q, {"_id": 0}).to_list(20000)
+    contacts = await db[CONTACTS_COL].find(q, _WISHING_PROJECTION).to_list(20000)
     rank = {"Elite": 0, "VIP": 1}
     items, stores = [], {}
     for c in contacts:
