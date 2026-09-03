@@ -1,0 +1,128 @@
+<analysis>**original_problem_statement**: Multi-level employee performance management system named Nishka One for Nishka Jewellery (UAE). PRODUCT REQUIREMENTS: Strict role-based privacy, uniform DD/MM/YYYY format, UAE Timezone. Features robust CRM tracking, WhatsApp quick-adds, leaderboards, screenshot protection. Focus on Stock Turn, Fine gold melt estimates, AI Search, SOP platform, and In-App Manual.
+
+**User's preferred language**: English (INSTRUCT NEXT AGENT: Please respond in English only)
+
+**what currently exists?**: A full-stack application (FastAPI backend, React Native Expo frontend, Vanilla JS web admin portal) with HR modules, CRM, Stock Turn analytics, WhatsApp nudges, and Silver sales pipeline. In this session, critical DB performance bottlenecks (62-second timeouts) in the Sales Dashboard and Performance Review modules were resolved by parallelizing  aggregations using . Frontend resilience was improved against Render's server cold-starts, and the Excel POS uploader was hardened with strict pre-flight warnings for missing salespeople and missing gold purchase costs.
+
+**Last working item**:
+    - Last item agent was working: Building pre-flight validation warnings in the POS Excel uploader for Mr. Tharique. The system now pops up a Review before saving confirmation if an upload contains rows with no Sales Person or Gold sale rows with a collected charge but zero recorded purchase cost.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y
+    - Which testing method agent to use?: NA
+    - User Testing Done: N
+
+**All Pending/In progress Issue list**: None.
+
+**In progress Task List**:
+  Task 1: ERP Procurement Frontend build - P2
+     - Where to resume: Standalone Vite + React + Tailwind frontend inside .
+     - What will be achieved with this?: Decoupled web app for ERP/procurement.
+     - Status: BLOCKED
+     - Should Test frontend/backend/both after fix?: Frontend
+     - Blocked on something: Waiting for user to provide the exact feature list/requirements for this portal.
+
+**Upcoming and Future Tasks**:
+    Upcoming Tasks:
+    - Deploy Now (P0): User needs to press Save to Github to push fixes (pt.220-232) to production.
+    - Dashboard Warm-Start (P1): Add a lightweight background keep-warm ping to keep the Render backend awake during business hours and pre-fill common caches, preventing 30s cold-start UI timeouts.
+    - Unassigned Fix-up (P1): Add a one-tap UI method to re-assign an UNASSIGNED return/sale to the correct salesperson directly from the report.
+    - Zero-Cost Report (P1): Add a small cost-missing rows list (per branch/month) so the admin can spot and correct them in the source sheet.
+    - Silver Sanity Check (P1): Once the user confirms silver imported on the live site, query the DB and review silver GP/incentive numbers.
+    - Silver Stock File processing (P1): User needs to upload a sample silver daily-stock export to light up the real 925-vs-999 stock turn numbers.
+    - Switch to 6-slot WhatsApp COO template (P1): Flip active WhatsApp config once Meta approves the 16-variable template.
+
+**Completed work in this session**:
+- Optimized  (parallelized  via , added 90s TTL cache. 62s -> 11s) (DONE)
+- Optimized  (slim field projections) (DONE)
+- Optimized  (concurrent aggregations. 30s timeout -> 11s) (DONE)
+- Fixed frontend hang on Render cold-starts in  (Added a graceful Retry UI instead of an endless spinner for modules) (DONE)
+- Added strict pre-flight warnings (no salesperson and zero purchase cost for gold) to Excel uploader validation in  and  (DONE)
+
+**Earlier issues found/mentioned but not fixed**:
+None.
+
+**Known issue recurrence from previous fork**:
+  - Issue recurrence in previous fork: None
+  - Recurrence count: 0
+  - Status: RESOLVED
+
+**Code Architecture**:
+-  - FastAPI backend.
+-  - React Native Expo frontend.
+-  - Vanilla JS web admin portal (Served at ).
+-  - Standalone Vite/React project.
+
+**Key Technical Concepts**:
+FastAPI, MongoDB (PyMongo), React Native Web, Vanilla JS DOM manipulation, Python async schedulers, complex MongoDB  aggregation pipelines,  for parallelizing DB queries.
+
+**key DB schema**:
+  - : Core sales data.
+  - : Contact data with ,  indexes.
+  - : Global configs.
+  - : Holds WhatsApp template config.
+
+**changes in tech stack**:
+  - None.
+
+**All files of reference**: 
+  - : Refactored to use  for heavy aggregation pipelines.
+  - : Optimized performance review pipelines.
+  - : Parallelized per-month  operations.
+  - : Added slim projection to Occasions.
+  - : Resilience logic added for Render backend sleeping states.
+  - : Added  and  validation checks.
+  - : Modified to pop-up a confirmation dialog for upload warnings.
+
+**Areas that need refactoring**: 
+  - Render Cold Starts: Since the frontend Axios timeout is strictly set to 30s (), a cold start of the Render backend causes requests to fail. Needs a keep-warm architectural fix.
+
+**key api endpoints**:
+  - 
+  - 
+  - 
+  - 
+
+**Critical Info for New Agent**: 
+- **SAFETY_MODE Guard:** The preview environment has  which intentionally **blocks file uploads and destructive DELETE operations**. Testing ingest logic must be simulated.
+- **Atlas Profiler Restricted:** The Mongo Atlas cluster restricts  commands. Benchmark using python scripts and raw queries.
+- **Render Cold Starts:** Do not mistake 30s-60s timeouts as bad code initially. The Render backend sleeps when idle, causing the first requests to hit the frontend's 30s Axios timeout.
+- **Excel Upload Logic:** The new Zero cost warning was intentionally scoped ONLY to **Gold items**. Diamonds and studded items legitimately have zero making/stone costs. Do not apply cost checks to non-gold items to avoid false positives.
+
+**documents and test reports created in this job**: 
+  - 
+
+**Last 10 User Messages and any pending HUMAN messages**: 
+1. User: Asked why they couldn't see all sales team performances for Aug 2026 (showed 0 salespeople).
+2. Agent: Diagnosed as a frontend 30s timeout on the  endpoint. Fixed via  parallelization.
+3. User: Complained the home screen is stuck on Loading modules... its getting too delayed why.
+4. Agent: Diagnosed as a Render cold-start issue combined with poor frontend timeout handling. Added Retry UI logic.
+5. User: Asked what UNASSIGNED means in the August sales report for Mustafa.
+6. Agent: Explained it represents sales/returns uploaded with a blank Sales Person column.
+7. User: Requested a warning during Excel upload if there is no salesperson or purchase cost is zero.
+8. Agent: Used  to define exact rules for purchase cost is zero and warning severity.
+9. User: Responded: Flag sale rows where making+stone cost is zero but collected a charge, show a popup warning but allow upload.
+10. Agent: Implemented warning logic scoped to gold items, updated frontend JS, verified, and updated PRD. (COMPLETED).
+
+**Project Health Check:**
+Broken: Render sleeping behavior causing frontend timeouts (mitigated with UI fixes but fundamental hosting issue remains).
+Mocked: Preview blocks file uploads (). WhatsApp / SMTP delivery is suppressed locally.
+
+**3rd Party Integrations**: 
+- Engati / ConnectPanels (WhatsApp) — requires User API Key
+- Microsoft 365 SMTP — requires User Credentials
+- Universal Key (Emergent LLM) — used for AI Search module (Requires Emergent LLM Key)
+
+**Testing status**:
+  - Testing agent used after significant changes: YES (iteration_396.json)
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: None
+  - Known regressions: None
+
+**Credentials to test flow**:
+- SuperAdmin:  / 
+- Tharique (Admin Uploader):  / 
+- Roshan (New Group Director):  / 
+- Dambar Kumari Khadka (New Trainee):  / 
+
+**What agent forgot to execute**: 
+None. The agent successfully addressed all issues raised in the conversation history and prepared the app for final production deployment.</analysis>
