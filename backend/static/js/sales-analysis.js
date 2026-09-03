@@ -250,16 +250,19 @@ function renderValidationReport(type, report, statusDiv) {
 // dialog before committing — but still let them proceed forcefully.
 function confirmAndSave(type) {
   const report = _saLastReport[type];
-  let hi = 0;
+  const warnLines = [];
   if (report && Array.isArray(report.issues)) {
-    const g = report.issues.find(function (i) { return i.key === 'high_gp'; });
-    if (g) hi = g.count || 0;
+    const cnt = function (k) { const it = report.issues.find(function (i) { return i.key === k; }); return it ? (it.count || 0) : 0; };
+    const hi = cnt('high_gp');
+    const zc = cnt('zero_cost');
+    const ns = cnt('missing_sales_person');
+    if (ns > 0) warnLines.push('\u2022 ' + ns + ' row(s) have NO Sales Person \u2014 they will be saved as UNASSIGNED (not credited to anyone).');
+    if (zc > 0) warnLines.push('\u2022 ' + zc + ' GOLD row(s) collected a Making/Stone charge but have ZERO cost \u2014 the profit is overstated (purchase cost likely missing from the sheet).');
+    if (hi > 0) warnLines.push('\u2022 ' + hi + ' row(s) have a Gross Profit above 60% of the sale \u2014 usually a data/parse error (rows above 85% are auto-capped in GP reports).');
   }
-  if (hi > 0) {
-    const msg = hi + ' invoice row(s) have a Gross Profit above 60% of the sale value.\n\n'
-      + 'This usually points to a data-entry or parsing error in the source Excel. '
-      + '(Rows above 85% are automatically capped in the GP reports, so they will not inflate totals.)\n\n'
-      + 'Click Cancel to fix the sheet and re-upload, or OK to proceed and save anyway.';
+  if (warnLines.length) {
+    const msg = 'Please review before saving:\n\n' + warnLines.join('\n\n')
+      + '\n\nClick Cancel to fix the source Excel and re-upload, or OK to proceed and save anyway.';
     if (!confirm(msg)) return;
   }
   doSalesUpload(type);

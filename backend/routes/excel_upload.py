@@ -1317,6 +1317,14 @@ _ISSUE_META = {
     "blank_purity": ("info", "Gold rows with no discernible Purity — shown as OTHER in the purity breakdowns"),
     "blank_article": ("info", "Rows with a blank Article — bucketed by fallback; the article type may be wrong"),
     "high_gp": ("warning", "Rows whose Profit is over 60% of the sale — verify the source (rows over 85% are auto-capped in GP reports)"),
+    # pt.231 (Tharique's request) — "purchase cost is zero". For GOLD (GJW/GCGB)
+    # the GP is derived from the making + stone COST, so a collected making/stone
+    # charge with ZERO cost overstates the profit (the buy/making cost is missing
+    # from the source sheet). Studded/diamond GP is NOT cost-derived (their cost
+    # sits in the diamond charge / source Profit), so a blank making/stone cost is
+    # normal there and intentionally NOT flagged — otherwise the warning would
+    # fire on ~10% of every upload and be ignored.
+    "zero_cost": ("warning", "GOLD sale rows with a Making/Stone charge but ZERO cost — profit is overstated (purchase cost likely missing)"),
 }
 
 # Short, single-line labels used in the downloadable rejected-rows CSV.
@@ -1335,6 +1343,7 @@ _ISSUE_SHORT = {
     "blank_purity": "Blank Purity (shown as OTHER)",
     "blank_article": "Blank Article (fallback type)",
     "high_gp": "Profit over 60% of sale (verify)",
+    "zero_cost": "Gold sale: making/stone charge but zero cost (profit overstated)",
 }
 
 
@@ -1426,6 +1435,19 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
     _hg_net = f["net_amount"] or 0
     if _hg_net > 0 and f["profit"] > warn_ratio * _hg_net:
         issue_keys.append("high_gp")
+    # pt.231 (Tharique's request) — "purchase cost is zero" for GOLD only.
+    # Gold GP = (making collected − making cost) + (stone collected − stone
+    # cost); a collected charge with ZERO cost overstates that profit. Scoped
+    # to GJW/GCGB SALE rows because studded/diamond legitimately carry a blank
+    # making/stone cost (their cost lives in the diamond charge / source Profit).
+    if (not f["is_return"] and _hg_net > 0
+            and f.get("article_type") in ("GJW", "GCGB")):
+        _zc_mk_coll = f.get("collected_making") or 0
+        _zc_mk_cost = f.get("making_cost") or 0
+        _zc_st_coll = f.get("stone_collected") or 0
+        _zc_st_cost = f.get("stone_cost") or 0
+        if (_zc_mk_coll > 0 and _zc_mk_cost == 0) or (_zc_st_coll > 0 and _zc_st_cost == 0):
+            issue_keys.append("zero_cost")
 
     info = {
         "valid": True,
