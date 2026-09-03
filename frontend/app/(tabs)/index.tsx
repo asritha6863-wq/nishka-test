@@ -212,6 +212,7 @@ export default function Home() {
   const fetchTasksUnread = useTaskBadgeStore((state) => state.fetchUnread);
   const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
+  const [modulesError, setModulesError] = useState(false);
 
   const loadCelebrations = useCallback(async () => {
     try {
@@ -225,7 +226,8 @@ export default function Home() {
     try {
       const response = await api.get(`/my-modules/${user.employee_id}`);
       setModulePermissions(response.data.modules || {});
-    } catch (error) { setModulePermissions({}); }
+      setModulesError(false);
+    } catch (error) { setModulePermissions({}); setModulesError(true); }
     setPermissionsLoaded(true);
   }, [user?.employee_id]);
 
@@ -448,6 +450,19 @@ export default function Home() {
               <View style={{ width: '100%', padding: 30, alignItems: 'center' }}>
                 <ActivityIndicator size="small" color={Colors.primary} />
                 <Text style={{ color: '#9CA3AF', fontSize: 12, marginTop: 8 }}>Loading modules...</Text>
+              </View>
+            ) : modulesError ? (
+              <View style={{ width: '100%', padding: 24, alignItems: 'center' }} testID="modules-error" data-testid="modules-error">
+                <Text style={{ color: '#B91C1C', fontSize: 13, fontWeight: '700', marginBottom: 4 }}>Couldn&apos;t load your modules</Text>
+                <Text style={{ color: '#9CA3AF', fontSize: 12, marginBottom: 12, textAlign: 'center' }}>The server took too long to respond. Please try again.</Text>
+                <TouchableOpacity
+                  onPress={() => { setPermissionsLoaded(false); setModulesError(false); loadModulePermissions(); }}
+                  style={{ backgroundColor: Colors.primary, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 8 }}
+                  testID="modules-retry-btn"
+                  data-testid="modules-retry-btn"
+                >
+                  <Text style={{ color: '#fff', fontSize: 13, fontWeight: '600' }}>Retry</Text>
+                </TouchableOpacity>
               </View>
             ) : getFilteredModules()
               .sort((a, b) => a.priority - b.priority)
