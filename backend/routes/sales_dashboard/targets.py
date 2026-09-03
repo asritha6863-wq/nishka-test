@@ -2708,15 +2708,16 @@ async def get_performance_review(
     # this endpoint aggregated independently (net_amount vs sales_amount,
     # branch-only scoping, no blocked-name exclusion), which made the GP
     # achievement & sales disagree between the two screens.
-    sp_map, blocked_names, store_cards = await aggregate_salespeople_performance(
-        year, month, employee_id, with_store_cards=True,
+    # pt.230 — run the two heavy roll-ups CONCURRENTLY. Previously they ran
+    # back-to-back (~11s + ~19s ≈ 30s), which hit the frontend's 30s axios
+    # timeout and rendered the screen empty ("0 salespersons"). Gathered, the
+    # wall time drops to ~max(11s, 8s) ≈ 12s. Identical results.
+    (sp_map, blocked_names, store_cards), (history_map, _ym_list) = await asyncio.gather(
+        aggregate_salespeople_performance(
+            year, month, employee_id, with_store_cards=True,
+        ),
+        aggregate_month_history(year, month, months_back=3),
     )
-
-    # v213.249 — Month-over-month trend + 3-month sparkline in ONE lightweight
-    # history aggregation (net bills + net GP% per canonical seller for the last
-    # 3 months), replacing the heavier prev-month full re-run: cheaper AND the
-    # sparkline / "vs last month" delta both read from the same source.
-    history_map, _ym_list = await aggregate_month_history(year, month, months_back=3)
     _py, _pm = (year - 1, 12) if month == 1 else (year, month - 1)
 
     # Look up monthly GP targets (GP-only — no fallback to legacy sales targets,

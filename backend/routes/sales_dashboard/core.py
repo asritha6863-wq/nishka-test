@@ -681,30 +681,34 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3, o
     _ret_bc = await get_returned_barcodes(from_date, to_date)
     _inc_gp = build_incentive_gp_expr(_exempt_bc, _zm, _ret_bc)
 
-    pipeline = [
-        {"$match": {"date": {"$gte": from_date, "$lte": to_date}}},
-    ]
-    # pt.220 — optional scope to one person's raw sales_person spellings so the
-    # 6-month modal aggregates a few hundred lines (sub-second) instead of the
-    # whole company (~34s, which blew past the 30s client timeout).
-    if only_sales_persons is not None:
-        pipeline.append({"$match": {"sales_person": {"$in": only_sales_persons}}})
-    pipeline.append(
-        # Roll up to per (salesperson, month, invoice) so the bill count can use
-        # the 2026-06 NET definition: a bill counts if it has a SALE line AND a
-        # POSITIVE net (a partial return that leaves items on the bill still
-        # counts; only a FULLY-returned bill, net<=0, is dropped). Matches the
-        # POS "bills sold" count. gp/net are summed per invoice then re-summed.
-        {"$group": {
-            "_id": {"sp": "$sales_person", "ym": {"$substr": ["$date", 0, 7]}, "inv": "$invoice_no"},
-            "inv_net": {"$sum": {"$ifNull": ["$net_amount", 0]}},
-            "has_sale": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 0, 1]}},
-            "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
-            "gp": {"$sum": _inc_gp},
-            "net": {"$sum": "$net_amount"},
-        }}
-    )
-    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+    # pt.230 — the per-(sp, month, invoice) roll-up (needed for the NET bill
+    # count) groups on high-cardinality invoice_no, which is the slow part
+    # (~18s over 3 months on this Atlas tier). Split it PER MONTH and run the
+    # months CONCURRENTLY (asyncio.gather) — identical rows, ~18s → ~8s. Each
+    # month keeps the optional one-person scope.
+    #
+    # NET bill definition (2026-06 policy): a bill counts if it has a SALE line
+    # AND a POSITIVE net (a partial return that leaves items on the bill still
+    # counts; only a FULLY-returned bill, net<=0, is dropped). Matches the POS
+    # "bills sold" count. gp/net are summed per invoice then re-summed.
+    _grp_stage = {"$group": {
+        "_id": {"sp": "$sales_person", "ym": {"$substr": ["$date", 0, 7]}, "inv": "$invoice_no"},
+        "inv_net": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+        "has_sale": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 0, 1]}},
+        "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
+        "gp": {"$sum": _inc_gp},
+        "net": {"$sum": "$net_amount"},
+    }}
+
+    async def _hist_one_month(_y, _m):
+        _mp = [{"$match": {"date": {"$gte": f"{_y:04d}-{_m:02d}-01", "$lte": f"{_y:04d}-{_m:02d}-31"}}}]
+        if only_sales_persons is not None:
+            _mp.append({"$match": {"sales_person": {"$in": only_sales_persons}}})
+        _mp.append(_grp_stage)
+        return await db[SALES_COL].aggregate(_mp, allowDiskUse=True).to_list(None)
+
+    _month_results = await asyncio.gather(*[_hist_one_month(_y, _m) for (_y, _m) in ym_list])
+    rows = [r for _sub in _month_results for r in _sub]
 
     _distinct_sp = list({(r["_id"]["sp"] or "").strip() for r in rows if (r["_id"]["sp"] or "").strip()})
     _resolved = await resolve_salesperson_codes(db, _distinct_sp)
