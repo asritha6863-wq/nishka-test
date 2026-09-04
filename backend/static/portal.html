@@ -178,6 +178,7 @@ textarea:not([id*="email"]) {
     <h2>NISHKA</h2>
     <p class="subtitle">Admin Portal Login</p>
     <div class="error" id="login-error"></div>
+    <div id="login-idle-note" data-testid="login-idle-note" style="display:none;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.4"></div>
     <div class="form-group">
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Employee ID</label>
       <input type="text" id="login-emp-id" placeholder="Enter your Employee ID" maxlength="10" oninput="if(this.value.toLowerCase()!=='superadmin'&&this.value.toLowerCase().indexOf('s')!==0){this.value=this.value.replace(/[^0-9]/g,'').slice(0,4)}">
@@ -948,14 +949,72 @@ function checkAuth() {
     // while the user has the portal open shows a "access updated" toast —
     // no need for them to know to refresh.
     if (!_accessPollTimer) _accessPollTimer = setInterval(() => refreshCurrentUserAccess(true), 45000);
+    _idleCheck();          // reopen-after-idle: log out if the persisted timestamp is stale
+    _startIdleWatch();
     return true;
   }
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('main-app').style.display = 'none';
+  _showIdleBanner();
   return false;
 }
 
 let _accessPollTimer = null;
+
+// ── 60-min inactivity auto-logout (parity with the mobile app's SessionGuard).
+// Logs the portal user out after `_idleMinutes` (default 60, overridable via the
+// server session-policy) of no activity — surviving tab close/reopen via a
+// persisted last-activity timestamp. On next login a one-time banner explains why.
+let _idleTimer = null;
+let _idleMinutes = 60;
+let _lastActivityWrite = 0;
+const _IDLE_KEY = 'portal_last_activity';
+const _LOGOUT_REASON_KEY = 'portal_logout_reason';
+function _markActivity() {
+  const now = Date.now();
+  if (now - _lastActivityWrite < 5000) return;   // throttle (mousemove/scroll fire a lot)
+  _lastActivityWrite = now;
+  try { localStorage.setItem(_IDLE_KEY, String(now)); } catch (e) {}
+}
+function _idleLogout() {
+  try { localStorage.setItem(_LOGOUT_REASON_KEY, 'inactivity'); } catch (e) {}
+  localStorage.removeItem('portal_user');
+  currentUser = null;
+  checkAuth();
+}
+function _idleCheck() {
+  if (!currentUser) return;
+  let la = 0;
+  try { la = parseInt(localStorage.getItem(_IDLE_KEY) || '0', 10) || 0; } catch (e) {}
+  if (!la) { _markActivity(); return; }
+  if (Date.now() - la >= _idleMinutes * 60000) _idleLogout();
+}
+function _startIdleWatch() {
+  if (!_idleTimer) {
+    ['click', 'keydown', 'pointerdown', 'mousemove', 'scroll', 'touchstart']
+      .forEach((e) => window.addEventListener(e, _markActivity, { passive: true, capture: true }));
+    window.addEventListener('focus', _idleCheck);
+    document.addEventListener('visibilitychange', _idleCheck);
+    _idleTimer = setInterval(_idleCheck, 30000);   // re-check every 30s
+  }
+  // Honour a server-configured idle timeout (default 60) for parity with mobile.
+  fetch(API + '/auth/session-policy')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d && d.idle_timeout_minutes) _idleMinutes = Number(d.idle_timeout_minutes) || 60; })
+    .catch(() => {});
+}
+function _showIdleBanner() {
+  const box = document.getElementById('login-idle-note');
+  if (!box) return;
+  let reason = '';
+  try { reason = localStorage.getItem(_LOGOUT_REASON_KEY) || ''; } catch (e) {}
+  if (reason === 'inactivity') {
+    box.textContent = 'You were signed out after ' + _idleMinutes + ' minutes of inactivity. Please log in again.';
+    box.style.display = 'block';
+  } else {
+    box.style.display = 'none';
+  }
+}
 
 // Pull the freshest portal_access / branch scope / role for the logged-in
 // user and re-paint the sidebar if anything changed. Fire-and-forget: the
@@ -1058,6 +1117,8 @@ async function portalLogin() {
       }
       currentUser = data.user;
       localStorage.setItem('portal_user', JSON.stringify(data.user));
+      try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
+      _markActivity();
       checkAuth();
       navigate(_firstNavKey || 'dashboard');
     } else {
@@ -1081,6 +1142,7 @@ async function portalLogin() {
 }
 
 function logout() {
+  try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
   localStorage.removeItem('portal_user');
   currentUser = null;
   checkAuth();
@@ -1135,28 +1197,55 @@ async function renderPage(page) {
         '</p><p style="color:#666;font-size:12px">Open the browser console for the full stack trace.</p></div>';
     }
   };
-  const _need = (name) => {
-    if (typeof window[name] !== 'function') {
-      console.error('[portal renderPage] ' + name + ' is not defined — external JS asset failed to load.');
-      c.innerHTML = '<div class="card"><p style="color:#DC3545"><strong>Module unavailable.</strong></p>' +
-        '<p style="color:#666;font-size:13px">The script that powers <code>' + page +
-        '</code> ("' + name + '") did not load. This usually means the portal-assets endpoint is unreachable, ' +
-        'a script returned a 4xx/5xx, or your browser blocked it. Hard-refresh (Ctrl+Shift+R) and check the Network tab.</p></div>';
-      return false;
+  // Load (or re-load) a portal-assets script; resolves true on load, false on error/timeout.
+  const _loadScript = (file) => new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = '/api/portal-assets/' + file + '?v=' + Date.now();
+    s.async = false;
+    s.onload = () => resolve(true);
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+    setTimeout(() => resolve(false), 12000);  // never hang forever
+  });
+  // Ensure a module's renderer exists before calling it. On a slow/cold prod
+  // load the external <script> may not have finished yet (or a transient network
+  // error dropped it) — so instead of a dead-end "hard refresh" message we
+  // (1) briefly wait for any in-flight tag, then (2) re-fetch a fresh copy, and
+  // only (3) show a RETRYABLE error card if it still fails.
+  const _ensure = async (name, file) => {
+    if (typeof window[name] === 'function') return true;
+    c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading ' + _label + '…</p>';
+    for (let i = 0; i < 30 && typeof window[name] !== 'function'; i++) {
+      await new Promise((r) => setTimeout(r, 100));   // up to ~3s for an in-flight load
     }
-    return true;
+    if (typeof window[name] !== 'function') {
+      await _loadScript(file);                          // re-fetch a fresh copy
+      for (let i = 0; i < 25 && typeof window[name] !== 'function'; i++) {
+        await new Promise((r) => setTimeout(r, 100));   // up to ~2.5s for it to evaluate
+      }
+    }
+    if (typeof window[name] === 'function') return true;
+    console.error('[portal renderPage] ' + name + ' still undefined after retry — asset ' + file + ' failed to load.');
+    c.innerHTML = '<div class="card"><p style="color:#DC3545"><strong>Module unavailable.</strong></p>' +
+      '<p style="color:#666;font-size:13px">"' + _label + '" could not load its script (<code>' + file + '</code>). ' +
+      'This is almost always a slow or briefly-blocked network — a retry usually fixes it.</p>' +
+      '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button data-testid="module-retry-btn" onclick="renderPage(\'' + page + '\')" style="padding:8px 18px;background:#C04365;color:#fff;border:0;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px">Retry</button>' +
+      '<button data-testid="module-reload-btn" onclick="location.reload()" style="padding:8px 18px;background:#fff;color:#C04365;border:1px solid #C04365;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px">Reload page</button>' +
+      '</div></div>';
+    return false;
   };
   // Wrap the top-level switch in a try/catch so ANY thrown error (sync or
   // async) surfaces as an error card instead of silently leaving the
   // loading placeholder on screen forever.
   try {
     switch(page) {
-      case 'manual': if (_need('renderManual')) await _safeCall('Manual / Help', () => renderManual(c)); break;
+      case 'manual': if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
       case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
       case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':
-        if (_need('renderUsers')) await _safeCall('Employee Management', () => renderUsers(c));
+        if (await _ensure('renderUsers', 'employees.js')) await _safeCall('Employee Management', () => renderUsers(c));
         break;
     case 'branches': _activeMasterTab='branch'; await renderMasterSettings(c); break;
     case 'departments': _activeMasterTab='department'; await renderMasterSettings(c); break;
