@@ -622,8 +622,10 @@ async def get_dashboard_v2(
     # Portal-access branch override — when set, REPLACES whatever role-
     # based scope said. Lets us give a non-director user (e.g. Accounts)
     # a specific branch view that's narrower than their role would
-    # otherwise permit.
-    if portal_branches:
+    # otherwise permit. EXCEPTION: top leadership (superadmin/coo/chairman/md)
+    # always see every active branch, so a portal-branch scope never narrows
+    # them (fixes leadership silently missing new branches like SILVER-MUSSAFAH).
+    if portal_branches and role not in LEADERSHIP_ROLES:
         allowed_branches = portal_branches
 
     # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")

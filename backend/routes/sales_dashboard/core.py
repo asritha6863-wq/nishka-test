@@ -291,6 +291,9 @@ def calc_incentive(achievement_pct, sales_data, slabs_or_setting):
 
 
 MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "hr", "hod"}
+# Top leadership — ALWAYS see every active branch; a per-user portal-branch
+# scope must never narrow them (that scope is for branch-specific accountants).
+LEADERSHIP_ROLES = {"superadmin", "coo", "chairman", "md"}
 # Roles that see their assigned branches
 DIRECTOR_ROLES = {"director", "cluster_director", "zonal_director"}
 # HO branch identifier
