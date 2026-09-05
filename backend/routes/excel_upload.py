@@ -2133,7 +2133,7 @@ async def get_gp_exclusions(
                 r.get("capped_gp", 0), r.get("excluded_profit", 0),
             ])
             count += 1
-        fname = f"gp_exclusions_{from_date}_to_{to_date}.csv"
+        fname = f"gp_exclusions_{from_date}_to_{to_date}.csv"  # date-fmt-ok (internal filename)
         return Response(
             content=output.getvalue(),
             media_type="text/csv",

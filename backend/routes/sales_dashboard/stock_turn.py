@@ -3909,7 +3909,7 @@ async def stock_turn_purity_audit(
         date_clause = {"$gte": d_from, "$lte": d_to}
         match["date"] = date_clause
 
-    _pck = f"{_scope_sig(final)}|{from_date}|{to_date}"
+    _pck = f"{_scope_sig(final)}|{from_date}|{to_date}"  # date-fmt-ok (internal cache key)
     _register_warm("purity", _pck, {"employee_id": employee_id, "from_date": from_date, "to_date": to_date})
     if not refresh:
         _phit = _ST_PURITY_CACHE.get(_pck)
@@ -4085,7 +4085,7 @@ async def list_scrap_snapshots(
         final = ({normalize_branch(x) for x in branch.split(",") if x.strip()} if branch else None)
     else:
         final, _ = await _stock_scope(employee_id, branch)
-    _sck = f"{_scope_sig(final)}|{from_date}|{to_date}"
+    _sck = f"{_scope_sig(final)}|{from_date}|{to_date}"  # date-fmt-ok (internal cache key)
     _register_warm("scrap", _sck, {"employee_id": employee_id, "from_date": from_date,
                                    "to_date": to_date, "branch": branch})
     if not refresh:

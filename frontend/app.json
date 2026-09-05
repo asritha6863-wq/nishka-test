@@ -7,11 +7,6 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
     "scheme": "nishka-one",
-    "splash": {
-      "image": "./assets/images/splash-image.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#F8F3F3"
-    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -60,7 +55,18 @@
         {
           "faceIDPermission": "Allow Nishka One to use Face ID to sign you in quickly."
         }
-      ]
+      ],
+      "expo-image",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-image.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#F8F3F3"
+        }
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "EXPO_PUBLIC_BACKEND_URL": "https://nishka-backend.onrender.com",
