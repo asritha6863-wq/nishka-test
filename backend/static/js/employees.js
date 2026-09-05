@@ -800,7 +800,7 @@ function showCreateEmployeeForm() {
   // Hierarchy
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Reporting Hierarchy</h4>';
   window._allUsersCache = users;
-  const mgrList = users.filter(u => ['manager','director','hod','coo','chairman','superadmin'].includes((u.role||'').toLowerCase()) && u.is_active !== false);
+  const mgrList = users.filter(u => u.is_active !== false);  // all active staff — reporting picks (Manager/Director/HOD/Reviewers) must include every senior role incl HR/MD, matching the Edit form (was role-limited and dropped HR like JIJI/110)
   html += '<div class="form-row"><div class="form-group"><label>Manager</label>'+_empSelectHTML('emp-manager_id', mgrList, '')+'</div>';
   html += '<div class="form-group"><label>Director</label>'+_empSelectHTML('emp-director_id', mgrList, '')+'</div>';
   html += '<div class="form-group"><label>HOD</label>'+_empSelectHTML('emp-hod_id', mgrList, '')+'</div></div>';
