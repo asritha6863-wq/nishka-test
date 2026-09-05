@@ -226,30 +226,52 @@ _portal_cache: Dict = {"ts": 0.0, "data": None}
 
 
 def scan_portal_modules() -> List[Dict]:
-    """Discover portal nav modules from portal.html's CMD_MODULES array.
+    """Discover portal nav modules from portal.html. Sources (deduped, CMD wins
+    on metadata): (1) command-palette CMD_MODULES array, AND (2) the LEFT-NAV
+    itself — renderSidebar's `_add('key','Label')`, `_addRoot('key','Label')`
+    and `_addGroup` sub-items `{key:'k',label:'l'}`. Scanning the sidebar means
+    ANY module added to the nav auto-surfaces in Portal Access (and becomes
+    grantable) with zero backend/whitelist edits — the previous CMD-only scan
+    silently dropped sidebar-only modules (e.g. security-log).
     Returns [{key,label,category}]. Cached briefly; silent [] if unreadable."""
     now = time.time()
     if _portal_cache["data"] is not None and (now - _portal_cache["ts"]) < _CACHE_TTL:
         return _portal_cache["data"]
-    out: List[Dict] = []
+    out: Dict[str, Dict] = {}
+
+    def _clean_label(s: str) -> str:
+        s = re.sub(r"<[^>]+>", "", s or "")          # strip inline badge HTML
+        return re.sub(r"\s+", " ", s).strip()
+
+    def _put(key: str, label: str, cat: str) -> None:
+        if key and key not in out:
+            out[key] = {"key": key,
+                        "label": _clean_label(label) or _prettify(key.replace("-", "_")),
+                        "category": cat or "Other"}
     try:
         if os.path.isfile(PORTAL_HTML_PATH):
             with open(PORTAL_HTML_PATH, "r", encoding="utf-8") as f:
                 text = f.read()
+            # 1) Command-palette registry (carries real categories) — wins on meta.
             block = re.search(r"const\s+CMD_MODULES\s*=\s*\[(.*?)\];", text, re.S)
             if block:
-                body = block.group(1)
                 for m in re.finditer(
                     r"key:\s*'([^']+)'\s*,\s*label:\s*'([^']*)'(?:\s*,\s*cat:\s*'([^']*)')?",
-                    body,
+                    block.group(1),
                 ):
-                    out.append({"key": m.group(1), "label": m.group(2),
-                                "category": m.group(3) or "Other"})
+                    _put(m.group(1), m.group(2), m.group(3) or "Other")
+            # 2) Left-nav leaf/root items: _add('key','Label'..) / _addRoot('key','Label')
+            for m in re.finditer(r"_add(?:Root)?\(\s*'([^']+)'\s*,\s*'([^']*)'", text):
+                _put(m.group(1), m.group(2), "Other")
+            # 3) Left-nav sub-menu items inside _addGroup([...]): { key:'k', label:'l' }
+            for m in re.finditer(r"\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']*)'\s*\}", text):
+                _put(m.group(1), m.group(2), "Other")
     except Exception:
-        out = []
-    _portal_cache["data"] = out
+        out = {}
+    result = list(out.values())
+    _portal_cache["data"] = result
     _portal_cache["ts"] = now
-    return out
+    return result
 
 
 def get_portal_module_keys(base: Optional[set] = None) -> List[str]:

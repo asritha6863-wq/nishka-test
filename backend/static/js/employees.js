@@ -1492,8 +1492,11 @@ async function showPortalAccessModal(eid, name) {
   }
   modalHtml += '</div></div>';
 
+  // Live module search — quickly find any module in the long list.
+  modalHtml += '<div style="position:sticky;top:-14px;background:#fff;padding:8px 0 10px;margin:-2px 0 8px;z-index:3;border-bottom:1px solid #F1F5F9"><input id="pa-module-search" data-testid="portal-access-search" type="text" placeholder="🔍  Search modules…" oninput="filterPortalModules(this.value)" autocomplete="off" style="width:100%;padding:9px 12px;border:1px solid #E0C4CB;border-radius:8px;font-size:13px;box-sizing:border-box;outline:none"><div id="pa-search-empty" style="display:none;font-size:12px;color:#9CA3AF;margin-top:8px;text-align:center">No module matches your search.</div></div>';
+
   GROUPS.forEach(g => {
-    modalHtml += '<div style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
+    modalHtml += '<div class="pa-group" style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
     g.keys.forEach(k => {
       const checked = currentSet.has(k) ? 'checked' : '';
@@ -1508,7 +1511,7 @@ async function showPortalAccessModal(eid, name) {
   GROUPS.forEach(g => g.keys.forEach(k => _grouped.add(k)));
   const _others = (allModules || []).filter(k => !_grouped.has(k));
   if (_others.length) {
-    modalHtml += '<div style="margin-bottom:14px" data-testid="portal-access-other-modules"><div style="font-size:11px;font-weight:800;color:#B45309;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #FDE68A">Other Modules <span style="font-weight:500;color:#92400E;text-transform:none;letter-spacing:0">— newly discovered</span></div>';
+    modalHtml += '<div class="pa-group" style="margin-bottom:14px" data-testid="portal-access-other-modules"><div style="font-size:11px;font-weight:800;color:#B45309;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #FDE68A">Other Modules <span style="font-weight:500;color:#92400E;text-transform:none;letter-spacing:0">— newly discovered</span></div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
     _others.forEach(k => {
       const checked = currentSet.has(k) ? 'checked' : '';
@@ -1524,6 +1527,30 @@ async function showPortalAccessModal(eid, name) {
   modalHtml += '</div></div></div>';
 
   document.body.insertAdjacentHTML('beforeend', modalHtml);
+}
+
+// Live-filter the Portal Access module checkboxes by visible name OR key;
+// hides sections with no match and shows an empty-state note.
+function filterPortalModules(q) {
+  q = (q || '').trim().toLowerCase();
+  const modal = document.getElementById('portal-access-modal');
+  if (!modal) return;
+  let anyAtAll = false;
+  modal.querySelectorAll('.pa-group').forEach(group => {
+    let anyVisible = false;
+    group.querySelectorAll('label').forEach(lbl => {
+      const cb = lbl.querySelector('.pa-cb');
+      const key = cb ? (cb.getAttribute('data-key') || '').toLowerCase() : '';
+      const txt = (lbl.textContent || '').toLowerCase();
+      const match = !q || txt.indexOf(q) !== -1 || key.indexOf(q) !== -1;
+      lbl.style.display = match ? '' : 'none';
+      if (match) anyVisible = true;
+    });
+    group.style.display = anyVisible ? '' : 'none';
+    if (anyVisible) anyAtAll = true;
+  });
+  const empty = document.getElementById('pa-search-empty');
+  if (empty) empty.style.display = (q && !anyAtAll) ? 'block' : 'none';
 }
 
 function closePortalAccessModal() {
