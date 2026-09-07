@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 import uuid
 import logging
@@ -1117,6 +1117,236 @@ async def get_employee_full(employee_id: str):
         employee[df + '_iso'] = to_iso(employee.get(df, ''))
     
     return employee
+
+# ---------------------------------------------------------------------------
+# pt.244 — Change Employee Code (re-key the primary identifier + login username)
+# ---------------------------------------------------------------------------
+# The employee code (employee_id) is BOTH the login username AND the foreign key
+# that dozens of collections reference. Changing it therefore means:
+#   1) re-key the user doc IN PLACE  -> preserves bcrypt password, _id,
+#      must_change_password AND salesperson_codes (so sales attribution, which
+#      runs off salesperson_codes/name aliases, follows the person automatically)
+#   2) cascade the code across EVERY collection/field that stores it as an FK
+#   3) the old code no longer exists -> the person is forced to log in again
+#      under the new code (password unchanged).
+# Restricted to SuperAdmin + Admins. Verified against a live DB field scan.
+#
+# (collection, [scalar fields], [array fields]) — one declarative map so nothing
+# is silently orphaned. Filtered updates (field == old_code) only touch this
+# employee's records.
+EMP_CODE_FK_MAP = [
+    ("users", ["reviewer_1", "reviewer_2", "reviewer_3", "manager_id", "hod_id", "director_id"], []),
+    ("branches", ["director_id", "manager_id"], []),
+    ("attendance", ["employee_id"], []),
+    ("attendance_data", ["employee_id"], []),
+    ("audit_log", ["employee_id"], []),
+    ("security_events", ["employee_id"], []),
+    ("additional_metrics", ["employee_id"], []),
+    ("ai_chat_sessions", ["employee_id"], []),
+    ("ai_search_log", ["employee_id"], []),
+    ("employee_module_overrides", ["employee_id"], []),
+    ("employee_sales_targets", ["employee_id"], []),
+    ("sales_targets", ["employee_id"], []),
+    ("sales_data", ["employee_id"], []),
+    ("sales_entries", ["employee_id", "created_by"], []),
+    ("export_jobs", ["employee_id"], []),
+    ("export_scope_presets", ["employee_id"], []),
+    ("face_registrations", ["employee_id", "approved_by"], []),
+    ("feedback", ["from_employee_id", "to_employee_id"], []),
+    ("form_assignments", ["assigned_to"], []),
+    ("incentive_nudge_log", ["employee_id"], []),
+    ("incentive_settlements", ["employee_id"], []),
+    ("incentive_topup_notifications", ["employee_id"], []),
+    ("incentive_data", ["employee_id"], []),
+    ("incentive_settings", ["created_by"], []),
+    ("scheme_incentives", ["employee_id", "uploaded_by"], []),
+    ("profile_update_requests", ["employee_id"], []),
+    ("salesperson_alias_events", ["employee_id"], []),
+    ("salesperson_aliases", ["employee_id"], []),
+    ("sop_acknowledgments", ["employee_id"], []),
+    ("sops", ["approved_by", "created_by"], []),
+    ("special_duty_log", ["employee_id", "assigned_to", "approved_by"], []),
+    ("stock_daily_snapshots", ["uploaded_by"], []),
+    ("stock_scrap_snapshots", ["uploaded_by"], []),
+    ("stock_upload_audit", ["employee_id"], []),
+    ("task_reads", ["employee_id"], []),
+    ("tasks", ["assigned_to"], []),
+    ("ticket_comments", ["created_by"], []),
+    ("ticket_visibility_settings", ["employee_id"], []),
+    ("tickets", ["created_by", "approved_by", "assigned_to"], []),
+    ("trusted_devices", ["employee_id"], []),
+    ("user_rbac_overrides", ["employee_id"], []),
+    ("velocity_radar_saved_views", ["employee_id"], []),
+    ("walk_in_live_entries", ["employee_id"], []),
+    ("walk_outs", ["salesperson_id", "created_by"], []),
+    ("crm_contacts", ["created_by"], []),
+    ("sales_report_publish", ["requested_by"], []),
+    ("user_avatars_backup", ["employee_id"], []),
+    ("designations", ["created_by"], []),
+    ("erp_config", ["created_by"], []),
+    ("excel_uploads", ["created_by"], []),
+    ("publishing_templates", ["created_by"], []),
+    ("workflow_definitions", ["created_by"], []),
+    ("workflow_requests", ["assignee"], []),
+    ("app_settings", [], ["employee_ids"]),
+    ("settings", [], ["employee_ids"]),
+]
+
+
+class ChangeCodeRequest(BaseModel):
+    new_code: str
+    requested_by: Optional[str] = None
+    reason: Optional[str] = ""
+
+
+async def _gate_code_change(requested_by: Optional[str]):
+    """Only SuperAdmin / full-access roles / Admins may change an employee code."""
+    rid = (requested_by or "").strip()
+    if not rid:
+        raise HTTPException(status_code=403, detail="Missing requester identity")
+    ru = await db.users.find_one({"employee_id": rid}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not ru:
+        raise HTTPException(status_code=403, detail="Unknown requester")
+    if not (is_full_access(rid, ru.get("role", "")) or ru.get("is_admin")):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or Admin can change an employee code")
+
+
+def _validate_new_code(new_code: str) -> str:
+    nc = (new_code or "").strip()
+    if not nc:
+        raise HTTPException(status_code=400, detail="New code is required")
+    # Must match the login rule in auth.py (^\d{3,4}$) AND the Add-Employee form,
+    # otherwise the person could not log in with the new code.
+    if not re.fullmatch(r"\d{3,4}", nc):
+        raise HTTPException(status_code=400, detail="Code must be 3 to 4 digits (numbers only)")
+    return nc
+
+
+async def _count_code_references(old_code: str) -> dict:
+    """Dry-run: how many docs reference old_code, per collection (for the confirm dialog).
+    Counts run with BOUNDED concurrency (semaphore) — serial round-trips to a
+    shared Atlas tier were slow (~10s) and unbounded parallel thrashed it (~50s);
+    8-at-a-time keeps the preview ~1-2s without overloading the cluster."""
+    import asyncio
+    pairs = [(coll, f) for coll, scalars, arrays in EMP_CODE_FK_MAP for f in (scalars + arrays)]
+    sem = asyncio.Semaphore(8)
+
+    async def _one(coll, f):
+        async with sem:
+            try:
+                return coll, await db[coll].count_documents({f: old_code})
+            except Exception:
+                return coll, 0
+
+    results = await asyncio.gather(*[_one(c, f) for c, f in pairs])
+    breakdown = {}
+    for coll, n in results:
+        if n:
+            breakdown[coll] = breakdown.get(coll, 0) + n
+    return breakdown
+
+
+async def _cascade_code_field(coll_name: str, field: str, old_code: str, new_code: str) -> int:
+    """Replace old_code -> new_code for one field, handling scalar OR array element."""
+    coll = db[coll_name]
+    sample = await coll.find_one({field: old_code}, {field: 1})
+    if not sample:
+        return 0
+    try:
+        if isinstance(sample.get(field), list):
+            res = await coll.update_many(
+                {field: old_code},
+                {"$set": {f"{field}.$[e]": new_code}},
+                array_filters=[{"e": old_code}],
+            )
+        else:
+            res = await coll.update_many({field: old_code}, {"$set": {field: new_code}})
+        return res.modified_count or 0
+    except Exception:
+        return 0
+
+
+@router.get("/employees/{employee_id}/code-change-preview")
+async def preview_employee_code_change(employee_id: str, new_code: str, requested_by: Optional[str] = None):
+    """Dry-run for the 'Change code' confirm dialog: validate + count what will move."""
+    await _gate_code_change(requested_by)
+    existing = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    nc = _validate_new_code(new_code)
+    available, conflict_name = True, None
+    if nc != employee_id:
+        clash = await db.users.find_one({"employee_id": nc}, {"_id": 0, "name": 1})
+        if clash:
+            available, conflict_name = False, clash.get("name")
+    breakdown = await _count_code_references(employee_id)
+    reports = await db.users.count_documents({"$or": [
+        {"reviewer_1": employee_id}, {"reviewer_2": employee_id}, {"reviewer_3": employee_id},
+        {"manager_id": employee_id}, {"hod_id": employee_id}, {"director_id": employee_id},
+    ]})
+    return {
+        "employee_id": employee_id,
+        "name": existing.get("name"),
+        "new_code": nc,
+        "available": available,
+        "conflict_name": conflict_name,
+        "reports_repointed": reports,
+        "total_records": sum(breakdown.values()),
+        "breakdown": breakdown,
+    }
+
+
+@router.post("/employees/{employee_id}/change-code")
+async def change_employee_code(employee_id: str, req: ChangeCodeRequest):
+    """Re-key an employee's code across the whole system (SuperAdmin/Admin only)."""
+    await _gate_code_change(req.requested_by)
+    existing = await db.users.find_one({"employee_id": employee_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    nc = _validate_new_code(req.new_code)
+    if nc == employee_id:
+        raise HTTPException(status_code=400, detail="New code is the same as the current code")
+    if await db.users.find_one({"employee_id": nc}, {"_id": 0}):
+        raise HTTPException(status_code=409, detail=f"Code {nc} is already used by another employee")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    # 1) Re-key the user doc IN PLACE (password / _id / flags / salesperson_codes preserved)
+    await db.users.update_one(
+        {"employee_id": employee_id},
+        {"$set": {"employee_id": nc, "code_changed_at": now_iso, "code_changed_from": employee_id}},
+    )
+
+    # 2) Cascade every FK reference old -> new across all collections
+    moved = {}
+    for coll, scalars, arrays in EMP_CODE_FK_MAP:
+        c = 0
+        for f in scalars + arrays:
+            c += await _cascade_code_field(coll, f, employee_id, nc)
+        if c:
+            moved[coll] = c
+
+    # 3) Audit trail
+    try:
+        from helpers.audit import log_audit
+        await log_audit(
+            employee_id=req.requested_by or "",
+            action="employee_code_changed",
+            details=(f"Changed employee code {employee_id} -> {nc} ({existing.get('name','')}). "
+                     f"Cascaded {sum(moved.values())} linked records. Reason: {req.reason or '-'}"),
+        )
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "old_code": employee_id,
+        "new_code": nc,
+        "name": existing.get("name"),
+        "records_moved": sum(moved.values()),
+        "moved": moved,
+        "message": f"Employee code changed to {nc}. The employee must log in again using the new code (password unchanged).",
+    }
+
 
 @router.put("/employees/{employee_id}/full")
 async def update_employee_full(employee_id: str, update_data: dict):

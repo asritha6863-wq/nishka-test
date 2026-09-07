@@ -893,6 +893,86 @@ async function autoGenerateEmpId() {
   } catch(e) { alert('Failed to generate ID: ' + e.message); }
 }
 
+// pt.244 — Change Employee Code (re-key login ID + cascade all linked records).
+// SuperAdmin/Admin only. Read-only code in the Edit form + a guarded confirm modal.
+function _empCanChangeCode(){
+  try { return !!(currentUser && (currentUser.is_admin || String(currentUser.employee_id) === 'superadmin' || String(currentUser.role||'').toLowerCase() === 'superadmin')); }
+  catch(e){ return false; }
+}
+function _empCodeEditRow(eid, name){
+  const canChange = _empCanChangeCode();
+  const btn = canChange
+    ? '<button type="button" class="btn" data-testid="open-change-code-btn" style="background:#C04365;color:#fff;padding:8px 12px;font-size:12px;white-space:nowrap" onclick="changeEmpCodePrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-key" style="margin-right:5px"></i>Change code</button>'
+    : '';
+  const note = canChange
+    ? '<div style="font-size:11px;color:#999;margin-top:4px">The code is the login ID &amp; links every record. Use \u201cChange code\u201d to move everything safely.</div>'
+    : '<div style="font-size:11px;color:#999;margin-top:4px">Employee code cannot be edited directly.</div>';
+  return '<div class="form-row"><div class="form-group"><label>Employee Code</label>'
+    + '<div style="display:flex;gap:8px;align-items:center"><input value="'+_empEsc(eid)+'" readonly style="flex:1;background:#F7F7F9;color:#555;font-weight:700" data-testid="edit-employee-code-display">'+btn+'</div>'
+    + note + '</div><div class="form-group"></div></div>';
+}
+function changeEmpCodePrompt(eid, name){
+  const ex = document.getElementById('emp-code-change-modal'); if(ex) ex.remove();
+  const m = document.createElement('div');
+  m.id = 'emp-code-change-modal';
+  m.innerHTML =
+    '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:90vh;overflow-y:auto;padding:22px" data-testid="change-code-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;color:#C04365">Change Employee Code</h3><button onclick="document.getElementById(\'emp-code-change-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:14px"><strong>'+_empEsc(name||'')+'</strong> \u2014 current code <strong>'+_empEsc(eid)+'</strong></div>'
+    + '<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:10px 12px;font-size:12px;color:#9A3412;margin-bottom:14px"><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>This changes the person\u2019s <strong>login ID</strong> and moves every linked record (targets, reviews, attendance, incentives, walk-ins, and the reporting chain). Their password stays the same; they must log in again with the new code.</div>'
+    + '<label style="font-size:12px;font-weight:700;color:#444">New Code <span style="color:#999;font-weight:400">(3\u20134 digits)</span></label>'
+    + '<input id="emp-new-code-input" data-testid="new-employee-code-input" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="width:100%;padding:9px;border:1px solid #E5D4DA;border-radius:6px;font-size:15px;font-weight:700;margin:6px 0 12px" placeholder="e.g. 205">'
+    + '<button type="button" class="btn" data-testid="preview-code-change-btn" style="background:#0EA5E9;color:#fff;padding:9px 14px;font-size:13px" onclick="previewEmpCodeChange(\''+_empEsc(eid)+'\')"><i class="fas fa-magnifying-glass" style="margin-right:5px"></i>Check impact</button>'
+    + '<div id="emp-code-preview-box" style="margin-top:14px"></div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  setTimeout(function(){ const i=document.getElementById('emp-new-code-input'); if(i) i.focus(); }, 50);
+}
+async function previewEmpCodeChange(eid){
+  let nc = ((document.getElementById('emp-new-code-input')||{}).value || '').trim();
+  const box = document.getElementById('emp-code-preview-box');
+  if(!nc){ box.innerHTML = '<div style="color:#B42318;font-size:13px">Enter a new code first.</div>'; return; }
+  box.innerHTML = '<div style="color:#888;font-size:13px">Checking impact\u2026</div>';
+  try {
+    const res = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/code-change-preview?new_code='+encodeURIComponent(nc)+'&requested_by='+encodeURIComponent(currentUser.employee_id));
+    const d = await res.json();
+    if(!res.ok){ box.innerHTML = '<div style="color:#B42318;font-size:13px">'+(d.detail||'Preview failed')+'</div>'; return; }
+    if(!d.available){
+      box.innerHTML = '<div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:10px;color:#B42318;font-size:13px" data-testid="code-conflict-msg"><i class="fas fa-ban" style="margin-right:6px"></i>Code <strong>'+_empEsc(nc)+'</strong> is already used by <strong>'+_empEsc(d.conflict_name||'another employee')+'</strong>. Pick a different code.</div>';
+      return;
+    }
+    let rows = '';
+    const bd = d.breakdown || {};
+    Object.keys(bd).sort(function(a,b){return bd[b]-bd[a];}).forEach(function(k){
+      rows += '<tr><td style="padding:3px 8px;border-bottom:1px solid #F1F1F1">'+k.replace(/_/g,' ')+'</td><td style="padding:3px 8px;border-bottom:1px solid #F1F1F1;text-align:right;font-weight:700">'+(bd[k]||0).toLocaleString()+'</td></tr>';
+    });
+    if(!rows) rows = '<tr><td colspan="2" style="padding:6px 8px;color:#888">No linked historical records \u2014 clean change.</td></tr>';
+    box.innerHTML =
+      '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px 12px;font-size:13px;color:#166534;margin-bottom:10px" data-testid="code-available-msg"><i class="fas fa-check" style="margin-right:6px"></i>Code <strong>'+_empEsc(nc)+'</strong> is available.</div>'
+      + '<div style="font-size:13px;margin-bottom:6px"><strong>'+(d.total_records||0).toLocaleString()+'</strong> linked record(s) will move to the new code'+(d.reports_repointed?', and <strong>'+d.reports_repointed+'</strong> direct report(s) re-pointed':'')+'.</div>'
+      + '<div style="max-height:200px;overflow-y:auto;border:1px solid #EEE;border-radius:6px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#FAFAFA"><th style="padding:5px 8px;text-align:left">Area</th><th style="padding:5px 8px;text-align:right">Records</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+      + '<button type="button" class="btn" data-testid="confirm-code-change-btn" style="background:#C04365;color:#fff;padding:10px 16px;font-size:13px;margin-top:14px;width:100%" onclick="confirmEmpCodeChange(\''+_empEsc(eid)+'\',\''+_empEsc(nc)+'\')"><i class="fas fa-key" style="margin-right:6px"></i>Confirm \u2014 change code to '+_empEsc(nc)+'</button>';
+  } catch(e){ box.innerHTML = '<div style="color:#B42318;font-size:13px">Error: '+e.message+'</div>'; }
+}
+async function confirmEmpCodeChange(eid, nc){
+  if(!confirm('Change code '+eid+' \u2192 '+nc+'?\n\nThe employee will need to log in again with the new code (password unchanged).')) return;
+  const btn = document.querySelector('[data-testid="confirm-code-change-btn"]');
+  if(btn){ btn.disabled = true; btn.innerHTML = 'Changing\u2026'; }
+  try {
+    const res = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/change-code', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ new_code: nc, requested_by: currentUser.employee_id })
+    });
+    const d = await res.json();
+    if(!res.ok){ alert(d.detail||'Change failed'); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} return; }
+    const mm = document.getElementById('emp-code-change-modal'); if(mm) mm.remove();
+    closeEmployeeModal();
+    alert('\u2713 Code changed to '+d.new_code+'.\nMoved '+(d.records_moved||0).toLocaleString()+' linked record(s).\nThe employee must log in again (password unchanged).');
+    const c = document.getElementById('page-content'); if(c) renderUsers(c);
+  } catch(e){ alert('Error: '+e.message); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} }
+}
+
 async function submitCreateEmployee() {
   const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
@@ -1053,6 +1133,7 @@ async function editEmployee(eid) {
   
   // Basic Info - Name As Per Passport
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
+  html += _empCodeEditRow(eid, u.name);
   const _fn = u.first_name || (u.name||'').split(' ')[0] || '';
   const _nameParts = (u.name||'').split(' ');
   const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');
