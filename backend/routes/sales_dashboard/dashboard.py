@@ -770,10 +770,10 @@ async def get_dashboard_v2(
                     # used the AED 1,509,470.63 net total.
                     "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
-                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
-                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
-                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
-                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
                     # v.pt29: guarded studded GP (matches KPI Summary) — see by_sp facet note.
                     "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
                 }},
@@ -1252,7 +1252,12 @@ async def get_dashboard_v2(
         # Summary uses. Without this the report contradicted itself —
         # header & branch-table showed gross, summary showed net.
         entry["net_amount"] += b.get("net_amount", b["sales_amount"])
-        # Corrected profit: gold = making + stone, studded = raw profit
+        # Corrected profit: gold+silver = making + stone, studded = raw profit.
+        # pt.243 — silver (SJW/SCSB) is now INCLUDED in the making/stone
+        # accumulators above (it has real making profit, e.g. AED 2,803 for
+        # SILVER-MUSSAFAH). It was previously dropped here, so the silver store
+        # showed GP 0.00 even though the company-wide KPI Gross Profit already
+        # counted it (silver invoices carry file_type="gold"). Now they reconcile.
         b_gold_making = b.get("gold_collected_making", 0) - b.get("gold_making_cost", 0)
         b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
         b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0)
