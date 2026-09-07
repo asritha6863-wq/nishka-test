@@ -1799,10 +1799,11 @@ export default function StockTurnPage() {
                             {popen && (
                               <View style={styles.prodWrap}>
                                 <View style={styles.prodHeadRow}>
-                                  <Text style={[styles.prodH, { flex: 2 }]}>PRODUCT</Text>
+                                  <Text style={[styles.prodH, { flex: 1.6 }]}>PRODUCT</Text>
                                   <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? `SOLD (${c.unit === 'ct' ? 'ct' : 'g'})` : 'SOLD (pcs)'}</Text>
                                   <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
                                   <Text style={[styles.prodH, styles.rt]}>PROPOSAL</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>GAP %</Text>
                                   <Text style={[styles.prodH, styles.rt]}>TURN</Text>
                                 </View>
                                 {pu.products.map((p, i) => {
@@ -1810,13 +1811,21 @@ export default function StockTurnPage() {
                                   const sold = unit === 'wt' ? fmtW(p.sales_wt, c.unit) : `${p.sales_pcs.toLocaleString()}`;
                                   const avg = unit === 'wt' ? fmtW(p.avg_stock_wt, c.unit) : `${p.avg_stock_pcs.toLocaleString()}`;
                                   const prop = unit === 'wt' ? fmtW(p.proposal_stock_wt, c.unit) : `${p.proposal_stock_pcs.toLocaleString()}`;
+                                  // GAP % = how far avg stock sits from the proposal, as % of proposal.
+                                  // + (▼) = avg is BELOW proposal (short); − (▲) = avg is ABOVE proposal (over).
+                                  const propNum = unit === 'wt' ? p.proposal_stock_wt : p.proposal_stock_pcs;
+                                  const avgNum = unit === 'wt' ? p.avg_stock_wt : p.avg_stock_pcs;
+                                  const gapPct = propNum > 0 ? ((propNum - avgNum) / propNum) * 100 : null;
+                                  const gapColor = gapPct === null ? '#94A3B8' : (gapPct <= -5 ? '#B42318' : (gapPct >= 5 ? '#C2620E' : '#64748B'));
+                                  const gapTxt = gapPct === null ? '—' : `${gapPct >= 0 ? '▼' : '▲'} ${Math.abs(Math.round(gapPct))}%`;
                                   return (
                                     <View key={p.product + i} testID={`st-prod-${b.branch}-${c.category}-${pu.purity}-${i}`}>
                                       <View style={styles.prodRow}>
-                                        <Text style={[styles.prodTxt, { flex: 2 }]} numberOfLines={2}>{p.product}</Text>
+                                        <Text style={[styles.prodTxt, { flex: 1.6 }]} numberOfLines={2}>{p.product}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{prop}</Text>
+                                        <Text style={[styles.prodTxt, styles.rt, { color: gapColor, fontWeight: '700' }]} testID={`st-gap-${b.branch}-${c.category}-${pu.purity}-${i}`}>{gapTxt}</Text>
                                         <Text style={[styles.prodTurn, styles.rt, { color: ptc.fg }]}>{fmtTurn(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs)}</Text>
                                       </View>
                                       {p.is_value_cat && (
