@@ -1306,6 +1306,59 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             except Exception as _ce:
                 logger.warning(f"Donut chart build failed, continuing: {_ce}")
 
+        # v238 (06/2026) — user asked Branch-wise Performance to sit right after
+        # the 6-Month Turnover Trend (i.e. BEFORE Gold Making Discount) so
+        # leadership sees each branch's contribution without scrolling to p.3.
+        # Wrapped in its own try/except so a failure here can never skip the
+        # Gold Making Discount / Top-5 sections that follow.
+        try:
+            if branches:
+                elements.append(Paragraph("Branch-wise Performance", section_style))
+                _bw_num_days = kpi.get("num_data_days", 1) or 1
+                # Branch name as a wrapping Paragraph so long names like
+                # "SILVER-MUSSAFAH" no longer overflow into the Sales column.
+                _bw_name_style = ParagraphStyle("BwName", parent=styles["Normal"], fontSize=8, leading=9, textColor=colors.HexColor("#111827"))
+                # "Metal Wt" (not "Gold Wt"): the silver store reports SILVER
+                # grams here, not gold — flagged with "(Ag)" per user correction.
+                bw_data = [["Branch", "Sales (Net)", "GP", "GP%", "Metal Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
+                for b in branches:
+                    b_sales = b.get("net_amount", b.get("sales_amount", 0))
+                    b_profit = b.get("profit", 0)
+                    margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
+                    _bname = str(b.get("branch", ""))
+                    _wt_txt = f"{b.get('gross_wt', 0):,.1f} gm" + (" (Ag)" if "SILVER" in _bname.upper() else "")
+                    bw_data.append([
+                        Paragraph(_bname, _bw_name_style),
+                        _dh_cell(b_sales, size=8),
+                        _dh_cell(b_profit, size=8),
+                        margin,
+                        _wt_txt,
+                        _dh_cell(b.get("studded_value", 0), size=8),
+                        str(b.get("bills", 0)),
+                        str(b.get("salespeople_count", 0)),
+                        _dh_cell(b_sales / _bw_num_days, size=8),
+                    ])
+                t_bw = Table(bw_data, colWidths=[88, 66, 54, 32, 70, 54, 26, 30, 58], repeatRows=1)
+                t_bw.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LEFTPADDING", (0, 0), (0, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (0, -1), 2),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                elements.append(t_bw)
+                elements.append(Spacer(1, 12))
+        except Exception as _bwe:
+            logger.warning(f"Branch-wise Performance (moved) build failed, continuing: {_bwe}")
+
         # v212.0 (16/05/2026) — Gold Making Discount section.
         # v213.3 (18/05/2026): skipped in lite mode — per-branch tables ~
         # double PDF build time on Render free-tier. Headline % still
@@ -1845,49 +1898,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 ))
         elements.append(Spacer(1, 10))
 
-    # v211 (15/05/2026): Branch-wise Performance moved up to immediately
-    # follow the consolidated KPI Summary — the user asked that "after every
-    # total summary we have branches also" so leadership scans each total
-    # then immediately sees how each branch contributes.
-    if branches:
-        elements.append(Paragraph("Branch-wise Performance", section_style))
-        # v209 (15/05/2026): use NET amount for the "Sales" column so the
-        # figure agrees with the header KPI tile ("Turnover (Net)") and
-        # the KPI Summary table.
-        _bw_num_days = kpi.get("num_data_days", 1) or 1
-        bw_data = [["Branch", "Sales (Net)", "GP", "GP%", "Gold Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
-        for b in branches:
-            b_sales = b.get("net_amount", b.get("sales_amount", 0))
-            b_profit = b.get("profit", 0)
-            margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
-            bw_data.append([
-                b.get("branch", ""),
-                _dh_cell(b_sales, size=8),
-                _dh_cell(b_profit, size=8),
-                margin,
-                f"{b.get('gross_wt', 0):,.1f} gm",
-                _dh_cell(b.get("studded_value", 0), size=8),
-                str(b.get("bills", 0)),
-                str(b.get("salespeople_count", 0)),
-                _dh_cell(b_sales / _bw_num_days, size=8),
-            ])
-        # Widened Sales/Profit/Avg-Day columns (7-digit values previously
-        # spilled into the Staff column on the 30pt original width).
-        t_bw = Table(bw_data, colWidths=[54, 70, 60, 36, 46, 60, 28, 32, 60], repeatRows=1)
-        t_bw.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-            ("ALIGN", (0, 0), (0, -1), "LEFT"),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ]))
-        elements.append(t_bw)
-        elements.append(Spacer(1, 10))
+    # v238 (06/2026): Branch-wise Performance now renders right after the
+    # 6-Month Turnover Trend (moved up per user request) — see the block just
+    # before the Gold Making Discount section above.
 
     # Gold Purity Sales Breakdown (Turnover by Karat)
     gpb = kpi.get("gold_purity_breakdown", {})
