@@ -172,6 +172,29 @@ function productFlags(p: ProductRow, unit: 'wt' | 'pcs', goal: number, overMargi
   return flags;
 }
 
+// pt.241 — roll-up totals strip shown on the CATEGORY and PURITY rows so
+// leadership see Sold / Avg Stock / Proposal / GAP% at a glance WITHOUT having
+// to open the product table. Unit-aware (g / ct / pcs); GAP% mirrors the
+// per-product formula: ▼ = avg below proposal (short), ▲ = above (over).
+function RollupStrip({ row, cunit, unit, testID }: { row: any; cunit?: string; unit: 'wt' | 'pcs'; testID?: string }) {
+  const soldNum = unit === 'wt' ? (row.sales_wt || 0) : (row.sales_pcs || 0);
+  const avgNum = unit === 'wt' ? (row.avg_stock_wt || 0) : (row.avg_stock_pcs || 0);
+  const propNum = unit === 'wt' ? (row.proposal_stock_wt || 0) : (row.proposal_stock_pcs || 0);
+  const fmtV = (n: number) => (unit === 'wt' ? fmtW(n, cunit) : `${Number(n || 0).toLocaleString()} pcs`);
+  const gapPct = propNum > 0 ? ((propNum - avgNum) / propNum) * 100 : null;
+  const gapColor = gapPct === null ? '#94A3B8' : (gapPct <= -5 ? '#B42318' : (gapPct >= 5 ? '#C2620E' : '#64748B'));
+  const gapTxt = gapPct === null ? '—' : `${gapPct >= 0 ? '▼' : '▲'} ${Math.abs(Math.round(gapPct))}%`;
+  return (
+    <View style={styles.rollupStrip} testID={testID}>
+      <View style={styles.rollupItem}><Text style={styles.rollupLbl}>SOLD</Text><Text style={styles.rollupVal}>{fmtV(soldNum)}</Text></View>
+      <View style={styles.rollupItem}><Text style={styles.rollupLbl}>AVG STK</Text><Text style={styles.rollupVal}>{fmtV(avgNum)}</Text></View>
+      <View style={styles.rollupItem}><Text style={styles.rollupLbl}>PROPOSAL</Text><Text style={styles.rollupVal}>{propNum > 0 ? fmtV(propNum) : '—'}</Text></View>
+      <View style={styles.rollupItem}><Text style={styles.rollupLbl}>GAP %</Text><Text style={[styles.rollupVal, { color: gapColor, fontWeight: '700' }]}>{gapTxt}</Text></View>
+    </View>
+  );
+}
+
+
 // pt.186 — mobile Proposal-vs-Actual mini trend line (mirror of the web
 // sparkline): daily actual stock (line) + dashed PROPOSAL + faint LAST-MONTH
 // average. Green when latest actual sits at/above proposal, red below.
@@ -1762,6 +1785,8 @@ export default function StockTurnPage() {
                         )}
                       </TouchableOpacity>
 
+                      <RollupStrip row={c} cunit={c.unit} unit={unit} testID={`st-cat-rollup-${b.branch}-${c.category}`} />
+
                       {bnote && (
                         <View style={[styles.bullionNote, { borderLeftColor: bnote.color }]} testID={`st-bullion-note-${b.branch}`}>
                           <Ionicons name="sparkles-outline" size={12} color={bnote.color} />
@@ -1796,6 +1821,7 @@ export default function StockTurnPage() {
                                 </View>
                               )}
                             </TouchableOpacity>
+                            <RollupStrip row={pu} cunit={c.unit} unit={unit} testID={`st-purity-rollup-${b.branch}-${c.category}-${pu.purity}`} />
                             {popen && (
                               <View style={styles.prodWrap}>
                                 <View style={styles.prodHeadRow}>
@@ -2360,6 +2386,10 @@ const styles = StyleSheet.create({
   bullionNote: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#FFFBEB', borderLeftWidth: 3 },
   bullionNoteTxt: { flex: 1, fontSize: 11, fontWeight: '700' },
   catSub: { fontSize: 10, color: '#94A3B8', marginTop: 1 },
+  rollupStrip: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#FAFAFB', borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  rollupItem: { minWidth: 78, marginRight: 16, marginVertical: 2 },
+  rollupLbl: { fontSize: 8.5, fontWeight: '800', color: '#A0AABA', letterSpacing: 0.4, marginBottom: 1 },
+  rollupVal: { fontSize: 12, fontWeight: '600', color: '#334155' },
   purCard: { borderTopWidth: 1, borderTopColor: '#F4EEF0', backgroundColor: '#fff' },
   purHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: '#FDFAFB' },
   purName: { fontSize: 12, fontWeight: '800', color: '#7A2B45', minWidth: 44 },
