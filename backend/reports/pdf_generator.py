@@ -247,15 +247,37 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # KPI Summary, Purity Breakdowns, Branch-wise Performance, Employee
     # Rankings, etc. The narrower glyph also frees ~14pt per cell, fixing
     # the cramped Staff/Avg-Day overlap reported on the Branch-wise table.
+    _dh_cell_style_7 = ParagraphStyle("DhCell7", parent=styles["Normal"], fontSize=7, alignment=2, leading=9, textColor=colors.HexColor("#111827"))
     _dh_cell_style_8 = ParagraphStyle("DhCell8", parent=styles["Normal"], fontSize=8, alignment=2, leading=10, textColor=colors.HexColor("#111827"))
     _dh_cell_style_9 = ParagraphStyle("DhCell9", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"))
     _dh_cell_style_9b = ParagraphStyle("DhCell9b", parent=styles["Normal"], fontSize=9, alignment=2, leading=11, textColor=colors.HexColor("#111827"), fontName="Helvetica-Bold")
 
     def _dh_cell(amount_val, size: int = 9, bold: bool = False):
-        """Return a Paragraph with the Dirham glyph + formatted amount for use inside Tables."""
+        """Return a Paragraph with a PLAIN formatted amount (no currency glyph).
+        v239 (06/2026): per user request the repeated Dirham glyph was removed
+        from every table cell — the currency is now shown ONCE in each money
+        column header as "(AED)". The glyph is kept only on the headline KPI
+        tiles + AVG TICKET chip on the cover page."""
         amt = _fmt(amount_val) if not isinstance(amount_val, str) else amount_val
-        style = _dh_cell_style_8 if size == 8 else (_dh_cell_style_9b if bold else _dh_cell_style_9)
-        return Paragraph(_dh(amt, size=size), style)
+        if size == 7:
+            style = _dh_cell_style_7
+        elif size == 8:
+            style = _dh_cell_style_8
+        else:
+            style = _dh_cell_style_9b if bold else _dh_cell_style_9
+        return Paragraph(amt, style)
+
+    # v239 (06/2026): white/bold header-cell Paragraphs so a money-column header
+    # can carry a "(AED)" tag and WRAP inside a tight column instead of
+    # overflowing (plain string cells do NOT wrap in ReportLab). `align`:
+    # 1=centre (default), 2=right (to match right-aligned numeric columns).
+    _hdr_style_9 = ParagraphStyle("HdrCell9", parent=styles["Normal"], fontSize=9, leading=10, fontName="Helvetica-Bold", textColor=colors.white, alignment=1)
+    _hdr_style_8 = ParagraphStyle("HdrCell8", parent=styles["Normal"], fontSize=8, leading=9, fontName="Helvetica-Bold", textColor=colors.white, alignment=1)
+    def _hdr(text, size: int = 9, align: int = 1):
+        base = _hdr_style_8 if size == 8 else _hdr_style_9
+        if align == 1:
+            return Paragraph(text, base)
+        return Paragraph(text, ParagraphStyle(f"HdrCell{size}a{align}", parent=base, alignment=align))
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
     styles = getSampleStyleSheet()
     elements = []
@@ -698,11 +720,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 rows_data = [
                     [
                         Paragraph("Period", tgt_head_style),
-                        Paragraph("Sales Actual", tgt_head_style),
-                        Paragraph("Sales Target", tgt_head_style),
+                        Paragraph("Sales Actual (AED)", tgt_head_style),
+                        Paragraph("Sales Target (AED)", tgt_head_style),
                         Paragraph("Sales %", tgt_head_style),
-                        Paragraph("GP Actual", tgt_head_style),
-                        Paragraph("GP Target", tgt_head_style),
+                        Paragraph("GP Actual (AED)", tgt_head_style),
+                        Paragraph("GP Target (AED)", tgt_head_style),
                         Paragraph("GP %", tgt_head_style),
                         Paragraph("vs Pace", tgt_head_style),
                     ],
@@ -747,11 +769,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         # wider 80pt column. Pre-fix the .35/.44/.51 decimals were
                         # wrapping to a second line which broke vertical alignment with
                         # the % and Period cells.
-                        Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
-                        Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_fmt(s.get('actual') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt(s.get('target') or 0), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                        Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
-                        Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
+                        Paragraph(_fmt(g.get('actual') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt(g.get('target') or 0), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(g), tgt_value_style),
                         _delta_para,
                     ])
@@ -1055,11 +1077,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             # Column header row (reuses the consolidated styles)
                             [
                                 Paragraph("Period", tgt_head_style),
-                                Paragraph("Sales Actual", tgt_head_style),
-                                Paragraph("Sales Target", tgt_head_style),
+                                Paragraph("Sales Actual (AED)", tgt_head_style),
+                                Paragraph("Sales Target (AED)", tgt_head_style),
                                 Paragraph("Sales %", tgt_head_style),
-                                Paragraph("GP Actual", tgt_head_style),
-                                Paragraph("GP Target", tgt_head_style),
+                                Paragraph("GP Actual (AED)", tgt_head_style),
+                                Paragraph("GP Target (AED)", tgt_head_style),
                                 Paragraph("GP %", tgt_head_style),
                                 Paragraph("vs Pace", tgt_head_style),
                             ],
@@ -1084,11 +1106,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, period_key)
                             per_rows.append([
                                 Paragraph(f"<b>{label}</b>", tgt_label_style),
-                                Paragraph(_dh(_fmt(s.get('actual') or 0), 8), tgt_value_style_sm),
-                                Paragraph(_dh(_fmt(s.get('target') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_fmt(s.get('actual') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt(s.get('target') or 0), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                                Paragraph(_dh(_fmt(g.get('actual') or 0), 8), tgt_value_style_sm),
-                                Paragraph(_dh(_fmt(g.get('target') or 0), 8), tgt_value_style_sm),
+                                Paragraph(_fmt(g.get('actual') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt(g.get('target') or 0), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(g), tgt_value_style),
                                 _per_delta_para,
                             ])
@@ -1320,7 +1342,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _bw_name_style = ParagraphStyle("BwName", parent=styles["Normal"], fontSize=8, leading=9, textColor=colors.HexColor("#111827"))
                 # "Metal Wt" (not "Gold Wt"): the silver store reports SILVER
                 # grams here, not gold — flagged with "(Ag)" per user correction.
-                bw_data = [["Branch", "Sales (Net)", "GP", "GP%", "Metal Wt", "Studded", "Bills", "Staff", "Avg/Day"]]
+                bw_data = [["Branch", _hdr("Sales Net (AED)", 8, 2), _hdr("GP (AED)", 8, 2), "GP%", "Metal Wt", _hdr("Studded (AED)", 8, 2), "Bills", "Staff", _hdr("Avg/Day (AED)", 8, 2)]]
                 for b in branches:
                     b_sales = b.get("net_amount", b.get("sales_amount", 0))
                     b_profit = b.get("profit", 0)
@@ -1508,9 +1530,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # making_cost.
                 roll_rows = [[
                     Paragraph("Scope", head),
-                    Paragraph("Making Amt.", head),
-                    Paragraph("Collected", head),
-                    Paragraph("Discount", head),
+                    Paragraph("Making Amt. (AED)", head),
+                    Paragraph("Collected (AED)", head),
+                    Paragraph("Discount (AED)", head),
                     Paragraph("GP%", head),
                     Paragraph("Discount %", head),
                 ]]
@@ -1526,9 +1548,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         return
                     roll_rows.append([
                         Paragraph(f"<b>{scope_label}</b>", label),
-                        Paragraph(_dh(_fmt(r.get('making_amount') or 0), 8), val),
-                        Paragraph(_dh(_fmt(r.get('collected_making') or 0), 8), val),
-                        Paragraph(_dh(_fmt(r.get('discount_aed') or 0), 8), val),
+                        Paragraph(_fmt(r.get('making_amount') or 0), val),
+                        Paragraph(_fmt(r.get('collected_making') or 0), val),
+                        Paragraph(_fmt(r.get('discount_aed') or 0), val),
                         Paragraph(_making_pct_cell(r), pct_style),
                         _gmd_pct_para(r),
                     ])
@@ -1573,7 +1595,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph("GCGB Disc %", br_head),
                         Paragraph("GP%", br_head),
                         Paragraph("4-Wk Trend", br_head),
-                        Paragraph("Discount", br_head),
+                        Paragraph("Discount (AED)", br_head),
                     ]]
                     br_tier_rows = []
                     for b in by_branch_gmd:
@@ -1593,7 +1615,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _gmd_pct_para(gcgb),
                             Paragraph(_making_pct_cell(b), pct_style),
                             spark,
-                            Paragraph(_dh(_fmt(b.get('discount_aed') or 0), 8), val),
+                            Paragraph(_fmt(b.get('discount_aed') or 0), val),
                         ])
                         br_tier_rows.append((
                             len(br_rows) - 1,
@@ -1662,7 +1684,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             if top5:
                 elements.append(Paragraph("Top 5 Performers (Overall)", section_style))
                 name_cell_cover = ParagraphStyle("EmpNameCellCover", parent=styles["Normal"], fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#111827"))
-                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit", "Sales"]]
+                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit (AED)", "Sales (AED)"]]
                 for i, sp in enumerate(top5, 1):
                     nm = sp.get('sales_person', '')
                     top_data.append([
@@ -1670,8 +1692,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(f"{nm}{_cross_branch_note(sp)}", name_cell_cover),
                         _lookup_code_cov(nm),
                         sp.get('branch', ''),
-                        Paragraph(_dh(_fmt(sp.get('total_profit', 0)), 9), name_cell_cover),
-                        Paragraph(_dh(_fmt(sp.get('total_sales', 0)), 9), name_cell_cover),
+                        Paragraph(_fmt(sp.get('total_profit', 0)), name_cell_cover),
+                        Paragraph(_fmt(sp.get('total_sales', 0)), name_cell_cover),
                     ])
                 # v213.81 — Match dimensions to the Bottom 5 Slow-Pace
                 # table below so the two leaderboards read as a single
@@ -1713,7 +1735,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     section_style,
                 ))
                 slow_data = [["Rank", "Employee", "Code", "Branch",
-                               "MTD GP", "GP Target", "GP %", "4-Wk Trend"]]
+                               _hdr("MTD GP (AED)", 9), _hdr("GP Target (AED)", 9), "GP %", "4-Wk Trend"]]
                 _name_cell_slow = ParagraphStyle(
                     "EmpNameCellSlow", parent=styles["Normal"],
                     fontName="Helvetica", fontSize=9, leading=11,
@@ -1732,8 +1754,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(nm, _name_cell_slow),
                         _lookup_code_cov(nm),
                         r.get("branch", ""),
-                        Paragraph(_dh(_fmt(r.get('mtd_gp', 0)), 9), _name_cell_slow),
-                        Paragraph(_dh(_fmt(r.get('gp_target', 0)), 9), _name_cell_slow),
+                        Paragraph(_fmt(r.get('mtd_gp', 0)), _name_cell_slow),
+                        Paragraph(_fmt(r.get('gp_target', 0)), _name_cell_slow),
                         f"{g_pct:.1f}%",
                         spark,
                     ])
@@ -1791,13 +1813,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     elements.append(Paragraph("KPI Summary", section_style))
     kpi_data = [
         ["Metric", "Value"],
-        ["Turnover (Net)", _dh_cell(kpi.get('turnover_net', 0))],
-        ["Avg Turnover/Day", _dh_cell(kpi.get('avg_turnover', 0))],
+        ["Turnover (Net) (AED)", _dh_cell(kpi.get('turnover_net', 0))],
+        ["Avg Turnover/Day (AED)", _dh_cell(kpi.get('avg_turnover', 0))],
         ["Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"],
         ["Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"],
-        ["Studded Value", _dh_cell(kpi.get('diamond_silver_value', 0))],
-        ["Avg Studded/Day", _dh_cell(kpi.get('avg_studded', 0))],
-        ["Gross Profit", _dh_cell(kpi.get('gross_profit', 0))],
+        ["Studded Value (AED)", _dh_cell(kpi.get('diamond_silver_value', 0))],
+        ["Avg Studded/Day (AED)", _dh_cell(kpi.get('avg_studded', 0))],
+        ["Gross Profit (AED)", _dh_cell(kpi.get('gross_profit', 0))],
         # v209 (15/05/2026): Profit Margin must use the same denominator
         # as the cover-page tile (= turnover_net, post-discount) so the
         # report doesn't show "9.5% in summary" vs "9.9% in header" for the
@@ -1830,7 +1852,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         _thr = promo_expense.get("threshold_pct", 90)
         pe_kpi = [
             ["Metric", "Value"],
-            ["GP Absorbed", _dh_cell(promo_expense.get("gp_absorbed", 0))],
+            ["GP Absorbed (AED)", _dh_cell(promo_expense.get("gp_absorbed", 0))],
             ["Gross Wt", f"{promo_expense.get('gross_wt', 0):,.3f} gm"],
             ["Confirmed exempt (pieces)", f"{promo_expense.get('confirmed_lines', 0):,}"],
             [f"Detected \u2265{_thr}% making disc. (pieces)", f"{promo_expense.get('detected_count', 0):,}"],
@@ -1852,7 +1874,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         if _pe_branches:
             elements.append(Spacer(1, 6))
             _PROMO_GP_FLAG = 10.0  # ≥10% of a branch's GP given away on making = outsized
-            pe_bw = [["Branch", "Items", "Gross Wt (gm)", "% of GP", "GP Absorbed"]]
+            pe_bw = [["Branch", "Items", "Gross Wt (gm)", "% of GP", "GP Absorbed (AED)"]]
             _flag_rows = []
             for _ri, b in enumerate(_pe_branches, start=1):
                 _pct = b.get("promo_pct_of_gp")
@@ -1908,7 +1930,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(Paragraph("Gold Jewellery - Purity Breakdown", section_style))
         total_gold_sales = sum(v.get("net_amount", 0) for k, v in gpb.items() if k != "OTHER")
         total_gold_wt = sum(v.get("gross_wt", 0) for k, v in gpb.items() if k != "OTHER")
-        gold_sale_data = [["Purity", "Net Amount", "Weight (gm)", "Bills", "% of Gold"]]
+        gold_sale_data = [["Purity", "Net Amount (AED)", "Weight (gm)", "Bills", "% of Gold"]]
         for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
             if purity == "OTHER":
                 continue
@@ -1951,7 +1973,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 purities = branch_gold_purity[branch_name]
                 total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
                 branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
-                br_gold_data = [["Purity", "Net Amt", "Wt (gm)", "Bills", "%", "Making GP", "Stone GP", "Total GP"]]
+                br_gold_data = [["Purity", _hdr("Net Amt (AED)", 8, 2), "Wt (gm)", "Bills", "%", _hdr("Making GP (AED)", 8, 2), _hdr("Stone GP (AED)", 8, 2), _hdr("Total GP (AED)", 8, 2)]]
                 for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                     if purity == "OTHER" or not isinstance(v, dict):
                         continue
@@ -1991,7 +2013,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     if studded_articles:
         elements.append(Paragraph("Studded Jewellery - Category Breakdown", section_style))
         total_studded_sales = sum(a.get("sales_amount", 0) for a in studded_articles)
-        studded_sale_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "% of Studded"]]
+        studded_sale_data = [["Category", "Net Amount (AED)", "Weight (gm)", "Bills", "% of Studded"]]
         for a in sorted(studded_articles, key=lambda x: -(x.get("sales_amount", 0))):
             pct = (a.get("sales_amount", 0) / total_studded_sales * 100) if total_studded_sales > 0 else 0
             studded_sale_data.append([
@@ -2032,7 +2054,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 articles = branch_studded_articles[branch_name]
                 total_br_stud = sum(v.get("net_amount", 0) for v in articles.values() if isinstance(v, dict))
                 branch_heading_s = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameSTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#7C3AED")))
-                br_stud_data = [["Category", "Net Amount", "Weight (gm)", "Bills", "%"]]
+                br_stud_data = [["Category", "Net Amount (AED)", "Weight (gm)", "Bills", "%"]]
                 for art, v in sorted(articles.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                     if not isinstance(v, dict):
                         continue
@@ -2058,7 +2080,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     # Gold Profit Breakdown
     elements.append(Paragraph("Profit Breakdown", section_style))
     profit_data = [
-        ["Category", "Amount", "% of Total"],
+        ["Category", "Amount (AED)", "% of Total"],
         ["Gold Gross Profit", _dh_cell(kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0))), f"{((kpi.get('gold_gross_profit', kpi.get('gold_making_profit', 0)) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"],
         ["  Making Profit", _dh_cell(kpi.get('gold_making_profit', 0)), ""],
         ["  Stone Profit", _dh_cell(kpi.get('gold_stone_profit', 0)), ""],

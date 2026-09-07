@@ -243,8 +243,8 @@ def _wa_text(scope_name: str, day_disp: str, kpi: dict, link: str | None) -> str
     # So this MUST stay a single line, using " | " / " · " separators (same fix as
     # the walk-in report, v213.189). Do NOT reintroduce \n here.
     t = (f"*Nishka Daily Sales* — {scope_name} · {day_disp} | "
-         f"Turnover: AED {kpi['turnover']:,.0f} | "
-         f"Gross Profit: AED {kpi['gp']:,.0f} ({_margin(kpi):.1f}%) | "
+         f"Turnover: \u0110 {kpi['turnover']:,.0f} | "
+         f"Gross Profit: \u0110 {kpi['gp']:,.0f} ({_margin(kpi):.1f}%) | "
          f"Bills: {kpi['bills']:,.0f}")
     t += (f" | Full PDF report: {link}" if link else " | Full PDF report has been emailed to you.")
     return t
