@@ -267,6 +267,13 @@ const API = window.location.origin + '/api';
 //  • window.open / <a href> to /api/… (PDF/Excel downloads) → appends ?_tk=
 const _TOKEN_KEY = 'portal_token';
 const _SESSION_REASON_EXPIRED = 'expired';
+const _PORTAL_DEVICE_ID = (function () {
+  try {
+    let id = localStorage.getItem('portal_device_id');
+    if (!id) { id = 'web-' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('portal_device_id', id); }
+    return id;
+  } catch (e) { return ''; }
+})();
 const _PORTAL_DEVICE_LABEL = (function () {
   try {
     const ua = navigator.userAgent || '';
@@ -336,6 +343,13 @@ function _loadSecurityNavBadge() {
     }
   }).catch(function () {});
 }
+// Cross-tab safety: if another tab signs in/out (different user), this tab's
+// in-memory user would no longer match the shared token → reload to follow it.
+window.addEventListener('storage', function (e) {
+  if (e && (e.key === 'portal_user' || e.key === 'portal_token') && e.oldValue !== e.newValue) {
+    setTimeout(function () { location.reload(); }, 150);
+  }
+});
 (function installSessionWrappers() {
   const _rawFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
@@ -348,6 +362,7 @@ function _loadSecurityNavBadge() {
         const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
         if (t && !h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
         if (!h.has('X-Device-Label')) { h.set('X-Device-Label', _PORTAL_DEVICE_LABEL); h.set('X-Device-Platform', 'web'); }
+        if (_PORTAL_DEVICE_ID && !h.has('X-Device-Id')) h.set('X-Device-Id', _PORTAL_DEVICE_ID);
         init.headers = h;
       }
     } catch (e) {}
@@ -1155,6 +1170,11 @@ function _showIdleBanner() {
 // noticed; the silent initial sync passes false.
 async function refreshCurrentUserAccess(notifyOnChange) {
   if (!currentUser || !currentUser.employee_id) return;
+  try {
+    // Another tab may have signed in as a different user (shared token) → follow it.
+    const stored = JSON.parse(localStorage.getItem('portal_user') || 'null');
+    if (!stored || String(stored.employee_id) !== String(currentUser.employee_id)) { location.reload(); return; }
+  } catch (e) {}
   try {
     const r = await fetch(API + '/users/' + encodeURIComponent(currentUser.employee_id) + '/portal-access?requester_id=' + encodeURIComponent(currentUser.employee_id));
     if (!r.ok) return;

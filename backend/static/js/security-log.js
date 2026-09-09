@@ -43,7 +43,83 @@ async function secBlockedLoad(c) {
     d = await res.json();
   } catch (e) { c.innerHTML = '<div class="card"><p style="color:red">Error: ' + secLogEsc(e.message) + '</p></div>'; return; }
   window._secBlockedSummary = { last_24h: d.last_24h || 0, total_all: d.total_all || 0 };
+  try { var lr = await fetch(API + '/security/auto-locks?days=' + (_secBlocked.days || 30)); window._secLocks = lr.ok ? await lr.json() : null; } catch (e) { window._secLocks = null; }
   c.innerHTML = secBlockedHtml(d);
+}
+
+// ── Auto-locks + new-device sign-ins + weekly digest controls ─────────────
+function secLocksHtml() {
+  var L = window._secLocks || {};
+  var cur = L.current || [];
+  var hist = L.history || [];
+  var devs = L.new_devices || [];
+  var st = L.settings || {};
+  var admin = secLogIsAdmin();
+  var h = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0" data-testid="sec-locks-panel">';
+  // auto-locks
+  h += '<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;padding:12px">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#9A3412"><i class="fas fa-lock" style="margin-right:6px"></i>Auto-locked accounts</b><span style="font-size:11px;color:#9A3412">rule: ' + (st.impersonation_max_attempts || 10) + ' blocked in ' + (st.impersonation_window_minutes || 60) + ' min → ' + (st.impersonation_lock_minutes || 30) + ' min lock + HR notified</span></div>';
+  if (!cur.length) {
+    h += '<div style="font-size:12px;color:#9A3412;margin-top:8px" data-testid="sec-locks-none">No account is auto-locked right now.' + (hist.length ? ' <span style="color:#B45309">' + hist.length + ' lock(s) in this period.</span>' : '') + '</div>';
+  } else {
+    cur.forEach(function (u, i) {
+      h += '<div data-testid="sec-lock-row-' + i + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;border:1px solid #FED7AA;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px">'
+        + '<div><b>' + secLogEsc(u.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(u.employee_id) + (u.role ? ' · ' + secLogEsc(u.role) : '') + '</span><div style="font-size:11px;color:#9A3412">' + (u.lock_attempt_count || '?') + ' blocked attempts · locked until ' + secGstFmt(u.locked_until) + '</div></div>'
+        + (admin ? '<button class="btn" onclick="secUnlock(\'' + secLogEsc(u.employee_id) + '\')" data-testid="sec-unlock-' + secLogEsc(u.employee_id) + '" style="background:#16A34A;color:#fff;padding:5px 10px;font-size:12px"><i class="fas fa-unlock" style="margin-right:4px"></i>Unlock now</button>' : '')
+        + '</div>';
+    });
+  }
+  h += '</div>';
+  // new devices
+  h += '<div style="background:#F0F9FF;border:1px solid #7DD3FC;border-radius:10px;padding:12px">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#075985"><i class="fas fa-mobile-screen" style="margin-right:6px"></i>New-device sign-ins</b><span style="font-size:11px;color:#075985">' + devs.length + ' in period · owner nudged on WhatsApp</span></div>';
+  if (!devs.length) {
+    h += '<div style="font-size:12px;color:#075985;margin-top:8px" data-testid="sec-newdev-none">No sign-ins from previously unseen devices.</div>';
+  } else {
+    h += '<div style="max-height:170px;overflow-y:auto;margin-top:8px" data-testid="sec-newdev-list">';
+    devs.slice(0, 40).forEach(function (d, i) {
+      var wa = d.whatsapp === 'sent' ? '<span style="color:#15803D">WA sent</span>' : d.whatsapp === 'suppressed' ? '<span style="color:#B45309">WA suppressed (preview)</span>' : '<span style="color:#B91C1C">' + secLogEsc(d.whatsapp || '') + '</span>';
+      h += '<div data-testid="sec-newdev-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #E0F2FE"><b>' + secLogEsc(d.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(d.employee_id) + '</span> · ' + secLogEsc(d.device_label || '—') + ' · ' + secLogEsc(d.ip || '—') + ' · ' + secGstFmt(d.at) + ' · ' + wa + '</div>';
+    });
+    h += '</div>';
+  }
+  h += '</div></div>';
+  return h;
+}
+async function secUnlock(eid) {
+  if (!confirm('Unlock ' + eid + ' now? They will be able to sign in again immediately.')) return;
+  var res = await fetch(API + '/unlock-account/' + encodeURIComponent(eid), { method: 'POST' });
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { alert(d.detail || 'Could not unlock'); return; }
+  secBlockedLoad(document.getElementById('content'));
+}
+async function secDigestPreview() {
+  var res = await fetch(API + '/security-digest/preview');
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { alert(d.detail || 'Could not build the digest'); return; }
+  var ex = document.getElementById('sec-digest-modal'); if (ex) ex.remove();
+  var m = document.createElement('div');
+  m.id = 'sec-digest-modal';
+  var sched = d.schedule || {};
+  var days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var when = (sched.days_of_week || [0]).map(function (x) { return days[x] || x; }).join('/') + ' ' + (sched.fire_time_uae || '09:00') + ' GST' + (sched.enabled ? '' : ' (disabled)');
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:820px;width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden" data-testid="sec-digest-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #E5E7EB"><div><b style="color:#0F172A">Weekly Security Digest — preview</b><div style="font-size:12px;color:#64748B">Sends ' + secLogEsc(when) + ' to: ' + secLogEsc((d.recipients || []).join(', ') || '(no recipients — set HR emails / escalation recipients in Email Settings)') + '</div></div><button onclick="document.getElementById(\'sec-digest-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-digest-close">&times;</button></div>'
+    + '<iframe data-testid="sec-digest-frame" style="flex:1;border:none;min-height:520px;background:#F3F4F6"></iframe>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid #E5E7EB"><button class="btn" style="background:#E5E7EB" onclick="document.getElementById(\'sec-digest-modal\').remove()">Close</button><button class="btn" style="background:#0F172A;color:#fff" onclick="secDigestSend()" data-testid="sec-digest-send"><i class="fas fa-paper-plane" style="margin-right:6px"></i>Email digest now</button></div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  m.querySelector('iframe').srcdoc = d.html || '';
+}
+async function secDigestSend() {
+  if (!confirm('Email the weekly security digest to the admin/HR recipients now?')) return;
+  var res = await fetch(API + '/security-digest/run-now', { method: 'POST' });
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { alert(d.detail || 'Could not send'); return; }
+  if (d.suppressed) alert('Preview pod (SAFETY_MODE): the digest was built for ' + (d.recipients || []).length + ' recipient(s) but email sending is suppressed here. It will send normally on the live server.');
+  else if (d.sent) alert('Digest emailed to ' + d.sent + ' recipient(s).');
+  else alert('Digest not sent: ' + (d.error || d.reason || 'unknown error'));
 }
 
 function secBlockedHtml(d) {
@@ -52,8 +128,13 @@ function secBlockedHtml(d) {
   var h = '<div class="card" data-testid="sec-blocked-page" style="border-left:4px solid #EF4444">' + secTabsHtml();
   h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:6px">';
   h += '<div><h3 style="color:#EF4444;margin:0 0 2px"><i class="fas fa-user-secret" style="margin-right:6px"></i>Blocked Impersonation Attempts</h3><div style="font-size:12px;color:#888">Requests the session gate refused because the caller claimed <b>someone else\'s identity</b> (requested_by / employee_id ≠ signed-in user). <b>' + (d.total_all || 0) + '</b> total · <b style="color:#EF4444">' + (d.last_24h || 0) + '</b> in last 24h.</div></div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  if (secLogIsAdmin() || /^(hr|coo|chairman|md)$/i.test(String((currentUser || {}).role || ''))) {
+    h += '<button class="btn" onclick="secDigestPreview()" data-testid="sec-digest-preview" style="background:#0F172A;color:#fff"><i class="fas fa-envelope-open-text" style="margin-right:5px"></i>Weekly digest</button>';
+  }
   h += '<button class="btn" onclick="secBlockedExport()" data-testid="sec-blocked-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';
-  h += '</div>';
+  h += '</div></div>';
+  h += secLocksHtml();
   // per-person counts
   if (offenders.length) {
     h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0" data-testid="sec-blocked-offenders">';
@@ -81,7 +162,7 @@ function secBlockedHtml(d) {
     rows.forEach(function (r, i) {
       var claimed = r.claimed_value ? ('<b>' + secLogEsc(r.claimed_value) + '</b>' + (r.claimed_name ? ' <span style="color:#64748B">' + secLogEsc(r.claimed_name) + (r.claimed_role ? ' · ' + secLogEsc(r.claimed_role) : '') + '</span>' : '') + '<div style="font-size:11px;color:#94A3B8">via <code>' + secLogEsc(r.claimed_key || '') + '</code></div>') : '<span style="color:#94A3B8">' + secLogEsc(r.reason || '—') + '</span>';
       h += '<tr data-testid="sec-blocked-row-' + i + '" style="border-top:1px solid #F1F5F9">';
-      h += '<td style="padding:8px 10px;white-space:nowrap">' + secLogFmt(r.at) + '</td>';
+      h += '<td style="padding:8px 10px;white-space:nowrap">' + secGstFmt(r.at) + '</td>';
       h += '<td style="padding:8px 10px"><b>' + secLogEsc(r.name || 'Unknown') + '</b><div style="font-size:11px;color:#64748B">' + secLogEsc(r.employee_id || '—') + (r.role ? ' · ' + secLogEsc(r.role) : '') + '</div></td>';
       h += '<td style="padding:8px 10px">' + claimed + '</td>';
       h += '<td style="padding:8px 10px;font-size:12px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + secLogEsc((r.method || '') + ' ' + (r.path || '') + (r.query ? '?' + r.query : '')) + '"><span style="background:#F1F5F9;border-radius:4px;padding:1px 6px;font-weight:700;font-size:11px;margin-right:6px">' + secLogEsc(r.method || '') + '</span>' + secLogEsc(r.path || '') + '</td>';
@@ -108,7 +189,7 @@ function secBlockedExport() {
   if (!rows.length) { alert('Nothing to export.'); return; }
   var headers = ['When (GST)', 'Staff', 'Employee ID', 'Role', 'Claimed ID', 'Claimed Name', 'Via param', 'Method', 'Path', 'Query', 'Device', 'IP'];
   var esc = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
-  var lines = [headers.join(',')].concat(rows.map(function (r) { return [esc(secLogFmt(r.at)), esc(r.name), esc(r.employee_id), esc(r.role), esc(r.claimed_value), esc(r.claimed_name), esc(r.claimed_key), esc(r.method), esc(r.path), esc(r.query), esc(r.device_label || r.platform), esc(r.ip)].join(','); }));
+  var lines = [headers.join(',')].concat(rows.map(function (r) { return [esc(secGstFmt(r.at)), esc(r.name), esc(r.employee_id), esc(r.role), esc(r.claimed_value), esc(r.claimed_name), esc(r.claimed_key), esc(r.method), esc(r.path), esc(r.query), esc(r.device_label || r.platform), esc(r.ip)].join(','); }));
   var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
@@ -275,6 +356,18 @@ function secLogFmt(at) {
   var m = String(at).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
   if (!m) return secLogEsc(at);
   return m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5];
+}
+
+// UTC ISO (with offset) → DD/MM/YYYY HH:mm in Gulf time; naive strings fall back to secLogFmt.
+function secGstFmt(at) {
+  if (!at) return '—';
+  var str = String(at);
+  if (!/[+-]\d{2}:\d{2}$|Z$/.test(str)) return secLogFmt(str);
+  var d = new Date(str);
+  if (isNaN(d.getTime())) return secLogFmt(str);
+  var parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);
+  var g = {}; parts.forEach(function (p) { g[p.type] = p.value; });
+  return g.day + '/' + g.month + '/' + g.year + ' ' + g.hour + ':' + g.minute;
 }
 
 function secLogHtml(d) {

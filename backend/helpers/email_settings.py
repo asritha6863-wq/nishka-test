@@ -142,6 +142,16 @@ SCHEDULER_DEFAULTS: list = [
         "description": "Daily check for expiring Emirates IDs, passports, labour cards.",
     },
     {
+        "key": "weekly_security_digest",
+        "label": "🛡️ Weekly Security Digest",
+        "enabled": True,
+        "fire_time_uae": "09:00",
+        "days_of_week": [0],  # Monday
+        "recipients": [],
+        "recipient_roles": ["hr"],  # + security alert list (admins / escalation recipients) always included
+        "description": "Monday summary of blocked impersonation attempts, new-device sign-ins, force sign-outs and auto-locks.",
+    },
+    {
         "key": "payroll_reminders",
         "label": "💰 Payroll Reminders",
         "enabled": True,

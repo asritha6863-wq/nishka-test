@@ -22,7 +22,7 @@ import {
   isBiometricSupported, isBiometricEnabled, getBiometryLabel,
   enableBiometric, disableBiometric, authenticateBiometric,
 } from '../services/biometric';
-import { registerTrustedDevice, deviceLogin } from '../services/device';
+import { registerTrustedDevice, deviceLogin, getDeviceId } from '../services/device';
 import { setToken } from '../services/authToken';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
@@ -140,6 +140,8 @@ export default function Login() {
   const [bioLabel, setBioLabel] = useState('Biometrics');
 
   // On mount: detect biometric availability + prefill last-used Employee ID.
+  useEffect(() => { getDeviceId().catch(() => {}); }, []);
+
   useEffect(() => {
     (async () => {
       try {

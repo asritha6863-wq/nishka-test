@@ -15,8 +15,9 @@ from helpers.audit import log_audit
 from helpers.session_auth import (
     issue_token_for, bump_session_epoch, revoke_token, current_actor, device_secret_matches,
     record_session, list_sessions, revoke_session, revoke_all_sessions, create_download_token,
-    actor_rank, actor_outranks, get_user_cached, DOWNLOAD_TOKEN_SECONDS,
+    actor_rank, actor_outranks, get_user_cached, DOWNLOAD_TOKEN_SECONDS, require_actor_permission,
 )
+from helpers.security_alerts import lock_remaining, lock_message
 
 router = APIRouter(prefix="/api", tags=["Auth"])
 
@@ -67,6 +68,13 @@ async def login(credentials: UserLogin, request: Request = None):
     if request:
         real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     
+    # Security auto-lock (impersonation streak) — checked before anything else.
+    _locked_user = await db.users.find_one({"employee_id": credentials.employee_id}, {"_id": 0, "locked_until": 1})
+    _until = lock_remaining(_locked_user)
+    if _until:
+        await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account auto-locked (security review)", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=lock_message(_until))
+
     MAX_ATTEMPTS = 3
     LOCKOUT_WINDOW_HOURS = 1
     
@@ -143,6 +151,12 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, re
     row and mints the signed session token the client must send back as
     `Authorization: Bearer <token>` on every /api call."""
     employee_id = user["employee_id"]
+    _until = lock_remaining(user)
+    if _until:
+        await log_audit(employee_id=employee_id, action="login_blocked", details="Account auto-locked (security review)", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=lock_message(_until))
+    for k in ("locked_until", "lock_reason", "locked_at", "lock_attempt_count"):
+        user.pop(k, None)
     user["id"] = str(user["_id"])
     _stored_hash = user.get("password") or ""
     user.pop("_id", None)
@@ -474,7 +488,9 @@ async def update_session_policy(req: UpdateSessionPolicyRequest, request: Reques
 
 @router.post("/unlock-account/{employee_id}")
 async def unlock_account(employee_id: str, request: Request = None):
-    """Admin unlock: logs an account_unlocked event which resets the lockout counter"""
+    """Admin unlock: logs an account_unlocked event (resets the failed-login
+    counter) and clears any security auto-lock (locked_until)."""
+    actor = await require_actor_permission(request, "employees", "update")
     real_ip = ""
     if request:
         real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
@@ -483,10 +499,13 @@ async def unlock_account(employee_id: str, request: Request = None):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    await db.users.update_one({"employee_id": employee_id}, {"$unset": {"locked_until": "", "lock_reason": "", "locked_at": "", "lock_attempt_count": ""}})
+    from helpers.session_auth import invalidate_user_cache
+    invalidate_user_cache(employee_id)
     await log_audit(
         employee_id=employee_id,
         action="account_unlocked",
-        details=f"Account unlocked by admin",
+        details=f"Account unlocked by {actor.get('employee_id', 'admin')}",
         ip_address=real_ip,
     )
     return {"message": f"Account {employee_id} has been unlocked successfully"}
@@ -531,7 +550,14 @@ async def get_locked_accounts():
                 locked.append(eid)
         else:
             locked.append(eid)
-    return {"locked": locked, "count": len(locked)}
+    auto_locked = []
+    async for u in db.users.find({"locked_until": {"$gt": datetime.now(timezone.utc)}}, {"_id": 0, "employee_id": 1, "name": 1, "locked_until": 1, "lock_reason": 1, "lock_attempt_count": 1}):
+        if isinstance(u["locked_until"], datetime):
+            u["locked_until"] = (u["locked_until"] if u["locked_until"].tzinfo else u["locked_until"].replace(tzinfo=timezone.utc)).isoformat()
+        auto_locked.append(u)
+        if u["employee_id"] not in locked:
+            locked.append(u["employee_id"])
+    return {"locked": locked, "count": len(locked), "auto_locked": auto_locked}
 
 
 @router.post("/password/validate")

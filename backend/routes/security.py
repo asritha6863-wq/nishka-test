@@ -446,3 +446,24 @@ async def blocked_attempts_summary(request: Request):
         "last_24h": await db[EVENTS_COL].count_documents({"type": "identity_mismatch", "at": {"$gte": day_ago}}),
         "total_all": await db[EVENTS_COL].count_documents({"type": "identity_mismatch"}),
     }
+
+
+@router.get("/auto-locks")
+async def list_auto_locks(request: Request, days: int = Query(30, ge=1, le=365)):
+    """Accounts currently auto-locked (impersonation streak) + recent lock history,
+    plus new-device sign-ins for the same window (for the Security Log panel)."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed to view the Security Log")
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).isoformat()
+    current = []
+    async for u in db["users"].find({"locked_until": {"$gt": now}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "locked_until": 1, "locked_at": 1, "lock_attempt_count": 1}):
+        for k in ("locked_until", "locked_at"):
+            if isinstance(u.get(k), datetime):
+                u[k] = (u[k] if u[k].tzinfo else u[k].replace(tzinfo=timezone.utc)).isoformat()
+        current.append(u)
+    history = await db[EVENTS_COL].find({"type": "auto_lock", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(200)
+    new_devices = await db[EVENTS_COL].find({"type": "new_device_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300)
+    from helpers.security_alerts import impersonation_settings
+    return {"current": current, "history": history, "new_devices": new_devices, "settings": await impersonation_settings()}

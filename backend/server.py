@@ -25,7 +25,7 @@ from routes import (
     email_service, performance_reports, notification_center,
     hr_scheduler, employee_import, crm, crm_meta, crm_store_idle_scheduler, crm_wishing_report_scheduler, crm_wisher_nudge_scheduler, crm_wisher_escalation_scheduler, salesperson_aliases, gp_distribution
 )
-from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search, otp_auth, incentive_exemptions, incentive_settlements, trusted_devices, category_remap, security, doc_expiry_scheduler, staff_reminders
+from routes import analytics_dashboard, alert_scheduler, analytics_pdf, biotime_sync, walk_ins, scheduled_reports, customers, scheduled_audits, incentive_nudge_scheduler, special_duty, system_status, release_notes, unassigned_director_reminder, email_settings, morning_brief_scheduler, sop_knowledge_base, weekly_radar_scheduler, whatsapp_engati, sales_report_scheduler, data_hygiene, ai_search, otp_auth, incentive_exemptions, incentive_settlements, trusted_devices, category_remap, security, doc_expiry_scheduler, staff_reminders, security_digest_scheduler
 
 # API documentation metadata
 tags_metadata = [
@@ -141,6 +141,7 @@ app.include_router(weekly_radar_scheduler.router)  # v213.116 — Weekly Stock R
 app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (ConnectPanels)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 app.include_router(doc_expiry_scheduler.router)  # pt.224 — Document Expiry digest
+app.include_router(security_digest_scheduler.router)  # pt.248 — Weekly Security Digest
 app.include_router(staff_reminders.router)  # pt.224 — Bulk "missing info" reminders
 from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
 from routes import workflow_builder  # v213.178 — Custom Workflow Builder
@@ -510,6 +511,10 @@ async def startup_db_client():
             # pt.224 — Start Document Expiry digest scheduler (daily HR warning, polls every minute)
             from routes.doc_expiry_scheduler import start_doc_expiry_scheduler
             start_doc_expiry_scheduler()
+
+            # pt.248 — Weekly Security Digest (Monday 09:00 UAE, polls every minute)
+            from routes.security_digest_scheduler import start_security_digest_scheduler
+            start_security_digest_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

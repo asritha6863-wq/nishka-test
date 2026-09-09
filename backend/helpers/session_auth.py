@@ -10,6 +10,7 @@ Replaces the token-less "trust the client's requested_by/employee_id" model:
 import os
 import re
 import json
+import asyncio
 import time
 import uuid
 import hmac
@@ -175,11 +176,12 @@ async def issue_token_for(employee_id: str, sid: Optional[str] = None) -> str:
 def describe_client(request: Optional[Request]) -> dict:
     """Best-effort device label: explicit app headers first, else the User-Agent."""
     if request is None:
-        return {"device_label": "Unknown device", "platform": "", "user_agent": ""}
+        return {"device_label": "Unknown device", "platform": "", "user_agent": "", "device_id": ""}
     h = request.headers
     ua = (h.get("user-agent") or "")[:300]
     label = (h.get("x-device-label") or "").strip()[:80]
     platform = (h.get("x-device-platform") or "").strip().lower()[:20]
+    device_id = (h.get("x-device-id") or "").strip()[:80]
     if not label:
         low = ua.lower()
         if "okhttp" in low or "expo" in low and "android" in low:
@@ -191,7 +193,7 @@ def describe_client(request: Optional[Request]) -> dict:
             osn = "Windows" if "windows" in low else "macOS" if "mac os" in low else "Android" if "android" in low else "iOS" if ("iphone" in low or "ipad" in low) else "Linux" if "linux" in low else ""
             label = f"{browser} on {osn}" if osn else browser
             platform = platform or "web"
-    return {"device_label": label, "platform": platform, "user_agent": ua}
+    return {"device_label": label, "platform": platform, "user_agent": ua, "device_id": device_id}
 
 
 def client_ip(request: Optional[Request]) -> str:
@@ -201,15 +203,26 @@ def client_ip(request: Optional[Request]) -> str:
 
 
 async def record_session(token: str, request: Optional[Request], via: str) -> None:
+    """Write the session row; if this device was never seen for the user (and
+    the user has signed in before, so the very first login after rollout is
+    silent) fire the new-device WhatsApp/in-app nudge in the background."""
     try:
         claims = decode_token(token)
         info = describe_client(request)
         now = datetime.now(timezone.utc)
-        await db.sessions.update_one({"sid": claims["sid"]}, {"$set": {
-            "sid": claims["sid"], "employee_id": claims["sub"], "via": via,
+        eid = claims["sub"]
+        fingerprint = info.get("device_id") or f"{info.get('device_label','')}|{info.get('platform','')}"
+        known_device = await db.sessions.count_documents({"employee_id": eid, "fingerprint": fingerprint}) > 0
+        has_history = known_device or await db.sessions.count_documents({"employee_id": eid}) > 0
+        doc = {
+            "sid": claims["sid"], "employee_id": eid, "via": via, "fingerprint": fingerprint,
             "created_at": now, "last_seen_at": now, "exp": datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc),
-            "ip": client_ip(request), "active": True, **info,
-        }}, upsert=True)
+            "ip": client_ip(request), "active": True, "new_device": bool(has_history and not known_device), **info,
+        }
+        await db.sessions.update_one({"sid": claims["sid"]}, {"$set": doc}, upsert=True)
+        if doc["new_device"]:
+            from helpers.security_alerts import notify_new_device
+            asyncio.create_task(notify_new_device(eid, doc))
     except Exception as e:
         logger.warning(f"record_session failed: {e}")
 
@@ -296,6 +309,8 @@ async def ensure_indexes() -> None:
         await db.sessions.create_index("exp", expireAfterSeconds=7 * 24 * 3600)
         await db.sessions.create_index("sid", unique=True)
         await db.sessions.create_index([("employee_id", 1), ("active", 1)])
+        await db.sessions.create_index([("employee_id", 1), ("fingerprint", 1)])
+        await db.security_events.create_index([("type", 1), ("employee_id", 1), ("at", -1)])
         await db.security_events.create_index([("type", 1), ("at", -1)])
         await db.users.update_many({"session_epoch": {"$exists": False}}, {"$set": {"session_epoch": 0}})
     except Exception as e:
@@ -317,7 +332,7 @@ _policy_cache = {"ts": 0.0, "force": 0}
 _revoked_jtis: set = set()
 _revoked_sids: set = set()
 _revoked_loaded = 0.0
-_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1}
+_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1}
 
 
 async def get_user_cached(employee_id: str) -> Optional[dict]:
@@ -483,6 +498,10 @@ async def session_auth_middleware(request: Request, call_next):
     user = await get_user_cached(eid)
     if not user or user.get("is_active") is False:
         return _deny(401, "account_inactive", "This account is not active. Please contact your administrator")
+    from helpers.security_alerts import lock_remaining, lock_message
+    _until = lock_remaining(user)
+    if _until:
+        return _deny(401, "account_locked", lock_message(_until))
     if int(claims.get("ver") or 0) != int(user.get("session_epoch") or 0):
         return _deny(401, "session_revoked", "Your session was signed out. Please sign in again")
     if int(claims.get("iat") or 0) < await _force_logout_ts():
@@ -493,6 +512,13 @@ async def session_auth_middleware(request: Request, call_next):
     problem = await _identity_problem(user, await _collect_identity(request))
     if problem:
         await _log_security_event(user, request, problem[0], problem[1])
+        try:
+            from helpers.security_alerts import check_impersonation_streak, lock_message
+            lock = await check_impersonation_streak(user)
+            if lock:
+                return _deny(401, "account_locked", lock_message(lock["locked_until"]))
+        except Exception as e:
+            logger.warning(f"impersonation streak check failed: {e}")
         return _deny(403, "identity_mismatch", problem[0])
 
     request.state.auth_user = user

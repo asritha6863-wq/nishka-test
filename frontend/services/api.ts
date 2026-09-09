@@ -166,6 +166,9 @@ const deviceLabel = (() => {
   } catch { return 'Nishka One app'; }
 })();
 api.defaults.headers.common['X-Device-Label'] = deviceLabel;
+// Stable per-install device id → lets the server spot sign-ins from a device
+// this account has never used (New Device Alert). Set by setDeviceIdHeader().
+export const setDeviceIdHeader = (id: string) => { if (id) api.defaults.headers.common['X-Device-Id'] = id; };
 api.defaults.headers.common['X-Device-Platform'] = Platform.OS;
 
 // ── Short-lived download links ──────────────────────────────────────────

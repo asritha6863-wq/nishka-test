@@ -24,6 +24,12 @@ function uuidv4(): string {
 }
 
 export async function getDeviceId(): Promise<string> {
+  const id = await _readDeviceId();
+  try { const { setDeviceIdHeader } = require('./api'); setDeviceIdHeader(id); } catch {}
+  return id;
+}
+
+async function _readDeviceId(): Promise<string> {
   try {
     if (Platform.OS !== 'web' && SecureStore) {
       let id = await SecureStore.getItemAsync(DEVICE_ID_KEY);
