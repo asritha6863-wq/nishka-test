@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { api } from '../services/api';
+import { api, clearDownloadToken } from '../services/api';
 import { getToken, clearToken } from '../services/authToken';
 
 // Throttle persistence of activity writes; in-memory updates stay instant.
@@ -92,6 +92,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Revoke the server session token (best effort) then drop it locally.
       try { await api.post('/auth/logout', {}, { timeout: 5000 }); } catch {}
       await clearToken();
+      clearDownloadToken();
       // Clear AsyncStorage
       await AsyncStorage.multiRemove(['user', 'session_policy_stamp', 'last_activity_at']);
       console.log('Logout: AsyncStorage cleared');

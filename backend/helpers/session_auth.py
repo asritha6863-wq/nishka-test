@@ -34,6 +34,8 @@ JWT_ISSUER = "nishka-one"
 ACCESS_HOURS = float(os.environ.get("JWT_ACCESS_HOURS", "12"))
 REFRESH_AFTER_SECONDS = int(os.environ.get("JWT_REFRESH_AFTER_MINUTES", "30")) * 60
 REFRESH_HEADER = "X-Refreshed-Token"
+DOWNLOAD_TOKEN_SECONDS = int(os.environ.get("DOWNLOAD_TOKEN_SECONDS", "300"))
+DOWNLOAD_SCOPE = "download"
 
 _secret = (os.environ.get("JWT_SECRET") or "").strip()
 if not _secret:
@@ -123,17 +125,38 @@ def actor_outranks(actor: dict, subject: Optional[dict]) -> bool:
 
 
 # ── Tokens ────────────────────────────────────────────────────────────────
-def create_access_token(employee_id: str, session_epoch: int = 0) -> str:
+def create_access_token(employee_id: str, session_epoch: int = 0, sid: Optional[str] = None) -> str:
+    """Session token. `sid` identifies the sign-in (device/browser) and survives
+    sliding refreshes, so one entry in the Active Sessions list = one sid."""
     now = datetime.now(timezone.utc)
     claims = {
         "sub": str(employee_id),
         "ver": int(session_epoch or 0),
+        "sid": sid or uuid.uuid4().hex,
         "jti": uuid.uuid4().hex,
         "iss": JWT_ISSUER,
         "iat": now,
         "exp": now + timedelta(hours=ACCESS_HOURS),
     }
     return jwt.encode(claims, JWT_SECRET, algorithm=JWT_ALG)
+
+
+def create_download_token(claims: dict, path_prefix: str = "/api/") -> str:
+    """Short-lived (5 min), GET-only token accepted ONLY via `?_tk=` for the
+    given path prefix — so the real session token never appears in a URL."""
+    now = datetime.now(timezone.utc)
+    dl = {
+        "sub": str(claims["sub"]),
+        "ver": int(claims.get("ver") or 0),
+        "sid": claims.get("sid") or "",
+        "jti": uuid.uuid4().hex,
+        "iss": JWT_ISSUER,
+        "iat": now,
+        "exp": now + timedelta(seconds=DOWNLOAD_TOKEN_SECONDS),
+        "scope": DOWNLOAD_SCOPE,
+        "pth": path_prefix,
+    }
+    return jwt.encode(dl, JWT_SECRET, algorithm=JWT_ALG)
 
 
 def decode_token(token: str) -> dict:
@@ -143,18 +166,120 @@ def decode_token(token: str) -> dict:
     )
 
 
-async def issue_token_for(employee_id: str) -> str:
+async def issue_token_for(employee_id: str, sid: Optional[str] = None) -> str:
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "session_epoch": 1})
-    return create_access_token(employee_id, (u or {}).get("session_epoch", 0))
+    return create_access_token(employee_id, (u or {}).get("session_epoch", 0), sid)
+
+
+# ── Session registry (Active Sessions screen) ────────────────────────────
+def describe_client(request: Optional[Request]) -> dict:
+    """Best-effort device label: explicit app headers first, else the User-Agent."""
+    if request is None:
+        return {"device_label": "Unknown device", "platform": "", "user_agent": ""}
+    h = request.headers
+    ua = (h.get("user-agent") or "")[:300]
+    label = (h.get("x-device-label") or "").strip()[:80]
+    platform = (h.get("x-device-platform") or "").strip().lower()[:20]
+    if not label:
+        low = ua.lower()
+        if "okhttp" in low or "expo" in low and "android" in low:
+            label, platform = "Nishka One app (Android)", platform or "android"
+        elif "cfnetwork" in low or "darwin" in low:
+            label, platform = "Nishka One app (iOS)", platform or "ios"
+        else:
+            browser = "Edge" if "edg/" in low else "Chrome" if "chrome" in low else "Firefox" if "firefox" in low else "Safari" if "safari" in low else "Browser"
+            osn = "Windows" if "windows" in low else "macOS" if "mac os" in low else "Android" if "android" in low else "iOS" if ("iphone" in low or "ipad" in low) else "Linux" if "linux" in low else ""
+            label = f"{browser} on {osn}" if osn else browser
+            platform = platform or "web"
+    return {"device_label": label, "platform": platform, "user_agent": ua}
+
+
+def client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    return (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "")
+
+
+async def record_session(token: str, request: Optional[Request], via: str) -> None:
+    try:
+        claims = decode_token(token)
+        info = describe_client(request)
+        now = datetime.now(timezone.utc)
+        await db.sessions.update_one({"sid": claims["sid"]}, {"$set": {
+            "sid": claims["sid"], "employee_id": claims["sub"], "via": via,
+            "created_at": now, "last_seen_at": now, "exp": datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc),
+            "ip": client_ip(request), "active": True, **info,
+        }}, upsert=True)
+    except Exception as e:
+        logger.warning(f"record_session failed: {e}")
+
+
+_last_seen_written: dict = {}
+
+
+async def _touch_session(sid: str, exp_ts: Optional[int] = None) -> None:
+    now = time.monotonic()
+    if not sid or now - _last_seen_written.get(sid, 0) < 60:
+        return
+    _last_seen_written[sid] = now
+    if len(_last_seen_written) > 5000:
+        _last_seen_written.clear()
+    upd = {"last_seen_at": datetime.now(timezone.utc)}
+    if exp_ts:
+        upd["exp"] = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+    try:
+        await db.sessions.update_one({"sid": sid}, {"$set": upd})
+    except Exception:
+        pass
+
+
+async def list_sessions(employee_id: str) -> list:
+    now = datetime.now(timezone.utc)
+    rows = await db.sessions.find(
+        {"employee_id": employee_id, "active": True, "exp": {"$gt": now}},
+        {"_id": 0, "user_agent": 0},
+    ).sort("last_seen_at", -1).to_list(200)
+    for r in rows:
+        for k in ("created_at", "last_seen_at", "exp"):
+            if isinstance(r.get(k), datetime):
+                r[k] = r[k].isoformat()
+    return rows
+
+
+async def revoke_session(sid: str) -> bool:
+    doc = await db.sessions.find_one({"sid": sid}, {"_id": 0, "exp": 1})
+    exp = (doc or {}).get("exp") or (datetime.now(timezone.utc) + timedelta(hours=ACCESS_HOURS))
+    await db.revoked_tokens.update_one({"sid": sid}, {"$set": {"sid": sid, "exp": exp}}, upsert=True)
+    await db.sessions.update_one({"sid": sid}, {"$set": {"active": False, "revoked_at": datetime.now(timezone.utc)}})
+    _revoked_sids.add(sid)
+    return bool(doc)
+
+
+async def revoke_all_sessions(employee_id: str, except_sid: Optional[str] = None) -> int:
+    q = {"employee_id": employee_id, "active": True}
+    if except_sid:
+        q["sid"] = {"$ne": except_sid}
+    rows = await db.sessions.find(q, {"_id": 0, "sid": 1}).to_list(500)
+    for r in rows:
+        await revoke_session(r["sid"])
+    return len(rows)
 
 
 async def bump_session_epoch(employee_id: str) -> None:
     """Invalidate every existing token of one user (password reset, admin action)."""
     await db.users.update_one({"employee_id": employee_id}, {"$inc": {"session_epoch": 1}})
     _user_cache.pop(employee_id, None)
+    try:
+        await db.sessions.update_many({"employee_id": employee_id, "active": True}, {"$set": {"active": False, "revoked_at": datetime.now(timezone.utc)}})
+    except Exception:
+        pass
 
 
 async def revoke_token(claims: dict) -> None:
+    """Sign out the calling session (its sid — covers every refreshed token of it)."""
+    if claims.get("sid"):
+        await revoke_session(claims["sid"])
+        return
     exp = datetime.fromtimestamp(int(claims.get("exp") or 0), tz=timezone.utc)
     await db.revoked_tokens.update_one({"jti": claims["jti"]}, {"$set": {"jti": claims["jti"], "exp": exp}}, upsert=True)
     _revoked_jtis.add(claims["jti"])
@@ -163,7 +288,15 @@ async def revoke_token(claims: dict) -> None:
 async def ensure_indexes() -> None:
     try:
         await db.revoked_tokens.create_index("exp", expireAfterSeconds=0)
-        await db.revoked_tokens.create_index("jti", unique=True)
+        idx = await db.revoked_tokens.index_information()
+        if "jti_1" in idx and not idx["jti_1"].get("sparse"):
+            await db.revoked_tokens.drop_index("jti_1")
+        await db.revoked_tokens.create_index("jti", unique=True, sparse=True)
+        await db.revoked_tokens.create_index("sid", sparse=True)
+        await db.sessions.create_index("exp", expireAfterSeconds=7 * 24 * 3600)
+        await db.sessions.create_index("sid", unique=True)
+        await db.sessions.create_index([("employee_id", 1), ("active", 1)])
+        await db.security_events.create_index([("type", 1), ("at", -1)])
         await db.users.update_many({"session_epoch": {"$exists": False}}, {"$set": {"session_epoch": 0}})
     except Exception as e:
         logger.warning(f"session_auth.ensure_indexes: {e}")
@@ -182,6 +315,7 @@ _USER_TTL = 20.0
 _user_cache: dict = {}
 _policy_cache = {"ts": 0.0, "force": 0}
 _revoked_jtis: set = set()
+_revoked_sids: set = set()
 _revoked_loaded = 0.0
 _USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1}
 
@@ -224,16 +358,17 @@ async def _force_logout_ts() -> int:
     return force
 
 
-async def _is_revoked(jti: str) -> bool:
-    global _revoked_loaded, _revoked_jtis
+async def _is_revoked(jti: str, sid: str = "") -> bool:
+    global _revoked_loaded, _revoked_jtis, _revoked_sids
     if time.monotonic() - _revoked_loaded > 10:
         try:
-            rows = await db.revoked_tokens.find({}, {"_id": 0, "jti": 1}).to_list(10000)
-            _revoked_jtis = {r["jti"] for r in rows}
+            rows = await db.revoked_tokens.find({}, {"_id": 0, "jti": 1, "sid": 1}).to_list(20000)
+            _revoked_jtis = {r["jti"] for r in rows if r.get("jti")}
+            _revoked_sids = {r["sid"] for r in rows if r.get("sid")}
         except Exception:
             pass
         _revoked_loaded = time.monotonic()
-    return jti in _revoked_jtis
+    return jti in _revoked_jtis or (bool(sid) and sid in _revoked_sids)
 
 
 # ── Middleware ────────────────────────────────────────────────────────────
@@ -242,16 +377,18 @@ def _deny(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": message, "code": code}, headers=headers)
 
 
-def _extract_token(request: Request) -> Optional[str]:
+def _extract_token(request: Request) -> tuple:
+    """Returns (token, from_query). Header = session token; `?_tk=` (GET only)
+    must be a short-lived download token."""
     auth = request.headers.get("authorization") or ""
     scheme, _, tok = auth.partition(" ")
     if scheme.lower() == "bearer" and tok.strip():
-        return tok.strip()
+        return tok.strip(), False
     if request.method == "GET":
         q = request.query_params.get("_tk")
         if q:
-            return q
-    return None
+            return q, True
+    return None, False
 
 
 async def _collect_identity(request: Request) -> list:
@@ -281,33 +418,40 @@ async def _collect_identity(request: Request) -> list:
     return pairs
 
 
-async def _identity_problem(actor: dict, pairs: list) -> Optional[str]:
+async def _identity_problem(actor: dict, pairs: list) -> Optional[tuple]:
+    """Returns (message, (key, claimed_value)) on a violation, else None."""
     me = str(actor.get("employee_id"))
     for key, val in pairs:
         if val == me:
             continue
         if key in STRICT_IDENTITY_PARAMS or actor_rank(actor) < MANAGEMENT_MIN_RANK:
-            return f"'{key}' does not match the signed-in user"
+            return f"'{key}' does not match the signed-in user", (key, val)
         if actor_rank(actor) >= 1000:
             continue
         subject = await get_user_cached(val)
         if not actor_outranks(actor, subject):
-            return f"You are not allowed to act as '{val}'"
+            return f"You are not allowed to act as '{val}'", (key, val)
     return None
 
 
-async def _log_security_event(actor: dict, request: Request, reason: str) -> None:
+async def _log_security_event(actor: dict, request: Request, reason: str, claimed: tuple = ("", "")) -> None:
     try:
+        info = describe_client(request)
         await db.security_events.insert_one({
             "id": uuid.uuid4().hex,
             "type": "identity_mismatch",
             "employee_id": actor.get("employee_id"),
             "name": actor.get("name"),
+            "role": actor.get("role"),
             "method": request.method,
             "path": request.url.path,
-            "query": str(request.url.query or "")[:500],
+            "query": str(request.url.query or "").replace("_tk=", "_tk=<redacted>")[:500],
+            "claimed_key": claimed[0],
+            "claimed_value": claimed[1],
             "reason": reason,
-            "ip": (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else ""),
+            "ip": client_ip(request),
+            "device_label": info["device_label"],
+            "platform": info["platform"],
             "at": datetime.now(timezone.utc).isoformat(),
         })
     except Exception:
@@ -320,15 +464,20 @@ async def session_auth_middleware(request: Request, call_next):
     if method == "OPTIONS" or not path.startswith("/api/") or is_public(method, path):
         return await call_next(request)
 
-    token = _extract_token(request)
+    token, from_query = _extract_token(request)
     if not token:
         return _deny(401, "auth_required", "Please sign in to continue")
     try:
         claims = decode_token(token)
     except jwt.ExpiredSignatureError:
-        return _deny(401, "token_expired", "Your session has expired. Please sign in again")
+        return _deny(401, "token_expired", "Your session has expired. Please sign in again" if not from_query else "This download link has expired. Please open it again from the app")
     except jwt.InvalidTokenError:
         return _deny(401, "token_invalid", "Invalid session. Please sign in again")
+    is_download = claims.get("scope") == DOWNLOAD_SCOPE
+    if from_query and not is_download:
+        return _deny(401, "token_invalid", "Session tokens are not accepted in links. Please open the download from the app")
+    if is_download and (not from_query or not path.startswith(str(claims.get("pth") or "/api/"))):
+        return _deny(401, "token_invalid", "This download link is not valid here")
 
     eid = str(claims.get("sub") or "")
     user = await get_user_cached(eid)
@@ -338,19 +487,25 @@ async def session_auth_middleware(request: Request, call_next):
         return _deny(401, "session_revoked", "Your session was signed out. Please sign in again")
     if int(claims.get("iat") or 0) < await _force_logout_ts():
         return _deny(401, "session_revoked", "Your session has ended. Please sign in again")
-    if await _is_revoked(claims.get("jti", "")):
+    if await _is_revoked(claims.get("jti", ""), claims.get("sid", "")):
         return _deny(401, "session_revoked", "You have been signed out. Please sign in again")
 
     problem = await _identity_problem(user, await _collect_identity(request))
     if problem:
-        await _log_security_event(user, request, problem)
-        return _deny(403, "identity_mismatch", problem)
+        await _log_security_event(user, request, problem[0], problem[1])
+        return _deny(403, "identity_mismatch", problem[0])
 
     request.state.auth_user = user
     request.state.auth_claims = claims
     response = await call_next(request)
+    if is_download:
+        return response
     if time.time() - int(claims.get("iat") or 0) > REFRESH_AFTER_SECONDS:
-        response.headers[REFRESH_HEADER] = create_access_token(eid, user.get("session_epoch", 0))
+        fresh = create_access_token(eid, user.get("session_epoch", 0), claims.get("sid"))
+        response.headers[REFRESH_HEADER] = fresh
+        await _touch_session(claims.get("sid", ""), int(time.time() + ACCESS_HOURS * 3600))
+    else:
+        await _touch_session(claims.get("sid", ""))
     return response
 
 

@@ -320,6 +320,16 @@ export default function Profile() {
               <Text style={styles.menuItemText}>Trusted Devices</Text>
               <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.menuItem}
+              onPress={() => router.push('/active-sessions')}
+              testID="active-sessions-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>@</Text></View>
+              <Text style={styles.menuItemText}>Active Sessions</Text>
+              <Text style={styles.chevron}>{'>'}</Text>
+            </TouchableOpacity>
             
             <TouchableOpacity 
               style={styles.menuItem}

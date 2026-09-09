@@ -327,6 +327,9 @@ async function renderUsers(c) {
         html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
         html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
       }
+      if(_empCanManageSessions()) {
+        html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#0F766E;color:#fff" onclick="showEmployeeSessions(\''+u.employee_id+'\',\''+String(u.name||'').replace(/'/g,'')+'\')" title="Active sign-ins on phones / browsers" data-testid="emp-sessions-btn-'+u.employee_id+'"><i class="fas fa-mobile-screen" style="margin-right:4px"></i>Sessions</button> ';
+      }
       if(currentUser.is_admin) {
         if(isActive) {
           html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
@@ -1978,3 +1981,77 @@ async function executeImport() {
 }
 
 
+
+
+// ── Active Sessions (per employee) — HR / SuperAdmin can see where a person
+// is signed in and force-sign-out everywhere (lost phone / offboarding). ──
+function _empCanManageSessions(){
+  try {
+    const r = String((currentUser||{}).role||'').toLowerCase();
+    return !!(currentUser && (currentUser.is_admin || r === 'superadmin' || r === 'hr' || String(currentUser.employee_id) === 'superadmin'));
+  } catch(e){ return false; }
+}
+function _empSessFmt(iso){
+  if(!iso) return '—';
+  const d = new Date(iso); if(isNaN(d.getTime())) return '—';
+  const p = n => String(n).padStart(2,'0');
+  return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear()+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+function _empSessVia(v){ return v==='otp'?'WhatsApp OTP':v==='biometric'?'Face ID / Fingerprint':v==='password-change'?'Password change':'Password'; }
+async function showEmployeeSessions(eid, name){
+  const ex = document.getElementById('emp-sessions-modal'); if(ex) ex.remove();
+  const m = document.createElement('div');
+  m.id = 'emp-sessions-modal';
+  m.innerHTML =
+    '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:22px" data-testid="emp-sessions-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0;color:#0F766E"><i class="fas fa-mobile-screen" style="margin-right:8px"></i>Active Sessions</h3><button onclick="document.getElementById(\'emp-sessions-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="emp-sessions-close">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:12px"><strong>'+_empEsc(name||'')+'</strong> <span style="color:#888">('+_empEsc(eid)+')</span> — every phone / browser currently signed in.</div>'
+    + '<div id="emp-sessions-body" style="font-size:13px;color:#888">Loading…</div>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">'
+    + '<button class="btn" style="background:#E5E7EB" onclick="document.getElementById(\'emp-sessions-modal\').remove()">Close</button>'
+    + '<button class="btn" id="emp-sessions-signout-all" style="background:#DC2626;color:#fff" onclick="forceSignOutEmployee(\''+_empEsc(eid)+'\')" data-testid="emp-sessions-signout-all"><i class="fas fa-right-from-bracket" style="margin-right:6px"></i>Sign out everywhere</button>'
+    + '</div></div></div>';
+  document.body.appendChild(m);
+  await _empLoadSessions(eid);
+}
+async function _empLoadSessions(eid){
+  const box = document.getElementById('emp-sessions-body'); if(!box) return;
+  try {
+    const res = await fetch(API+'/auth/sessions/of/'+encodeURIComponent(eid));
+    const d = await res.json().catch(()=>({}));
+    if(!res.ok){ box.innerHTML = '<div style="color:#B42318">'+_empEsc(d.detail||'Could not load sessions')+'</div>'; return; }
+    const rows = d.sessions||[];
+    const btn = document.getElementById('emp-sessions-signout-all'); if(btn) btn.disabled = !rows.length;
+    if(!rows.length){ box.innerHTML = '<div data-testid="emp-sessions-empty" style="padding:18px;text-align:center;color:#94A3B8;background:#F8FAFC;border-radius:8px">No active sessions — this employee is not signed in anywhere.</div>'; return; }
+    let h = '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="emp-sessions-table"><thead><tr style="background:#F0FDFA;color:#115E59;text-align:left"><th style="padding:8px 10px">Device</th><th style="padding:8px 10px">Signed in (GST)</th><th style="padding:8px 10px">Last active</th><th style="padding:8px 10px">IP</th><th style="padding:8px 10px">Via</th><th></th></tr></thead><tbody>';
+    rows.forEach(function(r,i){
+      const icon = (r.platform==='ios'||r.platform==='android') ? 'fa-mobile-screen' : 'fa-desktop';
+      h += '<tr data-testid="emp-session-row-'+i+'" style="border-top:1px solid #F1F5F9">'
+        + '<td style="padding:8px 10px;font-weight:600"><i class="fas '+icon+'" style="color:#0F766E;margin-right:6px"></i>'+_empEsc(r.device_label||'Unknown device')+'</td>'
+        + '<td style="padding:8px 10px;white-space:nowrap">'+_empSessFmt(r.created_at)+'</td>'
+        + '<td style="padding:8px 10px;white-space:nowrap">'+_empSessFmt(r.last_seen_at)+'</td>'
+        + '<td style="padding:8px 10px;color:#64748B">'+_empEsc(r.ip||'—')+'</td>'
+        + '<td style="padding:8px 10px;color:#475569">'+_empSessVia(r.via)+'</td>'
+        + '<td style="padding:8px 10px;text-align:right"><button class="btn" style="padding:3px 8px;font-size:11px;border:1.5px solid #DC2626;background:#fff;color:#DC2626" onclick="revokeEmployeeSession(\''+_empEsc(eid)+'\',\''+_empEsc(r.sid)+'\')" data-testid="emp-session-revoke-'+i+'">Sign out</button></td>'
+        + '</tr>';
+    });
+    h += '</tbody></table>';
+    box.innerHTML = h;
+  } catch(e){ box.innerHTML = '<div style="color:#B42318">Could not load sessions.</div>'; }
+}
+async function revokeEmployeeSession(eid, sid){
+  if(!confirm('Sign out this device now?')) return;
+  const res = await fetch(API+'/auth/sessions/'+encodeURIComponent(sid)+'/revoke', {method:'POST'});
+  if(!res.ok){ const d = await res.json().catch(()=>({})); alert(d.detail||'Could not sign out'); return; }
+  await _empLoadSessions(eid);
+}
+async function forceSignOutEmployee(eid){
+  if(!confirm('Sign this employee out of EVERY phone and browser?\n\nThey will need their password to sign in again (biometric quick sign-in stays enabled).')) return;
+  const res = await fetch(API+'/auth/sessions/of/'+encodeURIComponent(eid)+'/revoke-all', {method:'POST'});
+  const d = await res.json().catch(()=>({}));
+  if(!res.ok){ alert(d.detail||'Could not sign out'); return; }
+  const box = document.getElementById('emp-sessions-body');
+  if(box) box.innerHTML = '<div data-testid="emp-sessions-done" style="padding:14px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;color:#065F46"><i class="fas fa-check-circle" style="margin-right:6px"></i>Signed out everywhere — '+(d.revoked||0)+' session(s) ended.</div>';
+  const btn = document.getElementById('emp-sessions-signout-all'); if(btn) btn.disabled = true;
+}

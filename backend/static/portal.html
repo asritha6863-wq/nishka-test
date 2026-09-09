@@ -267,6 +267,14 @@ const API = window.location.origin + '/api';
 //  • window.open / <a href> to /api/… (PDF/Excel downloads) → appends ?_tk=
 const _TOKEN_KEY = 'portal_token';
 const _SESSION_REASON_EXPIRED = 'expired';
+const _PORTAL_DEVICE_LABEL = (function () {
+  try {
+    const ua = navigator.userAgent || '';
+    const b = /Edg\//.test(ua) ? 'Edge' : /Chrome/.test(ua) ? 'Chrome' : /Firefox/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : 'Browser';
+    const o = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : '';
+    return 'Admin Portal · ' + b + (o ? ' on ' + o : '');
+  } catch (e) { return 'Admin Portal'; }
+})();
 const _AUTH_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive'];
 function getAuthToken() { try { return localStorage.getItem(_TOKEN_KEY) || ''; } catch (e) { return ''; } }
 function setAuthToken(t) { try { if (t) localStorage.setItem(_TOKEN_KEY, t); else localStorage.removeItem(_TOKEN_KEY); } catch (e) {} }
@@ -275,18 +283,58 @@ function _isApiUrl(u) {
   const s = String(u);
   return s.indexOf(API) === 0 || s.indexOf('/api/') === 0;
 }
+// Downloads opened by the browser (PDF/Excel) use a 5-minute, GET-only download
+// token that is refreshed in the background — the session token never goes in a URL.
+let _dlToken = '';
+let _dlTokenAt = 0;
+let _dlTimer = null;
+function _refreshDownloadToken() {
+  if (!getAuthToken()) return Promise.resolve();
+  return fetch(API + '/auth/download-token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path_prefix: '/api/' }) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) { if (d && d.download_token) { _dlToken = d.download_token; _dlTokenAt = Date.now(); } })
+    .catch(function () {});
+}
+function _startDownloadTokenLoop() {
+  if (_dlTimer) clearInterval(_dlTimer);
+  _refreshDownloadToken();
+  _dlTimer = setInterval(function () { _refreshDownloadToken(); _loadSecurityNavBadge(); }, 4 * 60 * 1000);
+}
+function _stopDownloadTokenLoop() { if (_dlTimer) { clearInterval(_dlTimer); _dlTimer = null; } _dlToken = ''; _dlTokenAt = 0; }
 function authUrl(u) {
-  const t = getAuthToken();
-  if (!t || !_isApiUrl(u) || /[?&]_tk=/.test(String(u))) return u;
-  return u + (String(u).indexOf('?') >= 0 ? '&' : '?') + '_tk=' + encodeURIComponent(t);
+  if (!_isApiUrl(u) || /[?&]_tk=/.test(String(u))) return u;
+  if (!_dlToken || Date.now() - _dlTokenAt > 5 * 60 * 1000) { _refreshDownloadToken(); }
+  if (!_dlToken) return u;
+  return u + (String(u).indexOf('?') >= 0 ? '&' : '?') + '_tk=' + encodeURIComponent(_dlToken);
 }
 function _sessionExpired(code) {
   if (typeof currentUser === 'undefined' || !currentUser) return;
   try { localStorage.setItem('portal_logout_reason', code === 'account_inactive' ? 'forced' : _SESSION_REASON_EXPIRED); } catch (e) {}
   setAuthToken('');
+  _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
   if (typeof checkAuth === 'function') checkAuth();
+}
+// Red badge on the Security Log menu item when the identity gate blocked
+// impersonation attempts in the last 24h (admins/leadership only; 403 → no badge).
+function _loadSecurityNavBadge() {
+  const item = document.querySelector('.nav-item[data-nav="security-log"]');
+  if (!item || !getAuthToken()) return;
+  fetch(API + '/security/blocked-attempts/summary').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    const el = document.querySelector('.nav-item[data-nav="security-log"]');
+    if (!el) return;
+    const old = el.querySelector('.nav-badge'); if (old) old.remove();
+    const n = d && d.last_24h ? d.last_24h : 0;
+    if (n > 0) {
+      const b = document.createElement('span');
+      b.className = 'nav-badge'; b.setAttribute('data-testid', 'security-log-nav-badge');
+      b.title = n + ' blocked impersonation attempt(s) in the last 24h';
+      b.style.cssText = 'display:inline-block;margin-left:8px;background:#EF4444;color:#fff;border-radius:999px;font-size:10px;font-weight:800;padding:1px 7px;vertical-align:middle;line-height:16px';
+      b.textContent = n > 99 ? '99+' : String(n);
+      el.appendChild(b);
+    }
+  }).catch(function () {});
 }
 (function installSessionWrappers() {
   const _rawFetch = window.fetch.bind(window);
@@ -296,12 +344,11 @@ function _sessionExpired(code) {
       url = (typeof input === 'string') ? input : ((input && input.url) || '');
       if (_isApiUrl(url)) {
         const t = getAuthToken();
-        if (t) {
-          init = init ? Object.assign({}, init) : {};
-          const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
-          if (!h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
-          init.headers = h;
-        }
+        init = init ? Object.assign({}, init) : {};
+        const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
+        if (t && !h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
+        if (!h.has('X-Device-Label')) { h.set('X-Device-Label', _PORTAL_DEVICE_LABEL); h.set('X-Device-Platform', 'web'); }
+        init.headers = h;
       }
     } catch (e) {}
     return _rawFetch(input, init).then(function (res) {
@@ -562,7 +609,7 @@ function renderSidebar() {
   const _add = (key, label, opts) => {
     if (!canSeeModule(key)) return;
     const style = opts && opts.style ? ' style="' + opts.style + '"' : '';
-    html += '<div class="nav-item" onclick="navigate(\'' + key + '\')"' + style + '>' + label + '</div>';
+    html += '<div class="nav-item" data-nav="' + key + '" onclick="navigate(\'' + key + '\')"' + style + '>' + label + '</div>';
   };
   // Sub-menu helper — renders the parent + sub-items only if at least
   // one sub-item is visible.
@@ -658,6 +705,7 @@ function renderSidebar() {
     _add('category-remap', 'Category Re-map', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
+  _loadSecurityNavBadge();
   // pt.126.14 — remember the first module this user can open so login / refresh
   // lands there instead of a Dashboard they may not be permitted to see.
   try { const _m = html.match(/navigate\('([^']+)'\)/); _firstNavKey = _m ? _m[1] : 'dashboard'; } catch (e) { _firstNavKey = 'dashboard'; }
@@ -1002,6 +1050,7 @@ function checkAuth() {
     currentUser = null;
   } else if (user) {
     currentUser = JSON.parse(user);
+    _startDownloadTokenLoop();
     if (!canAccessPortal(currentUser)) {
       alert('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.');
       logout();
@@ -1054,6 +1103,7 @@ function _idleLogout() {
   try { localStorage.setItem(_LOGOUT_REASON_KEY, 'inactivity'); } catch (e) {}
   fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
   setAuthToken('');
+  _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
   checkAuth();
@@ -1199,6 +1249,7 @@ async function portalLogin() {
       }
       currentUser = data.user;
       setAuthToken(data.access_token || '');
+      _startDownloadTokenLoop();
       localStorage.setItem('portal_user', JSON.stringify(data.user));
       try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
       _markActivity();
@@ -1228,6 +1279,7 @@ function logout() {
   try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
   if (getAuthToken()) fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
   setAuthToken('');
+  _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
   checkAuth();

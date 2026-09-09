@@ -12,7 +12,11 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob, still_on_dob_default, is_weak_new_password
 from helpers.audit import log_audit
-from helpers.session_auth import issue_token_for, bump_session_epoch, revoke_token, current_actor, device_secret_matches
+from helpers.session_auth import (
+    issue_token_for, bump_session_epoch, revoke_token, current_actor, device_secret_matches,
+    record_session, list_sessions, revoke_session, revoke_all_sessions, create_download_token,
+    actor_rank, actor_outranks, get_user_cached, DOWNLOAD_TOKEN_SECONDS,
+)
 
 router = APIRouter(prefix="/api", tags=["Auth"])
 
@@ -130,10 +134,10 @@ async def login(credentials: UserLogin, request: Request = None):
         )
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
     
-    return await build_session_payload(user, real_ip, "Login successful")
+    return await build_session_payload(user, real_ip, "Login successful", request, "password")
 
 
-async def build_session_payload(user: dict, real_ip: str, detail_prefix: str) -> dict:
+async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, request: Request = None, via: str = "password") -> dict:
     """Shared tail of every sign-in path (password / OTP / trusted device):
     strips secrets, applies the DOB-default password policy, writes the audit
     row and mints the signed session token the client must send back as
@@ -173,12 +177,15 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str) ->
     # forced to re-login whenever it changes (v213.139).
     policy = await _load_or_init_session_policy()
 
+    token = await issue_token_for(employee_id)
+    await record_session(token, request, via)
+
     return {
         "user": user,
         "message": "Login successful",
         "must_change_password": must_change,
         "session_policy": policy,
-        "access_token": await issue_token_for(employee_id),
+        "access_token": token,
         "token_type": "bearer",
     }
 
@@ -211,7 +218,7 @@ async def device_login(req: DeviceLoginRequest, request: Request):
         await log_audit(employee_id=eid, action="login_blocked", details="Account is disabled (device login)", ip_address=real_ip)
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
     await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}})
-    return await build_session_payload(user, real_ip, "Login successful via trusted device")
+    return await build_session_payload(user, real_ip, "Login successful via trusted device", request, "biometric")
 
 
 @router.post("/auth/logout")
@@ -227,6 +234,94 @@ async def logout(request: Request):
 async def whoami(request: Request):
     actor = current_actor(request)
     return {"employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"), "is_admin": bool(actor.get("is_admin"))}
+
+
+# ── Short-lived download links ────────────────────────────────────────────
+class DownloadTokenRequest(BaseModel):
+    path_prefix: Optional[str] = "/api/"
+
+
+@router.post("/auth/download-token")
+async def mint_download_token(req: DownloadTokenRequest, request: Request):
+    """5-minute, GET-only token for browser/OS-opened downloads (PDF/Excel).
+    Accepted ONLY as `?_tk=` on paths under `path_prefix`; never as a session."""
+    claims = getattr(request.state, "auth_claims", None) or {}
+    prefix = (req.path_prefix or "/api/").strip()
+    if not prefix.startswith("/api/"):
+        raise HTTPException(status_code=400, detail="path_prefix must start with /api/")
+    return {"download_token": create_download_token(claims, prefix), "expires_in": DOWNLOAD_TOKEN_SECONDS, "path_prefix": prefix}
+
+
+# ── Active sessions ───────────────────────────────────────────────────────
+def _with_current(rows: list, sid: str) -> list:
+    for r in rows:
+        r["current"] = (r.get("sid") == sid)
+    return rows
+
+
+@router.get("/auth/sessions")
+async def my_sessions(request: Request):
+    actor = current_actor(request)
+    sid = (getattr(request.state, "auth_claims", None) or {}).get("sid", "")
+    return {"sessions": _with_current(await list_sessions(actor["employee_id"]), sid), "current_sid": sid}
+
+
+@router.post("/auth/sessions/revoke-others")
+async def revoke_other_sessions(request: Request):
+    actor = current_actor(request)
+    sid = (getattr(request.state, "auth_claims", None) or {}).get("sid", "")
+    n = await revoke_all_sessions(actor["employee_id"], except_sid=sid)
+    await log_audit(employee_id=actor["employee_id"], action="sessions_revoked", details=f"Signed out {n} other device(s)", ip_address=request.headers.get("x-forwarded-for", request.client.host if request.client else ""))
+    return {"success": True, "revoked": n}
+
+
+@router.post("/auth/sessions/{sid}/revoke")
+async def revoke_one_session(sid: str, request: Request):
+    actor = current_actor(request)
+    doc = await db.sessions.find_one({"sid": sid}, {"_id": 0, "employee_id": 1, "device_label": 1})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if doc["employee_id"] != actor["employee_id"] and not _can_manage_sessions_of(actor, await get_user_cached(doc["employee_id"])):
+        raise HTTPException(status_code=403, detail="You can only sign out your own sessions")
+    await revoke_session(sid)
+    await log_audit(employee_id=actor["employee_id"], action="session_revoked", details=f"Signed out session {sid[:8]} ({doc.get('device_label','')}) of {doc['employee_id']}", ip_address=request.headers.get("x-forwarded-for", request.client.host if request.client else ""))
+    return {"success": True}
+
+
+def _can_manage_sessions_of(actor: dict, target: Optional[dict]) -> bool:
+    """HR / SuperAdmin / is_admin may sign anyone out (except a SuperAdmin account
+    unless they are one themselves); other management may sign out staff they outrank."""
+    role = (actor.get("role") or "").lower()
+    if actor_rank(actor) >= 1000 or role == "hr":
+        return (target or {}).get("role", "").lower() != "superadmin" or actor_rank(actor) >= 1000
+    return actor_outranks(actor, target)
+
+
+@router.get("/auth/sessions/of/{employee_id}")
+async def sessions_of(employee_id: str, request: Request):
+    actor = current_actor(request)
+    target = await get_user_cached(employee_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if not _can_manage_sessions_of(actor, target):
+        raise HTTPException(status_code=403, detail="You are not allowed to view this employee's sessions")
+    return {"employee_id": employee_id, "name": target.get("name"), "sessions": await list_sessions(employee_id)}
+
+
+@router.post("/auth/sessions/of/{employee_id}/revoke-all")
+async def revoke_all_of(employee_id: str, request: Request):
+    """Force sign-out everywhere (lost phone / offboarding): bumps the user's
+    session epoch so EVERY token dies immediately, and closes the session rows."""
+    actor = current_actor(request)
+    target = await get_user_cached(employee_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if not _can_manage_sessions_of(actor, target):
+        raise HTTPException(status_code=403, detail="You are not allowed to sign out this employee")
+    n = await revoke_all_sessions(employee_id)
+    await bump_session_epoch(employee_id)
+    await log_audit(employee_id=actor["employee_id"], action="sessions_force_signout", details=f"Force signed out {employee_id} ({target.get('name','')}) everywhere — {n} session(s)", ip_address=request.headers.get("x-forwarded-for", request.client.host if request.client else ""))
+    return {"success": True, "revoked": n}
 
 
 # ---------------------------------------------------------------------------
@@ -520,7 +615,7 @@ Nishka One System
     }
 
 @router.post("/password/change")
-async def change_password(request: PasswordChangeRequest):
+async def change_password(request: PasswordChangeRequest, http_request: Request = None):
     """User changes their own password"""
     user = await db.users.find_one({"employee_id": request.employee_id})
     if not user:
@@ -560,11 +655,13 @@ async def change_password(request: PasswordChangeRequest):
     )
     # Sign out every other session of this user; hand the caller a fresh token.
     await bump_session_epoch(request.employee_id)
+    fresh = await issue_token_for(request.employee_id)
+    await record_session(fresh, http_request, "password-change")
     
     return {
         "success": True,
         "message": "Password changed successfully",
-        "access_token": await issue_token_for(request.employee_id),
+        "access_token": fresh,
         "token_type": "bearer",
     }
 

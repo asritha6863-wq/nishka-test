@@ -3,10 +3,118 @@
 // Data comes from the security_events collection via
 // GET /api/security/screenshot-attempts.
 var _secLog = { q: '', method: '', platform: '', date_from: '', date_to: '', branch: '' };
+var _secTab = 'screenshots'; // 'screenshots' | 'blocked'
+var _secBlocked = { q: '', days: 30 };
 
 async function renderSecurityLog(c) {
-  c.innerHTML = '<div class="card"><h3 style="color:#EF4444;margin:0 0 4px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><p style="color:#888;font-size:13px;margin:0">Loading screenshot attempts…</p></div>';
-  await secLogLoad(c);
+  c.innerHTML = '<div class="card"><h3 style="color:#EF4444;margin:0 0 4px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><p style="color:#888;font-size:13px;margin:0">Loading…</p></div>';
+  if (_secTab === 'blocked') await secBlockedLoad(c); else await secLogLoad(c);
+}
+
+// ── Tabs: Screenshot Attempts | Blocked Attempts (identity gate) ──────────
+function secTabsHtml() {
+  var n = (window._secBlockedSummary && window._secBlockedSummary.last_24h) || 0;
+  var tab = function (key, label, testid, badge) {
+    var on = _secTab === key;
+    return '<button data-testid="' + testid + '" onclick="secSwitchTab(\'' + key + '\')" style="border:none;cursor:pointer;padding:9px 16px;border-radius:8px 8px 0 0;font-weight:700;font-size:13px;' + (on ? 'background:#fff;color:#B91C1C;border:1px solid #FCA5A5;border-bottom:none' : 'background:transparent;color:#64748B') + '">' + label + (badge ? ' <span style="background:#EF4444;color:#fff;border-radius:999px;font-size:10px;padding:1px 7px;margin-left:4px" data-testid="sec-blocked-tab-badge">' + badge + '</span>' : '') + '</button>';
+  };
+  return '<div style="display:flex;gap:4px;border-bottom:1px solid #FCA5A5;margin-bottom:14px;padding:0 6px" data-testid="sec-tabs">'
+    + tab('screenshots', '<i class="fas fa-camera" style="margin-right:6px"></i>Screenshot Attempts', 'sec-tab-screenshots', 0)
+    + tab('blocked', '<i class="fas fa-user-secret" style="margin-right:6px"></i>Blocked Attempts', 'sec-tab-blocked', n)
+    + '</div>';
+}
+function secSwitchTab(key) {
+  _secTab = key;
+  renderSecurityLog(document.getElementById('content'));
+}
+async function secBlockedSummary() {
+  try { var r = await fetch(API + '/security/blocked-attempts/summary'); window._secBlockedSummary = r.ok ? await r.json() : null; } catch (e) { window._secBlockedSummary = null; }
+}
+
+async function secBlockedLoad(c) {
+  var params = new URLSearchParams();
+  params.set('limit', '500');
+  params.set('days', String(_secBlocked.days || 30));
+  if (_secBlocked.q) params.set('q', _secBlocked.q);
+  var d;
+  try {
+    var res = await fetch(API + '/security/blocked-attempts?' + params.toString());
+    if (res.status === 403) { c.innerHTML = '<div class="card"><h3 style="color:#EF4444">Security Log</h3><p style="color:#B91C1C">You do not have access to security events.</p></div>'; return; }
+    d = await res.json();
+  } catch (e) { c.innerHTML = '<div class="card"><p style="color:red">Error: ' + secLogEsc(e.message) + '</p></div>'; return; }
+  window._secBlockedSummary = { last_24h: d.last_24h || 0, total_all: d.total_all || 0 };
+  c.innerHTML = secBlockedHtml(d);
+}
+
+function secBlockedHtml(d) {
+  var rows = d.attempts || [];
+  var offenders = d.offenders || [];
+  var h = '<div class="card" data-testid="sec-blocked-page" style="border-left:4px solid #EF4444">' + secTabsHtml();
+  h += '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:6px">';
+  h += '<div><h3 style="color:#EF4444;margin:0 0 2px"><i class="fas fa-user-secret" style="margin-right:6px"></i>Blocked Impersonation Attempts</h3><div style="font-size:12px;color:#888">Requests the session gate refused because the caller claimed <b>someone else\'s identity</b> (requested_by / employee_id ≠ signed-in user). <b>' + (d.total_all || 0) + '</b> total · <b style="color:#EF4444">' + (d.last_24h || 0) + '</b> in last 24h.</div></div>';
+  h += '<button class="btn" onclick="secBlockedExport()" data-testid="sec-blocked-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';
+  h += '</div>';
+  // per-person counts
+  if (offenders.length) {
+    h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0" data-testid="sec-blocked-offenders">';
+    offenders.slice(0, 12).forEach(function (o, i) {
+      var hot = o.count >= 5;
+      h += '<span data-testid="sec-blocked-offender-' + i + '" onclick="secBlockedFilterPerson(\'' + secLogEsc(o.employee_id) + '\')" title="Filter to this person" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;background:' + (hot ? '#FEE2E2' : '#F8FAFC') + ';border:1px solid ' + (hot ? '#FCA5A5' : '#E2E8F0') + ';border-radius:999px;padding:5px 12px;font-size:12px">'
+        + '<b style="color:#0F172A">' + secLogEsc(o.name || 'Unknown') + '</b><span style="color:#64748B">' + secLogEsc(o.employee_id) + (o.role ? ' · ' + secLogEsc(o.role) : '') + '</span>'
+        + '<span style="background:#EF4444;color:#fff;border-radius:999px;font-size:11px;font-weight:800;padding:1px 8px">' + o.count + '</span></span>';
+    });
+    h += '</div>';
+  }
+  // filters
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:12px 0;padding:12px;background:#F8FAFC;border-radius:8px">';
+  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">Search (staff / ID / URL / claimed ID)</label><input id="sec-blocked-q" data-testid="sec-blocked-q" value="' + secLogEsc(_secBlocked.q) + '" placeholder="Name, ID or path…" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;width:240px"></div>';
+  h += '<div><label style="display:block;font-size:11px;color:#666;font-weight:600;margin-bottom:3px">Period</label><select id="sec-blocked-days" data-testid="sec-blocked-days" style="padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px">' + [1, 7, 30, 90, 365].map(function (n) { return '<option value="' + n + '"' + (String(_secBlocked.days) === String(n) ? ' selected' : '') + '>Last ' + (n === 1 ? '24 hours' : n + ' days') + '</option>'; }).join('') + '</select></div>';
+  h += '<button class="btn btn-primary" onclick="secBlockedApply()" data-testid="sec-blocked-apply">Apply</button>';
+  h += '<button class="btn" onclick="secBlockedClear()" data-testid="sec-blocked-clear" style="background:#E2E8F0">Clear</button>';
+  h += '</div>';
+  // table
+  h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="sec-blocked-table">';
+  h += '<thead><tr style="background:#FEF2F2;color:#991B1B;text-align:left"><th style="padding:8px 10px">When (GST)</th><th style="padding:8px 10px">Who</th><th style="padding:8px 10px">Tried to act as</th><th style="padding:8px 10px">Request</th><th style="padding:8px 10px">Device</th><th style="padding:8px 10px">IP</th></tr></thead><tbody>';
+  if (!rows.length) {
+    h += '<tr><td colspan="6" style="padding:20px;text-align:center;color:#94A3B8" data-testid="sec-blocked-empty">No blocked impersonation attempts in this period.</td></tr>';
+  } else {
+    rows.forEach(function (r, i) {
+      var claimed = r.claimed_value ? ('<b>' + secLogEsc(r.claimed_value) + '</b>' + (r.claimed_name ? ' <span style="color:#64748B">' + secLogEsc(r.claimed_name) + (r.claimed_role ? ' · ' + secLogEsc(r.claimed_role) : '') + '</span>' : '') + '<div style="font-size:11px;color:#94A3B8">via <code>' + secLogEsc(r.claimed_key || '') + '</code></div>') : '<span style="color:#94A3B8">' + secLogEsc(r.reason || '—') + '</span>';
+      h += '<tr data-testid="sec-blocked-row-' + i + '" style="border-top:1px solid #F1F5F9">';
+      h += '<td style="padding:8px 10px;white-space:nowrap">' + secLogFmt(r.at) + '</td>';
+      h += '<td style="padding:8px 10px"><b>' + secLogEsc(r.name || 'Unknown') + '</b><div style="font-size:11px;color:#64748B">' + secLogEsc(r.employee_id || '—') + (r.role ? ' · ' + secLogEsc(r.role) : '') + '</div></td>';
+      h += '<td style="padding:8px 10px">' + claimed + '</td>';
+      h += '<td style="padding:8px 10px;font-size:12px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + secLogEsc((r.method || '') + ' ' + (r.path || '') + (r.query ? '?' + r.query : '')) + '"><span style="background:#F1F5F9;border-radius:4px;padding:1px 6px;font-weight:700;font-size:11px;margin-right:6px">' + secLogEsc(r.method || '') + '</span>' + secLogEsc(r.path || '') + '</td>';
+      h += '<td style="padding:8px 10px;color:#475569;font-size:12px">' + secLogEsc(r.device_label || r.platform || '—') + '</td>';
+      h += '<td style="padding:8px 10px;color:#64748B;font-size:12px">' + secLogEsc(r.ip || '—') + '</td>';
+      h += '</tr>';
+    });
+  }
+  h += '</tbody></table></div>';
+  h += '<div style="font-size:11px;color:#94A3B8;margin-top:10px">Showing ' + rows.length + ' event(s). Every request must carry a signed session; when the identity in the request (e.g. <code>employee_id</code>) is not the signed-in user and the caller does not outrank that person, the request is refused with 403 and logged here. A handful from one person can be a stale tab; a stream from one account is worth a conversation.</div>';
+  h += '</div>';
+  window._secBlockedRows = rows;
+  return h;
+}
+function secBlockedApply() {
+  _secBlocked.q = (document.getElementById('sec-blocked-q') || {}).value || '';
+  _secBlocked.days = parseInt((document.getElementById('sec-blocked-days') || {}).value || '30', 10) || 30;
+  secBlockedLoad(document.getElementById('content'));
+}
+function secBlockedClear() { _secBlocked = { q: '', days: 30 }; secBlockedLoad(document.getElementById('content')); }
+function secBlockedFilterPerson(eid) { _secBlocked.q = eid; secBlockedLoad(document.getElementById('content')); }
+function secBlockedExport() {
+  var rows = window._secBlockedRows || [];
+  if (!rows.length) { alert('Nothing to export.'); return; }
+  var headers = ['When (GST)', 'Staff', 'Employee ID', 'Role', 'Claimed ID', 'Claimed Name', 'Via param', 'Method', 'Path', 'Query', 'Device', 'IP'];
+  var esc = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+  var lines = [headers.join(',')].concat(rows.map(function (r) { return [esc(secLogFmt(r.at)), esc(r.name), esc(r.employee_id), esc(r.role), esc(r.claimed_value), esc(r.claimed_name), esc(r.claimed_key), esc(r.method), esc(r.path), esc(r.query), esc(r.device_label || r.platform), esc(r.ip)].join(','); }));
+  var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = 'blocked-attempts-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 }
 
 async function secLogLoad(c) {
@@ -30,7 +138,8 @@ async function secLogLoad(c) {
   try { var cr = await fetch(API + '/security/config'); window._secCfg = cr.ok ? await cr.json() : {}; } catch (e) { window._secCfg = {}; }
   try { var orr = await fetch(API + '/security/repeat-offenders?employee_id=' + encodeURIComponent(eid)); window._secOff = orr.ok ? await orr.json() : { offenders: [] }; } catch (e) { window._secOff = { offenders: [] }; }
   try { var tr = await fetch(API + '/security/attempt-trends?employee_id=' + encodeURIComponent(eid) + '&weeks=6'); window._secTrends = tr.ok ? await tr.json() : null; } catch (e) { window._secTrends = null; }
-  c.innerHTML = secLogHtml(d);
+  await secBlockedSummary();
+  c.innerHTML = secTabsHtml() + secLogHtml(d);
 }
 
 function secLogIsAdmin() {

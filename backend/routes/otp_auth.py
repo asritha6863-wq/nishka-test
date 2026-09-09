@@ -232,4 +232,4 @@ async def verify_otp(body: OtpVerify, request: Request = None):
         raise HTTPException(403, "Your account has been disabled. Please contact your administrator.")
 
     from routes.auth import build_session_payload
-    return await build_session_payload(user, _client_ip(request), "Login successful via mobile OTP")
+    return await build_session_payload(user, _client_ip(request), "Login successful via mobile OTP", request, "otp")

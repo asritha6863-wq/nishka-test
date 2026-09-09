@@ -3,7 +3,7 @@ import { AppState, Platform, View, Text, StyleSheet } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuthStore } from '../store/authStore';
-import { api } from '../services/api';
+import { api, refreshDownloadToken } from '../services/api';
 import { setPendingLogoutReason } from '../services/logoutReason';
 import { onUnauthorized } from '../services/authEvents';
 
@@ -54,6 +54,8 @@ export function SessionGuard() {
     if (checkingRef.current) return;
     checkingRef.current = true;
     try {
+      // 0) Keep a fresh 5-minute download token ready for PDF/Excel links.
+      refreshDownloadToken().catch(() => {});
       // 1) Idle timeout (uses persisted last-activity; falls back to storage).
       let la = useAuthStore.getState().lastActivityAt;
       if (la == null) {

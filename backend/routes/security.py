@@ -389,3 +389,60 @@ async def list_screenshot_attempts(
     return {"attempts": rows, "total": len(rows), "total_all": total_all, "last_24h": len(recent),
             "methods": sorted([m for m in methods if m]),
             "platforms": sorted([p for p in platforms if p])}
+
+
+# ── Blocked impersonation attempts (identity gate 403s) ──────────────────
+@router.get("/blocked-attempts")
+async def list_blocked_attempts(
+    request: Request,
+    q: str = Query("", description="name / id / path search"),
+    days: int = Query(30, ge=1, le=365),
+    limit: int = Query(300, ge=1, le=2000),
+):
+    """Requests the session gate refused because the caller claimed another
+    identity (requested_by / employee_id ≠ signed-in user). Admin + leadership."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed to view the Security Log")
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    query: dict = {"type": "identity_mismatch", "at": {"$gte": since}}
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        query["$or"] = [{"name": rx}, {"employee_id": rx}, {"path": rx}, {"claimed_value": rx}]
+    rows = await db[EVENTS_COL].find(query, {"_id": 0}).sort("at", -1).limit(limit).to_list(limit)
+    ids = {r.get("claimed_value") for r in rows if r.get("claimed_value")} | {r.get("employee_id") for r in rows if r.get("employee_id")}
+    names = {}
+    if ids:
+        async for u in db["users"].find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}):
+            names[u["employee_id"]] = u
+    for r in rows:
+        cu = names.get(r.get("claimed_value") or "")
+        r["claimed_name"] = (cu or {}).get("name", "")
+        r["claimed_role"] = (cu or {}).get("role", "")
+        if not r.get("name"):
+            r["name"] = (names.get(r.get("employee_id") or "") or {}).get("name", "")
+    offenders: dict = {}
+    for r in rows:
+        k = r.get("employee_id") or "?"
+        o = offenders.setdefault(k, {"employee_id": k, "name": r.get("name") or "", "role": r.get("role") or "", "count": 0, "last_at": r.get("at")})
+        o["count"] += 1
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    total_all = await db[EVENTS_COL].count_documents({"type": "identity_mismatch"})
+    last_24h = await db[EVENTS_COL].count_documents({"type": "identity_mismatch", "at": {"$gte": day_ago}})
+    return {
+        "attempts": rows, "total": len(rows), "total_all": total_all, "last_24h": last_24h, "days": days,
+        "offenders": sorted(offenders.values(), key=lambda o: -o["count"]),
+    }
+
+
+@router.get("/blocked-attempts/summary")
+async def blocked_attempts_summary(request: Request):
+    """Tiny payload for the portal menu badge."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    return {
+        "last_24h": await db[EVENTS_COL].count_documents({"type": "identity_mismatch", "at": {"$gte": day_ago}}),
+        "total_all": await db[EVENTS_COL].count_documents({"type": "identity_mismatch"}),
+    }

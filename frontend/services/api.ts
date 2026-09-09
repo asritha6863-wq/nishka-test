@@ -1,5 +1,6 @@
 import axios from 'axios';
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 import { getToken, getTokenSync, setToken, clearToken } from './authToken';
 import { emitUnauthorized } from './authEvents';
 
@@ -115,6 +116,7 @@ api.interceptors.response.use(
     const code = error?.response?.data?.code;
     if (status === 401 && !isAuthEndpoint(error?.config?.url) && SESSION_CODES.includes(code)) {
       clearToken();
+      clearDownloadToken();
       emitUnauthorized(code);
     }
     return Promise.reject(error);
@@ -149,12 +151,59 @@ if (typeof globalThis.fetch === 'function' && !(globalThis as any).__nishkaFetch
   }) as any;
 }
 
-// For links the browser/OS opens itself (PDF / Excel downloads via window.open
-// or Linking.openURL) headers can't be attached — carry the token as `_tk`.
+// Device label for the Active Sessions screen (sent with every request; the
+// server only records it at sign-in).
+const deviceLabel = (() => {
+  try {
+    if (Platform.OS === 'web') {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome/.test(ua) ? 'Chrome' : /Firefox/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : 'Browser';
+      const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : '';
+      return `Nishka One web · ${browser}${os ? ' on ' + os : ''}`;
+    }
+    const name = (Constants as any)?.deviceName || '';
+    return `Nishka One app · ${name || (Platform.OS === 'ios' ? 'iPhone' : 'Android phone')}`;
+  } catch { return 'Nishka One app'; }
+})();
+api.defaults.headers.common['X-Device-Label'] = deviceLabel;
+api.defaults.headers.common['X-Device-Platform'] = Platform.OS;
+
+// ── Short-lived download links ──────────────────────────────────────────
+// Browser/OS-opened downloads (window.open / Linking.openURL) can't carry a
+// header, so they use a 5-minute, GET-only download token (`?_tk=`) that is
+// refreshed in the background while the app is open. The real session token
+// never appears in a URL.
+let dlToken: string | null = null;
+let dlTokenAt = 0;
+let dlRefreshing: Promise<void> | null = null;
+const DL_REFRESH_MS = 4 * 60 * 1000;
+
+export const refreshDownloadToken = async (force = false): Promise<void> => {
+  if (!force && dlToken && Date.now() - dlTokenAt < DL_REFRESH_MS) return;
+  if (dlRefreshing) return dlRefreshing;
+  dlRefreshing = (async () => {
+    try {
+      if (!(getTokenSync() || (await getToken()))) return;
+      const r = await api.post('/auth/download-token', { path_prefix: '/api/' }, { timeout: 10000 });
+      if (r.data?.download_token) { dlToken = r.data.download_token; dlTokenAt = Date.now(); }
+    } catch {} finally { dlRefreshing = null; }
+  })();
+  return dlRefreshing;
+};
+export const clearDownloadToken = () => { dlToken = null; dlTokenAt = 0; };
+
 export const authedUrl = (url: string): string => {
-  const token = getTokenSync();
-  if (!token) return url;
-  return url + (url.includes('?') ? '&' : '?') + '_tk=' + encodeURIComponent(token);
+  if (!dlToken || Date.now() - dlTokenAt > 5 * 60 * 1000) { refreshDownloadToken(true); }
+  if (!dlToken) return url;
+  return url + (url.includes('?') ? '&' : '?') + '_tk=' + encodeURIComponent(dlToken);
+};
+
+export const sessionAPI = {
+  list: () => api.get('/auth/sessions'),
+  revoke: (sid: string) => api.post(`/auth/sessions/${sid}/revoke`),
+  revokeOthers: () => api.post('/auth/sessions/revoke-others'),
+  listOf: (employee_id: string) => api.get(`/auth/sessions/of/${employee_id}`),
+  revokeAllOf: (employee_id: string) => api.post(`/auth/sessions/of/${employee_id}/revoke-all`),
 };
 
 // Health check function
