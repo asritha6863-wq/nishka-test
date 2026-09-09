@@ -55,7 +55,8 @@ function secLocksHtml() {
   var devs = L.new_devices || [];
   var st = L.settings || {};
   var admin = secLogIsAdmin();
-  var h = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0" data-testid="sec-locks-panel">';
+  var geos = L.geo_flags || [];
+  var h = '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:12px 0" data-testid="sec-locks-panel">';
   // auto-locks
   h += '<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;padding:12px">';
   h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#9A3412"><i class="fas fa-lock" style="margin-right:6px"></i>Auto-locked accounts</b><span style="font-size:11px;color:#9A3412">rule: ' + (st.impersonation_max_attempts || 10) + ' blocked in ' + (st.impersonation_window_minutes || 60) + ' min → ' + (st.impersonation_lock_minutes || 30) + ' min lock + HR notified</span></div>';
@@ -80,6 +81,22 @@ function secLocksHtml() {
     devs.slice(0, 40).forEach(function (d, i) {
       var wa = d.whatsapp === 'sent' ? '<span style="color:#15803D">WA sent</span>' : d.whatsapp === 'suppressed' ? '<span style="color:#B45309">WA suppressed (preview)</span>' : '<span style="color:#B91C1C">' + secLogEsc(d.whatsapp || '') + '</span>';
       h += '<div data-testid="sec-newdev-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #E0F2FE"><b>' + secLogEsc(d.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(d.employee_id) + '</span> · ' + secLogEsc(d.device_label || '—') + ' · ' + secLogEsc(d.ip || '—') + ' · ' + secGstFmt(d.at) + ' · ' + wa + '</div>';
+    });
+    h += '</div>';
+  }
+  h += '</div>';
+  // location flags
+  h += '<div style="background:#F0FDFA;border:1px solid #5EEAD4;border-radius:10px;padding:12px">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#0F766E"><i class="fas fa-location-dot" style="margin-right:6px"></i>Location flags</b><span style="font-size:11px;color:#0F766E">' + geos.length + ' in period · outside UAE / new city</span></div>';
+  if (!geos.length) {
+    h += '<div style="font-size:12px;color:#0F766E;margin-top:8px" data-testid="sec-geo-none">All sign-ins came from known UAE locations.</div>';
+  } else {
+    h += '<div style="max-height:170px;overflow-y:auto;margin-top:8px" data-testid="sec-geo-list">';
+    geos.slice(0, 40).forEach(function (g, i) {
+      var out = (g.geo_flags || []).indexOf('outside_uae') >= 0;
+      var geo = g.geo || {};
+      var place = [geo.city, geo.country].filter(function (x) { return x && x !== 'Unknown' && x !== 'Local'; }).join(', ') || 'unknown place';
+      h += '<div data-testid="sec-geo-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #CCFBF1"><span style="background:' + (out ? '#FEE2E2;color:#B91C1C' : '#E0F2FE;color:#075985') + ';border-radius:8px;padding:1px 7px;font-weight:700;font-size:10px;margin-right:6px">' + (out ? 'OUTSIDE UAE' : 'NEW CITY') + '</span><b>' + secLogEsc(g.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(g.employee_id) + '</span> · ' + secLogEsc(place) + ' · ' + secLogEsc(g.device_label || '—') + ' · ' + secGstFmt(g.at) + '</div>';
     });
     h += '</div>';
   }

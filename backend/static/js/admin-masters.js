@@ -564,7 +564,14 @@ async function renderPasswordManagement(c) {
     });
 
     html += '</table></div></div>';
+    // pt.249 — lockout rules (incl. Impersonation Auto-Lock) are tunable right here for admins
+    if (currentUser && (currentUser.is_admin || String(currentUser.role||'').toLowerCase() === 'superadmin')) {
+      html += '<div class="card" style="margin-top:20px;border-left:4px solid #DC3545" id="lockout-settings-card" data-testid="pm-lockout-card"><h3 style="color:#DC3545;margin:0 0 8px"><i class="fas fa-user-lock" style="margin-right:6px"></i>Account Lockout Rules</h3>';
+      html += '<p style="color:#666;font-size:13px;margin:0 0 12px">Failed-password lockout and the <b>Impersonation Auto-Lock</b> (blocked attempts to act as another user). Changes apply immediately.</p>';
+      html += '<div id="lockout-fields"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
+    }
     c.innerHTML = html;
+    if (document.getElementById('lockout-fields') && typeof loadLockoutSettings === 'function') loadLockoutSettings();
 
     window._pwdErr = function(d) {
       if (!d) return 'Request failed';

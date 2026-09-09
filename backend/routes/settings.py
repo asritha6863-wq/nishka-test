@@ -147,26 +147,58 @@ DEFAULT_LOCKOUT_SETTINGS = {
     "max_attempts": 3,
     "lockout_window_hours": 1,
     "auto_unlock_hours": 0,
-    "security_alert_threshold": 5
+    "security_alert_threshold": 5,
+    # pt.249 — impersonation auto-lock (identity gate): N blocked attempts in W minutes → lock L minutes
+    "impersonation_lock_enabled": True,
+    "impersonation_max_attempts": 10,
+    "impersonation_window_minutes": 60,
+    "impersonation_lock_minutes": 30,
 }
+
+# (key, min, max) — anything outside is rejected so a typo can't disable protection
+_LOCKOUT_INT_RANGES = {
+    "max_attempts": (1, 20), "lockout_window_hours": (1, 72), "auto_unlock_hours": (0, 72), "security_alert_threshold": (1, 50),
+    "impersonation_max_attempts": (3, 100), "impersonation_window_minutes": (5, 1440), "impersonation_lock_minutes": (5, 1440),
+}
+
 
 @router.get("/settings/lockout")
 async def get_lockout_settings():
-    """Get current account lockout settings"""
+    """Get current account lockout settings (defaults filled in)"""
     settings = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0})
-    if settings:
-        return settings.get("config", DEFAULT_LOCKOUT_SETTINGS)
-    return DEFAULT_LOCKOUT_SETTINGS
+    return {**DEFAULT_LOCKOUT_SETTINGS, **((settings or {}).get("config") or {})}
+
 
 @router.put("/settings/lockout")
-async def update_lockout_settings(config: dict):
-    """Update account lockout settings"""
+async def update_lockout_settings(config: dict, request: Request):
+    """Update account lockout settings — SuperAdmin / admins only."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    if actor_rank(actor) < 1000:
+        raise HTTPException(status_code=403, detail="Only a SuperAdmin can change lockout rules")
+    clean = {}
+    for key, (lo, hi) in _LOCKOUT_INT_RANGES.items():
+        if key in config:
+            try:
+                v = int(config[key])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"{key} must be a whole number")
+            if v < lo or v > hi:
+                raise HTTPException(status_code=400, detail=f"{key} must be between {lo} and {hi}")
+            clean[key] = v
+    if "impersonation_lock_enabled" in config:
+        clean["impersonation_lock_enabled"] = bool(config["impersonation_lock_enabled"])
+    existing = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0, "config": 1})
+    merged = {**DEFAULT_LOCKOUT_SETTINGS, **((existing or {}).get("config") or {}), **clean}
     await db.settings.update_one(
         {"setting_type": "lockout"},
-        {"$set": {"setting_type": "lockout", "config": config, "updated_at": datetime.utcnow()}},
+        {"$set": {"setting_type": "lockout", "config": merged, "updated_at": datetime.utcnow(), "updated_by": actor.get("employee_id")}},
         upsert=True
     )
-    return {"message": "Lockout settings updated successfully", "config": config}
+    from helpers.audit import log_audit
+    await log_audit(employee_id=actor.get("employee_id", ""), action="lockout_settings_updated",
+                    details="Lockout rules: " + ", ".join(f"{k}={v}" for k, v in clean.items()))
+    return {"message": "Lockout settings updated successfully", "config": merged}
 
 # ============ Password Policy (pt.142) ============
 

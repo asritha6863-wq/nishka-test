@@ -1005,8 +1005,26 @@ async function loadLockoutSettings() {
     html += '<input type="number" id="lockout-auto-unlock" value="'+(config.auto_unlock_hours||0)+'" min="0" max="72" style="width:100%;padding:8px;border:1px solid #FCA5A5;border-radius:6px;font-size:14px;font-weight:600">';
     html += '<span style="font-size:11px;color:#999">0 = manual unlock only by admin</span></div>';
     html += '</div>';
+    // pt.249 — Impersonation auto-lock (identity gate) rule
+    const imp = config.impersonation_lock_enabled !== false;
+    html += '<div data-testid="impersonation-lock-section" style="margin-top:18px;padding:14px;border:1px solid #FDBA74;background:#FFF7ED;border-radius:10px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
+    html += '<div><b style="color:#9A3412"><i class="fas fa-user-secret" style="margin-right:6px"></i>Impersonation Auto-Lock</b><div style="font-size:12px;color:#9A3412">When someone keeps sending requests as another user (blocked by the session gate), lock the account for a while, sign them out everywhere and notify HR. SuperAdmin accounts are never auto-locked.</div></div>';
+    html += '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#9A3412;cursor:pointer"><input type="checkbox" id="lockout-imp-enabled" data-testid="lockout-imp-enabled" '+(imp?'checked':'')+' style="width:18px;height:18px"> Enabled</label>';
+    html += '</div>';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-top:12px">';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Blocked attempts to trigger</label>';
+    html += '<input type="number" id="lockout-imp-attempts" data-testid="lockout-imp-attempts" value="'+(config.impersonation_max_attempts||10)+'" min="3" max="100" style="width:100%;padding:8px;border:1px solid #FDBA74;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">3 – 100 · default 10</span></div>';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Within (minutes)</label>';
+    html += '<input type="number" id="lockout-imp-window" data-testid="lockout-imp-window" value="'+(config.impersonation_window_minutes||60)+'" min="5" max="1440" style="width:100%;padding:8px;border:1px solid #FDBA74;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">5 – 1440 · default 60</span></div>';
+    html += '<div><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Lock for (minutes)</label>';
+    html += '<input type="number" id="lockout-imp-lock" data-testid="lockout-imp-lock" value="'+(config.impersonation_lock_minutes||30)+'" min="5" max="1440" style="width:100%;padding:8px;border:1px solid #FDBA74;border-radius:6px;font-size:14px;font-weight:600">';
+    html += '<span style="font-size:11px;color:#999">5 – 1440 · default 30 · HR can unlock earlier</span></div>';
+    html += '</div></div>';
     html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">';
-    html += '<button class="btn btn-primary" onclick="saveLockoutSettings()">Save Lockout Settings</button></div>';
+    html += '<button class="btn btn-primary" onclick="saveLockoutSettings()" data-testid="lockout-save-btn">Save Lockout Settings</button></div>';
     document.getElementById('lockout-fields').innerHTML = html;
   } catch(e) { document.getElementById('lockout-fields').innerHTML = '<p style="color:red">Error: '+e.message+'</p>'; }
 }
@@ -1016,12 +1034,16 @@ async function saveLockoutSettings() {
     max_attempts: parseInt(document.getElementById('lockout-max-attempts').value) || 3,
     lockout_window_hours: parseInt(document.getElementById('lockout-window-hours').value) || 1,
     security_alert_threshold: parseInt(document.getElementById('lockout-alert-threshold').value) || 5,
-    auto_unlock_hours: parseInt(document.getElementById('lockout-auto-unlock').value) || 0
+    auto_unlock_hours: parseInt(document.getElementById('lockout-auto-unlock').value) || 0,
+    impersonation_lock_enabled: !!(document.getElementById('lockout-imp-enabled')||{}).checked,
+    impersonation_max_attempts: parseInt((document.getElementById('lockout-imp-attempts')||{}).value) || 10,
+    impersonation_window_minutes: parseInt((document.getElementById('lockout-imp-window')||{}).value) || 60,
+    impersonation_lock_minutes: parseInt((document.getElementById('lockout-imp-lock')||{}).value) || 30
   };
   try {
     const res = await fetch(API+'/settings/lockout',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
     if(res.ok) { alert('Lockout settings saved!'); loadLockoutSettings(); }
-    else alert('Error saving settings');
+    else { const d = await res.json().catch(()=>({})); alert(d.detail || 'Error saving settings'); }
   } catch(e) { alert('Error: '+e.message); }
 }
 

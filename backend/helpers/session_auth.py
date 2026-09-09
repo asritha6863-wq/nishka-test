@@ -220,9 +220,8 @@ async def record_session(token: str, request: Optional[Request], via: str) -> No
             "ip": client_ip(request), "active": True, "new_device": bool(has_history and not known_device), **info,
         }
         await db.sessions.update_one({"sid": claims["sid"]}, {"$set": doc}, upsert=True)
-        if doc["new_device"]:
-            from helpers.security_alerts import notify_new_device
-            asyncio.create_task(notify_new_device(eid, doc))
+        from helpers.security_alerts import post_login_checks
+        asyncio.create_task(post_login_checks(eid, doc, known_device, has_history))
     except Exception as e:
         logger.warning(f"record_session failed: {e}")
 

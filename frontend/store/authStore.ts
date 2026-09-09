@@ -15,6 +15,7 @@ const OWNER_FULL_ACCESS_IDS = ['007'];
 interface User {
   id: string;
   employee_id: string;
+  is_admin?: boolean;
   name: string;
   display_name?: string;
   email: string;

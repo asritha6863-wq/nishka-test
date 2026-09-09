@@ -465,5 +465,53 @@ async def list_auto_locks(request: Request, days: int = Query(30, ge=1, le=365))
         current.append(u)
     history = await db[EVENTS_COL].find({"type": "auto_lock", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(200)
     new_devices = await db[EVENTS_COL].find({"type": "new_device_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300)
+    geo_flags = await db[EVENTS_COL].find({"type": "geo_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300)
     from helpers.security_alerts import impersonation_settings
-    return {"current": current, "history": history, "new_devices": new_devices, "settings": await impersonation_settings()}
+    return {"current": current, "history": history, "new_devices": new_devices, "geo_flags": geo_flags, "settings": await impersonation_settings()}
+
+
+@router.get("/today")
+async def security_today(request: Request):
+    """Compact 24h picture for the app dashboard card (admins / leadership):
+    blocked impersonation attempts, new-device sign-ins, location flags,
+    auto-locks, plus the latest few events for the expandable list."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    now = datetime.now(timezone.utc)
+    day_ago = (now - timedelta(days=1)).isoformat()
+    q24 = {"at": {"$gte": day_ago}}
+    blocked = await db[EVENTS_COL].find({"type": "identity_mismatch", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "claimed_value": 1, "claimed_name": 1, "path": 1, "at": 1}).sort("at", -1).to_list(2000)
+    people = {b.get("employee_id") for b in blocked}
+    new_dev = await db[EVENTS_COL].find({"type": "new_device_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "ip": 1, "geo": 1, "at": 1}).sort("at", -1).to_list(500)
+    geo = await db[EVENTS_COL].find({"type": "geo_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "geo": 1, "geo_flags": 1, "at": 1}).sort("at", -1).to_list(500)
+    locks24 = await db[EVENTS_COL].find({"type": "auto_lock", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "attempts": 1, "locked_until": 1, "at": 1}).sort("at", -1).to_list(200)
+    locks_now = await db["users"].count_documents({"locked_until": {"$gt": now}})
+    shots = await db[EVENTS_COL].count_documents({"type": "screenshot_attempt", **q24})
+    logins = await db["sessions"].count_documents({"created_at": {"$gte": now - timedelta(days=1)}})
+
+    def _place(g):
+        g = g or {}
+        return ", ".join([x for x in (g.get("city"), g.get("country")) if x and x not in ("Unknown", "Local")])
+
+    recent = []
+    for b in blocked[:6]:
+        recent.append({"kind": "blocked", "at": b["at"], "who": b.get("name") or b.get("employee_id"), "employee_id": b.get("employee_id"),
+                       "text": f"tried to act as {b.get('claimed_name') or b.get('claimed_value') or '?'}"})
+    for d in new_dev[:6]:
+        recent.append({"kind": "device", "at": d["at"], "who": d.get("name") or d.get("employee_id"), "employee_id": d.get("employee_id"),
+                       "text": f"new device · {d.get('device_label') or '?'}" + (f" · {_place(d.get('geo'))}" if _place(d.get('geo')) else "")})
+    for g in geo[:6]:
+        lab = "outside UAE" if "outside_uae" in (g.get("geo_flags") or []) else "new location"
+        recent.append({"kind": "geo", "at": g["at"], "who": g.get("name") or g.get("employee_id"), "employee_id": g.get("employee_id"),
+                       "text": f"{lab} · {_place(g.get('geo')) or 'unknown place'}"})
+    for l in locks24[:6]:
+        recent.append({"kind": "lock", "at": l["at"], "who": l.get("name") or l.get("employee_id"), "employee_id": l.get("employee_id"),
+                       "text": f"auto-locked after {l.get('attempts')} attempts"})
+    recent.sort(key=lambda r: r["at"], reverse=True)
+    return {
+        "blocked_24h": len(blocked), "blocked_people_24h": len(people), "new_devices_24h": len(new_dev),
+        "geo_flags_24h": len(geo), "outside_uae_24h": len([g for g in geo if "outside_uae" in (g.get("geo_flags") or [])]),
+        "locks_24h": len(locks24), "locks_now": locks_now, "screenshots_24h": shots, "logins_24h": logins,
+        "recent": recent[:10], "generated_at": now.isoformat(),
+    }

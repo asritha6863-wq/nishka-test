@@ -82,6 +82,7 @@ async def collect_stats(days: int = 7) -> dict:
         f["timestamp"] = f["timestamp"].isoformat() if isinstance(f.get("timestamp"), datetime) else f.get("timestamp")
 
     locks = await db.security_events.find({"type": "auto_lock", "at": {"$gte": since_iso}}, {"_id": 0}).sort("at", -1).to_list(200)
+    geo_flags = await db.security_events.find({"type": "geo_login", "at": {"$gte": since_iso}}, {"_id": 0}).sort("at", -1).to_list(500)
     screenshots = await db.security_events.count_documents({"type": "screenshot_attempt", "at": {"$gte": since_iso}})
     logins = await db.sessions.count_documents({"created_at": {"$gte": since}})
 
@@ -91,6 +92,8 @@ async def collect_stats(days: int = 7) -> dict:
         "new_devices": new_devices, "new_devices_total": len(new_devices),
         "force_signouts": force, "force_total": len([f for f in force if f["action"] == "sessions_force_signout"]),
         "revokes_total": len(force), "auto_locks": locks, "auto_locks_total": len(locks),
+        "geo_flags": geo_flags, "geo_flags_total": len(geo_flags),
+        "outside_uae_total": len([g for g in geo_flags if "outside_uae" in (g.get("geo_flags") or [])]),
         "screenshot_attempts": screenshots, "logins_total": logins,
     }
 
@@ -104,11 +107,13 @@ def _tile(label: str, value, color: str) -> str:
 def build_html(st: dict) -> tuple:
     subject = (f"[Nishka One Security] Weekly digest {st['from']}–{st['to']}: "
                f"{st['blocked_total']} blocked · {st['new_devices_total']} new devices · {st['force_total']} force sign-outs"
-               + (f" · {st['auto_locks_total']} auto-locks" if st['auto_locks_total'] else ""))
+               + (f" · {st['auto_locks_total']} auto-locks" if st['auto_locks_total'] else "")
+               + (f" · {st['geo_flags_total']} location flags" if st.get('geo_flags_total') else ""))
     tiles = ("<table style='border-collapse:separate;width:100%'><tr>"
              + _tile("Blocked attempts", st["blocked_total"], "#EF4444")
              + _tile("People involved", st["blocked_people"], "#F97316")
              + _tile("New devices", st["new_devices_total"], "#0EA5E9")
+             + _tile("Location flags", st.get("geo_flags_total", 0), "#0D9488")
              + _tile("Force sign-outs", st["force_total"], "#8B5CF6")
              + _tile("Auto-locks", st["auto_locks_total"], "#B91C1C")
              + "</tr></table>")
@@ -134,6 +139,15 @@ def build_html(st: dict) -> tuple:
         f'<tr style="background:{"#fff" if i % 2 else "#F9FAFB"}"><td style="padding:6px 10px">{_fmt(f.get("timestamp"))}</td>'
         f'<td style="padding:6px 10px">{_esc(f.get("employee_id"))}</td><td style="padding:6px 10px;color:#475569">{_esc(f.get("details") or f.get("action"))}</td></tr>'
         for i, f in enumerate(st["force_signouts"][:25]))
+    def _place(g):
+        g = g or {}
+        return ", ".join([x for x in (g.get("city"), g.get("country")) if x and x not in ("Unknown", "Local")]) or "unknown place"
+    geo_rows = "".join(
+        f'<tr style="background:{"#fff" if i % 2 else "#F9FAFB"}"><td style="padding:6px 10px">{_fmt(g.get("at"))}</td>'
+        f'<td style="padding:6px 10px"><b>{_esc(g.get("name") or "")}</b> <span style="color:#9CA3AF">{_esc(g.get("employee_id"))}</span></td>'
+        f'<td style="padding:6px 10px"><span style="background:{"#FEE2E2;color:#B91C1C" if "outside_uae" in (g.get("geo_flags") or []) else "#E0F2FE;color:#075985"};border-radius:10px;padding:2px 8px;font-weight:700">{"Outside UAE" if "outside_uae" in (g.get("geo_flags") or []) else "New city"}</span></td>'
+        f'<td style="padding:6px 10px">{_esc(_place(g.get("geo")))}</td><td style="padding:6px 10px;color:#6B7280">{_esc(g.get("device_label") or "—")} · {_esc(g.get("ip") or "—")}</td></tr>'
+        for i, g in enumerate(st.get("geo_flags", [])[:25]))
     lock_rows = "".join(
         f'<tr style="background:{"#fff" if i % 2 else "#F9FAFB"}"><td style="padding:6px 10px">{_fmt(l.get("at"))}</td>'
         f'<td style="padding:6px 10px"><b>{_esc(l.get("name") or "")}</b> <span style="color:#9CA3AF">{_esc(l.get("employee_id"))}</span></td>'
@@ -149,6 +163,8 @@ def build_html(st: dict) -> tuple:
     {table(["Who", "Blocked", "Tried to act as"], off_rows, "✅ Nobody tried to act as another user this week.")}
     <h3 style="margin:22px 0 8px;color:#0369A1">New-device sign-ins</h3>
     {table(["When", "Who", "Device", "IP"], dev_rows, "No sign-ins from previously unseen devices.")}
+    <h3 style="margin:22px 0 8px;color:#0F766E">Location flags — outside UAE / new city</h3>
+    {table(["When", "Who", "Flag", "Where", "Device · IP"], geo_rows, "All sign-ins came from known locations inside the UAE.")}
     <h3 style="margin:22px 0 8px;color:#6D28D9">Force sign-outs &amp; session revokes</h3>
     {table(["When", "By", "What"], force_rows, "No sessions were force-signed-out.")}
     <h3 style="margin:22px 0 8px;color:#B91C1C">Security auto-locks</h3>

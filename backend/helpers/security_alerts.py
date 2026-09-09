@@ -21,6 +21,8 @@ from helpers.notifications import create_notification
 logger = logging.getLogger(__name__)
 
 IMPERSONATION_DEFAULTS = {"impersonation_max_attempts": 10, "impersonation_window_minutes": 60, "impersonation_lock_minutes": 30}
+HOME_COUNTRY = "United Arab Emirates"
+_GEO_UNKNOWN = {"", "Unknown", "Local"}
 UAE = timezone(timedelta(hours=4))
 
 
@@ -34,14 +36,16 @@ def _fmt_uae(dt: Optional[datetime]) -> str:
 
 async def impersonation_settings() -> dict:
     doc = await db.settings.find_one({"setting_type": "lockout"}, {"_id": 0, "config": 1})
+    stored = (doc or {}).get("config") or {}
     cfg = dict(IMPERSONATION_DEFAULTS)
     for k in cfg:
         try:
-            v = int(((doc or {}).get("config") or {}).get(k) or 0)
+            v = int(stored.get(k) or 0)
             if v > 0:
                 cfg[k] = v
         except (TypeError, ValueError):
             pass
+    cfg["impersonation_lock_enabled"] = bool(stored.get("impersonation_lock_enabled", True))
     return cfg
 
 
@@ -70,39 +74,108 @@ async def _whatsapp(phone: str, text: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
-# ── New device sign-in ────────────────────────────────────────────────────
-async def notify_new_device(employee_id: str, session: dict) -> None:
-    """Runs as a background task right after the session row is written."""
+# ── Post-login checks: new device + location flags ───────────────────────
+async def resolve_geo(ip: str) -> dict:
+    """City/country for the sign-in IP (ip-api.com, 3s budget). Never raises."""
     try:
-        from helpers.email_settings import normalize_phone_intl
-        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "mobile_number": 1})
-        if not user:
+        from helpers.audit import resolve_ip_location
+        g = await resolve_ip_location(ip or "")
+        return {"city": g.get("city") or "", "country": g.get("country") or "", "region": g.get("region") or ""}
+    except Exception:
+        return {"city": "", "country": "", "region": ""}
+
+
+async def post_login_checks(employee_id: str, session: dict, known_device: bool, has_history: bool) -> None:
+    """Background task after the session row is written: resolve the location,
+    flag outside-UAE / new-city sign-ins, and nudge the owner ONCE (in-app +
+    WhatsApp) combining every flag of this login."""
+    try:
+        sid = session.get("sid")
+        geo = await resolve_geo(session.get("ip") or "")
+        flags = []
+        if has_history and not known_device:
+            flags.append("new_device")
+        country, city = geo.get("country") or "", geo.get("city") or ""
+        if country and country not in _GEO_UNKNOWN and country != HOME_COUNTRY:
+            flags.append("outside_uae")
+        if has_history and city and city not in _GEO_UNKNOWN and country not in _GEO_UNKNOWN:
+            seen_city = await db.sessions.count_documents({"employee_id": employee_id, "sid": {"$ne": sid}, "geo.city": city}) > 0
+            seen_any_geo = await db.sessions.count_documents({"employee_id": employee_id, "sid": {"$ne": sid}, "geo.city": {"$nin": ["", None, "Unknown", "Local"]}}) > 0
+            if seen_any_geo and not seen_city:
+                flags.append("new_city")
+        await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f != "new_device"], "flags": flags}})
+        if not flags:
             return
-        when = _fmt_uae(session.get("created_at") if isinstance(session.get("created_at"), datetime) else datetime.now(timezone.utc))
-        device = session.get("device_label") or "an unknown device"
-        ip = session.get("ip") or "unknown IP"
-        first = (user.get("name") or "").split(" ")[0].title() or "Hi"
-        text = (f"Nishka One security: Hi {first}, your account ({employee_id}) just signed in from a NEW device — "
-                f"{device} · {ip} · {when} GST. If this was you, no action needed. "
-                f"If not: open Profile → Active Sessions in the app, tap Sign out on that device, then change your password or contact HR.")
+        session = {**session, "geo": geo}
+        await _notify_owner_flags(employee_id, session, flags)
+    except Exception as e:
+        logger.warning(f"[security-alert] post-login checks failed: {e}")
+
+
+def _place(session: dict) -> str:
+    g = session.get("geo") or {}
+    bits = [b for b in (g.get("city"), g.get("country")) if b and b not in _GEO_UNKNOWN]
+    return ", ".join(bits) if bits else "unknown location"
+
+
+async def _notify_owner_flags(employee_id: str, session: dict, flags: list) -> None:
+    from helpers.email_settings import normalize_phone_intl
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "mobile_number": 1})
+    if not user:
+        return
+    when = _fmt_uae(session.get("created_at") if isinstance(session.get("created_at"), datetime) else datetime.now(timezone.utc))
+    device = session.get("device_label") or "an unknown device"
+    ip = session.get("ip") or "unknown IP"
+    place = _place(session)
+    first = (user.get("name") or "").split(" ")[0].title() or "Hi"
+    reasons = []
+    if "new_device" in flags:
+        reasons.append("a NEW device")
+    if "outside_uae" in flags:
+        reasons.append(f"OUTSIDE the UAE ({place})")
+    elif "new_city" in flags:
+        reasons.append(f"a new location ({place})")
+    why = " and ".join(reasons)
+    title = "New device signed in to your account" if flags == ["new_device"] else ("Sign-in from outside the UAE" if "outside_uae" in flags else "Sign-in from a new location")
+    text = (f"Nishka One security: Hi {first}, your account ({employee_id}) just signed in from {why} — "
+            f"{device} · {ip} · {when} GST. If this was you, no action needed. "
+            f"If not: open Profile → Active Sessions in the app, tap Sign out on that device, then change your password or contact HR.")
+    # A traveller signing in repeatedly from the same foreign city gets ONE nudge per 24h.
+    deduped = False
+    if "new_device" not in flags:
+        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        deduped = await db.security_events.count_documents({
+            "type": "geo_login", "employee_id": employee_id, "at": {"$gte": day_ago},
+            "geo.city": (session.get("geo") or {}).get("city", ""), "whatsapp": {"$nin": ["deduped"]},
+        }) > 0
+    if deduped:
+        wa = "deduped"
+    else:
         await create_notification(
-            title="New device signed in to your account",
-            message=f"{device} · {ip} · {when} GST. Not you? Profile → Active Sessions → Sign out, then change your password.",
-            notification_type="security_new_device",
+            title=title,
+            message=f"{device} · {place} · {ip} · {when} GST. Not you? Profile → Active Sessions → Sign out, then change your password.",
+            notification_type="security_new_device" if "new_device" in flags else "security_geo_login",
             recipient_employee_id=employee_id,
             reference_type="session", reference_id=session.get("sid"),
         )
         phone = normalize_phone_intl(user.get("mobile_number"))
         result = await _whatsapp(phone, text) if phone else {"success": False, "error": "no mobile number"}
-        await db.security_events.insert_one({
-            "type": "new_device_login", "employee_id": employee_id, "name": user.get("name"),
-            "sid": session.get("sid"), "device_label": device, "platform": session.get("platform"),
-            "ip": session.get("ip"), "via": session.get("via"),
-            "whatsapp": "sent" if result.get("success") else ("suppressed" if result.get("suppressed") else f"failed: {result.get('error','')}"),
-            "at": datetime.now(timezone.utc).isoformat(),
-        })
-    except Exception as e:
-        logger.warning(f"[security-alert] new-device notify failed: {e}")
+        wa = "sent" if result.get("success") else ("suppressed" if result.get("suppressed") else f"failed: {result.get('error','')}")
+    base = {
+        "employee_id": employee_id, "name": user.get("name"), "sid": session.get("sid"),
+        "device_label": device, "platform": session.get("platform"), "ip": session.get("ip"), "via": session.get("via"),
+        "geo": session.get("geo") or {}, "flags": flags, "whatsapp": wa, "at": datetime.now(timezone.utc).isoformat(),
+    }
+    if "new_device" in flags:
+        await db.security_events.insert_one({"type": "new_device_login", **base})
+    geo_flags = [f for f in flags if f in ("outside_uae", "new_city")]
+    if geo_flags:
+        await db.security_events.insert_one({"type": "geo_login", "geo_flags": geo_flags, **base})
+
+
+async def notify_new_device(employee_id: str, session: dict) -> None:
+    """Back-compat wrapper (device-only nudge)."""
+    await _notify_owner_flags(employee_id, session, ["new_device"])
 
 
 # ── Impersonation streak → temporary lock ─────────────────────────────────
@@ -112,7 +185,7 @@ async def check_impersonation_streak(actor: dict) -> Optional[dict]:
     from helpers.session_auth import actor_rank
     cfg = await impersonation_settings()
     eid = actor.get("employee_id")
-    if not eid or actor_rank(actor) >= 1000:
+    if not eid or actor_rank(actor) >= 1000 or not cfg.get("impersonation_lock_enabled", True):
         return None  # never auto-lock SuperAdmin-equivalents (their mismatches are logged, not punished)
     now = datetime.now(timezone.utc)
     since = (now - timedelta(minutes=cfg["impersonation_window_minutes"])).isoformat()
