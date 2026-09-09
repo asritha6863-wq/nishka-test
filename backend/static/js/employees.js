@@ -273,7 +273,8 @@ async function renderUsers(c) {
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
-    html += '<button class="btn btn-success" onclick="downloadEmployeeExcel()" style="font-size:12px">Export Excel</button>';
+    html += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
+    html += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
     if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
@@ -1840,30 +1841,16 @@ function previewProfilePic(input) {
   }
 }
 
-function downloadEmployeeExcel() {
-  const users = window._portalUsers || [];
-  const branches = window._portalBranches || [];
-  if(!users.length) { alert('No data to export'); return; }
-  // Build CSV with all fields
-  const headers = ['SI No','Employee ID','Name','Email','Role','Designation','Department','Branch','Manager ID','Director ID','HOD ID','Reviewer 1','Reviewer 2','Reviewer 3','Mobile','Passport No','Nationality','Date of Joining','Basic Salary','Status'];
-  let csv = headers.join(',') + '\n';
-  users.forEach((u, i) => {
-    const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '';
-    const row = [
-      i+1, u.employee_id, '"'+(u.name||'').replace(/"/g,'""')+'"', u.email||'', u.role||'', '"'+(u.designation||'')+'"',
-      '"'+(u.department||'')+'"', '"'+brName+'"', u.manager_id||'', u.director_id||'', u.hod_id||'',
-      u.reviewer_1||'', u.reviewer_2||'', u.reviewer_3||'', u.mobile_number||u.mobile||'',
-      u.passport_number||'', u.nationality||'', u.date_of_joining||'', u.basic_salary||'',
-      u.is_active !== false ? 'Active' : 'Disabled'
-    ];
-    csv += row.join(',') + '\n';
-  });
-  const blob = new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8;'});
-  const url = URL.createObjectURL(blob);
+// pt.245 — export FRESH & COMPLETE employee data (Excel + PDF) from the server,
+// so edits and code-changes always reflect and all HR columns are included.
+function exportEmployees(fmt){
+  const rb = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+  const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb) + '&_t=' + Date.now();
   const a = document.createElement('a');
-  a.href = url; a.download = 'Nishka_Employee_List_'+new Date().toISOString().slice(0,10)+'.csv';
-  a.click(); URL.revokeObjectURL(url);
+  a.href = url; a.download = '';
+  document.body.appendChild(a); a.click(); a.remove();
 }
+function downloadEmployeeExcel(){ exportEmployees('xlsx'); }  // back-compat alias
 
 // === IMPORT EXCEL FUNCTIONALITY ===
 function showImportEmployeeModal() {

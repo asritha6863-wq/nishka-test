@@ -1348,6 +1348,199 @@ async def change_employee_code(employee_id: str, req: ChangeCodeRequest):
     }
 
 
+# ---------------------------------------------------------------------------
+# pt.245 — Employee export (Excel .xlsx + PDF), FRESH & COMPLETE.
+# ---------------------------------------------------------------------------
+# The old export was a browser-side CSV built from the on-screen (light) list,
+# so it (a) went stale after edits / code-changes and (b) was missing columns
+# (Emirates ID, Visa, Gender, allowances, bank, full reporting chain). This
+# reads live from `users` at request time and emits every HR field the user
+# asked for, in both Excel and PDF.
+def _emp_export_columns(bmap: dict, namemap: dict):
+    def _d(v):  # date-fmt-ok  ISO YYYY-MM-DD -> DD/MM/YYYY
+        if not v:
+            return ""
+        s = str(v)[:10]
+        p = s.split("-")
+        if len(p) == 3 and len(p[0]) == 4:
+            return f"{p[2]}/{p[1]}/{p[0]}"  # date-fmt-ok
+        return str(v)
+
+    def _person(code):
+        if not code:
+            return ""
+        nm = namemap.get(str(code))
+        return f"{nm} ({code})" if nm else str(code)
+
+    def _n(v):
+        return v if isinstance(v, (int, float)) else (v or "")
+
+    def _total(u):
+        t = sum(x for x in [u.get("basic_salary"), u.get("housing_allowance"), u.get("transport_allowance"),
+                            u.get("food_allowance"), u.get("phone_allowance")] if isinstance(x, (int, float)))
+        return t or ""
+
+    def _other(u):
+        o = sum(x for x in [u.get("food_allowance"), u.get("phone_allowance")] if isinstance(x, (int, float)))
+        return o or ""
+
+    return [
+        ("Employee ID", lambda u: u.get("employee_id", "")),
+        ("Name", lambda u: u.get("name", "")),
+        ("Gender", lambda u: u.get("gender", "")),
+        ("Official Email", lambda u: u.get("work_email") or u.get("email") or ""),
+        ("Personal Email", lambda u: u.get("personal_email", "")),
+        ("Role", lambda u: u.get("role", "")),
+        ("Designation", lambda u: u.get("designation", "")),
+        ("Department", lambda u: u.get("department", "")),
+        ("Branch", lambda u: bmap.get(u.get("branch_id")) or u.get("branch_id") or ""),
+        ("Status", lambda u: "Active" if u.get("is_active", True) is not False else "Disabled"),
+        ("Passport No", lambda u: u.get("passport_number", "")),
+        ("Passport Expiry", lambda u: _d(u.get("passport_expiry"))),
+        ("Emirates ID", lambda u: u.get("emirates_id", "")),
+        ("Emirates ID Expiry", lambda u: _d(u.get("emirates_id_expiry"))),
+        ("Visa No", lambda u: u.get("visa_number", "")),
+        ("Visa Expiry", lambda u: _d(u.get("visa_expiry"))),
+        ("Nationality", lambda u: u.get("nationality", "")),
+        ("Date of Birth", lambda u: _d(u.get("date_of_birth"))),
+        ("Date of Joining", lambda u: _d(u.get("date_of_joining"))),
+        ("Official Mobile", lambda u: u.get("official_mobile") or u.get("mobile_number") or ""),
+        ("Personal Mobile", lambda u: u.get("personal_mobile", "")),
+        ("Basic Salary", lambda u: _n(u.get("basic_salary"))),
+        ("Housing Allowance", lambda u: _n(u.get("housing_allowance"))),
+        ("Transport Allowance", lambda u: _n(u.get("transport_allowance"))),
+        ("Other Allowances", lambda u: _other(u)),
+        ("Total Salary", lambda u: _total(u)),
+        ("Bank Name", lambda u: u.get("bank_name", "")),
+        ("IBAN", lambda u: u.get("iban", "")),
+        ("Manager", lambda u: _person(u.get("manager_id"))),
+        ("Director", lambda u: _person(u.get("director_id"))),
+        ("HOD", lambda u: _person(u.get("hod_id"))),
+        ("Reviewer 1", lambda u: _person(u.get("reviewer_1"))),
+        ("Reviewer 2", lambda u: _person(u.get("reviewer_2"))),
+        ("Reviewer 3", lambda u: _person(u.get("reviewer_3"))),
+    ]
+
+
+def _export_employees_xlsx(users, columns):
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Employees"
+    headers = [c[0] for c in columns]
+    ws.append(headers)
+    fill = PatternFill("solid", fgColor="7A1E38")
+    hfont = Font(bold=True, color="FFFFFF", size=10)
+    for ci in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=ci)
+        c.fill = fill
+        c.font = hfont
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for u in users:
+        ws.append([fn(u) for _, fn in columns])
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    for ci, (name, _) in enumerate(columns, 1):
+        letter = ws.cell(row=1, column=ci).column_letter
+        maxlen = len(str(name))
+        for r in range(2, min(ws.max_row, 80) + 1):
+            v = ws.cell(row=r, column=ci).value
+            if v is not None:
+                maxlen = max(maxlen, len(str(v)))
+        ws.column_dimensions[letter].width = min(max(maxlen + 2, 10), 42)
+    ws.row_dimensions[1].height = 30
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"Nishka_Employees_{datetime.now(timezone.utc).strftime('%Y%m%d')}.xlsx"  # date-fmt-ok
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+def _export_employees_pdf(users, columns):
+    import io
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=13 * mm, rightMargin=13 * mm,
+                            topMargin=13 * mm, bottomMargin=11 * mm, title="Nishka Employee Directory")
+    styles = getSampleStyleSheet()
+    t_style = ParagraphStyle("emT", parent=styles["Normal"], fontSize=16, leading=18, fontName="Helvetica-Bold", textColor=colors.HexColor("#7A1E38"))
+    h_style = ParagraphStyle("emH", parent=styles["Normal"], fontSize=10.5, leading=13, fontName="Helvetica-Bold", textColor=colors.HexColor("#7A1E38"))
+    sub_style = ParagraphStyle("emSub", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#6B7280"))
+    lbl = ParagraphStyle("emL", parent=styles["Normal"], fontSize=6.5, leading=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#9CA3AF"))
+    val = ParagraphStyle("emV", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#111827"))
+    cols = {name: fn for name, fn in columns}
+
+    def g(u, name):
+        fn = cols.get(name)
+        v = "" if fn is None else fn(u)
+        return "" if v is None else str(v)
+
+    story = [
+        Paragraph("Nishka \u2014 Employee Directory", t_style),
+        Paragraph(f"{len(users)} employees \u00b7 generated {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')} UTC", sub_style),  # date-fmt-ok
+        Spacer(1, 8),
+    ]
+    skip = {"Employee ID", "Name", "Status", "Role", "Designation", "Department", "Branch"}
+    detail = [n for n, _ in columns if n not in skip]
+    for u in users:
+        head = Paragraph(f"{g(u,'Employee ID')} &nbsp;&mdash;&nbsp; {g(u,'Name')} &nbsp;<font size=7 color='#059669'>[{g(u,'Status')}]</font>", h_style)
+        sub = Paragraph(" \u00b7 ".join([x for x in [g(u, 'Role'), g(u, 'Designation'), g(u, 'Department'), g(u, 'Branch')] if x]), sub_style)
+        pairs = [(n, g(u, n)) for n in detail]
+        grid = []
+        for i in range(0, len(pairs), 2):
+            l = pairs[i]
+            r = pairs[i + 1] if i + 1 < len(pairs) else ("", "")
+            grid.append([
+                Paragraph(l[0], lbl), Paragraph(l[1] or "\u2014", val),
+                Paragraph(r[0], lbl) if r[0] else Paragraph("", val), Paragraph(r[1] or ("\u2014" if r[0] else ""), val),
+            ])
+        t = Table(grid, colWidths=[30 * mm, 60 * mm, 30 * mm, 60 * mm])
+        t.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#F3F4F6")),
+        ]))
+        story.append(KeepTogether([head, sub, Spacer(1, 3), t, Spacer(1, 11)]))
+    doc.build(story)
+    buf.seek(0)
+    fname = f"Nishka_Employees_{datetime.now(timezone.utc).strftime('%Y%m%d')}.pdf"  # date-fmt-ok
+    return StreamingResponse(buf, media_type="application/pdf",
+                             headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.get("/employees/export")
+async def export_employees(fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = True):
+    """Fresh, complete employee export (fmt=xlsx|pdf). Anyone who can VIEW
+    employees can export; reads live from `users` so edits/code-changes reflect."""
+    rb = (requested_by or "").strip()
+    if rb:
+        allowed = await verify_permission(rb, "employees", "view") or await verify_permission(rb, "employees", "export")
+        if not allowed:
+            raise HTTPException(status_code=403, detail="You do not have permission to export employees")
+    query = {} if include_inactive else {"is_active": {"$ne": False}}
+    users = await db.users.find(query, {"_id": 0, "password": 0, "profile_picture": 0}).sort("employee_id", 1).to_list(3000)
+    branches = await db.branches.find({}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(1000)
+    bmap = {b.get("branch_id"): b.get("name") for b in branches}
+    namemap = {}
+    async for nu in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1}):
+        namemap[str(nu.get("employee_id"))] = nu.get("name")
+    columns = _emp_export_columns(bmap, namemap)
+    if (fmt or "").lower() == "pdf":
+        return _export_employees_pdf(users, columns)
+    return _export_employees_xlsx(users, columns)
+
+
 @router.put("/employees/{employee_id}/full")
 async def update_employee_full(employee_id: str, update_data: dict):
     """Update employee with full details"""
