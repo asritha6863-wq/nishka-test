@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
-import { analyticsAPI, alertsAPI } from '../../services/api';
+import { analyticsAPI, alertsAPI, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { Linking } from 'react-native';
 
@@ -171,7 +171,7 @@ export default function AnalyticsTab() {
           </View>
           <TouchableOpacity
             style={s.exportBtn}
-            onPress={() => Linking.openURL(`${API_BASE}/api/analytics/export-pdf`)}
+            onPress={() => Linking.openURL(authedUrl(`${API_BASE}/api/analytics/export-pdf`))}
             data-testid="export-pdf-btn"
           >
             <Ionicons name="download-outline" size={16} color="#fff" />

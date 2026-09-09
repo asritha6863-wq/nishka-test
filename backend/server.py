@@ -189,14 +189,24 @@ async def global_exception_handler(request: Request, exc: Exception):
 # `Access-Control-Allow-Origin` may never be `*` when
 # `Access-Control-Allow-Credentials: true`. The regex matches every
 # origin so any deployment / dev port works.
+# Session-token gate (JWT) — registered BEFORE CORS so CORS wraps it and its
+# 401/403 responses still carry the CORS headers for cross-origin clients.
+from helpers.session_auth import session_auth_middleware, ensure_indexes as _ensure_session_indexes
+app.middleware("http")(session_auth_middleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origin_regex=".*",
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Cache"],
+    expose_headers=["Content-Disposition", "X-Cache", "X-Refreshed-Token"],
 )
+
+
+@app.on_event("startup")
+async def _session_auth_startup():
+    await _ensure_session_indexes()
 
 # ============ SAFETY MODE (preview-only protection) ============
 # When SAFETY_MODE=true, this middleware blocks destructive writes (DELETE,

@@ -12,6 +12,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob, still_on_dob_default, is_weak_new_password
 from helpers.audit import log_audit
+from helpers.session_auth import issue_token_for, bump_session_epoch, revoke_token, current_actor, device_secret_matches
 
 router = APIRouter(prefix="/api", tags=["Auth"])
 
@@ -129,47 +130,103 @@ async def login(credentials: UserLogin, request: Request = None):
         )
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
     
+    return await build_session_payload(user, real_ip, "Login successful")
+
+
+async def build_session_payload(user: dict, real_ip: str, detail_prefix: str) -> dict:
+    """Shared tail of every sign-in path (password / OTP / trusted device):
+    strips secrets, applies the DOB-default password policy, writes the audit
+    row and mints the signed session token the client must send back as
+    `Authorization: Bearer <token>` on every /api call."""
+    employee_id = user["employee_id"]
     user["id"] = str(user["_id"])
-    _stored_hash = user["password"]
-    user.pop("_id")
-    user.pop("password")
-    
+    _stored_hash = user.get("password") or ""
+    user.pop("_id", None)
+    user.pop("password", None)
+    user.pop("session_epoch", None)
+
     # Populate email from work_email (official) or personal_email if not set
     if not user.get("email"):
         user["email"] = user.get("work_email") or user.get("personal_email") or None
-    
-    # Log successful login
+
     await log_audit(
-        employee_id=credentials.employee_id,
+        employee_id=employee_id,
         action="login",
-        details=f"Login successful - {user.get('name', '')} ({user.get('role', '')})",
+        details=f"{detail_prefix} - {user.get('name', '')} ({user.get('role', '')})",
         ip_address=real_ip,
     )
-    
-    # Include must_change_password flag in response
+
     must_change = user.get("must_change_password", False)
 
     # pt.142 — Password policy: when go-live enforcement is ON, force any staff
     # still using their DOB/birthday default to set a strong password first.
-    if not must_change:
+    if not must_change and _stored_hash:
         _pol = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
         if _pol and (_pol.get("config") or {}).get("enforce_dob_change") and still_on_dob_default(_stored_hash, user.get("date_of_birth")):
             must_change = True
             await db.users.update_one(
-                {"employee_id": credentials.employee_id},
+                {"employee_id": employee_id},
                 {"$set": {"must_change_password": True}},
             )
 
-    # Token-less session epoch: client stores this stamp and is forced to
-    # re-login whenever the global force_logout_at changes (v213.139).
+    # Global session epoch (force_logout_at) — client stores this stamp and is
+    # forced to re-login whenever it changes (v213.139).
     policy = await _load_or_init_session_policy()
 
     return {
-        "user": user, 
+        "user": user,
         "message": "Login successful",
         "must_change_password": must_change,
         "session_policy": policy,
+        "access_token": await issue_token_for(employee_id),
+        "token_type": "bearer",
     }
+
+
+class DeviceLoginRequest(BaseModel):
+    employee_id: str
+    device_id: str
+    device_secret: str
+
+
+@router.post("/auth/device-login")
+async def device_login(req: DeviceLoginRequest, request: Request):
+    """Biometric quick sign-in: the device proves possession of the secret it
+    was handed when Trusted-Device registration happened (after a password
+    login). Revoked devices, unknown devices and wrong secrets are refused and
+    counted as failed logins (so the normal lockout applies)."""
+    real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    eid = (req.employee_id or "").strip()
+    rec = await db.trusted_devices.find_one({"employee_id": eid, "device_id": (req.device_id or "").strip()})
+    if not rec or not rec.get("active"):
+        await log_audit(employee_id=eid, action="login_failed", details="Device sign-in refused (device unknown or revoked)", ip_address=real_ip)
+        raise HTTPException(status_code=401, detail={"message": "Quick sign-in is not enabled for this device. Please sign in with your password.", "code": "device_revoked"})
+    if not device_secret_matches(req.device_secret or "", rec.get("secret_hash")):
+        await log_audit(employee_id=eid, action="login_failed", details="Device sign-in refused (bad device secret)", ip_address=real_ip)
+        raise HTTPException(status_code=401, detail={"message": "Quick sign-in needs to be set up again. Please sign in with your password.", "code": "device_secret_invalid"})
+    user = await db.users.find_one({"employee_id": eid})
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if user.get("is_active") is False:
+        await log_audit(employee_id=eid, action="login_blocked", details="Account is disabled (device login)", ip_address=real_ip)
+        raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
+    await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}})
+    return await build_session_payload(user, real_ip, "Login successful via trusted device")
+
+
+@router.post("/auth/logout")
+async def logout(request: Request):
+    """Revoke the calling token (jti denylist). Other devices stay signed in."""
+    claims = getattr(request.state, "auth_claims", None) or {}
+    if claims.get("jti"):
+        await revoke_token(claims)
+    return {"success": True}
+
+
+@router.get("/auth/me")
+async def whoami(request: Request):
+    actor = current_actor(request)
+    return {"employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"), "is_admin": bool(actor.get("is_admin"))}
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +473,7 @@ async def reset_user_password(request: PasswordResetRequest):
             }
         }
     )
+    await bump_session_epoch(request.employee_id)
     
     # Create mock email record (for future Outlook integration)
     email_record = {
@@ -500,10 +558,14 @@ async def change_password(request: PasswordChangeRequest):
             }
         }
     )
+    # Sign out every other session of this user; hand the caller a fresh token.
+    await bump_session_epoch(request.employee_id)
     
     return {
         "success": True,
-        "message": "Password changed successfully"
+        "message": "Password changed successfully",
+        "access_token": await issue_token_for(request.employee_id),
+        "token_type": "bearer",
     }
 
 
@@ -532,6 +594,7 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
         {"employee_id": req.employee_id},
         {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
     )
+    await bump_session_epoch(req.employee_id)
     
     # Resetting the password must ALSO clear the audit-based lockout, otherwise
     # the account stays "temporarily locked" (lockout is computed from recent
@@ -591,6 +654,7 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
             "password_reset_by": req.requested_by,
         }}
     )
+    await bump_session_epoch(req.employee_id)
     # Clear the audit-based lockout so the account isn't still "temporarily locked".
     await db.audit_log.delete_many({
         "employee_id": req.employee_id,
@@ -616,12 +680,19 @@ class EmergencyResetRequest(BaseModel):
     secret_key: str
     new_password: str = "1"
 
+def _check_emergency_secret(secret_key: str) -> None:
+    """Break-glass endpoints: only usable when EMERGENCY_RESET_SECRET is set in
+    the environment (no built-in default) and the caller presents it."""
+    import hmac as _hmac
+    reset_secret = (os.environ.get("EMERGENCY_RESET_SECRET") or "").strip()
+    if not reset_secret or not _hmac.compare_digest(str(secret_key or ""), reset_secret):
+        raise HTTPException(status_code=403, detail="Invalid secret key")
+
+
 @router.post("/emergency-reset")
 async def emergency_reset(req: EmergencyResetRequest, request: Request):
     """Emergency endpoint to unlock all admin accounts, reset passwords, and set admin permissions. Requires secret key."""
-    reset_secret = os.environ.get("EMERGENCY_RESET_SECRET", "nishka2026reset")
-    if req.secret_key != reset_secret:
-        raise HTTPException(status_code=403, detail="Invalid secret key")
+    _check_emergency_secret(req.secret_key)
     
     hashed = hash_password(req.new_password)
     admin_ids = ["superadmin", "007", "110"]
@@ -641,6 +712,7 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
                     "status": "active"
                 }}
             )
+            await bump_session_epoch(emp_id)
             await db.audit_log.delete_many({
                 "employee_id": emp_id,
                 "action": {"$in": ["login_failed", "login_blocked"]}
@@ -659,10 +731,10 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
 
 @router.post("/migrate-data")
 async def migrate_data(req: EmergencyResetRequest, request: Request):
-    """Migrate all data (users, departments, branches, forms) from bundled export. Requires secret key."""
-    reset_secret = os.environ.get("EMERGENCY_RESET_SECRET", "nishka2026reset")
-    if req.secret_key != reset_secret:
-        raise HTTPException(status_code=403, detail="Invalid secret key")
+    """Migrate all data (users, departments, branches, forms) from bundled export. Requires secret key AND ALLOW_MIGRATE_DATA=true."""
+    if (os.environ.get("ALLOW_MIGRATE_DATA") or "").strip().lower() not in ("true", "1", "yes"):
+        raise HTTPException(status_code=403, detail="Data migration is disabled on this server")
+    _check_emergency_secret(req.secret_key)
     
     import json
     

@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import { api } from '../../services/api';
+import { api, authedUrl } from '../../services/api';
 import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 import { BranchYearTargets } from '../../components/BranchYearTargets';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
@@ -178,7 +178,7 @@ export default function SalesTab() {
         } finally { clearTimeout(ht); }
       } else {
         const { Linking } = require('react-native');
-        await Linking.openURL(url);
+        await Linking.openURL(authedUrl(url));
       }
     } catch (e: any) {
       if (typeof window !== 'undefined') window.alert(`${format.toUpperCase()} failed: ${e?.message || 'unknown'}`);

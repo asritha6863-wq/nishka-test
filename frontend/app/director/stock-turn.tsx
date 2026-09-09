@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Polyline, Line as SvgLine, Circle as SvgCircle, Text as SvgText } from 'react-native-svg';
-import { api } from '../../services/api';
+import { api, authedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -359,7 +359,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   const openExport = (fmt: 'xlsx' | 'pdf') => {
     const base = (api.defaults.baseURL || '').replace(/\/$/, '');
     const q = `employee_id=${encodeURIComponent(eid)}&from_date=${fromISO}&to_date=${toISO}&format=${fmt}`;
-    Linking.openURL(`${base}/sales-dashboard/stock-turn/value-report/export?${q}`);
+    Linking.openURL(authedUrl(`${base}/sales-dashboard/stock-turn/value-report/export?${q}`));
   };
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
@@ -892,8 +892,9 @@ export default function StockTurnPage() {
     `${api.defaults.baseURL}/sales-dashboard/stock-turn/${path}?employee_id=${encodeURIComponent(eid || '')}&from_date=${fromISO}&to_date=${toISO}`;
 
   const openUrl = (url: string) => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
-    else import('expo-linking').then((L) => L.openURL(url)).catch(() => {});
+    const u = authedUrl(url);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(u, '_blank');
+    else import('expo-linking').then((L) => L.openURL(u)).catch(() => {});
   };
 
   // pt.197 — ERP deep-link: turn an invoice number into a real link when an ERP

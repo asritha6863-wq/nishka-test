@@ -16,7 +16,7 @@
 import React, { useState } from 'react';
 import { TouchableOpacity, Text, ActivityIndicator, Platform, Alert, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '../services/api';
+import { api, authedUrl } from '../services/api';
 
 type Props = {
   endpoint: string;                             // e.g. "/sales-dashboard/incentive-audit-pdf"
@@ -46,7 +46,7 @@ export const PdfDownloadButton: React.FC<Props> = ({
         .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
         .join('&');
 
-      const url = `${baseUrl}${endpoint}${qs ? '?' + qs : ''}`;
+      const url = authedUrl(`${baseUrl}${endpoint}${qs ? '?' + qs : ''}`);
 
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const a = document.createElement('a');

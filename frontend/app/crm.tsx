@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
-import { api } from '../services/api';
+import { api, authedUrl } from '../services/api';
 
 import { BackButton } from '../components/BackButton';
 
@@ -2055,8 +2055,8 @@ export default function CRMPage() {
               <Text style={styles.detailSectionTitle}><Ionicons name="images-outline" size={13} color={Colors.primary} /> Customer Designs</Text>
               <View style={styles.attachThumbRow}>
                 {(detailLead.attachments || []).map((a: any) => (
-                  <TouchableOpacity key={a.attachment_id} onPress={() => Linking.openURL(attUrl(a.url))} testID={`crm-attach-${a.attachment_id}`}>
-                    <Image source={{ uri: attUrl(a.url) }} style={styles.attachThumb} />
+                  <TouchableOpacity key={a.attachment_id} onPress={() => Linking.openURL(authedUrl(attUrl(a.url)))} testID={`crm-attach-${a.attachment_id}`}>
+                    <Image source={{ uri: authedUrl(attUrl(a.url)) }} style={styles.attachThumb} />
                   </TouchableOpacity>
                 ))}
                 {(detailLead.design_links || []).map((u: string, i: number) => (

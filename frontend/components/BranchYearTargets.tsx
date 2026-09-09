@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Platform, Modal, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '../services/api';
+import { api, authedUrl } from '../services/api';
 import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { isoToDisplayDate } from '../utils/dateFormat';
@@ -106,7 +106,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
     if (branch) params.append('branch', branch);
     if (user?.employee_id) params.append('employee_id', user.employee_id);
     const base = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
-    window.open(`${base}/api/sales-dashboard/gp-reconciliation/export?${params.toString()}`, '_blank');
+    window.open(authedUrl(`${base}/api/sales-dashboard/gp-reconciliation/export?${params.toString()}`), '_blank');
   };
 
   return (

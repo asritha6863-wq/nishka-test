@@ -22,7 +22,8 @@ import {
   isBiometricSupported, isBiometricEnabled, getBiometryLabel,
   enableBiometric, disableBiometric, authenticateBiometric,
 } from '../services/biometric';
-import { registerTrustedDevice, checkTrustedDevice } from '../services/device';
+import { registerTrustedDevice, deviceLogin } from '../services/device';
+import { setToken } from '../services/authToken';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -109,6 +110,8 @@ export default function Login() {
     ? 'You were signed out after 60 minutes of inactivity. Please log in again.'
     : logoutReason === 'forced'
     ? 'Your session has ended. Please log in again with your password.'
+    : logoutReason === 'expired'
+    ? 'Your session has expired. Please log in again.'
     : '';
   
   // Password change modal state
@@ -170,7 +173,8 @@ export default function Login() {
     try {
       const supported = await isBiometricSupported();
       const already = await isBiometricEnabled();
-      if (!supported || already) return;
+      if (already) { try { await registerTrustedDevice(employeeId); } catch {} return; }
+      if (!supported) return;
       const label = await getBiometryLabel();
       await new Promise<void>((resolve) => {
         Alert.alert(
@@ -240,6 +244,7 @@ export default function Login() {
     try {
       resetLogoutFlag();
       const res = await authAPI.verifyOtp(otpId.trim(), otpCode.trim());
+      if (res.data?.access_token) await setToken(res.data.access_token);
       if (res.data?.must_change_password) {
         setPendingUser(res.data.user);
         setShowPasswordChangeModal(true);
@@ -258,30 +263,30 @@ export default function Login() {
     setErrorMessage('');
     const r = await authenticateBiometric();
     if (!r.success || !r.employeeId) return;
-    // Enforce remote revoke: if this device was revoked from another device
-    // (Profile → Trusted Devices), turn off local biometric and require password.
-    const trusted = await checkTrustedDevice(r.employeeId);
-    if (!trusted) {
-      await disableBiometric();
-      setBioEnabled(false);
-      setErrorMessage('Quick sign-in was turned off for this device. Please sign in with your password.');
-      return;
-    }
     setLoading(true);
     try {
       resetLogoutFlag();
-      const [uRes, pRes] = await Promise.all([
-        api.get(`/users/${r.employeeId}`),
-        api.get('/auth/session-policy'),
-      ]);
-      const u = uRes.data;
-      if (!u || u.is_active === false) {
-        setErrorMessage('This account is no longer active. Please sign in with your password.');
-        await disableBiometric();
-        setBioEnabled(false);
+      // The device proves itself to the server (device id + secret handed out at
+      // enrolment) and receives a real session token — a remote revoke from
+      // Profile → Trusted Devices is enforced here.
+      const dl = await deviceLogin(r.employeeId);
+      if (!dl.ok) {
+        if (dl.code === 'device_revoked' || dl.code === 'device_secret_invalid' || dl.status === 403) {
+          await disableBiometric();
+          setBioEnabled(false);
+        }
+        setErrorMessage(dl.message || 'Quick sign-in failed. Please use your password.');
         setLoading(false);
         return;
       }
+      if (dl.data?.must_change_password) {
+        setPendingUser(dl.data.user);
+        setShowPasswordChangeModal(true);
+        setLoading(false);
+        return;
+      }
+      const u = dl.data.user;
+      const pRes = { data: dl.data.session_policy };
       const user = {
         id: u.id || u._id || '',
         employee_id: u.employee_id,
@@ -408,6 +413,7 @@ export default function Login() {
       resetLogoutFlag();
       
       const response = await authAPI.login(employeeId, password);
+      if (response.data?.access_token) await setToken(response.data.access_token);
       
       // Check if password change is required
       if (response.data.must_change_password) {
@@ -468,10 +474,11 @@ export default function Login() {
     
     setChangingPassword(true);
     try {
-      await api.post('/password/change', {
+      const pc = await api.post('/password/change', {
         employee_id: pendingUser.employee_id,
         new_password: newPassword
       });
+      if (pc.data?.access_token) await setToken(pc.data.access_token);
       
       // Password changed successfully, complete login
       try { const p = await api.get('/auth/session-policy'); await setSessionStamp(p.data?.force_logout_at || null); } catch {}

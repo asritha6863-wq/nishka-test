@@ -826,7 +826,7 @@ function closeGpExclusionsModal() {
 
 function downloadGpExclusions() {
   const a = document.createElement('a');
-  a.href = _gpExclUrl('csv');
+  a.href = (typeof authUrl === 'function') ? authUrl(_gpExclUrl('csv')) : _gpExclUrl('csv');
   a.download = 'gp_exclusions_' + _saFilters.from + '_to_' + _saFilters.to + '.csv';
   document.body.appendChild(a);
   a.click();

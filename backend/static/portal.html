@@ -260,6 +260,76 @@ textarea:not([id*="email"]) {
 <script>
 const API = window.location.origin + '/api';
 
+// ── Session token (JWT) ────────────────────────────────────────────────────
+// The backend issues a signed token at login and requires it on every /api call
+// (Authorization: Bearer). One wrapper here covers all 40+ portal modules:
+//  • window.fetch → adds the header + stores server-refreshed tokens + handles 401
+//  • window.open / <a href> to /api/… (PDF/Excel downloads) → appends ?_tk=
+const _TOKEN_KEY = 'portal_token';
+const _SESSION_REASON_EXPIRED = 'expired';
+const _AUTH_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive'];
+function getAuthToken() { try { return localStorage.getItem(_TOKEN_KEY) || ''; } catch (e) { return ''; } }
+function setAuthToken(t) { try { if (t) localStorage.setItem(_TOKEN_KEY, t); else localStorage.removeItem(_TOKEN_KEY); } catch (e) {} }
+function _isApiUrl(u) {
+  if (!u) return false;
+  const s = String(u);
+  return s.indexOf(API) === 0 || s.indexOf('/api/') === 0;
+}
+function authUrl(u) {
+  const t = getAuthToken();
+  if (!t || !_isApiUrl(u) || /[?&]_tk=/.test(String(u))) return u;
+  return u + (String(u).indexOf('?') >= 0 ? '&' : '?') + '_tk=' + encodeURIComponent(t);
+}
+function _sessionExpired(code) {
+  if (typeof currentUser === 'undefined' || !currentUser) return;
+  try { localStorage.setItem('portal_logout_reason', code === 'account_inactive' ? 'forced' : _SESSION_REASON_EXPIRED); } catch (e) {}
+  setAuthToken('');
+  localStorage.removeItem('portal_user');
+  currentUser = null;
+  if (typeof checkAuth === 'function') checkAuth();
+}
+(function installSessionWrappers() {
+  const _rawFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    let url = '';
+    try {
+      url = (typeof input === 'string') ? input : ((input && input.url) || '');
+      if (_isApiUrl(url)) {
+        const t = getAuthToken();
+        if (t) {
+          init = init ? Object.assign({}, init) : {};
+          const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
+          if (!h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
+          init.headers = h;
+        }
+      }
+    } catch (e) {}
+    return _rawFetch(input, init).then(function (res) {
+      try {
+        if (_isApiUrl(url)) {
+          const nt = res.headers.get('X-Refreshed-Token');
+          if (nt) setAuthToken(nt);
+          if (res.status === 401) {
+            res.clone().json().then(function (d) { if (d && _AUTH_CODES.indexOf(d.code) >= 0) _sessionExpired(d.code); }).catch(function () {});
+          }
+        }
+      } catch (e) {}
+      return res;
+    });
+  };
+  const _rawOpen = window.open.bind(window);
+  window.open = function (u) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    return _rawOpen.apply(window, [authUrl(u)].concat(args));
+  };
+  document.addEventListener('click', function (e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = a.getAttribute('href') || '';
+    if (_isApiUrl(href)) a.setAttribute('href', authUrl(href));
+  }, true);
+})();
+
 // Global auto-uppercase handler for all text inputs (except email, password, date, number, file)
 document.addEventListener('input', function(e) {
   const el = e.target;
@@ -926,7 +996,11 @@ document.addEventListener('keydown', function(e) {
 });
 function checkAuth() {
   const user = localStorage.getItem('portal_user');
-  if (user) {
+  if (user && !getAuthToken()) {
+    // Pre-upgrade session without a server token → sign in again.
+    localStorage.removeItem('portal_user');
+    currentUser = null;
+  } else if (user) {
     currentUser = JSON.parse(user);
     if (!canAccessPortal(currentUser)) {
       alert('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.');
@@ -978,6 +1052,8 @@ function _markActivity() {
 }
 function _idleLogout() {
   try { localStorage.setItem(_LOGOUT_REASON_KEY, 'inactivity'); } catch (e) {}
+  fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
+  setAuthToken('');
   localStorage.removeItem('portal_user');
   currentUser = null;
   checkAuth();
@@ -1010,6 +1086,12 @@ function _showIdleBanner() {
   try { reason = localStorage.getItem(_LOGOUT_REASON_KEY) || ''; } catch (e) {}
   if (reason === 'inactivity') {
     box.textContent = 'You were signed out after ' + _idleMinutes + ' minutes of inactivity. Please log in again.';
+    box.style.display = 'block';
+  } else if (reason === 'expired') {
+    box.textContent = 'Your session has expired. Please log in again.';
+    box.style.display = 'block';
+  } else if (reason === 'forced') {
+    box.textContent = 'Your session has ended. Please log in again.';
     box.style.display = 'block';
   } else {
     box.style.display = 'none';
@@ -1116,6 +1198,7 @@ async function portalLogin() {
         return;
       }
       currentUser = data.user;
+      setAuthToken(data.access_token || '');
       localStorage.setItem('portal_user', JSON.stringify(data.user));
       try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
       _markActivity();
@@ -1143,6 +1226,8 @@ async function portalLogin() {
 
 function logout() {
   try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
+  if (getAuthToken()) fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
+  setAuthToken('');
   localStorage.removeItem('portal_user');
   currentUser = null;
   checkAuth();

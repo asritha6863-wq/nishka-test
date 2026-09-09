@@ -231,30 +231,5 @@ async def verify_otp(body: OtpVerify, request: Request = None):
                         details="Account is disabled (OTP login)", ip_address=_client_ip(request))
         raise HTTPException(403, "Your account has been disabled. Please contact your administrator.")
 
-    # pt.142 — password policy: force DOB-default users to change on OTP login too.
-    _must_change = user.get("must_change_password", False)
-    if not _must_change:
-        from helpers.auth import still_on_dob_default
-        _pol = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
-        if _pol and (_pol.get("config") or {}).get("enforce_dob_change") and still_on_dob_default(user.get("password"), user.get("date_of_birth")):
-            _must_change = True
-            await db.users.update_one({"employee_id": eid}, {"$set": {"must_change_password": True}})
-
-    user["id"] = str(user["_id"])
-    user.pop("_id", None)
-    user.pop("password", None)
-    if not user.get("email"):
-        user["email"] = user.get("work_email") or user.get("personal_email") or None
-
-    await log_audit(employee_id=eid, action="login",
-                    details=f"Login successful via mobile OTP - {user.get('name','')} ({user.get('role','')})",
-                    ip_address=_client_ip(request))
-
-    from routes.auth import _load_or_init_session_policy
-    policy = await _load_or_init_session_policy()
-    return {
-        "user": user,
-        "message": "Login successful",
-        "must_change_password": _must_change,
-        "session_policy": policy,
-    }
+    from routes.auth import build_session_payload
+    return await build_session_payload(user, _client_ip(request), "Login successful via mobile OTP")

@@ -71,12 +71,50 @@ export async function getDeviceInfo() {
   };
 }
 
+const DEVICE_SECRET_KEY = 'trusted_device_secret';
+
+async function saveDeviceSecret(secret: string) {
+  try {
+    if (Platform.OS !== 'web' && SecureStore) await SecureStore.setItemAsync(DEVICE_SECRET_KEY, secret);
+    else await AsyncStorage.setItem(DEVICE_SECRET_KEY, secret);
+  } catch {}
+}
+
+async function loadDeviceSecret(): Promise<string | null> {
+  try {
+    if (Platform.OS !== 'web' && SecureStore) return await SecureStore.getItemAsync(DEVICE_SECRET_KEY);
+    return await AsyncStorage.getItem(DEVICE_SECRET_KEY);
+  } catch { return null; }
+}
+
+// Enrol this device for quick sign-in (caller must be signed in). The server
+// hands back a one-time device secret that /auth/device-login later verifies.
 export async function registerTrustedDevice(employeeId: string): Promise<boolean> {
   try {
     const info = await getDeviceInfo();
-    await api.post('/trusted-devices/register', { employee_id: employeeId, ...info });
+    const res = await api.post('/trusted-devices/register', { employee_id: employeeId, ...info });
+    if (res.data?.device_secret) await saveDeviceSecret(res.data.device_secret);
     return true;
   } catch { return false; }
+}
+
+// Biometric quick sign-in: exchange device id + secret for a real session token.
+export async function deviceLogin(employeeId: string): Promise<{ ok: boolean; data?: any; code?: string; status?: number; message?: string }> {
+  const secret = await loadDeviceSecret();
+  if (!secret) return { ok: false, code: 'device_secret_invalid', message: 'Quick sign-in needs to be set up again. Please sign in with your password.' };
+  try {
+    const info = await getDeviceInfo();
+    const res = await api.post('/auth/device-login', { employee_id: employeeId, device_id: info.device_id, device_secret: secret });
+    if (res.data?.access_token) {
+      const { setToken } = require('./authToken');
+      await setToken(res.data.access_token);
+    }
+    return { ok: true, data: res.data };
+  } catch (e: any) {
+    const d = e?.response?.data?.detail;
+    const message = typeof d === 'object' ? d?.message : (d || 'Quick sign-in failed. Please use your password.');
+    return { ok: false, status: e?.response?.status, code: typeof d === 'object' ? d?.code : undefined, message };
+  }
 }
 
 // Returns false ONLY when the server says this device was revoked; fails OPEN on

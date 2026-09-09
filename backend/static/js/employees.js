@@ -1847,7 +1847,7 @@ function exportEmployees(fmt){
   const rb = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
   const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb) + '&_t=' + Date.now();
   const a = document.createElement('a');
-  a.href = url; a.download = '';
+  a.href = (typeof authUrl === 'function') ? authUrl(url) : url; a.download = '';
   document.body.appendChild(a); a.click(); a.remove();
 }
 function downloadEmployeeExcel(){ exportEmployees('xlsx'); }  // back-compat alias

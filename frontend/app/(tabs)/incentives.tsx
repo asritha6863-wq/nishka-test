@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import { api } from '../../services/api';
+import { api, authedUrl } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { Aed } from '../../components/Aed';
 import { useRouter } from 'expo-router';
@@ -1116,7 +1116,7 @@ export default function IncentivesTab() {
     if (!user?.employee_id) return;
     const base = (api.defaults.baseURL || '').replace(/\/$/, '');
     const url = `${base}/incentive-pool/incentive-slip/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}&format=pdf`;
-    Linking.openURL(url).catch(() => {});
+    Linking.openURL(authedUrl(url)).catch(() => {});
   };
 
   if (loading) {

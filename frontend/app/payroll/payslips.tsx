@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { payrollAPI } from '../../services/api';
+import { payrollAPI, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
@@ -51,7 +51,7 @@ export default function MyPayslips() {
   }, [loadData]);
 
   const openPdf = (payslipId: string) => {
-    const url = payrollAPI.getPayslipPdfUrl(payslipId);
+    const url = authedUrl(payrollAPI.getPayslipPdfUrl(payslipId));
     if (Platform.OS === 'web') {
       window.open(url, '_blank');
     } else {

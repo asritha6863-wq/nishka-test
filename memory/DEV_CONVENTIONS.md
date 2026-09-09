@@ -75,3 +75,9 @@ db.coll.find_one({...}, {"_id": 0})
 ---
 
 *Last updated 19/05/2026 (v213.16).*
+
+## ⚠️ NEVER hit destructive endpoints against the shared DB (learned 2026-09-09)
+- The preview pod shares the LIVE `nishka_production` Atlas DB. `POST /api/emergency-reset` (secret in backend/.env)
+  RESETS the passwords of superadmin/007/110 to "1" and grants is_admin — an agent once "tested" it and had to restore
+  passwords + revert 110's is_admin. Test break-glass/secret-gated endpoints ONLY with a wrong secret (expect 403).
+- Same for /migrate-data (wipes users), admin-reset-*, /password/change on real staff. Use throwaway users if needed.

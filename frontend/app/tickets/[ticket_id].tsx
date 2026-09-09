@@ -20,7 +20,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
-import { ticketAPI, api } from '../../services/api';
+import { ticketAPI, api, authedUrl } from '../../services/api';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -698,7 +698,7 @@ export default function TicketDetailPage() {
                         style={styles.downloadBtn}
                         onPress={() => {
                           // Open download URL in browser
-                          const downloadUrl = `${api.defaults.baseURL?.replace('/api', '')}/api/tickets/${ticket.ticket_id}/attachments/${attachment.attachment_id}`;
+                          const downloadUrl = authedUrl(`${api.defaults.baseURL?.replace('/api', '')}/api/tickets/${ticket.ticket_id}/attachments/${attachment.attachment_id}`);
                           if (Platform.OS === 'web') {
                             window.open(downloadUrl, '_blank');
                           } else {

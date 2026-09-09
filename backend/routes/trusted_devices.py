@@ -15,12 +15,14 @@ Design notes:
   is locked out. A REVOKED device keeps its record (active:false) → still blocked,
   so remote revoke stays meaningful.
 """
-from fastapi import APIRouter, HTTPException, Body, Query
+from fastapi import APIRouter, HTTPException, Body, Query, Request
 from datetime import datetime, timezone
 import uuid
+import secrets
 import logging
 
 from database import db
+from helpers.session_auth import actor_id, hash_device_secret
 
 router = APIRouter(prefix="/api/trusted-devices", tags=["Trusted Devices"])
 logger = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ def _now_iso() -> str:
 
 def _clean(doc: dict) -> dict:
     doc.pop("_id", None)
+    doc.pop("secret_hash", None)
     return doc
 
 
@@ -74,19 +77,29 @@ async def _register(employee_id: str, device_id: str, device_name: str,
 
 
 @router.post("/register")
-async def register_device(payload: dict = Body(...)):
-    """Called when a device turns on biometric quick sign-in."""
+async def register_device(payload: dict = Body(...), request: Request = None):
+    """Called when a device turns on biometric quick sign-in. Only the signed-in
+    user may enrol their own device. Returns a one-time `device_secret` the app
+    must keep in the OS secure store — it is what /api/auth/device-login checks."""
     employee_id = (payload.get("employee_id") or "").strip()
     device_id = (payload.get("device_id") or "").strip()
     if not employee_id or not device_id:
         raise HTTPException(400, "employee_id and device_id are required")
+    if actor_id(request) != employee_id:
+        raise HTTPException(403, "You can only enrol your own device")
     dev = await _register(
         employee_id, device_id,
         (payload.get("device_name") or "").strip(),
         (payload.get("platform") or "").strip(),
         (payload.get("os_version") or "").strip(),
     )
-    return {"success": True, "device": dev}
+    device_secret = secrets.token_urlsafe(32)
+    await db[COL].update_one(
+        {"employee_id": employee_id, "device_id": device_id},
+        {"$set": {"secret_hash": hash_device_secret(device_secret), "secret_rotated_at": _now_iso()}},
+    )
+    dev.pop("secret_hash", None)
+    return {"success": True, "device": dev, "device_secret": device_secret}
 
 
 @router.get("/list")

@@ -746,7 +746,7 @@ function crmShowLeadModal(editId, prefill) {
     html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:14px" data-testid="crm-attachments">';
     html += '<div style="font-size:12px;font-weight:800;color:#334155;margin-bottom:8px"><i class="fas fa-paperclip" style="margin-right:6px;color:#C04365"></i>Customer-shared designs</div>';
     html += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px" data-testid="crm-attach-thumbs">';
-    (lead.attachments||[]).forEach(function(a){ html += '<a href="'+a.url+'" target="_blank" title="'+esc(a.filename)+'"><img src="'+a.url+'" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #E5E7EB"></a>'; });
+    (lead.attachments||[]).forEach(function(a){ var au = (typeof authUrl === 'function') ? authUrl(a.url) : a.url; html += '<a href="'+au+'" target="_blank" title="'+esc(a.filename)+'"><img src="'+au+'" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #E5E7EB"></a>'; });
     (lead.design_links||[]).forEach(function(u){ html += '<a href="'+u+'" target="_blank" style="display:inline-flex;align-items:center;gap:5px;padding:8px 10px;background:#EEF2FF;color:#4361EE;border-radius:8px;font-size:12px;text-decoration:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><i class="fas fa-link"></i>'+u.replace(/^https?:\/\//,'')+'</a>'; });
     if (!(lead.attachments||[]).length && !(lead.design_links||[]).length) html += '<span style="font-size:12px;color:#94A3B8">No photos or links yet.</span>';
     html += '</div>';

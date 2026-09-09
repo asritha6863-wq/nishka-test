@@ -3,7 +3,7 @@
 // right-click/copy), warn the user, blur the screen, and log every attempt to
 // the backend so admins get a notification. Respects the admin on/off toggle.
 (function () {
-  var API_BASE = (typeof API !== 'undefined' && API) ? API : '';
+  var API_BASE = ((typeof API !== 'undefined' && API) ? API : '').replace(/\/api\/?$/, '');
   var enabled = true;
   var wmOpacity = 0.11;
 

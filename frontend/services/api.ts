@@ -1,5 +1,7 @@
 import axios from 'axios';
 import Constants from 'expo-constants';
+import { getToken, getTokenSync, setToken, clearToken } from './authToken';
+import { emitUnauthorized } from './authEvents';
 
 // Get backend URL from multiple sources for compatibility
 const getBackendUrl = () => {
@@ -83,6 +85,77 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// ── Session token (JWT) ─────────────────────────────────────────────────
+// Every /api call carries `Authorization: Bearer <token>`; the backend rejects
+// calls without it and any request that claims a different identity.
+const AUTH_ENDPOINTS = ['/login', '/auth/otp/verify', '/auth/device-login'];
+const isAuthEndpoint = (url?: string) => AUTH_ENDPOINTS.some((p) => (url || '').includes(p));
+const SESSION_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive'];
+
+api.interceptors.request.use(async (config) => {
+  const token = getTokenSync() || (await getToken());
+  if (token) {
+    config.headers = config.headers || {};
+    (config.headers as any).Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Sliding refresh (server sends a renewed token after 30 min of use) + auto
+// sign-out when the server says the session is gone.
+api.interceptors.response.use(
+  (response) => {
+    const fresh = response.headers?.['x-refreshed-token'];
+    if (fresh) setToken(fresh);
+    return response;
+  },
+  (error) => {
+    const status = error?.response?.status;
+    const code = error?.response?.data?.code;
+    if (status === 401 && !isAuthEndpoint(error?.config?.url) && SESSION_CODES.includes(code)) {
+      clearToken();
+      emitUnauthorized(code);
+    }
+    return Promise.reject(error);
+  }
+);
+
+// Raw `fetch()` calls to our backend (blob downloads, multipart uploads) get the
+// same header automatically.
+const isBackendUrl = (u: string) => u.includes('/api/') && (u.startsWith('/') || !BACKEND_URL || u.startsWith(BACKEND_URL) || u.startsWith('https://nishka-backend.onrender.com'));
+if (typeof globalThis.fetch === 'function' && !(globalThis as any).__nishkaFetchPatched) {
+  const rawFetch = globalThis.fetch.bind(globalThis);
+  (globalThis as any).__nishkaFetchPatched = true;
+  globalThis.fetch = (async (input: any, init?: any) => {
+    try {
+      const url = typeof input === 'string' ? input : (input?.url || '');
+      if (isBackendUrl(String(url))) {
+        const token = getTokenSync() || (await getToken());
+        if (token) {
+          init = { ...(init || {}) };
+          const headers = new Headers(init.headers || (typeof input !== 'string' ? input?.headers : undefined) || undefined);
+          if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+          init.headers = headers;
+        }
+      }
+    } catch {}
+    const res = await rawFetch(input, init);
+    try {
+      const fresh = res.headers.get('X-Refreshed-Token');
+      if (fresh) setToken(fresh);
+    } catch {}
+    return res;
+  }) as any;
+}
+
+// For links the browser/OS opens itself (PDF / Excel downloads via window.open
+// or Linking.openURL) headers can't be attached — carry the token as `_tk`.
+export const authedUrl = (url: string): string => {
+  const token = getTokenSync();
+  if (!token) return url;
+  return url + (url.includes('?') ? '&' : '?') + '_tk=' + encodeURIComponent(token);
+};
 
 // Health check function
 export const checkServerHealth = async (): Promise<boolean> => {

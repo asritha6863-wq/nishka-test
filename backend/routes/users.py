@@ -12,6 +12,48 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
 from helpers.permissions import verify_permission, is_full_access
+from helpers.session_auth import current_actor, actor_id, actor_rank, actor_outranks, require_actor_permission, get_user_cached, bump_session_epoch, invalidate_user_cache
+
+# Fields only an employees-admin may set on someone else's record.
+_PRIVILEGED_EMPLOYEE_FIELDS = {
+    "is_admin", "role", "portal_access", "portal_branches", "crm_view_all", "crm_branches",
+    "password", "employee_id", "must_change_password", "is_active", "salesperson_codes",
+    "assigned_branches", "always_include_in_targets",
+}
+_PII_VIEW_ROLES = {"hr", "coo", "chairman", "md"}
+
+
+async def _gate_employee_write(request: Request, target_id: str, fields: dict) -> None:
+    """Employees-admins (RBAC employees.update / is_admin / full access) may edit
+    anyone. Management may edit a subordinate they outrank, but never the
+    privileged fields. Everyone else: 403."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if actor_rank(actor) >= 1000 or await verify_permission(actor["employee_id"], "employees", "update"):
+        return
+    target = await get_user_cached(target_id)
+    if target is not None and actor_outranks(actor, target):
+        touched = _PRIVILEGED_EMPLOYEE_FIELDS.intersection(fields.keys())
+        if touched:
+            raise HTTPException(status_code=403, detail=f"Only an employees administrator can change: {', '.join(sorted(touched))}")
+        return
+    raise HTTPException(status_code=403, detail="You do not have permission to edit this employee")
+
+
+async def _gate_employee_pii_view(request: Request, target_id: str) -> None:
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if actor["employee_id"] == target_id or actor_rank(actor) >= 1000:
+        return
+    if (actor.get("role") or "").lower() in _PII_VIEW_ROLES:
+        return
+    if await verify_permission(actor["employee_id"], "employees", "update"):
+        return
+    if actor_outranks(actor, await get_user_cached(target_id)):
+        return
+    raise HTTPException(status_code=403, detail="You do not have permission to view this employee's full record")
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
 
@@ -540,10 +582,8 @@ async def _validate_user_hierarchy(user_dict: Dict[str, Any], is_update: bool = 
 
 
 @router.post("/users", response_model=User)
-async def create_user(user_data: UserCreate, requested_by: Optional[str] = None):
-    # Enforce RBAC permission if requested_by is provided
-    if requested_by:
-        await verify_permission(requested_by, "employees", "add")
+async def create_user(user_data: UserCreate, request: Request, requested_by: Optional[str] = None):
+    await require_actor_permission(request, "employees", "add")
     
     existing_user = await db.users.find_one({"employee_id": user_data.employee_id})
     if existing_user:
@@ -615,16 +655,14 @@ async def auto_fill_branch_director(doc: dict) -> None:
 
 
 @router.post("/employees/full")
-async def create_employee_full(employee_data: EmployeeCreateFull, requested_by: Optional[str] = None):
+async def create_employee_full(employee_data: EmployeeCreateFull, request: Request, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
     import re
     # Validate employee_id: must be 3-4 digits
     if not re.match(r'^\d{3,4}$', employee_data.employee_id):
         raise HTTPException(status_code=400, detail="Employee ID must be 3 to 4 digits (numbers only)")
     
-    # Enforce RBAC permission if requested_by is provided
-    if requested_by:
-        await verify_permission(requested_by, "employees", "add")
+    await require_actor_permission(request, "employees", "add")
     
     existing_user = await db.users.find_one({"employee_id": employee_data.employee_id})
     if existing_user:
@@ -1042,8 +1080,9 @@ async def renew_document(payload: dict):
 
 
 @router.get("/employees/{employee_id}/full")
-async def get_employee_full(employee_id: str):
+async def get_employee_full(employee_id: str, request: Request):
     """Get complete employee details"""
+    await _gate_employee_pii_view(request, employee_id)
     employee = await db.users.find_one({"employee_id": employee_id})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -1520,14 +1559,20 @@ def _export_employees_pdf(users, columns):
 
 
 @router.get("/employees/export")
-async def export_employees(fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = True):
-    """Fresh, complete employee export (fmt=xlsx|pdf). Anyone who can VIEW
-    employees can export; reads live from `users` so edits/code-changes reflect."""
-    rb = (requested_by or "").strip()
-    if rb:
-        allowed = await verify_permission(rb, "employees", "view") or await verify_permission(rb, "employees", "export")
-        if not allowed:
-            raise HTTPException(status_code=403, detail="You do not have permission to export employees")
+async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = True):
+    """Fresh, complete employee export (fmt=xlsx|pdf). HR / admins / leadership,
+    or anyone explicitly granted the employees 'export' permission; reads live
+    from `users` so edits/code-changes reflect."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    allowed = (
+        actor_rank(actor) >= 1000
+        or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
+        or await verify_permission(actor["employee_id"], "employees", "export")
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail="You do not have permission to export employees")
     query = {} if include_inactive else {"is_active": {"$ne": False}}
     users = await db.users.find(query, {"_id": 0, "password": 0, "profile_picture": 0}).sort("employee_id", 1).to_list(3000)
     branches = await db.branches.find({}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(1000)
@@ -1542,7 +1587,7 @@ async def export_employees(fmt: str = "xlsx", requested_by: Optional[str] = None
 
 
 @router.put("/employees/{employee_id}/full")
-async def update_employee_full(employee_id: str, update_data: dict):
+async def update_employee_full(employee_id: str, update_data: dict, request: Request):
     """Update employee with full details"""
     existing = await db.users.find_one({"employee_id": employee_id})
     if not existing:
@@ -1551,6 +1596,9 @@ async def update_employee_full(employee_id: str, update_data: dict):
     # Don't allow password update through this endpoint
     update_data.pop("password", None)
     update_data.pop("_id", None)
+    update_data.pop("employee_id", None)
+    update_data.pop("session_epoch", None)
+    await _gate_employee_write(request, employee_id, update_data)
 
     # v213.148 — "Always include in targets" HR override → store a real boolean.
     if "always_include_in_targets" in update_data:
@@ -1874,8 +1922,9 @@ class BulkAssignRequest(BaseModel):
     employee_ids: List[str]  # list of employee_ids to assign
 
 @router.put("/users/bulk-assign")
-async def bulk_assign_reporting(req: BulkAssignRequest):
+async def bulk_assign_reporting(req: BulkAssignRequest, request: Request):
     """Bulk assign manager_id / director_id / hod_id to multiple employees"""
+    await require_actor_permission(request, "employees", "update")
     allowed_fields = {"manager_id", "director_id", "hod_id", "reviewer_1", "reviewer_2", "reviewer_3"}
     if req.field not in allowed_fields:
         raise HTTPException(status_code=400, detail=f"Field must be one of: {', '.join(allowed_fields)}")
@@ -1898,8 +1947,9 @@ async def bulk_assign_reporting(req: BulkAssignRequest):
     return {"message": f"Updated {result.modified_count} employees", "modified_count": result.modified_count}
 
 @router.put("/users/clear-assign")
-async def clear_assign_reporting(req: BulkAssignRequest):
+async def clear_assign_reporting(req: BulkAssignRequest, request: Request):
     """Clear (unset) manager_id / director_id / hod_id for multiple employees"""
+    await require_actor_permission(request, "employees", "update")
     allowed_fields = {"manager_id", "director_id", "hod_id", "reviewer_1", "reviewer_2", "reviewer_3"}
     if req.field not in allowed_fields:
         raise HTTPException(status_code=400, detail=f"Field must be one of: {', '.join(allowed_fields)}")
@@ -2017,7 +2067,7 @@ async def _resolve_employee(token: str, target_branch_keys: set) -> Optional[dic
 
 
 @router.post("/users/bulk-assign-by-branch")
-async def bulk_assign_by_branch(req: BulkAssignByBranchRequest):
+async def bulk_assign_by_branch(req: BulkAssignByBranchRequest, request: Request):
     """Stage (or commit) bulk director + reporting-manager assignments
     across one or more branches.
 
@@ -2025,6 +2075,7 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest):
     and a preview of every employee that would be touched, with no DB
     mutation. Call again with `commit=true` to actually apply.
     """
+    await require_actor_permission(request, "employees", "update")
     if not req.items:
         raise HTTPException(status_code=400, detail="items list is empty")
 
@@ -2140,12 +2191,9 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest):
     }
 
 @router.put("/users/{employee_id}")
-async def update_user(employee_id: str, update_data: UserUpdate, requested_by: Optional[str] = None):
-    # Enforce RBAC permission if requested_by is provided
-    if requested_by:
-        await verify_permission(requested_by, "employees", "update")
-    
+async def update_user(employee_id: str, update_data: UserUpdate, request: Request, requested_by: Optional[str] = None):
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    await _gate_employee_write(request, employee_id, update_dict)
 
     # pt.190 — Photo Size Guard: downscale inline base64 avatar; reject oversized.
     if update_dict.get("profile_picture"):
@@ -2351,11 +2399,9 @@ async def direct_profile_update(employee_id: str, changes: dict):
 
 
 @router.delete("/users/{employee_id}")
-async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
+async def deactivate_user(employee_id: str, request: Request, requested_by: Optional[str] = None):
     """Deactivate a user (soft delete - sets is_active to false)"""
-    # Enforce RBAC permission if requested_by is provided
-    if requested_by:
-        await verify_permission(requested_by, "employees", "update")  # Changed from delete to update
+    await require_actor_permission(request, "employees", "update")
     
     # Soft delete - set is_active to false instead of deleting
     result = await db.users.update_one(
@@ -2365,6 +2411,7 @@ async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
     _bump_users_cache()
+    invalidate_user_cache(employee_id)
     # Cascade: shed current/future GP targets so the user disappears from
     # Target vs Actual and target-setting screens (past months kept for history).
     from helpers.target_cleanup import remove_current_future_targets
@@ -2372,11 +2419,9 @@ async def deactivate_user(employee_id: str, requested_by: Optional[str] = None):
     return {"message": "User deactivated successfully", "targets_removed": targets_removed}
 
 @router.post("/users/{employee_id}/reactivate")
-async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
+async def reactivate_user(employee_id: str, request: Request, requested_by: Optional[str] = None):
     """Reactivate a previously deactivated user"""
-    # Enforce RBAC permission if requested_by is provided
-    if requested_by:
-        await verify_permission(requested_by, "employees", "update")
+    await require_actor_permission(request, "employees", "update")
     
     result = await db.users.update_one(
         {"employee_id": employee_id},
@@ -2385,13 +2430,17 @@ async def reactivate_user(employee_id: str, requested_by: Optional[str] = None):
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
     _bump_users_cache()
+    invalidate_user_cache(employee_id)
 
 
 @router.put("/users/{employee_id}/toggle-admin")
 async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     """Toggle is_admin flag for a user. Only superadmin can do this."""
+    actor = current_actor(request)
+    if actor_rank(actor) < 1000:
+        raise HTTPException(status_code=403, detail="Only a SuperAdmin can grant or revoke admin access")
     is_admin = body.get("is_admin", False)
-    performed_by = body.get("performed_by", "superadmin")
+    performed_by = actor.get("employee_id") or body.get("performed_by", "superadmin")
     result = await db.users.update_one(
         {"employee_id": employee_id},
         {"$set": {"is_admin": is_admin}}
@@ -2399,6 +2448,7 @@ async def toggle_admin(employee_id: str, body: dict, request: Request = None):
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
     _bump_users_cache()
+    invalidate_user_cache(employee_id)
     
     # Log to audit trail
     from helpers.audit import log_audit
@@ -2507,7 +2557,7 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     bundle = (body.get("bundle") or "").strip().lower() or None
     modules = body.get("modules")
     branches = body.get("branches")
-    performed_by = (body.get("performed_by") or "").strip()
+    performed_by = actor_id(request) or (body.get("performed_by") or "").strip()
     # RBAC caller-check: only admins / full-access / users with the
     # 'employees' update permission may change someone's portal access.
     await _require_employees_perm(performed_by, "update")

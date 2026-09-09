@@ -3,7 +3,7 @@
 // navigation, redirect wars, and component remounts — unlike storage or a
 // reactive store snapshot. SessionGuard sets it BEFORE logout(); the login
 // screen consumes it at mount (useState initializer) and clears it on success.
-type LogoutReason = 'forced' | 'inactivity' | 'updated';
+type LogoutReason = 'forced' | 'inactivity' | 'updated' | 'expired';
 let _reason: LogoutReason | null = null;
 
 export const setPendingLogoutReason = (r: LogoutReason | null) => {

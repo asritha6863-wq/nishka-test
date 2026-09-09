@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { api } from '../services/api';
+import { getToken, clearToken } from '../services/authToken';
 
 // Throttle persistence of activity writes; in-memory updates stay instant.
 let _lastActivityPersist = 0;
@@ -88,6 +89,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: async () => {
     console.log('Logout: Starting logout process...');
     try {
+      // Revoke the server session token (best effort) then drop it locally.
+      try { await api.post('/auth/logout', {}, { timeout: 5000 }); } catch {}
+      await clearToken();
       // Clear AsyncStorage
       await AsyncStorage.multiRemove(['user', 'session_policy_stamp', 'last_activity_at']);
       console.log('Logout: AsyncStorage cleared');
@@ -124,8 +128,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     
     try {
       const userStr = await AsyncStorage.getItem('user');
+      const token = await getToken();
       
-      if (userStr) {
+      if (userStr && token) {
         const cachedUser = JSON.parse(userStr);
         // Show cached data immediately for fast startup
         set({ user: cachedUser, isLoading: false });
@@ -169,6 +174,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           // Silently fail — cached permissions still available
         }
       } else {
+        // No token (pre-upgrade session) → require a fresh sign-in.
+        if (userStr) { try { await AsyncStorage.removeItem('user'); } catch {} }
         set({ user: null, isLoading: false });
       }
     } catch (error) {

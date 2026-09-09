@@ -15,7 +15,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
-import { api, formAPI } from '../../services/api';
+import { api, formAPI, authedUrl } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -100,7 +100,7 @@ export default function FormResponsesPage() {
     try {
       // Use the API base URL from environment
       const baseUrl = api.defaults.baseURL || process.env.REACT_APP_BACKEND_URL || '';
-      const downloadUrl = `${baseUrl}/reports/download-submissions/${form_id}`;
+      const downloadUrl = authedUrl(`${baseUrl}/reports/download-submissions/${form_id}`);
       
       if (Platform.OS === 'web') {
         window.open(downloadUrl, '_blank');

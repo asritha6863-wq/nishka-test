@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { setPendingLogoutReason } from '../services/logoutReason';
+import { onUnauthorized } from '../services/authEvents';
 
 // Token-less session enforcement (v213.139):
 //  1. Global forced re-login — server "session epoch" (force_logout_at). Any
@@ -32,11 +33,21 @@ export function SessionGuard() {
     // Capture the reason in a module-level holder FIRST — it survives logout()'s
     // localStorage.clear(), navigation, and login remounts, so the login screen
     // shows the one-time banner. Store + URL param are belt-and-suspenders.
-    setPendingLogoutReason(reason as 'forced' | 'inactivity' | 'updated');
+    setPendingLogoutReason(reason as 'forced' | 'inactivity' | 'updated' | 'expired');
     try { useAuthStore.getState().setLogoutReason(reason); } catch {}
     await logout();
     try { router.replace({ pathname: '/login', params: { reason } }); } catch {}
   }, [logout, router]);
+
+  // Server rejected the session token (expired / revoked / account disabled).
+  useEffect(() => {
+    onUnauthorized((code) => {
+      if (!useAuthStore.getState().user || checkingRef.current) return;
+      checkingRef.current = true;
+      forceOut(code === 'account_inactive' ? 'forced' : 'expired').finally(() => { checkingRef.current = false; });
+    });
+    return () => onUnauthorized(null);
+  }, [forceOut]);
 
   const checkNow = useCallback(async () => {
     if (!useAuthStore.getState().user) return;
@@ -151,6 +162,8 @@ export function SessionGuard() {
             ? `You were signed out after ${mins} minutes of inactivity. Please log in again.`
             : logoutReason === 'updated'
             ? 'Nishka One was just updated. Please log in again to load the latest version.'
+            : logoutReason === 'expired'
+            ? 'Your session has expired. Please log in again.'
             : 'Your session has ended. Please log in again with your password.'}
         </Text>
       </View>

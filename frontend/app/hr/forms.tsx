@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect, useNavigation } from 'expo-router';
-import { formAPI, api } from '../../services/api';
+import { formAPI, api, authedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -106,7 +106,7 @@ export default function FormsList() {
   };
 
   const handleDownload = (form: any) => {
-    const url = `${api.defaults.baseURL}/reports/download-submissions/${form.form_id}`;
+    const url = authedUrl(`${api.defaults.baseURL}/reports/download-submissions/${form.form_id}`);
     if (Platform.OS === 'web') {
       window.open(url, '_blank');
     } else {
