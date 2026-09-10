@@ -25,6 +25,22 @@ _TVA_TTL = 120.0
 # _V2_TTL seconds (acceptable for this read view).
 _V2_CACHE: Dict[str, tuple] = {}
 _V2_TTL = 90.0
+# pt.251 — entries filled by the keep-warm pre-warmer live longer (until the
+# next ping) so leadership's first open is instant; uploads/reassignments call
+# invalidate_dashboard_cache() so a warm entry can never serve stale data.
+_V2_WARM_KEYS: set = set()
+_V2_WARM_TTL = 660.0
+
+
+def v2_cache_key(employee_id, period, year, month, from_date, to_date, branch=None, article_type=None, purity=None) -> str:
+    return repr((employee_id, period, year, month, from_date, to_date, branch, article_type, purity))
+
+
+def invalidate_dashboard_cache() -> int:
+    n = len(_V2_CACHE)
+    _V2_CACHE.clear()
+    _V2_WARM_KEYS.clear()
+    return n
 
 
 def clear_targets_vs_actuals_cache():
@@ -557,10 +573,10 @@ async def get_dashboard_v2(
     import calendar
 
     # v.pt230 — serve a recent identical response instantly (see _V2_CACHE).
-    _v2_key = repr((employee_id, period, year, month, from_date, to_date,
-                    branch, article_type, purity))
+    _v2_key = v2_cache_key(employee_id, period, year, month, from_date, to_date,
+                           branch, article_type, purity)
     _v2_hit = _V2_CACHE.get(_v2_key)
-    if _v2_hit and (_tva_time.time() - _v2_hit[0]) < _V2_TTL:
+    if _v2_hit and (_tva_time.time() - _v2_hit[0]) < (_V2_WARM_TTL if _v2_key in _V2_WARM_KEYS else _V2_TTL):
         return _v2_hit[1]
 
     # Lookup user
@@ -1697,10 +1713,11 @@ async def get_dashboard_v2(
     # Bound the cache: prune expired entries, then hard-cap total size so many
     # distinct param combos over the TTL window can't bloat memory.
     if len(_V2_CACHE) > 200:
-        for _ck in [k for k, v in _V2_CACHE.items() if _v2_now - v[0] > _V2_TTL]:
+        for _ck in [k for k, v in _V2_CACHE.items() if _v2_now - v[0] > _V2_TTL and k not in _V2_WARM_KEYS]:
             _V2_CACHE.pop(_ck, None)
         if len(_V2_CACHE) > 200:
             _V2_CACHE.clear()
+            _V2_WARM_KEYS.clear()
     _V2_CACHE[_v2_key] = (_v2_now, _v2_payload)
     return _v2_payload
 

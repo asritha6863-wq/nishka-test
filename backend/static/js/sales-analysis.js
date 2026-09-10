@@ -1505,6 +1505,9 @@ async function loadSalesUploadHistory() {
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${branches}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}${uploaderChip}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">`;
+      if (uploadId && u.unassigned_count > 0 && typeof uaOpenModal === 'function') {
+        html += `<button onclick="uaOpenModal('${uploadId}','${safeFileName}')" style="background:#B45309;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:6px" data-testid="fix-unassigned-${uploadId}" title="${u.unassigned_count} row(s) saved with no salesperson"><i class="fa fa-user-slash"></i> Unassigned: ${u.unassigned_count} · Fix</button>`;
+      }
       if (uploadId) {
         html += `<button onclick="deleteUpload('${uploadId}','${safeFileName}')" style="background:#C04365;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="delete-upload-${uploadId}">Delete</button>`;
       }

@@ -97,7 +97,9 @@ function secLocksHtml() {
       var out = (g.geo_flags || []).indexOf('outside_uae') >= 0;
       var geo = g.geo || {};
       var place = [geo.city, geo.country].filter(function (x) { return x && x !== 'Unknown' && x !== 'Local'; }).join(', ') || 'unknown place';
-      h += '<div data-testid="sec-geo-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #CCFBF1"><span style="background:' + (out ? '#FEE2E2;color:#B91C1C' : '#E0F2FE;color:#075985') + ';border-radius:8px;padding:1px 7px;font-weight:700;font-size:10px;margin-right:6px">' + (out ? 'OUTSIDE UAE' : 'NEW CITY') + '</span><b>' + secLogEsc(g.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(g.employee_id) + '</span> · ' + secLogEsc(place) + ' · ' + secLogEsc(g.device_label || '—') + ' · ' + secGstFmt(g.at) + '</div>';
+      var rt = g.recent_travel || null;
+      var rtPill = rt ? '<span data-testid="sec-geo-recent-travel-' + i + '" title="Declared travel ended ' + secLogEsc(secTravelDmy(rt.to_date)) + (rt.country ? ' · ' + secLogEsc(rt.country) : '') + '" style="background:#F0FDFA;color:#0F766E;border:1px solid #99F6E4;border-radius:8px;padding:1px 7px;font-weight:700;font-size:10px;margin-right:6px"><i class="fas fa-plane" style="margin-right:3px"></i>RECENTLY TRAVELLING · until ' + secLogEsc(secTravelDmy(rt.to_date).slice(0, 5)) + '</span>' : '';
+      h += '<div data-testid="sec-geo-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #CCFBF1"><span style="background:' + (out ? '#FEE2E2;color:#B91C1C' : '#E0F2FE;color:#075985') + ';border-radius:8px;padding:1px 7px;font-weight:700;font-size:10px;margin-right:6px">' + (out ? 'OUTSIDE UAE' : 'NEW CITY') + '</span>' + rtPill + '<b>' + secLogEsc(g.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(g.employee_id) + '</span> · ' + secLogEsc(place) + ' · ' + secLogEsc(g.device_label || '—') + ' · ' + secGstFmt(g.at) + '</div>';
     });
     h += '</div>';
   }
@@ -502,13 +504,18 @@ async function secTravelLoad() {
     var canManage = !!d.can_manage;
     var f = document.getElementById('sec-travel-form'); if (f && !canManage) f.style.display = 'none';
     if (!rows.length) { box.innerHTML = '<div data-testid="sec-travel-empty" style="padding:16px;text-align:center;color:#94A3B8;background:#F8FAFC;border-radius:8px">Nobody is marked as travelling.</div>'; return; }
-    var h = '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="sec-travel-table"><thead><tr style="background:#F0FDFA;color:#115E59;text-align:left"><th style="padding:8px 10px">Employee</th><th style="padding:8px 10px">From</th><th style="padding:8px 10px">To</th><th style="padding:8px 10px">Country / note</th><th style="padding:8px 10px">Status</th><th></th></tr></thead><tbody>';
+    var h = (d.ending_today ? '<div data-testid="sec-travel-ending-note" style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px"><span><i class="fas fa-hourglass-end" style="margin-right:6px"></i><b>' + d.ending_today + '</b> travel window' + (d.ending_today === 1 ? '' : 's') + ' end' + (d.ending_today === 1 ? 's' : '') + ' today — foreign sign-ins flag again from tomorrow. HR is nudged at 09:00 GST.</span>' + (canManage ? '<button class="btn" onclick="secTravelNudgeNow()" data-testid="sec-travel-nudge" style="background:#B45309;color:#fff;padding:3px 9px;font-size:11px;white-space:nowrap"><i class="fas fa-bell" style="margin-right:4px"></i>Nudge HR now</button>' : '') + '</div>' : '')
+      + '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="sec-travel-table"><thead><tr style="background:#F0FDFA;color:#115E59;text-align:left"><th style="padding:8px 10px">Employee</th><th style="padding:8px 10px">From</th><th style="padding:8px 10px">To</th><th style="padding:8px 10px">Country / note</th><th style="padding:8px 10px">Status</th><th></th></tr></thead><tbody>';
     rows.forEach(function (t, i) {
-      var st = t.status === 'active' ? '<span style="background:#DCFCE7;color:#166534;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">TRAVELLING</span>' : t.status === 'upcoming' ? '<span style="background:#E0F2FE;color:#075985;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">UPCOMING</span>' : '<span style="color:#94A3B8">past</span>';
-      h += '<tr data-testid="sec-travel-row-' + i + '" style="border-top:1px solid #F1F5F9"><td style="padding:8px 10px"><b>' + secLogEsc(t.name || '') + '</b> <span style="color:#64748B">' + secLogEsc(t.employee_id) + '</span></td>'
-        + '<td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.from_date)) + '</td><td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.to_date)) + '</td>'
+      var st = t.status === 'ending' ? '<span data-testid="sec-travel-status-ending-' + i + '" style="background:#FEF3C7;color:#92400E;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">ENDS TODAY</span>'
+        : t.status === 'active' ? '<span style="background:#DCFCE7;color:#166534;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">TRAVELLING</span>'
+        : t.status === 'upcoming' ? '<span style="background:#E0F2FE;color:#075985;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">UPCOMING</span>'
+        : t.status === 'ended' ? '<span style="background:#F1F5F9;color:#475569;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px" title="Ended in the last 3 days — foreign sign-ins are flagged as recently travelling">ENDED</span>'
+        : '<span style="color:#94A3B8">past</span>';
+      h += '<tr data-testid="sec-travel-row-' + i + '" style="border-top:1px solid #F1F5F9' + (t.status === 'ending' ? ';background:#FFFBEB' : '') + '"><td style="padding:8px 10px"><b>' + secLogEsc(t.name || '') + '</b> <span style="color:#64748B">' + secLogEsc(t.employee_id) + '</span></td>'
+        + '<td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.from_date)) + '</td><td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.to_date)) + (t.extensions ? ' <span style="font-size:10px;color:#94A3B8" title="extended ' + t.extensions + '×">+' + t.extensions + '</span>' : '') + '</td>'
         + '<td style="padding:8px 10px;color:#475569">' + secLogEsc([t.country, t.note].filter(Boolean).join(' · ') || '—') + '</td><td style="padding:8px 10px">' + st + '</td>'
-        + '<td style="padding:8px 10px;text-align:right">' + (canManage ? '<button class="btn" onclick="secTravelCancel(\'' + secLogEsc(t.id) + '\')" data-testid="sec-travel-cancel-' + i + '" style="padding:3px 8px;font-size:11px;border:1.5px solid #DC2626;background:#fff;color:#DC2626">Remove</button>' : '') + '</td></tr>';
+        + '<td style="padding:8px 10px;text-align:right;white-space:nowrap">' + (canManage ? '<button class="btn" onclick="secTravelExtend(\'' + secLogEsc(t.id) + '\',\'' + secLogEsc(t.name || t.employee_id) + '\')" data-testid="sec-travel-extend-' + i + '" style="padding:3px 8px;font-size:11px;border:1.5px solid #0F766E;background:' + (t.status === 'ending' || t.status === 'ended' ? '#0F766E;color:#fff' : '#fff;color:#0F766E') + ';margin-right:6px"><i class="fas fa-plus" style="margin-right:3px"></i>Extend 7 days</button><button class="btn" onclick="secTravelCancel(\'' + secLogEsc(t.id) + '\')" data-testid="sec-travel-cancel-' + i + '" style="padding:3px 8px;font-size:11px;border:1.5px solid #DC2626;background:#fff;color:#DC2626">Remove</button>' : '') + '</td></tr>';
     });
     h += '</tbody></table>';
     box.innerHTML = h;
@@ -530,6 +537,22 @@ async function secTravelCancel(id) {
   var r = await fetch(API + '/security/travel/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
   if (!r.ok) { var d = await r.json().catch(function () { return {}; }); alert(d.detail || 'Could not remove'); return; }
   await secTravelLoad();
+}
+async function secTravelExtend(id, name) {
+  var r = await fetch(API + '/security/travel/' + encodeURIComponent(id) + '/extend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days: 7 }) });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { alert(d.detail || 'Could not extend'); return; }
+  await secTravelLoad();
+  var box = document.getElementById('sec-travel-list');
+  if (box) { var n = document.createElement('div'); n.setAttribute('data-testid', 'sec-travel-extended-note'); n.style.cssText = 'margin-top:8px;font-size:12px;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:6px 10px'; n.innerHTML = '<i class="fas fa-check" style="margin-right:6px"></i>' + secLogEsc(name) + ' now travelling until <b>' + secLogEsc(secTravelDmy(d.to_date)) + '</b>.'; box.appendChild(n); }
+}
+async function secTravelNudgeNow() {
+  if (!confirm('Send the "travel window ends today" nudge to HR now (in-app + WhatsApp)?')) return;
+  var r = await fetch(API + '/security/travel/nudge/run-now?force=true', { method: 'POST' });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { alert(d.detail || 'Could not send'); return; }
+  var wa = (d.whatsapp || []).map(function (w) { return w.status; });
+  alert('Nudged ' + (d.notified || []).length + ' traveller(s) → HR in-app' + (wa.length ? ' · WhatsApp: ' + wa.join(', ') : '') + (d.skipped ? ' · ' + d.skipped : ''));
 }
 
 // ── Monthly Security Report (PDF) ──────────────────────────────────────────

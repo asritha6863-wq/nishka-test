@@ -19,6 +19,17 @@ async function renderSalespersonLinking(c) {
     window._spLinkData = data;
     c.innerHTML = spLinkingHTML(data);
     _renderSpAutoLinkLog();
+    // pt.251 — rows saved as UNASSIGNED (blank salesperson) → one-tap fix-up
+    if (typeof uaRenderPanel === 'function') {
+      var uaCard = document.createElement('div');
+      uaCard.className = 'card';
+      uaCard.setAttribute('data-testid', 'sp-unassigned-card');
+      uaCard.innerHTML = '<h3 style="margin:0 0 4px;color:#B45309"><i class="fas fa-user-slash" style="margin-right:8px"></i>Unassigned sales rows</h3>'
+        + '<p style="color:#666;font-size:13px;margin:0 0 10px">Sales or returns uploaded with a blank Sales Person are saved as <b>UNASSIGNED</b> and credited to nobody. Tick the rows and credit them to the right person — dashboards, targets and incentives update immediately.</p>'
+        + '<div id="sp-unassigned-host"></div>';
+      c.appendChild(uaCard);
+      uaRenderPanel('sp-unassigned-host');
+    }
   } catch (e) {
     c.innerHTML = '<div class="card"><h2>Salesperson Linking</h2>'
       + '<p style="color:#c0392b">Could not load: ' + _spEsc(e.message || e) + '</p></div>';

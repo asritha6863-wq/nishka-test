@@ -106,11 +106,16 @@ async def post_login_checks(employee_id: str, session: dict, known_device: bool,
             seen_any_geo = await db.sessions.count_documents({"employee_id": employee_id, "sid": {"$ne": sid}, "geo.city": {"$nin": ["", None, "Unknown", "Local"]}}) > 0
             if seen_any_geo and not seen_city:
                 flags.append("new_city")
-        await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f in ("outside_uae", "new_city")], "flags": flags, "travelling": travelling}})
+        recent = None
+        if "outside_uae" in flags or "new_city" in flags:
+            recent = await recent_travel(employee_id)  # window ended in the last 3 days → "recently travelling"
+            if recent:
+                flags.append("recent_travel")
+        await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f in ("outside_uae", "new_city")], "flags": flags, "travelling": travelling, "recent_travel": recent}})
         flags = [f for f in flags if f != "travel_ok"]
         if not flags:
             return
-        session = {**session, "geo": geo}
+        session = {**session, "geo": geo, "recent_travel": recent}
         await _notify_owner_flags(employee_id, session, flags)
     except Exception as e:
         logger.warning(f"[security-alert] post-login checks failed: {e}")
@@ -122,6 +127,19 @@ async def is_travelling(employee_id: str) -> bool:
     return await db.travel_windows.count_documents({
         "employee_id": employee_id, "active": True, "from_date": {"$lte": today}, "to_date": {"$gte": today},
     }) > 0
+
+
+RECENT_TRAVEL_DAYS = 3
+
+
+async def recent_travel(employee_id: str) -> Optional[dict]:
+    """The travel window that ended within the last RECENT_TRAVEL_DAYS (UAE), if any."""
+    today = datetime.now(UAE).date()
+    w = await db.travel_windows.find_one(
+        {"employee_id": employee_id, "active": True,
+         "to_date": {"$gte": (today - timedelta(days=RECENT_TRAVEL_DAYS)).isoformat(), "$lt": today.isoformat()}},
+        {"_id": 0, "id": 1, "to_date": 1, "from_date": 1, "country": 1}, sort=[("to_date", -1)])
+    return w or None
 
 
 def _place(session: dict) -> str:
@@ -177,6 +195,7 @@ async def _notify_owner_flags(employee_id: str, session: dict, flags: list) -> N
         "employee_id": employee_id, "name": user.get("name"), "sid": session.get("sid"),
         "device_label": device, "platform": session.get("platform"), "ip": session.get("ip"), "via": session.get("via"),
         "geo": session.get("geo") or {}, "flags": flags, "whatsapp": wa, "at": datetime.now(timezone.utc).isoformat(),
+        "recent_travel": session.get("recent_travel"),
     }
     if "new_device" in flags:
         await db.security_events.insert_one({"type": "new_device_login", **base})
@@ -266,3 +285,62 @@ def lock_remaining(user: Optional[dict]) -> Optional[datetime]:
 def lock_message(until: datetime) -> str:
     return (f"Account temporarily locked for security review until {_fmt_uae(until)} GST "
             f"(repeated attempts to act as another user). HR has been notified — contact them to unlock earlier.")
+
+
+# ── Travel window ending today → nudge HR + the person who marked it ─────
+TRAVEL_NUDGE_LOG = "travel_nudge_fire_log"
+
+
+def _dmy(iso: str) -> str:
+    try:
+        return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")  # date-fmt-ok
+    except Exception:
+        return iso or "—"
+
+
+async def travel_windows_ending(day: Optional[str] = None) -> list:
+    day = day or datetime.now(UAE).strftime("%Y-%m-%d")
+    return await db.travel_windows.find({"active": True, "to_date": day}, {"_id": 0}).sort("name", 1).to_list(200)
+
+
+async def fire_travel_ending_nudges(force: bool = False, dry_run: bool = False) -> dict:
+    """Once per UAE day (09:00 via scheduler): for every travel window whose
+    to_date is today, notify HR/admins + the creator in-app and WhatsApp HR so a
+    still-abroad sign-in tomorrow is reviewed (or the window extended) — not missed."""
+    from helpers.fire_claim import claim_fire, record_fire_result
+    today = datetime.now(UAE).strftime("%Y-%m-%d")
+    rows = await travel_windows_ending(today)
+    out = {"day": today, "ending": len(rows), "notified": [], "whatsapp": None, "skipped": None, "dry_run": dry_run}
+    if not rows:
+        out["skipped"] = "no travel windows end today"
+        return out
+    if dry_run:
+        out["people"] = [{"employee_id": r["employee_id"], "name": r.get("name"), "country": r.get("country")} for r in rows]
+        return out
+    if not force and not await claim_fire(TRAVEL_NUDGE_LOG, "day", today):
+        out["skipped"] = "already sent today"
+        return out
+    ids, phones, _ = await _hr_targets()
+    lines = []
+    for r in rows:
+        who = f"{r.get('name') or r['employee_id']} ({r['employee_id']})"
+        where = f" · {r['country']}" if r.get("country") else ""
+        lines.append(f"{who}{where} — travelling {_dmy(r['from_date'])} → {_dmy(r['to_date'])}")
+        recips = set(ids) | ({r["created_by"]} if r.get("created_by") else set())
+        msg = (f"{who}'s declared travel{where} ends today ({_dmy(r['to_date'])}). From tomorrow, sign-ins from abroad will be "
+               f"flagged again. Still travelling? Security Log → Travel whitelist → Extend 7 days.")
+        for hid in recips:
+            await create_notification(title="Travel window ends today", message=msg, notification_type="security_travel_ending",
+                                      recipient_employee_id=hid, reference_type="travel", reference_id=r.get("id"))
+        out["notified"].append({"employee_id": r["employee_id"], "name": r.get("name"), "recipients": sorted(recips)})
+    wa_text = ("Nishka One security: travel window ends today for " + "; ".join(lines) +
+               ". Foreign sign-ins flag again from tomorrow — extend in Security Log → Travel whitelist if still abroad.")
+    wa = []
+    for ph in phones:
+        res = await _whatsapp(ph, wa_text)
+        wa.append({"phone": ph, "status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])})
+    out["whatsapp"] = wa
+    await record_fire_result(TRAVEL_NUDGE_LOG, "day", today, sorted(ids), True)
+    await db.security_events.insert_one({"type": "travel_ending_nudge", "day": today, "windows": [r["id"] for r in rows],
+                                         "notified_hr": ids, "at": datetime.now(timezone.utc).isoformat()})
+    return out

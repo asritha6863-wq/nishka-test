@@ -536,16 +536,26 @@ async def list_travel(request: Request, employee_id: str = Query(""), include_pa
     actor = (getattr(request.state, "auth_user", None) or {})
     if not await _can_view_security(actor.get("employee_id", "")):
         raise HTTPException(status_code=403, detail="Not allowed")
+    from helpers.security_alerts import RECENT_TRAVEL_DAYS
     q: dict = {"active": True}
     if employee_id.strip():
         q["employee_id"] = employee_id.strip()
-    if not include_past:
-        q["to_date"] = {"$gte": _uae_today()}
-    rows = await db[TRAVEL_COL].find(q, {"_id": 0}).sort("from_date", 1).to_list(500)
     today = _uae_today()
+    if not include_past:  # keep windows that ended in the last few days visible ("ended" → one-tap Extend)
+        q["to_date"] = {"$gte": (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=RECENT_TRAVEL_DAYS)).strftime("%Y-%m-%d")}
+    rows = await db[TRAVEL_COL].find(q, {"_id": 0}).sort("from_date", 1).to_list(500)
     for r in rows:
-        r["status"] = "active" if r["from_date"] <= today <= r["to_date"] else ("upcoming" if r["from_date"] > today else "past")
-    return {"travel": rows, "today": today, "can_manage": _can_manage_travel(actor)}
+        if r["to_date"] == today:
+            r["status"] = "ending"
+        elif r["from_date"] <= today <= r["to_date"]:
+            r["status"] = "active"
+        elif r["from_date"] > today:
+            r["status"] = "upcoming"
+        else:
+            r["status"] = "ended" if r["to_date"] >= (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=RECENT_TRAVEL_DAYS)).strftime("%Y-%m-%d") else "past"
+        r["ends_today"] = r["to_date"] == today
+    return {"travel": rows, "today": today, "can_manage": _can_manage_travel(actor),
+            "ending_today": len([r for r in rows if r["ends_today"]])}
 
 
 @router.post("/travel")
@@ -588,6 +598,51 @@ async def cancel_travel(travel_id: str, request: Request):
     return {"success": True}
 
 
+@router.post("/travel/{travel_id}/extend")
+async def extend_travel(travel_id: str, request: Request, body: dict = Body(default={})):
+    """One-tap extend: new to_date = max(to_date, today) + days (default 7, window capped at 120 days)."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_manage_travel(actor):
+        raise HTTPException(status_code=403, detail="Only HR / admins can change travel windows")
+    try:
+        days = int(body.get("days") or 7)
+    except (TypeError, ValueError):
+        days = 7
+    if not 1 <= days <= 60:
+        raise HTTPException(status_code=400, detail="days must be between 1 and 60")
+    w = await db[TRAVEL_COL].find_one({"id": travel_id, "active": True}, {"_id": 0})
+    if not w:
+        raise HTTPException(status_code=404, detail="Travel window not found")
+    base = max(datetime.strptime(w["to_date"], "%Y-%m-%d"), datetime.strptime(_uae_today(), "%Y-%m-%d"))
+    new_to = (base + timedelta(days=days)).strftime("%Y-%m-%d")
+    if (datetime.strptime(new_to, "%Y-%m-%d") - datetime.strptime(w["from_date"], "%Y-%m-%d")).days > 120:
+        raise HTTPException(status_code=400, detail="A travel window can cover at most 120 days — add a new window instead")
+    await db[TRAVEL_COL].update_one({"id": travel_id}, {"$set": {"to_date": new_to, "extended_by": actor.get("employee_id"), "extended_at": datetime.now(timezone.utc).isoformat()},
+                                                        "$inc": {"extensions": 1}})
+    from helpers.audit import log_audit
+    await log_audit(employee_id=actor.get("employee_id", ""), action="travel_window_extended",
+                    details=f"{w['employee_id']} ({w.get('name','')}) travel extended {w['to_date']} → {new_to} (+{days}d)")
+    return {"success": True, "id": travel_id, "from_date": w["from_date"], "to_date": new_to, "previous_to_date": w["to_date"]}
+
+
+@router.get("/travel/nudge/preview")
+async def travel_nudge_preview(request: Request):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    from helpers.security_alerts import fire_travel_ending_nudges
+    return await fire_travel_ending_nudges(dry_run=True)
+
+
+@router.post("/travel/nudge/run-now")
+async def travel_nudge_run_now(request: Request, force: bool = Query(True)):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_manage_travel(actor):
+        raise HTTPException(status_code=403, detail="Only HR / admins can send the travel nudge")
+    from helpers.security_alerts import fire_travel_ending_nudges
+    return await fire_travel_ending_nudges(force=force)
+
+
 def _uae_today() -> str:
     return datetime.now(timezone(timedelta(hours=4))).strftime("%Y-%m-%d")
 
@@ -619,7 +674,10 @@ async def security_events(request: Request, kind: str = Query("blocked"), days: 
             items.append({**base, "text": r.get("device_label") or "Unknown device", "sub": _place(r.get("geo")) or (r.get("ip") or ""), "meta": f"{r.get('via') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·")})
         elif kind == "geo":
             out = "outside_uae" in (r.get("geo_flags") or [])
-            items.append({**base, "text": ("Outside UAE" if out else "New city") + " · " + (_place(r.get("geo")) or "unknown place"), "sub": r.get("device_label") or "", "meta": f"{r.get('ip') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·"), "flag": "outside_uae" if out else "new_city"})
+            rt = r.get("recent_travel") or {}
+            items.append({**base, "text": ("Outside UAE" if out else "New city") + " · " + (_place(r.get("geo")) or "unknown place"),
+                          "sub": (r.get("device_label") or "") + (f" · recently travelling (until {rt.get('to_date','')[8:10]}/{rt.get('to_date','')[5:7]}{' · ' + rt['country'] if rt.get('country') else ''})" if rt else ""),
+                          "meta": f"{r.get('ip') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·"), "flag": "outside_uae" if out else "new_city", "recent_travel": rt or None})
         else:
             items.append({**base, "text": f"Auto-locked after {r.get('attempts')} blocked attempts", "sub": f"until {r.get('locked_until', '')[:16].replace('T', ' ')} UTC", "meta": f"HR notified: {len(r.get('notified_hr') or [])}"})
     out: dict = {"kind": kind, "days": days, "items": items, "total": len(items)}

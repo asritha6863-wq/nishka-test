@@ -96,6 +96,9 @@ function RootLayoutInner() {
 
   // Load whether screenshot protection is enabled (admin toggle)
   useEffect(() => {
+    // pt.251 — wake the backend the instant the app opens (before login) so
+    // the first real request doesn't pay Render's cold start.
+    fetch(`${apiBase}/api/health/ping`).catch(() => {});
     (async () => {
       try {
         const r = await fetch(`${apiBase}/api/security/config`);

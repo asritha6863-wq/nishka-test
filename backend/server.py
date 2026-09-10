@@ -142,6 +142,9 @@ app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 app.include_router(doc_expiry_scheduler.router)  # pt.224 — Document Expiry digest
 app.include_router(security_digest_scheduler.router)  # pt.248 — Weekly Security Digest
+from routes import keep_warm, unassigned_sales  # pt.251
+app.include_router(keep_warm.router)  # pt.251 — self-ping + dashboard pre-warm
+app.include_router(unassigned_sales.router)  # pt.251 — UNASSIGNED sales fix-up
 app.include_router(staff_reminders.router)  # pt.224 — Bulk "missing info" reminders
 from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
 from routes import workflow_builder  # v213.178 — Custom Workflow Builder
@@ -517,6 +520,11 @@ async def startup_db_client():
             start_security_digest_scheduler()
             from routes.security_digest_scheduler import start_monthly_security_report_scheduler
             start_monthly_security_report_scheduler()
+            # pt.251 — travel "ends today" nudge (09:00 UAE) + keep-warm self-ping / dashboard pre-warm
+            from routes.security_digest_scheduler import start_travel_nudge_scheduler
+            start_travel_nudge_scheduler()
+            from routes.keep_warm import start_keep_warm_scheduler
+            start_keep_warm_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

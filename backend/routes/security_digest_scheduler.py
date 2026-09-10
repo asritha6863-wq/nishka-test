@@ -521,6 +521,30 @@ def start_monthly_security_report_scheduler():
     logger.info("[security-monthly] scheduler task created")
 
 
+# pt.251 — Travel window "ends today" nudge, daily 09:00 UAE
+TRAVEL_NUDGE_HOUR, TRAVEL_NUDGE_MINUTE = 9, 0
+
+
+async def _travel_nudge_loop():
+    logger.info("[travel-nudge] scheduler loop started (1-minute polling, 09:00 UAE)")
+    while True:
+        try:
+            now = _now_uae()
+            if now.hour == TRAVEL_NUDGE_HOUR and TRAVEL_NUDGE_MINUTE <= now.minute < TRAVEL_NUDGE_MINUTE + 2:
+                from helpers.security_alerts import fire_travel_ending_nudges
+                res = await fire_travel_ending_nudges(force=False)
+                if res.get("notified"):
+                    logger.info(f"[travel-nudge] {res}")
+        except Exception as e:
+            logger.error(f"[travel-nudge] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_travel_nudge_scheduler():
+    asyncio.ensure_future(_travel_nudge_loop())
+    logger.info("[travel-nudge] scheduler task created")
+
+
 def _valid_month(m: str) -> bool:
     import re as _re
     return bool(_re.match(r"^\d{4}-(0[1-9]|1[0-2])$", m or ""))

@@ -25,6 +25,15 @@ SALES_COLLECTION = "sales_invoices"
 UPLOAD_HISTORY = "excel_uploads"
 
 
+def _invalidate_dashboard_cache():
+    """pt.251 — drop the (possibly keep-warm) dashboard cache after sales rows change."""
+    try:
+        from routes.sales_dashboard.dashboard import invalidate_dashboard_cache
+        invalidate_dashboard_cache()
+    except Exception:
+        pass
+
+
 # ============== HELPERS ==============
 
 def normalize_sales_person(name: str) -> str:
@@ -1049,6 +1058,7 @@ async def upload_and_save(
         if new_rows:
             await db[SALES_COLLECTION].insert_many(new_rows)
             inserted_count = len(new_rows)
+            _invalidate_dashboard_cache()
 
         # Bulk-refresh metadata on ALL matching existing rows (by stable key).
         # A brand-new row simply matches itself post-insert (values identical →
@@ -1691,6 +1701,7 @@ async def dedup_sales_data():
         ids_to_delete = d["ids"][1:]
         await db[SALES_COLLECTION].delete_many({"_id": {"$in": ids_to_delete}})
         removed += len(ids_to_delete)
+    _invalidate_dashboard_cache()
 
     # Step 3: Create index
     await db[SALES_COLLECTION].create_index("row_fingerprint")
@@ -2395,6 +2406,19 @@ async def get_upload_history(limit: int = 10):
         cb = d.get("created_by") or ""
         d["uploaded_by_display"] = name_map.get(cb, cb or "—")
 
+    # pt.251 — how many rows of each batch are still saved as UNASSIGNED
+    # (blank salesperson) so the portal can offer a one-tap fix per batch.
+    batch_ids = [d.get("upload_id") for d in uploads if d.get("upload_id")]
+    ua_counts: dict = {}
+    if batch_ids:
+        async for g in db[SALES_COLLECTION].aggregate([
+            {"$match": {"sales_person": "UNASSIGNED", "upload_batch_id": {"$in": batch_ids}}},
+            {"$group": {"_id": "$upload_batch_id", "n": {"$sum": 1}}},
+        ]):
+            ua_counts[g["_id"]] = g["n"]
+    for d in uploads:
+        d["unassigned_count"] = ua_counts.get(d.get("upload_id"), 0)
+
     # pt.116 — attach a "what changed vs the last upload" recap to each row by
     # comparing it to the immediately-preceding upload of the SAME file_type
     # (works for historical rows too, no re-upload needed).
@@ -2577,6 +2601,7 @@ async def clear_all_sales_data(confirm: str = Query(...)):
         raise HTTPException(status_code=400, detail="Pass confirm=YES to clear all data")
     result = await db[SALES_COLLECTION].delete_many({})
     await db[UPLOAD_HISTORY].delete_many({})
+    _invalidate_dashboard_cache()
     return {"deleted": result.deleted_count, "uploads_cleared": True}
 
 
@@ -2604,6 +2629,7 @@ async def delete_upload(upload_id: str, confirm: str = Query(...)):
 
     # Delete associated sales records (field is upload_batch_id in sales_invoices)
     deleted_sales = await db[SALES_COLLECTION].delete_many({"upload_batch_id": actual_upload_id})
+    _invalidate_dashboard_cache()
     # Delete the upload history record
     await db[UPLOAD_HISTORY].delete_one({"_id": upload["_id"]})
     return {
