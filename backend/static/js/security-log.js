@@ -87,7 +87,8 @@ function secLocksHtml() {
   h += '</div>';
   // location flags
   h += '<div style="background:#F0FDFA;border:1px solid #5EEAD4;border-radius:10px;padding:12px">';
-  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#0F766E"><i class="fas fa-location-dot" style="margin-right:6px"></i>Location flags</b><span style="font-size:11px;color:#0F766E">' + geos.length + ' in period · outside UAE / new city</span></div>';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><b style="color:#0F766E"><i class="fas fa-location-dot" style="margin-right:6px"></i>Location flags</b><span style="font-size:11px;color:#0F766E">' + geos.length + ' in period</span>'
+    + '<button class="btn" onclick="secTravelModal()" data-testid="sec-travel-btn" style="background:#0F766E;color:#fff;padding:3px 9px;font-size:11px"><i class="fas fa-plane" style="margin-right:4px"></i>Travel whitelist</button></div>';
   if (!geos.length) {
     h += '<div style="font-size:12px;color:#0F766E;margin-top:8px" data-testid="sec-geo-none">All sign-ins came from known UAE locations.</div>';
   } else {
@@ -148,6 +149,7 @@ function secBlockedHtml(d) {
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
   if (secLogIsAdmin() || /^(hr|coo|chairman|md)$/i.test(String((currentUser || {}).role || ''))) {
     h += '<button class="btn" onclick="secDigestPreview()" data-testid="sec-digest-preview" style="background:#0F172A;color:#fff"><i class="fas fa-envelope-open-text" style="margin-right:5px"></i>Weekly digest</button>';
+    h += '<button class="btn" onclick="secMonthlyModal()" data-testid="sec-monthly-btn" style="background:#8B1A3A;color:#fff"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Monthly PDF</button>';
   }
   h += '<button class="btn" onclick="secBlockedExport()" data-testid="sec-blocked-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';
   h += '</div></div>';
@@ -458,4 +460,129 @@ function secLogExport() {
   var a = document.createElement('a');
   a.href = url; a.download = 'security-log-' + new Date().toISOString().slice(0, 10) + '.csv';
   a.click(); URL.revokeObjectURL(url);
+}
+
+
+// ── Travel whitelist: HR marks a person as travelling so foreign sign-ins don't flag ──
+async function secTravelModal(prefillEid, prefillName) {
+  var ex = document.getElementById('sec-travel-modal'); if (ex) ex.remove();
+  var m = document.createElement('div');
+  m.id = 'sec-travel-modal';
+  var today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:820px;width:100%;max-height:92vh;overflow-y:auto;padding:22px" data-testid="sec-travel-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0;color:#0F766E"><i class="fas fa-plane" style="margin-right:8px"></i>Travel whitelist</h3><button onclick="document.getElementById(\'sec-travel-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-travel-close">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:12px">While a person is marked as travelling, sign-ins from outside the UAE or from a new city do <b>not</b> raise a flag or WhatsApp nudge (new-device alerts still apply).</div>'
+    + '<div id="sec-travel-form" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:8px;align-items:end;background:#F0FDFA;border:1px solid #99F6E4;border-radius:10px;padding:12px;margin-bottom:12px">'
+    + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">Employee (ID or name)</label><input id="sec-travel-emp" data-testid="sec-travel-emp" list="sec-travel-emp-list" placeholder="e.g. 181" value="' + secLogEsc(prefillEid || '') + '" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"><datalist id="sec-travel-emp-list"></datalist></div>'
+    + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">From</label><input type="date" id="sec-travel-from" data-testid="sec-travel-from" value="' + today + '" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"></div>'
+    + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">To</label><input type="date" id="sec-travel-to" data-testid="sec-travel-to" value="' + today + '" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"></div>'
+    + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">Country / note</label><input id="sec-travel-country" data-testid="sec-travel-country" placeholder="India · annual leave" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"></div>'
+    + '<button class="btn" onclick="secTravelAdd()" data-testid="sec-travel-add" style="background:#0F766E;color:#fff;white-space:nowrap"><i class="fas fa-plus" style="margin-right:4px"></i>Mark travelling</button>'
+    + '</div>'
+    + '<div id="sec-travel-list" style="font-size:13px;color:#888">Loading…</div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  if (prefillName && !prefillEid) { document.getElementById('sec-travel-emp').value = prefillName; }
+  try {
+    var ur = await fetch(API + '/users?light=true');
+    var users = ur.ok ? await ur.json() : [];
+    var dl = document.getElementById('sec-travel-emp-list');
+    if (dl) dl.innerHTML = (Array.isArray(users) ? users : (users.users || [])).filter(function (u) { return u.is_active !== false; }).map(function (u) { return '<option value="' + secLogEsc(u.employee_id) + '">' + secLogEsc(u.name || '') + '</option>'; }).join('');
+  } catch (e) {}
+  await secTravelLoad();
+}
+async function secTravelLoad() {
+  var box = document.getElementById('sec-travel-list'); if (!box) return;
+  try {
+    var r = await fetch(API + '/security/travel');
+    var d = await r.json().catch(function () { return {}; });
+    if (!r.ok) { box.innerHTML = '<div style="color:#B42318">' + secLogEsc(d.detail || 'Could not load') + '</div>'; return; }
+    var rows = d.travel || [];
+    var canManage = !!d.can_manage;
+    var f = document.getElementById('sec-travel-form'); if (f && !canManage) f.style.display = 'none';
+    if (!rows.length) { box.innerHTML = '<div data-testid="sec-travel-empty" style="padding:16px;text-align:center;color:#94A3B8;background:#F8FAFC;border-radius:8px">Nobody is marked as travelling.</div>'; return; }
+    var h = '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="sec-travel-table"><thead><tr style="background:#F0FDFA;color:#115E59;text-align:left"><th style="padding:8px 10px">Employee</th><th style="padding:8px 10px">From</th><th style="padding:8px 10px">To</th><th style="padding:8px 10px">Country / note</th><th style="padding:8px 10px">Status</th><th></th></tr></thead><tbody>';
+    rows.forEach(function (t, i) {
+      var st = t.status === 'active' ? '<span style="background:#DCFCE7;color:#166534;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">TRAVELLING</span>' : t.status === 'upcoming' ? '<span style="background:#E0F2FE;color:#075985;border-radius:8px;padding:2px 8px;font-weight:700;font-size:11px">UPCOMING</span>' : '<span style="color:#94A3B8">past</span>';
+      h += '<tr data-testid="sec-travel-row-' + i + '" style="border-top:1px solid #F1F5F9"><td style="padding:8px 10px"><b>' + secLogEsc(t.name || '') + '</b> <span style="color:#64748B">' + secLogEsc(t.employee_id) + '</span></td>'
+        + '<td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.from_date)) + '</td><td style="padding:8px 10px">' + secLogEsc(secTravelDmy(t.to_date)) + '</td>'
+        + '<td style="padding:8px 10px;color:#475569">' + secLogEsc([t.country, t.note].filter(Boolean).join(' · ') || '—') + '</td><td style="padding:8px 10px">' + st + '</td>'
+        + '<td style="padding:8px 10px;text-align:right">' + (canManage ? '<button class="btn" onclick="secTravelCancel(\'' + secLogEsc(t.id) + '\')" data-testid="sec-travel-cancel-' + i + '" style="padding:3px 8px;font-size:11px;border:1.5px solid #DC2626;background:#fff;color:#DC2626">Remove</button>' : '') + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = '<div style="color:#B42318">Could not load travel windows.</div>'; }
+}
+function secTravelDmy(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? (m[3] + '/' + m[2] + '/' + m[1]) : (iso || '—'); }
+async function secTravelAdd() {
+  var eid = ((document.getElementById('sec-travel-emp') || {}).value || '').trim();
+  var body = { employee_id: eid, from_date: (document.getElementById('sec-travel-from') || {}).value, to_date: (document.getElementById('sec-travel-to') || {}).value, country: ((document.getElementById('sec-travel-country') || {}).value || '').trim() };
+  if (!body.employee_id || !body.from_date || !body.to_date) { alert('Employee, From and To are required.'); return; }
+  var r = await fetch(API + '/security/travel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { alert(d.detail || 'Could not save'); return; }
+  document.getElementById('sec-travel-country').value = '';
+  await secTravelLoad();
+}
+async function secTravelCancel(id) {
+  if (!confirm('Remove this travel window? Foreign sign-ins will be flagged again.')) return;
+  var r = await fetch(API + '/security/travel/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
+  if (!r.ok) { var d = await r.json().catch(function () { return {}; }); alert(d.detail || 'Could not remove'); return; }
+  await secTravelLoad();
+}
+
+// ── Monthly Security Report (PDF) ──────────────────────────────────────────
+function secMonthlyModal() {
+  var ex = document.getElementById('sec-monthly-modal'); if (ex) ex.remove();
+  var now = new Date(Date.now() + 4 * 3600 * 1000);
+  var opts = '';
+  for (var i = 0; i < 12; i++) {
+    var d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    var v = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+    var lab = d.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    opts += '<option value="' + v + '"' + (i === 1 ? ' selected' : '') + '>' + lab + (i === 0 ? ' (month to date)' : '') + '</option>';
+  }
+  var m = document.createElement('div');
+  m.id = 'sec-monthly-modal';
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;padding:22px" data-testid="sec-monthly-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;color:#8B1A3A"><i class="fas fa-file-pdf" style="margin-right:8px"></i>Monthly Security Report</h3><button onclick="document.getElementById(\'sec-monthly-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-monthly-close">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:12px">Branded month-end PDF for the Chairman &amp; COO — blocked impersonation attempts, new devices, location flags, force sign-outs and auto-locks. Sent automatically on the 1st at 09:00 GST (Email Settings → Monthly Security Report).</div>'
+    + '<label style="font-size:11px;font-weight:600;color:#666;display:block;margin-bottom:4px">Month</label><select id="sec-monthly-month" data-testid="sec-monthly-month" style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px">' + opts + '</select>'
+    + '<div id="sec-monthly-info" style="font-size:12px;color:#64748B;margin-top:10px">Loading recipients…</div>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">'
+    + '<button class="btn" style="background:#E5E7EB" onclick="document.getElementById(\'sec-monthly-modal\').remove()">Close</button>'
+    + '<button class="btn" style="background:#8B1A3A;color:#fff" onclick="secMonthlyDownload()" data-testid="sec-monthly-download"><i class="fas fa-download" style="margin-right:6px"></i>Download PDF</button>'
+    + '<button class="btn" style="background:#0F172A;color:#fff" onclick="secMonthlySend()" data-testid="sec-monthly-send"><i class="fas fa-paper-plane" style="margin-right:6px"></i>Email to Chairman &amp; COO now</button>'
+    + '</div></div></div>';
+  document.body.appendChild(m);
+  secMonthlyInfo();
+  document.getElementById('sec-monthly-month').addEventListener('change', secMonthlyInfo);
+}
+async function secMonthlyInfo() {
+  var month = (document.getElementById('sec-monthly-month') || {}).value;
+  var box = document.getElementById('sec-monthly-info'); if (!box) return;
+  try {
+    var r = await fetch(API + '/security-digest/monthly/preview?month=' + encodeURIComponent(month));
+    var d = await r.json();
+    if (!r.ok) { box.textContent = d.detail || 'Could not load'; return; }
+    var st = d.stats || {};
+    box.innerHTML = '<b>' + secLogEsc(d.label) + '</b>: ' + (st.blocked_total || 0) + ' blocked · ' + (st.new_devices_total || 0) + ' new devices · ' + (st.geo_flags_total || 0) + ' location flags · ' + (st.force_total || 0) + ' force sign-outs · ' + (st.auto_locks_total || 0) + ' auto-locks · ' + (st.logins_total || 0) + ' sign-ins'
+      + '<div style="margin-top:6px" data-testid="sec-monthly-recipients">Recipients: ' + secLogEsc((d.recipients || []).join(', ') || '(none — set Chairman/COO emails or recipients in Email Settings)') + '</div>';
+  } catch (e) { box.textContent = 'Could not load'; }
+}
+function secMonthlyDownload() {
+  var month = (document.getElementById('sec-monthly-month') || {}).value;
+  window.open(API + '/security-digest/monthly-pdf?month=' + encodeURIComponent(month), '_blank');
+}
+async function secMonthlySend() {
+  var month = (document.getElementById('sec-monthly-month') || {}).value;
+  if (!confirm('Email the ' + month + ' security report PDF to the Chairman & COO recipients now?')) return;
+  var r = await fetch(API + '/security-digest/monthly/send-now?month=' + encodeURIComponent(month), { method: 'POST' });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { alert(d.detail || 'Could not send'); return; }
+  if (d.suppressed) alert('Preview pod (SAFETY_MODE): the PDF (' + Math.round((d.pdf_bytes || 0) / 1024) + ' KB) was built for ' + (d.recipients || []).length + ' recipient(s) but email sending is suppressed here. It will send normally on the live server.');
+  else if (d.sent) alert('Report emailed to ' + d.sent + ' recipient(s).');
+  else alert('Not sent: ' + (d.error || d.reason || 'unknown error'));
 }

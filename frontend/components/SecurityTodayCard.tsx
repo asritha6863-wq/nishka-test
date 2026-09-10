@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
 
@@ -28,10 +29,12 @@ const KIND: Record<string, { icon: any; color: string; label: string }> = {
 /** "Security today" — 24h at-a-glance for admins / leadership (hidden when the
  *  server says the viewer isn't allowed). Tap to expand the latest events. */
 export function SecurityTodayCard() {
+  const router = useRouter();
   const [data, setData] = useState<Today | null>(null);
   const [allowed, setAllowed] = useState(true);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const openList = (kind: string) => router.push({ pathname: '/security-events', params: { kind } } as any);
 
   const load = useCallback(async () => {
     try {
@@ -76,11 +79,13 @@ export function SecurityTodayCard() {
 
       <View style={styles.tiles}>
         {tiles.map((t) => (
-          <View key={t.k} style={[styles.tile, t.v ? { borderTopColor: t.color } : { borderTopColor: '#D1D5DB' }]} testID={t.testid}>
+          <TouchableOpacity key={t.k} onPress={() => openList(t.k)} activeOpacity={0.7}
+            style={[styles.tile, t.v ? { borderTopColor: t.color } : { borderTopColor: '#D1D5DB' }]} testID={t.testid}>
             <Text style={[styles.tileValue, t.v ? { color: t.color } : { color: '#9CA3AF' }]}>{t.v}</Text>
             <Text style={styles.tileLabel}>{t.l}</Text>
             <Text style={styles.tileSub}>{t.sub}</Text>
-          </View>
+            <Ionicons name="chevron-forward" size={11} color="#9CA3AF" style={styles.tileChevron} />
+          </TouchableOpacity>
         ))}
       </View>
 
@@ -93,17 +98,17 @@ export function SecurityTodayCard() {
           {open && data.recent.map((r, i) => {
             const k = KIND[r.kind] || KIND.blocked;
             return (
-              <View key={`${r.at}-${i}`} style={styles.eventRow} testID={`security-today-event-${i}`}>
+              <TouchableOpacity key={`${r.at}-${i}`} style={styles.eventRow} onPress={() => openList(r.kind)} activeOpacity={0.7} testID={`security-today-event-${i}`}>
                 <View style={[styles.eventIcon, { backgroundColor: k.color + '1A' }]}><Ionicons name={k.icon} size={13} color={k.color} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.eventWho}><Text style={{ color: k.color, fontWeight: '800' }}>{k.label}</Text> · {r.who} <Text style={styles.eventId}>{r.employee_id}</Text></Text>
                   <Text style={styles.eventText}>{r.text}</Text>
                 </View>
                 <Text style={styles.eventTime}>{fmtTime(r.at)}</Text>
-              </View>
+              </TouchableOpacity>
             );
           })}
-          <Text style={styles.hint}>Full detail: Admin Portal → Security Log</Text>
+          <Text style={styles.hint}>Tap a tile or event for the full list</Text>
         </>
       )}
     </View>
@@ -124,6 +129,7 @@ const styles = StyleSheet.create({
   tileValue: { fontSize: 22, fontWeight: '800' },
   tileLabel: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary, marginTop: 2 },
   tileSub: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
+  tileChevron: { position: 'absolute', top: 6, right: 5 },
   toggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, borderTopWidth: 1, borderTopColor: Colors.border },
   toggleText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   eventRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' },

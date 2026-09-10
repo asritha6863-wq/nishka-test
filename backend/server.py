@@ -515,6 +515,8 @@ async def startup_db_client():
             # pt.248 — Weekly Security Digest (Monday 09:00 UAE, polls every minute)
             from routes.security_digest_scheduler import start_security_digest_scheduler
             start_security_digest_scheduler()
+            from routes.security_digest_scheduler import start_monthly_security_report_scheduler
+            start_monthly_security_report_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

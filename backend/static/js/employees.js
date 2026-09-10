@@ -2010,6 +2010,7 @@ async function showEmployeeSessions(eid, name){
     + '<div id="emp-sessions-body" style="font-size:13px;color:#888">Loading…</div>'
     + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">'
     + '<button class="btn" style="background:#E5E7EB" onclick="document.getElementById(\'emp-sessions-modal\').remove()">Close</button>'
+    + (typeof secTravelModal === 'function' ? '<button class="btn" style="background:#0F766E;color:#fff" onclick="secTravelModal(\''+_empEsc(eid)+'\')" data-testid="emp-sessions-travel"><i class="fas fa-plane" style="margin-right:6px"></i>Mark travelling…</button>' : '')
     + '<button class="btn" id="emp-sessions-signout-all" style="background:#DC2626;color:#fff" onclick="forceSignOutEmployee(\''+_empEsc(eid)+'\')" data-testid="emp-sessions-signout-all"><i class="fas fa-right-from-bracket" style="margin-right:6px"></i>Sign out everywhere</button>'
     + '</div></div></div>';
   document.body.appendChild(m);

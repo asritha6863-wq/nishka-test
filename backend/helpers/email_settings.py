@@ -152,6 +152,18 @@ SCHEDULER_DEFAULTS: list = [
         "description": "Monday summary of blocked impersonation attempts, new-device sign-ins, force sign-outs and auto-locks.",
     },
     {
+        "key": "monthly_security_report",
+        "label": "🛡️ Monthly Security Report (PDF)",
+        "enabled": True,
+        "fire_time_uae": "09:00",
+        "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+        "frequency": "monthly",
+        "day_of_month": 1,
+        "recipients": [],
+        "recipient_roles": ["chairman", "coo"],
+        "description": "Branded month-end security PDF for the Chairman and COO: blocked impersonation attempts, new devices, location flags, force sign-outs, auto-locks.",
+    },
+    {
         "key": "payroll_reminders",
         "label": "💰 Payroll Reminders",
         "enabled": True,

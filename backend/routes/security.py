@@ -6,9 +6,10 @@ detect (PrintScreen, print/save shortcuts, right-click/copy, and — on native
 mobile via expo-screen-capture — real screenshot events) so admins get a log +
 notification, and exposes an admin toggle to turn the protection on/off.
 """
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Body
 from datetime import datetime, timezone, timedelta
 import re
+import uuid
 from database import db
 
 router = APIRouter(prefix="/api/security", tags=["Security"])
@@ -515,3 +516,121 @@ async def security_today(request: Request):
         "locks_24h": len(locks24), "locks_now": locks_now, "screenshots_24h": shots, "logins_24h": logins,
         "recent": recent[:10], "generated_at": now.isoformat(),
     }
+
+
+# ── Travel whitelist — foreign sign-ins during a declared trip don't raise flags ──
+TRAVEL_COL = "travel_windows"
+
+
+def _can_manage_travel(actor: dict) -> bool:
+    from helpers.session_auth import actor_rank
+    return actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() in ("hr", "coo")
+
+
+def _valid_date(s: str) -> bool:
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}$", str(s or "")))
+
+
+@router.get("/travel")
+async def list_travel(request: Request, employee_id: str = Query(""), include_past: bool = Query(False)):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    q: dict = {"active": True}
+    if employee_id.strip():
+        q["employee_id"] = employee_id.strip()
+    if not include_past:
+        q["to_date"] = {"$gte": _uae_today()}
+    rows = await db[TRAVEL_COL].find(q, {"_id": 0}).sort("from_date", 1).to_list(500)
+    today = _uae_today()
+    for r in rows:
+        r["status"] = "active" if r["from_date"] <= today <= r["to_date"] else ("upcoming" if r["from_date"] > today else "past")
+    return {"travel": rows, "today": today, "can_manage": _can_manage_travel(actor)}
+
+
+@router.post("/travel")
+async def add_travel(request: Request, body: dict = Body(...)):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_manage_travel(actor):
+        raise HTTPException(status_code=403, detail="Only HR / admins can mark someone as travelling")
+    eid = str(body.get("employee_id") or "").strip()
+    frm, to = str(body.get("from_date") or "").strip(), str(body.get("to_date") or "").strip()
+    if not eid or not _valid_date(frm) or not _valid_date(to):
+        raise HTTPException(status_code=400, detail="employee_id, from_date and to_date (YYYY-MM-DD) are required")
+    if to < frm:
+        raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
+    if (datetime.strptime(to, "%Y-%m-%d") - datetime.strptime(frm, "%Y-%m-%d")).days > 120:
+        raise HTTPException(status_code=400, detail="A travel window can cover at most 120 days")
+    user = await db["users"].find_one({"employee_id": eid}, {"_id": 0, "name": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    doc = {
+        "id": uuid.uuid4().hex, "employee_id": eid, "name": user.get("name", ""),
+        "from_date": frm, "to_date": to, "country": str(body.get("country") or "").strip()[:60],
+        "note": str(body.get("note") or "").strip()[:200], "active": True,
+        "created_by": actor.get("employee_id"), "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db[TRAVEL_COL].insert_one(dict(doc))
+    from helpers.audit import log_audit
+    await log_audit(employee_id=actor.get("employee_id", ""), action="travel_window_added",
+                    details=f"{eid} ({user.get('name','')}) travelling {frm} → {to}" + (f" · {doc['country']}" if doc["country"] else ""))
+    return {"success": True, "travel": doc}
+
+
+@router.post("/travel/{travel_id}/cancel")
+async def cancel_travel(travel_id: str, request: Request):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_manage_travel(actor):
+        raise HTTPException(status_code=403, detail="Only HR / admins can change travel windows")
+    r = await db[TRAVEL_COL].update_one({"id": travel_id, "active": True}, {"$set": {"active": False, "cancelled_by": actor.get("employee_id"), "cancelled_at": datetime.now(timezone.utc).isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Travel window not found")
+    return {"success": True}
+
+
+def _uae_today() -> str:
+    return datetime.now(timezone(timedelta(hours=4))).strftime("%Y-%m-%d")
+
+
+# ── Event lists for the app's Security Today tap-through ──────────────────
+@router.get("/events")
+async def security_events(request: Request, kind: str = Query("blocked"), days: int = Query(1, ge=1, le=90), limit: int = Query(200, ge=1, le=1000)):
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    from helpers.session_auth import actor_rank
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).isoformat()
+    type_map = {"blocked": "identity_mismatch", "device": "new_device_login", "geo": "geo_login", "lock": "auto_lock"}
+    if kind not in type_map:
+        raise HTTPException(status_code=400, detail="kind must be blocked|device|geo|lock")
+    rows = await db[EVENTS_COL].find({"type": type_map[kind], "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).limit(limit).to_list(limit)
+
+    def _place(g):
+        g = g or {}
+        return ", ".join([x for x in (g.get("city"), g.get("country")) if x and x not in ("Unknown", "Local")])
+
+    items = []
+    for r in rows:
+        base = {"at": r.get("at"), "employee_id": r.get("employee_id"), "who": r.get("name") or r.get("employee_id") or "?", "role": r.get("role") or ""}
+        if kind == "blocked":
+            items.append({**base, "text": f"tried to act as {r.get('claimed_name') or r.get('claimed_value') or '?'}", "sub": f"{r.get('method','')} {r.get('path','')}", "meta": f"{r.get('device_label') or ''} · {r.get('ip') or ''}".strip(" ·"), "claimed": r.get("claimed_value")})
+        elif kind == "device":
+            items.append({**base, "text": r.get("device_label") or "Unknown device", "sub": _place(r.get("geo")) or (r.get("ip") or ""), "meta": f"{r.get('via') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·")})
+        elif kind == "geo":
+            out = "outside_uae" in (r.get("geo_flags") or [])
+            items.append({**base, "text": ("Outside UAE" if out else "New city") + " · " + (_place(r.get("geo")) or "unknown place"), "sub": r.get("device_label") or "", "meta": f"{r.get('ip') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·"), "flag": "outside_uae" if out else "new_city"})
+        else:
+            items.append({**base, "text": f"Auto-locked after {r.get('attempts')} blocked attempts", "sub": f"until {r.get('locked_until', '')[:16].replace('T', ' ')} UTC", "meta": f"HR notified: {len(r.get('notified_hr') or [])}"})
+    out: dict = {"kind": kind, "days": days, "items": items, "total": len(items)}
+    if kind == "lock":
+        cur = []
+        async for u in db["users"].find({"locked_until": {"$gt": now}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "locked_until": 1, "lock_attempt_count": 1}):
+            lu = u["locked_until"] if u["locked_until"].tzinfo else u["locked_until"].replace(tzinfo=timezone.utc)
+            u["locked_until"] = lu.isoformat()
+            cur.append(u)
+        out["current_locks"] = cur
+        out["can_unlock"] = actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() == "hr"
+    if kind == "geo":
+        out["travel_active"] = await db[TRAVEL_COL].count_documents({"active": True, "from_date": {"$lte": _uae_today()}, "to_date": {"$gte": _uae_today()}})
+    return out

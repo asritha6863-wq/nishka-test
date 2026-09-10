@@ -96,20 +96,32 @@ async def post_login_checks(employee_id: str, session: dict, known_device: bool,
         if has_history and not known_device:
             flags.append("new_device")
         country, city = geo.get("country") or "", geo.get("city") or ""
-        if country and country not in _GEO_UNKNOWN and country != HOME_COUNTRY:
+        travelling = await is_travelling(employee_id)
+        if travelling:
+            flags.append("travel_ok")  # declared trip: location never raises a flag
+        if not travelling and country and country not in _GEO_UNKNOWN and country != HOME_COUNTRY:
             flags.append("outside_uae")
-        if has_history and city and city not in _GEO_UNKNOWN and country not in _GEO_UNKNOWN:
+        if not travelling and has_history and city and city not in _GEO_UNKNOWN and country not in _GEO_UNKNOWN:
             seen_city = await db.sessions.count_documents({"employee_id": employee_id, "sid": {"$ne": sid}, "geo.city": city}) > 0
             seen_any_geo = await db.sessions.count_documents({"employee_id": employee_id, "sid": {"$ne": sid}, "geo.city": {"$nin": ["", None, "Unknown", "Local"]}}) > 0
             if seen_any_geo and not seen_city:
                 flags.append("new_city")
-        await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f != "new_device"], "flags": flags}})
+        await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f in ("outside_uae", "new_city")], "flags": flags, "travelling": travelling}})
+        flags = [f for f in flags if f != "travel_ok"]
         if not flags:
             return
         session = {**session, "geo": geo}
         await _notify_owner_flags(employee_id, session, flags)
     except Exception as e:
         logger.warning(f"[security-alert] post-login checks failed: {e}")
+
+
+async def is_travelling(employee_id: str) -> bool:
+    """True when HR declared a travel window covering today (UAE date)."""
+    today = datetime.now(UAE).strftime("%Y-%m-%d")
+    return await db.travel_windows.count_documents({
+        "employee_id": employee_id, "active": True, "from_date": {"$lte": today}, "to_date": {"$gte": today},
+    }) > 0
 
 
 def _place(session: dict) -> str:

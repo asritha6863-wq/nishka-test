@@ -51,10 +51,14 @@ def _esc(v) -> str:
 
 async def collect_stats(days: int = 7) -> dict:
     now = datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
-    since_iso = since.isoformat()
+    return await collect_stats_range(now - timedelta(days=days), now, days)
 
-    blocked = await db.security_events.find({"type": "identity_mismatch", "at": {"$gte": since_iso}}, {"_id": 0}).sort("at", -1).to_list(5000)
+
+async def collect_stats_range(since: datetime, now: datetime, days: int) -> dict:
+    since_iso = since.isoformat()
+    now_iso = now.isoformat()
+
+    blocked = await db.security_events.find({"type": "identity_mismatch", "at": {"$gte": since_iso, "$lt": now_iso}}, {"_id": 0}).sort("at", -1).to_list(5000)
     offenders: dict = {}
     for r in blocked:
         k = r.get("employee_id") or "?"
@@ -66,7 +70,7 @@ async def collect_stats(days: int = 7) -> dict:
     for o in top:
         o["claimed"] = ", ".join(sorted(o["claimed"]))[:80]
 
-    new_devices = await db.sessions.find({"new_device": True, "created_at": {"$gte": since}}, {"_id": 0, "user_agent": 0}).sort("created_at", -1).to_list(500)
+    new_devices = await db.sessions.find({"new_device": True, "created_at": {"$gte": since, "$lt": now}}, {"_id": 0, "user_agent": 0}).sort("created_at", -1).to_list(500)
     names = {}
     ids = {d["employee_id"] for d in new_devices}
     if ids:
@@ -76,15 +80,37 @@ async def collect_stats(days: int = 7) -> dict:
         d["name"] = names.get(d["employee_id"], "")
         d["created_at"] = d["created_at"].isoformat() if isinstance(d.get("created_at"), datetime) else d.get("created_at")
 
-    force = await db.audit_log.find({"action": {"$in": ["sessions_force_signout", "session_revoked", "sessions_revoked"]}, "timestamp": {"$gte": since}},
+    force = await db.audit_log.find({"action": {"$in": ["sessions_force_signout", "session_revoked", "sessions_revoked"]}, "timestamp": {"$gte": since, "$lt": now}},
                                     {"_id": 0, "employee_id": 1, "action": 1, "details": 1, "timestamp": 1}).sort("timestamp", -1).to_list(500)
     for f in force:
         f["timestamp"] = f["timestamp"].isoformat() if isinstance(f.get("timestamp"), datetime) else f.get("timestamp")
 
-    locks = await db.security_events.find({"type": "auto_lock", "at": {"$gte": since_iso}}, {"_id": 0}).sort("at", -1).to_list(200)
-    geo_flags = await db.security_events.find({"type": "geo_login", "at": {"$gte": since_iso}}, {"_id": 0}).sort("at", -1).to_list(500)
-    screenshots = await db.security_events.count_documents({"type": "screenshot_attempt", "at": {"$gte": since_iso}})
-    logins = await db.sessions.count_documents({"created_at": {"$gte": since}})
+    locks = await db.security_events.find({"type": "auto_lock", "at": {"$gte": since_iso, "$lt": now_iso}}, {"_id": 0}).sort("at", -1).to_list(200)
+    geo_flags = await db.security_events.find({"type": "geo_login", "at": {"$gte": since_iso, "$lt": now_iso}}, {"_id": 0}).sort("at", -1).to_list(500)
+    screenshots = await db.security_events.count_documents({"type": "screenshot_attempt", "at": {"$gte": since_iso, "$lt": now_iso}})
+    logins = await db.sessions.count_documents({"created_at": {"$gte": since, "$lt": now}})
+    # daily series (UAE dates) for the monthly trend chart
+    daily: dict = {}
+    def _bump(iso, key):
+        try:
+            d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=timezone.utc)
+            day = d.astimezone(UAE).strftime("%d/%m")
+            daily.setdefault(day, {"blocked": 0, "devices": 0, "geo": 0, "locks": 0})[key] += 1
+        except Exception:
+            pass
+    for r in blocked: _bump(r.get("at"), "blocked")
+    for d in new_devices: _bump(d.get("created_at"), "devices")
+    for g in geo_flags: _bump(g.get("at"), "geo")
+    for l in locks: _bump(l.get("at"), "locks")
+    cur = since.astimezone(UAE).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = now.astimezone(UAE)
+    series = []
+    while cur <= end and len(series) < 62:
+        k = cur.strftime("%d/%m")
+        series.append({"day": k, **daily.get(k, {"blocked": 0, "devices": 0, "geo": 0, "locks": 0})})
+        cur += timedelta(days=1)
 
     return {
         "days": days, "from": since.astimezone(UAE).strftime("%d/%m/%Y"), "to": now.astimezone(UAE).strftime("%d/%m/%Y"),
@@ -94,7 +120,7 @@ async def collect_stats(days: int = 7) -> dict:
         "revokes_total": len(force), "auto_locks": locks, "auto_locks_total": len(locks),
         "geo_flags": geo_flags, "geo_flags_total": len(geo_flags),
         "outside_uae_total": len([g for g in geo_flags if "outside_uae" in (g.get("geo_flags") or [])]),
-        "screenshot_attempts": screenshots, "logins_total": logins,
+        "screenshot_attempts": screenshots, "logins_total": logins, "daily": series,
     }
 
 
@@ -263,3 +289,274 @@ async def preview(request: Request, days: int = 7):
 async def run_now(request: Request):
     _require_security_admin(request)
     return await fire_security_digest(force=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Monthly Security Report (PDF) — Chairman & COO, 1st of the month 09:00 UAE
+# ═══════════════════════════════════════════════════════════════════════════
+MONTHLY_KEY = "monthly_security_report"
+MONTHLY_FIRE_LOG = "security_monthly_fire_log"
+_BRAND = "#8B1A3A"
+
+
+def _month_bounds(month: str) -> tuple:
+    """'YYYY-MM' → (since_utc, until_utc, label) covering that UAE calendar month."""
+    y, m = [int(x) for x in month.split("-")]
+    start = datetime(y, m, 1, tzinfo=UAE)
+    end = datetime(y + (m == 12), 1 if m == 12 else m + 1, 1, tzinfo=UAE)
+    now = datetime.now(timezone.utc)
+    until = min(end.astimezone(timezone.utc), now)
+    return start.astimezone(timezone.utc), until, start.strftime("%B %Y")
+
+
+def _prev_month(now_uae: datetime) -> str:
+    first = now_uae.replace(day=1)
+    prev = first - timedelta(days=1)
+    return prev.strftime("%Y-%m")
+
+
+def build_monthly_pdf(st: dict, month_label: str) -> bytes:
+    import io
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+    from reportlab.graphics.shapes import Drawing, String
+    from reportlab.graphics.charts.barcharts import VerticalBarChart
+
+    styles = getSampleStyleSheet()
+    brand = colors.HexColor(_BRAND)
+    title = ParagraphStyle("T", parent=styles["Heading1"], fontSize=20, textColor=colors.white, leading=24)
+    sub = ParagraphStyle("S", parent=styles["Normal"], fontSize=10, textColor=colors.HexColor("#F3E8EC"))
+    h2 = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=12.5, textColor=colors.HexColor("#1A1A2E"), spaceBefore=14, spaceAfter=6, keepWithNext=True)
+    body = ParagraphStyle("B", parent=styles["Normal"], fontSize=9, leading=12, textColor=colors.HexColor("#1F2937"))
+    small = ParagraphStyle("Sm", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#6B7280"))
+    cell = ParagraphStyle("C", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#111827"))
+    tile_l = ParagraphStyle("TL", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#6B7280"), alignment=1)
+    tile_v = ParagraphStyle("TV", parent=styles["Normal"], fontSize=17, fontName="Helvetica-Bold", textColor=brand, alignment=1, leading=20)
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=14 * mm,
+                            title=f"Nishka One Security Report — {month_label}", author="Nishka One")
+    W = A4[0] - 28 * mm
+    el = []
+
+    band = Table([[Paragraph("NISHKA ONE · Monthly Security Report", title)], [Paragraph(f"{month_label} · {st['from']} – {st['to']} (GST) · Prepared for the Chairman &amp; COO · Confidential", sub)]], colWidths=[W])
+    band.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), brand), ("LEFTPADDING", (0, 0), (-1, -1), 14), ("TOPPADDING", (0, 0), (0, 0), 12), ("BOTTOMPADDING", (0, -1), (-1, -1), 12)]))
+    el += [band, Spacer(1, 10)]
+
+    tiles = [("Sign-ins", st["logins_total"]), ("Blocked attempts", st["blocked_total"]), ("People blocked", st["blocked_people"]),
+             ("New devices", st["new_devices_total"]), ("Location flags", st.get("geo_flags_total", 0)), ("Force sign-outs", st["force_total"]),
+             ("Auto-locks", st["auto_locks_total"]), ("Screenshot attempts", st["screenshot_attempts"])]
+    tile_rows = [[[Paragraph(str(v), tile_v), Paragraph(l, tile_l)] for l, v in tiles[i:i + 4]] for i in range(0, 8, 4)]
+    tt = Table(tile_rows, colWidths=[W / 4] * 4, rowHeights=[46, 46])
+    tt.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, brand), ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5D4DA")),
+                            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FBF7F8")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    el += [tt, Spacer(1, 8)]
+
+    quiet = not (st["blocked_total"] or st["new_devices_total"] or st.get("geo_flags_total") or st["auto_locks_total"])
+    verdict = ("A quiet month: no impersonation attempts, unknown devices, foreign sign-ins or auto-locks were recorded."
+               if quiet else
+               f"{st['blocked_total']} request(s) were refused because the caller tried to act as someone else ({st['blocked_people']} people involved), "
+               f"{st['new_devices_total']} sign-in(s) came from devices never used before, {st.get('geo_flags_total', 0)} from unexpected locations "
+               f"({st.get('outside_uae_total', 0)} outside the UAE), and {st['auto_locks_total']} account(s) were auto-locked. Every one of these was blocked or the owner was notified — "
+               "nothing here indicates data was exposed.")
+    el += [Paragraph("Executive summary", h2), Paragraph(verdict, body)]
+
+    # trend chart
+    series = st.get("daily") or []
+    if series and not quiet:
+        el.append(Paragraph("Daily trend — blocked attempts / new devices / location flags", h2))
+        dw = Drawing(W, 150)
+        ch = VerticalBarChart()
+        ch.x, ch.y, ch.width, ch.height = 30, 22, W - 40, 110
+        ch.data = [[d["blocked"] for d in series], [d["devices"] for d in series], [d["geo"] for d in series]]
+        ch.categoryAxis.categoryNames = [d["day"] if (i % max(1, len(series) // 15) == 0) else "" for i, d in enumerate(series)]
+        ch.categoryAxis.labels.fontSize = 6
+        ch.categoryAxis.labels.angle = 0
+        ch.valueAxis.labels.fontSize = 6
+        ch.valueAxis.valueMin = 0
+        ch.groupSpacing = 4
+        ch.barSpacing = 0.5
+        ch.bars[0].fillColor = colors.HexColor("#DC2626")
+        ch.bars[1].fillColor = colors.HexColor("#0284C7")
+        ch.bars[2].fillColor = colors.HexColor("#0F766E")
+        for i in range(3):
+            ch.bars[i].strokeColor = None
+        dw.add(ch)
+        dw.add(String(30, 140, "■ blocked", fontSize=7, fillColor=colors.HexColor("#DC2626")))
+        dw.add(String(80, 140, "■ new devices", fontSize=7, fillColor=colors.HexColor("#0284C7")))
+        dw.add(String(150, 140, "■ location flags", fontSize=7, fillColor=colors.HexColor("#0F766E")))
+        el.append(dw)
+
+    def tbl(headers, rows, widths):
+        data = [[Paragraph(f"<font color='white'><b>{h}</b></font>", cell) for h in headers]] + [[Paragraph(_esc(c), cell) for c in r] for r in rows]
+        t = Table(data, colWidths=widths, repeatRows=1)
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), brand),
+                               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8F9FB")]),
+                               ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#E5E7EB")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        return t
+
+    def _place(g):
+        g = g or {}
+        return ", ".join([x for x in (g.get("city"), g.get("country")) if x and x not in ("Unknown", "Local")]) or "unknown place"
+
+    el.append(Paragraph("Blocked impersonation attempts — by person", h2))
+    if st["top_offenders"]:
+        el.append(tbl(["Who", "Role", "Blocked", "Tried to act as"], [[f"{o['name'] or 'Unknown'} ({o['employee_id']})", o["role"], str(o["count"]), o["claimed"] or "—"] for o in st["top_offenders"]], [W * 0.38, W * 0.14, W * 0.12, W * 0.36]))
+    else:
+        el.append(Paragraph("None recorded.", small))
+
+    el.append(Paragraph("New-device sign-ins", h2))
+    if st["new_devices"]:
+        el.append(tbl(["When", "Who", "Device", "Where / IP"], [[_fmt(d.get("created_at")), f"{d.get('name') or ''} ({d.get('employee_id')})", d.get("device_label") or "—", f"{_place(d.get('geo'))} · {d.get('ip') or ''}"] for d in st["new_devices"][:40]], [W * 0.13, W * 0.32, W * 0.27, W * 0.28]))
+    else:
+        el.append(Paragraph("No sign-ins from previously unseen devices.", small))
+
+    el.append(Paragraph("Location flags — outside UAE / new city", h2))
+    if st.get("geo_flags"):
+        el.append(tbl(["When", "Who", "Flag", "Where", "Device"], [[_fmt(g.get("at")), f"{g.get('name') or ''} ({g.get('employee_id')})", "Outside UAE" if "outside_uae" in (g.get("geo_flags") or []) else "New city", _place(g.get("geo")), g.get("device_label") or "—"] for g in st["geo_flags"][:40]], [W * 0.13, W * 0.3, W * 0.13, W * 0.22, W * 0.22]))
+    else:
+        el.append(Paragraph("All sign-ins came from known locations inside the UAE.", small))
+
+    el.append(Paragraph("Force sign-outs & session revokes", h2))
+    if st["force_signouts"]:
+        el.append(tbl(["When", "By", "What"], [[_fmt(f.get("timestamp")), f.get("employee_id") or "", f.get("details") or f.get("action") or ""] for f in st["force_signouts"][:40]], [W * 0.14, W * 0.14, W * 0.72]))
+    else:
+        el.append(Paragraph("No sessions were force-signed-out.", small))
+
+    el.append(Paragraph("Security auto-locks", h2))
+    if st["auto_locks"]:
+        el.append(tbl(["When", "Who", "Detail"], [[_fmt(l.get("at")), f"{l.get('name') or ''} ({l.get('employee_id')})", f"{l.get('attempts')} blocked attempts · locked until {_fmt(l.get('locked_until'))}"] for l in st["auto_locks"][:40]], [W * 0.14, W * 0.36, W * 0.5]))
+    else:
+        el.append(Paragraph("No accounts were auto-locked.", small))
+
+    el += [Spacer(1, 12), Paragraph("How to read this: every request to Nishka One carries a signed session; when a request claims another person's identity and the caller does not outrank them it is refused and logged. "
+                                    "Owners are nudged on WhatsApp for unknown devices and unexpected locations; repeated impersonation attempts lock the account and alert HR. "
+                                    "Live detail: Admin Portal → Security Log.", small)]
+
+    def _footer(canvas, d):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.HexColor("#9CA3AF"))
+        canvas.drawString(14 * mm, 8 * mm, f"Nishka One · Monthly Security Report · {month_label} · Confidential")
+        canvas.drawRightString(A4[0] - 14 * mm, 8 * mm, f"Page {d.page}")
+        canvas.restoreState()
+
+    doc.build(el, onFirstPage=_footer, onLaterPages=_footer)
+    return buf.getvalue()
+
+
+async def build_monthly_report(month: str) -> tuple:
+    since, until, label = _month_bounds(month)
+    st = await collect_stats_range(since, until, max(1, (until - since).days or 1))
+    return build_monthly_pdf(st, label), st, label
+
+
+async def _monthly_recipients(cfg: dict) -> list:
+    emails = []
+    try:
+        emails = list((await resolve_targets(cfg))["emails"])
+    except Exception as e:
+        logger.warning(f"[security-monthly] resolve_targets failed: {e}")
+    if not emails:
+        from routes.security import _security_alert_emails
+        emails = await _security_alert_emails()
+    return sorted(set(e.lower() for e in emails))
+
+
+async def fire_monthly_report(month: str = None, force: bool = False) -> dict:
+    now_uae = _now_uae()
+    month = month or _prev_month(now_uae)
+    if not force and await already_fired(MONTHLY_FIRE_LOG, "month", month):
+        return {"skipped": True, "reason": "already sent for this month", "month": month}
+    cfg = await get_scheduler(MONTHLY_KEY)
+    if not (force or cfg.get("enabled", False)):
+        return {"skipped": True, "reason": "scheduler disabled"}
+    recipients = await _monthly_recipients(cfg)
+    if not recipients:
+        return {"skipped": True, "reason": "no recipients configured", "month": month}
+    if not force and not await claim_fire(MONTHLY_FIRE_LOG, "month", month):
+        return {"skipped": True, "reason": "already claimed", "month": month}
+    pdf, st, label = await build_monthly_report(month)
+    subject = f"[Nishka One] Monthly Security Report — {label}"
+    html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937'><h2 style='color:{_BRAND};margin:0 0 6px'>Nishka One · Monthly Security Report — {label}</h2>"
+            f"<p>Please find the month-end security report attached. Headline: <b>{st['blocked_total']}</b> blocked impersonation attempts ({st['blocked_people']} people), "
+            f"<b>{st['new_devices_total']}</b> new-device sign-ins, <b>{st.get('geo_flags_total', 0)}</b> location flags, <b>{st['force_total']}</b> force sign-outs, <b>{st['auto_locks_total']}</b> auto-locks across {st['logins_total']} sign-ins.</p>"
+            f"<p style='color:#6B7280;font-size:12px'>Auto-generated by Nishka One on the 1st of each month. Live detail: Admin Portal → Security Log.</p></div>")
+    from routes.email_service import send_email_with_attachments
+    res = await send_email_with_attachments(recipients, subject, html, [(f"Nishka_Security_Report_{month}.pdf", pdf, "application/pdf")])
+    status = "ok" if res.get("success") else ("suppressed" if res.get("suppressed") else "failed")
+    for to in recipients:
+        await log_send(scheduler_key=MONTHLY_KEY, status=status, recipient=to, subject=subject, error="" if res.get("success") else str(res.get("error") or res.get("reason") or ""))
+    await record_fire_result(MONTHLY_FIRE_LOG, "month", month, recipients, bool(res.get("success")), str(res.get("error") or res.get("reason") or ""))
+    return {"sent": len(recipients) if res.get("success") else 0, "status": status, "suppressed": bool(res.get("suppressed")), "error": res.get("error"),
+            "recipients": recipients, "subject": subject, "month": month, "pdf_bytes": len(pdf), "force": force,
+            "stats": {k: v for k, v in st.items() if not isinstance(v, list)}}
+
+
+async def _monthly_loop():
+    logger.info("[security-monthly] scheduler loop started (1-minute polling)")
+    while True:
+        try:
+            cfg = await get_scheduler(MONTHLY_KEY)
+            if cfg and cfg.get("enabled", False):
+                now = _now_uae()
+                try:
+                    hh, mm = map(int, (cfg.get("fire_time_uae") or "09:00").split(":"))
+                except Exception:
+                    hh, mm = 9, 0
+                dom = int(cfg.get("day_of_month") or 1)
+                if now.day == dom and now.hour == hh and mm <= now.minute < mm + 2:
+                    await fire_monthly_report(force=False)
+        except Exception as e:
+            logger.error(f"[security-monthly] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_monthly_security_report_scheduler():
+    asyncio.ensure_future(_monthly_loop())
+    logger.info("[security-monthly] scheduler task created")
+
+
+def _valid_month(m: str) -> bool:
+    import re as _re
+    return bool(_re.match(r"^\d{4}-(0[1-9]|1[0-2])$", m or ""))
+
+
+@router.get("/monthly-pdf")
+async def monthly_pdf(request: Request, month: str = ""):
+    """Branded month-end PDF (default: previous month). Admins / HR / COO / MD / Chairman."""
+    _require_security_admin(request)
+    from fastapi.responses import Response
+    month = month or _prev_month(_now_uae())
+    if not _valid_month(month):
+        raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    pdf, st, label = await build_monthly_report(month)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="Nishka_Security_Report_{month}.pdf"'})
+
+
+@router.get("/monthly/preview")
+async def monthly_preview(request: Request, month: str = ""):
+    _require_security_admin(request)
+    month = month or _prev_month(_now_uae())
+    if not _valid_month(month):
+        raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    since, until, label = _month_bounds(month)
+    st = await collect_stats_range(since, until, max(1, (until - since).days or 1))
+    cfg = await get_scheduler(MONTHLY_KEY)
+    return {"month": month, "label": label, "stats": {k: v for k, v in st.items() if k != "daily" and not isinstance(v, list)}, "daily": st.get("daily", []),
+            "recipients": await _monthly_recipients(cfg),
+            "schedule": {"enabled": cfg.get("enabled"), "fire_time_uae": cfg.get("fire_time_uae"), "day_of_month": cfg.get("day_of_month", 1)}}
+
+
+@router.post("/monthly/send-now")
+async def monthly_send_now(request: Request, month: str = ""):
+    _require_security_admin(request)
+    month = month or _prev_month(_now_uae())
+    if not _valid_month(month):
+        raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    return await fire_monthly_report(month=month, force=True)

@@ -537,7 +537,7 @@ function _esRenderSchedulers() {
     const channels = s.channels || { email: true, whatsapp: false };
     const isManual = !isReport && (s.recipients || []).length === 0;
 
-    const isSalesReport = (s.key === 'sales_report');
+    const isSalesReport = (s.key === 'sales_report' || s.key === 'monthly_security_report');
     const freq = s.frequency || 'weekly';
     const dom = s.day_of_month || 1;
     const domOpts = Array.from({ length: 31 }, (_, i) => i + 1)
@@ -606,6 +606,7 @@ function _esRenderSchedulers() {
         <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;font-size:12px">
           <span style="color:#6B7280;font-weight:600">Fire Time UAE:</span>
           <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'09:00'}" style="width:120px;${inp}" />
+          ${freqRow}
           <span style="color:#6B7280;font-weight:600">Days:</span>
           <div>${daysHtml}</div>
           <span style="color:#6B7280;font-weight:600">Recipients:</span>
