@@ -1,0 +1,101 @@
+// pt.252 — Zero-cost report: gold sale rows that collected a making/stone charge
+// but recorded ZERO cost (profit overstated). Finance filters per branch/month,
+// exports CSV, or enters the missing cost inline — GP recalculates immediately.
+function _zcEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function _zcDmy(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? (m[3] + '/' + m[2] + '/' + m[1]) : (iso || '—'); }
+function _zcMon(ym) { var m = String(ym || '').match(/^(\d{4})-(\d{2})$/); if (!m) return ym || '—'; return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1] + ' ' + m[1]; }
+function _zcNum(n) { return Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+var _zcState = { branch: '', month: '', data: null, host: null };
+
+async function zcRenderPanel(hostId) {
+  var host = document.getElementById(hostId); if (!host) return;
+  _zcState.host = hostId;
+  host.innerHTML = '<div class="card" data-testid="zc-card"><h3 style="margin:0 0 4px;color:#7C2D12"><i class="fas fa-coins" style="margin-right:8px"></i>Cost-missing gold rows</h3>'
+    + '<p style="color:#666;font-size:13px;margin:0 0 10px">Gold sale rows that collected a making or stone charge but recorded <b>zero cost</b> — their profit is overstated until Finance enters the purchase cost. Type the cost and press Save; GP updates immediately across dashboards.</p>'
+    + '<div id="zc-body"><div style="color:#888;font-size:13px" data-testid="zc-loading">Loading…</div></div></div>';
+  await _zcLoad();
+}
+
+async function _zcLoad() {
+  var body = document.getElementById('zc-body'); if (!body) return;
+  var qs = [];
+  if (_zcState.branch) qs.push('branch=' + encodeURIComponent(_zcState.branch));
+  if (_zcState.month) qs.push('month=' + encodeURIComponent(_zcState.month));
+  var r, d;
+  try { r = await fetch(API + '/sales/zero-cost' + (qs.length ? '?' + qs.join('&') : '')); d = await r.json().catch(function () { return {}; }); } catch (e) { d = {}; }
+  if (!r || !r.ok) { body.innerHTML = '<div style="color:#B42318;font-size:13px" data-testid="zc-error">' + _zcEsc((d && d.detail) || 'Could not load') + '</div>'; return; }
+  _zcState.data = d;
+  body.innerHTML = _zcHTML(d);
+}
+
+function _zcHTML(d) {
+  var rows = d.rows || []; var groups = d.groups || [];
+  var all = d.total_all || 0;
+  var overstated = groups.reduce(function (a, g) { return a + (g.overstated || 0); }, 0);
+  var h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">';
+  h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>AED ' + _zcNum(overstated) + '</b>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
+  h += '<div style="display:flex;gap:6px">';
+  h += '<button class="btn" onclick="_zcExport()" data-testid="zc-export" style="padding:4px 10px;font-size:11px;background:#1F2937;color:#fff"><i class="fas fa-file-csv" style="margin-right:4px"></i>Export CSV' + ((_zcState.branch || _zcState.month) ? ' (filtered)' : '') + '</button>';
+  h += '<button class="btn" onclick="_zcLoad()" data-testid="zc-refresh" style="padding:4px 10px;font-size:11px;background:#E5E7EB;color:#111"><i class="fas fa-sync-alt" style="margin-right:4px"></i>Refresh</button></div></div>';
+  if (!all) { h += '<div data-testid="zc-empty" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:13px"><i class="fas fa-check-circle" style="margin-right:6px"></i>Every gold sale row has its purchase cost recorded.</div>'; return h; }
+  h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" data-testid="zc-groups">';
+  h += '<button onclick="_zcFilter(\'\',\'\')" data-testid="zc-group-all" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;border:1.5px solid ' + (!_zcState.branch && !_zcState.month ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">All · ' + all + '</button>';
+  groups.forEach(function (g, i) {
+    var on = _zcState.branch === g.branch && _zcState.month === g.month;
+    h += '<button onclick="_zcFilter(\'' + _zcEsc(g.branch) + '\',\'' + _zcEsc(g.month) + '\')" data-testid="zc-group-' + i + '" title="Overstated GP ≈ AED ' + _zcNum(g.overstated) + '" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;border:1.5px solid ' + (on ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">' + _zcEsc(g.branch) + ' · ' + _zcEsc(_zcMon(g.month)) + ' · ' + g.count + '</button>';
+  });
+  h += '</div>';
+  h += '<div style="max-height:480px;overflow:auto;border:1px solid #E5E7EB;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="zc-table"><thead><tr style="background:#FFF7ED;color:#7C2D12;text-align:left;position:sticky;top:0">'
+    + '<th style="padding:7px 8px">Date</th><th style="padding:7px 8px">Branch</th><th style="padding:7px 8px">Invoice / item</th><th style="padding:7px 8px">Salesperson</th><th style="padding:7px 8px;text-align:right">Net</th>'
+    + '<th style="padding:7px 8px;text-align:right">Making coll.</th><th style="padding:7px 8px">Making cost</th><th style="padding:7px 8px;text-align:right">Stone coll.</th><th style="padding:7px 8px">Stone cost</th><th style="padding:7px 8px"></th></tr></thead><tbody>';
+  if (!rows.length) h += '<tr><td colspan="10" style="padding:14px;text-align:center;color:#94A3B8">No rows for this filter.</td></tr>';
+  rows.forEach(function (r, i) {
+    var mkMissing = r.issue === 'making' || r.issue === 'both';
+    var stMissing = r.issue === 'stone' || r.issue === 'both';
+    var inp = function (fld, missing, val, tid) {
+      return '<input type="number" step="0.01" min="0" id="zc-' + fld + '-' + i + '" data-testid="' + tid + '" value="' + (missing ? '' : _zcEsc(val)) + '" placeholder="' + (missing ? 'enter' : '—') + '" ' + (missing ? '' : 'disabled') + ' style="width:92px;padding:4px 6px;border:1px solid ' + (missing ? '#F59E0B' : '#E5E7EB') + ';border-radius:5px;font-size:12px;background:' + (missing ? '#FFFBEB' : '#F8FAFC') + '">';
+    };
+    h += '<tr data-testid="zc-row-' + i + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:6px 8px;white-space:nowrap">' + _zcEsc(_zcDmy(r.date)) + '</td>'
+      + '<td style="padding:6px 8px">' + _zcEsc(r.branch || '—') + '</td>'
+      + '<td style="padding:6px 8px"><b>' + _zcEsc(r.invoice_no || '—') + '</b><div style="font-size:10px;color:#64748B">' + _zcEsc(r.product || '') + (r.barcode ? ' · ' + _zcEsc(r.barcode) : '') + (r.purity ? ' · ' + _zcEsc(r.purity) : '') + '</div></td>'
+      + '<td style="padding:6px 8px;color:#475569">' + _zcEsc(r.sales_person || '—') + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:600">' + _zcNum(r.net_amount) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.collected_making) + '</td>'
+      + '<td style="padding:6px 8px">' + inp('mk', mkMissing, r.making_cost, 'zc-making-' + i) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.stone_collected) + '</td>'
+      + '<td style="padding:6px 8px">' + inp('st', stMissing, r.stone_cost, 'zc-stone-' + i) + '</td>'
+      + '<td style="padding:6px 8px;white-space:nowrap"><button class="btn" onclick="_zcSave(' + i + ')" data-testid="zc-save-' + i + '" style="padding:4px 10px;font-size:11px;background:#7C2D12;color:#fff">Save</button><div id="zc-msg-' + i + '" style="font-size:10px;margin-top:3px"></div></td>'
+      + '</tr>';
+  });
+  h += '</tbody></table></div>';
+  if (d.total > rows.length) h += '<div style="font-size:11px;color:#94A3B8;margin-top:6px">Showing ' + rows.length + ' of ' + d.total + '.</div>';
+  return h;
+}
+
+function _zcFilter(branch, month) { _zcState.branch = branch; _zcState.month = month; _zcLoad(); }
+
+function _zcExport() {
+  var qs = [];
+  if (_zcState.branch) qs.push('branch=' + encodeURIComponent(_zcState.branch));
+  if (_zcState.month) qs.push('month=' + encodeURIComponent(_zcState.month));
+  var u = API + '/sales/zero-cost/export.csv' + (qs.length ? '?' + qs.join('&') : '');
+  window.open(typeof authUrl === 'function' ? authUrl(u) : u, '_blank');
+}
+
+async function _zcSave(i) {
+  var r = (_zcState.data && _zcState.data.rows || [])[i]; if (!r) return;
+  var mk = document.getElementById('zc-mk-' + i); var st = document.getElementById('zc-st-' + i);
+  var body = { id: r.id };
+  if (mk && !mk.disabled && mk.value !== '') body.making_cost = mk.value;
+  if (st && !st.disabled && st.value !== '') body.stone_cost = st.value;
+  var msg = document.getElementById('zc-msg-' + i);
+  if (body.making_cost === undefined && body.stone_cost === undefined) { if (msg) msg.innerHTML = '<span style="color:#B42318">Enter the missing cost first</span>'; return; }
+  if (msg) msg.innerHTML = '<span style="color:#888">Saving…</span>';
+  var res = await fetch(API + '/sales/zero-cost/fix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { if (msg) msg.innerHTML = '<span style="color:#B42318" data-testid="zc-save-error-' + i + '">' + _zcEsc(d.detail || 'Could not save') + '</span>'; return; }
+  if (msg) msg.innerHTML = '<span style="color:#166534" data-testid="zc-save-ok-' + i + '">Saved · GP ' + _zcNum(d.gp_before) + ' → <b>' + _zcNum(d.gp_after) + '</b>' + (d.still_missing ? ' · ' + d.still_missing + ' cost still missing' : '') + '</span>';
+  setTimeout(_zcLoad, 1400);
+}

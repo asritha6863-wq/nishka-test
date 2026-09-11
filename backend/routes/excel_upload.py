@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import uuid
 import logging
 import io
+import os
 import re
 import hashlib
 import csv
@@ -32,6 +33,51 @@ def _invalidate_dashboard_cache():
         invalidate_dashboard_cache()
     except Exception:
         pass
+
+
+def _portal_fix_link(batch_id: str) -> str:
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    return f"{base}/api/portal?page=sales-analysis&fix_batch={batch_id}"
+
+
+async def _notify_unassigned_rows(batch_id: str, file_name: str, created_by: str, count: int, new_rows: list) -> None:
+    """pt.252 — after an upload that saved UNASSIGNED rows: in-app + WhatsApp to the
+    uploader and the Finance HOD with a deep link that opens the Fix modal."""
+    try:
+        from helpers.notifications import create_notification
+        from helpers.email_settings import normalize_phone_intl
+        from helpers.org import get_department_head
+        from routes.whatsapp_service import send_whatsapp_text
+        ua_rows = [r for r in new_rows if (r.get("sales_person") or "") == "UNASSIGNED"]
+        net = round(sum(float(r.get("net_amount") or 0) for r in ua_rows), 2)
+        branches = sorted({r.get("branch") or "?" for r in ua_rows})
+        invoices = sorted({r.get("invoice_no") for r in ua_rows if r.get("invoice_no")})
+        link = _portal_fix_link(batch_id)
+        recipients = []
+        if created_by and created_by.upper() not in ("SYSTEM",):
+            recipients.append(created_by)
+        hod = await get_department_head("FINANCE & ACCOUNTS")
+        if hod and hod not in recipients:
+            recipients.append(hod)
+        title = f"{count} sale row{'s' if count != 1 else ''} saved with no salesperson"
+        msg = (f"{file_name}: {count} row{'s' if count != 1 else ''} (AED {net:,.2f}, {len(invoices)} invoice{'s' if len(invoices) != 1 else ''}, "
+               f"{', '.join(branches)}) had a blank Sales Person and are credited to nobody. Fix: {link}")
+        wa = []
+        for rid in recipients:
+            await create_notification(title=title, message=msg, notification_type="sales_unassigned_rows",
+                                      recipient_employee_id=rid, reference_type="upload", reference_id=batch_id)
+            u = await db.users.find_one({"employee_id": rid}, {"_id": 0, "mobile_number": 1, "name": 1})
+            phone = normalize_phone_intl((u or {}).get("mobile_number"))
+            if phone:
+                res = await send_whatsapp_text(phone, f"Nishka One: {title}. {msg}")
+                wa.append({"employee_id": rid, "status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])})
+            else:
+                wa.append({"employee_id": rid, "status": "no mobile"})
+        await db["security_events"].insert_one({"type": "unassigned_rows_alert", "batch_id": batch_id, "file_name": file_name, "count": count,
+                                                "net": net, "recipients": recipients, "whatsapp": wa, "at": datetime.now(timezone.utc).isoformat()})
+        logger.info(f"[unassigned-alert] batch {batch_id}: {count} rows → {recipients} wa={wa}")
+    except Exception as e:
+        logger.warning(f"[unassigned-alert] failed: {e}")
 
 
 # ============== HELPERS ==============
@@ -1256,6 +1302,16 @@ async def upload_and_save(
                 logger.info(f"Auto-linked {len(auto_linked_names)} salesperson name(s) after upload (batch {batch_id})")
         except Exception as _ale:
             logger.warning(f"Auto-link on upload failed (non-blocking): {_ale}")
+
+        # pt.252 — rows saved with NO salesperson → nudge the uploader + Finance HOD
+        # (in-app + WhatsApp) with a link that opens the Fix modal for this batch.
+        unassigned_saved = sum(1 for r in new_rows if (r.get("sales_person") or "") == "UNASSIGNED")
+        if unassigned_saved:
+            try:
+                import asyncio as _aio
+                _aio.create_task(_notify_unassigned_rows(batch_id, file.filename, created_by, unassigned_saved, new_rows))
+            except Exception as _ue:
+                logger.warning(f"Unassigned-rows alert failed (non-blocking): {_ue}")
 
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)

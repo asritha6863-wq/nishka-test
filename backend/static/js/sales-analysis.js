@@ -150,6 +150,8 @@ async function renderSalesAnalysis(c) {
 
   // Upload history
   html += '<div id="sa-upload-history" style="margin-top:24px"></div>';
+  // pt.252 — cost-missing gold rows (Finance fix-up)
+  html += '<div id="sa-zero-cost" style="margin-top:24px"></div>';
 
   html += '</div>';
   c.innerHTML = html;
@@ -159,6 +161,7 @@ async function renderSalesAnalysis(c) {
     loadSalesAnalysis();
   }
   loadSalesUploadHistory();
+  if (typeof zcRenderPanel === 'function') zcRenderPanel('sa-zero-cost');
 }
 
 

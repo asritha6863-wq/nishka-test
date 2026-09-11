@@ -326,8 +326,11 @@ async def get_branch_incentive_trend(
                 b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
                 b["gold_gp"] += r.get("gp", 0) or 0
             elif cat in ("SJW", "SCSB"):
-                b["gold_gjw_wt"] += r.get("gross_wt", 0) or 0
-                b["gold_gp"] += r.get("gp", 0) or 0
+                # pt.252 — silver pays like diamond (Profit-column GP), not per-gram gold
+                b["diamond_making"] += r.get("collected_making", 0) or 0
+                b["diamond_gp"] += r.get("gp", 0) or 0
+                b["silver_gp"] = b.get("silver_gp", 0.0) + (r.get("gp", 0) or 0)
+                b["silver_wt"] = b.get("silver_wt", 0.0) + (r.get("gross_wt", 0) or 0)
             elif cat == "DJW":
                 b["diamond_making"] += r.get("collected_making", 0) or 0
                 b["diamond_gp"] += r.get("gp", 0) or 0
@@ -508,8 +511,11 @@ async def incentive_audit(
             b["gold_gjw_wt"] += r_wt
             b["gold_gp"] += r_gp
         elif cat in ("SJW", "SCSB"):
-            b["gold_gjw_wt"] += r_wt
-            b["gold_gp"] += r_gp
+            # pt.252 — silver pays like diamond (Profit-column GP), not per-gram gold
+            b["diamond_making"] += r.get("collected_making", 0) or 0
+            b["diamond_gp"] += r_gp
+            b["silver_gp"] = b.get("silver_gp", 0.0) + r_gp
+            b["silver_wt"] = b.get("silver_wt", 0.0) + r_wt
         elif cat == "DJW":
             b["diamond_making"] += r.get("collected_making", 0) or 0
             b["diamond_gp"] += r_gp

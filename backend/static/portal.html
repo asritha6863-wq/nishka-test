@@ -497,6 +497,32 @@ let currentPage = 'dashboard';
 // renderSidebar). Used so login/refresh lands on an allowed page instead of a
 // Dashboard the user may not be permitted to see.
 let _firstNavKey = null;
+// pt.252 — deep links: /api/portal?page=<module>&fix_batch=<upload_id> (from the
+// "rows saved with no salesperson" WhatsApp/in-app alert). Consumed once, then
+// stripped from the URL so a refresh lands normally.
+function _consumeDeepLink() {
+  try {
+    var qs = new URLSearchParams(window.location.search || '');
+    var page = qs.get('page'); var batch = qs.get('fix_batch');
+    if (!page && !batch) return null;
+    try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
+    return { page: page || 'sales-analysis', batch: batch || '' };
+  } catch (e) { return null; }
+}
+function _landAfterAuth() {
+  var dl = _consumeDeepLink();
+  var land = (dl && dl.page) || _firstNavKey || 'dashboard';
+  if (typeof navigate === 'function') navigate(land); else renderPage(land);
+  if (dl && dl.batch) {
+    var tries = 0;
+    // let the page's own initial fetches settle before popping the modal
+    var t = setInterval(function () {
+      tries++;
+      if (tries >= 6 && typeof uaOpenModal === 'function') { clearInterval(t); uaOpenModal(dl.batch, ''); }
+      else if (tries > 40) clearInterval(t);
+    }, 250);
+  }
+}
 // Monotonic render token — guards against a slow async page render (e.g. the
 // dashboard's ~7 parallel fetches kicked off on login) resolving LATE and
 // clobbering whatever page the user has since navigated to. Each renderPage()
@@ -1274,7 +1300,7 @@ async function portalLogin() {
       try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
       _markActivity();
       checkAuth();
-      navigate(_firstNavKey || 'dashboard');
+      _landAfterAuth();
     } else {
       const msg = data.detail || 'Invalid credentials';
       const isLockout = res.status === 423;
@@ -2029,6 +2055,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/sales-dashboard.js"></script>
 <script src="/api/portal-assets/salesperson-linking.js"></script>
 <script src="/api/portal-assets/unassigned-sales.js"></script>
+<script src="/api/portal-assets/zero-cost-sales.js"></script>
 <script src="/api/portal-assets/scheduled-reports.js"></script>
 <script src="/api/portal-assets/audit-signoffs.js"></script>
 <script src="/api/portal-assets/walkins-admin.js"></script>

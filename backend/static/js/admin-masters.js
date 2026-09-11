@@ -356,9 +356,13 @@ async function renderAuditLog(c) {
 // Init
 if (checkAuth()) {
   // pt.126.14 — land on the first module this user can open (Dashboard is now a
-  // grantable module, so scoped users may not have it).
-  var _land = (typeof _firstNavKey !== 'undefined' && _firstNavKey) ? _firstNavKey : 'dashboard';
-  if (typeof navigate === 'function') { navigate(_land); } else { renderPage(_land); }
+  // grantable module, so scoped users may not have it). pt.252 — honours
+  // ?page=&fix_batch= deep links from the unassigned-rows alert.
+  if (typeof _landAfterAuth === 'function') { _landAfterAuth(); }
+  else {
+    var _land = (typeof _firstNavKey !== 'undefined' && _firstNavKey) ? _firstNavKey : 'dashboard';
+    if (typeof navigate === 'function') { navigate(_land); } else { renderPage(_land); }
+  }
 }
 
 

@@ -328,6 +328,9 @@ ARTICLE_LABELS = {
 }
 GOLD_WEIGHT_TYPES = {"GJW", "GCGB"}
 STUDDED_TYPES = {"DJW", "PRJW", "UDJW", "PTJW"}
+# pt.252 — silver: GP = source Profit column (net − total cost, like diamond), grams
+# reported separately from gold, paid through the diamond/other bucket.
+SILVER_TYPES = {"SJW", "SCSB"}
 
 # pt.126.9 — SINGLE SOURCE OF TRUTH for detecting a gold coin/bar by product
 # name. In the ERP many coins/bars arrive with a blank/GJW Article code
@@ -957,9 +960,16 @@ async def aggregate_salespeople_performance(
         dst["total_pieces"] += int(r.get("pcs") or 0)
         dst.setdefault("_inv", set()).update(r.get("invoices") or [])
         dst.setdefault("_ret", set()).update(r.get("return_invoices") or [])
-        if cat in ("GJW", "GCGB", "SJW", "SCSB"):
+        if cat in ("GJW", "GCGB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
             dst["gold_gp"] += r["profit"]
+        elif cat in SILVER_TYPES:
+            # pt.252 — silver pays like diamond (Profit-column GP via other_gp_rate);
+            # grams no longer inflate the gold per-gram component.
+            dst["diamond_making"] += r["collected_making"]
+            dst["diamond_gp"] += r["profit"]
+            dst["silver_gp"] = dst.get("silver_gp", 0) + r["profit"]
+            dst["silver_wt"] = dst.get("silver_wt", 0) + r["gross_wt"]
         elif cat == "DJW":
             dst["diamond_making"] += r["collected_making"]
             dst["diamond_gp"] += r["profit"]

@@ -1817,6 +1817,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         ["Avg Turnover/Day (AED)", _dh_cell(kpi.get('avg_turnover', 0))],
         ["Gold Gross Weight", f"{kpi.get('total_gold_weight', 0):,.3f} gm"],
         ["Avg Gold Weight/Day", f"{kpi.get('avg_weight', 0):,.3f} gm"],
+    ] + ([["Silver Weight (Ag)", f"{kpi.get('silver_weight', 0):,.3f} gm"]] if kpi.get('silver_weight') else []) + [
         ["Studded Value (AED)", _dh_cell(kpi.get('diamond_silver_value', 0))],
         ["Avg Studded/Day (AED)", _dh_cell(kpi.get('avg_studded', 0))],
         ["Gross Profit (AED)", _dh_cell(kpi.get('gross_profit', 0))],
@@ -2091,6 +2092,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     for name, val in sorted(spb.items(), key=lambda x: -(x[1].get("profit", 0) if isinstance(x[1], dict) else x[1])):
         profit_val = val.get("profit", 0) if isinstance(val, dict) else val
         profit_data.append([f"  {name}", _dh_cell(profit_val), ""])
+    # pt.252 — silver GP on its own line (Profit column = net − total cost, like diamond)
+    if kpi.get('silver_profit') or kpi.get('silver_turnover'):
+        profit_data.append(["Silver Profit", _dh_cell(kpi.get('silver_profit', 0)), f"{((kpi.get('silver_profit', 0) / max(kpi.get('gross_profit', 1), 1)) * 100):.1f}%"])
 
     t2 = Table(profit_data, colWidths=[160, 120, 80])
     t2.setStyle(TableStyle([

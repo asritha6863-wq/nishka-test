@@ -58,10 +58,14 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
         ...(cpbW['24K']?.gross_wt ? [{name:'  of which 24K', display:`${cpbW['24K'].gross_wt.toFixed(3)} gm`, pct: pct(cpbW['24K'].gross_wt, coinsWeight), indent: true}] : []),
         ...(cpbW['22K']?.gross_wt ? [{name:'  of which 22K', display:`${cpbW['22K'].gross_wt.toFixed(3)} gm`, pct: pct(cpbW['22K'].gross_wt, coinsWeight), indent: true}] : []),
       ] : [];
+      // pt.252 — silver grams are reported separately (excluded from the gold total).
+      const silverWeightItems = (kpi.silver_weight || 0) > 0 ? [
+        {name:'Silver (Ag) — not in gold total', display:`${(kpi.silver_weight||0).toFixed(3)} gm`, pct: 0},
+      ] : [];
       return {
         title: 'Gold Weight Breakdown', totalLabel: 'Total Gold Gross Weight',
         totalDisplay: `${(kpi.total_gold_weight||0).toFixed(3)} gm`,
-        items: [...purityItems, ...coinsWeightItems]
+        items: [...purityItems, ...coinsWeightItems, ...silverWeightItems]
       };
     }
     case 'avg_gold_wt':
@@ -174,6 +178,8 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
           ...(studdedArticleTable.length > 0 ? [{type: 'purity_table', tableType: 'studded_article', data: studdedArticleTable, name: '_studded_article_table_'}] : []),
           ...(studdedPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'studded', data: studdedPurityTable, name: '_studded_table_'}] : []),
+          // pt.252 — silver GP = Profit column (net − total cost), shown on its own line
+          ...((kpi.silver_profit || kpi.silver_turnover) ? [{name:'Silver Profit', display:`AED ${formatNum(kpi.silver_profit||0)}`, pct: pct(kpi.silver_profit||0, kpi.gross_profit||0)}] : []),
           ...branchGpItems,
         ]
       };
@@ -188,6 +194,7 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
         items: [
           {name:'Gold Gross Margin', display:`${goldMargin.toFixed(1)}%`, pct: pct(goldMargin, overallMargin)},
           {name:'Studded Gross Margin', display:`${studdedMargin.toFixed(1)}%`, pct: pct(studdedMargin, overallMargin)},
+          ...((kpi.silver_turnover||0) > 0 ? [{name:'Silver Gross Margin', display:`${(((kpi.silver_profit||0)/kpi.silver_turnover)*100).toFixed(1)}%`, pct: pct(((kpi.silver_profit||0)/kpi.silver_turnover)*100, overallMargin)}] : []),
         ]
       };
     }

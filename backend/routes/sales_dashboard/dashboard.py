@@ -754,6 +754,7 @@ async def get_dashboard_v2(
                     # KPI diamond_profit facet — a corrupt ~100%-GP studded row was
                     # inflating the branch/salesperson tables above the KPI total.
                     "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
+                    "silver_profit": {"$sum": {"$cond": [{"$in": ["$article_type", list(SILVER_TYPES)]}, GUARDED_RAW_GP_EXPR, 0]}},
                 }}
             ],
             "by_article": [
@@ -786,19 +787,27 @@ async def get_dashboard_v2(
                     # used the AED 1,509,470.63 net total.
                     "net_amount": {"$sum": "$net_amount"},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
-                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, "$collected_making", 0]}},
-                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
-                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
-                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB", "SJW", "SCSB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
+                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
+                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$making_cost", 0]}, 0]}},
+                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
+                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_cost", 0]}, 0]}},
                     # v.pt29: guarded studded GP (matches KPI Summary) — see by_sp facet note.
                     "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
+                    # pt.252 — silver GP from the Profit column (was making-margin in pt.243).
+                    "silver_profit": {"$sum": {"$cond": [{"$in": ["$article_type", list(SILVER_TYPES)]}, GUARDED_RAW_GP_EXPR, 0]}},
+                    "silver_wt": {"$sum": {"$cond": [{"$in": ["$article_type", list(SILVER_TYPES)]}, "$gross_wt", 0]}},
                 }},
                 {"$sort": {"sales_amount": -1}}
             ],
             "gold_weight": [
-                {"$match": {"$or": [
-                    {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
-                    {"file_type": "gold"}
+                # pt.252 — silver (SJW/SCSB) rides in gold files (file_type="gold") but is
+                # NOT gold: its grams and its GP are reported separately (silver facet).
+                {"$match": {"$and": [
+                    {"$or": [
+                        {"article_type": {"$in": list(GOLD_WEIGHT_TYPES)}},
+                        {"file_type": "gold"}
+                    ]},
+                    {"article_type": {"$nin": list(SILVER_TYPES)}},
                 ]}},
                 {"$group": {
                     "_id": None,
@@ -852,6 +861,19 @@ async def get_dashboard_v2(
                 {"$group": {
                     "_id": None,
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                }}
+            ],
+            # pt.252 — silver GP = source Profit column (net − total cost), like
+            # diamond; NOT the gold making-margin formula. Weight kept separate.
+            "silver": [
+                {"$match": {"article_type": {"$in": list(SILVER_TYPES)}}},
+                {"$group": {
+                    "_id": None,
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "sales_amount": {"$sum": "$sales_amount"},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }}
             ],
             "studded_breakdown": [
@@ -996,7 +1018,13 @@ async def get_dashboard_v2(
     gold_stone_profit = round(gold_stone_collected - gold_stone_cost_val, 2)
     gold_gross_profit = round(gold_making_profit + gold_stone_profit, 2)
     diamond_profit = round(diamond_profit_data.get("profit", 0), 2)
-    total_profit = round(gold_gross_profit + diamond_profit, 2)
+    # pt.252 — silver reported on its own (Profit column), no longer inside gold.
+    silver_data = facets.get("silver", [{}])[0] if facets.get("silver") else {}
+    silver_profit = round(silver_data.get("profit", 0), 2)
+    silver_weight = round(silver_data.get("gross_wt", 0), 3)
+    silver_turnover = round(silver_data.get("net_amount", 0), 2)
+    silver_bills = len(silver_data.get("invoices", []))
+    total_profit = round(gold_gross_profit + diamond_profit + silver_profit, 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
     # Gross Weight = only GJW + GCGB (gold items)
     total_gross_wt = total_gold_weight
@@ -1184,6 +1212,11 @@ async def get_dashboard_v2(
         ),
         "diamond_profit": diamond_profit,
         "studded_profit_breakdown": studded_profit_breakdown,
+        # pt.252 — silver on its own line (GP = Profit column; grams excluded from Gold Wt).
+        "silver_profit": silver_profit,
+        "silver_weight": silver_weight,
+        "silver_turnover": silver_turnover,
+        "silver_bills": silver_bills,
         "diamond_silver_value": studded_value,
         "studded_breakdown": studded_breakdown,
         "gold_turnover": gold_turnover,
@@ -1268,16 +1301,14 @@ async def get_dashboard_v2(
         # Summary uses. Without this the report contradicted itself —
         # header & branch-table showed gross, summary showed net.
         entry["net_amount"] += b.get("net_amount", b["sales_amount"])
-        # Corrected profit: gold+silver = making + stone, studded = raw profit.
-        # pt.243 — silver (SJW/SCSB) is now INCLUDED in the making/stone
-        # accumulators above (it has real making profit, e.g. AED 2,803 for
-        # SILVER-MUSSAFAH). It was previously dropped here, so the silver store
-        # showed GP 0.00 even though the company-wide KPI Gross Profit already
-        # counted it (silver invoices carry file_type="gold"). Now they reconcile.
+        # Corrected profit: gold = making + stone, studded = raw profit,
+        # silver = raw Profit column (pt.252 — was making-margin in pt.243).
         b_gold_making = b.get("gold_collected_making", 0) - b.get("gold_making_cost", 0)
         b_gold_stone = b.get("gold_stone_collected", 0) - b.get("gold_stone_cost", 0)
-        b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0)
+        b_corrected_profit = (b_gold_making + b_gold_stone) + b.get("studded_profit", 0) + b.get("silver_profit", 0)
         entry["profit"] += b_corrected_profit
+        entry["silver_profit"] = entry.get("silver_profit", 0) + b.get("silver_profit", 0)
+        entry["silver_wt"] = entry.get("silver_wt", 0) + b.get("silver_wt", 0)
 
     # Per-branch studded value (sum of studded article NET amounts) — mirrors
     # the overall STUDDED VALUE KPI so the Branch-wise Performance table can
@@ -1298,6 +1329,8 @@ async def get_dashboard_v2(
             "net_amount": round(entry["net_amount"], 2),
             "profit": round(entry["profit"], 2),
             "studded_value": round(branch_studded_value_map.get(entry["branch"], 0), 2),
+            "silver_profit": round(entry.get("silver_profit", 0), 2),
+            "silver_wt": round(entry.get("silver_wt", 0), 3),
         })
 
     # Branch-wise Gold Purity Breakdown
@@ -1346,10 +1379,10 @@ async def get_dashboard_v2(
         if sp not in sp_map:
             sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "_by_branch": {}}
         sp_map[sp]["total_sales"] += s["sales_amount"]
-        # Corrected profit: gold = making + stone, studded = guarded GP
+        # Corrected profit: gold = making + stone, studded = guarded GP, silver = Profit column (pt.252)
         s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
         s_gold_stone = s.get("gold_stone_collected", 0) - s.get("gold_stone_cost", 0)
-        s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0)
+        s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0) + s.get("silver_profit", 0)
         sp_map[sp]["total_profit"] += s_corrected_profit
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
         _sp_bills = len(s.get("invoices", []))
@@ -1515,14 +1548,15 @@ async def get_dashboard_v2(
                 gold_sales_val += r_sales
                 gold_wt_val += r_wt
                 gold_profit_val += r_gp
-            elif cat in ("DJW", "PTJW", "UDJW", "PRJW"):
+            elif cat in ("DJW", "PTJW", "UDJW", "PRJW") or cat in SILVER_TYPES:
+                # pt.252 — silver is paid like diamond (Profit-column GP, other_gp_rate)
                 diamond_sales_val += r_sales
                 diamond_wt_val += r_wt
                 diamond_profit_val += r_gp
             if cat in ("GJW", "GCGB"):
                 sd["gold_gjw_wt"] += r_wt
                 sd["gold_gp"] += r_gp
-            elif cat == "DJW":
+            elif cat == "DJW" or cat in SILVER_TYPES:
                 sd["diamond_making"] += r.get("collected_making", 0) or 0
                 sd["diamond_gp"] += r_gp
             elif cat == "PRJW":
