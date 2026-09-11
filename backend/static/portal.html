@@ -500,6 +500,16 @@ let _firstNavKey = null;
 // pt.252 — deep links: /api/portal?page=<module>&fix_batch=<upload_id> (from the
 // "rows saved with no salesperson" WhatsApp/in-app alert). Consumed once, then
 // stripped from the URL so a refresh lands normally.
+function _ensurePortalScript(file, fnName) {
+  return new Promise(function (resolve) {
+    if (typeof window[fnName] === 'function') return resolve(true);
+    var el = document.createElement('script');
+    el.src = '/api/portal-assets/' + file + '?r=' + Date.now();
+    el.onload = function () { resolve(typeof window[fnName] === 'function'); };
+    el.onerror = function () { resolve(false); };
+    document.head.appendChild(el);
+  });
+}
 function _consumeDeepLink() {
   try {
     var qs = new URLSearchParams(window.location.search || '');
@@ -1514,7 +1524,10 @@ async function renderPage(page) {
     case 'alert-config': await renderAlertConfig(c); break;
     case 'data-migration': renderDataMigration(c); break;
     case 'trusted-devices-admin': await renderTrustedDevicesAdmin(c); break;
-    case 'security-log': await renderSecurityLog(c); break;
+    case 'security-log':
+      // pt.259 — self-heal if the bundle failed to load on a flaky network
+      if (typeof renderSecurityLog !== 'function') await _ensurePortalScript('security-log.js', 'renderSecurityLog');
+      await renderSecurityLog(c); break;
     case 'category-remap': renderCategoryRemap(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
     }
