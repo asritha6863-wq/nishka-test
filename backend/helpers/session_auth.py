@@ -500,7 +500,7 @@ async def session_auth_middleware(request: Request, call_next):
     from helpers.security_alerts import lock_remaining, lock_message
     _until = lock_remaining(user)
     if _until:
-        return _deny(401, "account_locked", lock_message(_until))
+        return _deny(401, "account_locked", lock_message(_until, user.get("lock_reason")))
     if int(claims.get("ver") or 0) != int(user.get("session_epoch") or 0):
         return _deny(401, "session_revoked", "Your session was signed out. Please sign in again")
     if int(claims.get("iat") or 0) < await _force_logout_ts():

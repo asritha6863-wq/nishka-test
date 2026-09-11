@@ -411,7 +411,10 @@ def lock_remaining(user: Optional[dict]) -> Optional[datetime]:
     return lu if lu > datetime.now(timezone.utc) else None
 
 
-def lock_message(until: datetime) -> str:
+def lock_message(until: datetime, reason: Optional[str] = None) -> str:
+    if reason == "manual" or (isinstance(until, datetime) and (until.replace(tzinfo=until.tzinfo or timezone.utc) - datetime.now(timezone.utc)).days > 365):
+        return ("Account locked for security review by HR / administration. "
+                "Please contact HR to have it unlocked.")
     return (f"Account temporarily locked for security review until {_fmt_uae(until)} GST "
             f"(repeated attempts to act as another user). HR has been notified — contact them to unlock earlier.")
 

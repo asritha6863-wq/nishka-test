@@ -69,11 +69,11 @@ async def login(credentials: UserLogin, request: Request = None):
         real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     
     # Security auto-lock (impersonation streak) — checked before anything else.
-    _locked_user = await db.users.find_one({"employee_id": credentials.employee_id}, {"_id": 0, "locked_until": 1})
+    _locked_user = await db.users.find_one({"employee_id": credentials.employee_id}, {"_id": 0, "locked_until": 1, "lock_reason": 1})
     _until = lock_remaining(_locked_user)
     if _until:
-        await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account auto-locked (security review)", ip_address=real_ip)
-        raise HTTPException(status_code=423, detail=lock_message(_until))
+        await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account locked (security review)", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=lock_message(_until, (_locked_user or {}).get("lock_reason")))
 
     MAX_ATTEMPTS = 3
     LOCKOUT_WINDOW_HOURS = 1
@@ -159,8 +159,8 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, re
     employee_id = user["employee_id"]
     _until = lock_remaining(user)
     if _until:
-        await log_audit(employee_id=employee_id, action="login_blocked", details="Account auto-locked (security review)", ip_address=real_ip)
-        raise HTTPException(status_code=423, detail=lock_message(_until))
+        await log_audit(employee_id=employee_id, action="login_blocked", details="Account locked (security review)", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=lock_message(_until, user.get("lock_reason")))
     for k in ("locked_until", "lock_reason", "locked_at", "lock_attempt_count"):
         user.pop(k, None)
     user["id"] = str(user["_id"])
@@ -495,8 +495,13 @@ async def update_session_policy(req: UpdateSessionPolicyRequest, request: Reques
 @router.post("/unlock-account/{employee_id}")
 async def unlock_account(employee_id: str, request: Request = None):
     """Admin unlock: logs an account_unlocked event (resets the failed-login
-    counter) and clears any security auto-lock (locked_until)."""
-    actor = await require_actor_permission(request, "employees", "update")
+    counter) and clears any security auto-lock (locked_until). HR and
+    SuperAdmin-equivalents may unlock without the employees.update permission
+    (they are the people the lock alerts go to)."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request) or {}
+    if not (actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() == "hr"):
+        actor = await require_actor_permission(request, "employees", "update")
     real_ip = ""
     if request:
         real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")

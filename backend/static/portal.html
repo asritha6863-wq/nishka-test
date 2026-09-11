@@ -503,10 +503,10 @@ let _firstNavKey = null;
 function _consumeDeepLink() {
   try {
     var qs = new URLSearchParams(window.location.search || '');
-    var page = qs.get('page'); var batch = qs.get('fix_batch');
-    if (!page && !batch) return null;
+    var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock');
+    if (!page && !batch && !lock) return null;
     try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
-    return { page: page || 'sales-analysis', batch: batch || '' };
+    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '' };
   } catch (e) { return null; }
 }
 function _landAfterAuth() {
@@ -520,6 +520,15 @@ function _landAfterAuth() {
       tries++;
       if (tries >= 6 && typeof uaOpenModal === 'function') { clearInterval(t); uaOpenModal(dl.batch, ''); }
       else if (tries > 40) clearInterval(t);
+    }, 250);
+  }
+  if (dl && dl.lock) {
+    // pt.256 — "Lock this account" link from the sign-in digest
+    var tries2 = 0;
+    var t2 = setInterval(function () {
+      tries2++;
+      if (tries2 >= 6 && typeof secLockAccountModal === 'function') { clearInterval(t2); secLockAccountModal(dl.lock); }
+      else if (tries2 > 40) clearInterval(t2);
     }, 250);
   }
 }

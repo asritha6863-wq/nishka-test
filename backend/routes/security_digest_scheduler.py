@@ -691,6 +691,17 @@ async def collect_daily_signins(day: str) -> dict:
 
 
 _NO_FLAG = "<span style='color:#9CA3AF'>—</span>"
+
+
+def _portal_lock_link(employee_id: str) -> str:
+    import os
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    return f"{base}/api/portal?page=security-log&lock={employee_id}"
+
+
+def _lock_link_html(employee_id: str) -> str:
+    return (f" <a href='{_portal_lock_link(employee_id)}' style='color:#B91C1C;font-weight:700;font-size:12px;text-decoration:none;"
+            f"border:1px solid #FCA5A5;border-radius:999px;padding:1px 9px;background:#FEF2F2;white-space:nowrap'>&#128274; Lock this account</a>")
 _FLAG_HTML = {"new_device": ("New device", "#B45309", "#FEF3C7"), "outside_uae": ("Outside UAE", "#B91C1C", "#FEE2E2"),
               "new_city": ("New city", "#075985", "#E0F2FE"), "recent_travel": ("Recently travelling", "#0F766E", "#F0FDFA")}
 
@@ -706,19 +717,20 @@ def build_daily_digest_html(data: dict) -> str:
         + tile(st["outside_uae"], "outside UAE", "#B91C1C" if st["outside_uae"] else "#1F2937") + tile(st["failed_attempts"], "failed attempts", "#B91C1C" if st["failed_attempts"] else "#1F2937")
     anomalies = data.get("anomalies") or []
     if anomalies:
-        items = "".join(f"<li style='margin:3px 0'><b>{_esc(a['name'])}</b> <span style='color:#6B7280'>{_esc(a['employee_id'])}</span> — {' · '.join(_esc(r) for r in a['reasons'])}</li>" for a in anomalies[:12])
+        items = "".join(f"<li style='margin:5px 0'><b>{_esc(a['name'])}</b> <span style='color:#6B7280'>{_esc(a['employee_id'])}</span> — {' · '.join(_esc(r) for r in a['reasons'])}{_lock_link_html(a['employee_id'])}</li>" for a in anomalies[:12])
         look = (f"<div style='background:#FFFBEB;border:1px solid #F59E0B;border-radius:10px;padding:10px 14px;margin:0 0 12px'>"
                 f"<div style='color:#92400E;font-weight:800;font-size:13px'>&#9888; Worth a look — {len(anomalies)} {'person' if len(anomalies) == 1 else 'people'}</div>"
                 f"<ul style='margin:6px 0 0;padding-left:18px;color:#78350F;font-size:13px'>{items}</ul>"
                 f"{('<div style=' + chr(39) + 'color:#92400E;font-size:11px;margin-top:4px' + chr(39) + '>+' + str(len(anomalies) - 12) + ' more in the table below</div>') if len(anomalies) > 12 else ''}"
-                f"<div style='color:#92400E;font-size:11px;margin-top:6px'>Rule: signed in from two or more countries, or 3+ new devices, in one day. Declared travel does not raise a flag.</div></div>")
+                f"<div style='color:#92400E;font-size:11px;margin-top:6px'>Rule: signed in from two or more countries, or 3+ new devices, in one day. Declared travel does not raise a flag. "
+                f"<b>Lock this account</b> opens the Admin Portal with that person ready to lock (blocks sign-in + signs out every device; HR can unlock).</div></div>")
     else:
         look = ("<div style='background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:9px 14px;margin:0 0 12px;color:#166534;font-size:13px'>"
                 "&#10003; Nothing unusual — nobody signed in from two countries or 3+ new devices.</div>")
     rows_html, shown = [], 0
     for p in data["people"]:
         who = f"<b>{_esc(p['name'])}</b> <span style='color:#6B7280'>{_esc(p['employee_id'])}{(' · ' + _esc(p['role']).upper()) if p.get('role') else ''}{(' · ' + _esc(p['branch'])) if p.get('branch') else ''}</span>" \
-              + (" <span style='background:#FEF3C7;color:#92400E;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:700'>&#9888; worth a look</span>" if p.get("worth_a_look") else "")
+              + ((" <span style='background:#FEF3C7;color:#92400E;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:700'>&#9888; worth a look</span>" + _lock_link_html(p["employee_id"])) if p.get("worth_a_look") else "")
         rows_html.append(f"<tr><td colspan='6' style='padding:10px 8px 4px;font-size:13px;border-top:2px solid #E5E7EB'>{who} <span style='color:#9CA3AF;font-size:11px'>· {len(p['rows'])} sign-in{'s' if len(p['rows']) != 1 else ''}</span></td></tr>")
         for r in p["rows"]:
             if shown >= _DAILY_ROW_CAP:

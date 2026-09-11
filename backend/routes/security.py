@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 import re
 import uuid
 from database import db
+from helpers.notifications import create_notification
 
 router = APIRouter(prefix="/api/security", tags=["Security"])
 
@@ -700,3 +701,97 @@ async def security_events(request: Request, kind: str = Query("blocked"), days: 
     if kind == "geo":
         out["travel_active"] = await db[TRAVEL_COL].count_documents({"active": True, "from_date": {"$lte": _uae_today()}, "to_date": {"$gte": _uae_today()}})
     return out
+
+
+# ── pt.256 — Tap-to-lock: manual account lock from the digest / Security Log ──
+LOCK_PRESETS = {30: "30 minutes", 120: "2 hours", 1440: "24 hours", 0: "until HR unlocks"}
+
+
+def _can_lock(actor: dict) -> bool:
+    from helpers.session_auth import actor_rank
+    return actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() == "hr"
+
+
+@router.get("/lock-account/{employee_id}")
+async def lock_account_preview(employee_id: str, request: Request):
+    """Everything the confirm dialog needs: who, current lock, live sessions, last sign-in, today's flags."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    from helpers.security_alerts import lock_remaining, _place, UAE
+    from helpers.session_auth import actor_rank
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "branch": 1,
+                                                                 "is_active": 1, "locked_until": 1, "lock_reason": 1, "locked_by": 1, "is_admin": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    until = lock_remaining(u)
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    sessions = await db.sessions.find({"employee_id": employee_id, "active": True}, {"_id": 0, "device_label": 1, "geo": 1, "created_at": 1, "ip": 1}).sort("created_at", -1).to_list(50)
+    last = await db.sessions.find_one({"employee_id": employee_id}, {"_id": 0, "device_label": 1, "geo": 1, "created_at": 1, "ip": 1, "flags": 1}, sort=[("created_at", -1)])
+    day_sessions = await db.sessions.find({"employee_id": employee_id, "created_at": {"$gte": since.replace(tzinfo=None)}}, {"_id": 0, "geo": 1, "flags": 1}).to_list(500)
+    countries = sorted({(s.get("geo") or {}).get("country") for s in day_sessions if (s.get("geo") or {}).get("country") not in (None, "", "Unknown", "Local")})
+    new_devs = sum(1 for s in day_sessions if "new_device" in (s.get("flags") or []))
+    return {"employee_id": employee_id, "name": u.get("name"), "role": u.get("role"), "branch": u.get("branch_id") or u.get("branch") or "",
+            "is_active": u.get("is_active", True), "can_lock": _can_lock(actor) and actor_rank(u) < 1000 and employee_id != actor.get("employee_id"),
+            "protected": actor_rank(u) >= 1000, "currently_locked": bool(until), "locked_until": until.isoformat() if until else None,
+            "lock_reason": u.get("lock_reason"), "locked_by": u.get("locked_by"),
+            "active_sessions": len(sessions), "last_login": ({"device": last.get("device_label"), "place": _place(last), "ip": last.get("ip"),
+                                                             "at": (last["created_at"].replace(tzinfo=timezone.utc) if last["created_at"].tzinfo is None else last["created_at"]).astimezone(UAE).strftime("%d/%m/%Y %H:%M") if isinstance(last.get("created_at"), datetime) else None,  # date-fmt-ok
+                                                             "flags": last.get("flags") or []} if last else None),
+            "last_24h": {"logins": len(day_sessions), "countries": countries, "new_devices": new_devs}, "presets": LOCK_PRESETS}
+
+
+@router.post("/lock-account/{employee_id}")
+async def lock_account(employee_id: str, request: Request, body: dict = Body(default={})):
+    """Lock now: blocks sign-in, signs the person out on every device, tells HR."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_lock(actor):
+        raise HTTPException(status_code=403, detail="Only HR / SuperAdmin can lock accounts")
+    if employee_id == actor.get("employee_id"):
+        raise HTTPException(status_code=400, detail="You cannot lock your own account")
+    from helpers.session_auth import actor_rank, bump_session_epoch, invalidate_user_cache
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if actor_rank(u) >= 1000:
+        raise HTTPException(status_code=400, detail="SuperAdmin-equivalent accounts cannot be locked here")
+    try:
+        minutes = int(body.get("minutes") if body.get("minutes") is not None else 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="minutes must be a number")
+    if minutes < 0 or minutes > 43200:
+        raise HTTPException(status_code=400, detail="minutes must be between 0 (until unlocked) and 43200")
+    note = str(body.get("reason") or "").strip()[:300]
+    now = datetime.now(timezone.utc)
+    until = now + (timedelta(minutes=minutes) if minutes else timedelta(days=3650))
+    await db.users.update_one({"employee_id": employee_id}, {"$set": {"locked_until": until, "lock_reason": "manual", "locked_at": now,
+                                                                    "locked_by": actor.get("employee_id"), "lock_note": note}})
+    invalidate_user_cache(employee_id)
+    await bump_session_epoch(employee_id)  # signs out every device
+    label = LOCK_PRESETS.get(minutes, f"{minutes} min")
+    from helpers.audit import log_audit
+    await log_audit(employee_id=employee_id, action="account_locked",
+                    details=f"Locked by {actor.get('name') or actor.get('employee_id')} ({actor.get('employee_id')}) for {label}" + (f" — {note}" if note else "") + " · signed out everywhere")
+    from helpers.security_alerts import _hr_targets, _fmt_uae
+    ids, _phones, emails = await _hr_targets()
+    who = f"{u.get('name') or employee_id} ({employee_id}{', ' + u['role'] if u.get('role') else ''})"
+    title = "Account locked by " + (actor.get("name") or actor.get("employee_id") or "admin")
+    msg = f"{who} was locked for {label}" + (f" — {note}" if note else "") + f". Signed out on every device. Unlock: Security Log → Auto-locked accounts, or Password Management."
+    for hid in set(ids) - {actor.get("employee_id")}:
+        await create_notification(title=title, message=msg, notification_type="security_manual_lock", recipient_employee_id=hid,
+                                  reference_type="user", reference_id=employee_id)
+    email_status = "no recipients"
+    if emails:
+        try:
+            from routes.email_service import send_email
+            html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937'><h2 style='color:#B91C1C;margin:0 0 8px'>🔒 {title}</h2><p>{msg}</p>"
+                    f"<p style='color:#6B7280;font-size:12px'>{_fmt_uae(now)} GST · Nishka One session security.</p></div>")
+            res = await send_email(emails, f"[Nishka One Security] Locked: {who}", html)
+            email_status = "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])
+        except Exception as e:
+            email_status = f"failed: {e}"[:80]
+    await db[EVENTS_COL].insert_one({"type": "manual_lock", "employee_id": employee_id, "name": u.get("name"), "role": u.get("role"), "minutes": minutes,
+                                     "locked_until": until.isoformat(), "by": actor.get("employee_id"), "by_name": actor.get("name"), "note": note,
+                                     "notified_hr": ids, "email": email_status, "at": now.isoformat()})
+    return {"success": True, "employee_id": employee_id, "name": u.get("name"), "locked_until": until.isoformat(), "label": label,
+            "signed_out_everywhere": True, "hr_notified": sorted(set(ids) - {actor.get("employee_id")}), "email": email_status}

@@ -654,3 +654,62 @@ async function secDailySend() {
   if (!r.ok) { if (info) info.innerHTML = '<span style="color:#B42318">' + secLogEsc(d.detail || 'Could not send') + '</span>'; return; }
   if (info) info.innerHTML = '<span data-testid="sec-daily-sent" style="color:' + (d.status === 'ok' ? '#15803D' : '#B45309') + '">' + (d.status === 'ok' ? 'Sent to ' + secLogEsc((d.recipients || []).join(', ')) : d.status === 'suppressed' ? 'Suppressed on preview (would go to ' + secLogEsc((d.recipients || []).join(', ')) + ')' : secLogEsc(d.reason || d.error || d.status || 'not sent')) + '</span>';
 }
+
+// ── pt.256 — Tap-to-lock: confirm dialog opened from the digest link (?lock=<id>) ──
+async function secLockAccountModal(eid) {
+  var ex = document.getElementById('sec-lock-modal'); if (ex) ex.remove();
+  var m = document.createElement('div');
+  m.id = 'sec-lock-modal';
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3100;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;padding:22px" data-testid="sec-lock-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0;color:#B91C1C"><i class="fas fa-lock" style="margin-right:8px"></i>Lock this account</h3><button onclick="document.getElementById(\'sec-lock-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-lock-close">&times;</button></div>'
+    + '<div id="sec-lock-body" style="font-size:13px;color:#555">Loading…</div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  var body = document.getElementById('sec-lock-body');
+  var r = await fetch(API + '/security/lock-account/' + encodeURIComponent(eid));
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { body.innerHTML = '<span style="color:#B42318" data-testid="sec-lock-error">' + secLogEsc(d.detail || 'Could not load') + '</span>'; return; }
+  var ll = d.last_login || {}; var d24 = d.last_24h || {};
+  var flags = (ll.flags || []).filter(function (f) { return f !== 'travel_ok'; }).map(function (f) { return '<span style="background:#FEF3C7;color:#92400E;border-radius:8px;padding:1px 7px;font-size:10px;font-weight:700;margin-left:4px">' + secLogEsc(f.replace('_', ' ')) + '</span>'; }).join('');
+  var h = '<div style="background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:12px;margin-bottom:12px" data-testid="sec-lock-summary">'
+    + '<div style="font-size:16px;font-weight:800;color:#1F2937">' + secLogEsc(d.name || eid) + ' <span style="color:#64748B;font-weight:500;font-size:13px">' + secLogEsc(eid) + (d.role ? ' · ' + secLogEsc(String(d.role).toUpperCase()) : '') + (d.branch ? ' · ' + secLogEsc(d.branch) : '') + '</span></div>'
+    + '<div style="margin-top:6px;font-size:12px;color:#475569">Last sign-in: ' + (ll.at ? '<b>' + secLogEsc(ll.at) + '</b> GST · ' + secLogEsc(ll.device || '—') + ' · ' + secLogEsc(ll.place || '—') + ' · ' + secLogEsc(ll.ip || '') + flags : '—') + '</div>'
+    + '<div style="margin-top:4px;font-size:12px;color:#475569">Last 24h: <b>' + (d24.logins || 0) + '</b> sign-ins · <b>' + (d24.new_devices || 0) + '</b> new devices · countries: <b>' + secLogEsc((d24.countries || []).join(', ') || '—') + '</b> · active sessions now: <b>' + (d.active_sessions || 0) + '</b></div>'
+    + (d.currently_locked ? '<div data-testid="sec-lock-already" style="margin-top:8px;background:#FEE2E2;color:#991B1B;border-radius:8px;padding:6px 10px;font-size:12px"><i class="fas fa-lock" style="margin-right:5px"></i>Already locked' + (d.lock_reason === 'manual' ? ' by ' + secLogEsc(d.locked_by || 'HR') : ' (auto)') + ' — until ' + secLogEsc(secGstFmt(d.locked_until)) + '. <button onclick="secLockUnlock(\'' + secLogEsc(eid) + '\')" data-testid="sec-lock-unlock" style="margin-left:6px;border:1px solid #991B1B;background:#fff;color:#991B1B;border-radius:6px;padding:2px 8px;font-size:11px;cursor:pointer">Unlock</button></div>' : '')
+    + '</div>';
+  if (!d.can_lock) {
+    h += '<div data-testid="sec-lock-forbidden" style="color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;font-size:12px">' + (d.protected ? 'SuperAdmin-equivalent accounts cannot be locked here.' : 'Only HR or SuperAdmin can lock accounts.') + '</div>';
+  } else {
+    h += '<div style="font-size:12px;color:#475569;margin-bottom:8px">Locking <b>blocks sign-in</b> and <b>signs the person out on every device</b> immediately. HR and admins are notified; unlock any time from Security Log → Auto-locked accounts or Password Management.</div>';
+    h += '<label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:3px">Lock for</label>';
+    h += '<select id="sec-lock-minutes" data-testid="sec-lock-minutes" style="padding:7px 9px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:100%;margin-bottom:8px">'
+      + '<option value="120">2 hours</option><option value="1440">24 hours</option><option value="0" selected>Until HR unlocks</option><option value="30">30 minutes</option></select>';
+    h += '<label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:3px">Reason (shown to HR)</label>';
+    h += '<input id="sec-lock-reason" data-testid="sec-lock-reason" placeholder="e.g. signed in from 2 countries on 10/09 — verify with employee" style="width:100%;padding:7px 9px;border:1px solid #ddd;border-radius:6px;font-size:13px;margin-bottom:12px">';
+    h += '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="document.getElementById(\'sec-lock-modal\').remove()" style="background:#E5E7EB;color:#111">Cancel</button>'
+      + '<button class="btn" onclick="secLockConfirm(\'' + secLogEsc(eid) + '\')" data-testid="sec-lock-confirm" style="background:#B91C1C;color:#fff"><i class="fas fa-lock" style="margin-right:5px"></i>Lock &amp; sign out everywhere</button></div>';
+  }
+  h += '<div id="sec-lock-result" style="margin-top:10px;font-size:12px"></div>';
+  body.innerHTML = h;
+}
+async function secLockConfirm(eid) {
+  var minutes = (document.getElementById('sec-lock-minutes') || {}).value || '0';
+  var reason = ((document.getElementById('sec-lock-reason') || {}).value || '').trim();
+  if (!confirm('Lock ' + eid + ' now and sign them out on every device?')) return;
+  var out = document.getElementById('sec-lock-result');
+  if (out) out.innerHTML = '<span style="color:#888">Locking…</span>';
+  var r = await fetch(API + '/security/lock-account/' + encodeURIComponent(eid), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes: parseInt(minutes, 10), reason: reason }) });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { if (out) out.innerHTML = '<span style="color:#B42318" data-testid="sec-lock-error">' + secLogEsc(d.detail || 'Could not lock') + '</span>'; return; }
+  if (out) out.innerHTML = '<div data-testid="sec-lock-done" style="background:#FEE2E2;color:#991B1B;border-radius:8px;padding:8px 10px"><i class="fas fa-lock" style="margin-right:6px"></i><b>' + secLogEsc(d.name || eid) + '</b> locked ' + secLogEsc(d.label || '') + ' · signed out everywhere · HR notified (' + secLogEsc((d.hr_notified || []).join(', ')) + ')' + (d.email ? ' · e-mail ' + secLogEsc(d.email) : '') + '</div>';
+  var cb = document.querySelector('[data-testid="sec-lock-confirm"]'); if (cb) cb.disabled = true;
+  if (typeof secBlockedLoad === 'function' && document.querySelector('[data-testid="sec-locks-panel"]')) { try { secBlockedLoad(document.getElementById('content')); } catch (e) {} }
+}
+async function secLockUnlock(eid) {
+  if (!confirm('Unlock ' + eid + '?')) return;
+  var r = await fetch(API + '/unlock-account/' + encodeURIComponent(eid), { method: 'POST' });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { alert(d.detail || 'Could not unlock'); return; }
+  secLockAccountModal(eid);
+}
