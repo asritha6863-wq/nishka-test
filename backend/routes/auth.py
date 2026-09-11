@@ -509,8 +509,14 @@ async def unlock_account(employee_id: str, request: Request = None):
     user = await db.users.find_one({"employee_id": employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    
-    await db.users.update_one({"employee_id": employee_id}, {"$unset": {"locked_until": "", "lock_reason": "", "locked_at": "", "lock_attempt_count": ""}})
+
+    # pt.258 — was the person actually shut out? (security lock, or recent failed attempts)
+    from helpers.security_alerts import lock_remaining, notify_unlocked_person
+    was_security_lock = lock_remaining(user) is not None
+    recent_fails = await db.audit_log.count_documents({"employee_id": employee_id, "action": "login_failed",
+                                                       "timestamp": {"$gte": datetime.utcnow() - timedelta(hours=1)}})
+    await db.users.update_one({"employee_id": employee_id}, {"$unset": {"locked_until": "", "lock_reason": "", "locked_at": "", "lock_attempt_count": "",
+                                                                        "locked_by": "", "lock_note": "", "lock_reminded_at": ""}})
     from helpers.session_auth import invalidate_user_cache
     invalidate_user_cache(employee_id)
     await log_audit(
@@ -519,7 +525,10 @@ async def unlock_account(employee_id: str, request: Request = None):
         details=f"Account unlocked by {actor.get('employee_id', 'admin')}",
         ip_address=real_ip,
     )
-    return {"message": f"Account {employee_id} has been unlocked successfully"}
+    person_email = {"status": "skipped (was not locked)"}
+    if was_security_lock or recent_fails:
+        person_email = await notify_unlocked_person(employee_id, by_name=actor.get("name") or "", was_security_lock=was_security_lock)
+    return {"message": f"Account {employee_id} has been unlocked successfully", "person_email": person_email, "was_security_lock": was_security_lock}
 
 
 @router.get("/locked-accounts")

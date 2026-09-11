@@ -602,3 +602,31 @@ async def remind_open_locks(min_hours: int = LOCK_REMINDER_HOURS) -> dict:
     await db.security_events.insert_one({"type": "lock_reminder", "employee_ids": [u["employee_id"] for u in due], "hours": min_hours,
                                          "notified_hr": ids, "email": email_status, "at": now.isoformat()})
     return {"due": len(due), "reminded": [{"employee_id": u["employee_id"], "name": u.get("name"), "hours": u["_hours"]} for u in due], "email": email_status, "hr": ids}
+
+
+async def notify_unlocked_person(employee_id: str, by_name: str = "", was_security_lock: bool = False) -> dict:
+    """pt.258 — e-mail the employee when HR unlocks their account: they can sign in again."""
+    try:
+        from routes.email_service import send_email
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        if not user:
+            return {"status": "no user"}
+        to, kind = login_alert_email(user)
+        if not to:
+            return {"status": "no email", "to": "", "kind": ""}
+        first = (user.get("name") or "").split(" ")[0].title() or "there"
+        what = "the security lock on your Nishka One account has been lifted" if was_security_lock else "your Nishka One account has been unlocked after the failed sign-in attempts"
+        contacts = await hr_contacts()
+        clist = ", ".join(f"{c['name']}" + (f" ({c['email']})" if c['email'] else "") for c in contacts[:3]) or "your HR team"
+        html = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+                f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SECURITY</div>"
+                f"<div style='padding:18px'><h2 style='margin:0 0 8px;color:#0F766E;font-size:18px'>&#10003; Your account is unlocked</h2>"
+                f"<p style='margin:0 0 10px;color:#374151;font-size:14px'>Hi {first}, {what}{(' by ' + by_name) if by_name else ''}. You can sign in to the app and the Admin Portal again now.</p>"
+                f"<p style='margin:0 0 10px;color:#374151;font-size:13px'>Tip: if you had trouble with your password, use <b>Forgot password</b> on the sign-in screen or ask {clist}.</p>"
+                f"<p style='margin:0;color:#6B7280;font-size:12px'>You'll still receive a sign-in e-mail each time your account signs in — that is normal.</p>"
+                f"<p style='margin:12px 0 0;color:#9CA3AF;font-size:11px'>Account {employee_id} · {_fmt_uae(datetime.now(timezone.utc))} GST · sent automatically by Nishka One.</p></div></div>")
+        res = await send_email([to], "[Nishka One] Your account is unlocked — you can sign in again", html)
+        return {"status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:100]), "to": to, "kind": kind}
+    except Exception as e:
+        logger.warning(f"[security-alert] unlocked-person email failed: {e}")
+        return {"status": f"failed: {e}"[:100]}

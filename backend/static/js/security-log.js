@@ -711,5 +711,7 @@ async function secLockUnlock(eid) {
   var r = await fetch(API + '/unlock-account/' + encodeURIComponent(eid), { method: 'POST' });
   var d = await r.json().catch(function () { return {}; });
   if (!r.ok) { alert(d.detail || 'Could not unlock'); return; }
-  secLockAccountModal(eid);
+  await secLockAccountModal(eid);
+  var out = document.getElementById('sec-lock-result');
+  if (out) out.innerHTML = '<div data-testid="sec-lock-unlocked" style="background:#F0FDF4;color:#166534;border:1px solid #BBF7D0;border-radius:8px;padding:8px 10px"><i class="fas fa-unlock" style="margin-right:6px"></i>Unlocked' + (d.person_email ? ' · employee e-mailed: ' + secLogEsc(d.person_email.status || '') + (d.person_email.to ? ' → ' + secLogEsc(d.person_email.to) : '') : '') + '</div>';
 }
