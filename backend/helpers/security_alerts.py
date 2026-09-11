@@ -358,7 +358,7 @@ async def check_impersonation_streak(actor: dict) -> Optional[dict]:
         return None  # already locked
     until = now + timedelta(minutes=cfg["impersonation_lock_minutes"])
     await db.users.update_one({"employee_id": eid}, {"$set": {
-        "locked_until": until, "lock_reason": "impersonation_streak", "locked_at": now, "lock_attempt_count": n,
+        "locked_until": until, "lock_reason": "impersonation_streak", "locked_at": now, "lock_attempt_count": n, "lock_reminded_at": None,
     }})
     from helpers.session_auth import bump_session_epoch
     await bump_session_epoch(eid)
@@ -366,6 +366,7 @@ async def check_impersonation_streak(actor: dict) -> Optional[dict]:
                     details=f"Auto-locked for {cfg['impersonation_lock_minutes']} min — {n} blocked impersonation attempts in {cfg['impersonation_window_minutes']} min (until {_fmt_uae(until)} GST)")
     lock = {"employee_id": eid, "name": (user or {}).get("name", ""), "role": (user or {}).get("role", ""), "attempts": n, "locked_until": until}
     asyncio.create_task(_notify_hr_lock(lock, cfg))
+    asyncio.create_task(notify_locked_person(eid, until, "impersonation_streak", minutes=cfg["impersonation_lock_minutes"]))  # pt.257
     return lock
 
 
@@ -496,3 +497,108 @@ async def fire_travel_ending_nudges(force: bool = False, dry_run: bool = False) 
     await db.security_events.insert_one({"type": "travel_ending_nudge", "day": today, "windows": [r["id"] for r in rows],
                                          "notified_hr": ids, "at": datetime.now(timezone.utc).isoformat()})
     return out
+
+
+# ── pt.257 — Lock follow-up: tell the locked person; remind HR after 24h ─────
+async def hr_contacts() -> list:
+    """HR people (else admins) with name / official e-mail / mobile for 'whom to contact'."""
+    proj = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "work_email": 1, "email": 1, "personal_email": 1, "mobile_number": 1}
+    rows = await db.users.find({"role": {"$regex": "^hr$", "$options": "i"}, "is_active": {"$ne": False}}, proj).to_list(10)
+    if not rows:
+        rows = await db.users.find({"is_admin": True, "is_active": {"$ne": False}}, proj).to_list(5)
+    from helpers.email_settings import official_email, normalize_phone_intl
+    out = []
+    for u in rows:
+        out.append({"name": u.get("name") or u["employee_id"], "employee_id": u["employee_id"], "email": official_email(u) or "",
+                    "phone": normalize_phone_intl(u.get("mobile_number")) or ""})
+    return out
+
+
+async def notify_locked_person(employee_id: str, until: datetime, reason: str, by_name: str = "", note: str = "", minutes: int = 0) -> dict:
+    """Short e-mail to the locked employee: what happened, until when, whom to contact.
+    Official address first, else personal. Never raises."""
+    try:
+        from routes.email_service import send_email
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        if not user:
+            return {"status": "no user"}
+        to, kind = login_alert_email(user)
+        first = (user.get("name") or "").split(" ")[0].title() or "there"
+        long_lock = (until.replace(tzinfo=until.tzinfo or timezone.utc) - datetime.now(timezone.utc)).days > 365
+        until_txt = "until HR unlocks it" if long_lock else f"until <b>{_fmt_uae(until)} GST</b>"
+        if reason == "manual":
+            why = f"HR / administration{(' (' + by_name + ')') if by_name else ''} has locked your Nishka One account for a security review"
+        else:
+            why = "your Nishka One account was locked automatically after repeated blocked attempts to act as another user"
+        contacts = await hr_contacts()
+        clist = "".join(f"<li style='margin:3px 0'><b>{c['name']}</b>" + (f" · <a href='mailto:{c['email']}' style='color:#C04365'>{c['email']}</a>" if c['email'] else "")
+                        + (f" · {c['phone']}" if c['phone'] else "") + "</li>" for c in contacts[:4]) or "<li>your HR team</li>"
+        html = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+                f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SECURITY</div>"
+                f"<div style='padding:18px'><h2 style='margin:0 0 8px;color:#B91C1C;font-size:18px'>Your account has been locked</h2>"
+                f"<p style='margin:0 0 10px;color:#374151;font-size:14px'>Hi {first}, {why}. It stays locked {until_txt}, and you have been signed out on every device."
+                f"{(' Reason noted: <i>' + note + '</i>.') if note else ''}</p>"
+                f"<p style='margin:0 0 6px;color:#374151;font-size:14px'><b>What to do:</b> nothing is needed from your side except to contact HR if you have questions or believe this is a mistake:</p>"
+                f"<ul style='margin:0 0 12px;padding-left:18px;color:#374151;font-size:13px'>{clist}</ul>"
+                f"<p style='margin:0;color:#6B7280;font-size:12px'>Once unlocked you can sign in as usual. Do not share your password with anyone — HR will never ask for it.</p>"
+                f"<p style='margin:12px 0 0;color:#9CA3AF;font-size:11px'>Account {employee_id} · {_fmt_uae(datetime.now(timezone.utc))} GST · sent automatically by Nishka One.</p></div></div>")
+        if not to:
+            return {"status": "no email", "to": "", "kind": ""}
+        res = await send_email([to], "[Nishka One] Your account has been locked — what to do", html)
+        return {"status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:100]), "to": to, "kind": kind}
+    except Exception as e:
+        logger.warning(f"[security-alert] locked-person email failed: {e}")
+        return {"status": f"failed: {e}"[:100]}
+
+
+LOCK_REMINDER_HOURS = 24
+
+
+async def remind_open_locks(min_hours: int = LOCK_REMINDER_HOURS) -> dict:
+    """Locks still open after min_hours (and not reminded in the last min_hours)
+    → one HR/admin reminder (in-app + e-mail) listing them. Called hourly."""
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=min_hours)
+    cur = db.users.find({"locked_until": {"$gt": now}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "locked_until": 1,
+                                                          "lock_reason": 1, "locked_at": 1, "locked_by": 1, "lock_note": 1, "lock_reminded_at": 1})
+    due = []
+    async for u in cur:
+        la = u.get("locked_at")
+        la = la if isinstance(la, datetime) else now
+        la = la if la.tzinfo else la.replace(tzinfo=timezone.utc)
+        rem = u.get("lock_reminded_at")
+        rem = (rem if rem.tzinfo else rem.replace(tzinfo=timezone.utc)) if isinstance(rem, datetime) else None
+        if la <= cutoff and (rem is None or rem <= cutoff):
+            u["_hours"] = int((now - la).total_seconds() // 3600)
+            due.append(u)
+    if not due:
+        return {"due": 0, "reminded": []}
+    ids, _phones, emails = await _hr_targets()
+    lines = []
+    for u in due:
+        lu = u["locked_until"] if u["locked_until"].tzinfo else u["locked_until"].replace(tzinfo=timezone.utc)
+        long_lock = (lu - now).days > 365
+        lines.append(f"{u.get('name') or u['employee_id']} ({u['employee_id']}{', ' + u['role'] if u.get('role') else ''}) — locked {u['_hours']}h ago"
+                     + (f" by {u['locked_by']}" if u.get("lock_reason") == "manual" and u.get("locked_by") else " (auto)")
+                     + (f" · {u['lock_note']}" if u.get("lock_note") else "") + (" · until HR unlocks" if long_lock else f" · until {_fmt_uae(lu)} GST"))
+    title = f"{len(due)} account lock{'s' if len(due) != 1 else ''} still open after {min_hours}h"
+    msg = "; ".join(lines) + ". Unlock (Security Log → Auto-locked accounts / Password Management) or confirm the lock should stay."
+    for hid in ids:
+        await create_notification(title=title, message=msg, notification_type="security_lock_reminder", recipient_employee_id=hid,
+                                  reference_type="user", reference_id=due[0]["employee_id"])
+    email_status = "no recipients"
+    if emails:
+        try:
+            from routes.email_service import send_email
+            items = "".join(f"<li style='margin:4px 0'>{ln}</li>" for ln in lines)
+            html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937;max-width:600px'><h2 style='color:#B45309;margin:0 0 8px'>⏰ {title}</h2>"
+                    f"<p>These accounts are still locked. Please unlock them if the review is done, or leave them locked deliberately.</p><ul>{items}</ul>"
+                    f"<p style='color:#6B7280;font-size:12px'>You will be reminded again in {min_hours}h while a lock stays open. Nishka One session security.</p></div>")
+            res = await send_email(emails, f"[Nishka One Security] {title}", html)
+            email_status = "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])
+        except Exception as e:
+            email_status = f"failed: {e}"[:80]
+    await db.users.update_many({"employee_id": {"$in": [u["employee_id"] for u in due]}}, {"$set": {"lock_reminded_at": now}})
+    await db.security_events.insert_one({"type": "lock_reminder", "employee_ids": [u["employee_id"] for u in due], "hours": min_hours,
+                                         "notified_hr": ids, "email": email_status, "at": now.isoformat()})
+    return {"due": len(due), "reminded": [{"employee_id": u["employee_id"], "name": u.get("name"), "hours": u["_hours"]} for u in due], "email": email_status, "hr": ids}

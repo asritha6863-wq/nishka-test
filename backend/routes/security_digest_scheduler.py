@@ -545,6 +545,26 @@ def start_travel_nudge_scheduler():
     logger.info("[travel-nudge] scheduler task created")
 
 
+# pt.257 — account locks still open after 24h → HR reminder (checked hourly)
+async def _lock_reminder_loop():
+    logger.info("[lock-reminder] scheduler loop started (hourly)")
+    await asyncio.sleep(90)
+    while True:
+        try:
+            from helpers.security_alerts import remind_open_locks
+            res = await remind_open_locks()
+            if res.get("due"):
+                logger.info(f"[lock-reminder] {res}")
+        except Exception as e:
+            logger.error(f"[lock-reminder] loop error: {e}")
+        await asyncio.sleep(3600)
+
+
+def start_lock_reminder_scheduler():
+    asyncio.ensure_future(_lock_reminder_loop())
+    logger.info("[lock-reminder] scheduler task created")
+
+
 def _valid_month(m: str) -> bool:
     import re as _re
     return bool(_re.match(r"^\d{4}-(0[1-9]|1[0-2])$", m or ""))

@@ -529,6 +529,9 @@ async def startup_db_client():
             # pt.254 — Daily Sign-in Digest (COO, 08:00 UAE)
             from routes.security_digest_scheduler import start_daily_signin_digest_scheduler
             start_daily_signin_digest_scheduler()
+            # pt.257 — remind HR about locks still open after 24h
+            from routes.security_digest_scheduler import start_lock_reminder_scheduler
+            start_lock_reminder_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

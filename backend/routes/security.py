@@ -765,7 +765,7 @@ async def lock_account(employee_id: str, request: Request, body: dict = Body(def
     now = datetime.now(timezone.utc)
     until = now + (timedelta(minutes=minutes) if minutes else timedelta(days=3650))
     await db.users.update_one({"employee_id": employee_id}, {"$set": {"locked_until": until, "lock_reason": "manual", "locked_at": now,
-                                                                    "locked_by": actor.get("employee_id"), "lock_note": note}})
+                                                                    "locked_by": actor.get("employee_id"), "lock_note": note, "lock_reminded_at": None}})
     invalidate_user_cache(employee_id)
     await bump_session_epoch(employee_id)  # signs out every device
     label = LOCK_PRESETS.get(minutes, f"{minutes} min")
@@ -790,8 +790,21 @@ async def lock_account(employee_id: str, request: Request, body: dict = Body(def
             email_status = "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])
         except Exception as e:
             email_status = f"failed: {e}"[:80]
+    # pt.257 — tell the locked person (what happened, until when, whom to contact)
+    from helpers.security_alerts import notify_locked_person
+    person_mail = await notify_locked_person(employee_id, until, "manual", by_name=actor.get("name") or "", note=note, minutes=minutes)
     await db[EVENTS_COL].insert_one({"type": "manual_lock", "employee_id": employee_id, "name": u.get("name"), "role": u.get("role"), "minutes": minutes,
                                      "locked_until": until.isoformat(), "by": actor.get("employee_id"), "by_name": actor.get("name"), "note": note,
-                                     "notified_hr": ids, "email": email_status, "at": now.isoformat()})
+                                     "notified_hr": ids, "email": email_status, "person_email": person_mail, "at": now.isoformat()})
     return {"success": True, "employee_id": employee_id, "name": u.get("name"), "locked_until": until.isoformat(), "label": label,
-            "signed_out_everywhere": True, "hr_notified": sorted(set(ids) - {actor.get("employee_id")}), "email": email_status}
+            "signed_out_everywhere": True, "hr_notified": sorted(set(ids) - {actor.get("employee_id")}), "email": email_status, "person_email": person_mail}
+
+
+@router.post("/lock-reminders/run-now")
+async def lock_reminders_run_now(request: Request, min_hours: int = Query(24, ge=0, le=720)):
+    """Manual trigger of the 'lock still open after 24h' HR reminder (HR / SuperAdmin)."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not _can_lock(actor):
+        raise HTTPException(status_code=403, detail="Only HR / SuperAdmin")
+    from helpers.security_alerts import remind_open_locks
+    return await remind_open_locks(min_hours=min_hours)
