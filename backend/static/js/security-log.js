@@ -73,13 +73,14 @@ function secLocksHtml() {
   h += '</div>';
   // new devices
   h += '<div style="background:#F0F9FF;border:1px solid #7DD3FC;border-radius:10px;padding:12px">';
-  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#075985"><i class="fas fa-mobile-screen" style="margin-right:6px"></i>New-device sign-ins</b><span style="font-size:11px;color:#075985">' + devs.length + ' in period · owner nudged on WhatsApp</span></div>';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#075985"><i class="fas fa-mobile-screen" style="margin-right:6px"></i>New-device sign-ins</b><span style="font-size:11px;color:#075985">' + devs.length + ' in period · owner e-mailed</span></div>';
   if (!devs.length) {
     h += '<div style="font-size:12px;color:#075985;margin-top:8px" data-testid="sec-newdev-none">No sign-ins from previously unseen devices.</div>';
   } else {
     h += '<div style="max-height:170px;overflow-y:auto;margin-top:8px" data-testid="sec-newdev-list">';
     devs.slice(0, 40).forEach(function (d, i) {
-      var wa = d.whatsapp === 'sent' ? '<span style="color:#15803D">WA sent</span>' : d.whatsapp === 'suppressed' ? '<span style="color:#B45309">WA suppressed (preview)</span>' : '<span style="color:#B91C1C">' + secLogEsc(d.whatsapp || '') + '</span>';
+      var st = (d.email && d.email !== '\u2014') ? d.email : d.whatsapp; var lbl = (d.email && d.email !== '\u2014') ? 'Email' : 'WA';
+      var wa = st === 'sent' ? '<span style="color:#15803D">' + lbl + ' sent' + (d.email_kind ? ' (' + secLogEsc(d.email_kind) + ')' : '') + '</span>' : st === 'suppressed' ? '<span style="color:#B45309">' + lbl + ' suppressed (preview)</span>' : '<span style="color:#B91C1C">' + secLogEsc(st || '') + '</span>';
       h += '<div data-testid="sec-newdev-row-' + i + '" style="font-size:12px;padding:5px 0;border-top:1px solid #E0F2FE"><b>' + secLogEsc(d.name || 'Unknown') + '</b> <span style="color:#64748B">' + secLogEsc(d.employee_id) + '</span> · ' + secLogEsc(d.device_label || '—') + ' · ' + secLogEsc(d.ip || '—') + ' · ' + secGstFmt(d.at) + ' · ' + wa + '</div>';
     });
     h += '</div>';
@@ -474,7 +475,7 @@ async function secTravelModal(prefillEid, prefillName) {
   m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
     + '<div style="background:#fff;border-radius:12px;max-width:820px;width:100%;max-height:92vh;overflow-y:auto;padding:22px" data-testid="sec-travel-modal">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0;color:#0F766E"><i class="fas fa-plane" style="margin-right:8px"></i>Travel whitelist</h3><button onclick="document.getElementById(\'sec-travel-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-travel-close">&times;</button></div>'
-    + '<div style="font-size:13px;color:#555;margin-bottom:12px">While a person is marked as travelling, sign-ins from outside the UAE or from a new city do <b>not</b> raise a flag or WhatsApp nudge (new-device alerts still apply).</div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:12px">While a person is marked as travelling, sign-ins from outside the UAE or from a new city do <b>not</b> raise a flag or alert e-mail (new-device alerts still apply).</div>'
     + '<div id="sec-travel-form" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:8px;align-items:end;background:#F0FDFA;border:1px solid #99F6E4;border-radius:10px;padding:12px;margin-bottom:12px">'
     + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">Employee (ID or name)</label><input id="sec-travel-emp" data-testid="sec-travel-emp" list="sec-travel-emp-list" placeholder="e.g. 181" value="' + secLogEsc(prefillEid || '') + '" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"><datalist id="sec-travel-emp-list"></datalist></div>'
     + '<div><label style="font-size:11px;font-weight:600;color:#115E59;display:block;margin-bottom:3px">From</label><input type="date" id="sec-travel-from" data-testid="sec-travel-from" value="' + today + '" style="width:100%;padding:7px 9px;border:1px solid #5EEAD4;border-radius:6px;font-size:13px"></div>'
@@ -547,12 +548,12 @@ async function secTravelExtend(id, name) {
   if (box) { var n = document.createElement('div'); n.setAttribute('data-testid', 'sec-travel-extended-note'); n.style.cssText = 'margin-top:8px;font-size:12px;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:6px 10px'; n.innerHTML = '<i class="fas fa-check" style="margin-right:6px"></i>' + secLogEsc(name) + ' now travelling until <b>' + secLogEsc(secTravelDmy(d.to_date)) + '</b>.'; box.appendChild(n); }
 }
 async function secTravelNudgeNow() {
-  if (!confirm('Send the "travel window ends today" nudge to HR now (in-app + WhatsApp)?')) return;
+  if (!confirm('Send the "travel window ends today" nudge to HR now (in-app + e-mail + WhatsApp)?')) return;
   var r = await fetch(API + '/security/travel/nudge/run-now?force=true', { method: 'POST' });
   var d = await r.json().catch(function () { return {}; });
   if (!r.ok) { alert(d.detail || 'Could not send'); return; }
   var wa = (d.whatsapp || []).map(function (w) { return w.status; });
-  alert('Nudged ' + (d.notified || []).length + ' traveller(s) → HR in-app' + (wa.length ? ' · WhatsApp: ' + wa.join(', ') : '') + (d.skipped ? ' · ' + d.skipped : ''));
+  alert('Nudged ' + (d.notified || []).length + ' traveller(s) → HR in-app' + (d.email ? ' · Email: ' + d.email.status : '') + (wa.length ? ' · WhatsApp: ' + wa.join(', ') : '') + (d.skipped ? ' · ' + d.skipped : ''));
 }
 
 // ── Monthly Security Report (PDF) ──────────────────────────────────────────

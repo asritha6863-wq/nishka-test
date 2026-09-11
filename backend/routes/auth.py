@@ -125,6 +125,12 @@ async def login(credentials: UserLogin, request: Request = None):
         # Calculate remaining attempts
         current_fails = recent_fails + 1
         remaining = MAX_ATTEMPTS - current_fails
+        if user:
+            # pt.253 — tell the real owner by e-mail (max one mail per 15 min per account)
+            import asyncio as _aio
+            from helpers.security_alerts import notify_failed_login
+            from helpers.session_auth import describe_client
+            _aio.create_task(notify_failed_login(credentials.employee_id, describe_client(request), real_ip, current_fails, remaining))
         if remaining <= 0:
             raise HTTPException(status_code=423, detail="Account temporarily locked due to too many failed attempts. Please contact your administrator to unlock your account.")
         elif remaining == 1:

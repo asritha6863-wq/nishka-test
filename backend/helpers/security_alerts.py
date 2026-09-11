@@ -1,8 +1,14 @@
 """Security alerting on top of the session gate.
 
-  • notify_new_device()        — WhatsApp + in-app nudge to the account owner the
-                                 first time their account signs in from a device
-                                 (device id / label) never seen before.
+  • send_login_email()         — pt.253: EVERY successful sign-in (app + portal)
+                                 e-mails the owner (official mail, else personal)
+                                 with when / where / device / browser / channel and
+                                 any flags (new device, outside UAE, new city).
+  • notify_failed_login()      — wrong-password attempts e-mail the owner too
+                                 (max one mail per account per 15 min).
+  • post_login_checks()        — resolves location, flags new device / geo,
+                                 in-app nudge + security event (no WhatsApp to the
+                                 owner any more).
   • check_impersonation_streak() — after every blocked identity attempt: ≥N in the
                                  last window → temporary lock (locked_until), sign
                                  out everywhere, audit row, HR notified.
@@ -113,12 +119,148 @@ async def post_login_checks(employee_id: str, session: dict, known_device: bool,
                 flags.append("recent_travel")
         await db.sessions.update_one({"sid": sid}, {"$set": {"geo": geo, "geo_flags": [f for f in flags if f in ("outside_uae", "new_city")], "flags": flags, "travelling": travelling, "recent_travel": recent}})
         flags = [f for f in flags if f != "travel_ok"]
+        session = {**session, "geo": geo, "recent_travel": recent}
+        # pt.253 — EVERY successful sign-in (app + portal) emails the owner; the
+        # re-session after a password change is not a new sign-in.
+        if session.get("via") != "password-change":
+            email_status = await send_login_email(employee_id, session, flags)
+        else:
+            email_status = {"status": "skipped", "reason": "password-change"}
         if not flags:
             return
-        session = {**session, "geo": geo, "recent_travel": recent}
-        await _notify_owner_flags(employee_id, session, flags)
+        await _notify_owner_flags(employee_id, session, flags, email_status)
     except Exception as e:
         logger.warning(f"[security-alert] post-login checks failed: {e}")
+
+
+# ── pt.253 — Login alert e-mails (replace the owner WhatsApp nudge) ────────
+def login_alert_email(user: dict) -> tuple:
+    """(address, kind): official company mail first, else personal. ('', '') when none."""
+    from helpers.email_settings import official_email
+    off = official_email(user or {})
+    if off:
+        return off, "official"
+    for k in ("personal_email", "email"):
+        v = ((user or {}).get(k) or "").strip().lower()
+        if "@" in v:
+            return v, "personal"
+    return "", ""
+
+
+def _channel(session: dict) -> str:
+    label = (session.get("device_label") or "")
+    plat = (session.get("platform") or "").lower()
+    if label.startswith("Admin Portal"):
+        return "Admin Portal (web)"
+    if plat in ("ios", "android"):
+        return "Nishka One app"
+    if plat == "web":
+        return "Nishka One web app"
+    return "Nishka One"
+
+
+def _browser(session: dict) -> str:
+    """'Chrome 153 on Windows' from the User-Agent; falls back to the device label."""
+    import re
+    ua = session.get("user_agent") or ""
+    low = ua.lower()
+    if not ua or "okhttp" in low or "cfnetwork" in low or "darwin" in low:
+        return session.get("device_label") or "—"
+    name, ver = "Browser", ""
+    for key, nm in (("edg/", "Edge"), ("opr/", "Opera"), ("chrome/", "Chrome"), ("firefox/", "Firefox"), ("version/", "Safari")):
+        m = re.search(re.escape(key) + r"(\d+)", low)
+        if m:
+            name, ver = nm, m.group(1)
+            break
+    osn = "Windows" if "windows" in low else "macOS" if "mac os" in low else "Android" if "android" in low else "iPhone" if "iphone" in low else "iPad" if "ipad" in low else "Linux" if "linux" in low else ""
+    return f"{name}{' ' + ver if ver else ''}{' on ' + osn if osn else ''}"
+
+
+_FLAG_LABEL = {"new_device": ("New device", "#B45309", "#FEF3C7"), "outside_uae": ("Outside the UAE", "#B91C1C", "#FEE2E2"),
+               "new_city": ("New location", "#075985", "#E0F2FE"), "recent_travel": ("Recently travelling", "#0F766E", "#F0FDFA")}
+
+
+def _login_email_html(kind: str, first: str, employee_id: str, rows: list, flags: list, note: str) -> str:
+    badge = "".join(f"<span style='display:inline-block;background:{bg};color:{fg};border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;margin:0 6px 6px 0'>{lbl}</span>"
+                    for f in flags for lbl, fg, bg in [_FLAG_LABEL.get(f, (f, "#374151", "#F3F4F6"))])
+    head_col = "#B91C1C" if kind == "failed" else ("#B45309" if flags else "#0F766E")
+    heading = "Failed sign-in attempt on your account" if kind == "failed" else ("Sign-in to your account — please review" if flags else "You signed in to Nishka One")
+    trs = "".join(f"<tr><td style='padding:6px 10px;color:#6B7280;font-size:13px;white-space:nowrap'>{k}</td><td style='padding:6px 10px;color:#111827;font-size:13px;font-weight:600'>{v}</td></tr>" for k, v in rows)
+    return (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+            f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SECURITY</div>"
+            f"<div style='padding:18px'>"
+            f"<h2 style='margin:0 0 6px;color:{head_col};font-size:18px'>{heading}</h2>"
+            f"<p style='margin:0 0 12px;color:#374151;font-size:14px'>Hi {first}, {note}</p>"
+            f"{('<div style=' + chr(39) + 'margin-bottom:10px' + chr(39) + '>' + badge + '</div>') if badge else ''}"
+            f"<table style='border-collapse:collapse;width:100%;background:#F9FAFB;border-radius:8px'>{trs}</table>"
+            f"<p style='margin:14px 0 0;color:#374151;font-size:13px'><b>Was this you?</b> No action needed.<br>"
+            f"<b>Not you?</b> Open the app → Profile → <b>Active Sessions</b> → Sign out that device, change your password, and tell HR immediately.</p>"
+            f"<p style='margin:14px 0 0;color:#9CA3AF;font-size:11px'>Account {employee_id} · Times are UAE (GST). Sent automatically by Nishka One — replies are not monitored.</p>"
+            f"</div></div>")
+
+
+async def send_login_email(employee_id: str, session: dict, flags: list, kind: str = "success", attempt_info: Optional[dict] = None) -> dict:
+    """E-mail the account owner about a sign-in (or a failed attempt). Official
+    address first, else personal. Never raises; returns {status, to, kind}."""
+    try:
+        from routes.email_service import send_email
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        if not user:
+            return {"status": "no user"}
+        to, addr_kind = login_alert_email(user)
+        first = (user.get("name") or "").split(" ")[0].title() or "there"
+        when = _fmt_uae(session.get("created_at") if isinstance(session.get("created_at"), datetime) else datetime.now(timezone.utc))
+        place = _place(session)
+        rows = [("When", f"{when} GST"), ("Where", f"{place} · IP {session.get('ip') or 'unknown'}"),
+                ("Device", session.get("device_label") or "Unknown device"), ("Browser / app", _browser(session)),
+                ("Channel", _channel(session))]
+        if kind == "failed":
+            n = (attempt_info or {}).get("attempts") or 1
+            rows.insert(0, ("Attempts", f"{n} failed in the last hour" + (f" · {attempt_info.get('remaining')} left before temporary lock" if (attempt_info or {}).get("remaining") is not None else "")))
+            note = "someone entered a wrong password for your Nishka One account. If this was you, simply try again."
+            subject = f"[Nishka One] Failed sign-in attempt · {place} · {when}"
+        else:
+            if session.get("via") and session.get("via") != "password":
+                rows.append(("Method", str(session.get("via")).replace("-", " ").title()))
+            rt = session.get("recent_travel") or {}
+            if rt:
+                rows.append(("Travel", f"declared travel{(' · ' + rt['country']) if rt.get('country') else ''} ended {rt.get('to_date', '')[8:10]}/{rt.get('to_date', '')[5:7]}"))
+            note = "your Nishka One account just signed in. Here are the details:"
+            flag_txt = " · ".join(_FLAG_LABEL[f][0] for f in flags if f in _FLAG_LABEL)
+            subject = f"[Nishka One] {('⚠ ' + flag_txt + ' — ') if flag_txt else ''}Sign-in · {_browser(session)} · {place} · {when}"
+        if not to:
+            status = {"status": "no email", "to": "", "kind": ""}
+        else:
+            html = _login_email_html(kind, first, employee_id, rows, flags if kind != "failed" else [], note)
+            res = await send_email([to], subject, html)
+            status = {"status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:120]),
+                      "to": to, "kind": addr_kind}
+        status["at"] = datetime.now(timezone.utc).isoformat()
+        if kind == "success" and session.get("sid"):
+            await db.sessions.update_one({"sid": session["sid"]}, {"$set": {"login_email": status}})
+        return status
+    except Exception as e:
+        logger.warning(f"[security-alert] login email failed: {e}")
+        return {"status": f"failed: {e}"[:120]}
+
+
+FAILED_LOGIN_EMAIL_COOLDOWN_MIN = 15
+
+
+async def notify_failed_login(employee_id: str, client: dict, ip: str, attempts: int, remaining: int) -> None:
+    """Background: e-mail the owner about a wrong-password attempt — at most one
+    mail per account per FAILED_LOGIN_EMAIL_COOLDOWN_MIN (brute force never floods)."""
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(minutes=FAILED_LOGIN_EMAIL_COOLDOWN_MIN)).isoformat()
+        if await db.security_events.count_documents({"type": "failed_login_alert", "employee_id": employee_id, "at": {"$gte": since}, "email.status": {"$nin": ["cooldown"]}}):
+            status = {"status": "cooldown"}
+        else:
+            session = {**client, "ip": ip, "created_at": datetime.now(timezone.utc), "geo": await resolve_geo(ip)}
+            status = await send_login_email(employee_id, session, [], kind="failed", attempt_info={"attempts": attempts, "remaining": max(remaining, 0)})
+        await db.security_events.insert_one({"type": "failed_login_alert", "employee_id": employee_id, "ip": ip, "device_label": client.get("device_label"),
+                                             "platform": client.get("platform"), "attempts": attempts, "email": status, "at": datetime.now(timezone.utc).isoformat()})
+    except Exception as e:
+        logger.warning(f"[security-alert] failed-login alert failed: {e}")
 
 
 async def is_travelling(employee_id: str) -> bool:
@@ -148,39 +290,26 @@ def _place(session: dict) -> str:
     return ", ".join(bits) if bits else "unknown location"
 
 
-async def _notify_owner_flags(employee_id: str, session: dict, flags: list) -> None:
-    from helpers.email_settings import normalize_phone_intl
-    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "mobile_number": 1})
+async def _notify_owner_flags(employee_id: str, session: dict, flags: list, email_status: Optional[dict] = None) -> None:
+    """In-app nudge + security event for a flagged sign-in. pt.253: the owner is
+    told by E-MAIL (send_login_email, already sent for every login) — no WhatsApp."""
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
     if not user:
         return
     when = _fmt_uae(session.get("created_at") if isinstance(session.get("created_at"), datetime) else datetime.now(timezone.utc))
     device = session.get("device_label") or "an unknown device"
     ip = session.get("ip") or "unknown IP"
     place = _place(session)
-    first = (user.get("name") or "").split(" ")[0].title() or "Hi"
-    reasons = []
-    if "new_device" in flags:
-        reasons.append("a NEW device")
-    if "outside_uae" in flags:
-        reasons.append(f"OUTSIDE the UAE ({place})")
-    elif "new_city" in flags:
-        reasons.append(f"a new location ({place})")
-    why = " and ".join(reasons)
     title = "New device signed in to your account" if flags == ["new_device"] else ("Sign-in from outside the UAE" if "outside_uae" in flags else "Sign-in from a new location")
-    text = (f"Nishka One security: Hi {first}, your account ({employee_id}) just signed in from {why} — "
-            f"{device} · {ip} · {when} GST. If this was you, no action needed. "
-            f"If not: open Profile → Active Sessions in the app, tap Sign out on that device, then change your password or contact HR.")
-    # A traveller signing in repeatedly from the same foreign city gets ONE nudge per 24h.
+    # A traveller signing in repeatedly from the same foreign city gets ONE in-app nudge per 24h.
     deduped = False
     if "new_device" not in flags:
         day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
         deduped = await db.security_events.count_documents({
             "type": "geo_login", "employee_id": employee_id, "at": {"$gte": day_ago},
-            "geo.city": (session.get("geo") or {}).get("city", ""), "whatsapp": {"$nin": ["deduped"]},
+            "geo.city": (session.get("geo") or {}).get("city", ""), "in_app": {"$nin": ["deduped"]},
         }) > 0
-    if deduped:
-        wa = "deduped"
-    else:
+    if not deduped:
         await create_notification(
             title=title,
             message=f"{device} · {place} · {ip} · {when} GST. Not you? Profile → Active Sessions → Sign out, then change your password.",
@@ -188,13 +317,13 @@ async def _notify_owner_flags(employee_id: str, session: dict, flags: list) -> N
             recipient_employee_id=employee_id,
             reference_type="session", reference_id=session.get("sid"),
         )
-        phone = normalize_phone_intl(user.get("mobile_number"))
-        result = await _whatsapp(phone, text) if phone else {"success": False, "error": "no mobile number"}
-        wa = "sent" if result.get("success") else ("suppressed" if result.get("suppressed") else f"failed: {result.get('error','')}")
+    es = email_status or {}
     base = {
         "employee_id": employee_id, "name": user.get("name"), "sid": session.get("sid"),
         "device_label": device, "platform": session.get("platform"), "ip": session.get("ip"), "via": session.get("via"),
-        "geo": session.get("geo") or {}, "flags": flags, "whatsapp": wa, "at": datetime.now(timezone.utc).isoformat(),
+        "geo": session.get("geo") or {}, "flags": flags, "at": datetime.now(timezone.utc).isoformat(),
+        "email": es.get("status") or "—", "email_to": es.get("to") or "", "email_kind": es.get("kind") or "",
+        "whatsapp": "email", "in_app": "deduped" if deduped else "sent",
         "recent_travel": session.get("recent_travel"),
     }
     if "new_device" in flags:
@@ -320,7 +449,7 @@ async def fire_travel_ending_nudges(force: bool = False, dry_run: bool = False) 
     if not force and not await claim_fire(TRAVEL_NUDGE_LOG, "day", today):
         out["skipped"] = "already sent today"
         return out
-    ids, phones, _ = await _hr_targets()
+    ids, phones, emails = await _hr_targets()
     lines = []
     for r in rows:
         who = f"{r.get('name') or r['employee_id']} ({r['employee_id']})"
@@ -340,6 +469,26 @@ async def fire_travel_ending_nudges(force: bool = False, dry_run: bool = False) 
         res = await _whatsapp(ph, wa_text)
         wa.append({"phone": ph, "status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])})
     out["whatsapp"] = wa
+    # pt.253 — e-mail HR/admins + each window's creator as well (official mail, else personal)
+    mail_to = set(emails)
+    for r in rows:
+        if r.get("created_by"):
+            cu = await db.users.find_one({"employee_id": r["created_by"]}, {"_id": 0, "work_email": 1, "email": 1, "personal_email": 1})
+            addr, _k = login_alert_email(cu or {})
+            if addr:
+                mail_to.add(addr)
+    if mail_to:
+        try:
+            from routes.email_service import send_email
+            items = "".join(f"<li style='margin:4px 0'>{ln}</li>" for ln in lines)
+            html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937;max-width:560px'><h2 style='color:#B45309;margin:0 0 8px'>Travel window ends today</h2>"
+                    f"<p>The declared travel below ends today. From tomorrow, sign-ins from abroad will be flagged again.</p><ul>{items}</ul>"
+                    f"<p>Still travelling? Admin Portal → Security Log → <b>Travel whitelist</b> → <b>Extend 7 days</b>.</p>"
+                    f"<p style='color:#6B7280;font-size:12px'>Auto-generated by Nishka One session security.</p></div>")
+            res = await send_email(sorted(mail_to), f"[Nishka One Security] Travel window ends today — {len(rows)} traveller{'s' if len(rows) != 1 else ''}", html)
+            out["email"] = {"to": sorted(mail_to), "status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])}
+        except Exception as e:
+            out["email"] = {"to": sorted(mail_to), "status": f"failed: {e}"[:80]}
     await record_fire_result(TRAVEL_NUDGE_LOG, "day", today, sorted(ids), True)
     await db.security_events.insert_one({"type": "travel_ending_nudge", "day": today, "windows": [r["id"] for r in rows],
                                          "notified_hr": ids, "at": datetime.now(timezone.utc).isoformat()})

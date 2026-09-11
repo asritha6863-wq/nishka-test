@@ -648,6 +648,14 @@ def _uae_today() -> str:
 
 
 # ── Event lists for the app's Security Today tap-through ──────────────────
+def _notify_meta(r: dict) -> str:
+    """pt.253 — owner is told by e-mail now; older rows carry the WhatsApp status."""
+    em = r.get("email")
+    if em and em != "—":
+        return f"Email {em}" + (f" ({r.get('email_kind')})" if r.get("email_kind") else "")
+    return f"WhatsApp {r.get('whatsapp') or ''}"
+
+
 @router.get("/events")
 async def security_events(request: Request, kind: str = Query("blocked"), days: int = Query(1, ge=1, le=90), limit: int = Query(200, ge=1, le=1000)):
     actor = (getattr(request.state, "auth_user", None) or {})
@@ -671,13 +679,13 @@ async def security_events(request: Request, kind: str = Query("blocked"), days: 
         if kind == "blocked":
             items.append({**base, "text": f"tried to act as {r.get('claimed_name') or r.get('claimed_value') or '?'}", "sub": f"{r.get('method','')} {r.get('path','')}", "meta": f"{r.get('device_label') or ''} · {r.get('ip') or ''}".strip(" ·"), "claimed": r.get("claimed_value")})
         elif kind == "device":
-            items.append({**base, "text": r.get("device_label") or "Unknown device", "sub": _place(r.get("geo")) or (r.get("ip") or ""), "meta": f"{r.get('via') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·")})
+            items.append({**base, "text": r.get("device_label") or "Unknown device", "sub": _place(r.get("geo")) or (r.get("ip") or ""), "meta": f"{r.get('via') or ''} · {_notify_meta(r)}".strip(" ·")})
         elif kind == "geo":
             out = "outside_uae" in (r.get("geo_flags") or [])
             rt = r.get("recent_travel") or {}
             items.append({**base, "text": ("Outside UAE" if out else "New city") + " · " + (_place(r.get("geo")) or "unknown place"),
                           "sub": (r.get("device_label") or "") + (f" · recently travelling (until {rt.get('to_date','')[8:10]}/{rt.get('to_date','')[5:7]}{' · ' + rt['country'] if rt.get('country') else ''})" if rt else ""),
-                          "meta": f"{r.get('ip') or ''} · WhatsApp {r.get('whatsapp') or ''}".strip(" ·"), "flag": "outside_uae" if out else "new_city", "recent_travel": rt or None})
+                          "meta": f"{r.get('ip') or ''} · {_notify_meta(r)}".strip(" ·"), "flag": "outside_uae" if out else "new_city", "recent_travel": rt or None})
         else:
             items.append({**base, "text": f"Auto-locked after {r.get('attempts')} blocked attempts", "sub": f"until {r.get('locked_until', '')[:16].replace('T', ' ')} UTC", "meta": f"HR notified: {len(r.get('notified_hr') or [])}"})
     out: dict = {"kind": kind, "days": days, "items": items, "total": len(items)}
