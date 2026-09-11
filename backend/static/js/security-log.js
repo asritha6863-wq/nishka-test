@@ -641,7 +641,7 @@ async function secDailyLoad() {
   var d = await r.json().catch(function () { return {}; });
   if (!r.ok) { if (info) info.innerHTML = '<span style="color:#B42318">' + secLogEsc(d.detail || 'Could not load') + '</span>'; return; }
   var st = d.stats || {};
-  if (info) info.innerHTML = '<b>' + st.logins + '</b> sign-ins · <b>' + st.people + '</b> people · <b>' + st.new_devices + '</b> new devices · <b>' + st.outside_uae + '</b> outside UAE · <b>' + st.failed_attempts + '</b> failed · to: ' + secLogEsc((d.recipients || []).join(', ') || '—') + ' · ' + (d.schedule && d.schedule.enabled ? 'daily at ' + secLogEsc(d.schedule.fire_time_uae) + ' GST' : '<span style="color:#B45309">scheduler disabled</span>');
+  if (info) info.innerHTML = (st.anomalies ? '<span data-testid="sec-daily-anomalies" style="background:#FEF3C7;color:#92400E;border-radius:999px;padding:1px 8px;font-weight:700;margin-right:6px">&#9888; ' + st.anomalies + ' worth a look</span>' : '') + '<b>' + st.logins + '</b> sign-ins · <b>' + st.people + '</b> people · <b>' + st.new_devices + '</b> new devices · <b>' + st.outside_uae + '</b> outside UAE · <b>' + st.failed_attempts + '</b> failed · to: ' + secLogEsc((d.recipients || []).join(', ') || '—') + ' · ' + (d.schedule && d.schedule.enabled ? 'daily at ' + secLogEsc(d.schedule.fire_time_uae) + ' GST' : '<span style="color:#B45309">scheduler disabled</span>');
   if (prev) prev.innerHTML = d.html || '';
 }
 async function secDailySend() {

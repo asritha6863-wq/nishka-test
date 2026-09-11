@@ -637,8 +637,8 @@ async def collect_daily_signins(day: str) -> dict:
         if at.tzinfo is None:
             at = at.replace(tzinfo=timezone.utc)
         row = {"time": at.astimezone(UAE).strftime("%H:%M"), "channel": ch, "device": s.get("device_label") or "Unknown device",
-               "browser": _browser(s), "place": _place(s), "ip": s.get("ip") or "", "flags": flags, "via": s.get("via") or "",
-               "email": (s.get("login_email") or {}).get("status") or "—"}
+               "browser": _browser(s), "place": _place(s), "country": (s.get("geo") or {}).get("country") or "", "ip": s.get("ip") or "",
+               "flags": flags, "via": s.get("via") or "", "email": (s.get("login_email") or {}).get("status") or "—"}
         p = people.setdefault(s["employee_id"], {"employee_id": s["employee_id"], "name": u.get("name") or "Unknown", "role": u.get("role") or "",
                                                  "branch": u.get("branch_id") or u.get("branch") or "", "rows": []})
         p["rows"].append(row)
@@ -670,8 +670,24 @@ async def collect_daily_signins(day: str) -> dict:
                           "last": f["last"].astimezone(UAE).strftime("%H:%M") if f["last"] else "—"})
     st["failed_attempts"] = sum(f["count"] for f in fail_rows)
     st["failed_people"] = len(fail_rows)
-    people_sorted = sorted(people.values(), key=lambda p: (-len(p["rows"]), p["name"]))
-    return {"day": day, "label": label, "stats": st, "people": people_sorted, "failed": fail_rows}
+    # pt.255 — "worth a look": 2+ countries in one day, or 3+ new devices in one day
+    anomalies = []
+    for p in people.values():
+        countries = sorted({r["country"] for r in p["rows"] if r["country"] and r["country"] not in ("Unknown", "Local")})
+        new_devs = sum(1 for r in p["rows"] if "new_device" in r["flags"])
+        reasons = []
+        if len(countries) >= 2:
+            reasons.append(f"{len(countries)} countries ({', '.join(countries)})")
+        if new_devs >= 3:
+            reasons.append(f"{new_devs} new devices")
+        if reasons:
+            anomalies.append({"employee_id": p["employee_id"], "name": p["name"], "role": p.get("role", ""), "reasons": reasons,
+                              "countries": countries, "new_devices": new_devs, "logins": len(p["rows"])})
+        p["worth_a_look"] = bool(reasons)
+    anomalies.sort(key=lambda a: (-len(a["reasons"]), -a["new_devices"], a["name"]))
+    st["anomalies"] = len(anomalies)
+    people_sorted = sorted(people.values(), key=lambda p: (not p["worth_a_look"], -len(p["rows"]), p["name"]))
+    return {"day": day, "label": label, "stats": st, "people": people_sorted, "failed": fail_rows, "anomalies": anomalies}
 
 
 _NO_FLAG = "<span style='color:#9CA3AF'>—</span>"
@@ -688,9 +704,21 @@ def build_daily_digest_html(data: dict) -> str:
 
     tiles = tile(st["logins"], "sign-ins") + tile(st["people"], "people") + tile(st["new_devices"], "new devices", "#B45309" if st["new_devices"] else "#1F2937") \
         + tile(st["outside_uae"], "outside UAE", "#B91C1C" if st["outside_uae"] else "#1F2937") + tile(st["failed_attempts"], "failed attempts", "#B91C1C" if st["failed_attempts"] else "#1F2937")
+    anomalies = data.get("anomalies") or []
+    if anomalies:
+        items = "".join(f"<li style='margin:3px 0'><b>{_esc(a['name'])}</b> <span style='color:#6B7280'>{_esc(a['employee_id'])}</span> — {' · '.join(_esc(r) for r in a['reasons'])}</li>" for a in anomalies[:12])
+        look = (f"<div style='background:#FFFBEB;border:1px solid #F59E0B;border-radius:10px;padding:10px 14px;margin:0 0 12px'>"
+                f"<div style='color:#92400E;font-weight:800;font-size:13px'>&#9888; Worth a look — {len(anomalies)} {'person' if len(anomalies) == 1 else 'people'}</div>"
+                f"<ul style='margin:6px 0 0;padding-left:18px;color:#78350F;font-size:13px'>{items}</ul>"
+                f"{('<div style=' + chr(39) + 'color:#92400E;font-size:11px;margin-top:4px' + chr(39) + '>+' + str(len(anomalies) - 12) + ' more in the table below</div>') if len(anomalies) > 12 else ''}"
+                f"<div style='color:#92400E;font-size:11px;margin-top:6px'>Rule: signed in from two or more countries, or 3+ new devices, in one day. Declared travel does not raise a flag.</div></div>")
+    else:
+        look = ("<div style='background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:9px 14px;margin:0 0 12px;color:#166534;font-size:13px'>"
+                "&#10003; Nothing unusual — nobody signed in from two countries or 3+ new devices.</div>")
     rows_html, shown = [], 0
     for p in data["people"]:
-        who = f"<b>{_esc(p['name'])}</b> <span style='color:#6B7280'>{_esc(p['employee_id'])}{(' · ' + _esc(p['role']).upper()) if p.get('role') else ''}{(' · ' + _esc(p['branch'])) if p.get('branch') else ''}</span>"
+        who = f"<b>{_esc(p['name'])}</b> <span style='color:#6B7280'>{_esc(p['employee_id'])}{(' · ' + _esc(p['role']).upper()) if p.get('role') else ''}{(' · ' + _esc(p['branch'])) if p.get('branch') else ''}</span>" \
+              + (" <span style='background:#FEF3C7;color:#92400E;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:700'>&#9888; worth a look</span>" if p.get("worth_a_look") else "")
         rows_html.append(f"<tr><td colspan='6' style='padding:10px 8px 4px;font-size:13px;border-top:2px solid #E5E7EB'>{who} <span style='color:#9CA3AF;font-size:11px'>· {len(p['rows'])} sign-in{'s' if len(p['rows']) != 1 else ''}</span></td></tr>")
         for r in p["rows"]:
             if shown >= _DAILY_ROW_CAP:
@@ -717,7 +745,7 @@ def build_daily_digest_html(data: dict) -> str:
     return (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:760px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
             f"<div style='background:{_BRAND};color:#fff;padding:14px 18px'><div style='font-size:12px;letter-spacing:1px;font-weight:700;opacity:.85'>NISHKA ONE · SECURITY</div>"
             f"<div style='font-size:18px;font-weight:800;margin-top:2px'>Daily Sign-in Digest — {label}</div></div>"
-            f"<div style='padding:16px 18px'>"
+            f"<div style='padding:16px 18px'>{look}"
             f"<table style='width:100%;border-collapse:separate;border-spacing:0'><tr>{tiles}</tr></table>"
             f"<p style='margin:10px 0 0;color:#6B7280;font-size:12px'>{st['portal']} via Admin Portal · {st['app']} via the app · {st['new_city']} new-city sign-in{'s' if st['new_city'] != 1 else ''}. Each sign-in also e-mailed its owner.</p>"
             f"<h3 style='margin:18px 0 6px;color:#1F2937;font-size:14px'>Sign-ins by person</h3>"
@@ -757,7 +785,7 @@ async def fire_daily_signin_digest(day: str = None, force: bool = False) -> dict
         return {"skipped": True, "reason": "already claimed", "day": day}
     data = await collect_daily_signins(day)
     st = data["stats"]
-    subject = f"[Nishka One] Sign-ins {data['label']} — {st['logins']} sign-in{'s' if st['logins'] != 1 else ''}, {st['people']} people" \
+    subject = f"[Nishka One] {('⚠ ' + str(st['anomalies']) + ' worth a look · ') if st.get('anomalies') else ''}Sign-ins {data['label']} — {st['logins']} sign-in{'s' if st['logins'] != 1 else ''}, {st['people']} people" \
               + (f", {st['new_devices']} new device{'s' if st['new_devices'] != 1 else ''}" if st['new_devices'] else "") \
               + (f", {st['failed_attempts']} failed" if st['failed_attempts'] else "")
     from routes.email_service import send_email
@@ -803,7 +831,7 @@ async def daily_preview(request: Request, day: str = ""):
     data = await collect_daily_signins(day)
     cfg = await get_scheduler(DAILY_KEY)
     return {"day": day, "label": data["label"], "stats": data["stats"], "people": data["people"], "failed": data["failed"],
-            "html": build_daily_digest_html(data), "recipients": await _daily_recipients(cfg),
+            "anomalies": data.get("anomalies", []), "html": build_daily_digest_html(data), "recipients": await _daily_recipients(cfg),
             "schedule": {"enabled": cfg.get("enabled"), "fire_time_uae": cfg.get("fire_time_uae"), "days_of_week": cfg.get("days_of_week")}}
 
 
