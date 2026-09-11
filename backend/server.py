@@ -526,6 +526,9 @@ async def startup_db_client():
             start_travel_nudge_scheduler()
             from routes.keep_warm import start_keep_warm_scheduler
             start_keep_warm_scheduler()
+            # pt.254 — Daily Sign-in Digest (COO, 08:00 UAE)
+            from routes.security_digest_scheduler import start_daily_signin_digest_scheduler
+            start_daily_signin_digest_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

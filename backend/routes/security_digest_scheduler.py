@@ -584,3 +584,233 @@ async def monthly_send_now(request: Request, month: str = ""):
     if not _valid_month(month):
         raise HTTPException(status_code=400, detail="month must be YYYY-MM")
     return await fire_monthly_report(month=month, force=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# pt.254 — Daily Sign-in Digest (COO, 08:00 UAE): yesterday's sign-ins by
+# person / device / browser / location + failed password attempts.
+# ═══════════════════════════════════════════════════════════════════════════
+DAILY_KEY = "daily_signin_digest"
+DAILY_FIRE_LOG = "security_daily_fire_log"
+_DAILY_ROW_CAP = 400
+
+
+def _day_bounds(day: str) -> tuple:
+    """'YYYY-MM-DD' (UAE calendar day) → (since_utc, until_utc, label)."""
+    d = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UAE)
+    return d.astimezone(timezone.utc), (d + timedelta(days=1)).astimezone(timezone.utc), d.strftime("%A, %d/%m/%Y")  # date-fmt-ok
+
+
+def _yesterday_uae() -> str:
+    return (_now_uae() - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _valid_day(day: str) -> bool:
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+        return True
+    except Exception:
+        return False
+
+
+def _esc(s) -> str:
+    return str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+async def collect_daily_signins(day: str) -> dict:
+    from helpers.security_alerts import _browser, _channel, _place
+    since, until, label = _day_bounds(day)
+    q = {"created_at": {"$gte": since.replace(tzinfo=None), "$lt": until.replace(tzinfo=None)}}
+    sessions = await db.sessions.find(q, {"_id": 0, "employee_id": 1, "created_at": 1, "device_label": 1, "user_agent": 1, "platform": 1,
+                                         "ip": 1, "geo": 1, "flags": 1, "via": 1, "login_email": 1, "new_device": 1}).sort("created_at", 1).to_list(5000)
+    ids = sorted({s["employee_id"] for s in sessions})
+    users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "branch": 1})}
+    people: dict = {}
+    st = {"logins": 0, "people": 0, "new_devices": 0, "outside_uae": 0, "new_city": 0, "portal": 0, "app": 0, "failed_attempts": 0, "failed_people": 0, "emailed": 0}
+    for s in sessions:
+        if s.get("via") == "password-change":
+            continue
+        u = users.get(s["employee_id"], {})
+        flags = [f for f in (s.get("flags") or []) if f in ("new_device", "outside_uae", "new_city", "recent_travel")]
+        ch = _channel(s)
+        at = s["created_at"]
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        row = {"time": at.astimezone(UAE).strftime("%H:%M"), "channel": ch, "device": s.get("device_label") or "Unknown device",
+               "browser": _browser(s), "place": _place(s), "ip": s.get("ip") or "", "flags": flags, "via": s.get("via") or "",
+               "email": (s.get("login_email") or {}).get("status") or "—"}
+        p = people.setdefault(s["employee_id"], {"employee_id": s["employee_id"], "name": u.get("name") or "Unknown", "role": u.get("role") or "",
+                                                 "branch": u.get("branch_id") or u.get("branch") or "", "rows": []})
+        p["rows"].append(row)
+        st["logins"] += 1
+        st["new_devices"] += "new_device" in flags
+        st["outside_uae"] += "outside_uae" in flags
+        st["new_city"] += "new_city" in flags
+        st["portal"] += ch.startswith("Admin Portal")
+        st["app"] += ch == "Nishka One app"
+        st["emailed"] += row["email"] in ("sent",)
+    st["people"] = len(people)
+    fails: dict = {}
+    async for a in db.audit_log.find({"action": "login_failed", "timestamp": {"$gte": since.replace(tzinfo=None), "$lt": until.replace(tzinfo=None)}},
+                                     {"_id": 0, "employee_id": 1, "timestamp": 1, "ip_address": 1}):
+        f = fails.setdefault(a["employee_id"], {"employee_id": a["employee_id"], "count": 0, "last": None, "ip": ""})
+        f["count"] += 1
+        ts = a.get("timestamp")
+        if isinstance(ts, datetime):
+            ts = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+            if not f["last"] or ts > f["last"]:
+                f["last"], f["ip"] = ts, a.get("ip_address") or ""
+    fail_ids = [k for k in fails if k not in users]
+    if fail_ids:
+        async for u in db.users.find({"employee_id": {"$in": fail_ids}}, {"_id": 0, "employee_id": 1, "name": 1}):
+            users[u["employee_id"]] = u
+    fail_rows = []
+    for f in sorted(fails.values(), key=lambda x: -x["count"]):
+        fail_rows.append({**f, "name": users.get(f["employee_id"], {}).get("name") or ("Unknown ID" if f["employee_id"] not in users else ""),
+                          "last": f["last"].astimezone(UAE).strftime("%H:%M") if f["last"] else "—"})
+    st["failed_attempts"] = sum(f["count"] for f in fail_rows)
+    st["failed_people"] = len(fail_rows)
+    people_sorted = sorted(people.values(), key=lambda p: (-len(p["rows"]), p["name"]))
+    return {"day": day, "label": label, "stats": st, "people": people_sorted, "failed": fail_rows}
+
+
+_NO_FLAG = "<span style='color:#9CA3AF'>—</span>"
+_FLAG_HTML = {"new_device": ("New device", "#B45309", "#FEF3C7"), "outside_uae": ("Outside UAE", "#B91C1C", "#FEE2E2"),
+              "new_city": ("New city", "#075985", "#E0F2FE"), "recent_travel": ("Recently travelling", "#0F766E", "#F0FDFA")}
+
+
+def build_daily_digest_html(data: dict) -> str:
+    st, label = data["stats"], data["label"]
+
+    def tile(v, lbl, col="#1F2937"):
+        return (f"<td style='padding:4px'><div style='background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:10px 12px;text-align:center'>"
+                f"<div style='font-size:22px;font-weight:800;color:{col}'>{v}</div><div style='font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.5px'>{lbl}</div></div></td>")
+
+    tiles = tile(st["logins"], "sign-ins") + tile(st["people"], "people") + tile(st["new_devices"], "new devices", "#B45309" if st["new_devices"] else "#1F2937") \
+        + tile(st["outside_uae"], "outside UAE", "#B91C1C" if st["outside_uae"] else "#1F2937") + tile(st["failed_attempts"], "failed attempts", "#B91C1C" if st["failed_attempts"] else "#1F2937")
+    rows_html, shown = [], 0
+    for p in data["people"]:
+        who = f"<b>{_esc(p['name'])}</b> <span style='color:#6B7280'>{_esc(p['employee_id'])}{(' · ' + _esc(p['role']).upper()) if p.get('role') else ''}{(' · ' + _esc(p['branch'])) if p.get('branch') else ''}</span>"
+        rows_html.append(f"<tr><td colspan='6' style='padding:10px 8px 4px;font-size:13px;border-top:2px solid #E5E7EB'>{who} <span style='color:#9CA3AF;font-size:11px'>· {len(p['rows'])} sign-in{'s' if len(p['rows']) != 1 else ''}</span></td></tr>")
+        for r in p["rows"]:
+            if shown >= _DAILY_ROW_CAP:
+                break
+            badges = "".join(f"<span style='display:inline-block;background:{bg};color:{fg};border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700;margin-right:4px'>{lbl}</span>"
+                             for f in r["flags"] for lbl, fg, bg in [_FLAG_HTML[f]])
+            rows_html.append(
+                f"<tr style='font-size:12px;color:#374151'><td style='padding:4px 8px;white-space:nowrap;font-weight:700'>{r['time']}</td>"
+                f"<td style='padding:4px 8px'>{_esc(r['channel'])}</td><td style='padding:4px 8px'>{_esc(r['device'])}</td>"
+                f"<td style='padding:4px 8px'>{_esc(r['browser'])}</td><td style='padding:4px 8px'>{_esc(r['place'])}<div style='color:#9CA3AF;font-size:10px'>{_esc(r['ip'])}</div></td>"
+                f"<td style='padding:4px 8px'>{badges or _NO_FLAG}</td></tr>")
+            shown += 1
+    if not rows_html:
+        rows_html.append("<tr><td colspan='6' style='padding:14px;text-align:center;color:#6B7280'>No sign-ins on this day.</td></tr>")
+    if st["logins"] > shown:
+        rows_html.append(f"<tr><td colspan='6' style='padding:8px;color:#9CA3AF;font-size:11px'>Showing {shown} of {st['logins']} sign-ins — full list in Admin Portal → Security Log.</td></tr>")
+    fail_html = ""
+    if data["failed"]:
+        frows = "".join(f"<tr style='font-size:12px;color:#374151'><td style='padding:4px 8px'><b>{_esc(f['name'])}</b> <span style='color:#6B7280'>{_esc(f['employee_id'])}</span></td>"
+                        f"<td style='padding:4px 8px;text-align:center;font-weight:700;color:#B91C1C'>{f['count']}</td><td style='padding:4px 8px'>{f['last']}</td><td style='padding:4px 8px;color:#6B7280'>{_esc(f['ip'])}</td></tr>"
+                        for f in data["failed"][:50])
+        fail_html = (f"<h3 style='margin:18px 0 6px;color:#B91C1C;font-size:14px'>Failed password attempts</h3>"
+                     f"<table style='border-collapse:collapse;width:100%'><tr style='background:#FEF2F2;color:#991B1B;font-size:11px;text-align:left'><th style='padding:5px 8px'>Account</th><th style='padding:5px 8px;text-align:center'>Attempts</th><th style='padding:5px 8px'>Last</th><th style='padding:5px 8px'>IP</th></tr>{frows}</table>")
+    return (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:760px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+            f"<div style='background:{_BRAND};color:#fff;padding:14px 18px'><div style='font-size:12px;letter-spacing:1px;font-weight:700;opacity:.85'>NISHKA ONE · SECURITY</div>"
+            f"<div style='font-size:18px;font-weight:800;margin-top:2px'>Daily Sign-in Digest — {label}</div></div>"
+            f"<div style='padding:16px 18px'>"
+            f"<table style='width:100%;border-collapse:separate;border-spacing:0'><tr>{tiles}</tr></table>"
+            f"<p style='margin:10px 0 0;color:#6B7280;font-size:12px'>{st['portal']} via Admin Portal · {st['app']} via the app · {st['new_city']} new-city sign-in{'s' if st['new_city'] != 1 else ''}. Each sign-in also e-mailed its owner.</p>"
+            f"<h3 style='margin:18px 0 6px;color:#1F2937;font-size:14px'>Sign-ins by person</h3>"
+            f"<table style='border-collapse:collapse;width:100%'><tr style='background:#F3F4F6;color:#6B7280;font-size:11px;text-align:left'>"
+            f"<th style='padding:5px 8px'>Time</th><th style='padding:5px 8px'>Channel</th><th style='padding:5px 8px'>Device</th><th style='padding:5px 8px'>Browser / app</th><th style='padding:5px 8px'>Location</th><th style='padding:5px 8px'>Flags</th></tr>"
+            f"{''.join(rows_html)}</table>{fail_html}"
+            f"<p style='margin:16px 0 0;color:#9CA3AF;font-size:11px'>Times are UAE (GST). Auto-generated by Nishka One every morning. Live detail: Admin Portal → Security Log.</p>"
+            f"</div></div>")
+
+
+async def _daily_recipients(cfg: dict) -> list:
+    emails = []
+    try:
+        emails = list((await resolve_targets(cfg))["emails"])
+    except Exception as e:
+        logger.warning(f"[signin-digest] resolve_targets failed: {e}")
+    if not emails:
+        from helpers.email_settings import official_email
+        u = await db.users.find_one({"employee_id": "007"}, {"_id": 0, "work_email": 1, "email": 1})
+        em = official_email(u or {})
+        if em:
+            emails = [em]
+    return sorted(set(e.lower() for e in emails))
+
+
+async def fire_daily_signin_digest(day: str = None, force: bool = False) -> dict:
+    day = day or _yesterday_uae()
+    if not force and await already_fired(DAILY_FIRE_LOG, "day", day):
+        return {"skipped": True, "reason": "already sent for this day", "day": day}
+    cfg = await get_scheduler(DAILY_KEY)
+    if not (force or cfg.get("enabled", False)):
+        return {"skipped": True, "reason": "scheduler disabled", "day": day}
+    recipients = await _daily_recipients(cfg)
+    if not recipients:
+        return {"skipped": True, "reason": "no recipients configured", "day": day}
+    if not force and not await claim_fire(DAILY_FIRE_LOG, "day", day):
+        return {"skipped": True, "reason": "already claimed", "day": day}
+    data = await collect_daily_signins(day)
+    st = data["stats"]
+    subject = f"[Nishka One] Sign-ins {data['label']} — {st['logins']} sign-in{'s' if st['logins'] != 1 else ''}, {st['people']} people" \
+              + (f", {st['new_devices']} new device{'s' if st['new_devices'] != 1 else ''}" if st['new_devices'] else "") \
+              + (f", {st['failed_attempts']} failed" if st['failed_attempts'] else "")
+    from routes.email_service import send_email
+    res = await send_email(recipients, subject, build_daily_digest_html(data))
+    status = "ok" if res.get("success") else ("suppressed" if res.get("suppressed") else "failed")
+    for to in recipients:
+        await log_send(scheduler_key=DAILY_KEY, status=status, recipient=to, subject=subject, error="" if res.get("success") else str(res.get("error") or res.get("reason") or ""))
+    await record_fire_result(DAILY_FIRE_LOG, "day", day, recipients, bool(res.get("success")), str(res.get("error") or res.get("reason") or ""))
+    return {"sent": len(recipients) if res.get("success") else 0, "status": status, "suppressed": bool(res.get("suppressed")), "error": res.get("error"),
+            "recipients": recipients, "subject": subject, "day": day, "force": force, "stats": st}
+
+
+async def _daily_loop():
+    logger.info("[signin-digest] scheduler loop started (1-minute polling)")
+    while True:
+        try:
+            cfg = await get_scheduler(DAILY_KEY)
+            if cfg and cfg.get("enabled", False):
+                now = _now_uae()
+                try:
+                    hh, mm = map(int, (cfg.get("fire_time_uae") or "08:00").split(":"))
+                except Exception:
+                    hh, mm = 8, 0
+                dows = cfg.get("days_of_week") or [0, 1, 2, 3, 4, 5, 6]
+                if now.weekday() in dows and now.hour == hh and mm <= now.minute < mm + 2:
+                    await fire_daily_signin_digest(force=False)
+        except Exception as e:
+            logger.error(f"[signin-digest] loop error: {e}")
+        await asyncio.sleep(CHECK_INTERVAL_SEC)
+
+
+def start_daily_signin_digest_scheduler():
+    asyncio.ensure_future(_daily_loop())
+    logger.info("[signin-digest] scheduler task created")
+
+
+@router.get("/daily/preview")
+async def daily_preview(request: Request, day: str = ""):
+    _require_security_admin(request)
+    day = day or _yesterday_uae()
+    if not _valid_day(day):
+        raise HTTPException(status_code=400, detail="day must be YYYY-MM-DD")
+    data = await collect_daily_signins(day)
+    cfg = await get_scheduler(DAILY_KEY)
+    return {"day": day, "label": data["label"], "stats": data["stats"], "people": data["people"], "failed": data["failed"],
+            "html": build_daily_digest_html(data), "recipients": await _daily_recipients(cfg),
+            "schedule": {"enabled": cfg.get("enabled"), "fire_time_uae": cfg.get("fire_time_uae"), "days_of_week": cfg.get("days_of_week")}}
+
+
+@router.post("/daily/send-now")
+async def daily_send_now(request: Request, day: str = ""):
+    _require_security_admin(request)
+    day = day or _yesterday_uae()
+    if not _valid_day(day):
+        raise HTTPException(status_code=400, detail="day must be YYYY-MM-DD")
+    return await fire_daily_signin_digest(day=day, force=True)

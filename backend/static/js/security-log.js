@@ -153,6 +153,7 @@ function secBlockedHtml(d) {
   if (secLogIsAdmin() || /^(hr|coo|chairman|md)$/i.test(String((currentUser || {}).role || ''))) {
     h += '<button class="btn" onclick="secDigestPreview()" data-testid="sec-digest-preview" style="background:#0F172A;color:#fff"><i class="fas fa-envelope-open-text" style="margin-right:5px"></i>Weekly digest</button>';
     h += '<button class="btn" onclick="secMonthlyModal()" data-testid="sec-monthly-btn" style="background:#8B1A3A;color:#fff"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Monthly PDF</button>';
+    h += '<button class="btn" onclick="secDailyModal()" data-testid="sec-daily-btn" style="background:#1D4ED8;color:#fff"><i class="fas fa-sun" style="margin-right:5px"></i>Daily sign-in digest</button>';
   }
   h += '<button class="btn" onclick="secBlockedExport()" data-testid="sec-blocked-export" style="background:#334155;color:#fff"><i class="fas fa-download" style="margin-right:5px"></i>Export CSV</button>';
   h += '</div></div>';
@@ -609,4 +610,47 @@ async function secMonthlySend() {
   if (d.suppressed) alert('Preview pod (SAFETY_MODE): the PDF (' + Math.round((d.pdf_bytes || 0) / 1024) + ' KB) was built for ' + (d.recipients || []).length + ' recipient(s) but email sending is suppressed here. It will send normally on the live server.');
   else if (d.sent) alert('Report emailed to ' + d.sent + ' recipient(s).');
   else alert('Not sent: ' + (d.error || d.reason || 'unknown error'));
+}
+
+
+// ── pt.254 — Daily Sign-in Digest (COO): preview yesterday's sign-ins, send now ──
+function secDailyModal() {
+  var ex = document.getElementById('sec-daily-modal'); if (ex) ex.remove();
+  var y = new Date(Date.now() + 4 * 3600 * 1000 - 86400000);
+  var def = y.getUTCFullYear() + '-' + String(y.getUTCMonth() + 1).padStart(2, '0') + '-' + String(y.getUTCDate()).padStart(2, '0');
+  var m = document.createElement('div');
+  m.id = 'sec-daily-modal';
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:900px;width:100%;max-height:92vh;overflow-y:auto;padding:22px" data-testid="sec-daily-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0;color:#1D4ED8"><i class="fas fa-sun" style="margin-right:8px"></i>Daily sign-in digest</h3><button onclick="document.getElementById(\'sec-daily-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer" data-testid="sec-daily-close">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:12px">Every morning the COO gets one e-mail listing the previous day\'s sign-ins (app + Admin Portal) by person, device, browser and location, plus failed password attempts. Recipients and time are editable in <b>Email Settings → Daily Sign-in Digest</b>.</div>'
+    + '<div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px">'
+    + '<div><label style="font-size:11px;font-weight:600;color:#555;display:block;margin-bottom:3px">Day</label><input type="date" id="sec-daily-day" data-testid="sec-daily-day" value="' + def + '" onchange="secDailyLoad()" style="padding:7px 9px;border:1px solid #ddd;border-radius:6px;font-size:13px"></div>'
+    + '<button class="btn" onclick="secDailySend()" data-testid="sec-daily-send" style="background:#1D4ED8;color:#fff"><i class="fas fa-paper-plane" style="margin-right:5px"></i>Send now</button>'
+    + '<div id="sec-daily-info" data-testid="sec-daily-info" style="font-size:12px;color:#555;flex:1">Loading…</div></div>'
+    + '<div id="sec-daily-preview" data-testid="sec-daily-preview" style="border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;background:#F9FAFB;padding:8px"></div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  secDailyLoad();
+}
+async function secDailyLoad() {
+  var day = (document.getElementById('sec-daily-day') || {}).value || '';
+  var info = document.getElementById('sec-daily-info'); var prev = document.getElementById('sec-daily-preview');
+  if (info) info.textContent = 'Loading…';
+  var r = await fetch(API + '/security-digest/daily/preview?day=' + encodeURIComponent(day));
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { if (info) info.innerHTML = '<span style="color:#B42318">' + secLogEsc(d.detail || 'Could not load') + '</span>'; return; }
+  var st = d.stats || {};
+  if (info) info.innerHTML = '<b>' + st.logins + '</b> sign-ins · <b>' + st.people + '</b> people · <b>' + st.new_devices + '</b> new devices · <b>' + st.outside_uae + '</b> outside UAE · <b>' + st.failed_attempts + '</b> failed · to: ' + secLogEsc((d.recipients || []).join(', ') || '—') + ' · ' + (d.schedule && d.schedule.enabled ? 'daily at ' + secLogEsc(d.schedule.fire_time_uae) + ' GST' : '<span style="color:#B45309">scheduler disabled</span>');
+  if (prev) prev.innerHTML = d.html || '';
+}
+async function secDailySend() {
+  var day = (document.getElementById('sec-daily-day') || {}).value || '';
+  if (!confirm('E-mail the sign-in digest for ' + secTravelDmy(day) + ' to the configured recipients now?')) return;
+  var info = document.getElementById('sec-daily-info');
+  if (info) info.textContent = 'Sending…';
+  var r = await fetch(API + '/security-digest/daily/send-now?day=' + encodeURIComponent(day), { method: 'POST' });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) { if (info) info.innerHTML = '<span style="color:#B42318">' + secLogEsc(d.detail || 'Could not send') + '</span>'; return; }
+  if (info) info.innerHTML = '<span data-testid="sec-daily-sent" style="color:' + (d.status === 'ok' ? '#15803D' : '#B45309') + '">' + (d.status === 'ok' ? 'Sent to ' + secLogEsc((d.recipients || []).join(', ')) : d.status === 'suppressed' ? 'Suppressed on preview (would go to ' + secLogEsc((d.recipients || []).join(', ')) + ')' : secLogEsc(d.reason || d.error || d.status || 'not sent')) + '</span>';
 }
