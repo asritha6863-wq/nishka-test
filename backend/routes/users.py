@@ -654,6 +654,63 @@ async def auto_fill_branch_director(doc: dict) -> None:
         doc["director_id"] = did
 
 
+# pt.260 — Visit-visa & employment-status rules (shared by create + update)
+EMPLOYMENT_STATUSES = ["VISIT VISA", "PROBATION", "CONFIRMED", "NOTICE PERIOD"]
+_DMY_RE = re.compile(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$')
+
+
+def _iso_or_none(v):
+    if not v or not isinstance(v, str):
+        return None
+    m = _DMY_RE.match(v.strip())
+    if m:
+        return f"{m.group(3)}-{m.group(2).zfill(2)}-{m.group(1).zfill(2)}"
+    return v.strip()[:10] if re.match(r'^\d{4}-\d{2}-\d{2}', v.strip()) else None
+
+
+def _apply_visa_status_rules(data: dict, existing: Optional[dict] = None) -> None:
+    """Mutates `data` in place. Rules:
+    • Employment Type = VISIT VISA → Visa Expiry is mandatory (60/90/100-day visas
+      must be tracked) and Employment Status is forced to VISIT VISA.
+    • Employment Status (employment_category) must be one of EMPLOYMENT_STATUSES
+      (legacy master values TEMPORARY/RESIGNED/TERMINATED stay allowed).
+    • Status PROBATION with no end date → default = Date of Joining + 6 months."""
+    ex = existing or {}
+    etype = str((data.get("employment_type") if "employment_type" in data else ex.get("employment_type")) or "").strip().upper()
+    if "employment_category" in data and isinstance(data["employment_category"], str):
+        data["employment_category"] = data["employment_category"].strip().upper() or None
+    status = data.get("employment_category") if "employment_category" in data else ex.get("employment_category")
+    status = (status or "").upper() or None
+    if etype == "VISIT VISA":
+        vexp = _iso_or_none(data.get("visa_expiry")) if "visa_expiry" in data else _iso_or_none(ex.get("visa_expiry"))
+        if not vexp:
+            raise HTTPException(status_code=400, detail="Visa Expiry date is required when Employment Type is VISIT VISA (visit visas run 60–100 days and must be tracked)")
+        if status != "VISIT VISA":
+            data["employment_category"] = "VISIT VISA"
+            status = "VISIT VISA"
+    elif status == "VISIT VISA" and etype:
+        raise HTTPException(status_code=400, detail="Employment Status 'Visit Visa' only applies when Employment Type is VISIT VISA — choose Probation or Confirmed")
+    allowed = set(EMPLOYMENT_STATUSES) | {"TEMPORARY", "RESIGNED", "TERMINATED"}
+    if status and status not in allowed:
+        raise HTTPException(status_code=400, detail=f"Employment Status must be one of: {', '.join(EMPLOYMENT_STATUSES)}")
+    if status == "PROBATION":
+        pend = data.get("probation_end_date") if "probation_end_date" in data else ex.get("probation_end_date")
+        if not pend:
+            doj = _iso_or_none(data.get("date_of_joining") if "date_of_joining" in data else ex.get("date_of_joining"))
+            if doj:
+                try:
+                    import calendar
+                    d0 = datetime.strptime(doj, "%Y-%m-%d")
+                    m = d0.month + 6
+                    y = d0.year + (m - 1) // 12
+                    m = (m - 1) % 12 + 1
+                    data["probation_end_date"] = f"{y:04d}-{m:02d}-{min(d0.day, calendar.monthrange(y, m)[1]):02d}"
+                except ValueError:
+                    pass
+    elif status == "CONFIRMED" and "employment_category" in data and not (data.get("confirmed_date") or ex.get("confirmed_date")):
+        data["confirmed_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, request: Request, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
@@ -698,13 +755,14 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     # Normalize date fields: convert DD/MM/YYYY (or DD-MM-YYYY) to ISO YYYY-MM-DD
     _dmy_date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
                         'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
-                        'labour_card_expiry','insurance_card_expiry']
+                        'labour_card_expiry','insurance_card_expiry','probation_end_date','confirmed_date']
     for _df in _dmy_date_fields:
         _v = employee_dict.get(_df)
         if _v and isinstance(_v, str):
             _m = re.match(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$', _v.strip())
             if _m:
                 employee_dict[_df] = f"{_m.group(3)}-{_m.group(2).zfill(2)}-{_m.group(1).zfill(2)}"
+    _apply_visa_status_rules(employee_dict)  # pt.260
     # Strip numbers from name fields
     NAME_FIELDS = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
     for field in NAME_FIELDS:
@@ -980,17 +1038,41 @@ async def get_expiring_documents():
     }
     
     employees = await db.users.find(
-        {"status": {"$ne": "inactive"}},
+        {"status": {"$ne": "inactive"}, "is_active": {"$ne": False}},  # pt.260 — resigned staff excluded
         {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1,
          "branch_id": 1, "department": 1,
          "passport_expiry": 1, "emirates_id_expiry": 1, "visa_expiry": 1,
-         "labour_card_expiry": 1, "insurance_card_expiry": 1}
+         "labour_card_expiry": 1, "insurance_card_expiry": 1,
+         "employment_type": 1, "employment_category": 1, "probation_end_date": 1}
     ).to_list(1000)
     
     expiring_docs = []
     
     for emp in employees:
         emp_name = emp.get("name") or f"{emp.get('first_name', '')} {emp.get('last_name', '')}".strip()
+        # pt.260 — Visit visa with NO expiry recorded → flag so HR fills it in
+        if (emp.get("employment_type") or "").upper() == "VISIT VISA" and not emp.get("visa_expiry"):
+            expiring_docs.append({
+                "employee_id": emp.get("employee_id"), "employee_name": emp_name,
+                "branch_id": emp.get("branch_id"), "department": emp.get("department"),
+                "document_type": "Visit Visa — expiry missing", "document_field": "visa_expiry",
+                "expiry_date": None, "expiry_date_ddmm": "—", "days_until_expiry": None, "status": "critical",
+            })
+        # pt.260 — probation ending within 30 days
+        if (emp.get("employment_category") or "").upper() == "PROBATION" and emp.get("probation_end_date"):
+            try:
+                pe = datetime.fromisoformat(str(emp["probation_end_date"]).replace('Z', '')).date()
+                du = (pe - today).days
+                if du <= 30:
+                    expiring_docs.append({
+                        "employee_id": emp.get("employee_id"), "employee_name": emp_name,
+                        "branch_id": emp.get("branch_id"), "department": emp.get("department"),
+                        "document_type": "Probation ends", "document_field": "probation_end_date",
+                        "expiry_date": emp["probation_end_date"], "expiry_date_ddmm": pe.strftime("%d/%m/%Y"),  # date-fmt-ok
+                        "days_until_expiry": du, "status": "expired" if du < 0 else "critical" if du <= 7 else "warning",
+                    })
+            except (ValueError, TypeError):
+                pass
         
         for field, info in thresholds.items():
             date_str = emp.get(field)
@@ -1151,7 +1233,7 @@ async def get_employee_full(employee_id: str, request: Request):
     
     date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
                    'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
-                   'labour_card_expiry']
+                   'labour_card_expiry','insurance_card_expiry','probation_end_date','confirmed_date']
     for df in date_fields:
         employee[df + '_iso'] = to_iso(employee.get(df, ''))
     
@@ -1433,7 +1515,10 @@ def _emp_export_columns(bmap: dict, namemap: dict):
         ("Designation", lambda u: u.get("designation", "")),
         ("Department", lambda u: u.get("department", "")),
         ("Branch", lambda u: bmap.get(u.get("branch_id")) or u.get("branch_id") or ""),
-        ("Status", lambda u: "Active" if u.get("is_active", True) is not False else "Disabled"),
+        ("Status", lambda u: "Active" if u.get("is_active", True) is not False else "Resigned / Disabled"),
+        ("Employment Type", lambda u: u.get("employment_type", "")),
+        ("Employment Status", lambda u: u.get("employment_category", "")),
+        ("Probation Ends", lambda u: _d(u.get("probation_end_date")) if (u.get("employment_category") or "").upper() == "PROBATION" else ""),
         ("Passport No", lambda u: u.get("passport_number", "")),
         ("Passport Expiry", lambda u: _d(u.get("passport_expiry"))),
         ("Emirates ID", lambda u: u.get("emirates_id", "")),
@@ -1461,35 +1546,41 @@ def _emp_export_columns(bmap: dict, namemap: dict):
     ]
 
 
-def _export_employees_xlsx(users, columns):
+def _export_employees_xlsx(users, columns, resigned=None):
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
     wb = Workbook()
+    headers = [c[0] for c in columns]
+
+    def _fill_sheet(ws, rows, color):
+        ws.append(headers)
+        fill = PatternFill("solid", fgColor=color)
+        hfont = Font(bold=True, color="FFFFFF", size=10)
+        for ci in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=ci)
+            c.fill = fill
+            c.font = hfont
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for u in rows:
+            ws.append([fn(u) for _, fn in columns])
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        for ci, (name, _) in enumerate(columns, 1):
+            letter = ws.cell(row=1, column=ci).column_letter
+            maxlen = len(str(name))
+            for r in range(2, min(ws.max_row, 80) + 1):
+                v = ws.cell(row=r, column=ci).value
+                if v is not None:
+                    maxlen = max(maxlen, len(str(v)))
+            ws.column_dimensions[letter].width = min(max(maxlen + 2, 10), 42)
+        ws.row_dimensions[1].height = 30
+
     ws = wb.active
     ws.title = "Employees"
-    headers = [c[0] for c in columns]
-    ws.append(headers)
-    fill = PatternFill("solid", fgColor="7A1E38")
-    hfont = Font(bold=True, color="FFFFFF", size=10)
-    for ci in range(1, len(headers) + 1):
-        c = ws.cell(row=1, column=ci)
-        c.fill = fill
-        c.font = hfont
-        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for u in users:
-        ws.append([fn(u) for _, fn in columns])
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = ws.dimensions
-    for ci, (name, _) in enumerate(columns, 1):
-        letter = ws.cell(row=1, column=ci).column_letter
-        maxlen = len(str(name))
-        for r in range(2, min(ws.max_row, 80) + 1):
-            v = ws.cell(row=r, column=ci).value
-            if v is not None:
-                maxlen = max(maxlen, len(str(v)))
-        ws.column_dimensions[letter].width = min(max(maxlen + 2, 10), 42)
-    ws.row_dimensions[1].height = 30
+    _fill_sheet(ws, users, "7A1E38")
+    if resigned:  # pt.260 — resigned/disabled staff on their own sheet, never mixed in
+        _fill_sheet(wb.create_sheet("Resigned"), resigned, "4B5563")
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -1559,7 +1650,7 @@ def _export_employees_pdf(users, columns):
 
 
 @router.get("/employees/export")
-async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = True):
+async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = False):
     """Fresh, complete employee export (fmt=xlsx|pdf). HR / admins / leadership,
     or anyone explicitly granted the employees 'export' permission; reads live
     from `users` so edits/code-changes reflect."""
@@ -1573,8 +1664,12 @@ async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Op
     )
     if not allowed:
         raise HTTPException(status_code=403, detail="You do not have permission to export employees")
-    query = {} if include_inactive else {"is_active": {"$ne": False}}
-    users = await db.users.find(query, {"_id": 0, "password": 0, "profile_picture": 0}).sort("employee_id", 1).to_list(3000)
+    # pt.260 — resigned/disabled staff are EXCLUDED by default; with
+    # include_inactive=true they go on a separate "Resigned" sheet (xlsx) /
+    # trailing section (pdf) instead of being mixed into the active list.
+    all_users = await db.users.find({}, {"_id": 0, "password": 0, "profile_picture": 0}).sort("employee_id", 1).to_list(3000)
+    users = [u for u in all_users if u.get("is_active", True) is not False]
+    resigned = [u for u in all_users if u.get("is_active", True) is False] if include_inactive else []
     branches = await db.branches.find({}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(1000)
     bmap = {b.get("branch_id"): b.get("name") for b in branches}
     namemap = {}
@@ -1582,8 +1677,8 @@ async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Op
         namemap[str(nu.get("employee_id"))] = nu.get("name")
     columns = _emp_export_columns(bmap, namemap)
     if (fmt or "").lower() == "pdf":
-        return _export_employees_pdf(users, columns)
-    return _export_employees_xlsx(users, columns)
+        return _export_employees_pdf(users + resigned, columns)
+    return _export_employees_xlsx(users, columns, resigned=resigned)
 
 
 @router.put("/employees/{employee_id}/full")
@@ -1641,13 +1736,15 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     # Normalize date fields: convert DD/MM/YYYY (or DD-MM-YYYY) to ISO YYYY-MM-DD
     _dmy_date_fields = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
                         'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
-                        'labour_card_expiry','insurance_card_expiry']
+                        'labour_card_expiry','insurance_card_expiry','probation_end_date','confirmed_date']
     for _df in _dmy_date_fields:
         _v = update_data.get(_df)
         if _v and isinstance(_v, str):
             _m = re.match(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$', _v.strip())
             if _m:
                 update_data[_df] = f"{_m.group(3)}-{_m.group(2).zfill(2)}-{_m.group(1).zfill(2)}"
+    if any(k in update_data for k in ("employment_type", "employment_category", "visa_expiry", "probation_end_date", "date_of_joining")):
+        _apply_visa_status_rules(update_data, existing)  # pt.260
     
     # Recalculate name if name parts are updated
     if any(k in update_data for k in ["first_name", "middle_name", "last_name"]):

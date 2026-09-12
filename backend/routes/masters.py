@@ -262,7 +262,8 @@ async def migrate_branches_departments_to_masters():
 async def seed_masters():
     """Seed default master data (only adds items that don't exist)"""
     defaults = {
-        "employment_type": ["Full-time", "Part-time", "Contract", "Temporary", "Intern"],
+        "employment_type": ["Full-time", "Part-time", "Contract", "Temporary", "Intern",
+                            "EMPLOYMENT VISA", "VISIT VISA", "DEPENDENT VISA", "GOLDEN VISA", "PARTNER VISA", "RESIDENT"],  # pt.260
         "designation": ["Chairman", "COO", "Director", "Manager", "Team Lead", "Senior Executive", "Executive", "Trainee"],
         "role": ["employee", "manager", "director", "cluster_director", "zonal_director", "hod", "hr", "coo", "chairman", "md", "superadmin"],
         "grade": ["A", "B", "C", "D", "E"],
@@ -271,7 +272,7 @@ async def seed_masters():
         "mother_tongue": ["Arabic", "Hindi", "Malayalam", "Tamil", "Urdu", "Tagalog", "Bengali", "Telugu", "Kannada", "Marathi", "Gujarati", "Punjabi", "Nepali", "Sinhala", "English", "French", "Spanish", "Portuguese", "Other"],
         "nationality": ["Afghan", "Albanian", "Algerian", "American", "Argentinian", "Australian", "Bahraini", "Bangladeshi", "Belgian", "Brazilian", "British", "Canadian", "Chinese", "Colombian", "Dutch", "Egyptian", "Emirati", "Ethiopian", "Filipino", "French", "German", "Ghanaian", "Greek", "Indian", "Indonesian", "Iranian", "Iraqi", "Irish", "Italian", "Japanese", "Jordanian", "Kenyan", "Korean", "Kuwaiti", "Lebanese", "Malaysian", "Mexican", "Moroccan", "Nepalese", "New Zealander", "Nigerian", "Norwegian", "Omani", "Pakistani", "Palestinian", "Peruvian", "Polish", "Portuguese", "Qatari", "Romanian", "Russian", "Saudi", "Singaporean", "Somali", "South African", "Spanish", "Sri Lankan", "Sudanese", "Swedish", "Swiss", "Syrian", "Thai", "Tunisian", "Turkish", "Ugandan", "Ukrainian", "Vietnamese", "Yemeni", "Zimbabwean"],
         "blood_group": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
-        "employment_category": ["Confirmed", "Probation", "Notice Period", "Terminated", "Resigned"],
+        "employment_category": ["Confirmed", "Probation", "Notice Period", "Terminated", "Resigned", "VISIT VISA"],  # pt.260
         "payroll_group": ["General", "Management", "Sales Staff", "Support Staff"],
         "visa_type": ["Employment Visa", "Visit Visa", "Residence Visa", "Mission Visa", "Transit Visa", "Student Visa"],
         "payment_mode": ["Bank Transfer", "Cash", "WPS", "Cheque"],

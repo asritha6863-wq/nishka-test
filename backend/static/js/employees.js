@@ -159,7 +159,7 @@ function _renderExpiryBadge(id){
 function _validateDateFields(prefix){
   const ids = ['date_of_birth','date_of_joining','passport_issue_date','passport_expiry',
     'emirates_id_issue_date','emirates_id_expiry','visa_issue_date','visa_expiry',
-    'labour_card_expiry','insurance_card_expiry'];
+    'labour_card_expiry','insurance_card_expiry','probation_end_date'];
   const bad = [];
   ids.forEach(f=>{
     const el = document.getElementById(prefix+f);
@@ -275,6 +275,7 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     html += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
     html += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
+    html += '<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-left:2px" title="Resigned / disabled staff are left out by default. Tick to add them on a separate Resigned sheet (Excel) / after the active list (PDF)."><input type="checkbox" id="emp-export-inactive" data-testid="export-include-inactive"> Include resigned/disabled</label>';
     if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
@@ -321,7 +322,7 @@ async function renderUsers(c) {
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
-      html += '<td>'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+'</td>';
+      html += '<td style="white-space:nowrap">'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+_empStatusBadge(u)+'</td>';
       html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
       if(currentUser.is_admin) {
         html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
@@ -595,7 +596,8 @@ async function viewEmployee(eid) {
       ['Designation', u.designation],
       ['Role', u.role ? u.role.charAt(0).toUpperCase()+u.role.slice(1) : null],
       ['Date of Joining', fmtDate(u.date_of_joining)],
-      ['Employment Category', u.employment_category],
+      ['Employment Status', u.employment_category],
+      ['Probation Ends', (u.employment_category||'').toUpperCase()==='PROBATION' ? (window.fmtDate ? fmtDate(u.probation_end_date||'') : u.probation_end_date) : ''],
       ['Employment Type', u.employment_type ? u.employment_type.replace(/_/g,' ') : null],
       ['Years of Service', u.years_of_service],
       ['Payroll Group', u.payroll_group],
@@ -796,7 +798,8 @@ function showCreateEmployeeForm() {
   html += '<div class="form-group"><label>Date of Joining</label>'+_dateField('emp-date_of_joining','')+'</div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="emp-branch_id"><option value="">--</option>'+branches.map(b=>'<option value="'+b.branch_id+'">'+b.name+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Department</label><select id="emp-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'">'+d.name+'</option>').join('')+'</select></div>';
-  html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type" onchange="_empTypeChanged(\'emp-\')"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
+  html += _empStatusRow('emp-', '', '');
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="emp-grade"><option value="">--</option>'+grades.map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Section</label><select id="emp-section"><option value="">--</option>'+sections.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Payment Mode</label><select id="emp-payment_mode"><option value="">--</option>'+(paymentModes.length>0?paymentModes:['BANK TRANSFER','WPS','CASH']).map(p=>'<option value="'+p+'">'+p+'</option>').join('')+'</select></div></div>';
@@ -816,7 +819,7 @@ function showCreateEmployeeForm() {
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Identity Documents (UAE)</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Passport Number</label><input id="emp-passport_number"></div><div class="form-group"><label>Passport Issue Date</label>'+_dateField('emp-passport_issue_date','')+'</div><div class="form-group"><label>Passport Expiry</label>'+_dateField('emp-passport_expiry','')+'</div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Emirates ID</label><input id="emp-emirates_id"></div><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('emp-emirates_id_issue_date','')+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('emp-emirates_id_expiry','')+'</div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('emp-visa_issue_date','')+'</div><div class="form-group"><label>Visa Expiry</label>'+_dateField('emp-visa_expiry','')+'</div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="emp-visa_number"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('emp-visa_issue_date','')+'</div><div class="form-group"><label id="emp-visa_expiry_label">Visa Expiry</label>'+_dateField('emp-visa_expiry','')+'<div id="emp-visa_expiry_note" style="display:none;font-size:11px;color:#B45309;margin-top:3px" data-testid="emp-visa-expiry-note"><i class="fas fa-exclamation-triangle" style="margin-right:4px"></i>Required for Visit Visa (60 / 90 / 100-day validity)</div></div></div>';
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
@@ -877,6 +880,7 @@ function showCreateEmployeeForm() {
   html += '<button class="btn btn-primary" onclick="submitCreateEmployee()">Create Employee</button></div>';
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
+  setTimeout(function(){ if (typeof _empTypeChanged === 'function') _empTypeChanged('emp-'); }, 0);  // pt.260
 }
 
 window._docUploads = {};
@@ -978,7 +982,7 @@ async function confirmEmpCodeChange(eid, nc){
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','employment_category','probation_end_date','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
@@ -1062,6 +1066,7 @@ async function submitCreateEmployee() {
   if(_badDatesC.length){ alert('Please fix these date field(s): '+_badDatesC.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
   const _dateLogicC = _validateDateLogic('emp-');
   if(_dateLogicC.length){ alert('Please fix these date issues:\n• '+_dateLogicC.join('\n• ')); return; }
+  const _visaErrC = _empVisaRuleError('emp-'); if(_visaErrC){ alert(_visaErrC); return; }
   
   try {
     const res = await fetch(API+'/employees/full?requested_by='+currentUser.employee_id, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1194,7 +1199,8 @@ async function editEmployee(eid) {
   
   // Employment
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Employment Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label>'+_dateField('edit-date_of_joining', u.date_of_joining_iso)+'</div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'').toLowerCase()===(t||'').toLowerCase()?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Joining</label>'+_dateField('edit-date_of_joining', u.date_of_joining_iso)+'</div><div class="form-group"><label>Employment Type</label><select id="edit-employment_type" onchange="_empTypeChanged(\'edit-\')"><option value="">--</option>'+_empTypes.map(t=>'<option value="'+t+'"'+((u.employment_type||'').toLowerCase()===(t||'').toLowerCase()?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  html += _empStatusRow('edit-', u.employment_category || '', u.probation_end_date_iso || u.probation_end_date || '');
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'').toLowerCase()===(g||'').toLowerCase()?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'').toLowerCase()===(s||'').toLowerCase()?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   
   // Sales Target Eligibility (v213.148 — HR self-serve override)
@@ -1207,7 +1213,7 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Passport Expiry</label>'+_dateField('edit-passport_expiry', u.passport_expiry_iso, true)+'</div><div class="form-group"><label>Emirates ID</label><input id="edit-emirates_id" value="'+(u.emirates_id||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Emirates ID Issue Date</label>'+_dateField('edit-emirates_id_issue_date', u.emirates_id_issue_date_iso)+'</div><div class="form-group"><label>Emirates ID Expiry</label>'+_dateField('edit-emirates_id_expiry', u.emirates_id_expiry_iso, true)+'</div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Visa Number</label><input id="edit-visa_number" value="'+(u.visa_number||'')+'"></div><div class="form-group"><label>Visa Issue Date</label>'+_dateField('edit-visa_issue_date', u.visa_issue_date_iso)+'</div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Visa Expiry</label>'+_dateField('edit-visa_expiry', u.visa_expiry_iso, true)+'</div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'').toLowerCase()===(v||'').toLowerCase()?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label id="edit-visa_expiry_label">Visa Expiry</label>'+_dateField('edit-visa_expiry', u.visa_expiry_iso, true)+'<div id="edit-visa_expiry_note" style="display:none;font-size:11px;color:#B45309;margin-top:3px" data-testid="edit-visa-expiry-note"><i class="fas fa-exclamation-triangle" style="margin-right:4px"></i>Required for Visit Visa (60 / 90 / 100-day validity)</div></div><div class="form-group"><label>Visa Type</label><select id="edit-visa_type"><option value="">--</option>'+_visaTypes.map(v=>'<option value="'+v+'"'+((u.visa_type||'').toLowerCase()===(v||'').toLowerCase()?' selected':'')+'>'+v+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Labour ID</label><input id="edit-labour_id" value="'+(u.labour_id||'')+'"></div><div class="form-group"><label>Labour Card Expiry</label>'+_dateField('edit-labour_card_expiry', u.labour_card_expiry_iso, true)+'</div></div>';
   
   // Emergency Contact
@@ -1279,6 +1285,7 @@ async function editEmployee(eid) {
   html += '<button class="btn btn-primary" onclick="submitEditEmployee(\''+eid+'\')">Save Changes</button></div>';
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
+  setTimeout(function(){ if (typeof _empTypeChanged === 'function') _empTypeChanged('edit-'); }, 0);  // pt.260
   // Initialize dependent dropdowns after modal renders
   setTimeout(() => {
     const stateEl = document.getElementById('edit-home_state');
@@ -1301,7 +1308,7 @@ async function submitEditEmployee(eid) {
     } catch(e) { alert('Picture upload error: '+e.message); }
   }
   
-  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
+  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','employment_category','probation_end_date','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('edit-'+f);
@@ -1385,6 +1392,7 @@ async function submitEditEmployee(eid) {
   if(_badDatesE.length){ alert('Please fix these date field(s): '+_badDatesE.join(', ')+'.\nEnter a real calendar date in DD/MM/YYYY format (e.g. 25/10/1986).'); return; }
   const _dateLogicE = _validateDateLogic('edit-');
   if(_dateLogicE.length){ alert('Please fix these date issues:\n• '+_dateLogicE.join('\n• ')); return; }
+  const _visaErrE = _empVisaRuleError('edit-'); if(_visaErrE){ alert(_visaErrE); return; }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(res.ok) { alert('Employee updated!'); closeEmployeeModal(); navigate('users'); }
@@ -1848,7 +1856,8 @@ function previewProfilePic(input) {
 // so edits and code-changes always reflect and all HR columns are included.
 function exportEmployees(fmt){
   const rb = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
-  const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb) + '&_t=' + Date.now();
+  const _incInactive = !!((document.getElementById('emp-export-inactive') || {}).checked);
+  const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb) + (_incInactive ? '&include_inactive=true' : '') + '&_t=' + Date.now();
   const a = document.createElement('a');
   a.href = (typeof authUrl === 'function') ? authUrl(url) : url; a.download = '';
   document.body.appendChild(a); a.click(); a.remove();
@@ -2055,4 +2064,71 @@ async function forceSignOutEmployee(eid){
   const box = document.getElementById('emp-sessions-body');
   if(box) box.innerHTML = '<div data-testid="emp-sessions-done" style="padding:14px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;color:#065F46"><i class="fas fa-check-circle" style="margin-right:6px"></i>Signed out everywhere — '+(d.revoked||0)+' session(s) ended.</div>';
   const btn = document.getElementById('emp-sessions-signout-all'); if(btn) btn.disabled = true;
+}
+
+
+// ── pt.260 — Employment Status (Visit Visa / Probation / Confirmed / Notice Period) + visit-visa rule ──
+var EMP_STATUS_OPTIONS = ['VISIT VISA', 'PROBATION', 'CONFIRMED', 'NOTICE PERIOD'];
+function _empStatusRow(prefix, current, probationIso) {
+  var cur = (current || '').toUpperCase();
+  var _md = window._portalMasters || {};
+  var extra = ((_md && _md.employment_category) || []).map(function (i) { return (i.value || '').toUpperCase(); })
+    .filter(function (v) { return v && EMP_STATUS_OPTIONS.indexOf(v) < 0; });
+  var opts = EMP_STATUS_OPTIONS.concat(extra);
+  if (cur && opts.indexOf(cur) < 0) opts.push(cur);
+  var h = '<div class="form-row"><div class="form-group"><label>Employment Status <span style="color:#94A3B8;font-weight:400;font-size:11px">(visit visa / probation / confirmed)</span></label>';
+  h += '<select id="' + prefix + 'employment_category" data-testid="' + prefix + 'employment-status" onchange="_empStatusChanged(\'' + prefix + '\')"><option value="">--</option>' + opts.map(function (o) { return '<option value="' + o + '"' + (o === cur ? ' selected' : '') + '>' + o.charAt(0) + o.slice(1).toLowerCase() + '</option>'; }).join('') + '</select></div>';
+  h += '<div class="form-group" id="' + prefix + 'probation_wrap" style="' + (cur === 'PROBATION' ? '' : 'display:none') + '"><label>Probation ends on <span style="color:#94A3B8;font-weight:400;font-size:11px">(default: joining + 6 months)</span></label>' + _dateField(prefix + 'probation_end_date', probationIso || '', true) + '</div></div>';
+  return h;
+}
+function _empStatusBadge(u) {
+  var st = (u.employment_category || '').toUpperCase();
+  if (!st || st === 'CONFIRMED') return '';
+  var col = st === 'PROBATION' ? '#B45309;background:#FEF3C7' : st === 'VISIT VISA' ? '#6D28D9;background:#EDE9FE' : st === 'NOTICE PERIOD' ? '#B91C1C;background:#FEE2E2' : '#475569;background:#F1F5F9';
+  var extra = st === 'PROBATION' && u.probation_end_date ? ' · ends ' + (window.fmtDate ? fmtDate(u.probation_end_date) : u.probation_end_date) : '';
+  return ' <span data-testid="emp-status-badge-' + u.employee_id + '" style="display:inline-block;color:' + col + ';padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle">' + st + extra + '</span>';
+}
+function _empTypeChanged(prefix) {
+  var t = ((document.getElementById(prefix + 'employment_type') || {}).value || '').toUpperCase();
+  var st = document.getElementById(prefix + 'employment_category');
+  var lbl = document.getElementById(prefix + 'visa_expiry_label');
+  var note = document.getElementById(prefix + 'visa_expiry_note');
+  var inp = document.getElementById(prefix + 'visa_expiry');
+  var isVisit = t === 'VISIT VISA';
+  if (st) {
+    if (isVisit) st.value = 'VISIT VISA';
+    else if (st.value === 'VISIT VISA') st.value = 'PROBATION';
+  }
+  if (lbl) lbl.innerHTML = 'Visa Expiry' + (isVisit ? ' <span style="color:#DC2626">*</span>' : '');
+  if (note) note.style.display = isVisit ? '' : 'none';
+  if (inp) inp.style.borderColor = isVisit && !inp.value ? '#F59E0B' : '#F0D4DB';
+  _empStatusChanged(prefix);
+}
+function _empStatusChanged(prefix) {
+  var st = ((document.getElementById(prefix + 'employment_category') || {}).value || '').toUpperCase();
+  var wrap = document.getElementById(prefix + 'probation_wrap');
+  if (wrap) wrap.style.display = st === 'PROBATION' ? '' : 'none';
+  if (st === 'PROBATION') {
+    var pe = document.getElementById(prefix + 'probation_end_date');
+    var doj = (document.getElementById(prefix + 'date_of_joining') || {}).value || '';
+    var m = doj.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (pe && !pe.value && m) {
+      var d = new Date(Date.UTC(+m[3], +m[2] - 1 + 6, +m[1]));
+      if (d.getUTCDate() !== +m[1]) d = new Date(Date.UTC(+m[3], +m[2] + 6, 0));
+      var iso = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+      pe.value = window.fmtDate ? fmtDate(iso) : iso;
+      var pick = document.getElementById(prefix + 'probation_end_date_pick'); if (pick) pick.value = iso;
+    }
+  }
+}
+function _empVisaRuleError(prefix) {
+  var t = ((document.getElementById(prefix + 'employment_type') || {}).value || '').toUpperCase();
+  var exp = ((document.getElementById(prefix + 'visa_expiry') || {}).value || '').trim();
+  if (t === 'VISIT VISA' && !exp) {
+    var inp = document.getElementById(prefix + 'visa_expiry'); if (inp) { inp.style.borderColor = '#DC2626'; try { inp.focus(); } catch (e) {} }
+    return 'Visa Expiry is required when Employment Type is VISIT VISA (visit visas run 60 / 90 / 100 days and must be tracked).';
+  }
+  var st = ((document.getElementById(prefix + 'employment_category') || {}).value || '').toUpperCase();
+  if (st === 'VISIT VISA' && t && t !== 'VISIT VISA') return 'Employment Status "Visit Visa" only applies when Employment Type is VISIT VISA — choose Probation or Confirmed.';
+  return '';
 }
