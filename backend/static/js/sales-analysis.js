@@ -261,7 +261,10 @@ function confirmAndSave(type) {
     const ns = cnt('missing_sales_person');
     if (ns > 0) warnLines.push('\u2022 ' + ns + ' row(s) have NO Sales Person \u2014 they will be saved as UNASSIGNED (not credited to anyone).');
     if (zc > 0) warnLines.push('\u2022 ' + zc + ' GOLD row(s) collected a Making/Stone charge but have ZERO cost \u2014 the profit is overstated (purchase cost likely missing from the sheet).');
-    if (hi > 0) warnLines.push('\u2022 ' + hi + ' row(s) have a Gross Profit above 60% of the sale \u2014 usually a data/parse error (rows above 85% are auto-capped in GP reports).');
+    const _thr = (report && report.gp_thresholds) || {};
+    const _warnPct = Math.round(Number(_thr.warn_gp_pct) || 60);
+    const _capPct = Math.round(Number(_thr.auto_cap_gp_pct) || 85);
+    if (hi > 0) warnLines.push('\u2022 ' + hi + ' row(s) have a Gross Profit above ' + _warnPct + '% of the sale \u2014 usually a data/parse error (rows above ' + _capPct + '% are auto-capped in GP reports).');
   }
   if (warnLines.length) {
     const msg = 'Please review before saving:\n\n' + warnLines.join('\n\n')
@@ -898,7 +901,22 @@ function _gpRenderModal() {
     + '</div>'
     + '<div id="gp-preview-readout" data-testid="sa-gp-preview-readout" style="font-size:12px;color:#444;margin-top:8px;line-height:1.6"></div>'
     + applyBtnHtml
-    + '</div>';
+    + '</div>'
+    // pt.261 — upload WARNING threshold (separate from the auto-cap): rows whose
+    // Profit exceeds this % are flagged in the pre-upload report + confirm dialog.
+    + '<div id="gp-warn-card" data-testid="sa-gp-warn-card" style="background:#fbfbfd;border:1px solid #ececf3;border-radius:10px;padding:14px 16px;margin-bottom:16px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'
+    + '<div style="font-size:13px;font-weight:700;color:#1a1a2e">Upload warning threshold</div>'
+    + '<div style="font-size:11px;color:#666">Live warning: <b id="gp-warn-live" data-testid="sa-gp-warn-live">…</b></div></div>'
+    + '<div style="font-size:11px;color:#666;margin-top:4px;line-height:1.5">Rows whose Profit is above this % of the sale are flagged as "verify" in the pre-upload report and the save confirmation. Does not change any report figure (that is the auto-cap above).</div>'
+    + '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">'
+    + '<input type="number" id="gp-warn-input" data-testid="sa-gp-warn-input" min="1" max="100" step="1" ' + (manage ? '' : 'disabled ') + 'style="width:90px;padding:6px 8px;border:1px solid #d9d9e3;border-radius:6px;font-size:14px;font-weight:700;color:#c04365">'
+    + '<span style="font-size:13px;color:#666">% of sale</span>'
+    + (manage
+        ? '<button onclick="gpApplyWarn()" data-testid="sa-gp-apply-warn" style="padding:7px 14px;background:#7A1E38;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700">Save warning %</button>'
+        : '<span style="font-size:11px;color:#9a7d88">Only Tharique, Javeed &amp; Super Admin can change this.</span>')
+    + '</div></div>';
+  setTimeout(_gpLoadWarn, 0);
 
   // Gold toggle control
   const goldNote = _saCapGold
@@ -1176,6 +1194,40 @@ async function gpApplyCap() {
     if (!res.ok) { alert(j.detail || 'Failed to apply.'); return; }
     await _gpRefreshAll();
     alert('Auto-cap set to ' + pct + '% for all reports.');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+// pt.261 — upload warning threshold (warn_gp_pct) load + save.
+async function _gpLoadWarn() {
+  const inp = document.getElementById('gp-warn-input');
+  const live = document.getElementById('gp-warn-live');
+  if (!inp && !live) return;
+  try {
+    const t = await fetch(API + '/settings/gp-thresholds').then(function (r) { return r.json(); });
+    const w = Math.round(Number(t.warn_gp_pct) || 60);
+    if (inp && !inp.value) inp.value = w;
+    if (live) live.textContent = w + '%';
+  } catch (e) { if (live) live.textContent = '—'; }
+}
+async function gpApplyWarn() {
+  if (!canManageGp()) return;
+  const inp = document.getElementById('gp-warn-input');
+  if (!inp) return;
+  const pct = Number(inp.value);
+  if (!(pct > 0 && pct <= 100)) { alert('Enter a warning % between 1 and 100.'); return; }
+  const slider = document.getElementById('gp-cap-slider');
+  const cap = slider ? Number(slider.value) : 100;
+  if (pct > cap) { alert('The warning % (' + pct + ') cannot be above the auto-cap (' + cap + '%).'); return; }
+  if (!confirm('Flag upload rows whose Profit is above ' + pct + '% of the sale?\n\nThis only changes the pre-upload warning — report figures are unaffected. Logged in the finance audit trail.')) return;
+  try {
+    const res = await fetch(API + '/settings/gp-thresholds', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ warn_gp_pct: pct, changed_by: String(currentUser.employee_id), changed_by_name: currentUser.name }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed to save.'); return; }
+    const live = document.getElementById('gp-warn-live'); if (live) live.textContent = pct + '%';
+    alert('Upload warning threshold set to ' + pct + '%.');
   } catch (e) { alert('Error: ' + e.message); }
 }
 

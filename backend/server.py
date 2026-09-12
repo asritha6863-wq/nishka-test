@@ -142,6 +142,8 @@ app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 app.include_router(doc_expiry_scheduler.router)  # pt.224 — Document Expiry digest
 app.include_router(security_digest_scheduler.router)  # pt.248 — Weekly Security Digest
+from routes import hr_expiry_alerts  # pt.261 — HR expiry milestone alerts
+app.include_router(hr_expiry_alerts.router)
 from routes import keep_warm, unassigned_sales, zero_cost_sales  # pt.251/252
 app.include_router(keep_warm.router)  # pt.251 — self-ping + dashboard pre-warm
 app.include_router(unassigned_sales.router)  # pt.251 — UNASSIGNED sales fix-up
@@ -515,6 +517,9 @@ async def startup_db_client():
             # pt.224 — Start Document Expiry digest scheduler (daily HR warning, polls every minute)
             from routes.doc_expiry_scheduler import start_doc_expiry_scheduler
             start_doc_expiry_scheduler()
+            # pt.261 — HR expiry milestone alerts (09:00 UAE daily, each milestone once)
+            from routes.hr_expiry_alerts import start_hr_expiry_scheduler
+            start_hr_expiry_scheduler()
 
             # pt.248 — Weekly Security Digest (Monday 09:00 UAE, polls every minute)
             from routes.security_digest_scheduler import start_security_digest_scheduler

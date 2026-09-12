@@ -233,7 +233,7 @@ async def update_password_policy(payload: dict):
 # ============ Document Expiry Settings APIs ============
 
 DEFAULT_DOC_EXPIRY_SETTINGS = {
-    "passport": {"label": "Passport", "due_days": 120},
+    "passport": {"label": "Passport", "due_days": 180},
     "emirates_id": {"label": "Emirates ID", "due_days": 60},
     "visa": {"label": "Visa", "due_days": 60},
     "labour_card": {"label": "Labour Card", "due_days": 60},

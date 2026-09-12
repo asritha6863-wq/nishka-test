@@ -142,6 +142,19 @@ SCHEDULER_DEFAULTS: list = [
         "description": "Daily check for expiring Emirates IDs, passports, labour cards.",
     },
     {
+        "key": "hr_expiry_milestones",
+        "label": "⏳ HR Expiry Milestone Alerts",
+        "enabled": True,
+        "fire_time_uae": "09:00",
+        "days_of_week": [0, 1, 2, 3, 4, 5, 6],  # every day — the exact day matters
+        "recipients": [],
+        "channels": {"email": True, "whatsapp": False},
+        "recipient_employee_ids": ["007"],
+        "recipient_roles": ["hr"],
+        "whatsapp_recipients": [],
+        "description": "One e-mail per day, each milestone once: Visit Visa 14/7 days & day-of, Probation end 14/7 days, Passport 6 months, Emirates ID & Visa 60 days, just-expired items.",
+    },
+    {
         "key": "weekly_security_digest",
         "label": "🛡️ Weekly Security Digest",
         "enabled": True,

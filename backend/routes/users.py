@@ -1030,7 +1030,7 @@ async def get_expiring_documents():
     
     # Threshold days for each document type (from settings or defaults)
     thresholds = {
-        "passport_expiry": {"name": "Passport", "days": doc_config.get("passport", {}).get("due_days", 120)},
+        "passport_expiry": {"name": "Passport", "days": doc_config.get("passport", {}).get("due_days", 180)},
         "emirates_id_expiry": {"name": "Emirates ID", "days": doc_config.get("emirates_id", {}).get("due_days", 60)},
         "visa_expiry": {"name": "Visa", "days": doc_config.get("visa", {}).get("due_days", 60)},
         "labour_card_expiry": {"name": "Labour Card", "days": doc_config.get("labour_card", {}).get("due_days", 60)},
@@ -1105,7 +1105,7 @@ async def get_expiring_documents():
                     pass
     
     # Sort by days until expiry
-    expiring_docs.sort(key=lambda x: x["days_until_expiry"])
+    expiring_docs.sort(key=lambda x: (x.get("days_until_expiry") if x.get("days_until_expiry") is not None else 999999))
     
     # Group by status
     expired = [d for d in expiring_docs if d["status"] == "expired"]
@@ -1182,7 +1182,7 @@ async def get_employee_full(employee_id: str, request: Request):
     doc_config = doc_expiry_settings.get("config", {}) if doc_expiry_settings else {}
     
     def check_expiry(date_str, doc_name, doc_key):
-        default_days = 120 if doc_key == "passport" else 60
+        default_days = 180 if doc_key == "passport" else 60
         alert_days = doc_config.get(doc_key, {}).get("due_days", default_days)
         if date_str:
             try:
@@ -1498,11 +1498,11 @@ def _emp_export_columns(bmap: dict, namemap: dict):
 
     def _total(u):
         t = sum(x for x in [u.get("basic_salary"), u.get("housing_allowance"), u.get("transport_allowance"),
-                            u.get("food_allowance"), u.get("phone_allowance")] if isinstance(x, (int, float)))
+                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")] if isinstance(x, (int, float)))
         return t or ""
 
     def _other(u):
-        o = sum(x for x in [u.get("food_allowance"), u.get("phone_allowance")] if isinstance(x, (int, float)))
+        o = sum(x for x in [u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")] if isinstance(x, (int, float)))
         return o or ""
 
     return [
@@ -1546,12 +1546,13 @@ def _emp_export_columns(bmap: dict, namemap: dict):
     ]
 
 
-def _export_employees_xlsx(users, columns, resigned=None):
+def _export_employees_xlsx(users, columns, resigned=None, sheet_title="Employees", totals=None, fname_prefix="Nishka_Employees", fname_suffix=""):
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
     wb = Workbook()
     headers = [c[0] for c in columns]
+    totals = set(totals or [])
 
     def _fill_sheet(ws, rows, color):
         ws.append(headers)
@@ -1564,8 +1565,26 @@ def _export_employees_xlsx(users, columns, resigned=None):
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         for u in rows:
             ws.append([fn(u) for _, fn in columns])
+        if totals and rows:  # pt.261 — salary sheet: bold TOTAL row for Finance
+            trow = []
+            for name, _ in columns:
+                if name in totals:
+                    ci = headers.index(name) + 1
+                    trow.append(sum(ws.cell(row=r, column=ci).value or 0 for r in range(2, ws.max_row + 1)
+                                    if isinstance(ws.cell(row=r, column=ci).value, (int, float))))
+                else:
+                    trow.append("TOTAL" if name == headers[0] else "")
+            ws.append(trow)
+            for ci in range(1, len(headers) + 1):
+                c = ws.cell(row=ws.max_row, column=ci)
+                c.font = Font(bold=True)
+                c.fill = PatternFill("solid", fgColor="FDF2F5")
+        for ci, (name, _) in enumerate(columns, 1):
+            if name in totals:
+                for r in range(2, ws.max_row + 1):
+                    ws.cell(row=r, column=ci).number_format = "#,##0.00"
         ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
+        ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=len(headers)).column_letter}{max(2, ws.max_row - (1 if totals and rows else 0))}"
         for ci, (name, _) in enumerate(columns, 1):
             letter = ws.cell(row=1, column=ci).column_letter
             maxlen = len(str(name))
@@ -1577,14 +1596,14 @@ def _export_employees_xlsx(users, columns, resigned=None):
         ws.row_dimensions[1].height = 30
 
     ws = wb.active
-    ws.title = "Employees"
+    ws.title = sheet_title
     _fill_sheet(ws, users, "7A1E38")
     if resigned:  # pt.260 — resigned/disabled staff on their own sheet, never mixed in
         _fill_sheet(wb.create_sheet("Resigned"), resigned, "4B5563")
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    fname = f"Nishka_Employees_{datetime.now(timezone.utc).strftime('%Y%m%d')}.xlsx"  # date-fmt-ok
+    fname = f"{fname_prefix}_{datetime.now(timezone.utc).strftime('%Y%m%d')}{fname_suffix}.xlsx"  # date-fmt-ok
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1592,7 +1611,130 @@ def _export_employees_xlsx(users, columns, resigned=None):
     )
 
 
-def _export_employees_pdf(users, columns):
+# pt.261 — payroll-only column set (Finance): salary, allowances, bank / IBAN.
+SALARY_MONEY_COLS = ["Basic Salary", "Housing Allowance", "Transport Allowance", "Food Allowance",
+                     "Phone Allowance", "Other Allowances", "Total Salary"]
+
+
+def _emp_salary_columns(bmap: dict):
+    def _d(v):  # date-fmt-ok  ISO YYYY-MM-DD -> DD/MM/YYYY
+        if not v:
+            return ""
+        s = str(v)[:10]
+        p = s.split("-")
+        return f"{p[2]}/{p[1]}/{p[0]}" if len(p) == 3 and len(p[0]) == 4 else str(v)  # date-fmt-ok
+
+    def _n(v):
+        return v if isinstance(v, (int, float)) else (v or "")
+
+    def _total(u):
+        t = sum(x for x in [u.get("basic_salary"), u.get("housing_allowance"), u.get("transport_allowance"),
+                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")]
+                if isinstance(x, (int, float)))
+        return t or ""
+
+    return [
+        ("Employee ID", lambda u: u.get("employee_id", "")),
+        ("Name", lambda u: u.get("name", "")),
+        ("Branch", lambda u: bmap.get(u.get("branch_id")) or u.get("branch_id") or ""),
+        ("Department", lambda u: u.get("department", "")),
+        ("Designation", lambda u: u.get("designation", "")),
+        ("Employment Status", lambda u: u.get("employment_category", "")),
+        ("Date of Joining", lambda u: _d(u.get("date_of_joining"))),
+        ("Basic Salary", lambda u: _n(u.get("basic_salary"))),
+        ("Housing Allowance", lambda u: _n(u.get("housing_allowance"))),
+        ("Transport Allowance", lambda u: _n(u.get("transport_allowance"))),
+        ("Food Allowance", lambda u: _n(u.get("food_allowance"))),
+        ("Phone Allowance", lambda u: _n(u.get("phone_allowance"))),
+        ("Other Allowances", lambda u: _n(u.get("other_allowances"))),
+        ("Total Salary", lambda u: _total(u)),
+        ("Payment Mode", lambda u: u.get("payment_mode", "")),
+        ("Bank Name", lambda u: u.get("bank_name", "")),
+        ("Account No", lambda u: u.get("bank_account_number", "")),
+        ("IBAN", lambda u: u.get("iban", "")),
+        ("Bank Branch", lambda u: u.get("bank_branch", "")),
+        ("SWIFT", lambda u: u.get("swift_code", "")),
+        ("WPS Person ID", lambda u: u.get("wps_person_id", "")),
+        ("Labour ID", lambda u: u.get("labour_id", "")),
+    ]
+
+
+def _export_salary_pdf(users, resigned, columns, subtitle="", fname_suffix=""):
+    """Landscape payroll table (active first, resigned as a trailing section)."""
+    import io
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=9 * mm, rightMargin=9 * mm,
+                            topMargin=10 * mm, bottomMargin=9 * mm, title="Nishka Salary Sheet")
+    styles = getSampleStyleSheet()
+    t_style = ParagraphStyle("slT", parent=styles["Normal"], fontSize=15, leading=17, fontName="Helvetica-Bold", textColor=colors.HexColor("#7A1E38"))
+    sub_style = ParagraphStyle("slS", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#6B7280"))
+    cell = ParagraphStyle("slC", parent=styles["Normal"], fontSize=6.0, leading=7.2)
+    hdr = ParagraphStyle("slH", parent=cell, fontName="Helvetica-Bold", textColor=colors.white)
+    cell_r = ParagraphStyle("slCR", parent=cell, alignment=2)
+    money = set(SALARY_MONEY_COLS)
+    skip = {"Bank Branch", "SWIFT", "Payment Mode", "Account No", "Labour ID"}  # sparse on file — keeps the landscape table legible
+    short = {"Employee ID": "ID", "Department": "Dept", "Employment Status": "Status", "Date of Joining": "DOJ",
+             "Basic Salary": "Basic", "Housing Allowance": "Housing", "Transport Allowance": "Transport",
+             "Food Allowance": "Food", "Phone Allowance": "Phone", "Other Allowances": "Other", "Total Salary": "Total",
+             "Bank Name": "Bank", "WPS Person ID": "WPS ID"}
+    cols = [(n, fn) for n, fn in columns if n not in skip]
+
+    def _fmt(n, v):
+        if n in money:
+            return f"{v:,.2f}" if isinstance(v, (int, float)) else ""
+        return "" if v is None else str(v)
+
+    def _table(rows, label, color):
+        data = [[Paragraph(short.get(n, n), hdr) for n, _ in cols]]
+        tot = {n: 0.0 for n in money}
+        for u in rows:
+            line = []
+            for n, fn in cols:
+                v = fn(u)
+                if n in money and isinstance(v, (int, float)):
+                    tot[n] += v
+                line.append(Paragraph(_fmt(n, v), cell_r if n in money else cell))
+            data.append(line)
+        data.append([Paragraph(f"<b>{_fmt(n, tot[n]) if n in money else ('TOTAL' if i == 0 else '')}</b>", cell_r if n in money else cell) for i, (n, _) in enumerate(cols)])
+        w = doc.width
+        weights = {"Employee ID": 0.7, "Name": 2.6, "Branch": 1.0, "Department": 1.6, "Designation": 1.8, "Employment Status": 1.15,
+                   "Date of Joining": 1.0, "Basic Salary": 0.95, "Housing Allowance": 0.95, "Transport Allowance": 0.95,
+                   "Food Allowance": 0.8, "Phone Allowance": 0.8, "Other Allowances": 0.85, "Total Salary": 1.0,
+                   "Bank Name": 1.1, "IBAN": 2.4, "WPS Person ID": 0.9}
+        tw = [weights.get(n, 1.0) for n, _ in cols]
+        s = sum(tw)
+        t = Table(data, colWidths=[w * x / s for x in tw], repeatRows=1)
+        st = [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(color)), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+              ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E5E7EB")),
+              ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#FAFAFA")]),
+              ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FDF2F5")),
+              ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+              ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2)]
+        for i, (n, _) in enumerate(cols):
+            if n in money:
+                st.append(("ALIGN", (i, 1), (i, -1), "RIGHT"))
+        t.setStyle(TableStyle(st))
+        return [Paragraph(f"{label} — {len(rows)} staff", sub_style), Spacer(1, 3), t]
+
+    story = [Paragraph("Nishka \u2014 Salary Sheet", t_style),
+             Paragraph(f"{subtitle + ' · ' if subtitle else ''}generated {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')} UTC · amounts in AED", sub_style),  # date-fmt-ok
+             Spacer(1, 6)]
+    story += _table(users, "Active employees", "#7A1E38")
+    if resigned:
+        story += [PageBreak()] + _table(resigned, "Resigned / disabled", "#4B5563")
+    doc.build(story)
+    buf.seek(0)
+    fname = f"Nishka_Salary_Sheet_{datetime.now(timezone.utc).strftime('%Y%m%d')}{fname_suffix}.pdf"  # date-fmt-ok
+    return StreamingResponse(buf, media_type="application/pdf",
+                             headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+def _export_employees_pdf(users, columns, fname_suffix=""):
     import io
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors
@@ -1644,41 +1786,99 @@ def _export_employees_pdf(users, columns):
         story.append(KeepTogether([head, sub, Spacer(1, 3), t, Spacer(1, 11)]))
     doc.build(story)
     buf.seek(0)
-    fname = f"Nishka_Employees_{datetime.now(timezone.utc).strftime('%Y%m%d')}.pdf"  # date-fmt-ok
+    fname = f"Nishka_Employees_{datetime.now(timezone.utc).strftime('%Y%m%d')}{fname_suffix}.pdf"  # date-fmt-ok
     return StreamingResponse(buf, media_type="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @router.get("/employees/export")
-async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = False):
+async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Optional[str] = None, include_inactive: bool = False,
+                           branch: Optional[str] = None, department: Optional[str] = None, status: Optional[str] = None,
+                           sheet: str = "full"):
     """Fresh, complete employee export (fmt=xlsx|pdf). HR / admins / leadership,
     or anyone explicitly granted the employees 'export' permission; reads live
-    from `users` so edits/code-changes reflect."""
+    from `users` so edits/code-changes reflect.
+    pt.261 — optional filters `branch` / `department` / `status` (employment
+    status) and `sheet=salary` (payroll-only columns; Finance HOD + HR + leadership)."""
     actor = current_actor(request)
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    allowed = (
-        actor_rank(actor) >= 1000
-        or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
-        or await verify_permission(actor["employee_id"], "employees", "export")
-    )
-    if not allowed:
-        raise HTTPException(status_code=403, detail="You do not have permission to export employees")
+    is_salary = (sheet or "").lower() == "salary"
+    if is_salary:
+        if not await _can_salary_sheet(actor):
+            raise HTTPException(status_code=403, detail="Only the Finance HOD, HR, leadership or administrators can download the Salary Sheet")
+    else:
+        allowed = (
+            actor_rank(actor) >= 1000
+            or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
+            or await verify_permission(actor["employee_id"], "employees", "export")
+        )
+        if not allowed:
+            raise HTTPException(status_code=403, detail="You do not have permission to export employees")
     # pt.260 — resigned/disabled staff are EXCLUDED by default; with
     # include_inactive=true they go on a separate "Resigned" sheet (xlsx) /
     # trailing section (pdf) instead of being mixed into the active list.
     all_users = await db.users.find({}, {"_id": 0, "password": 0, "profile_picture": 0}).sort("employee_id", 1).to_list(3000)
+    _b = (branch or "").strip().upper()
+    _dp = (department or "").strip().upper()
+    _st = (status or "").strip().upper()
+
+    def _match(u):
+        if _b and (u.get("branch_id") or "").strip().upper() != _b:
+            return False
+        if _dp and (u.get("department") or "").strip().upper() != _dp:
+            return False
+        if _st and (u.get("employment_category") or "").strip().upper() != _st:
+            return False
+        return True
+
+    all_users = [u for u in all_users if _match(u)]
     users = [u for u in all_users if u.get("is_active", True) is not False]
     resigned = [u for u in all_users if u.get("is_active", True) is False] if include_inactive else []
     branches = await db.branches.find({}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(1000)
     bmap = {b.get("branch_id"): b.get("name") for b in branches}
+    suffix = "".join("_" + re.sub(r"[^A-Za-z0-9]+", "-", x).strip("-") for x in (_b, _dp, _st) if x)
+    subtitle = " · ".join(x for x in (_b, _dp, _st) if x)
+    if is_salary:
+        columns = _emp_salary_columns(bmap)
+        if (fmt or "").lower() == "pdf":
+            return _export_salary_pdf(users, resigned, columns, subtitle=subtitle, fname_suffix=suffix)
+        return _export_employees_xlsx(users, columns, resigned=resigned, sheet_title="Salary Sheet", totals=SALARY_MONEY_COLS,
+                                      fname_prefix="Nishka_Salary_Sheet", fname_suffix=suffix)
     namemap = {}
     async for nu in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1}):
         namemap[str(nu.get("employee_id"))] = nu.get("name")
     columns = _emp_export_columns(bmap, namemap)
     if (fmt or "").lower() == "pdf":
-        return _export_employees_pdf(users + resigned, columns)
-    return _export_employees_xlsx(users, columns, resigned=resigned)
+        return _export_employees_pdf(users + resigned, columns, fname_suffix=suffix)
+    return _export_employees_xlsx(users, columns, resigned=resigned, fname_suffix=suffix)
+
+
+async def _can_salary_sheet(actor: dict) -> bool:
+    """pt.261 — SuperAdmin-equivalents, HR / COO / Chairman / MD, or the Finance HOD."""
+    if actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() in _PII_VIEW_ROLES:
+        return True
+    eid = actor.get("employee_id") or ""
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1}) or {}
+    dept = (u.get("department") or "").strip().upper()
+    if "FINANCE" in dept:
+        from helpers.org import get_department_head
+        return await get_department_head(dept) == eid
+    return False
+
+
+@router.get("/employees/export/permissions")
+async def export_permissions(request: Request):
+    """pt.261 — lets the portal show/hide the export + Salary Sheet buttons."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    can_export = (
+        actor_rank(actor) >= 1000
+        or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
+        or await verify_permission(actor["employee_id"], "employees", "export")
+    )
+    return {"can_export": bool(can_export), "can_salary": await _can_salary_sheet(actor)}
 
 
 @router.put("/employees/{employee_id}/full")
@@ -1863,7 +2063,7 @@ async def get_expiring_documents_list(days: int = None):
         alerts = []
         
         def check_expiry(date_str, doc_name, doc_key):
-            default_days = 120 if doc_key == "passport" else 60
+            default_days = 180 if doc_key == "passport" else 60
             threshold = days if days else doc_config.get(doc_key, {}).get("due_days", default_days)
             if date_str:
                 try:

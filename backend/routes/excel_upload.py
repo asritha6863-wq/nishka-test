@@ -1404,7 +1404,7 @@ _ISSUE_META = {
     "high_pcs": ("warning", "Rows with more than 4 pieces on one item — likely a quantity / parsing error (e.g. 1487 pcs)"),
     "blank_purity": ("info", "Gold rows with no discernible Purity — shown as OTHER in the purity breakdowns"),
     "blank_article": ("info", "Rows with a blank Article — bucketed by fallback; the article type may be wrong"),
-    "high_gp": ("warning", "Rows whose Profit is over 60% of the sale — verify the source (rows over 85% are auto-capped in GP reports)"),
+    "high_gp": ("warning", "Rows whose Profit is over the configured warning % of the sale — verify the source (rows over the auto-cap % are neutralised in GP reports)"),
     # pt.231 (Tharique's request) — "purchase cost is zero". For GOLD (GJW/GCGB)
     # the GP is derived from the making + stone COST, so a collected making/stone
     # charge with ZERO cost overstates the profit (the buy/making cost is missing
@@ -1430,7 +1430,7 @@ _ISSUE_SHORT = {
     "high_pcs": "More than 4 Pcs (possible qty error)",
     "blank_purity": "Blank Purity (shown as OTHER)",
     "blank_article": "Blank Article (fallback type)",
-    "high_gp": "Profit over 60% of sale (verify)",
+    "high_gp": "Profit over the warning % of sale (verify)",
     "zero_cost": "Gold sale: making/stone charge but zero cost (profit overstated)",
 }
 
@@ -1670,6 +1670,7 @@ async def validate_excel(file: UploadFile = File(...)):
             },
             "issues": issue_list,
             "total_issue_rows": sum(i["count"] for i in issue_list),
+            "gp_thresholds": {"warn_gp_pct": _warn_pct, "auto_cap_gp_pct": _cap_pct},
         }
 
     except HTTPException:
@@ -1725,7 +1726,10 @@ async def rejected_rows_csv(file: UploadFile = File(...)):
             if not issue_keys:
                 continue
             severity = "WARNING" if any(_ISSUE_META[k][0] == "warning" for k in issue_keys) else "INFO"
-            issue_text = "; ".join(_ISSUE_SHORT[k] for k in issue_keys)
+            issue_text = "; ".join(
+                (f"Profit over {_warn_ratio * 100:.0f}% of sale (verify)" if k == "high_gp" else _ISSUE_SHORT[k])
+                for k in issue_keys
+            )
             writer.writerow([
                 excel_row_no, severity, issue_text,
                 info["branch"], info["date"], info["invoice"], info["sales_person"],

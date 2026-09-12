@@ -636,6 +636,9 @@ function _esRenderSchedulers() {
               ${s.key === 'document_expiry'
                 ? '<button onclick="_esRunDocExpiry()" data-testid="es-run-doc-expiry" style="margin-left:8px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test now</button>'
                 : ''}
+              ${s.key === 'hr_expiry_milestones'
+                ? '<button onclick="_esPreviewHrExpiry()" data-testid="es-preview-hr-expiry" style="margin-left:8px;padding:3px 10px;background:#7A1E38;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview today</button><button onclick="_esRunHrExpiry()" data-testid="es-run-hr-expiry" style="margin-left:6px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send now</button>'
+                : ''}
             </label>
             <div style="font-size:11px;color:#6B7280;margin-top:3px">${s.description || ''}</div>
           </div>
@@ -858,6 +861,54 @@ async function _esRunWeeklyRadar() {
   }
 }
 
+
+// pt.261 — HR expiry milestone alerts: preview modal + send now.
+async function _esPreviewHrExpiry() {
+  const old = document.getElementById('es-hr-expiry-modal'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'es-hr-expiry-modal'; ov.setAttribute('data-testid', 'es-hr-expiry-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(860px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #F0D4DB"><div><div style="font-weight:800;color:#7A1E38">HR Expiry Milestone Alerts — preview</div><div id="es-hr-expiry-info" data-testid="es-hr-expiry-info" style="font-size:11px;color:#6B7280;margin-top:2px">Loading…</div></div>'
+    + '<div style="display:flex;gap:8px"><button onclick="_esRunHrExpiry()" data-testid="es-hr-expiry-send" style="padding:6px 12px;background:#0891B2;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700">Send now</button><button onclick="document.getElementById(\'es-hr-expiry-modal\').remove()" style="padding:6px 12px;background:#F3F4F6;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;font-size:12px">Close</button></div></div>'
+    + '<div style="overflow:auto;padding:0;background:#F8F5F6;flex:1"><iframe id="es-hr-expiry-frame" data-testid="es-hr-expiry-preview" style="width:100%;height:70vh;border:0;background:#F8F5F6"></iframe></div></div>';
+  document.body.appendChild(ov);
+  try {
+    const r = await fetch(API + '/hr-expiry/preview');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    const info = document.getElementById('es-hr-expiry-info');
+    const c = d.counts_by_item || {};
+    const parts = Object.keys(c).map(function (k) { return c[k] + ' ' + k; });
+    if (info) info.innerHTML = '<b>' + (d.count || 0) + '</b> item(s) due today' + (parts.length ? ' (' + parts.join(', ') + ')' : '')
+      + ' · ' + ((d.missing_visit_visa_expiry || []).length) + ' visit-visa staff without an expiry date'
+      + ' · to: ' + ((d.recipients || []).join(', ') || '—')
+      + ' · schedule: ' + (d.schedule && d.schedule.enabled ? 'daily ' + d.schedule.fire_time_uae + ' UAE' : 'disabled')
+      + (d.safety_mode ? ' · <span style="color:#B45309;font-weight:700">preview pod — mails suppressed</span>' : '');
+    const fr = document.getElementById('es-hr-expiry-frame'); if (fr) fr.srcdoc = d.html || '';
+  } catch (e) {
+    const info = document.getElementById('es-hr-expiry-info'); if (info) info.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>';
+  }
+}
+async function _esRunHrExpiry() {
+  const t = document.getElementById('es-sched-toast') || document.getElementById('es-hr-expiry-info');
+  if (t) t.innerHTML = '<span style="color:#6B7280">Sending HR expiry alerts…</span>';
+  try {
+    const r = await fetch(API + '/hr-expiry/run-now', { method: 'POST' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'HTTP ' + r.status);
+    let msg;
+    if (data.sent > 0) msg = '<span style="color:#10B981;font-weight:600">Sent to ' + data.sent + ' recipient(s): ' + data.items + ' item(s). ' + (data.logged || 0) + ' milestone(s) marked as alerted.</span>';
+    else if (data.status === 'suppressed') msg = '<span style="color:#F59E0B;font-weight:600">Preview environment — suppressed. Live it would send ' + data.items + ' item(s) to: ' + ((data.recipients || []).join(', ') || '—') + '. Nothing was marked as alerted.</span>';
+    else if (data.skipped) msg = '<span style="color:#F59E0B;font-weight:600">Skipped: ' + (data.reason || 'unknown') + '</span>';
+    else msg = '<span style="color:#DC2626">Not sent: ' + (data.error || 'check SMTP / recipients') + '</span>';
+    if (t) t.innerHTML = msg;
+    const info = document.getElementById('es-hr-expiry-info'); if (info && info !== t) info.innerHTML = msg;
+  } catch (e) {
+    if (t) t.innerHTML = '<span style="color:#DC2626">Run failed: ' + e.message + '</span>';
+  }
+}
 
 async function _esRunDocExpiry() {
   const t = document.getElementById('es-sched-toast');

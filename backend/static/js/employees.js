@@ -270,15 +270,13 @@ async function renderUsers(c) {
     const passExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].passport).length;
     const visaExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].visa).length;
 
-    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
+    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
-    html += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
-    html += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
-    html += '<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-left:2px" title="Resigned / disabled staff are left out by default. Tick to add them on a separate Resigned sheet (Excel) / after the active list (PDF)."><input type="checkbox" id="emp-export-inactive" data-testid="export-include-inactive"> Include resigned/disabled</label>';
     if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
+    html += _empExportBar(users);
 
     // Status filter tabs
     html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
@@ -1854,10 +1852,49 @@ function previewProfilePic(input) {
 
 // pt.245 — export FRESH & COMPLETE employee data (Excel + PDF) from the server,
 // so edits and code-changes always reflect and all HR columns are included.
-function exportEmployees(fmt){
+// pt.261 — export toolbar: Branch / Department / Status filters + Salary Sheet.
+function _empExportBar(users) {
+  var sel = 'padding:6px 8px;border:1px solid #F0D4DB;border-radius:6px;font-size:12px;background:#fff;color:#333;max-width:190px';
+  var branches = (window._portalBranches || []).filter(function (b) { return b && b.branch_id; });
+  var deptSet = {};
+  (users || []).forEach(function (u) { var d = (u.department || '').trim().toUpperCase(); if (d) deptSet[d] = 1; });
+  (window._portalDepts || []).forEach(function (d) { var n = ((d && d.name) || '').trim().toUpperCase(); if (n) deptSet[n] = 1; });
+  var depts = Object.keys(deptSet).sort();
+  var statuses = (typeof EMP_STATUS_OPTIONS !== 'undefined' ? EMP_STATUS_OPTIONS : ['VISIT VISA', 'PROBATION', 'CONFIRMED', 'NOTICE PERIOD']);
+  var h = '<div id="emp-export-bar" data-testid="emp-export-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin-bottom:14px;background:#FDF7F9;border:1px solid #F0D4DB;border-radius:10px">';
+  h += '<span style="font-size:11px;font-weight:700;letter-spacing:0.6px;color:#7A1E38;text-transform:uppercase">Export</span>';
+  h += '<select id="emp-export-branch" data-testid="export-filter-branch" style="' + sel + '"><option value="">All branches</option>' + branches.map(function (b) { return '<option value="' + b.branch_id + '">' + (b.name || b.branch_id) + '</option>'; }).join('') + '</select>';
+  h += '<select id="emp-export-dept" data-testid="export-filter-department" style="' + sel + '"><option value="">All departments</option>' + depts.map(function (d) { return '<option value="' + d + '">' + d + '</option>'; }).join('') + '</select>';
+  h += '<select id="emp-export-status" data-testid="export-filter-status" style="' + sel + '"><option value="">Any employment status</option>' + statuses.map(function (s) { return '<option value="' + s + '">' + s.charAt(0) + s.slice(1).toLowerCase() + '</option>'; }).join('') + '</select>';
+  h += '<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="Resigned / disabled staff are left out by default. Tick to add them on a separate Resigned sheet (Excel) / after the active list (PDF)."><input type="checkbox" id="emp-export-inactive" data-testid="export-include-inactive"> Include resigned/disabled</label>';
+  h += '<span style="flex:1"></span>';
+  h += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
+  h += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
+  h += '<span id="emp-salary-btns" data-testid="export-salary-group" style="display:none;gap:6px;align-items:center;border-left:1px solid #F0D4DB;padding-left:8px;margin-left:2px" title="Payroll-only export: salary, allowances, bank & IBAN (Finance HOD / HR / leadership)">';
+  h += '<button class="btn" onclick="exportEmployees(\'xlsx\', \'salary\')" data-testid="export-salary-excel-btn" style="font-size:12px;background:#0F766E;color:#fff"><i class="fas fa-file-invoice-dollar" style="margin-right:5px"></i>Salary Sheet (Excel)</button>';
+  h += '<button class="btn" onclick="exportEmployees(\'pdf\', \'salary\')" data-testid="export-salary-pdf-btn" style="font-size:12px;background:#fff;color:#0F766E;border:1px solid #99F6E4">Salary PDF</button>';
+  h += '</span></div>';
+  setTimeout(_empLoadExportPerms, 0);
+  return h;
+}
+async function _empLoadExportPerms() {
+  try {
+    var r = await fetch(API + '/employees/export/permissions');
+    var d = await r.json();
+    var g = document.getElementById('emp-salary-btns');
+    if (g && r.ok && d.can_salary) g.style.display = 'inline-flex';
+    if (r.ok && d.can_export === false) ['export-employees-excel-btn', 'export-employees-pdf-btn'].forEach(function (t) {
+      var b = document.querySelector('[data-testid="' + t + '"]'); if (b) b.style.display = 'none';
+    });
+  } catch (e) {}
+}
+function exportEmployees(fmt, sheet){
   const rb = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
   const _incInactive = !!((document.getElementById('emp-export-inactive') || {}).checked);
-  const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb) + (_incInactive ? '&include_inactive=true' : '') + '&_t=' + Date.now();
+  const _v = function (id) { var el = document.getElementById(id); return el && el.value ? '&' + id.replace('emp-export-', '').replace('dept', 'department') + '=' + encodeURIComponent(el.value) : ''; };
+  const url = API + '/employees/export?fmt=' + encodeURIComponent(fmt) + '&requested_by=' + encodeURIComponent(rb)
+    + (_incInactive ? '&include_inactive=true' : '') + (sheet ? '&sheet=' + encodeURIComponent(sheet) : '')
+    + _v('emp-export-branch') + _v('emp-export-dept') + _v('emp-export-status') + '&_t=' + Date.now();
   const a = document.createElement('a');
   a.href = (typeof authUrl === 'function') ? authUrl(url) : url; a.download = '';
   document.body.appendChild(a); a.click(); a.remove();
