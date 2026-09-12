@@ -8,6 +8,7 @@ notification, and exposes an admin toggle to turn the protection on/off.
 """
 from fastapi import APIRouter, HTTPException, Query, Request, Body
 from datetime import datetime, timezone, timedelta
+import asyncio
 import re
 import uuid
 from database import db
@@ -483,14 +484,17 @@ async def security_today(request: Request):
     now = datetime.now(timezone.utc)
     day_ago = (now - timedelta(days=1)).isoformat()
     q24 = {"at": {"$gte": day_ago}}
-    blocked = await db[EVENTS_COL].find({"type": "identity_mismatch", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "claimed_value": 1, "claimed_name": 1, "path": 1, "at": 1}).sort("at", -1).to_list(2000)
+    # pt.263 — the 7 reads run concurrently (one Atlas round-trip instead of seven)
+    blocked, new_dev, geo, locks24, locks_now, shots, logins = await asyncio.gather(
+        db[EVENTS_COL].find({"type": "identity_mismatch", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "claimed_value": 1, "claimed_name": 1, "path": 1, "at": 1}).sort("at", -1).to_list(2000),
+        db[EVENTS_COL].find({"type": "new_device_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "ip": 1, "geo": 1, "at": 1}).sort("at", -1).to_list(500),
+        db[EVENTS_COL].find({"type": "geo_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "geo": 1, "geo_flags": 1, "at": 1}).sort("at", -1).to_list(500),
+        db[EVENTS_COL].find({"type": "auto_lock", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "attempts": 1, "locked_until": 1, "at": 1}).sort("at", -1).to_list(200),
+        db["users"].count_documents({"locked_until": {"$gt": now}}),
+        db[EVENTS_COL].count_documents({"type": "screenshot_attempt", **q24}),
+        db["sessions"].count_documents({"created_at": {"$gte": now - timedelta(days=1)}}),
+    )
     people = {b.get("employee_id") for b in blocked}
-    new_dev = await db[EVENTS_COL].find({"type": "new_device_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "ip": 1, "geo": 1, "at": 1}).sort("at", -1).to_list(500)
-    geo = await db[EVENTS_COL].find({"type": "geo_login", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "device_label": 1, "geo": 1, "geo_flags": 1, "at": 1}).sort("at", -1).to_list(500)
-    locks24 = await db[EVENTS_COL].find({"type": "auto_lock", **q24}, {"_id": 0, "employee_id": 1, "name": 1, "attempts": 1, "locked_until": 1, "at": 1}).sort("at", -1).to_list(200)
-    locks_now = await db["users"].count_documents({"locked_until": {"$gt": now}})
-    shots = await db[EVENTS_COL].count_documents({"type": "screenshot_attempt", **q24})
-    logins = await db["sessions"].count_documents({"created_at": {"$gte": now - timedelta(days=1)}})
 
     def _place(g):
         g = g or {}

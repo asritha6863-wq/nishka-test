@@ -367,10 +367,21 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def startup_db_client():
-    """Verify MongoDB connection on startup, auto-seed masters, and auto-sync production data"""
+    """Verify MongoDB connection, then hand the slow boot chores (seeding,
+    production auto-sync checks, role normalisation, indexes, hygiene,
+    schedulers) to a background task so the port starts serving within
+    seconds instead of ~45s (pt.263 — Render restarts / free-tier wake-ups
+    were surfacing as "server took too long" on the Home screen)."""
     try:
         await client.admin.command('ping')
         logger.info("MongoDB connection established successfully")
+    except Exception as e:
+        logger.error(f"Failed to connect to MongoDB on startup: {e}")
+    asyncio.create_task(_deferred_boot())
+
+
+async def _deferred_boot():
+    try:
         # pt.211 — prime the allowed-email-domains cache for sync validators.
         try:
             from helpers.email_settings import get_settings as _es_prime
@@ -627,8 +638,9 @@ async def startup_db_client():
         except Exception as _he:
             logger.warning(f"Data hygiene skipped: {_he}")
 
+        logger.info("[boot] deferred startup chores complete")
     except Exception as e:
-        logger.error(f"Failed to connect to MongoDB on startup: {e}")
+        logger.error(f"[boot] deferred startup failed: {e}")
 
 
 @app.on_event("startup")

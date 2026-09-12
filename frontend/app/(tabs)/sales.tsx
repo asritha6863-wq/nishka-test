@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
+import { useModulesStore } from '../../store/modulesStore';
 import { api, authedUrl } from '../../services/api';
 import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 import { BranchYearTargets } from '../../components/BranchYearTargets';
@@ -198,8 +199,10 @@ export default function SalesTab() {
     if (!user?.employee_id) return;
     (async () => {
       try {
-        const r = await api.get(`/my-modules/${user.employee_id}`);
-        const ok = !!r.data?.modules?.sales;
+        // pt.263 — shared, cached modules store (deduped with Home + tabs)
+        await useModulesStore.getState().load(user.employee_id);
+        const st = useModulesStore.getState();
+        const ok = st.loaded ? !!st.modules?.sales : true;
         setSalesAllowed(ok);
         if (!ok) router.replace('/incentives');
       } catch {

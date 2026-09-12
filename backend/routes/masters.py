@@ -300,17 +300,23 @@ async def seed_masters():
         "pay_frequency": ["monthly", "weekly", "bi-weekly"],
     }
     count = 0
+    # pt.263 — one read instead of ~300 sequential regex lookups (was ~45s per boot on Atlas)
+    existing_pairs = set()
+    async for m in db.masters.find({}, {"_id": 0, "master_type": 1, "value": 1}):
+        existing_pairs.add((m.get("master_type"), str(m.get("value") or "").strip().lower()))
+    to_insert = []
     for master_type, values in defaults.items():
         for val in values:
-            import re as re_module
-            escaped_val = re_module.escape(val)
-            existing = await db.masters.find_one({"master_type": master_type, "value": {"$regex": f"^{escaped_val}$", "$options": "i"}})
-            if not existing:
-                await db.masters.insert_one({
-                    "item_id": str(uuid.uuid4()),
-                    "master_type": master_type,
-                    "value": val,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                })
-                count += 1
+            if (master_type, val.strip().lower()) in existing_pairs:
+                continue
+            to_insert.append({
+                "item_id": str(uuid.uuid4()),
+                "master_type": master_type,
+                "value": val,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            existing_pairs.add((master_type, val.strip().lower()))
+    if to_insert:
+        await db.masters.insert_many(to_insert)
+        count = len(to_insert)
     return {"success": True, "message": f"Seeded {count} new master items"}

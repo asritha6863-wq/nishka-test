@@ -15,6 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
+import { useModulesStore } from '../../store/modulesStore';
 import { api } from '../../services/api';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -211,9 +212,13 @@ export default function Home() {
   const fetchGlobalUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const tasksUnread = useTaskBadgeStore((state) => state.unread);
   const fetchTasksUnread = useTaskBadgeStore((state) => state.fetchUnread);
-  const [modulePermissions, setModulePermissions] = useState<{ [key: string]: boolean }>({});
-  const [permissionsLoaded, setPermissionsLoaded] = useState(false);
-  const [modulesError, setModulesError] = useState(false);
+  // pt.263 — modules come from the shared store: cached copy renders instantly,
+  // background refresh failures never blank the grid.
+  const modulePermissions = useModulesStore((s) => s.modules);
+  const permissionsLoaded = useModulesStore((s) => s.loaded);
+  const modulesError = useModulesStore((s) => s.error);
+  const modulesAttempt = useModulesStore((s) => s.attempt);
+  const loadModulesStore = useModulesStore((s) => s.load);
 
   const loadCelebrations = useCallback(async () => {
     try {
@@ -224,13 +229,8 @@ export default function Home() {
 
   const loadModulePermissions = useCallback(async () => {
     if (!user?.employee_id) return;
-    try {
-      const response = await api.get(`/my-modules/${user.employee_id}`);
-      setModulePermissions(response.data.modules || {});
-      setModulesError(false);
-    } catch (error) { setModulePermissions({}); setModulesError(true); }
-    setPermissionsLoaded(true);
-  }, [user?.employee_id]);
+    await loadModulesStore(user.employee_id);
+  }, [user?.employee_id, loadModulesStore]);
 
   const loadNotificationCount = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -454,17 +454,19 @@ export default function Home() {
             <Text style={styles.sectionSub}>Access all your business tools</Text>
           </View>
           <View style={styles.modulesGrid}>
-            {!permissionsLoaded ? (
-              <View style={{ width: '100%', padding: 30, alignItems: 'center' }}>
+            {!permissionsLoaded && !modulesError ? (
+              <View style={{ width: '100%', padding: 30, alignItems: 'center' }} testID="modules-loading" data-testid="modules-loading">
                 <ActivityIndicator size="small" color={Colors.primary} />
-                <Text style={{ color: '#9CA3AF', fontSize: 12, marginTop: 8 }}>Loading modules...</Text>
+                <Text style={{ color: '#9CA3AF', fontSize: 12, marginTop: 8 }}>
+                  {modulesAttempt > 1 ? `Server is slow — retrying (${modulesAttempt}/3)…` : 'Loading modules...'}
+                </Text>
               </View>
-            ) : modulesError ? (
+            ) : !permissionsLoaded && modulesError ? (
               <View style={{ width: '100%', padding: 24, alignItems: 'center' }} testID="modules-error" data-testid="modules-error">
                 <Text style={{ color: '#B91C1C', fontSize: 13, fontWeight: '700', marginBottom: 4 }}>Couldn&apos;t load your modules</Text>
                 <Text style={{ color: '#9CA3AF', fontSize: 12, marginBottom: 12, textAlign: 'center' }}>The server took too long to respond. Please try again.</Text>
                 <TouchableOpacity
-                  onPress={() => { setPermissionsLoaded(false); setModulesError(false); loadModulePermissions(); }}
+                  onPress={() => { loadModulePermissions(); }}
                   style={{ backgroundColor: Colors.primary, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 8 }}
                   testID="modules-retry-btn"
                   data-testid="modules-retry-btn"
@@ -472,7 +474,20 @@ export default function Home() {
                   <Text style={{ color: '#fff', fontSize: 13, fontWeight: '600' }}>Retry</Text>
                 </TouchableOpacity>
               </View>
-            ) : getFilteredModules()
+            ) : (
+              <>
+                {modulesError && (
+                  <TouchableOpacity
+                    onPress={() => { loadModulePermissions(); }}
+                    style={{ width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 10 }}
+                    testID="modules-stale-notice"
+                    data-testid="modules-stale-notice"
+                  >
+                    <Ionicons name="cloud-offline-outline" size={16} color="#B45309" />
+                    <Text style={{ flex: 1, color: '#92400E', fontSize: 12 }}>Couldn&apos;t refresh your modules — showing the last known list. Tap to retry.</Text>
+                  </TouchableOpacity>
+                )}
+                {getFilteredModules()
               .sort((a, b) => a.priority - b.priority)
               .map((mod) => (
                 <PlatformModuleCard
@@ -486,6 +501,8 @@ export default function Home() {
                   onPress={() => { if (mod.route) router.push(mod.route as any); }}
                 />
               ))}
+              </>
+            )}
           </View>
         </View>
 

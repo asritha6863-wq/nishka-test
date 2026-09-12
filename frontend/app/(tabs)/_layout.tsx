@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../../store/authStore';
+import { useModulesStore } from '../../store/modulesStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import Colors from '../../constants/Colors';
@@ -140,7 +141,9 @@ export default function TabsLayout() {
   const role = user?.role || 'employee';
   const config = getTabsForRole(role);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [modulePerms, setModulePerms] = useState<Record<string, boolean>>({});
+  // pt.263 — shared modules store (cached, deduped with the Home screen)
+  const modulePerms = useModulesStore((s) => s.modules);
+  const loadModulesStore = useModulesStore((s) => s.load);
   // Admin (gear) tab allowlist — configurable from HR → Admin Tab Access.
   // Defaults to the historical hardcoded set until the backend value loads.
   const [adminTabIds, setAdminTabIds] = useState<string[]>(['007', '110']);
@@ -158,13 +161,8 @@ export default function TabsLayout() {
   // Fetch module permissions for the logged-in user
   const loadModulePerms = useCallback(async () => {
     if (!user?.employee_id) return;
-    try {
-      const res = await api.get(`/my-modules/${user.employee_id}`);
-      setModulePerms(res.data?.modules || {});
-    } catch {
-      setModulePerms({});
-    }
-  }, [user?.employee_id]);
+    await loadModulesStore(user.employee_id);
+  }, [user?.employee_id, loadModulesStore]);
 
   useEffect(() => { loadModulePerms(); }, [loadModulePerms]);
 
