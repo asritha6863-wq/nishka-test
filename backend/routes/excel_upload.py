@@ -567,6 +567,8 @@ def extract_sales_row(row, col_map, file_type):
         "is_return": is_return,
         "gross_wt": safe_float(get_cell(row, col_map, "Gross Wt", "Gross_Wt", "Wt")),
         "net_wt": safe_float(get_cell(row, col_map, "Net Wt", "Net_Wt", "Wt. Net")),
+        # pt.262 — optional explicit stone weight (falls back to gross − net downstream)
+        "stone_wt": safe_float(get_cell(row, col_map, "Stone Wt", "Stone_Wt", "Stone Wt.", "Stone Weight", "Stone_Weight", "St. Wt", "St Wt", "St_Wt")),
         "profit": safe_float(get_cell(row, col_map, "Profit")),
         "collected_making": safe_float(get_cell(row, col_map, "Collected Making Amount", "Collected_Making_Amount", "Collected Making Charge", "Collected_Making_Charge", "Making Amt. Collected", "Making_Amt_Collected")),
         "making_amount": safe_float(get_cell(row, col_map, "Making Amt.", "Making_Amt.", "Making Amt", "Making_Amt", "Making Amount", "Making_Amount", "MakingAmt", "Mkng Amt", "Mkng_Amt")),
@@ -1013,6 +1015,7 @@ async def upload_and_save(
                 "purity": purity,
                 "gross_wt": round(gross_wt, 3),
                 "net_wt": round(net_wt, 3),
+                "stone_wt": round(float(f.get("stone_wt") or 0), 3),
                 "sales_amount": round(sales_amount, 2),
                 "net_amount": round(net_amount, 2),
                 "collected_making": round(collected_making, 2),
@@ -1534,7 +1537,10 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
         _zc_mk_cost = f.get("making_cost") or 0
         _zc_st_coll = f.get("stone_collected") or 0
         _zc_st_cost = f.get("stone_cost") or 0
-        if (_zc_mk_coll > 0 and _zc_mk_cost == 0) or (_zc_st_coll > 0 and _zc_st_cost == 0):
+        # pt.262 — a stone cost only applies when the item HAS stone weight
+        # (explicit Stone Wt column, else gross − net > 0); gross == net → no stone.
+        _zc_st_wt = (f.get("stone_wt") or 0) or ((f.get("gross_wt") or 0) - (f.get("net_wt") or 0))
+        if (_zc_mk_coll > 0 and _zc_mk_cost == 0) or (_zc_st_coll > 0 and _zc_st_cost == 0 and _zc_st_wt > 0.005):
             issue_keys.append("zero_cost")
 
     info = {

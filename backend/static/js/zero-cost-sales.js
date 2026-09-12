@@ -12,7 +12,7 @@ async function zcRenderPanel(hostId) {
   var host = document.getElementById(hostId); if (!host) return;
   _zcState.host = hostId;
   host.innerHTML = '<div class="card" data-testid="zc-card"><h3 style="margin:0 0 4px;color:#7C2D12"><i class="fas fa-coins" style="margin-right:8px"></i>Cost-missing gold rows</h3>'
-    + '<p style="color:#666;font-size:13px;margin:0 0 10px">Gold sale rows that collected a making or stone charge but recorded <b>zero cost</b> — their profit is overstated until Finance enters the purchase cost. Type the cost and press Save; GP updates immediately across dashboards.</p>'
+    + '<p style="color:#666;font-size:13px;margin:0 0 10px">Gold sale rows that collected a making or stone charge but recorded <b>zero cost</b> — their profit is overstated until Finance enters the purchase cost. Type the cost and press Save; GP updates immediately across dashboards. A stone cost is only asked when the item has <b>stone weight</b> (Gross − Net); rows with a stone charge but no stone weight are greyed as <i>no stone wt</i> for review.</p>'
     + '<div id="zc-body"><div style="color:#888;font-size:13px" data-testid="zc-loading">Loading…</div></div></div>';
   await _zcLoad();
 }
@@ -34,13 +34,14 @@ function _zcHTML(d) {
   var all = d.total_all || 0;
   var overstated = groups.reduce(function (a, g) { return a + (g.overstated || 0); }, 0);
   var h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">';
-  h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>AED ' + _zcNum(overstated) + '</b>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
+  var anom = d.total_anomaly || 0;
+  h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>AED ' + _zcNum(overstated) + '</b>' : '') + (anom ? ' · <span data-testid="zc-anomaly-count" title="Stone charge collected but gross = net (no stone weight) — a stone cost cannot apply; shown greyed for review" style="color:#64748B"><b>' + anom + '</b> stone charge' + (anom === 1 ? '' : 's') + ' without stone wt (greyed)</span>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
   h += '<div style="display:flex;gap:6px">';
   h += '<button class="btn" onclick="_zcExport()" data-testid="zc-export" style="padding:4px 10px;font-size:11px;background:#1F2937;color:#fff"><i class="fas fa-file-csv" style="margin-right:4px"></i>Export CSV' + ((_zcState.branch || _zcState.month) ? ' (filtered)' : '') + '</button>';
   h += '<button class="btn" onclick="_zcLoad()" data-testid="zc-refresh" style="padding:4px 10px;font-size:11px;background:#E5E7EB;color:#111"><i class="fas fa-sync-alt" style="margin-right:4px"></i>Refresh</button></div></div>';
-  if (!all) { h += '<div data-testid="zc-empty" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:13px"><i class="fas fa-check-circle" style="margin-right:6px"></i>Every gold sale row has its purchase cost recorded.</div>'; return h; }
+  if (!all && !anom) { h += '<div data-testid="zc-empty" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:13px"><i class="fas fa-check-circle" style="margin-right:6px"></i>Every gold sale row has its purchase cost recorded.</div>'; return h; }
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" data-testid="zc-groups">';
-  h += '<button onclick="_zcFilter(\'\',\'\')" data-testid="zc-group-all" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;border:1.5px solid ' + (!_zcState.branch && !_zcState.month ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">All · ' + all + '</button>';
+  h += '<button onclick="_zcFilter(\'\',\'\')" data-testid="zc-group-all" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;border:1.5px solid ' + (!_zcState.branch && !_zcState.month ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">All · ' + all + (anom ? ' <span style="opacity:.7">(+' + anom + ')</span>' : '') + '</button>';
   groups.forEach(function (g, i) {
     var on = _zcState.branch === g.branch && _zcState.month === g.month;
     h += '<button onclick="_zcFilter(\'' + _zcEsc(g.branch) + '\',\'' + _zcEsc(g.month) + '\')" data-testid="zc-group-' + i + '" title="Overstated GP ≈ AED ' + _zcNum(g.overstated) + '" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;border:1.5px solid ' + (on ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">' + _zcEsc(g.branch) + ' · ' + _zcEsc(_zcMon(g.month)) + ' · ' + g.count + '</button>';
@@ -48,15 +49,16 @@ function _zcHTML(d) {
   h += '</div>';
   h += '<div style="max-height:480px;overflow:auto;border:1px solid #E5E7EB;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="zc-table"><thead><tr style="background:#FFF7ED;color:#7C2D12;text-align:left;position:sticky;top:0">'
     + '<th style="padding:7px 8px">Date</th><th style="padding:7px 8px">Branch</th><th style="padding:7px 8px">Invoice / item</th><th style="padding:7px 8px">Salesperson</th><th style="padding:7px 8px;text-align:right">Net</th>'
-    + '<th style="padding:7px 8px;text-align:right">Making coll.</th><th style="padding:7px 8px">Making cost</th><th style="padding:7px 8px;text-align:right">Stone coll.</th><th style="padding:7px 8px">Stone cost</th><th style="padding:7px 8px"></th></tr></thead><tbody>';
-  if (!rows.length) h += '<tr><td colspan="10" style="padding:14px;text-align:center;color:#94A3B8">No rows for this filter.</td></tr>';
+    + '<th style="padding:7px 8px;text-align:right">Making coll.</th><th style="padding:7px 8px">Making cost</th><th style="padding:7px 8px;text-align:right" title="Stone weight = explicit Stone Wt, else Gross − Net. Gross = Net means no stone.">Stone wt</th><th style="padding:7px 8px;text-align:right">Stone coll.</th><th style="padding:7px 8px">Stone cost</th><th style="padding:7px 8px"></th></tr></thead><tbody>';
+  if (!rows.length) h += '<tr><td colspan="11" style="padding:14px;text-align:center;color:#94A3B8">No rows for this filter.</td></tr>';
   rows.forEach(function (r, i) {
     var mkMissing = r.issue === 'making' || r.issue === 'both';
     var stMissing = r.issue === 'stone' || r.issue === 'both';
+    var anomalyOnly = r.issue === 'none';  // pt.262 — stone charge without stone weight, nothing to fix
     var inp = function (fld, missing, val, tid) {
       return '<input type="number" step="0.01" min="0" id="zc-' + fld + '-' + i + '" data-testid="' + tid + '" value="' + (missing ? '' : _zcEsc(val)) + '" placeholder="' + (missing ? 'enter' : '—') + '" ' + (missing ? '' : 'disabled') + ' style="width:92px;padding:4px 6px;border:1px solid ' + (missing ? '#F59E0B' : '#E5E7EB') + ';border-radius:5px;font-size:12px;background:' + (missing ? '#FFFBEB' : '#F8FAFC') + '">';
     };
-    h += '<tr data-testid="zc-row-' + i + '" style="border-top:1px solid #F1F5F9">'
+    h += '<tr data-testid="zc-row-' + i + '"' + (anomalyOnly ? ' data-anomaly="1"' : '') + ' style="border-top:1px solid #F1F5F9' + (anomalyOnly ? ';background:#F8FAFC;color:#94A3B8' : '') + '">'
       + '<td style="padding:6px 8px;white-space:nowrap">' + _zcEsc(_zcDmy(r.date)) + '</td>'
       + '<td style="padding:6px 8px">' + _zcEsc(r.branch || '—') + '</td>'
       + '<td style="padding:6px 8px"><b>' + _zcEsc(r.invoice_no || '—') + '</b><div style="font-size:10px;color:#64748B">' + _zcEsc(r.product || '') + (r.barcode ? ' · ' + _zcEsc(r.barcode) : '') + (r.purity ? ' · ' + _zcEsc(r.purity) : '') + '</div></td>'
@@ -64,9 +66,14 @@ function _zcHTML(d) {
       + '<td style="padding:6px 8px;text-align:right;font-weight:600">' + _zcNum(r.net_amount) + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.collected_making) + '</td>'
       + '<td style="padding:6px 8px">' + inp('mk', mkMissing, r.making_cost, 'zc-making-' + i) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:' + (r.has_stone ? '#475569' : '#94A3B8') + '" data-testid="zc-stone-wt-' + i + '">' + (r.has_stone ? _zcNum(r.stone_wt) + ' g' : '—') + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.stone_collected) + '</td>'
-      + '<td style="padding:6px 8px">' + inp('st', stMissing, r.stone_cost, 'zc-stone-' + i) + '</td>'
-      + '<td style="padding:6px 8px;white-space:nowrap"><button class="btn" onclick="_zcSave(' + i + ')" data-testid="zc-save-' + i + '" style="padding:4px 10px;font-size:11px;background:#7C2D12;color:#fff">Save</button><div id="zc-msg-' + i + '" style="font-size:10px;margin-top:3px"></div></td>'
+      + '<td style="padding:6px 8px">' + (r.stone_anomaly
+          ? '<span data-testid="zc-stone-nowt-' + i + '" title="Stone charge collected but gross = net — no stone weight, so no stone cost can be entered. Check the item in Jewelsteps." style="display:inline-block;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:700;background:#F1F5F9;color:#64748B;border:1px dashed #CBD5E1;white-space:nowrap">no stone wt</span>'
+          : inp('st', stMissing, r.stone_cost, 'zc-stone-' + i)) + '</td>'
+      + '<td style="padding:6px 8px;white-space:nowrap">' + (anomalyOnly
+          ? '<span data-testid="zc-review-' + i + '" style="font-size:10px;color:#94A3B8">review only</span>'
+          : '<button class="btn" onclick="_zcSave(' + i + ')" data-testid="zc-save-' + i + '" style="padding:4px 10px;font-size:11px;background:#7C2D12;color:#fff">Save</button>') + '<div id="zc-msg-' + i + '" style="font-size:10px;margin-top:3px"></div></td>'
       + '</tr>';
   });
   h += '</tbody></table></div>';

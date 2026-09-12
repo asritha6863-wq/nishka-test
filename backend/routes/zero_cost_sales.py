@@ -1,7 +1,12 @@
 """pt.252 — Zero-cost report: gold (GJW/GCGB) SALE rows that collected a
 making or stone charge but recorded ZERO cost — profit is overstated because
 the purchase cost is missing. Finance can list them per branch/month, export a
-CSV, or enter the missing cost inline (GP recalculates immediately)."""
+CSV, or enter the missing cost inline (GP recalculates immediately).
+
+pt.262 — a STONE cost only applies when the item has stone weight (explicit
+`stone_wt`, else gross − net; gross == net → no stone). Rows that collected a
+stone charge WITHOUT stone weight are an anomaly: kept visible (greyed, "no
+stone wt") but never asked for a stone cost."""
 import csv
 import io
 import logging
@@ -19,8 +24,10 @@ router = APIRouter(prefix="/api/sales/zero-cost", tags=["Zero-Cost Sales"])
 logger = logging.getLogger(__name__)
 SALES = "sales_invoices"
 GOLD = ["GJW", "GCGB"]
+STONE_WT_MIN = 0.005  # grams — below this gross == net (rounding)
 _PROJ = {"_id": 1, "invoice_no": 1, "date": 1, "branch": 1, "product": 1, "barcode": 1, "article_type": 1, "purity": 1,
-         "net_amount": 1, "gross_wt": 1, "collected_making": 1, "making_cost": 1, "stone_collected": 1, "stone_cost": 1,
+         "net_amount": 1, "gross_wt": 1, "net_wt": 1, "stone_wt": 1, "collected_making": 1, "making_cost": 1,
+         "stone_collected": 1, "stone_cost": 1,
          "sales_person": 1, "upload_batch_id": 1, "cost_fixed_at": 1, "cost_fixed_by": 1, "cost_fixed_from": 1}
 
 # Rows still missing a cost. Stone-only or making-only gaps both count.
@@ -33,10 +40,28 @@ _MATCH = {
 }
 
 
+def _stone_wt(r: dict) -> float:
+    """Explicit Stone Wt when the file had it, else gross − net (never negative)."""
+    sw = r.get("stone_wt")
+    if isinstance(sw, (int, float)) and sw > STONE_WT_MIN:
+        return round(float(sw), 3)
+    diff = float(r.get("gross_wt") or 0) - float(r.get("net_wt") or 0)
+    return round(diff, 3) if diff > STONE_WT_MIN else 0.0
+
+
+def _has_stone(r: dict) -> bool:
+    return _stone_wt(r) > 0
+
+
+def _stone_anomaly(r: dict) -> bool:
+    """Stone charge collected but the item has no stone weight."""
+    return (r.get("stone_collected") or 0) > 0 and not _has_stone(r)
+
+
 def _issue(r: dict) -> str:
     mk = (r.get("collected_making") or 0) > 0 and not (r.get("making_cost") or 0)
-    st = (r.get("stone_collected") or 0) > 0 and not (r.get("stone_cost") or 0)
-    return "both" if mk and st else ("making" if mk else "stone")
+    st = (r.get("stone_collected") or 0) > 0 and not (r.get("stone_cost") or 0) and _has_stone(r)
+    return "both" if mk and st else ("making" if mk else ("stone" if st else "none"))
 
 
 def _gp(r: dict) -> float:
@@ -46,7 +71,8 @@ def _gp(r: dict) -> float:
 def _ser(r: dict) -> dict:
     return {"id": str(r["_id"]), "invoice_no": r.get("invoice_no"), "date": r.get("date"), "branch": r.get("branch"),
             "product": r.get("product"), "barcode": r.get("barcode"), "article_type": r.get("article_type"), "purity": r.get("purity"),
-            "net_amount": round(float(r.get("net_amount") or 0), 2), "gross_wt": r.get("gross_wt"),
+            "net_amount": round(float(r.get("net_amount") or 0), 2), "gross_wt": r.get("gross_wt"), "net_wt": r.get("net_wt"),
+            "stone_wt": _stone_wt(r), "has_stone": _has_stone(r), "stone_anomaly": _stone_anomaly(r),
             "collected_making": round(float(r.get("collected_making") or 0), 2), "making_cost": round(float(r.get("making_cost") or 0), 2),
             "stone_collected": round(float(r.get("stone_collected") or 0), 2), "stone_cost": round(float(r.get("stone_cost") or 0), 2),
             "sales_person": r.get("sales_person"), "upload_batch_id": r.get("upload_batch_id"), "issue": _issue(r), "gp_now": _gp(r)}
@@ -70,19 +96,29 @@ async def list_zero_cost(request: Request, branch: str = Query(""), month: str =
     actor, allowed = await _scope(request)
     all_rows = await _fetch(allowed, "", "", batch_id)
     groups: dict = {}
+    fixable_all = 0
+    anomaly_all = 0
     for r in all_rows:
         k = (r.get("branch") or "?", (r.get("date") or "")[:7])
-        g = groups.setdefault(k, {"branch": k[0], "month": k[1], "count": 0, "net": 0.0, "overstated": 0.0})
-        g["count"] += 1
-        g["net"] += float(r.get("net_amount") or 0)
-        g["overstated"] += _gp(r)
+        g = groups.setdefault(k, {"branch": k[0], "month": k[1], "count": 0, "anomaly": 0, "net": 0.0, "overstated": 0.0})
+        if _issue(r) != "none":
+            g["count"] += 1
+            g["net"] += float(r.get("net_amount") or 0)
+            g["overstated"] += _gp(r)
+            fixable_all += 1
+        else:  # stone charge without stone weight — shown greyed, not counted as missing cost
+            g["anomaly"] += 1
+            anomaly_all += 1
     rows = all_rows
     if branch.strip():
         rows = [r for r in rows if normalize_branch(r.get("branch")) == normalize_branch(branch)]
     if month.strip():
         rows = [r for r in rows if (r.get("date") or "").startswith(month.strip())]
-    return {"rows": [_ser(r) for r in rows[:limit]], "total": len(rows), "total_all": len(all_rows),
-            "groups": sorted([{**g, "net": round(g["net"], 2), "overstated": round(g["overstated"], 2)} for g in groups.values()],
+    # fixable rows first, anomalies at the bottom of each list
+    rows = sorted(rows, key=lambda r: 1 if _issue(r) == "none" else 0)
+    return {"rows": [_ser(r) for r in rows[:limit]], "total": len(rows), "total_all": fixable_all, "total_anomaly": anomaly_all,
+            "groups": sorted([{**g, "net": round(g["net"], 2), "overstated": round(g["overstated"], 2)} for g in groups.values()
+                              if g["count"] or g["anomaly"]],
                              key=lambda g: (g["month"], g["branch"]), reverse=True),
             "allowed_branches": allowed}
 
@@ -93,12 +129,16 @@ async def export_zero_cost(request: Request, branch: str = Query(""), month: str
     rows = await _fetch(allowed, branch, month)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Date", "Branch", "Invoice", "Barcode", "Product", "Purity", "Salesperson", "Net (AED)", "Gross Wt", "Making Collected", "Making Cost", "Stone Collected", "Stone Cost", "Missing", "GP as recorded"])
+    w.writerow(["Date", "Branch", "Invoice", "Barcode", "Product", "Purity", "Salesperson", "Net (AED)", "Gross Wt", "Net Wt", "Stone Wt",
+                "Making Collected", "Making Cost", "Stone Collected", "Stone Cost", "Missing", "GP as recorded"])
     for r in rows:
         s = _ser(r)
         d = s["date"] or ""
+        missing = s["issue"] if s["issue"] != "none" else ""
+        if s["stone_anomaly"]:
+            missing = (missing + " · " if missing else "") + "stone charge without stone wt"
         w.writerow([f"{d[8:10]}/{d[5:7]}/{d[0:4]}" if len(d) >= 10 else d, s["branch"], s["invoice_no"], s["barcode"], s["product"], s["purity"], s["sales_person"],  # date-fmt-ok
-                    s["net_amount"], s["gross_wt"], s["collected_making"], s["making_cost"], s["stone_collected"], s["stone_cost"], s["issue"], s["gp_now"]])
+                    s["net_amount"], s["gross_wt"], s["net_wt"], s["stone_wt"], s["collected_making"], s["making_cost"], s["stone_collected"], s["stone_cost"], missing, s["gp_now"]])
     fname = f"zero_cost_rows_{(month or 'all').replace('-', '')}{('_' + branch.replace(' ', '_')) if branch else ''}.csv"
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
@@ -125,6 +165,8 @@ async def fix_zero_cost(request: Request, body: dict = Body(...)):
             raise HTTPException(status_code=400, detail=f"{fld} must be a number")
         if v < 0:
             raise HTTPException(status_code=400, detail=f"{fld} cannot be negative")
+        if fld == "stone_cost" and not _has_stone(row):
+            raise HTTPException(status_code=400, detail="This item has no stone weight (gross = net) — a stone cost cannot be entered")
         collected = float(row.get(coll) or 0)
         if collected > 0 and v > collected * 3:
             raise HTTPException(status_code=400, detail=f"{fld} AED {v:,.2f} is more than 3× the collected charge (AED {collected:,.2f}) — please re-check")
@@ -139,4 +181,5 @@ async def fix_zero_cost(request: Request, body: dict = Body(...)):
     after = {**row, **updates}
     await log_audit(employee_id=actor.get("employee_id", ""), action="sales_cost_fixed",
                     details=f"{row.get('invoice_no')} · {row.get('branch')} · {row.get('product') or ''}: " + ", ".join(f"{k} {before[k] or 0} → {v}" for k, v in updates.items()) + f" · GP {_gp(row):,.2f} → {_gp(after):,.2f}")
-    return {"success": True, "row": _ser(after), "gp_before": _gp(row), "gp_after": _gp(after), "still_missing": _issue(after) if ((after.get("collected_making") or 0) > 0 and not after.get("making_cost")) or ((after.get("stone_collected") or 0) > 0 and not after.get("stone_cost")) else None}
+    still = _issue(after)
+    return {"success": True, "row": _ser(after), "gp_before": _gp(row), "gp_after": _gp(after), "still_missing": still if still != "none" else None}
