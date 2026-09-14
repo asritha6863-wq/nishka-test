@@ -379,11 +379,8 @@ async def _run_delivery_audit(force: bool = False) -> dict:
     # counting them made every recipient look undelivered 45 min after each
     # send → a daily false "NOT confirmed" alert → leaders re-sent the report
     # → duplicate WhatsApp messages.
-    since_real = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({
-        "received_at": {"$gte": since_real},
-        "$or": [{"wamid": {"$nin": [None, ""]}}, {"status": {"$in": ["delivered", "read", "failed", "undelivered", "rejected"]}}],
-    })
+    from routes.whatsapp_engati import real_receipts_count
+    receipts_total = await real_receipts_count(30)
     if receipts_total == 0:
         if not force:
             await _mark_delivery_audited(day_key, "receipts_inactive")
@@ -864,16 +861,23 @@ async def recipients_status():
                 entry["delivery_status"] = "awaiting" if log else "not_sent"
         rows.append(entry)
 
-    # Webhook readiness — 0 receipts means ConnectPanels isn't posting callbacks yet.
-    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({})
-    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    # Webhook readiness — pt.267: only REAL provider callbacks count (our own
+    # seeded 'sent' rows and self-tests never do), so the setup box shows until
+    # ConnectPanels really posts a status.
+    from routes.whatsapp_engati import (real_receipts_count, last_real_receipt_at, webhook_public_url,
+                                        WEBHOOK_INBOX_COLLECTION, CONNECTPANELS_SETUP_STEPS)
+    receipts_total = await real_receipts_count(30)
     token = ((await get_engati_config()) or {}).get("webhook_token") or ""
-    webhook_url = (f"{base}/api/whatsapp/engati/delivery-webhook" + (f"?token={token}" if token else "")) if base else ""
+    webhook_url = webhook_public_url(token)
+    last_cb = await db[WEBHOOK_INBOX_COLLECTION].find_one({}, {"_id": 0, "received_at": 1, "parsed": 1, "test": 1, "token_ok": 1}, sort=[("received_at", -1)])
     return {
         "whatsapp_enabled": do_whatsapp,
         "recipients": rows,
         "receipts_total": receipts_total,
         "delivery_receipts_active": receipts_total > 0,
+        "last_real_receipt_at": await last_real_receipt_at(),
+        "webhook_last_callback": last_cb,
+        "webhook_setup_steps": CONNECTPANELS_SETUP_STEPS,
         "delivery_webhook_url": webhook_url,
         "delivery_alert": {
             "enabled": bool(cfg.get("delivery_alert_enabled", True)),

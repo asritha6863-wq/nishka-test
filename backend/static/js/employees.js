@@ -42,6 +42,7 @@ function _empSelPick(ev, id, val){
     else disp.value='';
   }
   if(l) l.style.display='none';
+  if(hidden){ try { hidden.dispatchEvent(new Event('change', { bubbles: true })); } catch(e){} }
 }
 // Keep an already-assigned (possibly resigned) person visible in the list.
 function _empPickList(all, selected){
@@ -245,6 +246,7 @@ async function renderUsers(c) {
     window._portalBranches = branches;
     window._portalDepts = depts;
     window._portalUsers = users;
+    window._allUsersCache = users;
     window._portalMasters = mastersData;
     // pt.224 — expiring-doc map (reuses /documents/expiring which honours the configured thresholds).
     let expMap = {};
@@ -316,7 +318,7 @@ async function renderUsers(c) {
       const _emailBadge = _noEmail ? ' <span class="no-email-badge" data-testid="no-email-badge-'+u.employee_id+'" title="No Official Email on file" style="display:inline-block;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-envelope" style="margin-right:3px"></i>No Email</span>' : '';
       const _passBadge = _expBadgePill(_pExp, 'Passport', 'fa-passport', u.employee_id);
       const _visaBadge = _expBadgePill(_vExp, 'Visa', 'fa-id-card', u.employee_id);
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      html += '<tr class="user-row" data-eid="'+u.employee_id+'" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
@@ -1884,6 +1886,7 @@ function _empExportBar(users) {
   h += '<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="Resigned / disabled staff are left out by default. Tick to add them on a separate Resigned sheet (Excel) / after the active list (PDF)."><input type="checkbox" id="emp-export-inactive" data-testid="export-include-inactive"> Include resigned/disabled</label>';
   h += '<span id="emp-list-count" data-testid="emp-list-count" style="display:none;font-size:12px;color:#7A1E38;font-weight:700"></span>';
   h += '<span style="flex:1"></span>';
+  h += '<button class="btn" onclick="_empOpenReassign()" data-testid="emp-reassign-manager-btn" id="emp-reassign-manager-btn" title="Move a whole team (or the filtered list) under a new reporting manager in one action" style="font-size:12px;background:#fff;color:#7A1E38;border:1px solid #F0D4DB;display:none"><i class="fas fa-people-arrows" style="margin-right:5px"></i>Reassign manager</button>';
   h += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
   h += '<span id="emp-salary-btns" data-testid="export-salary-group" style="display:none;gap:6px;align-items:center;border-left:1px solid #F0D4DB;padding-left:8px;margin-left:2px" title="Payroll-only export: salary, allowances, bank & IBAN (Finance HOD / HR / leadership)">';
@@ -1899,6 +1902,8 @@ async function _empLoadExportPerms() {
     var d = await r.json();
     var g = document.getElementById('emp-salary-btns');
     if (g && r.ok && d.can_salary) g.style.display = 'inline-flex';
+    var rb = document.getElementById('emp-reassign-manager-btn');
+    if (rb && r.ok && (d.can_reassign || currentUser.is_admin)) rb.style.display = 'inline-block';
     if (r.ok && d.can_export === false) ['export-employees-excel-btn', 'export-employees-pdf-btn'].forEach(function (t) {
       var b = document.querySelector('[data-testid="' + t + '"]'); if (b) b.style.display = 'none';
     });
@@ -1910,6 +1915,7 @@ async function _empLoadExportPerms() {
 var _empMissingVisaRows = [];
 var _empTypoRows = [];
 var _empProbationRows = [];
+var _empOverdueRows = [];
 function _empDqChip(testid, color, bg, border, countId, count, text, btnId, btnLabel, onclick) {
   return '<div data-testid="' + testid + '" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:' + bg + ';border:1px solid ' + border + ';border-radius:10px;padding:8px 12px;flex:1;min-width:280px">'
     + '<div style="flex:1;font-size:12.5px;color:' + color + '"><b data-testid="' + countId + '">' + count + '</b> ' + text + '</div>'
@@ -1925,7 +1931,10 @@ async function _empLoadMissingVisa() {
     _empMissingVisaRows = (d.missing_visa || {}).rows || [];
     _empTypoRows = (d.typo_emails || {}).rows || [];
     _empProbationRows = (d.probation_missing || {}).rows || [];
+    _empOverdueRows = (d.probation_overdue || {}).rows || [];
     var chips = [];
+    if (_empOverdueRows.length) chips.push(_empDqChip('emp-probation-overdue-banner', '#7C2D12', '#FFF7ED', '#FDBA74', 'emp-probation-overdue-count', _empOverdueRows.length,
+      'staff have <b>passed their probation end date</b> but are still on probation — confirm or extend them.', 'emp-probation-overdue-btn', 'Confirm / extend', '_empOpenOverdueProbation()'));
     if (_empMissingVisaRows.length) chips.push(_empDqChip('emp-visa-missing-banner', '#B45309', '#FFFBEB', '#FCD34D', 'emp-visa-missing-count', _empMissingVisaRows.length,
       'visit-visa staff have <b>no visa expiry</b> recorded — the 14 / 7-day alerts cannot run for them.', 'emp-visa-fill-btn', 'Fill visa dates', '_empOpenVisaFill()'));
     if (_empTypoRows.length) chips.push(_empDqChip('emp-typo-banner', '#B91C1C', '#FEF2F2', '#FECACA', 'emp-typo-count', _empTypoRows.length,
@@ -2349,4 +2358,155 @@ function _empVisaRuleError(prefix) {
   var st = ((document.getElementById(prefix + 'employment_category') || {}).value || '').toUpperCase();
   if (st === 'VISIT VISA' && t && t !== 'VISIT VISA') return 'Employment Status "Visit Visa" only applies when Employment Type is VISIT VISA — choose Probation or Confirmed.';
   return '';
+}
+
+// pt.267 — Overdue probations: confirm (status → CONFIRMED + confirmed date) or extend (new end date).
+function _empOpenOverdueProbation() {
+  var old = document.getElementById('emp-overdue-modal'); if (old) old.remove();
+  var rows = _empOverdueRows || [];
+  var ov = document.createElement('div');
+  ov.id = 'emp-overdue-modal'; ov.setAttribute('data-testid', 'emp-overdue-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  var body = rows.length ? rows.map(function (u) {
+    var id = 'emp-ovd-' + u.employee_id;
+    return '<tr data-testid="emp-overdue-row-' + u.employee_id + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:8px 10px;white-space:nowrap"><b>' + u.employee_id + '</b></td>'
+      + '<td style="padding:8px 10px">' + (u.name || '') + '<div style="font-size:11px;color:#6B7280">' + [u.designation, u.branch_id].filter(Boolean).join(' · ') + '</div></td>'
+      + '<td style="padding:8px 10px;white-space:nowrap">' + (u.date_of_joining ? fmtDate(u.date_of_joining) : '—') + '</td>'
+      + '<td style="padding:8px 10px;white-space:nowrap">' + fmtDate(u.probation_end_date) + '<div style="font-size:11px;color:#B91C1C;font-weight:700">' + u.days_overdue + ' day' + (u.days_overdue === 1 ? '' : 's') + ' overdue</div></td>'
+      + '<td style="padding:8px 10px"><select id="' + id + '_action" data-testid="' + id + '-action" onchange="_empOvdActionChanged(\'' + u.employee_id + '\')" style="padding:6px 8px;border:1px solid #F0D4DB;border-radius:6px;font-size:12px;background:#fff">'
+      + '<option value="">— leave —</option><option value="confirm">Confirm (passed probation)</option><option value="extend">Extend probation</option></select></td>'
+      + '<td style="padding:8px 10px;min-width:170px"><div id="' + id + '_confirm_wrap" style="display:none">' + _dateField(id + '_confirmed', u.probation_end_date, false) + '<div style="font-size:10px;color:#6B7280">Confirmed on</div></div>'
+      + '<div id="' + id + '_extend_wrap" style="display:none">' + _dateField(id + '_newend', '', true) + '<div style="font-size:10px;color:#6B7280">New end date</div></div></td>'
+      + '<td style="padding:8px 10px;font-size:11px" id="' + id + '_status" data-testid="' + id + '-status"></td></tr>';
+  }).join('') : '<tr><td colspan="7" style="padding:18px;text-align:center;color:#16A34A;font-weight:700">✓ Nobody is past their probation end date.</td></tr>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(1100px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #F0D4DB;flex-wrap:wrap">'
+    + '<div><div style="font-weight:800;color:#7C2D12">Probation end date passed — confirm or extend</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">Confirm sets Employment Status to <b>Confirmed</b> with the confirmed-on date (pre-filled with the probation end). Extend keeps Probation with a new end date (the 14 / 7-day alerts restart). Leave unknown ones untouched.</div></div>'
+    + '<div style="display:flex;gap:8px"><button class="btn" onclick="_empOvdSetAll(\'confirm\')" data-testid="emp-overdue-confirm-all" style="font-size:12px;background:#0F766E;color:#fff">Mark all: Confirm</button>'
+    + '<button class="btn btn-primary" onclick="_empSaveOverdueProbation()" data-testid="emp-overdue-save" style="font-size:12px">Save decisions</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-overdue-modal\').remove()" data-testid="emp-overdue-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div>'
+    + '<div style="overflow:auto;flex:1"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#FFF7ED;color:#7C2D12;font-size:11px;text-transform:uppercase;letter-spacing:0.4px">'
+    + '<th style="padding:8px 10px;text-align:left">ID</th><th style="padding:8px 10px;text-align:left">Employee</th><th style="padding:8px 10px;text-align:left">Joined</th><th style="padding:8px 10px;text-align:left">Probation end</th><th style="padding:8px 10px;text-align:left">Decision</th><th style="padding:8px 10px;text-align:left">Date</th><th style="padding:8px 10px"></th></tr></thead>'
+    + '<tbody data-testid="emp-overdue-table">' + body + '</tbody></table></div>'
+    + '<div id="emp-overdue-msg" data-testid="emp-overdue-msg" style="padding:10px 18px;border-top:1px solid #F0D4DB;font-size:12px;color:#475569;min-height:18px"></div></div>';
+  document.body.appendChild(ov);
+}
+function _empOvdActionChanged(eid) {
+  var id = 'emp-ovd-' + eid;
+  var v = (document.getElementById(id + '_action') || {}).value || '';
+  var c = document.getElementById(id + '_confirm_wrap'), x = document.getElementById(id + '_extend_wrap');
+  if (c) c.style.display = v === 'confirm' ? 'block' : 'none';
+  if (x) x.style.display = v === 'extend' ? 'block' : 'none';
+}
+function _empOvdSetAll(action) {
+  (_empOverdueRows || []).forEach(function (u) { var sel = document.getElementById('emp-ovd-' + u.employee_id + '_action'); if (sel && !sel.disabled) { sel.value = action; _empOvdActionChanged(u.employee_id); } });
+}
+async function _empSaveOverdueProbation() {
+  var items = [];
+  (_empOverdueRows || []).forEach(function (u) {
+    var id = 'emp-ovd-' + u.employee_id;
+    var action = (document.getElementById(id + '_action') || {}).value || '';
+    if (!action) return;
+    var it = { employee_id: u.employee_id, action: action };
+    if (action === 'confirm') it.confirmed_date = ((document.getElementById(id + '_confirmed') || {}).value || '').trim();
+    if (action === 'extend') it.new_end_date = ((document.getElementById(id + '_newend') || {}).value || '').trim();
+    items.push(it);
+  });
+  var msg = document.getElementById('emp-overdue-msg');
+  if (!items.length) { if (msg) msg.innerHTML = '<span style="color:#B45309">Choose Confirm or Extend for at least one employee.</span>'; return; }
+  var nC = items.filter(function (i) { return i.action === 'confirm'; }).length, nE = items.length - nC;
+  if (!confirm('Apply ' + (nC ? nC + ' confirmation' + (nC === 1 ? '' : 's') : '') + (nC && nE ? ' and ' : '') + (nE ? nE + ' extension' + (nE === 1 ? '' : 's') : '') + '?\n\nEach change is written to the audit log.')) return;
+  if (msg) msg.textContent = 'Saving…';
+  try {
+    var r = await fetch(API + '/employees/probation-decision', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    (d.rows || []).forEach(function (row) {
+      var st = document.getElementById('emp-ovd-' + row.employee_id + '_status');
+      if (st) st.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ ' + (row.action === 'confirm' ? 'confirmed · ' + fmtDate(row.confirmed_date) : 'extended to ' + fmtDate(row.probation_end_date)) + '</span>';
+      var sel = document.getElementById('emp-ovd-' + row.employee_id + '_action'); if (sel) sel.disabled = true;
+    });
+    (d.errors || []).forEach(function (e) { var st = document.getElementById('emp-ovd-' + e.employee_id + '_status'); if (st) st.innerHTML = '<span style="color:#DC2626">' + e.error + '</span>'; });
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">' + d.updated + ' saved</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' with errors</span>' : '') + ' · <b>' + d.remaining + '</b> still overdue.';
+    _empLoadMissingVisa();
+    if (d.updated && typeof renderPage === 'function') setTimeout(function () { renderPage('users'); }, 1500);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>'; }
+}
+
+// pt.267 — Bulk reassign manager: whole team of a manager (and/or the currently filtered list) → new manager.
+var _empMgrSummary = null;
+async function _empOpenReassign() {
+  var old = document.getElementById('emp-reassign-modal'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'emp-reassign-modal'; ov.setAttribute('data-testid', 'emp-reassign-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(820px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="padding:14px 18px;border-bottom:1px solid #F0D4DB"><div style="font-weight:800;color:#7A1E38">Reassign manager</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">Pick whose team moves and who the new reporting manager is. You get a preview before anything changes; every move is audit-logged.</div></div>'
+    + '<div style="padding:14px 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px">'
+    + '<div><label style="font-size:11px;font-weight:700;color:#7A1E38;text-transform:uppercase;letter-spacing:0.5px">Move the team of</label><select id="emp-reassign-from" data-testid="emp-reassign-from" onchange="_empReassignPreview()" style="width:100%;margin-top:4px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;background:#fff"><option value="">Loading managers…</option></select>'
+    + '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;margin-top:8px;cursor:pointer"><input type="checkbox" id="emp-reassign-use-filter" data-testid="emp-reassign-use-filter" onchange="_empReassignPreview()"> Also include the employees currently shown in the list (filters/search)</label></div>'
+    + '<div><label style="font-size:11px;font-weight:700;color:#7A1E38;text-transform:uppercase;letter-spacing:0.5px">New reporting manager</label><div style="margin-top:4px" data-testid="emp-reassign-to-wrap">' + _empSelectHTML('emp-reassign-to', (window._allUsersCache || []).filter(function (x) { return x.is_active !== false; }), '') + '</div></div></div>'
+    + '<div id="emp-reassign-preview" data-testid="emp-reassign-preview" style="padding:0 18px 12px;font-size:12px;color:#475569;max-height:40vh;overflow:auto"></div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid #F0D4DB"><span id="emp-reassign-msg" data-testid="emp-reassign-msg" style="font-size:12px;color:#475569"></span>'
+    + '<div style="display:flex;gap:8px"><button class="btn btn-primary" id="emp-reassign-apply" data-testid="emp-reassign-apply" onclick="_empApplyReassign()" disabled style="font-size:12px;opacity:.6">Move team</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-reassign-modal\').remove()" data-testid="emp-reassign-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div></div>';
+  document.body.appendChild(ov);
+  var toHidden = document.getElementById('emp-reassign-to'); if (toHidden) toHidden.addEventListener('change', _empReassignPreview);
+  try {
+    var r = await fetch(API + '/employees/managers-summary');
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _empMgrSummary = d;
+    var sel = document.getElementById('emp-reassign-from');
+    if (sel) sel.innerHTML = '<option value="">— choose a manager (team size) —</option>' + (d.managers || []).map(function (m) { return '<option value="' + m.employee_id + '">' + m.name + ' (' + m.employee_id + ') · ' + m.team_size + ' staff' + (m.active ? '' : ' · INACTIVE') + '</option>'; }).join('');
+  } catch (e) { var sel2 = document.getElementById('emp-reassign-from'); if (sel2) sel2.innerHTML = '<option value="">' + e.message + '</option>'; }
+}
+function _empVisibleIds() {
+  return Array.from(document.querySelectorAll('.user-row')).filter(function (r) { return r.style.display !== 'none'; }).map(function (r) { return r.dataset.eid || ''; }).filter(Boolean);
+}
+function _empReassignBody(dry) {
+  var from = (document.getElementById('emp-reassign-from') || {}).value || '';
+  var to = (document.getElementById('emp-reassign-to') || {}).value || '';
+  var useFilter = !!((document.getElementById('emp-reassign-use-filter') || {}).checked);
+  var body = { new_manager_id: to, dry_run: !!dry };
+  if (from) body.from_manager_id = from;
+  if (useFilter) body.employee_ids = _empVisibleIds();
+  return body;
+}
+async function _empReassignPreview() {
+  var pv = document.getElementById('emp-reassign-preview'), btn = document.getElementById('emp-reassign-apply');
+  var b = _empReassignBody(true);
+  if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
+  if (!b.new_manager_id || (!b.from_manager_id && !(b.employee_ids && b.employee_ids.length))) { if (pv) pv.innerHTML = '<span style="color:#9CA3AF">Choose a team and a new manager to preview.</span>'; return; }
+  if (pv) pv.textContent = 'Previewing…';
+  try {
+    var r = await fetch(API + '/employees/bulk-reassign-manager', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    var rows = d.rows || [];
+    if (pv) pv.innerHTML = '<div style="margin-bottom:6px"><b data-testid="emp-reassign-count">' + d.would_update + '</b> employee' + (d.would_update === 1 ? '' : 's') + ' will now report to <b>' + (d.new_manager.name || d.new_manager.employee_id) + '</b>' + (d.already_under_new_manager ? ' · ' + d.already_under_new_manager + ' already do' : '') + '</div>'
+      + (rows.length ? '<table style="width:100%;border-collapse:collapse;font-size:12px"><tbody>' + rows.slice(0, 200).map(function (t) { return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 6px"><b>' + t.employee_id + '</b></td><td style="padding:4px 6px">' + (t.name || '') + '</td><td style="padding:4px 6px;color:#6B7280">' + [t.designation, t.branch_id].filter(Boolean).join(' · ') + '</td><td style="padding:4px 6px;color:#9CA3AF">was: ' + (t.manager_id || '—') + '</td></tr>'; }).join('') + '</tbody></table>' : '');
+    if (btn && d.would_update > 0) { btn.disabled = false; btn.style.opacity = '1'; }
+  } catch (e) { if (pv) pv.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>'; }
+}
+async function _empApplyReassign() {
+  var b = _empReassignBody(false);
+  var cnt = document.querySelector('[data-testid="emp-reassign-count"]');
+  var n = cnt ? cnt.textContent : '?';
+  if (!confirm('Move ' + n + ' employee(s) under the new manager now?\n\nThis is written to the audit log.')) return;
+  var msg = document.getElementById('emp-reassign-msg');
+  if (msg) msg.textContent = 'Moving…';
+  try {
+    var r = await fetch(API + '/employees/bulk-reassign-manager', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ ' + d.updated + ' moved to ' + (d.new_manager.name || d.new_manager.employee_id) + '</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' failed</span>' : '');
+    var btn = document.getElementById('emp-reassign-apply'); if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
+    if (d.updated && typeof renderPage === 'function') setTimeout(function () { var m = document.getElementById('emp-reassign-modal'); if (m) m.remove(); renderPage('users'); }, 1800);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>'; }
 }

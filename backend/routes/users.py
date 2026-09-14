@@ -1888,7 +1888,12 @@ async def export_permissions(request: Request):
         or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
         or await verify_permission(actor["employee_id"], "employees", "export")
     )
-    return {"can_export": bool(can_export), "can_salary": await _can_salary_sheet(actor)}
+    can_hr_write = (
+        actor_rank(actor) >= 1000
+        or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
+        or await verify_permission(actor["employee_id"], "employees", "update")
+    )
+    return {"can_export": bool(can_export), "can_salary": await _can_salary_sheet(actor), "can_reassign": bool(can_hr_write)}
 
 
 # ── pt.264 — Fill Visa Dates: visit-visa staff with no visa expiry recorded ──
@@ -2014,9 +2019,11 @@ async def employee_data_quality(request: Request):
     visa = (await missing_visa_expiry(request))["rows"]
     typo = await _typo_email_rows()
     prob = await _probation_missing_rows()
+    overdue = await _probation_overdue_rows()
     return {"missing_visa": {"count": len(visa), "rows": visa}, "typo_emails": {"count": len(typo), "rows": typo},
             "probation_missing": {"count": len(prob), "rows": prob,
-                                  "fillable": len([r for r in prob if r["proposed_end"]])}}
+                                  "fillable": len([r for r in prob if r["proposed_end"]])},
+            "probation_overdue": {"count": len(overdue), "rows": overdue}}
 
 
 @router.post("/employees/fix-typo-emails")
@@ -2089,6 +2096,161 @@ async def backfill_probation(request: Request, body: dict = Body(default={})):
                         details=f"{r['employee_id']} ({r['name']}): probation end set to {p[8:10]}/{p[5:7]}/{p[0:4]} (joining + 6 months)")  # date-fmt-ok
         updated.append(r)
     return {"dry_run": False, "updated": len(updated), "rows": updated, "skipped": skipped, "remaining": len(await _probation_missing_rows())}
+
+
+# ── pt.267 — Overdue probations (Confirm / Extend) + Bulk reassign manager ──
+async def _probation_overdue_rows() -> list:
+    today = datetime.now(timezone.utc).date()
+    rows = []
+    q = {"is_active": {"$ne": False}, "employment_category": {"$regex": "^\\s*probation\\s*$", "$options": "i"},
+         "probation_end_date": {"$nin": [None, ""]}}
+    async for u in db.users.find(q, {**_DQ_PROJ, "probation_end_date": 1}).sort("probation_end_date", 1):
+        end = _iso_or_none(u.get("probation_end_date") or "")
+        if not end:
+            continue
+        try:
+            d = datetime.strptime(end, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if d >= today:
+            continue
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name", ""), "branch_id": u.get("branch_id", ""),
+                     "designation": u.get("designation", ""), "department": u.get("department", ""),
+                     "date_of_joining": _iso_or_none(u.get("date_of_joining") or "") or "", "probation_end_date": end,
+                     "days_overdue": (today - d).days})
+    return rows
+
+
+@router.post("/employees/probation-decision")
+async def probation_decision(request: Request, body: dict = Body(...)):
+    """{items:[{employee_id, action:'confirm'|'extend', confirmed_date?, new_end_date?}]}.
+    confirm → status CONFIRMED + confirmed_date (default = the probation end date);
+    extend  → new probation_end_date (must be after the current one)."""
+    actor = await _can_fill_visa(request)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="items[] is required")
+    updated, errors = [], []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for it in items:
+        eid = str((it or {}).get("employee_id") or "").strip()
+        action = str((it or {}).get("action") or "").strip().lower()
+        if not eid or action not in ("confirm", "extend"):
+            errors.append({"employee_id": eid, "error": "action must be 'confirm' or 'extend'"})
+            continue
+        existing = await db.users.find_one({"employee_id": eid}, {"_id": 0, "password": 0, "profile_picture": 0})
+        if not existing:
+            errors.append({"employee_id": eid, "error": "Employee not found"})
+            continue
+        cur_end = _iso_or_none(existing.get("probation_end_date") or "") or ""
+        if action == "confirm":
+            cd = _iso_or_none(str((it or {}).get("confirmed_date") or "")) or cur_end or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            try:
+                datetime.strptime(cd, "%Y-%m-%d")
+            except ValueError:
+                errors.append({"employee_id": eid, "error": "confirmed_date must be a real date (DD/MM/YYYY)"})
+                continue
+            data = {"employment_category": "CONFIRMED", "confirmed_date": cd}
+            detail = f"{eid} ({existing.get('name', '')}): probation CONFIRMED, confirmed on {cd[8:10]}/{cd[5:7]}/{cd[0:4]}"  # date-fmt-ok
+            act_name = "probation_confirmed"
+        else:
+            ne = _iso_or_none(str((it or {}).get("new_end_date") or ""))
+            if not ne:
+                errors.append({"employee_id": eid, "error": "new_end_date is required to extend (DD/MM/YYYY)"})
+                continue
+            try:
+                datetime.strptime(ne, "%Y-%m-%d")
+            except ValueError:
+                errors.append({"employee_id": eid, "error": f"'{it.get('new_end_date')}' is not a valid date"})
+                continue
+            if cur_end and ne <= cur_end:
+                errors.append({"employee_id": eid, "error": f"New end date must be after the current one ({cur_end[8:10]}/{cur_end[5:7]}/{cur_end[0:4]})"})  # date-fmt-ok
+                continue
+            data = {"probation_end_date": ne, "employment_category": "PROBATION"}
+            detail = f"{eid} ({existing.get('name', '')}): probation EXTENDED {cur_end or '—'} → {ne[8:10]}/{ne[5:7]}/{ne[0:4]}"  # date-fmt-ok
+            act_name = "probation_extended"
+        try:
+            await _gate_employee_write(request, eid, data)
+            _apply_visa_status_rules(data, existing)
+        except HTTPException as he:
+            errors.append({"employee_id": eid, "error": str(he.detail)})
+            continue
+        data["updated_at"] = now_iso
+        await db.users.update_one({"employee_id": eid}, {"$set": data})
+        invalidate_user_cache(eid)
+        await log_audit(employee_id=actor.get("employee_id", ""), action=act_name, details=detail)
+        updated.append({"employee_id": eid, "name": existing.get("name", ""), "action": action,
+                        "employment_category": data.get("employment_category"), "confirmed_date": data.get("confirmed_date"),
+                        "probation_end_date": data.get("probation_end_date", cur_end)})
+    return {"updated": len(updated), "rows": updated, "errors": errors, "remaining": len(await _probation_overdue_rows())}
+
+
+@router.get("/employees/managers-summary")
+async def managers_summary(request: Request):
+    """Every manager_id in use among active staff with their team size (for the bulk-reassign picker)."""
+    await _can_fill_visa(request)
+    counts: dict = {}
+    async for u in db.users.find({"is_active": {"$ne": False}, "manager_id": {"$nin": [None, ""]}}, {"_id": 0, "manager_id": 1}):
+        counts[u["manager_id"]] = counts.get(u["manager_id"], 0) + 1
+    people = {}
+    async for u in db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1}):
+        people[u["employee_id"]] = u
+    managers = []
+    for mid, n in counts.items():
+        p = people.get(mid) or {}
+        managers.append({"employee_id": mid, "name": p.get("name") or f"(inactive / unknown {mid})", "role": p.get("role", ""),
+                         "designation": p.get("designation", ""), "branch_id": p.get("branch_id", ""), "team_size": n,
+                         "active": bool(p)})
+    managers.sort(key=lambda m: (-m["team_size"], m["name"]))
+    return {"managers": managers, "unassigned": await db.users.count_documents({"is_active": {"$ne": False}, "$or": [{"manager_id": None}, {"manager_id": ""}, {"manager_id": {"$exists": False}}]})}
+
+
+@router.post("/employees/bulk-reassign-manager")
+async def bulk_reassign_manager(request: Request, body: dict = Body(...)):
+    """{new_manager_id, from_manager_id?, employee_ids?, dry_run?} → moves the whole team
+    of `from_manager_id` (and/or the listed employees) under `new_manager_id`."""
+    actor = await _can_fill_visa(request)
+    new_mgr = str(body.get("new_manager_id") or "").strip()
+    from_mgr = str(body.get("from_manager_id") or "").strip()
+    ids = body.get("employee_ids") if isinstance(body.get("employee_ids"), list) else []
+    ids = [str(x).strip() for x in ids if str(x).strip()]
+    dry_run = bool(body.get("dry_run"))
+    if not new_mgr:
+        raise HTTPException(status_code=400, detail="new_manager_id is required")
+    if not from_mgr and not ids:
+        raise HTTPException(status_code=400, detail="Give a from_manager_id (whole team) and/or employee_ids")
+    mgr = await db.users.find_one({"employee_id": new_mgr}, {"_id": 0, "employee_id": 1, "name": 1, "is_active": 1, "role": 1})
+    if not mgr or mgr.get("is_active") is False:
+        raise HTTPException(status_code=400, detail=f"New manager {new_mgr} is not an active employee")
+    q: dict = {"is_active": {"$ne": False}}
+    ors = []
+    if from_mgr:
+        ors.append({"manager_id": from_mgr})
+    if ids:
+        ors.append({"employee_id": {"$in": ids}})
+    q["$or"] = ors
+    team = await db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1, "manager_id": 1}).sort("employee_id", 1).to_list(2000)
+    team = [t for t in team if t["employee_id"] != new_mgr]  # nobody manages themselves
+    already = [t for t in team if t.get("manager_id") == new_mgr]
+    to_move = [t for t in team if t.get("manager_id") != new_mgr]
+    if dry_run:
+        return {"dry_run": True, "new_manager": mgr, "would_update": len(to_move), "rows": to_move, "already_under_new_manager": len(already)}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    moved, errors = [], []
+    for t in to_move:
+        try:
+            await _gate_employee_write(request, t["employee_id"], {"manager_id": new_mgr})
+        except HTTPException as he:
+            errors.append({"employee_id": t["employee_id"], "error": str(he.detail)})
+            continue
+        await db.users.update_one({"employee_id": t["employee_id"]}, {"$set": {"manager_id": new_mgr, "updated_at": now_iso}})
+        invalidate_user_cache(t["employee_id"])
+        moved.append({**t, "old_manager_id": t.get("manager_id"), "manager_id": new_mgr})
+    if moved:
+        await log_audit(employee_id=actor.get("employee_id", ""), action="bulk_manager_reassigned",
+                        details=f"{len(moved)} employee(s) moved to manager {new_mgr} ({mgr.get('name', '')})"
+                                + (f" from {from_mgr}" if from_mgr else "") + ": " + ", ".join(m["employee_id"] for m in moved[:60]) + (" …" if len(moved) > 60 else ""))
+    return {"dry_run": False, "updated": len(moved), "rows": moved, "errors": errors, "new_manager": mgr}
 
 
 @router.put("/employees/{employee_id}/full")

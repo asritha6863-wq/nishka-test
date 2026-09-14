@@ -25,9 +25,10 @@ object produced by the portal's "Broadcast > Message Templates > Generate cURL".
 Config lives in `notification_channels` (channel="whatsapp", provider="engati").
 """
 import logging
+import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any
 
 import httpx
@@ -386,15 +387,21 @@ _STATUS_RANK = {
 }
 
 
+_KNOWN_STATUSES = {"queued", "sent", "submitted", "accepted", "enqueued", "delivered", "read", "failed", "failure",
+                   "error", "undelivered", "undeliverable", "rejected", "delivery_failed"}
+
+
 def _normalize_status(raw_status: str) -> str:
-    s = (raw_status or "").strip().lower()
-    if s in ("submitted", "accepted", "enqueued"):
+    s = str(raw_status or "").strip().lower().replace("message_", "").replace("message ", "")
+    if s in ("submitted", "accepted", "enqueued", "queued_sent"):
         return "sent"
     if s in ("undeliverable", "undelivered"):
         return "undelivered"
-    if s in ("rejected", "failure", "error"):
+    if s in ("rejected", "failure", "error", "delivery_failed", "not_delivered", "notdelivered"):
         return "failed"
-    return s
+    if s in ("seen", "opened"):
+        return "read"
+    return s if s in _KNOWN_STATUSES or s in ("delivered", "read") else ""
 
 
 def _norm_wa_phone(p) -> str:
@@ -425,14 +432,36 @@ def _parse_status_timestamp(ts) -> datetime:
         return datetime.now(timezone.utc)
 
 
-def _extract_status_events(body: Any) -> list:
-    """Extract delivery-status events from whatever shape Engati/Meta posts.
+_PHONE_KEYS = ("recipient_id", "to", "recipient", "phone", "phoneNumber", "phone_number", "msisdn", "wa_id", "number",
+               "recipient_phone", "recipientPhone", "mobile", "mobileNumber", "contact", "customerPhone", "customer_phone",
+               "userId", "user_id", "from", "destination", "waId")
+_STATUS_KEYS = ("status", "deliveryStatus", "delivery_status", "messageStatus", "message_status", "status_type",
+                "statusType", "event", "eventType", "event_type", "type")
+_ID_KEYS = ("id", "messageId", "message_id", "wamid", "waMessageId", "wa_message_id", "msgId", "msg_id", "broadcastId")
+_TS_KEYS = ("timestamp", "time", "statusTimestamp", "status_timestamp", "updatedAt", "updated_at", "eventTime", "event_time", "sentAt", "deliveredAt", "readAt")
+_WRAPPER_KEYS = ("data", "payload", "message", "body", "result", "event", "statusUpdate", "status_update", "delivery")
 
-    Supports the canonical Meta Cloud webhook shape
-    (entry[].changes[].value.statuses[]), a top-level {"statuses":[...]}, and
-    generic flat payloads ({"to"/"phone"/"recipient", "status", "messageId"}).
+
+def _first(obj: dict, keys: tuple):
+    for k in keys:
+        v = obj.get(k)
+        if v not in (None, "", [], {}):
+            return v
+    return None
+
+
+def _extract_status_events(body: Any) -> list:
+    """Extract delivery-status events from whatever shape Engati / ConnectPanels /
+    Meta posts. Supports the canonical Meta Cloud shape
+    (entry[].changes[].value.statuses[]), top-level or wrapped {"statuses":[...]},
+    a bare JSON array of events, wrapper objects (data / payload / statusUpdate …)
+    and generic flat payloads with many key aliases (pt.267).
     Returns [{phone, status, wamid, status_at, error}]."""
     events: list = []
+    if isinstance(body, list):  # a batch of events
+        for item in body:
+            events.extend(_extract_status_events(item))
+        return events
 
     def _add(phone, status, wamid, ts, error):
         ph = _norm_wa_phone(phone)
@@ -472,32 +501,57 @@ def _extract_status_events(body: Any) -> list:
         if events:
             return events
 
-    # 2) Top-level statuses[]
-    if isinstance(body.get("statuses"), list):
-        for st in body["statuses"]:
-            _add(st.get("recipient_id") or st.get("to") or st.get("phone") or st.get("phoneNumber"),
-                 st.get("status") or st.get("deliveryStatus"),
-                 st.get("id") or st.get("messageId") or st.get("wamid"),
-                 st.get("timestamp") or st.get("time"), _err_from(st))
+    # 2) Top-level (or wrapped) statuses[] / events[] / messages[]
+    for list_key in ("statuses", "events", "messages", "results", "rows", "records"):
+        lst = body.get(list_key)
+        if isinstance(lst, list) and lst and all(isinstance(x, dict) for x in lst):
+            for st in lst:
+                ph = _first(st, _PHONE_KEYS) or _first(body, _PHONE_KEYS)
+                stt = _first(st, _STATUS_KEYS)
+                if isinstance(stt, str) and stt.strip().lower() not in _KNOWN_STATUSES:
+                    stt = _first({k: v for k, v in st.items() if k != "type"}, _STATUS_KEYS)
+                _add(ph, stt, _first(st, _ID_KEYS), _first(st, _TS_KEYS), _err_from(st))
+            if events:
+                return events
+
+    # 3) Generic flat payload (single event) — scan common key names
+    phone = _first(body, _PHONE_KEYS)
+    if isinstance(phone, dict):  # Connectly-style {"recipient": {"id": "+971…"}}
+        phone = _first(phone, ("id", "phone", "number", "waId", "wa_id"))
+    status = _first(body, _STATUS_KEYS)
+    if isinstance(status, dict):  # {"status": {"status": "delivered", "id": …}}
+        status = _first(status, ("status", "state", "value"))
+    inner_su = _first(body, ("statusUpdate", "status_update", "delivery"))
+    if not isinstance(inner_su, dict):
+        inner_su = None
+    if status is None and inner_su:
+        # {"recipient": {...}, "statusUpdate": {"status": "delivered", "id": …}} — status lives in the sibling dict
+        status = _first(inner_su, ("status", "state", "value"))
+    elif isinstance(status, str) and status.strip().lower() not in _KNOWN_STATUSES:
+        # 'type'/'event' was a topic name (e.g. "delivery_status") — look for the real status elsewhere
+        status = _first(inner_su, ("status", "state", "value")) if inner_su else _first({k: v for k, v in body.items() if k not in ("type", "event", "eventType", "event_type")}, _STATUS_KEYS)
+    wamid = _first(body, _ID_KEYS)
+    if inner_su:
+        wamid = _first(inner_su, _ID_KEYS) or wamid
+    ts = _first(body, _TS_KEYS) or (_first(inner_su, _TS_KEYS) if inner_su else None)
+    if phone and isinstance(status, str):
+        _add(phone, status, wamid, ts, _err_from(body) or (_err_from(inner_su) if inner_su else None))
         if events:
             return events
 
-    # 3) Generic flat payload (single event) — scan common key names
-    phone = (body.get("recipient_id") or body.get("to") or body.get("recipient")
-             or body.get("phone") or body.get("phoneNumber") or body.get("msisdn")
-             or body.get("wa_id") or body.get("number"))
-    status = (body.get("status") or body.get("deliveryStatus") or body.get("messageStatus")
-              or body.get("event") or body.get("eventType"))
-    wamid = (body.get("id") or body.get("messageId") or body.get("message_id")
-             or body.get("wamid") or body.get("waMessageId"))
-    ts = body.get("timestamp") or body.get("time") or body.get("statusTimestamp")
-    if phone and status:
-        _add(phone, status, wamid, ts, _err_from(body))
+    # 4) Wrapper objects → recurse once
+    for wk in _WRAPPER_KEYS:
+        inner = body.get(wk)
+        if isinstance(inner, (dict, list)):
+            events.extend(_extract_status_events(inner))
+            if events:
+                return events
     return events
 
 
-async def record_delivery_status(event: dict):
-    """Persist one delivery-status event (idempotent on (phone, wamid, status))."""
+async def record_delivery_status(event: dict, source: str = "seed", test: bool = False):
+    """Persist one delivery-status event (idempotent on (phone, wamid, status)).
+    source: 'seed' (our own baseline 'sent' row) | 'webhook' (real provider callback)."""
     doc = {
         "phone": event["phone"],
         "wamid": event.get("wamid"),
@@ -506,9 +560,43 @@ async def record_delivery_status(event: dict):
         "error": event.get("error"),
         "status_at": event["status_at"].isoformat(),
         "received_at": datetime.now(timezone.utc).isoformat(),
+        "source": source,
+        "test": bool(test),
     }
     key = {"phone": doc["phone"], "wamid": doc["wamid"], "status": doc["status"]}
     await db[DELIVERY_RECEIPTS_COLLECTION].update_one(key, {"$set": doc}, upsert=True)
+
+
+WEBHOOK_INBOX_COLLECTION = "whatsapp_webhook_inbox"
+_REAL_RECEIPT_Q = {"test": {"$ne": True}, "phone": {"$not": {"$regex": "971500000000$"}},
+                   "$and": [{"$or": [{"wamid": None}, {"wamid": {"$not": {"$regex": "^selftest-"}}}]},
+                            {"$or": [{"source": "webhook"}, {"wamid": {"$nin": [None, ""]}},
+                                     {"status": {"$in": ["delivered", "read", "failed", "undelivered", "rejected"]}}]}]}
+
+
+async def real_receipts_count(days: int = 30) -> int:
+    """Provider callbacks that actually arrived (never our own seeded 'sent' rows, never self-tests)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({**_REAL_RECEIPT_Q, "received_at": {"$gte": since}})
+
+
+async def last_real_receipt_at() -> Optional[str]:
+    doc = await db[DELIVERY_RECEIPTS_COLLECTION].find_one(_REAL_RECEIPT_Q, {"_id": 0, "received_at": 1}, sort=[("received_at", -1)])
+    return (doc or {}).get("received_at")
+
+
+def webhook_public_url(token: str = "") -> str:
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    return (f"{base}/api/whatsapp/engati/delivery-webhook" + (f"?token={token}" if token else "")) if base else ""
+
+
+CONNECTPANELS_SETUP_STEPS = [
+    "Log in to app.connectpanels.com (Engati) with the Nishka account.",
+    "Left menu → Configure → Deployment → WhatsApp (the deployed +971 54 704 7726 number).",
+    "Find the “Status Webhook” (message-status callback) field and paste the URL below — keep the ?token=… part.",
+    "Optional: add a custom header X-Webhook-Token with the same token instead of the query string.",
+    "Save. Then press “Test webhook” here — if the test shows up in the inbox below, the URL is reachable; the next Daily Sales report will show ✓✓ delivered / read per leader.",
+]
 
 
 async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -> Optional[dict]:
@@ -517,7 +605,7 @@ async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -
     delivered/read does 'failed' win (so an accepted-but-undelivered send is never
     hidden by an earlier 'sent'); otherwise the highest-rank status."""
     ph = _norm_wa_phone(phone)
-    q: Dict[str, Any] = {"phone": ph}
+    q: Dict[str, Any] = {"phone": ph, "test": {"$ne": True}}
     if since_iso:
         q["received_at"] = {"$gte": since_iso}
     docs = await db[DELIVERY_RECEIPTS_COLLECTION].find(q, {"_id": 0}).to_list(200)
@@ -556,21 +644,103 @@ async def delivery_webhook(request: Request):
     status event, and ALWAYS return 200 fast (webhook best practice)."""
     cfg = await get_engati_config()
     token_required = (cfg or {}).get("webhook_token")
-    if token_required and request.query_params.get("token") != token_required:
+    auth_hdr = request.headers.get("authorization") or ""
+    presented = (request.query_params.get("token") or request.headers.get("x-webhook-token")
+                 or (auth_hdr[7:] if auth_hdr.lower().startswith("bearer ") else "") or "")
+    token_ok = (not token_required) or (presented == token_required)
+    raw_text = ""
+    body: Any = None
+    try:
+        raw_bytes = await request.body()
+        raw_text = raw_bytes.decode("utf-8", "replace")[:6000]
+        body = json.loads(raw_text) if raw_text.strip() else None
+    except Exception:
+        body = None
+    events = _extract_status_events(body) if token_ok and body is not None else []
+    is_test = isinstance(body, dict) and bool(body.get("nishka_selftest"))
+    # pt.267 — keep every callback (even unparsed / bad-token) so the payload
+    # shape can be tuned without server logs.
+    try:
+        await db[WEBHOOK_INBOX_COLLECTION].insert_one({
+            "received_at": datetime.now(timezone.utc).isoformat(),
+            "ip": (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "") or "").split(",")[0].strip(),
+            "user_agent": (request.headers.get("user-agent") or "")[:200],
+            "content_type": (request.headers.get("content-type") or "")[:80],
+            "token_ok": token_ok, "test": is_test, "parsed": len(events),
+            "statuses": [{"phone": e["phone"][:5] + "…" + e["phone"][-3:], "status": e["status"], "wamid": e.get("wamid")} for e in events[:20]],
+            "raw": raw_text[:3000],
+        })
+        cnt = await db[WEBHOOK_INBOX_COLLECTION].estimated_document_count()
+        if cnt > 400:
+            old_docs = await db[WEBHOOK_INBOX_COLLECTION].find({}, {"_id": 1}).sort("received_at", 1).limit(cnt - 300).to_list(200)
+            if old_docs:
+                await db[WEBHOOK_INBOX_COLLECTION].delete_many({"_id": {"$in": [d["_id"] for d in old_docs]}})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[engati] webhook inbox write failed: %s", e)
+    if not token_ok:
         logger.warning("[engati] delivery-webhook rejected: bad/missing token")
         return {"ok": True}  # don't reveal; ignore
-    try:
-        body = await request.json()
-    except Exception:
-        return {"ok": True, "stored": 0}
-    events = _extract_status_events(body)
     if not events:
-        logger.info("[engati] delivery-webhook: unrecognized payload (logged for parser tuning): %s",
-                    str(body)[:600])
+        logger.info("[engati] delivery-webhook: unrecognized payload (kept in inbox for parser tuning): %s", raw_text[:600])
         return {"ok": True, "stored": 0}
     for ev in events:
         try:
-            await record_delivery_status(ev)
+            await record_delivery_status(ev, source="webhook", test=is_test)
         except Exception as e:  # noqa: BLE001
             logger.warning("[engati] record_delivery_status failed: %s", e)
     return {"ok": True, "stored": len(events)}
+
+
+@router.get("/engati/webhook-inbox")
+async def webhook_inbox(request: Request, limit: int = 15):
+    """pt.267 — admin view of the last provider callbacks + wiring status."""
+    actor = getattr(request.state, "auth_user", None) or {}
+    if not await _engati_can_edit(actor.get("employee_id") or ""):
+        raise HTTPException(status_code=403, detail="Only WhatsApp administrators can view the webhook inbox")
+    cfg = await get_engati_config() or {}
+    rows = await db[WEBHOOK_INBOX_COLLECTION].find({}, {"_id": 0, "raw": 0}).sort("received_at", -1).limit(max(1, min(limit, 100))).to_list(100)
+    total = await db[WEBHOOK_INBOX_COLLECTION].estimated_document_count()
+    last = rows[0]["received_at"] if rows else None
+    last_real = None
+    for r in rows:
+        if r.get("parsed") and not r.get("test") and r.get("token_ok"):
+            last_real = r["received_at"]
+            break
+    return {"webhook_url": webhook_public_url(cfg.get("webhook_token") or ""), "token_configured": bool(cfg.get("webhook_token")),
+            "public_base_set": bool(os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL")),
+            "setup_steps": CONNECTPANELS_SETUP_STEPS,
+            "total_callbacks": total, "last_callback_at": last, "last_real_callback_at": last_real,
+            "real_receipts_30d": await real_receipts_count(30), "last_real_receipt_at": await last_real_receipt_at(),
+            "rows": rows}
+
+
+@router.post("/engati/webhook-selftest")
+async def webhook_selftest(request: Request):
+    """pt.267 — POST a synthetic Meta-shaped 'delivered' status to our OWN public
+    webhook URL (with the token) to prove the URL ConnectPanels will call is
+    reachable end-to-end. Marked nishka_selftest so it never counts as a real receipt."""
+    actor = getattr(request.state, "auth_user", None) or {}
+    if not await _engati_can_edit(actor.get("employee_id") or ""):
+        raise HTTPException(status_code=403, detail="Only WhatsApp administrators can run the webhook self-test")
+    cfg = await get_engati_config() or {}
+    url = webhook_public_url(cfg.get("webhook_token") or "")
+    if not url:
+        raise HTTPException(status_code=400, detail="PUBLIC_BASE_URL is not set on the server — the webhook URL cannot be built")
+    payload = {"nishka_selftest": True, "object": "whatsapp_business_account",
+               "entry": [{"changes": [{"value": {"statuses": [{"id": f"selftest-{int(datetime.now(timezone.utc).timestamp())}",
+                                                                "recipient_id": "971500000000", "status": "delivered",
+                                                                "timestamp": str(int(datetime.now(timezone.utc).timestamp()))}]}}]}]}
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(url, json=payload, headers={"User-Agent": "NishkaOne-webhook-selftest"})
+        ok = r.status_code == 200
+        try:
+            j = r.json()
+        except Exception:
+            j = {}
+        return {"success": ok and int(j.get("stored") or 0) >= 1, "http_status": r.status_code, "response": j, "url_tested": url.split("?")[0],
+                "message": ("Webhook reachable — a test 'delivered' status was accepted and parsed. Paste the URL in ConnectPanels → Status Webhook."
+                            if ok and int(j.get("stored") or 0) >= 1 else f"Endpoint answered HTTP {r.status_code} but did not store the test status — check the token / PUBLIC_BASE_URL.")}
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "http_status": 0, "url_tested": url.split("?")[0], "message": f"Could not reach {url.split('?')[0]}: {e}"}

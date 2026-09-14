@@ -1020,11 +1020,27 @@ async function _esCheckRecipients() {
     let rows = (d.recipients || []).filter(function (x) { return x.whatsapp_target; });
     let h = '<div style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
     h += '<div style="font-weight:700;color:#0F172A;font-size:12px;margin-bottom:6px">WhatsApp recipient delivery (' + rows.length + ')</div>';
+    var lastCb = d.webhook_last_callback;
+    var cbLine = lastCb
+      ? ('Last callback: <b>' + fmtDateTime(lastCb.received_at) + '</b>' + (lastCb.test ? ' (self-test)' : '') + (lastCb.token_ok === false ? ' <span style="color:#DC2626">— rejected: wrong token</span>' : (lastCb.parsed ? ' — parsed ' + lastCb.parsed + ' status(es)' : ' <span style="color:#DC2626">— payload not recognised (see inbox)</span>')))
+      : 'Last callback: <b>never</b> — ConnectPanels has not called this URL yet.';
     if (!d.delivery_receipts_active) {
-      h += '<div style="font-size:11px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:6px 8px;margin-bottom:8px">'
-        + '⚠ True ✓✓ delivered/read status is <b>not flowing yet</b>. "Sent (accepted)" only means Engati accepted the broadcast — not that it reached the phone. '
-        + 'To turn this on, paste this URL in ConnectPanels → Developer/Webhook as the <b>message-status callback</b>:<br>'
-        + '<code data-testid="es-webhook-url" style="font-size:10px;word-break:break-all;color:#374151">' + (d.delivery_webhook_url || '(set PUBLIC_BASE_URL)') + '</code></div>';
+      var steps = (d.webhook_setup_steps || []).map(function (st, i) { return '<li style="margin:2px 0">' + st + '</li>'; }).join('');
+      h += '<div data-testid="es-webhook-setup" style="font-size:11px;color:#92400E;background:#FEF3C7;border-radius:6px;padding:8px 10px;margin-bottom:8px">'
+        + '<div style="font-weight:700;margin-bottom:4px">⚠ True ✓✓ delivered / read ticks are <b>not flowing yet</b></div>'
+        + '"Sent (accepted)" only means Engati accepted the broadcast — not that it reached the phone. Wire the status webhook once and every leader below gets real ticks:'
+        + '<ol style="margin:6px 0 6px 18px;padding:0">' + steps + '</ol>'
+        + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><code data-testid="es-webhook-url" style="flex:1;font-size:10px;word-break:break-all;color:#374151;background:#fff;padding:4px 6px;border-radius:4px">' + (d.delivery_webhook_url || '(set PUBLIC_BASE_URL on the server)') + '</code>'
+        + '<button onclick="_esCopyWebhookUrl()" data-testid="es-copy-webhook-url" style="padding:3px 10px;background:#0F172A;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Copy URL</button></div>'
+        + '<div data-testid="es-webhook-last-callback" style="margin-top:6px;color:#78350F">' + cbLine + '</div>'
+        + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">'
+        + '<button onclick="_esWebhookSelftest()" data-testid="es-webhook-selftest" style="padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Test webhook</button>'
+        + '<button onclick="_esWebhookInbox()" data-testid="es-webhook-inbox-btn" style="padding:3px 10px;background:#6B7280;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">View inbox</button>'
+        + '<span id="es-webhook-test-result" data-testid="es-webhook-test-result" style="font-size:11px"></span></div>'
+        + '<div id="es-webhook-inbox" style="margin-top:6px"></div></div>';
+    } else {
+      h += '<div data-testid="es-webhook-live" style="font-size:11px;color:#065F46;background:#ECFDF5;border-radius:6px;padding:6px 8px;margin-bottom:8px">✓ Delivery receipts are flowing (' + d.receipts_total + ' real callback' + (d.receipts_total === 1 ? '' : 's') + ' in 30 days · last ' + (d.last_real_receipt_at ? fmtDateTime(d.last_real_receipt_at) : '—') + '). ' + cbLine
+        + ' <button onclick="_esWebhookInbox()" data-testid="es-webhook-inbox-btn" style="margin-left:6px;padding:2px 8px;background:#6B7280;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">View inbox</button><div id="es-webhook-inbox" style="margin-top:6px"></div></div>';
     }
     h += '<table style="width:100%;border-collapse:collapse;font-size:11px" data-testid="es-recipients-table">'
       + '<tr style="background:#0F172A;color:#fff"><th style="padding:5px 8px;text-align:left">Name</th>'
@@ -1060,6 +1076,47 @@ async function _esCheckRecipients() {
   } catch (e) {
     box.innerHTML = '<span style="color:#DC2626;font-size:12px">Could not load recipient status: ' + e.message + '</span>';
   }
+}
+
+// pt.267 — webhook wiring helpers
+function _esCopyWebhookUrl() {
+  var el = document.querySelector('[data-testid="es-webhook-url"]');
+  var txt = el ? el.textContent.trim() : '';
+  if (!txt || txt.indexOf('http') !== 0) { alert('The server has no PUBLIC_BASE_URL set — cannot build the webhook URL.'); return; }
+  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { alert('Webhook URL copied — paste it into ConnectPanels → Configure → Deployment → WhatsApp → Status Webhook.'); })
+    .catch(function () { prompt('Copy this webhook URL:', txt); });
+}
+async function _esWebhookSelftest() {
+  var out = document.getElementById('es-webhook-test-result');
+  if (out) out.innerHTML = '<span style="color:#6B7280">Testing…</span>';
+  try {
+    var r = await fetch(API + '/whatsapp/engati/webhook-selftest', { method: 'POST' });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (out) out.innerHTML = '<span style="color:' + (d.success ? '#059669' : '#DC2626') + ';font-weight:600">' + (d.success ? '✓ ' : '✗ ') + d.message + '</span>';
+    _esWebhookInbox();
+  } catch (e) { if (out) out.innerHTML = '<span style="color:#DC2626">Test failed: ' + e.message + '</span>'; }
+}
+async function _esWebhookInbox() {
+  var box = document.getElementById('es-webhook-inbox');
+  if (!box) return;
+  box.innerHTML = '<span style="color:#6B7280">Loading inbox…</span>';
+  try {
+    var r = await fetch(API + '/whatsapp/engati/webhook-inbox?limit=10');
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (!d.rows || !d.rows.length) { box.innerHTML = '<div data-testid="es-webhook-inbox-empty" style="color:#6B7280">Inbox empty — no callback has reached this server yet.</div>'; return; }
+    var h = '<table data-testid="es-webhook-inbox-table" style="width:100%;border-collapse:collapse;font-size:10.5px;background:#fff"><tr style="background:#374151;color:#fff"><th style="padding:3px 6px;text-align:left">Received</th><th style="padding:3px 6px;text-align:left">From</th><th style="padding:3px 6px;text-align:left">Token</th><th style="padding:3px 6px;text-align:left">Parsed</th><th style="padding:3px 6px;text-align:left">Statuses</th></tr>';
+    d.rows.forEach(function (x, i) {
+      h += '<tr style="background:' + (i % 2 ? '#F9FAFB' : '#fff') + '"><td style="padding:3px 6px;white-space:nowrap">' + fmtDateTime(x.received_at) + (x.test ? ' <span style="color:#0EA5E9">(test)</span>' : '') + '</td>'
+        + '<td style="padding:3px 6px;font-family:monospace">' + (x.ip || '') + '</td>'
+        + '<td style="padding:3px 6px;color:' + (x.token_ok ? '#059669' : '#DC2626') + '">' + (x.token_ok ? 'ok' : 'rejected') + '</td>'
+        + '<td style="padding:3px 6px">' + (x.parsed || 0) + '</td>'
+        + '<td style="padding:3px 6px">' + ((x.statuses || []).map(function (st) { return st.phone + ' ' + st.status; }).join(', ') || '<span style="color:#DC2626">not recognised</span>') + '</td></tr>';
+    });
+    h += '</table>';
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>'; }
 }
 
 async function _esRunDeliveryAudit() {
