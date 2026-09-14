@@ -276,6 +276,7 @@ async function renderUsers(c) {
     if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
     if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
+    html += '<div id="emp-visa-missing-slot"></div>';
     html += _empExportBar(users);
 
     // Status filter tabs
@@ -1887,6 +1888,84 @@ async function _empLoadExportPerms() {
       var b = document.querySelector('[data-testid="' + t + '"]'); if (b) b.style.display = 'none';
     });
   } catch (e) {}
+  _empLoadMissingVisa();
+}
+
+// pt.264 — Fill Visa Dates: visit-visa staff with no visa expiry → banner + one modal.
+var _empMissingVisaRows = [];
+async function _empLoadMissingVisa() {
+  var slot = document.getElementById('emp-visa-missing-slot');
+  if (!slot) return;
+  try {
+    var r = await fetch(API + '/employees/missing-visa-expiry');
+    if (!r.ok) { slot.innerHTML = ''; return; }
+    var d = await r.json();
+    _empMissingVisaRows = d.rows || [];
+    if (!_empMissingVisaRows.length) { slot.innerHTML = ''; return; }
+    slot.innerHTML = '<div data-testid="emp-visa-missing-banner" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FFFBEB;border:1px solid #FCD34D;border-radius:10px;padding:10px 14px;margin-bottom:12px">'
+      + '<span style="font-size:18px">⚠</span>'
+      + '<div style="flex:1;font-size:13px;color:#92400E"><b data-testid="emp-visa-missing-count">' + _empMissingVisaRows.length + '</b> visit-visa staff have <b>no visa expiry</b> recorded — the 14 / 7-day expiry alerts cannot run for them.</div>'
+      + '<button class="btn" onclick="_empOpenVisaFill()" data-testid="emp-visa-fill-btn" style="font-size:12px;background:#B45309;color:#fff">Fill visa dates</button></div>';
+  } catch (e) { slot.innerHTML = ''; }
+}
+function _empOpenVisaFill() {
+  var old = document.getElementById('emp-visa-fill-modal'); if (old) old.remove();
+  var rows = _empMissingVisaRows || [];
+  var ov = document.createElement('div');
+  ov.id = 'emp-visa-fill-modal'; ov.setAttribute('data-testid', 'emp-visa-fill-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  var body = rows.length ? rows.map(function (u) {
+    var id = 'emp-visa-' + u.employee_id;
+    return '<tr data-testid="emp-visa-row-' + u.employee_id + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:8px 10px;white-space:nowrap"><b>' + u.employee_id + '</b></td>'
+      + '<td style="padding:8px 10px">' + (u.name || '') + '<div style="font-size:11px;color:#6B7280">' + [u.designation, u.department].filter(Boolean).join(' · ') + '</div></td>'
+      + '<td style="padding:8px 10px">' + (u.branch_id || '—') + '</td>'
+      + '<td style="padding:8px 10px;font-size:12px">' + (u.employment_type || '—') + '<div style="font-size:11px;color:#6B7280">' + (u.employment_category || '') + '</div></td>'
+      + '<td style="padding:8px 10px;white-space:nowrap">' + (u.date_of_joining ? fmtDate(u.date_of_joining) : '—') + '</td>'
+      + '<td style="padding:8px 10px;min-width:170px">' + _dateField(id, '', true) + '</td>'
+      + '<td style="padding:8px 10px;font-size:11px" id="' + id + '_status" data-testid="emp-visa-status-' + u.employee_id + '"></td></tr>';
+  }).join('') : '<tr><td colspan="7" style="padding:18px;text-align:center;color:#16A34A;font-weight:700">✓ Every visit-visa employee has a visa expiry on file.</td></tr>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(1040px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #F0D4DB;flex-wrap:wrap">'
+    + '<div><div style="font-weight:800;color:#7A1E38">Fill visa dates — visit-visa staff without an expiry</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">Type DD/MM/YYYY (or use the picker) for as many as you know, then Save. Employment status is set to Visit Visa automatically. Leave unknown ones blank.</div></div>'
+    + '<div style="display:flex;gap:8px"><button class="btn btn-primary" onclick="_empSaveVisaFill()" data-testid="emp-visa-save-all" style="font-size:12px">Save filled dates</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-visa-fill-modal\').remove()" data-testid="emp-visa-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div>'
+    + '<div style="overflow:auto;flex:1"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#FDF7F9;color:#7A1E38;font-size:11px;text-transform:uppercase;letter-spacing:0.4px">'
+    + '<th style="padding:8px 10px;text-align:left">ID</th><th style="padding:8px 10px;text-align:left">Employee</th><th style="padding:8px 10px;text-align:left">Branch</th><th style="padding:8px 10px;text-align:left">Type / status</th><th style="padding:8px 10px;text-align:left">Joined</th><th style="padding:8px 10px;text-align:left">Visa expiry</th><th style="padding:8px 10px"></th></tr></thead>'
+    + '<tbody data-testid="emp-visa-fill-table">' + body + '</tbody></table></div>'
+    + '<div id="emp-visa-fill-msg" data-testid="emp-visa-fill-msg" style="padding:10px 18px;border-top:1px solid #F0D4DB;font-size:12px;color:#475569;min-height:18px"></div></div>';
+  document.body.appendChild(ov);
+}
+async function _empSaveVisaFill() {
+  var items = [];
+  (_empMissingVisaRows || []).forEach(function (u) {
+    var el = document.getElementById('emp-visa-' + u.employee_id);
+    var v = el && el.value ? el.value.trim() : '';
+    if (v) items.push({ employee_id: u.employee_id, visa_expiry: v });
+  });
+  var msg = document.getElementById('emp-visa-fill-msg');
+  if (!items.length) { if (msg) msg.innerHTML = '<span style="color:#B45309">Enter at least one visa expiry date first.</span>'; return; }
+  if (!confirm('Save visa expiry for ' + items.length + ' employee(s)?')) return;
+  if (msg) msg.textContent = 'Saving…';
+  try {
+    var r = await fetch(API + '/employees/bulk-visa-expiry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    (d.rows || []).forEach(function (row) {
+      var st = document.getElementById('emp-visa-' + row.employee_id + '_status');
+      if (st) st.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ saved · ' + fmtDate(row.visa_expiry) + '</span>';
+      var inp = document.getElementById('emp-visa-' + row.employee_id); if (inp) inp.disabled = true;
+    });
+    (d.errors || []).forEach(function (e) {
+      var st = document.getElementById('emp-visa-' + e.employee_id + '_status');
+      if (st) st.innerHTML = '<span style="color:#DC2626">' + e.error + '</span>';
+    });
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">' + d.updated + ' saved</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' with errors</span>' : '') + ' · <b>' + d.remaining + '</b> still without a visa expiry.';
+    _empLoadMissingVisa();
+    if (d.updated && typeof renderPage === 'function') setTimeout(function () { renderPage('users'); }, 1500);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>'; }
 }
 function exportEmployees(fmt, sheet){
   const rb = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';

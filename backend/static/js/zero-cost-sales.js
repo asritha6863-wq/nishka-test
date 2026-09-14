@@ -37,6 +37,7 @@ function _zcHTML(d) {
   var anom = d.total_anomaly || 0;
   h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>AED ' + _zcNum(overstated) + '</b>' : '') + (anom ? ' · <span data-testid="zc-anomaly-count" title="Stone charge collected but gross = net (no stone weight) — a stone cost cannot apply; shown greyed for review" style="color:#64748B"><b>' + anom + '</b> stone charge' + (anom === 1 ? '' : 's') + ' without stone wt (greyed)</span>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
   h += '<div style="display:flex;gap:6px">';
+  if (d.ingot_missing) h += '<button class="btn" onclick="_zcBulkIngots()" data-testid="zc-bulk-ingots" title="Apply one per-gram making cost to every cost-missing 24K INGOT row in the selected month" style="padding:4px 10px;font-size:11px;background:#B45309;color:#fff"><i class="fas fa-coins" style="margin-right:4px"></i>Bulk fill 24K ingots (' + d.ingot_missing + ')</button>';
   h += '<button class="btn" onclick="_zcExport()" data-testid="zc-export" style="padding:4px 10px;font-size:11px;background:#1F2937;color:#fff"><i class="fas fa-file-csv" style="margin-right:4px"></i>Export CSV' + ((_zcState.branch || _zcState.month) ? ' (filtered)' : '') + '</button>';
   h += '<button class="btn" onclick="_zcLoad()" data-testid="zc-refresh" style="padding:4px 10px;font-size:11px;background:#E5E7EB;color:#111"><i class="fas fa-sync-alt" style="margin-right:4px"></i>Refresh</button></div></div>';
   if (!all && !anom) { h += '<div data-testid="zc-empty" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:13px"><i class="fas fa-check-circle" style="margin-right:6px"></i>Every gold sale row has its purchase cost recorded.</div>'; return h; }
@@ -105,4 +106,37 @@ async function _zcSave(i) {
   if (!res.ok) { if (msg) msg.innerHTML = '<span style="color:#B42318" data-testid="zc-save-error-' + i + '">' + _zcEsc(d.detail || 'Could not save') + '</span>'; return; }
   if (msg) msg.innerHTML = '<span style="color:#166534" data-testid="zc-save-ok-' + i + '">Saved · GP ' + _zcNum(d.gp_before) + ' → <b>' + _zcNum(d.gp_after) + '</b>' + (d.still_missing ? ' · ' + d.still_missing + ' cost still missing' : '') + '</span>';
   setTimeout(_zcLoad, 1400);
+}
+
+// pt.264 — Bulk fill: one AED/g making cost for every cost-missing 24K INGOT row in a month.
+async function _zcBulkIngots() {
+  var month = _zcState.month;
+  if (!month) {
+    var months = Array.from(new Set(((_zcState.data || {}).groups || []).map(function (g) { return g.month; }))).filter(Boolean).sort().reverse();
+    month = prompt('Which month? Enter YYYY-MM' + (months.length ? ' (e.g. ' + months.slice(0, 3).join(', ') + ')' : ''), months[0] || '');
+    if (!month) return;
+    month = month.trim();
+  }
+  if (!/^\d{4}-\d{2}$/.test(month)) { alert('Month must be YYYY-MM.'); return; }
+  var pg = prompt('Making cost per gram (AED/g) to apply to every cost-missing 24K INGOT row in ' + month + (_zcState.branch ? ' · ' + _zcState.branch : '') + ':', '1.75');
+  if (pg === null) return;
+  var perGram = Number(String(pg).replace(/[^0-9.]/g, ''));
+  if (!(perGram > 0)) { alert('Enter a per-gram cost greater than 0.'); return; }
+  try {
+    var q = '?month=' + encodeURIComponent(month) + '&branch=' + encodeURIComponent(_zcState.branch || '') + '&per_gram=' + encodeURIComponent(perGram);
+    var pr = await fetch(API + '/sales/zero-cost/bulk-preview' + q);
+    var pv = await pr.json();
+    if (!pr.ok) throw new Error(pv.detail || 'HTTP ' + pr.status);
+    if (!pv.count) { alert('No cost-missing 24K ingot rows in ' + month + (pv.skipped && pv.skipped.length ? ' can take AED ' + perGram + '/g (' + pv.skipped.length + ' would exceed 3× the collected making).' : '.')); return; }
+    var msg = 'Apply AED ' + perGram.toFixed(2) + '/g making cost to ' + pv.count + ' INGOT row' + (pv.count === 1 ? '' : 's') + ' in ' + month + (_zcState.branch ? ' · ' + _zcState.branch : '') + '?\n\n'
+      + 'Total weight: ' + _zcNum(pv.total_net_wt) + ' g\nCost to be recorded: AED ' + _zcNum(pv.total_cost) + ' (GP reduces by the same amount)'
+      + (pv.skipped && pv.skipped.length ? '\n' + pv.skipped.length + ' row(s) will be skipped (cost would exceed 3× the collected making).' : '')
+      + '\n\nThis is logged in the finance audit trail.';
+    if (!confirm(msg)) return;
+    var r = await fetch(API + '/sales/zero-cost/bulk-making-cost', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month: month, branch: _zcState.branch || '', per_gram: perGram }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    alert('Done — ' + d.updated + ' ingot row(s) now carry AED ' + perGram.toFixed(2) + '/g making cost (AED ' + _zcNum(d.total_cost) + ' total).' + (d.skipped ? ' ' + d.skipped + ' skipped.' : ''));
+    _zcLoad();
+  } catch (e) { alert('Bulk fill failed: ' + e.message); }
 }

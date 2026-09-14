@@ -134,17 +134,39 @@ async def post_login_checks(employee_id: str, session: dict, known_device: bool,
 
 
 # ── pt.253 — Login alert e-mails (replace the owner WhatsApp nudge) ────────
+# pt.264 — obvious provider typos bounce back into the Nishka One mailbox
+# (e.g. "@gamil.com"); never send to them and tell HR instead.
+EMAIL_TYPO_DOMAINS = {
+    "gamil.com": "gmail.com", "gmial.com": "gmail.com", "gmal.com": "gmail.com", "gmaill.com": "gmail.com",
+    "gnail.com": "gmail.com", "gimail.com": "gmail.com", "gmail.co": "gmail.com", "gmail.cm": "gmail.com",
+    "hotmal.com": "hotmail.com", "hotmial.com": "hotmail.com", "hotmail.co": "hotmail.com",
+    "yaho.com": "yahoo.com", "yahooo.com": "yahoo.com", "yahoo.co": "yahoo.com",
+    "outlok.com": "outlook.com", "outloook.com": "outlook.com", "iclod.com": "icloud.com",
+}
+
+
+def email_typo_suggestion(addr: str) -> str:
+    """'gmail.com' when the domain is a known typo of it, else ''."""
+    dom = (addr or "").strip().lower().rsplit("@", 1)[-1] if "@" in (addr or "") else ""
+    return EMAIL_TYPO_DOMAINS.get(dom, "")
+
+
 def login_alert_email(user: dict) -> tuple:
-    """(address, kind): official company mail first, else personal. ('', '') when none."""
+    """(address, kind): official company mail first, else personal. ('', '') when
+    none — or ('', 'typo:<address>') when the only address is an obvious typo."""
     from helpers.email_settings import official_email
     off = official_email(user or {})
-    if off:
+    if off and not email_typo_suggestion(off):
         return off, "official"
+    typo = ""
     for k in ("personal_email", "email"):
         v = ((user or {}).get(k) or "").strip().lower()
         if "@" in v:
+            if email_typo_suggestion(v):
+                typo = typo or v
+                continue
             return v, "personal"
-    return "", ""
+    return "", (f"typo:{typo}" if typo else "")
 
 
 def _channel(session: dict) -> str:
@@ -204,21 +226,29 @@ async def send_login_email(employee_id: str, session: dict, flags: list, kind: s
     address first, else personal. Never raises; returns {status, to, kind}."""
     try:
         from routes.email_service import send_email
-        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1,
+                                                                        "branch_id": 1, "branch": 1, "department": 1, "designation": 1})
         if not user:
             return {"status": "no user"}
         to, addr_kind = login_alert_email(user)
         first = (user.get("name") or "").split(" ")[0].title() or "there"
         when = _fmt_uae(session.get("created_at") if isinstance(session.get("created_at"), datetime) else datetime.now(timezone.utc))
         place = _place(session)
-        rows = [("When", f"{when} GST"), ("Where", f"{place} · IP {session.get('ip') or 'unknown'}"),
+        # pt.264 — WHO and WHICH STORE, in the subject and the body (the mailbox
+        # that collects these could not tell one sign-in from another).
+        who_name = (user.get("name") or employee_id).strip()
+        store = (user.get("branch_id") or user.get("branch") or "").strip() or "—"
+        who_line = f"{who_name} ({employee_id})"
+        role_bits = " · ".join(x for x in ((user.get("designation") or "").strip(), (user.get("department") or "").strip()) if x)
+        rows = [("Who", f"{who_name} · ID {employee_id}"), ("Store / branch", store + (f" · {role_bits}" if role_bits else "")),
+                ("When", f"{when} GST"), ("Where", f"{place} · IP {session.get('ip') or 'unknown'}"),
                 ("Device", session.get("device_label") or "Unknown device"), ("Browser / app", _browser(session)),
                 ("Channel", _channel(session))]
         if kind == "failed":
             n = (attempt_info or {}).get("attempts") or 1
             rows.insert(0, ("Attempts", f"{n} failed in the last hour" + (f" · {attempt_info.get('remaining')} left before temporary lock" if (attempt_info or {}).get("remaining") is not None else "")))
             note = "someone entered a wrong password for your Nishka One account. If this was you, simply try again."
-            subject = f"[Nishka One] Failed sign-in attempt · {place} · {when}"
+            subject = f"[Nishka One] Failed sign-in · {who_line} · {store} · {place} · {when}"
         else:
             if session.get("via") and session.get("via") != "password":
                 rows.append(("Method", str(session.get("via")).replace("-", " ").title()))
@@ -227,9 +257,14 @@ async def send_login_email(employee_id: str, session: dict, flags: list, kind: s
                 rows.append(("Travel", f"declared travel{(' · ' + rt['country']) if rt.get('country') else ''} ended {rt.get('to_date', '')[8:10]}/{rt.get('to_date', '')[5:7]}"))
             note = "your Nishka One account just signed in. Here are the details:"
             flag_txt = " · ".join(_FLAG_LABEL[f][0] for f in flags if f in _FLAG_LABEL)
-            subject = f"[Nishka One] {('⚠ ' + flag_txt + ' — ') if flag_txt else ''}Sign-in · {_browser(session)} · {place} · {when}"
+            subject = f"[Nishka One] {('⚠ ' + flag_txt + ' — ') if flag_txt else ''}Sign-in · {who_line} · {store} · {_browser(session)} · {place} · {when}"
         if not to:
-            status = {"status": "no email", "to": "", "kind": ""}
+            if addr_kind.startswith("typo:"):
+                bad = addr_kind[5:]
+                status = {"status": f"invalid email domain — {bad} (did you mean @{email_typo_suggestion(bad)}?)", "to": bad, "kind": "typo"}
+                logger.warning(f"[security-alert] login e-mail for {employee_id} skipped: {bad} looks like a typo")
+            else:
+                status = {"status": "no email", "to": "", "kind": ""}
         else:
             html = _login_email_html(kind, first, employee_id, rows, flags if kind != "failed" else [], note)
             res = await send_email([to], subject, html)

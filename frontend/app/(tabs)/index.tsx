@@ -219,6 +219,9 @@ export default function Home() {
   const modulesError = useModulesStore((s) => s.error);
   const modulesAttempt = useModulesStore((s) => s.attempt);
   const loadModulesStore = useModulesStore((s) => s.load);
+  // pt.264 — tiles first: the Security / Leadership / celebrations cards (and
+  // their API calls) wait until modules are in, or 1.2 s at most.
+  const [deferReady, setDeferReady] = useState(false);
 
   const loadCelebrations = useCallback(async () => {
     try {
@@ -238,21 +241,30 @@ export default function Home() {
     try { await fetchTasksUnread(user.employee_id); } catch { /* silent */ }
   }, [user?.employee_id, fetchGlobalUnreadCount, fetchTasksUnread]);
 
-  // Fetch RBAC permissions
+  // Fetch RBAC permissions (after the first paint — pt.264)
   useEffect(() => {
-    if (user?.employee_id) {
+    if (user?.employee_id && deferReady) {
       api.get(`/user-rbac/${user.employee_id}`).then(res => {
         if (res.data?.effective_permissions) {
           useAuthStore.getState().setPermissions(res.data.effective_permissions);
         }
       }).catch(() => {});
     }
-  }, [user?.employee_id]);
+  }, [user?.employee_id, deferReady]);
 
   useEffect(() => {
+    if (permissionsLoaded) setDeferReady(true);
+  }, [permissionsLoaded]);
+
+  useEffect(() => {
+    if (!deferReady) return;
     loadNotificationCount();
-    loadModulePermissions();
     loadCelebrations();
+  }, [deferReady, loadNotificationCount, loadCelebrations]);
+
+  useEffect(() => {
+    loadModulePermissions();
+    const staggerTimer = setTimeout(() => setDeferReady(true), 1200);
     // Web: refresh modules + notifications on visibility change (handles real-time permission updates)
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const h = () => {
@@ -272,8 +284,9 @@ export default function Home() {
       document.addEventListener('visibilitychange', h);
       // Periodic refresh every 60s to pick up permission changes while app is active
       const interval = setInterval(() => { loadModulePermissions(); }, 60000);
-      return () => { document.removeEventListener('visibilitychange', h); clearInterval(interval); };
+      return () => { clearTimeout(staggerTimer); document.removeEventListener('visibilitychange', h); clearInterval(interval); };
     }
+    return () => clearTimeout(staggerTimer);
   }, [loadNotificationCount, loadModulePermissions, loadCelebrations, user?.employee_id]);
 
   // Load HR dashboard stats for admin roles
@@ -411,17 +424,17 @@ export default function Home() {
         )}
 
         {/* pt.108 — My Conversion (own attended → billed → conversion%, any staff) */}
-        <MyConversionCard />
+        {deferReady && <MyConversionCard />}
 
-        {/* pt.249 — Security today (admins / HR / leadership; card hides itself on 403) */}
-        {(user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (
+        {/* pt.249 — Security today (admins / HR / leadership; card hides itself on 403). pt.264: mounts after the tiles */}
+        {deferReady && (user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SecurityTodayCard />
           </View>
         )}
 
-        {/* Leadership Alerts — Gold GP anomalies (leadership roles only) */}
-        {['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
+        {/* Leadership Alerts — Gold GP anomalies (leadership roles only). pt.264: mounts after the tiles */}
+        {deferReady && ['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <LeadershipAlertsCard />
           </View>

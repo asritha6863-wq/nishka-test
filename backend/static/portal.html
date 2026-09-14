@@ -513,10 +513,10 @@ function _ensurePortalScript(file, fnName) {
 function _consumeDeepLink() {
   try {
     var qs = new URLSearchParams(window.location.search || '');
-    var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock');
-    if (!page && !batch && !lock) return null;
+    var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock'); var fix = qs.get('fix');
+    if (!page && !batch && !lock && !fix) return null;
     try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
-    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '' };
+    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '' };
   } catch (e) { return null; }
 }
 function _landAfterAuth() {
@@ -530,6 +530,15 @@ function _landAfterAuth() {
       tries++;
       if (tries >= 6 && typeof uaOpenModal === 'function') { clearInterval(t); uaOpenModal(dl.batch, ''); }
       else if (tries > 40) clearInterval(t);
+    }, 250);
+  }
+  if (dl && dl.fix === 'visa') {
+    // pt.264 — "Fill visa dates" link from the HR expiry e-mail
+    var tries3 = 0;
+    var t3 = setInterval(function () {
+      tries3++;
+      if (typeof _empOpenVisaFill === 'function' && Array.isArray(window._empMissingVisaRows) && (window._empMissingVisaRows.length || tries3 >= 24)) { clearInterval(t3); _empOpenVisaFill(); }
+      else if (tries3 > 60) clearInterval(t3);
     }, 250);
   }
   if (dl && dl.lock) {

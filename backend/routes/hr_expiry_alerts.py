@@ -185,10 +185,13 @@ def build_email(data: dict) -> tuple[str, str]:
     missing_html = ""
     if missing:
         names = ", ".join(f'{m["name"]} ({m["employee_id"]})' for m in missing[:30]) + (f" +{len(missing) - 30} more" if len(missing) > 30 else "")
+        base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+        fix_link = f"{base}/api/portal?page=users&fix=visa" if base else ""
         missing_html = (
             f'<div style="margin-top:18px;background:#FFFBEB;border:1px solid #FCD34D;border-radius:8px;padding:10px 12px;font-size:12px;color:#92400E">'
             f'<b>⚠ {len(missing)} visit-visa staff have NO visa expiry recorded</b> — 14/7-day alerts cannot run for them. '
-            f'Open Employee Management → Edit and fill in the Visa Expiry.<div style="margin-top:4px;color:#78350F">{names}</div></div>'
+            + (f'<a href="{fix_link}" style="display:inline-block;margin-left:6px;background:#7A1E38;color:#fff;text-decoration:none;padding:4px 10px;border-radius:6px;font-weight:700">Fill visa dates →</a>' if fix_link else 'Open Employee Management → Fill visa dates.')
+            + f'<div style="margin-top:4px;color:#78350F">{names}</div></div>'
         )
     html = f"""<!doctype html><html><body style="font-family:Arial,sans-serif;color:#1F2937;padding:20px 0;background:#F8F5F6">
   <div style="max-width:760px;margin:0 auto;background:#fff;border-radius:12px;padding:22px 24px;border:1px solid #F0D4DB">

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Body
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
@@ -12,6 +12,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
 from helpers.permissions import verify_permission, is_full_access
+from helpers.audit import log_audit
 from helpers.session_auth import current_actor, actor_id, actor_rank, actor_outranks, require_actor_permission, get_user_cached, bump_session_epoch, invalidate_user_cache
 
 # Fields only an employees-admin may set on someone else's record.
@@ -191,6 +192,10 @@ def validate_email(email: str, field_name: str = "Email") -> str:
     email = email.strip()
     if not re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email):
         return f"{field_name}: Invalid email format"
+    from helpers.security_alerts import email_typo_suggestion  # pt.264 — "@gamil.com" bounces
+    sug = email_typo_suggestion(email)
+    if sug:
+        return f"{field_name}: '{email.rsplit('@', 1)[-1]}' looks like a typo — did you mean @{sug}?"
     return ""
 
 
@@ -1879,6 +1884,82 @@ async def export_permissions(request: Request):
         or await verify_permission(actor["employee_id"], "employees", "export")
     )
     return {"can_export": bool(can_export), "can_salary": await _can_salary_sheet(actor)}
+
+
+# ── pt.264 — Fill Visa Dates: visit-visa staff with no visa expiry recorded ──
+_VISIT_Q = {"is_active": {"$ne": False}, "$or": [{"employment_type": {"$regex": "^\\s*visit\\s*visa\\s*$", "$options": "i"}},
+                                                   {"employment_category": {"$regex": "^\\s*visit\\s*visa\\s*$", "$options": "i"}}]}
+_MISSING_VISA_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1,
+                      "employment_type": 1, "employment_category": 1, "date_of_joining": 1, "visa_expiry": 1, "passport_expiry": 1}
+
+
+async def _can_fill_visa(request: Request) -> dict:
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() in _PII_VIEW_ROLES \
+            or await verify_permission(actor["employee_id"], "employees", "update"):
+        return actor
+    raise HTTPException(status_code=403, detail="Only HR / employees administrators can fill visa dates")
+
+
+@router.get("/employees/missing-visa-expiry")
+async def missing_visa_expiry(request: Request):
+    """Active visit-visa staff whose visa_expiry is blank/unparseable — one list for HR to fill in."""
+    await _can_fill_visa(request)
+    rows = []
+    async for u in db.users.find(_VISIT_Q, _MISSING_VISA_PROJ).sort("employee_id", 1):
+        if _iso_or_none(u.get("visa_expiry") or ""):
+            continue
+        rows.append({**u, "date_of_joining": _iso_or_none(u.get("date_of_joining") or "") or ""})
+    return {"rows": rows, "count": len(rows)}
+
+
+@router.post("/employees/bulk-visa-expiry")
+async def bulk_visa_expiry(request: Request, body: dict = Body(...)):
+    """{items:[{employee_id, visa_expiry (DD/MM/YYYY or ISO)}]} → sets each visa
+    expiry through the normal visa/status rules; per-row errors never abort the batch."""
+    actor = await _can_fill_visa(request)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="items[] is required")
+    if len(items) > 200:
+        raise HTTPException(status_code=400, detail="At most 200 employees per batch")
+    updated, errors = [], []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for it in items:
+        eid = str((it or {}).get("employee_id") or "").strip()
+        raw = str((it or {}).get("visa_expiry") or "").strip()
+        iso = _iso_or_none(raw)
+        if not eid or not iso:
+            errors.append({"employee_id": eid, "error": "Enter a real date as DD/MM/YYYY"})
+            continue
+        try:
+            datetime.strptime(iso, "%Y-%m-%d")
+        except ValueError:
+            errors.append({"employee_id": eid, "error": f"'{raw}' is not a valid date"})
+            continue
+        existing = await db.users.find_one({"employee_id": eid}, {"_id": 0, "password": 0, "profile_picture": 0})
+        if not existing:
+            errors.append({"employee_id": eid, "error": "Employee not found"})
+            continue
+        try:
+            await _gate_employee_write(request, eid, {"visa_expiry": iso})
+            data = {"visa_expiry": iso}
+            _apply_visa_status_rules(data, existing)
+        except HTTPException as he:
+            errors.append({"employee_id": eid, "error": str(he.detail)})
+            continue
+        data["updated_at"] = now_iso
+        await db.users.update_one({"employee_id": eid}, {"$set": data})
+        invalidate_user_cache(eid)
+        await log_audit(employee_id=actor.get("employee_id", ""), action="visa_expiry_filled",
+                        details=f"{eid} ({existing.get('name', '')}): visa expiry set to {iso[8:10]}/{iso[5:7]}/{iso[0:4]}"  # date-fmt-ok
+                                + (f" · status → {data['employment_category']}" if data.get("employment_category") and data.get("employment_category") != existing.get("employment_category") else ""))
+        updated.append({"employee_id": eid, "name": existing.get("name", ""), "visa_expiry": iso,
+                        "employment_category": data.get("employment_category") or existing.get("employment_category")})
+    remaining = len((await missing_visa_expiry(request))["rows"])
+    return {"updated": len(updated), "rows": updated, "errors": errors, "remaining": remaining}
 
 
 @router.put("/employees/{employee_id}/full")

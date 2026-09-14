@@ -10,6 +10,7 @@ stone wt") but never asked for a stone cost."""
 import csv
 import io
 import logging
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -116,7 +117,10 @@ async def list_zero_cost(request: Request, branch: str = Query(""), month: str =
         rows = [r for r in rows if (r.get("date") or "").startswith(month.strip())]
     # fixable rows first, anomalies at the bottom of each list
     rows = sorted(rows, key=lambda r: 1 if _issue(r) == "none" else 0)
+    ingot_missing = len([r for r in rows if _issue(r) in ("making", "both") and re.match(r"^\s*24", str(r.get("purity") or ""))
+                         and "INGOT" in str(r.get("product") or "").upper()])
     return {"rows": [_ser(r) for r in rows[:limit]], "total": len(rows), "total_all": fixable_all, "total_anomaly": anomaly_all,
+            "ingot_missing": ingot_missing,
             "groups": sorted([{**g, "net": round(g["net"], 2), "overstated": round(g["overstated"], 2)} for g in groups.values()
                               if g["count"] or g["anomaly"]],
                              key=lambda g: (g["month"], g["branch"]), reverse=True),
@@ -183,3 +187,92 @@ async def fix_zero_cost(request: Request, body: dict = Body(...)):
                     details=f"{row.get('invoice_no')} · {row.get('branch')} · {row.get('product') or ''}: " + ", ".join(f"{k} {before[k] or 0} → {v}" for k, v in updates.items()) + f" · GP {_gp(row):,.2f} → {_gp(after):,.2f}")
     still = _issue(after)
     return {"success": True, "row": _ser(after), "gp_before": _gp(row), "gp_after": _gp(after), "still_missing": still if still != "none" else None}
+
+
+# ── pt.264 — Bulk fill: one per-gram making cost for every cost-missing 24K ingot row ──
+BULK_MAX_PER_GRAM = 50.0  # AED/g sanity ceiling (highest making cost on file ≈ 49/g)
+_INGOT_MATCH = {"purity": {"$regex": "^\\s*24", "$options": "i"}, "product": {"$regex": "INGOT", "$options": "i"},
+                "collected_making": {"$gt": 0}, "net_wt": {"$gt": 0},
+                "$or": [{"making_cost": {"$in": [0, None]}}, {"making_cost": {"$exists": False}}]}
+
+
+async def _ingot_rows(allowed, month: str, branch: str) -> list:
+    q = {"article_type": {"$in": GOLD}, "is_return": {"$ne": True}, "net_amount": {"$gt": 0}, **_INGOT_MATCH}
+    if month.strip():
+        q["date"] = {"$regex": f"^{month.strip()}"}
+    rows = [r async for r in db[SALES].find(q, _PROJ).sort([("date", 1), ("invoice_no", 1)]).limit(5000)]
+    rows = [r for r in rows if _in_scope(r, allowed)]
+    if branch.strip():
+        rows = [r for r in rows if normalize_branch(r.get("branch")) == normalize_branch(branch)]
+    return rows
+
+
+def _bulk_plan(rows: list, per_gram: float) -> dict:
+    apply, skipped = [], []
+    for r in rows:
+        cost = round(per_gram * float(r.get("net_wt") or 0), 2)
+        collected = float(r.get("collected_making") or 0)
+        if collected > 0 and cost > collected * 3:
+            skipped.append({**_ser(r), "proposed_cost": cost, "reason": f"AED {cost:,.2f} is more than 3× the collected making (AED {collected:,.2f})"})
+        else:
+            apply.append({**_ser(r), "proposed_cost": cost})
+    return {"apply": apply, "skipped": skipped, "count": len(apply), "total_net_wt": round(sum(float(a["net_wt"] or 0) for a in apply), 3),
+            "total_cost": round(sum(a["proposed_cost"] for a in apply), 2),
+            "gp_reduction": round(sum(a["proposed_cost"] for a in apply), 2)}
+
+
+def _valid_month(m: str) -> bool:
+    return bool(re.match(r"^\d{4}-\d{2}$", (m or "").strip()))
+
+
+@router.get("/bulk-preview")
+async def bulk_preview(request: Request, month: str = Query(""), branch: str = Query(""), per_gram: float = Query(0.0)):
+    """Cost-missing 24K INGOT rows in the month (and branch) + what `per_gram` would do to them."""
+    actor, allowed = await _scope(request)
+    if not _valid_month(month):
+        raise HTTPException(status_code=400, detail="month is required as YYYY-MM")
+    rows = await _ingot_rows(allowed, month, branch)
+    plan = _bulk_plan(rows, per_gram) if per_gram > 0 else {"apply": [], "skipped": [], "count": 0, "total_net_wt": round(sum(float(r.get("net_wt") or 0) for r in rows), 3), "total_cost": 0.0, "gp_reduction": 0.0}
+    return {"month": month, "branch": branch, "per_gram": per_gram, "rows_missing": len(rows), "max_per_gram": BULK_MAX_PER_GRAM,
+            "sample": [_ser(r) for r in rows[:5]], **plan, "apply": plan["apply"][:200]}
+
+
+@router.post("/bulk-making-cost")
+async def bulk_making_cost(request: Request, body: dict = Body(...)):
+    """{month:'YYYY-MM', branch?:'', per_gram: 1.75} → making_cost = per_gram × net_wt on
+    every cost-missing 24K INGOT row in scope (rows over 3× collected are skipped)."""
+    actor, allowed = await _scope(request)
+    month = str(body.get("month") or "").strip()
+    branch = str(body.get("branch") or "").strip()
+    if not _valid_month(month):
+        raise HTTPException(status_code=400, detail="month is required as YYYY-MM")
+    try:
+        per_gram = round(float(body.get("per_gram")), 4)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="per_gram must be a number (AED per gram)")
+    if per_gram <= 0:
+        raise HTTPException(status_code=400, detail="per_gram must be greater than 0")
+    if per_gram > BULK_MAX_PER_GRAM:
+        raise HTTPException(status_code=400, detail=f"per_gram AED {per_gram:,.2f} is above the AED {BULK_MAX_PER_GRAM:,.0f}/g sanity limit — please re-check")
+    rows = await _ingot_rows(allowed, month, branch)
+    plan = _bulk_plan(rows, per_gram)
+    if not plan["apply"]:
+        return {"success": True, "updated": 0, "skipped": len(plan["skipped"]), "total_cost": 0.0, "message": "No cost-missing 24K ingot rows to fill"}
+    now = datetime.now(timezone.utc).isoformat()
+    by_id = {str(r["_id"]): r for r in rows}
+    updated = 0
+    for a in plan["apply"]:
+        row = by_id[a["id"]]
+        prev = row.get("cost_fixed_from") or {}
+        res = await db[SALES].update_one(
+            {"_id": row["_id"], "$or": [{"making_cost": {"$in": [0, None]}}, {"making_cost": {"$exists": False}}]},
+            {"$set": {"making_cost": a["proposed_cost"], "cost_fixed_by": actor.get("employee_id"), "cost_fixed_at": now,
+                      "cost_fixed_bulk": {"per_gram": per_gram, "month": month, "branch": branch or None},
+                      "cost_fixed_from": {**prev, **({"making_cost": row.get("making_cost")} if "making_cost" not in prev else {})}}})
+        updated += res.modified_count
+    _invalidate_caches()
+    await log_audit(employee_id=actor.get("employee_id", ""), action="sales_cost_bulk_fixed",
+                    details=f"24K INGOT making cost AED {per_gram:,.2f}/g × {updated} rows · {month}{(' · ' + branch) if branch else ''} · "
+                            f"{plan['total_net_wt']:,.3f} g → AED {plan['total_cost']:,.2f} added cost · {len(plan['skipped'])} skipped (>3× collected)")
+    return {"success": True, "updated": updated, "skipped": len(plan["skipped"]), "skipped_rows": plan["skipped"][:50],
+            "total_net_wt": plan["total_net_wt"], "total_cost": plan["total_cost"], "per_gram": per_gram, "month": month, "branch": branch}
