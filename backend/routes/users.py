@@ -673,6 +673,16 @@ def _iso_or_none(v):
     return v.strip()[:10] if re.match(r'^\d{4}-\d{2}-\d{2}', v.strip()) else None
 
 
+def _doj_plus_6_months(doj_iso: str) -> str:
+    """YYYY-MM-DD + 6 calendar months (day clamped to month end)."""
+    import calendar
+    d0 = datetime.strptime(doj_iso, "%Y-%m-%d")
+    m = d0.month + 6
+    y = d0.year + (m - 1) // 12
+    m = (m - 1) % 12 + 1
+    return f"{y:04d}-{m:02d}-{min(d0.day, calendar.monthrange(y, m)[1]):02d}"
+
+
 def _apply_visa_status_rules(data: dict, existing: Optional[dict] = None) -> None:
     """Mutates `data` in place. Rules:
     • Employment Type = VISIT VISA → Visa Expiry is mandatory (60/90/100-day visas
@@ -704,12 +714,7 @@ def _apply_visa_status_rules(data: dict, existing: Optional[dict] = None) -> Non
             doj = _iso_or_none(data.get("date_of_joining") if "date_of_joining" in data else ex.get("date_of_joining"))
             if doj:
                 try:
-                    import calendar
-                    d0 = datetime.strptime(doj, "%Y-%m-%d")
-                    m = d0.month + 6
-                    y = d0.year + (m - 1) // 12
-                    m = (m - 1) % 12 + 1
-                    data["probation_end_date"] = f"{y:04d}-{m:02d}-{min(d0.day, calendar.monthrange(y, m)[1]):02d}"
+                    data["probation_end_date"] = _doj_plus_6_months(doj)
                 except ValueError:
                     pass
     elif status == "CONFIRMED" and "employment_category" in data and not (data.get("confirmed_date") or ex.get("confirmed_date")):
@@ -1960,6 +1965,130 @@ async def bulk_visa_expiry(request: Request, body: dict = Body(...)):
                         "employment_category": data.get("employment_category") or existing.get("employment_category")})
     remaining = len((await missing_visa_expiry(request))["rows"])
     return {"updated": len(updated), "rows": updated, "errors": errors, "remaining": remaining}
+
+
+# ── pt.265 — HR data-quality strip: typo e-mails + probation end dates (+ missing visa) ──
+_EMAIL_FIELDS = (("work_email", "Official e-mail"), ("personal_email", "Personal e-mail"), ("email", "E-mail"))
+_PROBATION_Q = {"is_active": {"$ne": False}, "employment_category": {"$regex": "^\s*probation\s*$", "$options": "i"},
+                "$or": [{"probation_end_date": None}, {"probation_end_date": ""}, {"probation_end_date": {"$exists": False}}]}
+_DQ_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1,
+            "work_email": 1, "personal_email": 1, "email": 1, "date_of_joining": 1, "employment_category": 1}
+
+
+async def _typo_email_rows() -> list:
+    from helpers.security_alerts import email_typo_suggestion
+    rows = []
+    async for u in db.users.find({"is_active": {"$ne": False}}, _DQ_PROJ).sort("employee_id", 1):
+        for field, label in _EMAIL_FIELDS:
+            addr = (u.get(field) or "").strip()
+            sug = email_typo_suggestion(addr) if addr else ""
+            if not sug:
+                continue
+            if field == "email" and addr.lower() == (u.get("work_email") or "").strip().lower():
+                continue  # legacy mirror of the official address — fixed together with work_email
+            rows.append({"employee_id": u["employee_id"], "name": u.get("name", ""), "branch_id": u.get("branch_id", ""),
+                         "field": field, "field_label": label, "email": addr,
+                         "suggested": addr.rsplit("@", 1)[0] + "@" + sug})
+    return rows
+
+
+async def _probation_missing_rows() -> list:
+    rows = []
+    async for u in db.users.find(_PROBATION_Q, _DQ_PROJ).sort("employee_id", 1):
+        doj = _iso_or_none(u.get("date_of_joining") or "")
+        proposed = ""
+        if doj:
+            try:
+                proposed = _doj_plus_6_months(doj)
+            except ValueError:
+                proposed = ""
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name", ""), "branch_id": u.get("branch_id", ""),
+                     "designation": u.get("designation", ""), "date_of_joining": doj or "", "proposed_end": proposed})
+    return rows
+
+
+@router.get("/employees/data-quality")
+async def employee_data_quality(request: Request):
+    """One call for the Employee Management strip: missing visa dates, typo e-mails, probation without end date."""
+    await _can_fill_visa(request)
+    visa = (await missing_visa_expiry(request))["rows"]
+    typo = await _typo_email_rows()
+    prob = await _probation_missing_rows()
+    return {"missing_visa": {"count": len(visa), "rows": visa}, "typo_emails": {"count": len(typo), "rows": typo},
+            "probation_missing": {"count": len(prob), "rows": prob,
+                                  "fillable": len([r for r in prob if r["proposed_end"]])}}
+
+
+@router.post("/employees/fix-typo-emails")
+async def fix_typo_emails(request: Request, body: dict = Body(...)):
+    """{items:[{employee_id, field, email}]} → replaces a typo address with the corrected one."""
+    actor = await _can_fill_visa(request)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="items[] is required")
+    allowed_fields = {f for f, _ in _EMAIL_FIELDS}
+    updated, errors = [], []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for it in items:
+        eid = str((it or {}).get("employee_id") or "").strip()
+        field = str((it or {}).get("field") or "").strip()
+        new = str((it or {}).get("email") or "").strip().lower()
+        if not eid or field not in allowed_fields:
+            errors.append({"employee_id": eid, "field": field, "error": "employee_id and a valid field are required"})
+            continue
+        err = validate_email(new, dict(_EMAIL_FIELDS)[field])
+        if not new or err:
+            errors.append({"employee_id": eid, "field": field, "error": err or "Enter the corrected e-mail address"})
+            continue
+        existing = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        if not existing:
+            errors.append({"employee_id": eid, "field": field, "error": "Employee not found"})
+            continue
+        try:
+            await _gate_employee_write(request, eid, {field: new})
+        except HTTPException as he:
+            errors.append({"employee_id": eid, "field": field, "error": str(he.detail)})
+            continue
+        old = (existing.get(field) or "").strip()
+        upd = {field: new, "updated_at": now_iso}
+        if field == "work_email" and (existing.get("email") or "").strip().lower() == old.lower():
+            upd["email"] = new  # keep the legacy mirror in step
+        await db.users.update_one({"employee_id": eid}, {"$set": upd})
+        invalidate_user_cache(eid)
+        await log_audit(employee_id=actor.get("employee_id", ""), action="email_typo_fixed",
+                        details=f"{eid} ({existing.get('name', '')}): {field} {old or '—'} → {new}")
+        updated.append({"employee_id": eid, "field": field, "email": new})
+    return {"updated": len(updated), "rows": updated, "errors": errors, "remaining": len(await _typo_email_rows())}
+
+
+@router.post("/employees/backfill-probation")
+async def backfill_probation(request: Request, body: dict = Body(default={})):
+    """Probation staff with no end date → Date of Joining + 6 months. {dry_run:true} previews only."""
+    actor = await _can_fill_visa(request)
+    dry_run = bool((body or {}).get("dry_run"))
+    rows = await _probation_missing_rows()
+    fillable = [r for r in rows if r["proposed_end"]]
+    skipped = [r for r in rows if not r["proposed_end"]]
+    if dry_run:
+        return {"dry_run": True, "would_update": len(fillable), "rows": fillable, "skipped": skipped}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updated = []
+    for r in fillable:
+        try:
+            await _gate_employee_write(request, r["employee_id"], {"probation_end_date": r["proposed_end"]})
+        except HTTPException as he:
+            skipped.append({**r, "error": str(he.detail)})
+            continue
+        res = await db.users.update_one({"employee_id": r["employee_id"], **{"$or": _PROBATION_Q["$or"]}},
+                                        {"$set": {"probation_end_date": r["proposed_end"], "updated_at": now_iso}})
+        if not res.modified_count:
+            continue
+        invalidate_user_cache(r["employee_id"])
+        p = r["proposed_end"]
+        await log_audit(employee_id=actor.get("employee_id", ""), action="probation_end_backfilled",
+                        details=f"{r['employee_id']} ({r['name']}): probation end set to {p[8:10]}/{p[5:7]}/{p[0:4]} (joining + 6 months)")  # date-fmt-ok
+        updated.append(r)
+    return {"dry_run": False, "updated": len(updated), "rows": updated, "skipped": skipped, "remaining": len(await _probation_missing_rows())}
 
 
 @router.put("/employees/{employee_id}/full")

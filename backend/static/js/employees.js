@@ -316,7 +316,7 @@ async function renderUsers(c) {
       const _emailBadge = _noEmail ? ' <span class="no-email-badge" data-testid="no-email-badge-'+u.employee_id+'" title="No Official Email on file" style="display:inline-block;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-envelope" style="margin-right:3px"></i>No Email</span>' : '';
       const _passBadge = _expBadgePill(_pExp, 'Passport', 'fa-passport', u.employee_id);
       const _visaBadge = _expBadgePill(_vExp, 'Visa', 'fa-id-card', u.employee_id);
-      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      html += '<tr class="user-row" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
@@ -362,8 +362,14 @@ async function renderUsers(c) {
 function filterUsers() {
   const q = document.getElementById('user-search').value.toLowerCase();
   const activeFilter = document.querySelector('.status-filter-btn.active-filter')?.dataset.filter || 'all';
+  // pt.265 — the Branch / Department / Employment-status selects filter the LIST too (same ones the export uses)
+  const _sel = (id) => { const el = document.getElementById(id); return el && el.value ? el.value.toUpperCase() : ''; };
+  const fBranch = _sel('emp-export-branch'), fDept = _sel('emp-export-dept'), fEmp = _sel('emp-export-status');
+  let shown = 0, total = 0;
   document.querySelectorAll('.user-row').forEach(r => {
+    total++;
     const matchSearch = !q || r.dataset.search.includes(q);
+    const matchSel = (!fBranch || r.dataset.branch === fBranch) && (!fDept || r.dataset.dept === fDept) && (!fEmp || r.dataset.empstatus === fEmp);
     let matchStatus;
     if (activeFilter === 'nomobile') matchStatus = r.dataset.mobile === 'no';
     else if (activeFilter === 'noemail') matchStatus = r.dataset.email === 'no';
@@ -372,8 +378,12 @@ function filterUsers() {
     else if (activeFilter === 'passexp') matchStatus = r.dataset.passexp === 'yes';
     else if (activeFilter === 'visaexp') matchStatus = r.dataset.visaexp === 'yes';
     else matchStatus = activeFilter === 'all' || r.dataset.status === activeFilter;
-    r.style.display = (matchSearch && matchStatus) ? '' : 'none';
+    const show = matchSearch && matchStatus && matchSel;
+    r.style.display = show ? '' : 'none';
+    if (show) shown++;
   });
+  const cnt = document.getElementById('emp-list-count');
+  if (cnt) { cnt.textContent = (fBranch || fDept || fEmp || q) ? 'Showing ' + shown + ' of ' + total : ''; cnt.style.display = cnt.textContent ? 'inline' : 'none'; }
 }
 
 function filterByStatus(status) {
@@ -1863,11 +1873,12 @@ function _empExportBar(users) {
   var depts = Object.keys(deptSet).sort();
   var statuses = (typeof EMP_STATUS_OPTIONS !== 'undefined' ? EMP_STATUS_OPTIONS : ['VISIT VISA', 'PROBATION', 'CONFIRMED', 'NOTICE PERIOD']);
   var h = '<div id="emp-export-bar" data-testid="emp-export-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin-bottom:14px;background:#FDF7F9;border:1px solid #F0D4DB;border-radius:10px">';
-  h += '<span style="font-size:11px;font-weight:700;letter-spacing:0.6px;color:#7A1E38;text-transform:uppercase">Export</span>';
-  h += '<select id="emp-export-branch" data-testid="export-filter-branch" style="' + sel + '"><option value="">All branches</option>' + branches.map(function (b) { return '<option value="' + b.branch_id + '">' + (b.name || b.branch_id) + '</option>'; }).join('') + '</select>';
-  h += '<select id="emp-export-dept" data-testid="export-filter-department" style="' + sel + '"><option value="">All departments</option>' + depts.map(function (d) { return '<option value="' + d + '">' + d + '</option>'; }).join('') + '</select>';
-  h += '<select id="emp-export-status" data-testid="export-filter-status" style="' + sel + '"><option value="">Any employment status</option>' + statuses.map(function (s) { return '<option value="' + s + '">' + s.charAt(0) + s.slice(1).toLowerCase() + '</option>'; }).join('') + '</select>';
+  h += '<span style="font-size:11px;font-weight:700;letter-spacing:0.6px;color:#7A1E38;text-transform:uppercase" title="These filters narrow the list below AND the exports">Filter &amp; export</span>';
+  h += '<select id="emp-export-branch" data-testid="export-filter-branch" onchange="filterUsers()" style="' + sel + '"><option value="">All branches</option>' + branches.map(function (b) { return '<option value="' + b.branch_id + '">' + (b.name || b.branch_id) + '</option>'; }).join('') + '</select>';
+  h += '<select id="emp-export-dept" data-testid="export-filter-department" onchange="filterUsers()" style="' + sel + '"><option value="">All departments</option>' + depts.map(function (d) { return '<option value="' + d + '">' + d + '</option>'; }).join('') + '</select>';
+  h += '<select id="emp-export-status" data-testid="export-filter-status" onchange="filterUsers()" style="' + sel + '"><option value="">Any employment status</option>' + statuses.map(function (s) { return '<option value="' + s + '">' + s.charAt(0) + s.slice(1).toLowerCase() + '</option>'; }).join('') + '</select>';
   h += '<label style="font-size:12px;color:#555;display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="Resigned / disabled staff are left out by default. Tick to add them on a separate Resigned sheet (Excel) / after the active list (PDF)."><input type="checkbox" id="emp-export-inactive" data-testid="export-include-inactive"> Include resigned/disabled</label>';
+  h += '<span id="emp-list-count" data-testid="emp-list-count" style="display:none;font-size:12px;color:#7A1E38;font-weight:700"></span>';
   h += '<span style="flex:1"></span>';
   h += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
@@ -1891,22 +1902,109 @@ async function _empLoadExportPerms() {
   _empLoadMissingVisa();
 }
 
-// pt.264 — Fill Visa Dates: visit-visa staff with no visa expiry → banner + one modal.
+// pt.264/265 — HR data-quality strip: missing visa dates · typo e-mails · probation end dates.
 var _empMissingVisaRows = [];
+var _empTypoRows = [];
+var _empProbationRows = [];
+function _empDqChip(testid, color, bg, border, countId, count, text, btnId, btnLabel, onclick) {
+  return '<div data-testid="' + testid + '" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:' + bg + ';border:1px solid ' + border + ';border-radius:10px;padding:8px 12px;flex:1;min-width:280px">'
+    + '<div style="flex:1;font-size:12.5px;color:' + color + '"><b data-testid="' + countId + '">' + count + '</b> ' + text + '</div>'
+    + '<button class="btn" onclick="' + onclick + '" data-testid="' + btnId + '" style="font-size:12px;background:' + color + ';color:#fff;white-space:nowrap">' + btnLabel + '</button></div>';
+}
 async function _empLoadMissingVisa() {
   var slot = document.getElementById('emp-visa-missing-slot');
   if (!slot) return;
   try {
-    var r = await fetch(API + '/employees/missing-visa-expiry');
+    var r = await fetch(API + '/employees/data-quality');
     if (!r.ok) { slot.innerHTML = ''; return; }
     var d = await r.json();
-    _empMissingVisaRows = d.rows || [];
-    if (!_empMissingVisaRows.length) { slot.innerHTML = ''; return; }
-    slot.innerHTML = '<div data-testid="emp-visa-missing-banner" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FFFBEB;border:1px solid #FCD34D;border-radius:10px;padding:10px 14px;margin-bottom:12px">'
-      + '<span style="font-size:18px">⚠</span>'
-      + '<div style="flex:1;font-size:13px;color:#92400E"><b data-testid="emp-visa-missing-count">' + _empMissingVisaRows.length + '</b> visit-visa staff have <b>no visa expiry</b> recorded — the 14 / 7-day expiry alerts cannot run for them.</div>'
-      + '<button class="btn" onclick="_empOpenVisaFill()" data-testid="emp-visa-fill-btn" style="font-size:12px;background:#B45309;color:#fff">Fill visa dates</button></div>';
+    _empMissingVisaRows = (d.missing_visa || {}).rows || [];
+    _empTypoRows = (d.typo_emails || {}).rows || [];
+    _empProbationRows = (d.probation_missing || {}).rows || [];
+    var chips = [];
+    if (_empMissingVisaRows.length) chips.push(_empDqChip('emp-visa-missing-banner', '#B45309', '#FFFBEB', '#FCD34D', 'emp-visa-missing-count', _empMissingVisaRows.length,
+      'visit-visa staff have <b>no visa expiry</b> recorded — the 14 / 7-day alerts cannot run for them.', 'emp-visa-fill-btn', 'Fill visa dates', '_empOpenVisaFill()'));
+    if (_empTypoRows.length) chips.push(_empDqChip('emp-typo-banner', '#B91C1C', '#FEF2F2', '#FECACA', 'emp-typo-count', _empTypoRows.length,
+      'saved e-mail' + (_empTypoRows.length === 1 ? '' : 's') + ' look like a <b>typo</b> (e.g. @gamil.com) — alerts to them bounce.', 'emp-typo-fix-btn', 'Fix e-mails', '_empOpenTypoFix()'));
+    if (_empProbationRows.length) chips.push(_empDqChip('emp-probation-banner', '#0F766E', '#F0FDFA', '#99F6E4', 'emp-probation-count', _empProbationRows.length,
+      'probation staff have <b>no probation end date</b>' + ((d.probation_missing || {}).fillable ? ' — ' + d.probation_missing.fillable + ' can be set to joining + 6 months.' : '.'), 'emp-probation-backfill-btn', 'Set end dates', '_empBackfillProbation()'));
+    slot.innerHTML = chips.length ? '<div data-testid="emp-dq-strip" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">' + chips.join('') + '</div>' : '';
   } catch (e) { slot.innerHTML = ''; }
+}
+function _empOpenTypoFix() {
+  var old = document.getElementById('emp-typo-fix-modal'); if (old) old.remove();
+  var rows = _empTypoRows || [];
+  var ov = document.createElement('div');
+  ov.id = 'emp-typo-fix-modal'; ov.setAttribute('data-testid', 'emp-typo-fix-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  var body = rows.length ? rows.map(function (u) {
+    var id = 'emp-typo-' + u.employee_id + '-' + u.field;
+    return '<tr data-testid="emp-typo-row-' + u.employee_id + '-' + u.field + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:8px 10px;white-space:nowrap"><b>' + u.employee_id + '</b></td>'
+      + '<td style="padding:8px 10px">' + (u.name || '') + '<div style="font-size:11px;color:#6B7280">' + (u.branch_id || '') + '</div></td>'
+      + '<td style="padding:8px 10px;font-size:12px">' + (u.field_label || u.field) + '</td>'
+      + '<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#B91C1C">' + u.email + '</td>'
+      + '<td style="padding:8px 10px;min-width:240px"><input type="email" id="' + id + '" data-testid="' + id + '" value="' + (u.suggested || '') + '" style="width:100%;padding:7px 9px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px;font-family:monospace;box-sizing:border-box"></td>'
+      + '<td style="padding:8px 10px;font-size:11px" id="' + id + '_status" data-testid="' + id + '-status"></td></tr>';
+  }).join('') : '<tr><td colspan="6" style="padding:18px;text-align:center;color:#16A34A;font-weight:700">✓ No e-mail address looks like a typo.</td></tr>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(1040px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #F0D4DB;flex-wrap:wrap">'
+    + '<div><div style="font-weight:800;color:#B91C1C">Fix typo e-mails</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">The corrected address is pre-filled (e.g. @gamil.com → @gmail.com). Adjust if needed, clear a box to skip that person, then Save.</div></div>'
+    + '<div style="display:flex;gap:8px"><button class="btn btn-primary" onclick="_empSaveTypoFix()" data-testid="emp-typo-save-all" style="font-size:12px">Save corrections</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-typo-fix-modal\').remove()" data-testid="emp-typo-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div>'
+    + '<div style="overflow:auto;flex:1"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#FDF7F9;color:#7A1E38;font-size:11px;text-transform:uppercase;letter-spacing:0.4px">'
+    + '<th style="padding:8px 10px;text-align:left">ID</th><th style="padding:8px 10px;text-align:left">Employee</th><th style="padding:8px 10px;text-align:left">Field</th><th style="padding:8px 10px;text-align:left">Saved (typo)</th><th style="padding:8px 10px;text-align:left">Corrected</th><th style="padding:8px 10px"></th></tr></thead>'
+    + '<tbody data-testid="emp-typo-table">' + body + '</tbody></table></div>'
+    + '<div id="emp-typo-fix-msg" data-testid="emp-typo-fix-msg" style="padding:10px 18px;border-top:1px solid #F0D4DB;font-size:12px;color:#475569;min-height:18px"></div></div>';
+  document.body.appendChild(ov);
+}
+async function _empSaveTypoFix() {
+  var items = [];
+  (_empTypoRows || []).forEach(function (u) {
+    var el = document.getElementById('emp-typo-' + u.employee_id + '-' + u.field);
+    var v = el && el.value ? el.value.trim() : '';
+    if (v) items.push({ employee_id: u.employee_id, field: u.field, email: v });
+  });
+  var msg = document.getElementById('emp-typo-fix-msg');
+  if (!items.length) { if (msg) msg.innerHTML = '<span style="color:#B45309">Enter at least one corrected address first.</span>'; return; }
+  if (!confirm('Save ' + items.length + ' corrected e-mail address' + (items.length === 1 ? '' : 'es') + '?')) return;
+  if (msg) msg.textContent = 'Saving…';
+  try {
+    var r = await fetch(API + '/employees/fix-typo-emails', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    (d.rows || []).forEach(function (row) {
+      var st = document.getElementById('emp-typo-' + row.employee_id + '-' + row.field + '_status');
+      if (st) st.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ saved</span>';
+      var inp = document.getElementById('emp-typo-' + row.employee_id + '-' + row.field); if (inp) inp.disabled = true;
+    });
+    (d.errors || []).forEach(function (e) {
+      var st = document.getElementById('emp-typo-' + e.employee_id + '-' + e.field + '_status');
+      if (st) st.innerHTML = '<span style="color:#DC2626">' + e.error + '</span>';
+    });
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">' + d.updated + ' saved</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' with errors</span>' : '') + ' · <b>' + d.remaining + '</b> still look like typos.';
+    _empLoadMissingVisa();
+    if (d.updated && typeof renderPage === 'function') setTimeout(function () { renderPage('users'); }, 1500);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>'; }
+}
+async function _empBackfillProbation() {
+  try {
+    var pr = await fetch(API + '/employees/backfill-probation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: true }) });
+    var pv = await pr.json();
+    if (!pr.ok) throw new Error(pv.detail || 'HTTP ' + pr.status);
+    if (!pv.would_update) { alert('Nothing to fill: ' + ((pv.skipped || []).length ? (pv.skipped.length + ' probation staff have no Date of Joining on file — add it first.') : 'every probation employee already has an end date.')); return; }
+    var sample = (pv.rows || []).slice(0, 6).map(function (r) { return '  ' + r.employee_id + ' ' + r.name + ' → ' + fmtDate(r.proposed_end); }).join('\n');
+    var text = 'Set probation end date = Date of Joining + 6 months for ' + pv.would_update + ' employee' + (pv.would_update === 1 ? '' : 's') + '?\n\n' + sample + (pv.rows.length > 6 ? '\n  …' : '')
+      + ((pv.skipped || []).length ? '\n\n' + pv.skipped.length + ' skipped (no Date of Joining).' : '') + '\n\nEach change is written to the audit log.';
+    if (!confirm(text)) return;
+    var r = await fetch(API + '/employees/backfill-probation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: false }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    alert('Done — ' + d.updated + ' probation end date' + (d.updated === 1 ? '' : 's') + ' set.' + ((d.skipped || []).length ? ' ' + d.skipped.length + ' skipped.' : '') + (d.remaining ? ' ' + d.remaining + ' still without an end date.' : ''));
+    if (typeof renderPage === 'function') renderPage('users');
+  } catch (e) { alert('Backfill failed: ' + e.message); }
 }
 function _empOpenVisaFill() {
   var old = document.getElementById('emp-visa-fill-modal'); if (old) old.remove();

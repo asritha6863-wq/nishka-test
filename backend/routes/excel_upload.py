@@ -102,6 +102,74 @@ async def _notify_unassigned_rows(batch_id: str, file_name: str, created_by: str
         logger.warning(f"[unassigned-alert] failed: {e}")
 
 
+async def _notify_stone_anomalies(batch_id: str, file_name: str, created_by: str, new_rows: list) -> None:
+    """pt.265 — rows that collected a STONE charge but have NO stone weight
+    (gross = net) → e-mail + in-app to Finance HOD, the COO and the uploader so
+    the item gets corrected in Jewelsteps the same day."""
+    try:
+        from helpers.notifications import create_notification
+        from helpers.org import get_department_head
+        from helpers.security_alerts import login_alert_email
+        from routes.email_service import send_email
+        bad = []
+        for r in new_rows:
+            if (r.get("stone_collected") or 0) <= 0:
+                continue
+            sw = r.get("stone_wt") or 0
+            if not (isinstance(sw, (int, float)) and sw > 0.005):
+                sw = float(r.get("gross_wt") or 0) - float(r.get("net_wt") or 0)
+            if sw <= 0.005:
+                bad.append(r)
+        if not bad:
+            return
+        charge = round(sum(float(r.get("stone_collected") or 0) for r in bad), 2)
+        branches = sorted({r.get("branch") or "?" for r in bad})
+        base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+        link = f"{base}/api/portal?page=sales-analysis"
+        recipients = []
+        for rid in ((created_by if created_by and created_by.upper() != "SYSTEM" else None), await get_department_head("FINANCE & ACCOUNTS"), "007"):
+            if rid and rid not in recipients:
+                recipients.append(rid)
+        title = f"{len(bad)} stone charge{'s' if len(bad) != 1 else ''} without stone weight"
+        msg = (f"{file_name}: {len(bad)} sale row{'s' if len(bad) != 1 else ''} ({', '.join(branches)}) collected a stone charge (AED {charge:,.2f}) "
+               f"but gross = net, so the item has no stone weight — a stone cost cannot be recorded. Please correct the item in Jewelsteps. Review: {link}")
+        mail = []
+        for rid in recipients:
+            await create_notification(title=title, message=msg, notification_type="sales_stone_anomaly",
+                                      recipient_employee_id=rid, reference_type="upload", reference_id=batch_id)
+            u = await db.users.find_one({"employee_id": rid}, {"_id": 0, "name": 1, "work_email": 1, "email": 1, "personal_email": 1})
+            addr, _k = login_alert_email(u or {})
+            if addr:
+                mail.append(addr)
+        trs = "".join(
+            f"<tr style='background:{'#fff' if i % 2 else '#FAFAFA'}'><td style='padding:6px 8px'>{(r.get('date') or '')[8:10]}/{(r.get('date') or '')[5:7]}/{(r.get('date') or '')[0:4]}</td>"  # date-fmt-ok
+            f"<td style='padding:6px 8px'>{r.get('branch') or ''}</td><td style='padding:6px 8px;font-family:monospace'>{r.get('invoice_no') or ''}</td>"
+            f"<td style='padding:6px 8px'>{(r.get('product') or '')[:40]}</td><td style='padding:6px 8px;text-align:right'>{float(r.get('gross_wt') or 0):.3f}</td>"
+            f"<td style='padding:6px 8px;text-align:right'>{float(r.get('net_wt') or 0):.3f}</td><td style='padding:6px 8px;text-align:right'><b>{float(r.get('stone_collected') or 0):,.2f}</b></td></tr>"
+            for i, r in enumerate(bad[:40]))
+        html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937;max-width:720px'><h2 style='color:#B45309;margin:0 0 8px'>{title}</h2>"
+                f"<p><b>{file_name}</b> ({', '.join(branches)}): the rows below collected a <b>stone charge of AED {charge:,.2f}</b> in total, "
+                f"but Gross weight = Net weight, i.e. the item has <b>no stone weight</b>. A stone cost cannot be recorded for them, so the charge is likely keyed "
+                f"on the wrong item or field in Jewelsteps — please correct it today.</p>"
+                f"<table style='border-collapse:collapse;font-size:12px;width:100%'><thead><tr style='background:#7A1E38;color:#fff'>"
+                f"<th style='padding:6px 8px;text-align:left'>Date</th><th style='padding:6px 8px;text-align:left'>Branch</th><th style='padding:6px 8px;text-align:left'>Invoice</th>"
+                f"<th style='padding:6px 8px;text-align:left'>Product</th><th style='padding:6px 8px'>Gross</th><th style='padding:6px 8px'>Net</th><th style='padding:6px 8px'>Stone charge</th></tr></thead>"
+                f"<tbody>{trs}</tbody></table>{('<p style=' + chr(39) + 'color:#6B7280;font-size:12px' + chr(39) + '>+' + str(len(bad) - 40) + ' more rows in the Zero-Cost report.</p>') if len(bad) > 40 else ''}"
+                f"<p><a href='{link}' style='background:#7A1E38;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:700;display:inline-block'>Open the Zero-Cost report</a></p>"
+                f"<p style='color:#6B7280;font-size:12px'>Auto-generated by Nishka One after the upload (batch {batch_id}).</p></div>")
+        email_status = "no email"
+        if mail:
+            res = await send_email(sorted(set(mail)), f"[Nishka One] {title} — {file_name}", html)
+            email_status = "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])
+        await db["security_events"].insert_one({"type": "stone_anomaly_alert", "batch_id": batch_id, "file_name": file_name, "count": len(bad),
+                                                "charge": charge, "recipients": recipients, "email": {"to": sorted(set(mail)), "status": email_status},
+                                                "invoices": sorted({r.get("invoice_no") for r in bad if r.get("invoice_no")})[:200],
+                                                "at": datetime.now(timezone.utc).isoformat()})
+        logger.info(f"[stone-anomaly] batch {batch_id}: {len(bad)} rows → {recipients} email={email_status}")
+    except Exception as e:
+        logger.warning(f"[stone-anomaly] failed: {e}")
+
+
 # ============== HELPERS ==============
 
 def normalize_sales_person(name: str) -> str:
@@ -1337,6 +1405,13 @@ async def upload_and_save(
                 _aio.create_task(_notify_unassigned_rows(batch_id, file.filename, created_by, unassigned_saved, new_rows))
             except Exception as _ue:
                 logger.warning(f"Unassigned-rows alert failed (non-blocking): {_ue}")
+
+        # pt.265 — stone charge collected on items with no stone weight → nudge Finance
+        try:
+            import asyncio as _aio2
+            _aio2.create_task(_notify_stone_anomalies(batch_id, file.filename, created_by, new_rows))
+        except Exception as _sae:
+            logger.warning(f"Stone-anomaly alert failed (non-blocking): {_sae}")
 
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
