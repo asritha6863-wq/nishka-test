@@ -41,6 +41,7 @@ UAE_OFFSET = timedelta(hours=4)
 CHECK_INTERVAL_SEC = 60
 SALES_COL = "sales_invoices"
 from helpers.fire_claim import claim_fire, already_fired, record_fire_result
+from helpers.audit import log_audit
 
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
@@ -373,7 +374,16 @@ async def _run_delivery_audit(force: bool = False) -> dict:
         return {"audited": True, "reason": "whatsapp channel off", "flagged": [], "alerted": False}
 
     from routes.whatsapp_engati import latest_status_for_phone, DELIVERY_RECEIPTS_COLLECTION
-    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({})
+    # pt.266 — only REAL provider callbacks count as "receipts flowing". The
+    # baseline 'sent' rows we seed ourselves on every send (wamid None) do not;
+    # counting them made every recipient look undelivered 45 min after each
+    # send → a daily false "NOT confirmed" alert → leaders re-sent the report
+    # → duplicate WhatsApp messages.
+    since_real = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    receipts_total = await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({
+        "received_at": {"$gte": since_real},
+        "$or": [{"wamid": {"$nin": [None, ""]}}, {"status": {"$in": ["delivered", "read", "failed", "undelivered", "rejected"]}}],
+    })
     if receipts_total == 0:
         if not force:
             await _mark_delivery_audited(day_key, "receipts_inactive")
@@ -579,6 +589,7 @@ class ConfirmSendBody(BaseModel):
     requested_by: str | None = None
     requested_by_name: str | None = None
     delay_minutes: int | None = 5
+    resend: bool | None = False  # pt.266 — explicit "yes, send it AGAIN today"
 
 
 class PublishActionBody(BaseModel):
@@ -621,18 +632,47 @@ async def confirm_send_daily_report(body: ConfirmSendBody):
     day_key = now.strftime("%Y-%m-%d")
 
     if body.action == "send_now":
+        # pt.266 — duplicate guard: the report already went out today (or is
+        # going out right now) → refuse unless the caller explicitly re-sends.
+        pub = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0})
+        if pub and pub.get("status") == "sending":
+            try:
+                started = datetime.fromisoformat(pub.get("started_at"))
+            except Exception:
+                started = now - timedelta(hours=1)
+            if now - started < timedelta(minutes=3):
+                raise HTTPException(status_code=409, detail={
+                    "code": "sending_in_progress",
+                    "message": f"The Daily Sales report is being sent right now (started {started.strftime('%H:%M')} by {pub.get('requested_by_name') or pub.get('requested_by') or 'an admin'}). Please wait for the delivery receipt."})
+        fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key})
+        if fire and fire.get("success") and not body.resend:
+            ran = fire.get("ran_at")
+            if ran is not None and getattr(ran, "tzinfo", None) is None:
+                ran = ran.replace(tzinfo=timezone.utc)
+            ran_uae = (ran + UAE_OFFSET).strftime("%H:%M") if ran else "earlier today"
+            n = len(fire.get("recipients") or [])
+            raise HTTPException(status_code=409, detail={
+                "code": "already_sent_today",
+                "message": f"Today's Daily Sales report was already sent at {ran_uae} (UAE) to {n} recipient{'s' if n != 1 else ''}"
+                           + (f" by {pub.get('requested_by_name') or pub.get('requested_by')}" if pub and pub.get("requested_by") else "")
+                           + ". Sending again will deliver a DUPLICATE WhatsApp to every leader.",
+                "already_sent_at": ran_uae, "recipients": n})
         # Non-blocking: mark 'sending', run the build in the background, and let
         # the client poll /publish-status for the delivery receipt.
         await db[PUBLISH_COL].update_one(
             {"day_key": day_key},
             {"$set": {"day_key": day_key, "status": "sending", "requested_by": rb,
                       "requested_by_name": body.requested_by_name or rb,
-                      "started_at": now.isoformat()},
+                      "started_at": now.isoformat(), "resend": bool(body.resend),
+                      "send_count": int((pub or {}).get("send_count") or 0) + 1},
              "$unset": {"fire_after": "", "wa_results": "", "error": ""}},
             upsert=True,
         )
+        if body.resend:
+            await log_audit(employee_id=rb or "system", action="daily_sales_report_resent",
+                            details=f"Daily Sales report RE-SENT for {day_key} by {body.requested_by_name or rb} (send #{int((pub or {}).get('send_count') or 0) + 1})")
         asyncio.create_task(_run_and_record(day_key))
-        return {"status": "sending", "day_key": day_key}
+        return {"status": "sending", "day_key": day_key, "resend": bool(body.resend)}
 
     if body.action == "send_later":
         delay = max(1, int(body.delay_minutes or 5))

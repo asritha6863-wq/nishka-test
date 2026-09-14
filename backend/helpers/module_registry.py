@@ -43,7 +43,7 @@ BASE_MODULES: List[Dict] = [
     {"key": "responses", "rbac": "responses", "label": "Responses", "actions": DEFAULT_ACTIONS, "icon": "reply-all", "route": "/forms-management/responses", "category": "Assessment & Forms"},
     {"key": "appraisals", "rbac": "appraisals", "label": "Appraisals", "actions": DEFAULT_ACTIONS, "icon": "star", "route": "/(tabs)/assessments", "category": "Assessment & Forms"},
     {"key": "quarterly", "rbac": "quarterly", "label": "Quarterly Reviews", "actions": DEFAULT_ACTIONS, "icon": "calendar-alt", "route": "/quarterly-reviews", "category": "Assessment & Forms"},
-    {"key": "hr_team", "rbac": "employees", "label": "HR & Team", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management"},
+    {"key": "hr_team", "rbac": "employees", "label": "Employee Management (HR & Team)", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management"},
     {"key": "departments", "rbac": "departments", "label": "Departments", "actions": DEFAULT_ACTIONS, "icon": "sitemap", "route": "/hr/departments", "category": "HR Management"},
     {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management"},
     {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management"},

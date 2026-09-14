@@ -1945,16 +1945,30 @@ function promptDailySalesReport() {
   document.body.appendChild(overlay);
 }
 
-async function sendDailySalesReport(action) {
+async function sendDailySalesReport(action, resend) {
   const statusEl = document.getElementById('daily-report-dialog-status');
+  const btns = ['daily-report-now', 'daily-report-later'].map(function (t) { return document.querySelector('[data-testid="' + t + '"]'); }).filter(Boolean);
+  btns.forEach(function (b) { b.disabled = true; b.style.opacity = '0.6'; });  // pt.266 — no double-click double-send
   if (statusEl) statusEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Working\u2026';
   try {
     const res = await fetch(API + '/sales-report/confirm-send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name }),
+      body: JSON.stringify({ action: action, requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name, resend: !!resend }),
     });
     const j = await res.json();
-    if (!res.ok) { if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">' + (j.detail || 'Failed to send') + '</span>'; return; }
+    if (res.status === 409 && j.detail && j.detail.code === 'already_sent_today') {
+      // pt.266 — already went out today: make the duplicate an explicit choice
+      btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
+      if (statusEl) statusEl.innerHTML = '<span style="color:#b45309;font-weight:700">' + j.detail.message + '</span>';
+      if (confirm(j.detail.message + '\n\nSend it AGAIN anyway?')) return sendDailySalesReport(action, true);
+      return;
+    }
+    if (!res.ok) {
+      btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
+      const d = j.detail && j.detail.message ? j.detail.message : j.detail;
+      if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">' + (d || 'Failed to send') + '</span>';
+      return;
+    }
     closeDailyReportDialog();
     _reportPanelDismissed = false;
     // send_later gives a 5-minute grace window; remember the target so the
@@ -1963,6 +1977,7 @@ async function sendDailySalesReport(action) {
     loadReportStatus();
     _startPublishPoll();
   } catch (e) {
+    btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
     if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">Error: ' + e.message + '</span>';
   }
 }

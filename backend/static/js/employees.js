@@ -1086,8 +1086,12 @@ async function submitCreateEmployee() {
 
 async function editEmployee(eid) {
   const res = await fetch(API+'/employees/'+eid+'/full');
-  const u = await res.json();
-  if(!u) return;
+  const u = await res.json().catch(function () { return null; });
+  // pt.266 — a 403/404 used to open a blank "Edit: undefined" form; say why instead.
+  if (!res.ok || !u || !u.employee_id) {
+    alert((u && u.detail) ? u.detail : ('Could not load employee ' + eid + ' (HTTP ' + res.status + ').'));
+    return;
+  }
   const branches = window._portalBranches || [];
   const depts = window._portalDepts || [];
   const users = window._portalUsers || [];

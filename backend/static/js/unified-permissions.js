@@ -6,7 +6,7 @@ let UPC_MODULES = [
   {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt',route:'/(tabs)/assessments'},
   {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature',route:'/forms-management'},
   {key:'responses',label:'Responses',rbac:'responses',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'reply-all',route:'/forms-management/responses'},
-  {key:'hr_team',label:'HR & Team',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users',route:'/(tabs)/hr'},
+  {key:'hr_team',label:'Employee Management (HR & Team)',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users',route:'/(tabs)/hr'},
   {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap',route:'/hr/departments'},
   {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch',route:'/branches'},
   {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list',route:'/(tabs)/sops'},
