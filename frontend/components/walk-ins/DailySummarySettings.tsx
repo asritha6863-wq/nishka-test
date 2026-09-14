@@ -32,6 +32,45 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
   const [logLoading, setLogLoading] = useState(false);
   const [waApi, setWaApi] = useState<any>(null);
   const [waEdits, setWaEdits] = useState<Record<string, string>>({});
+  // pt.268 — 6-store combined template proposal + verified adopt
+  const [proposal, setProposal] = useState<any>(null);
+  const [proposalLoading, setProposalLoading] = useState(false);
+  const [proposalOpen, setProposalOpen] = useState(false);
+  const [adoptName, setAdoptName] = useState('');
+  const loadProposal = async () => {
+    setProposalLoading(true);
+    try {
+      const r = await api.get(`/walk-ins/daily-summary/combined-template/proposal?employee_id=${eid}`);
+      setProposal(r.data);
+      const ready = r.data?.waba?.ready || [];
+      setAdoptName((prev) => (ready.includes(prev) ? prev : (ready[0] || '')));
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not load the template proposal'); }
+    setProposalLoading(false);
+  };
+  const copyBody = async () => {
+    const txt = proposal?.body_text || '';
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && (navigator as any).clipboard) {
+      try { await (navigator as any).clipboard.writeText(txt); notify('Copied', 'Template body copied — paste it into ConnectPanels → Message Templates.'); return; } catch { /* fall through */ }
+    }
+    notify('Template body', txt);
+  };
+  const adoptTemplate = async () => {
+    const name = adoptName.trim();
+    if (!name) return;
+    const go = async () => {
+      setSaving(true);
+      try {
+        const r = await api.post(`/walk-ins/daily-summary/combined-template/adopt-active?employee_id=${eid}`, { coo_template_name: name });
+        notify('Switched', r.data?.note || `Combined report now uses ${name}.`);
+        await load();
+        await loadProposal();
+      } catch (e: any) { notify('Not switched', e?.response?.data?.detail || 'Adopt failed'); }
+      setSaving(false);
+    };
+    const msg = `Switch the nightly combined WhatsApp report to "${name}" covering ${(proposal?.recommended_stores || []).length} stores?\n\nThe template is verified as approved with ${proposal?.expected_param_count} variables before the switch.`;
+    if (Platform.OS === 'web') { if (window.confirm(msg)) go(); }
+    else Alert.alert('Adopt template', msg, [{ text: 'Cancel', style: 'cancel' }, { text: 'Adopt', onPress: go }]);
+  };
   const loadWaApi = async () => {
     try { const r = await api.get(`/whatsapp/engati/config?employee_id=${eid}`); setWaApi(r.data); }
     catch { setWaApi(null); }
@@ -235,6 +274,94 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           <Text style={{ color: '#7F1D1D', fontSize: 11, marginTop: 4 }}>
             Update + re-approve the combined template on ConnectPanels, then set the store list below to match. The in-app report already shows all active stores.
           </Text>
+          {canGlobal && (
+            <TouchableOpacity style={[s.testBtn, { marginTop: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderColor: '#B91C1C' }]}
+              onPress={() => { setProposalOpen(true); if (!proposal) loadProposal(); }} testID="ds-open-adopt" data-testid="ds-open-adopt">
+              <Ionicons name="git-branch-outline" size={13} color="#B91C1C" />
+              <Text style={[s.testBtnText, { color: '#B91C1C' }]}>Fix it: adopt {data.template_drift.recommended_template_stores?.length || ''}-store template</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {canGlobal && proposalOpen && (
+        <View style={[s.section, { borderColor: '#FDBA74' }]} testID="ds-adopt-card" data-testid="ds-adopt-card">
+          <View style={s.rowBetween}>
+            <Text style={s.sectionTitle}>Switch combined report to {proposal?.recommended_stores?.length || '…'} stores</Text>
+            <TouchableOpacity onPress={() => setProposalOpen(false)} testID="ds-adopt-close"><Ionicons name="close" size={18} color={WColors.textLight} /></TouchableOpacity>
+          </View>
+          {proposalLoading && !proposal && <ActivityIndicator color={WColors.primary} style={{ marginTop: 10 }} />}
+          {proposal && (
+            <>
+              <Text style={s.desc}>
+                Current: <Text style={{ fontWeight: '700' }}>{proposal.current?.coo_template_name || '—'}</Text> ({proposal.current?.stores?.length} stores · {proposal.current?.param_count} variables).
+                Needed: <Text style={{ fontWeight: '700' }}>{proposal.recommended_stores.join(', ')}</Text> → {proposal.expected_param_count} variables.
+              </Text>
+              <Text style={[s.fieldLabel, { marginTop: 10 }]}>1 · Create this template in ConnectPanels</Text>
+              {(proposal.steps || []).map((st: string, i: number) => (
+                <Text key={i} style={[s.desc, { marginTop: 2 }]}>{i + 1}. {st}</Text>
+              ))}
+              <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', padding: 10, marginTop: 8 }}>
+                <Text selectable style={{ fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11, color: '#0F172A', lineHeight: 16 }} testID="ds-adopt-body" data-testid="ds-adopt-body">{proposal.body_text}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                <TouchableOpacity style={s.testBtn} onPress={copyBody} testID="ds-adopt-copy" data-testid="ds-adopt-copy">
+                  <Ionicons name="copy-outline" size={13} color="#16A34A" />
+                  <Text style={s.testBtnText}>Copy body text</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={s.testBtn} onPress={() => notify('Sample values (in order)', (proposal.example_values || []).map((v: string, i: number) => `{{${i + 1}}} = ${v}`).join('\n'))} testID="ds-adopt-samples" data-testid="ds-adopt-samples">
+                  <Ionicons name="list-outline" size={13} color="#16A34A" />
+                  <Text style={s.testBtnText}>Show sample values</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={s.note}>Name suggestion: <Text style={{ fontWeight: '700' }}>{proposal.suggested_name}</Text> · Category Utility · Language English (US) en_US.</Text>
+
+              <Text style={[s.fieldLabel, { marginTop: 14 }]}>2 · Adopt once Meta approves it</Text>
+              {!proposal.waba?.checked && (
+                <Text style={[s.note, { color: '#B91C1C' }]} testID="ds-adopt-waba-error">Could not read the WhatsApp account&apos;s template list{proposal.waba?.error ? ` (${proposal.waba.error})` : ''}. Check the WhatsApp API connection below.</Text>
+              )}
+              {proposal.waba?.checked && (
+                <View style={{ marginTop: 6 }} testID="ds-adopt-status" data-testid="ds-adopt-status">
+                  {(proposal.waba.templates || []).map((t: any) => (
+                    <Text key={t.name} style={[s.desc, { marginTop: 1 }]}>
+                      • {t.name} — {t.var_count} vars · <Text style={{ fontWeight: '700', color: t.status === 'approved' ? '#16A34A' : t.status === 'rejected' ? '#DC2626' : '#D97706' }}>{t.status}</Text>
+                      {t.name === proposal.current?.coo_template_name ? '  (current)' : ''}
+                      {t.var_count === proposal.expected_param_count && t.status === 'approved' && t.name !== proposal.current?.coo_template_name ? '  ✓ ready' : ''}
+                    </Text>
+                  ))}
+                  {proposal.waba.suggested_status === 'not_found' && !proposal.waba.ready?.length && (
+                    <Text style={s.note} testID="ds-adopt-not-found">{proposal.suggested_name} is not on the WhatsApp account yet — create it (step 1), then press Check again.</Text>
+                  )}
+                  {!!proposal.waba.pending?.length && (
+                    <Text style={s.note} testID="ds-adopt-pending">Waiting for Meta approval: {proposal.waba.pending.join(', ')}</Text>
+                  )}
+                </View>
+              )}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, alignItems: 'center' }}>
+                <TouchableOpacity style={s.testBtn} onPress={loadProposal} disabled={proposalLoading} testID="ds-adopt-recheck" data-testid="ds-adopt-recheck">
+                  <Ionicons name="refresh" size={13} color="#16A34A" />
+                  <Text style={s.testBtnText}>{proposalLoading ? 'Checking…' : 'Check again'}</Text>
+                </TouchableOpacity>
+                {(proposal.waba?.ready || []).length > 1 && (
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {proposal.waba.ready.map((n: string) => (
+                      <TouchableOpacity key={n} style={[s.roleChip, adoptName === n && s.roleChipActive]} onPress={() => setAdoptName(n)} testID={`ds-adopt-pick-${n}`}>
+                        <Text style={[s.roleChipText, adoptName === n && { color: '#fff' }]}>{n}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                <TouchableOpacity
+                  style={[s.sendBtn, { opacity: proposal.can_adopt && adoptName ? 1 : 0.45 }]}
+                  disabled={!proposal.can_adopt || !adoptName || saving}
+                  onPress={adoptTemplate} testID="ds-adopt-now" data-testid="ds-adopt-now">
+                  <Ionicons name="checkmark-done" size={15} color="#FFF" />
+                  <Text style={s.sendBtnText}>{proposal.can_adopt && adoptName ? `Adopt ${adoptName}` : 'Adopt (waiting for approval)'}</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={[s.note, { color: WColors.textLight }]}>Adopt is enabled only when an approved template with exactly {proposal.expected_param_count} variables exists. It switches the store slots + template name together, so the nightly send can never mismatch.</Text>
+            </>
+          )}
         </View>
       )}
 
@@ -473,7 +600,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
             onBlur={() => { const v = (edits.__branchTpl ?? (wa.branch_template_name || '')).trim(); if (v !== (wa.branch_template_name || '')) saveGlobal({ whatsapp: { ...wa, branch_template_name: v } }); }}
             testID="ds-wa-branch-template" data-testid="ds-wa-branch-template"
           />
-          <Text style={s.note}>Both templates must be registered in language en_US (matching your existing nishka_one_alert). Combined template uses 14 variables; per-store uses 6.</Text>
+          <Text style={s.note}>Both templates must be registered in language en_US (matching your existing nishka_one_alert). Combined template uses {2 * (wa.combined_template_stores || []).length + 4 || 14} variables ({(wa.combined_template_stores || []).length || 5} stores); per-store uses 6.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
             <TouchableOpacity style={s.testBtn} onPress={() => sendTemplateTest('coo')} testID="ds-wa-test-coo" data-testid="ds-wa-test-coo">
               <Ionicons name="logo-whatsapp" size={13} color="#16A34A" />

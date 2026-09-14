@@ -24,7 +24,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -814,16 +814,10 @@ async def delivery_audit(body: DeliveryAuditBody | None = None):
     return await _run_delivery_audit(force=force)
 
 
-@router.get("/recipients-status")
-async def recipients_status():
-    """Per-recipient send + TRUE WhatsApp delivery status for the Daily Sales
-    Report. Lets leadership confirm each person (especially a newly-added one like
-    Vibin) is actually RECEIVING it — not just 'accepted' by Engati. Delivery
-    status upgrades (sent → delivered → read) once ConnectPanels posts callbacks
-    to our delivery-webhook."""
-    from routes.whatsapp_engati import (get_engati_config, latest_status_for_phone,
-                                        _norm_wa_phone, DELIVERY_RECEIPTS_COLLECTION)
-    cfg = await get_scheduler("sales_report")
+async def _recipient_delivery_rows(cfg: dict) -> tuple:
+    """Per-recipient send + TRUE WhatsApp delivery status rows for today's Daily
+    Sales Report (shared by /recipients-status and /tick-board)."""
+    from routes.whatsapp_engati import latest_status_for_phone
     channels = cfg.get("channels") or {"email": True, "whatsapp": False}
     do_whatsapp = bool(channels.get("whatsapp", False))
     recips = await _resolve_scoped_recipients(cfg)
@@ -843,6 +837,7 @@ async def recipients_status():
             "last_send_status": None,
             "last_send_at": None,
             "delivery_status": None,
+            "delivery_at": None,
             "delivery_error": None,
         }
         if do_whatsapp and phone:
@@ -856,10 +851,85 @@ async def recipients_status():
             rec = await latest_status_for_phone(phone, since)
             if rec:
                 entry["delivery_status"] = rec.get("status")
+                entry["delivery_at"] = rec.get("status_at")
                 entry["delivery_error"] = rec.get("error")
             else:
                 entry["delivery_status"] = "awaiting" if log else "not_sent"
         rows.append(entry)
+    return do_whatsapp, rows, since
+
+
+_TICK_ORDER = ("read", "delivered", "sent", "awaiting", "failed", "undelivered", "rejected", "not_sent")
+
+
+def _tick_of(row: dict) -> str:
+    st = row.get("delivery_status") or "not_sent"
+    if row.get("last_send_status") and row["last_send_status"] != "ok" and st in ("awaiting", "not_sent"):
+        return "failed"
+    return st if st in _TICK_ORDER else "sent"
+
+
+@router.get("/tick-board")
+async def tick_board(request: Request):
+    """pt.268 — Live per-leader ✓ / ✓✓ / blue-✓✓ board for TODAY's Daily Sales
+    Report WhatsApp send (leadership only). Auto-refreshed by the portal card and
+    the app's Home card; ticks upgrade as ConnectPanels posts receipts."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    role = (actor.get("role") or "").lower()
+    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+        raise HTTPException(403, "Only leadership can view the delivery board.")
+    from routes.whatsapp_engati import real_receipts_count
+    cfg = await get_scheduler("sales_report")
+    do_whatsapp, rows, since = await _recipient_delivery_rows(cfg)
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}, {"_id": 0, "ran_at": 1, "claimed_at": 1})
+    pub = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0, "send_count": 1, "requested_by_name": 1, "status": 1})
+    ran = (fire or {}).get("ran_at") or (fire or {}).get("claimed_at")
+    if ran is not None and getattr(ran, "tzinfo", None) is None:
+        ran = ran.replace(tzinfo=timezone.utc)
+    board = []
+    for r in rows:
+        if not r.get("whatsapp_target"):
+            continue
+        board.append({
+            "name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"),
+            "scope": r.get("scope"), "tick": _tick_of(r), "at": r.get("delivery_at") or r.get("last_send_at"),
+            "error": r.get("delivery_error"),
+        })
+    board.sort(key=lambda b: (_TICK_ORDER.index(b["tick"]) if b["tick"] in _TICK_ORDER else 9, b["name"] or ""))
+    summary = {k: 0 for k in ("total", "read", "delivered", "sent", "awaiting", "failed")}
+    summary["total"] = len(board)
+    for b in board:
+        t = b["tick"]
+        key = "failed" if t in ("failed", "undelivered", "rejected") else ("awaiting" if t in ("awaiting", "not_sent") else t)
+        summary[key] += 1
+    summary["reached"] = summary["read"] + summary["delivered"]
+    return {
+        "day": _now_uae().strftime("%d/%m/%Y"),
+        "whatsapp_enabled": do_whatsapp,
+        "enabled": bool(cfg.get("enabled", True)),
+        "fire_time_uae": cfg.get("fire_time_uae") or "",
+        "report_sent_at": ran.isoformat() if ran else None,
+        "send_count": int((pub or {}).get("send_count") or 0) or (1 if ran else 0),
+        "sent_by": (pub or {}).get("requested_by_name"),
+        "sending": (pub or {}).get("status") == "sending",
+        "receipts_active": (await real_receipts_count(30)) > 0,
+        "rows": board,
+        "summary": summary,
+    }
+
+
+@router.get("/recipients-status")
+async def recipients_status():
+    """Per-recipient send + TRUE WhatsApp delivery status for the Daily Sales
+    Report. Lets leadership confirm each person (especially a newly-added one like
+    Vibin) is actually RECEIVING it — not just 'accepted' by Engati. Delivery
+    status upgrades (sent → delivered → read) once ConnectPanels posts callbacks
+    to our delivery-webhook."""
+    from routes.whatsapp_engati import get_engati_config
+    cfg = await get_scheduler("sales_report")
+    do_whatsapp, rows, _since = await _recipient_delivery_rows(cfg)
 
     # Webhook readiness — pt.267: only REAL provider callbacks count (our own
     # seeded 'sent' rows and self-tests never do), so the setup box shows until

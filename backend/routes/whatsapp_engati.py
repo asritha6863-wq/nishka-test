@@ -53,6 +53,36 @@ async def get_engati_config() -> Optional[Dict[str, Any]]:
     return cfg
 
 
+def _template_var_count(tpl: dict) -> int:
+    body = next((c for c in (tpl.get("components") or []) if str(c.get("type", "")).upper() == "BODY"), {})
+    return len(set(re.findall(r"{{(\d+)}}", body.get("text") or "")))
+
+
+async def list_waba_templates(config: Optional[Dict[str, Any]] = None, timeout: float = 15.0) -> list:
+    """Every template registered on the WABA (Engati v1.0 list endpoint) as
+    [{name, language, status, category, var_count, body}] — used to verify a
+    template is really approved (and has the right slot count) before the app
+    starts sending through it."""
+    cfg = config or await get_engati_config()
+    if not cfg:
+        raise RuntimeError("WhatsApp (Engati) is not configured")
+    base = (cfg.get("api_base") or "").rstrip("/")
+    url = f"{base}/bot-api/v1.0/customer/{cfg['customer_id']}/bot/{cfg['bot_key']}/templates?limit=500"
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        r = await client.get(url, headers={"Authorization": "Basic " + cfg["api_key"]})
+    if r.status_code != 200:
+        raise RuntimeError(f"Engati template list returned HTTP {r.status_code}")
+    out = []
+    for t in (r.json() or {}).get("waba_templates") or []:
+        body = next((c for c in (t.get("components") or []) if str(c.get("type", "")).upper() == "BODY"), {})
+        out.append({
+            "name": t.get("name"), "language": t.get("language"),
+            "status": str(t.get("status") or "").lower(), "category": t.get("category"),
+            "var_count": _template_var_count(t), "body": body.get("text") or "",
+        })
+    return out
+
+
 def _normalize_phone(phone: str) -> str:
     """Engati requires '+' + country code (e.g. +9715...)."""
     p = (phone or "").strip().replace(" ", "").replace("-", "")

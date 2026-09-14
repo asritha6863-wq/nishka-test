@@ -46,6 +46,31 @@ let _st_missing = null;        // missing-days payload (gap detection)
 let _st_settings = null;       // pt.160.1 — turn settings (branch_targets, diff thresholds)
 let _stv_expanded = {};        // pt.162 — expanded product-type drill-downs, keyed "branch|code"
 let _stv_type_expanded = {};   // pt.227 — expanded karat drill-downs, keyed "branch|code|type"
+let _st_gapSort = 'none';      // pt.268 — product-table GAP % sort: none | over (overstocked first) | short (short first)
+
+// pt.268 — GAP % = (proposal − avg) / proposal. Negative → holding MORE than
+// proposed (overstocked); positive → short of the proposal. null when no proposal.
+function _stGapPct(p, wt) {
+  const prop = wt ? p.proposal_stock_wt : p.proposal_stock_pcs;
+  const avg = wt ? p.avg_stock_wt : p.avg_stock_pcs;
+  return prop > 0 ? ((prop - avg) / prop) * 100 : null;
+}
+function _stGapCell(g) {
+  if (g === null || g === undefined) return '<span style="color:#94A3B8">—</span>';
+  const color = g <= -5 ? '#B42318' : (g >= 5 ? '#C2620E' : '#64748B');
+  return '<span style="color:' + color + ';font-weight:800">' + (g >= 0 ? '▼' : '▲') + ' ' + Math.abs(Math.round(g)) + '%</span>';
+}
+function _stGapSorted(products, wt) {
+  if (_st_gapSort === 'none') return products.map((p, i) => [p, i]);
+  const rows = products.map((p, i) => [p, i, _stGapPct(p, wt)]);
+  const nulls = rows.filter(r => r[2] === null), vals = rows.filter(r => r[2] !== null);
+  vals.sort((a, b) => _st_gapSort === 'over' ? a[2] - b[2] : b[2] - a[2]);
+  return vals.concat(nulls);
+}
+function _stGapSortCycle() {
+  _st_gapSort = _st_gapSort === 'none' ? 'over' : (_st_gapSort === 'over' ? 'short' : 'none');
+  _stRender();
+}
 let _stv_scrap = null;         // scrap/dust snapshots payload
 let _stv_purity = null;        // pt.196 — purity data-quality audit (name karat ≠ typed)
 let _stv_scrap_wa = null;      // pt.167 — per-store old-gold WhatsApp send data
@@ -2040,12 +2065,13 @@ function _stRender() {
             </div>`;
           if (popen) {
             const valueCols = !!cat.is_value_cat;
-            const rows = pu.products.map((p, i) => {
+            const rows = _stGapSorted(pu.products, wt).map(([p, i]) => {
               const prtc = _stTurnColor(wt ? p.stock_turn_wt : p.stock_turn_pcs, _catGoal);
               const sold = wt ? _stFmtW(p.sales_wt, cat.unit) : p.sales_pcs.toLocaleString();
               const avg = wt ? _stFmtW(p.avg_stock_wt, cat.unit) : p.avg_stock_pcs.toLocaleString();
               const prop = wt ? _stFmtW(p.proposal_stock_wt, cat.unit) : p.proposal_stock_pcs.toLocaleString();
               const ann = wt ? _stFmtW(p.annualized_wt, cat.unit) : Number(p.annualized_pcs).toLocaleString(undefined, { maximumFractionDigits: 0 });
+              const gap = _stGapPct(p, wt);
               const valTds = valueCols
                 ? `<td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap;border-left:1px dashed #E9D5DF">${_stFmtAED(p.sold_cost)}</td>
                    <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${_stFmtAED(p.avg_stock_cost)}</td>
@@ -2056,22 +2082,27 @@ function _stRender() {
                 <td style="padding:8px 10px;font-size:12px;color:#1A1A2E;text-align:right;white-space:nowrap">${sold}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${avg}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#64748B;text-align:right;white-space:nowrap">${prop}</td>
+                <td data-testid="st-gap-${b.branch}-${cat.category}-${pu.purity}-${i}" style="padding:8px 10px;font-size:12px;text-align:right;white-space:nowrap">${_stGapCell(gap)}</td>
                 <td style="padding:8px 10px;font-size:12px;color:#94A3B8;text-align:right;white-space:nowrap">${ann}</td>
                 <td style="padding:8px 10px;font-size:13px;font-weight:800;color:${prtc.fg};text-align:right;white-space:nowrap">${_stFmtTurn(wt ? p.stock_turn_wt : p.stock_turn_pcs)}</td>
                 ${valTds}
               </tr>`;
             }).join('');
+            const gapHead = _st_gapSort === 'over' ? 'GAP % ▲ over' : (_st_gapSort === 'short' ? 'GAP % ▼ short' : 'GAP % ⇅');
+            const gapTitle = _st_gapSort === 'over' ? 'Sorted: most OVERSTOCKED first (avg above proposal). Click for short-first.'
+              : (_st_gapSort === 'short' ? 'Sorted: most SHORT first (avg below proposal). Click to reset.' : 'Click to sort — overstocked lines float to the top. (proposal − avg) ÷ proposal');
             const valTh = valueCols
               ? `<th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right;border-left:1px dashed #E9D5DF" title="Cost of sale (net amount − profit)">SOLD COST</th>
                  <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right" title="Average stock value from daily uploads">AVG STOCK COST</th>
                  <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#7C3AED;letter-spacing:.4px;text-align:right" title="Cost of Sale ÷ Average Stock Value (raw)">VALUE TURN</th>`
               : '';
-            html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:${valueCols ? 940 : 640}px">
+            html += `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:${valueCols ? 1020 : 720}px">
               <thead><tr style="text-align:left">
                 <th style="padding:8px 10px 8px 34px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px">PRODUCT</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">${wt ? ('SOLD (' + (cat.unit === 'ct' ? 'ct' : 'g') + ')') : 'SOLD (pcs)'}</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">AVG STOCK</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">PROPOSAL</th>
+                <th onclick="_stGapSortCycle()" data-testid="st-gap-sort" data-sort="${_st_gapSort}" title="${gapTitle}" style="padding:8px 10px;font-size:9px;font-weight:800;color:${_st_gapSort === 'none' ? '#94A3B8' : '#4338CA'};letter-spacing:.4px;text-align:right;cursor:pointer;user-select:none;white-space:nowrap;text-decoration:underline dotted">${gapHead}</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">ANNUALIZED</th>
                 <th style="padding:8px 10px;font-size:9px;font-weight:800;color:#94A3B8;letter-spacing:.4px;text-align:right">TURN</th>
                 ${valTh}

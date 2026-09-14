@@ -195,6 +195,24 @@ function RollupStrip({ row, cunit, unit, testID }: { row: any; cunit?: string; u
 }
 
 
+// pt.268 — tap-to-sort on the GAP % header. 'over' = most overstocked first
+// (avg furthest ABOVE proposal → most negative gap), 'short' = most short first.
+// Rows without a proposal keep their place at the bottom. Returns [product, originalIndex].
+function sortByGap(products: any[], unit: 'wt' | 'pcs', mode: 'none' | 'over' | 'short'): [any, number][] {
+  const rows: [any, number][] = (products || []).map((p, i) => [p, i]);
+  if (mode === 'none') return rows;
+  const gap = (p: any) => {
+    const prop = unit === 'wt' ? p.proposal_stock_wt : p.proposal_stock_pcs;
+    const avg = unit === 'wt' ? p.avg_stock_wt : p.avg_stock_pcs;
+    return prop > 0 ? ((prop - avg) / prop) * 100 : null;
+  };
+  const withGap = rows.filter(([p]) => gap(p) !== null);
+  const noGap = rows.filter(([p]) => gap(p) === null);
+  withGap.sort(([a], [b]) => (mode === 'over' ? (gap(a) as number) - (gap(b) as number) : (gap(b) as number) - (gap(a) as number)));
+  return withGap.concat(noGap);
+}
+
+
 // pt.186 — mobile Proposal-vs-Actual mini trend line (mirror of the web
 // sparkline): daily actual stock (line) + dashed PROPOSAL + faint LAST-MONTH
 // average. Green when latest actual sits at/above proposal, red below.
@@ -607,6 +625,7 @@ export default function StockTurnPage() {
   const [compareCategory, setCompareCategory] = useState<string>('');
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
+  const [gapSort, setGapSort] = useState<'none' | 'over' | 'short'>('none');  // pt.268 — tap GAP % header: overstocked first → short first → default
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
   const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
   const [oldStockDays, setOldStockDays] = useState(90);          // pt.196 — stale threshold
@@ -1830,10 +1849,22 @@ export default function StockTurnPage() {
                                   <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? `SOLD (${c.unit === 'ct' ? 'ct' : 'g'})` : 'SOLD (pcs)'}</Text>
                                   <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
                                   <Text style={[styles.prodH, styles.rt]}>PROPOSAL</Text>
-                                  <Text style={[styles.prodH, styles.rt]}>GAP %</Text>
+                                  <TouchableOpacity
+                                    style={{ flex: 1, alignItems: 'flex-end' }}
+                                    onPress={() => setGapSort((g) => (g === 'none' ? 'over' : g === 'over' ? 'short' : 'none'))}
+                                    testID="st-gap-sort" accessibilityLabel={`Sort by GAP %: ${gapSort}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                                    <Text style={[styles.prodH, styles.rt, gapSort !== 'none' && { color: '#4338CA' }]}>
+                                      {gapSort === 'over' ? 'GAP % ▲' : gapSort === 'short' ? 'GAP % ▼' : 'GAP % ⇅'}
+                                    </Text>
+                                  </TouchableOpacity>
                                   <Text style={[styles.prodH, styles.rt]}>TURN</Text>
                                 </View>
-                                {pu.products.map((p, i) => {
+                                {gapSort !== 'none' && (
+                                  <Text style={styles.gapSortHint} testID="st-gap-sort-hint">
+                                    {gapSort === 'over' ? 'Most overstocked first (avg above proposal) · tap again for short-first' : 'Most short first (avg below proposal) · tap again to reset'}
+                                  </Text>
+                                )}
+                                {sortByGap(pu.products, unit, gapSort).map(([p, i]) => {
                                   const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs, groupGoal(c.category));
                                   const sold = unit === 'wt' ? fmtW(p.sales_wt, c.unit) : `${p.sales_pcs.toLocaleString()}`;
                                   const avg = unit === 'wt' ? fmtW(p.avg_stock_wt, c.unit) : `${p.avg_stock_pcs.toLocaleString()}`;
@@ -2398,6 +2429,7 @@ const styles = StyleSheet.create({
   prodWrap: { paddingHorizontal: 10, paddingBottom: 8, backgroundColor: '#fff' },
   prodHeadRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   prodH: { flex: 1, fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.3 },
+  gapSortHint: { fontSize: 10, color: '#4338CA', paddingVertical: 4, textAlign: 'right' },
   prodRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
   prodTxt: { flex: 1, fontSize: 11.5, color: '#475569' },
   prodTurn: { flex: 1, fontSize: 12.5, fontWeight: '800' },

@@ -23,6 +23,7 @@ import Colors from '../../constants/Colors';
 import { LeadershipAlertsCard } from '../../components/LeadershipAlertsCard';
 import { MyConversionCard } from '../../components/MyConversionCard';
 import { SecurityTodayCard } from '../../components/SecurityTodayCard';
+import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -430,6 +431,13 @@ export default function Home() {
         {deferReady && (user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SecurityTodayCard />
+          </View>
+        )}
+
+        {/* pt.268 — Daily Sales WhatsApp delivery ticks (leadership; hides itself on 403 / channel off) */}
+        {deferReady && (user?.is_admin || ['superadmin', 'chairman', 'coo', 'md', 'hr'].includes(user?.role || '')) && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <DeliveryTickBoardCard />
           </View>
         )}
 

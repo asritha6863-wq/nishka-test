@@ -600,6 +600,7 @@ function _esRenderSchedulers() {
           <span style="color:#6B7280;font-weight:600;padding-top:5px">Extra emails:</span>
           <input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="optional external email1@..., email2@..." style="${inp};width:100%;max-width:500px" />
         </div>
+        ${s.key === 'sales_report' ? '<div id="es-tick-board" data-testid="es-tick-board" style="margin-top:12px"></div>' : ''}
       `;
     } else {
       body = `
@@ -658,6 +659,96 @@ function _esRenderSchedulers() {
   (_esState.schedulers || []).forEach((s) => {
     if (s.key === 'morning_brief' || s.key === 'weekly_radar' || s.key === 'sales_report') _esRenderChips(s.key);
   });
+  _esStartTickBoard();
+}
+
+// ── pt.268 — Delivery Tick Board (Daily Sales card) ─────────────────────────
+// Live per-leader ✓ / ✓✓ / blue ✓✓ for TODAY's WhatsApp send; auto-refreshes
+// every 60 s while the Email Settings page is open.
+let _esTickTimer = null;
+const _ES_TICK = {
+  read:      { glyph: '✓✓', color: '#0EA5E9', label: 'Read' },
+  delivered: { glyph: '✓✓', color: '#6B7280', label: 'Delivered' },
+  sent:      { glyph: '✓',  color: '#9CA3AF', label: 'Sent' },
+  awaiting:  { glyph: '⏳', color: '#D97706', label: 'Awaiting' },
+  not_sent:  { glyph: '—',  color: '#9CA3AF', label: 'Not sent' },
+  failed:    { glyph: '✗',  color: '#DC2626', label: 'Failed' },
+  undelivered: { glyph: '✗', color: '#DC2626', label: 'Undelivered' },
+  rejected:  { glyph: '✗',  color: '#DC2626', label: 'Rejected' },
+};
+function _esStartTickBoard() {
+  if (_esTickTimer) { clearInterval(_esTickTimer); _esTickTimer = null; }
+  if (!document.getElementById('es-tick-board')) return;
+  _esLoadTickBoard();
+  _esTickTimer = setInterval(function () {
+    if (!document.getElementById('es-tick-board')) { clearInterval(_esTickTimer); _esTickTimer = null; return; }
+    _esLoadTickBoard(true);
+  }, 60000);
+}
+function _esTickTime(iso) {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }); } catch (e) { return ''; }
+}
+async function _esLoadTickBoard(silent) {
+  const box = document.getElementById('es-tick-board');
+  if (!box) return;
+  if (!silent) box.innerHTML = '<div style="font-size:11px;color:#6B7280">Loading today\'s delivery board…</div>';
+  try {
+    const r = await fetch(API + '/sales-report/tick-board');
+    const d = await r.json();
+    if (r.status === 403) { box.innerHTML = ''; return; }
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    box.innerHTML = _esTickBoardHtml(d);
+  } catch (e) {
+    box.innerHTML = '<div style="font-size:11px;color:#DC2626">Delivery board unavailable: ' + e.message + '</div>';
+  }
+}
+function _esTickBoardHtml(d) {
+  const sm = d.summary || {};
+  const allReached = d.report_sent_at && sm.total > 0 && sm.reached === sm.total;
+  const headBg = !d.report_sent_at ? '#F1F5F9' : (allReached ? '#ECFDF5' : (sm.failed ? '#FEF2F2' : '#FFFBEB'));
+  const headFg = !d.report_sent_at ? '#475569' : (allReached ? '#065F46' : (sm.failed ? '#991B1B' : '#92400E'));
+  let title;
+  if (!d.whatsapp_enabled) title = 'WhatsApp channel is OFF — no ticks to show';
+  else if (d.sending) title = 'Sending today\'s report now…';
+  else if (!d.report_sent_at) title = 'Not sent yet today' + (d.fire_time_uae ? ' · scheduled ' + d.fire_time_uae + ' UAE' : '');
+  else title = 'Report sent ' + _esTickTime(d.report_sent_at) + ' UAE' + (d.sent_by ? ' by ' + d.sent_by : '') + (d.send_count > 1 ? ' · ' + d.send_count + ' sends' : '');
+  let h = '<div style="border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;background:#fff">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:' + headBg + ';color:' + headFg + '">'
+    + '<div><div style="font-weight:800;font-size:12px" data-testid="es-tick-title"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Delivery board · ' + d.day + '</div>'
+    + '<div style="font-size:11px;margin-top:1px" data-testid="es-tick-subtitle">' + title + '</div></div>'
+    + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
+    + _esTickChip('read', sm.read) + _esTickChip('delivered', sm.delivered) + _esTickChip('sent', sm.sent) + _esTickChip('awaiting', sm.awaiting) + _esTickChip('failed', sm.failed)
+    + '<button onclick="_esLoadTickBoard()" data-testid="es-tick-refresh" title="Refresh now (auto every 60 s)" style="padding:3px 8px;border:1px solid #CBD5E1;background:#fff;color:#475569;border-radius:5px;cursor:pointer;font-size:10px;font-weight:600"><i class="fas fa-sync-alt"></i></button>'
+    + '</div></div>';
+  if (d.whatsapp_enabled && (d.rows || []).length) {
+    h += '<div style="display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px" data-testid="es-tick-rows">';
+    d.rows.forEach(function (x, i) {
+      const t = _ES_TICK[x.tick] || _ES_TICK.sent;
+      const isReal = (x.tick === 'read' || x.tick === 'delivered');
+      const tip = t.label + (x.at ? ' · ' + _esTickTime(x.at) : '') + (x.error ? ' · ' + x.error : '') + (x.tick === 'sent' && !d.receipts_active ? ' (accepted by Engati — not yet confirmed on the phone)' : '');
+      h += '<div data-testid="es-tick-row-' + (x.employee_id || i) + '" title="' + tip.replace(/"/g, '&quot;') + '" style="display:flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border:1px solid ' + (isReal ? t.color + '55' : '#E5E7EB') + ';border-radius:999px;background:' + (isReal ? t.color + '12' : '#F9FAFB') + ';font-size:11px">'
+        + '<span data-testid="es-tick-glyph-' + (x.employee_id || i) + '" style="font-weight:900;font-size:13px;letter-spacing:-2px;color:' + t.color + ';min-width:20px">' + t.glyph + '</span>'
+        + '<span style="font-weight:600;color:#0F172A;white-space:nowrap">' + _esShortName(x.name) + (x.employee_id ? ' <span style="color:#9CA3AF;font-weight:400">#' + x.employee_id + '</span>' : '') + '</span>'
+        + (x.at ? '<span style="color:#94A3B8;font-size:10px">' + _esTickTime(x.at) + '</span>' : '')
+        + '</div>';
+    });
+    h += '</div>';
+    if (!d.receipts_active) {
+      h += '<div data-testid="es-tick-webhook-note" style="font-size:10.5px;color:#92400E;background:#FFFBEB;padding:6px 12px;border-top:1px solid #FDE68A">Grey ✓ = accepted by Engati only. Real ✓✓ delivered / <span style="color:#0EA5E9;font-weight:700">✓✓ read</span> ticks appear once the ConnectPanels status webhook is wired — press <b>Check recipients</b> for the setup steps.</div>';
+    }
+  }
+  h += '</div>';
+  return h;
+}
+function _esTickChip(kind, n) {
+  const t = _ES_TICK[kind];
+  const dim = !n;
+  return '<span data-testid="es-tick-sum-' + kind + '" title="' + t.label + '" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;background:' + (dim ? '#F8FAFC' : t.color + '1A') + ';color:' + (dim ? '#94A3B8' : t.color) + ';border:1px solid ' + (dim ? '#E2E8F0' : t.color + '55') + '">' + t.glyph + ' ' + (n || 0) + '</span>';
+}
+function _esShortName(n) {
+  const parts = String(n || '').trim().split(/\s+/);
+  return parts.length > 2 ? parts[0] + ' ' + parts[1] : parts.join(' ');
 }
 
 function _esRenderLog(rows) {

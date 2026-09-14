@@ -16,6 +16,7 @@ in-app notifications always work.
 """
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
@@ -1071,6 +1072,102 @@ async def update_settings_endpoint(update: GlobalSettingsUpdate, employee_id: st
 
 class AdoptCombinedReq(BaseModel):
     coo_template_name: str
+    force: Optional[bool] = False
+
+
+COMBINED_TEMPLATE_FOOTER = "Automated notification - please do not reply"
+
+
+def _build_combined_template_body(stores: List[str]) -> str:
+    """Body text for an N-store combined template, in the exact layout of the
+    approved `nishka_walkin_combined_v2` (so only the store lines change).
+    Variables: {{1}} today date, {{2}} today total, {{3..N+2}} per-store today,
+    {{N+3}} bill date, {{N+4}} yesterday total, {{N+5..2N+4}} per-store yesterday."""
+    n = len(stores)
+    lines = ["🔔 Nishka One", "", "*Daily Walk-In Report — All Stores*", "", "*TODAY ({{1}})*", "TOTAL: {{2}}"]
+    lines += [f"- {s}: {{{{{i + 3}}}}}" for i, s in enumerate(stores)]
+    lines += ["", "*Walk-In & Bill Report - All Stores*", f"*YESTERDAY ({{{{{n + 3}}}}})*", f"TOTAL: {{{{{n + 4}}}}}"]
+    lines += [f"- {s}: {{{{{n + 5 + i}}}}}" for i, s in enumerate(stores)]
+    lines.append(COMBINED_TEMPLATE_FOOTER)
+    return "\n".join(lines)
+
+
+def _combined_template_examples(stores: List[str]) -> List[str]:
+    today = _now_uae()
+    y = today - timedelta(days=1)
+    n = len(stores)
+    ex = [today.strftime("%d/%m/%Y"), f"{40 + 6 * n} walk-ins(▲ 12%) · 3 walk-outs"]
+    ex += [str(10 + 3 * i) for i in range(n)]
+    ex += [y.strftime("%d/%m/%Y"), f"{80 + 9 * n} walk-ins - {40 + 5 * n} bills - 55% conv"]
+    ex += [f"{20 + 2 * i} - {12 + i} - {50 + i}%" for i in range(n)]
+    return ex
+
+
+def _next_combined_template_name(existing: List[str], current: str) -> str:
+    base = re.sub(r"_v\d+$", "", current or "nishka_walkin_combined") or "nishka_walkin_combined"
+    m = re.search(r"_v(\d+)$", current or "")
+    v = (int(m.group(1)) if m else 1) + 1
+    names = set(existing)
+    while f"{base}_v{v}" in names:
+        v += 1
+    return f"{base}_v{v}"
+
+
+@router.get("/combined-template/proposal")
+async def combined_template_proposal(employee_id: str = Query(...)):
+    """pt.268 — Everything needed to move the combined WhatsApp report to the
+    CURRENT active stores (e.g. 6 stores / 16 variables): the exact template
+    body to submit in ConnectPanels, sample values, and a live check of the
+    WABA for an approved template with the matching slot count."""
+    role = await _get_role(employee_id)
+    if role not in GLOBAL_EDIT_ROLES:
+        raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can manage the combined WhatsApp template.")
+    settings = await get_summary_settings()
+    wa = settings.get("whatsapp") or {}
+    drift = await _detect_combined_store_drift(settings)
+    stores = drift["recommended_template_stores"]
+    expected = drift["recommended_param_count"]
+    current_name = wa.get("coo_template_name") or ""
+
+    waba = {"checked": False, "error": None, "templates": [], "ready": [], "pending": [], "suggested_status": "not_found"}
+    names: List[str] = []
+    try:
+        from routes.whatsapp_engati import list_waba_templates
+        tpls = await list_waba_templates()
+        names = [t["name"] for t in tpls if t.get("name")]
+        combined = [t for t in tpls if "walkin" in (t["name"] or "").lower() and "store" not in (t["name"] or "").lower()]
+        waba["checked"] = True
+        waba["templates"] = [{k: t[k] for k in ("name", "language", "status", "var_count")} for t in combined]
+        waba["ready"] = [t["name"] for t in tpls if t["status"] == "approved" and t["var_count"] == expected
+                         and t["name"] != current_name]
+        waba["pending"] = [t["name"] for t in tpls if t["status"] not in ("approved", "rejected") and t["var_count"] == expected]
+    except Exception as e:
+        waba["error"] = str(e)[:200]
+    suggested = _next_combined_template_name(names, current_name)
+    if waba["checked"]:
+        hit = next((t for t in waba["templates"] if t["name"] == suggested), None)
+        waba["suggested_status"] = hit["status"] if hit else "not_found"
+    return {
+        "has_drift": drift["has_drift"],
+        "current": {"coo_template_name": current_name, "stores": drift["template_stores"],
+                    "param_count": 2 * len(drift["template_stores"]) + 4, "template_mode": bool(wa.get("template_mode"))},
+        "recommended_stores": stores,
+        "expected_param_count": expected,
+        "suggested_name": suggested,
+        "language": "en_US",
+        "category": "UTILITY",
+        "body_text": _build_combined_template_body(stores),
+        "example_values": _combined_template_examples(stores),
+        "waba": waba,
+        "can_adopt": bool(waba["ready"]),
+        "steps": [
+            "ConnectPanels → Broadcast → Message Templates → Create template.",
+            f"Name: {suggested} · Category: Utility · Language: English (US) — en_US.",
+            "Paste the body text below EXACTLY (store labels + variable numbers matter).",
+            "Fill the sample values, submit, and wait for Meta approval (usually minutes to a few hours).",
+            "Come back here → Check again → Adopt: the app flips to the new template only when it shows as approved.",
+        ],
+    }
 
 
 @router.post("/combined-template/adopt-active")
@@ -1079,9 +1176,8 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
     template. Sets `combined_template_stores` = the current ACTIVE stores (so a
     reopened store like SILVER-MUSSAFAH is included) AND the new template name
     TOGETHER, so the variable count always matches the approved template body.
-    Call this ONLY after ConnectPanels has approved a template whose body has
-    exactly `recommended_param_count` (see GET /settings → template_drift)
-    variables — otherwise the WhatsApp send will fail on a slot mismatch."""
+    pt.268: verifies against the live WABA list (approved + exact variable count)
+    unless `force` is set — a mismatch would break every nightly send."""
     role = await _get_role(employee_id)
     if role not in GLOBAL_EDIT_ROLES:
         raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can switch the combined WhatsApp template.")
@@ -1091,18 +1187,46 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
     settings = await get_summary_settings()
     drift = await _detect_combined_store_drift(settings)
     recommended = drift["recommended_template_stores"]
+    n = len(recommended)
+    expected = 2 * n + 4
+    verified = None
+    if not req.force:
+        try:
+            from routes.whatsapp_engati import list_waba_templates
+            tpls = await list_waba_templates()
+        except Exception as e:
+            raise HTTPException(502, f"Could not verify the template on the WhatsApp account ({str(e)[:120]}). Retry, or pass force=true to skip verification.")
+        hit = next((t for t in tpls if t["name"] == name), None)
+        if not hit:
+            raise HTTPException(400, f"Template '{name}' does not exist on the WhatsApp Business account. Create + submit it first (see the proposal).")
+        if hit["status"] != "approved":
+            raise HTTPException(409, f"Template '{name}' is '{hit['status']}' — Meta has not approved it yet. Try again once it shows as approved.")
+        if hit["var_count"] != expected:
+            raise HTTPException(400, f"Template '{name}' has {hit['var_count']} variables but {n} active stores need exactly {expected}. Fix the body and re-submit.")
+        if (hit.get("language") or "") not in ("", "en_US"):
+            raise HTTPException(400, f"Template '{name}' is registered in language '{hit['language']}' — the app sends en_US.")
+        verified = {k: hit[k] for k in ("name", "language", "status", "var_count")}
     wa = {**(settings.get("whatsapp") or {})}
+    previous = {"coo_template_name": wa.get("coo_template_name"), "combined_template_stores": wa.get("combined_template_stores")}
     wa["combined_template_stores"] = recommended
     wa["coo_template_name"] = name
     wa["template_mode"] = True
+    wa.pop("last_drift_signature", None)
     await _save_summary_settings({"whatsapp": wa})
-    n = len(recommended)
+    try:
+        from helpers.audit import log_audit
+        await log_audit(employee_id, "combined_template_adopted",
+                        f"from={previous} to={{'coo_template_name': '{name}', 'combined_template_stores': {recommended}}} "
+                        f"verified={verified} force={bool(req.force)}")
+    except Exception as e:
+        logger.warning(f"[walk-in-summary] adopt audit failed: {e}")
     return {
         "ok": True,
         "combined_template_stores": recommended,
         "coo_template_name": name,
-        "expected_param_count": 2 * n + 4,
-        "note": f"Combined report now covers {n} stores. The '{name}' template body must have exactly {2 * n + 4} variables.",
+        "expected_param_count": expected,
+        "verified": verified,
+        "note": f"Combined report now covers {n} stores. The '{name}' template body must have exactly {expected} variables.",
     }
 
 
