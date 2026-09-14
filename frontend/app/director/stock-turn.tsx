@@ -626,6 +626,7 @@ export default function StockTurnPage() {
   const [overMargin, setOverMargin] = useState(0);
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [gapSort, setGapSort] = useState<'none' | 'over' | 'short'>('none');  // pt.268 — tap GAP % header: overstocked first → short first → default
+  const [slowHint, setSlowHint] = useState(false);   // pt.269 — "first open after an update can take a minute"
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
   const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
   const [oldStockDays, setOldStockDays] = useState(90);          // pt.196 — stale threshold
@@ -726,20 +727,29 @@ export default function StockTurnPage() {
   const load = useCallback(async () => {
     if (!eid) return;
     setLoading(true);
+    setSlowHint(false);
+    const slowTimer = setTimeout(() => setSlowHint(true), 8000);
     // Previous equal-length window immediately before `from` — for the trend arrow.
     const d1 = new Date(fromISO), d2 = new Date(toISO);
     const len = Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1;
     const pTo = new Date(d1); pTo.setDate(pTo.getDate() - 1);
     const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (len - 1));
+    // pt.269 — progressive load: the branch list appears the moment the main
+    // report lands; the trend/scrap/purity extras fill in behind it. The main
+    // call gets 90 s (a cold compute after a deploy can exceed the 30 s default).
+    const secondary = Promise.all([
+      api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) }, timeout: 90000 }).catch(() => null),
+      api.get('/sales-dashboard/stock-turn/daily-stock/scrap', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
+      api.get('/sales-dashboard/stock-turn/purity-audit', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
+      api.get('/sales-dashboard/stock-turn/scrap/whatsapp', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
+    ]);
     try {
-      const [r, pr, sc, pa, wa] = await Promise.all([
-        api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }),
-        api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: iso(pFrom), to_date: iso(pTo) } }).catch(() => null),
-        api.get('/sales-dashboard/stock-turn/daily-stock/scrap', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
-        api.get('/sales-dashboard/stock-turn/purity-audit', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
-        api.get('/sales-dashboard/stock-turn/scrap/whatsapp', { params: { employee_id: eid, from_date: fromISO, to_date: toISO } }).catch(() => null),
-      ]);
+      const r = await api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: fromISO, to_date: toISO }, timeout: 90000 });
       setData(r.data);
+      setLoading(false);
+      setRefreshing(false);
+      clearTimeout(slowTimer);
+      const [pr, sc, pa, wa] = await secondary;
       setOldJewellery(sc?.data?.old_jewellery || []);
       setOldStockDays(sc?.data?.old_stock_days || 90);
       setScrapLatest(sc?.data?.latest || []);
@@ -762,6 +772,8 @@ export default function StockTurnPage() {
     } catch {
       setData(null);
     } finally {
+      clearTimeout(slowTimer);
+      setSlowHint(false);
       setLoading(false);
       setRefreshing(false);
     }
@@ -1425,7 +1437,7 @@ export default function StockTurnPage() {
               <Text style={styles.ghostTxt}>Upload</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export'))} testID="st-export">
+          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export') + (gapSort !== 'none' ? `&gap_sort=${gapSort}` : ''))} testID="st-export">
             <Ionicons name="grid-outline" size={15} color={Colors.primary} />
             <Text style={styles.ghostTxt}>Export</Text>
           </TouchableOpacity>
@@ -1538,7 +1550,14 @@ export default function StockTurnPage() {
         )}
 
         {!valueMode && !trendMode && (loading ? (
-          <StockTurnSkeleton />
+          <>
+            <StockTurnSkeleton />
+            {slowHint && (
+              <Text style={styles.slowHint} testID="st-slow-hint">
+                Still crunching… the first open after an update can take up to a minute while the stock figures are recomputed — later opens are instant.
+              </Text>
+            )}
+          </>
         ) : !data || branches.length === 0 ? (
           <View style={styles.center}><Text style={styles.empty} testID="st-empty">No sales data in this range for your branches.</Text></View>
         ) : (
@@ -2430,6 +2449,7 @@ const styles = StyleSheet.create({
   prodHeadRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   prodH: { flex: 1, fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.3 },
   gapSortHint: { fontSize: 10, color: '#4338CA', paddingVertical: 4, textAlign: 'right' },
+  slowHint: { fontSize: 11, color: '#92400E', backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 8, padding: 8, marginTop: 8, textAlign: 'center' },
   prodRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
   prodTxt: { flex: 1, fontSize: 11.5, color: '#475569' },
   prodTurn: { flex: 1, fontSize: 12.5, fontWeight: '800' },

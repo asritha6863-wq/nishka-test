@@ -558,7 +558,30 @@ function _esRenderSchedulers() {
     ` : '';
 
     let body;
-    if (isReport) {
+    if (s.key === 'sales_report_nudge') {
+      // pt.269 — read-receipt nudge: time + days + wording + who counts as "not read"
+      const mode = s.nudge_mode || 'not_read';
+      body = `
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;font-size:12px">
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Nudge time UAE:</span>
+          <input id="es-time-${s.key}" data-testid="es-time-${s.key}" type="time" value="${s.fire_time_uae||'19:00'}" style="width:120px;${inp}" />
+          <span style="color:#6B7280;font-weight:600;padding-top:3px">Days:</span>
+          <div>${daysHtml}</div>
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Who gets nudged:</span>
+          <select id="es-nudge-mode-${s.key}" data-testid="es-nudge-mode" style="${inp};max-width:360px">
+            <option value="not_read" ${mode === 'not_read' ? 'selected' : ''}>Anyone without a blue ✓✓ read receipt</option>
+            <option value="not_delivered" ${mode === 'not_delivered' ? 'selected' : ''}>Only those not even delivered (no ✓✓)</option>
+          </select>
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Message:</span>
+          <div>
+            <textarea id="es-nudge-msg-${s.key}" data-testid="es-nudge-msg" rows="3" style="${inp};width:100%;max-width:620px;font-family:inherit;resize:vertical;text-transform:none">${(s.nudge_message || '').replace(/</g, '&lt;')}</textarea>
+            <div style="font-size:10px;color:#9CA3AF;margin-top:3px">Placeholders: <code>{first_name}</code> <code>{name}</code> <code>{report_date}</code>. Sent through the approved <b>nishka_one_alert</b> WhatsApp template. One nudge per leader per day; skips (and says why on the delivery board) while delivery receipts aren't flowing.</div>
+          </div>
+          <span style="color:#6B7280;font-weight:600">Recipients:</span>
+          <div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto: today's Daily Sales WhatsApp recipients still without a read receipt at nudge time.</div>
+        </div>
+      `;
+    } else if (isReport) {
       body = `
         <div style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;font-size:12px">
           <span style="color:#6B7280;font-weight:600;padding-top:5px">Fire Time UAE:</span>
@@ -633,6 +656,9 @@ function _esRenderSchedulers() {
                 : ''}
               ${s.key === 'sales_report'
                 ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button><button onclick="_esRunDeliveryAudit()" data-testid="es-run-delivery-audit" style="margin-left:6px;padding:3px 10px;background:#DC2626;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run delivery check</button>'
+                : ''}
+              ${s.key === 'sales_report_nudge'
+                ? '<button onclick="_esNudge(true)" data-testid="es-nudge-preview" style="margin-left:8px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview who\'d be nudged</button><button onclick="_esNudge(false)" data-testid="es-nudge-now" style="margin-left:6px;padding:3px 10px;background:#D97706;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Nudge now</button>'
                 : ''}
               ${s.key === 'document_expiry'
                 ? '<button onclick="_esRunDocExpiry()" data-testid="es-run-doc-expiry" style="margin-left:8px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test now</button>'
@@ -727,19 +753,35 @@ function _esTickBoardHtml(d) {
       const t = _ES_TICK[x.tick] || _ES_TICK.sent;
       const isReal = (x.tick === 'read' || x.tick === 'delivered');
       const tip = t.label + (x.at ? ' · ' + _esTickTime(x.at) : '') + (x.error ? ' · ' + x.error : '') + (x.tick === 'sent' && !d.receipts_active ? ' (accepted by Engati — not yet confirmed on the phone)' : '');
-      h += '<div data-testid="es-tick-row-' + (x.employee_id || i) + '" title="' + tip.replace(/"/g, '&quot;') + '" style="display:flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border:1px solid ' + (isReal ? t.color + '55' : '#E5E7EB') + ';border-radius:999px;background:' + (isReal ? t.color + '12' : '#F9FAFB') + ';font-size:11px">'
+      h += '<div data-testid="es-tick-row-' + (x.employee_id || i) + '" title="' + tip.replace(/"/g, '&quot;') + (x.nudged_at ? ' · nudged ' + _esTickTime(x.nudged_at) : '') + '" style="display:flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border:1px solid ' + (isReal ? t.color + '55' : '#E5E7EB') + ';border-radius:999px;background:' + (isReal ? t.color + '12' : '#F9FAFB') + ';font-size:11px">'
         + '<span data-testid="es-tick-glyph-' + (x.employee_id || i) + '" style="font-weight:900;font-size:13px;letter-spacing:-2px;color:' + t.color + ';min-width:20px">' + t.glyph + '</span>'
         + '<span style="font-weight:600;color:#0F172A;white-space:nowrap">' + _esShortName(x.name) + (x.employee_id ? ' <span style="color:#9CA3AF;font-weight:400">#' + x.employee_id + '</span>' : '') + '</span>'
         + (x.at ? '<span style="color:#94A3B8;font-size:10px">' + _esTickTime(x.at) + '</span>' : '')
+        + (x.nudged_at ? '<span data-testid="es-tick-nudged-' + (x.employee_id || i) + '" title="Read nudge sent ' + _esTickTime(x.nudged_at) + '" style="color:#D97706;font-size:10px;font-weight:700"><i class="fas fa-bell"></i></span>' : '')
         + '</div>';
     });
     h += '</div>';
+    h += _esTickNudgeLine(d);
     if (!d.receipts_active) {
       h += '<div data-testid="es-tick-webhook-note" style="font-size:10.5px;color:#92400E;background:#FFFBEB;padding:6px 12px;border-top:1px solid #FDE68A">Grey ✓ = accepted by Engati only. Real ✓✓ delivered / <span style="color:#0EA5E9;font-weight:700">✓✓ read</span> ticks appear once the ConnectPanels status webhook is wired — press <b>Check recipients</b> for the setup steps.</div>';
     }
   }
   h += '</div>';
   return h;
+}
+// pt.269 — one-line nudge status under the leader pills (+ Nudge now for publish managers)
+function _esTickNudgeLine(d) {
+  const n = d.nudge || {};
+  let txt;
+  if (!n.enabled) txt = 'Read nudge is OFF — turn on “Daily Sales Read Nudge” below to remind leaders who haven\'t opened the report by ' + (n.fire_time_uae || '19:00') + '.';
+  else if (n.done && n.reason === 'receipts_inactive') txt = 'Read nudge skipped today — delivery receipts aren\'t flowing yet (webhook not wired).';
+  else if (n.done) txt = 'Read nudge ran at ' + _esTickTime(n.ran_at) + ' · ' + (n.reason || '') + '.';
+  else if (n.nudged_count) txt = n.nudged_count + ' leader(s) nudged manually · scheduled nudge at ' + (n.fire_time_uae || '19:00') + ' UAE.';
+  else txt = 'Read nudge scheduled ' + (n.fire_time_uae || '19:00') + ' UAE for anyone still ' + (n.mode === 'not_delivered' ? 'undelivered' : 'unread') + '.';
+  return '<div data-testid="es-tick-nudge-line" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid #F1F5F9;font-size:10.5px;color:' + (n.enabled ? '#475569' : '#9CA3AF') + '">'
+    + '<span><i class="fas fa-bell" style="color:#D97706;margin-right:5px"></i>' + txt + '</span>'
+    + (n.can_nudge && d.report_sent_at ? '<button onclick="_esNudge(false)" data-testid="es-tick-nudge-now" style="padding:3px 9px;border:1px solid #F59E0B;background:#FFFBEB;color:#92400E;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Nudge now</button>' : '')
+    + '</div>';
 }
 function _esTickChip(kind, n) {
   const t = _ES_TICK[kind];
@@ -867,6 +909,11 @@ async function _esSaveSchedulers() {
       key: s.key, enabled, fire_time_uae: time,
       days_of_week: days, recipients,
     };
+    // pt.269 — read-nudge wording + mode
+    const nudgeMsg = document.getElementById('es-nudge-msg-' + s.key);
+    const nudgeMode = document.getElementById('es-nudge-mode-' + s.key);
+    if (nudgeMsg) row.nudge_message = nudgeMsg.value.trim() || (s.nudge_message || '');
+    if (nudgeMode) row.nudge_mode = nudgeMode.value;
 
     // Multi-channel report schedulers carry channels + recipient targeting
     const emailCh = document.getElementById('es-ch-email-' + s.key);
@@ -1243,6 +1290,45 @@ async function _esRunDeliveryAudit() {
     box.innerHTML = h;
   } catch (e) {
     if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Delivery check failed: ' + e.message + '</span>';
+  }
+}
+
+// pt.269 — read-receipt nudge: preview (dry run) or send now. Renders into the
+// recipients status box below the scheduler cards and refreshes the tick board.
+async function _esNudge(dryRun) {
+  const box = document.getElementById('es-recip-status');
+  if (!dryRun && !window.confirm('Send the read nudge NOW to every Daily Sales recipient still without a read receipt?\n\n(Leaders already nudged today are skipped.)')) return;
+  if (box) box.innerHTML = '<span style="color:#6B7280;font-size:12px">' + (dryRun ? 'Checking who would be nudged…' : 'Sending nudges…') + '</span>';
+  try {
+    const r = await fetch(API + '/sales-report/nudge-now', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: !!dryRun }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error((d.detail && d.detail.message) || d.detail || 'HTTP ' + r.status);
+    let h = '<div data-testid="es-nudge-result" style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
+    if (d.skipped) {
+      const why = { receipts_inactive: 'Delivery receipts aren\'t flowing yet, so we can\'t tell who has read the report.', report_not_sent: 'Today\'s Daily Sales report hasn\'t gone out yet.', whatsapp_off: 'The Daily Sales WhatsApp channel is off.' }[d.reason] || (d.note || d.reason);
+      h += '<div style="font-size:12px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:8px">⚠ Nudge skipped — ' + why + (d.note && d.reason === 'receipts_inactive' ? ' <span style="color:#92400E">Wire the ConnectPanels status webhook (Check recipients → setup) and it starts working automatically.</span>' : '') + '</div>';
+    } else {
+      const list = dryRun ? (d.would_nudge || []) : (d.nudged || []);
+      h += '<div style="font-size:12px;font-weight:700;color:#0F172A;margin-bottom:6px">' + (dryRun ? ('Would nudge ' + list.length + ' leader(s)') : ((d.suppressed ? 'Preview mode — ' : '') + 'Nudged ' + (d.nudged_count || 0) + ' leader(s)')) + ' · report for ' + (d.report_date || '') + '</div>';
+      if (list.length) {
+        h += '<ul style="margin:0 0 8px;padding-left:18px;font-size:12px">';
+        list.forEach(function (x) {
+          h += '<li>' + x.name + (x.employee_id ? ' <span style="color:#9CA3AF">#' + x.employee_id + '</span>' : '') + ' — ' + (x.phone_masked || '') + ' · <span style="color:#B45309">' + (x.tick || x.status_before || '') + '</span>'
+            + (!dryRun ? (x.success ? ' <span style="color:#059669">✔ sent</span>' : x.suppressed ? ' <span style="color:#B45309">suppressed (preview pod)</span>' : ' <span style="color:#DC2626">✗ ' + (x.error || 'failed') + '</span>') : '') + '</li>';
+        });
+        h += '</ul>';
+        if (dryRun && list[0] && list[0].message) h += '<div style="font-size:11px;color:#475569;background:#F8FAFC;border-radius:6px;padding:8px;margin-bottom:6px"><b>Message preview:</b> ' + list[0].message.replace(/</g, '&lt;') + '</div>';
+      }
+      if ((d.skipped_already_nudged || []).length) h += '<div style="font-size:11px;color:#6B7280">Already nudged today (skipped): ' + d.skipped_already_nudged.map(function (x) { return x.name; }).join(', ') + '</div>';
+      if ((d.up_to_date || []).length) h += '<div style="font-size:11px;color:#059669">Already read/delivered — no nudge: ' + d.up_to_date.map(function (x) { return x.name + ' (' + x.tick + ')'; }).join(', ') + '</div>';
+      if (!list.length && !(d.skipped_already_nudged || []).length) h += '<div style="font-size:12px;color:#059669;font-weight:600">✓ Everyone has already read the report — nobody to nudge.</div>';
+    }
+    h += '</div>';
+    if (box) box.innerHTML = h;
+    if (!dryRun) _esLoadTickBoard(true);
+  } catch (e) {
+    if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Nudge failed: ' + e.message + '</span>';
   }
 }
 

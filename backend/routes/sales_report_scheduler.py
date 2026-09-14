@@ -758,6 +758,11 @@ async def _loop():
                 await _run_delivery_audit(force=False)
             except Exception as e:
                 logger.error(f"[sales-report] delivery audit error: {e}")
+            # pt.269 — evening read-receipt nudge (self-guarded, once/day)
+            try:
+                await _run_read_nudge(force=False)
+            except Exception as e:
+                logger.error(f"[sales-report] read nudge error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)
@@ -830,6 +835,7 @@ async def _recipient_delivery_rows(cfg: dict) -> tuple:
             "name": rc.get("name") or ("(external email)" if rc.get("email") else "(manual number)"),
             "employee_id": rc.get("employee_id"),
             "email": rc.get("email"),
+            "_phone": phone,
             "phone_masked": _mask_phone(phone) if phone else None,
             "phone_valid": bool(phone and phone.startswith("+") and len(re.sub(r"\D", "", phone)) >= 10),
             "scope": "All Branches" if not rc.get("branches") else ", ".join(rc["branches"]),
@@ -889,6 +895,11 @@ async def tick_board(request: Request):
     if ran is not None and getattr(ran, "tzinfo", None) is None:
         ran = ran.replace(tzinfo=timezone.utc)
     board = []
+    nudge_log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
+    nudged_by_id = {}
+    for n in nudge_log.get("nudged") or []:
+        if n.get("success") or n.get("suppressed"):
+            nudged_by_id[n.get("employee_id") or n.get("phone_masked")] = n.get("at")
     for r in rows:
         if not r.get("whatsapp_target"):
             continue
@@ -896,6 +907,7 @@ async def tick_board(request: Request):
             "name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"),
             "scope": r.get("scope"), "tick": _tick_of(r), "at": r.get("delivery_at") or r.get("last_send_at"),
             "error": r.get("delivery_error"),
+            "nudged_at": nudged_by_id.get(r.get("employee_id") or r.get("phone_masked")),
         })
     board.sort(key=lambda b: (_TICK_ORDER.index(b["tick"]) if b["tick"] in _TICK_ORDER else 9, b["name"] or ""))
     summary = {k: 0 for k in ("total", "read", "delivered", "sent", "awaiting", "failed")}
@@ -905,6 +917,7 @@ async def tick_board(request: Request):
         key = "failed" if t in ("failed", "undelivered", "rejected") else ("awaiting" if t in ("awaiting", "not_sent") else t)
         summary[key] += 1
     summary["reached"] = summary["read"] + summary["delivered"]
+    ncfg = await get_scheduler(NUDGE_KEY)
     return {
         "day": _now_uae().strftime("%d/%m/%Y"),
         "whatsapp_enabled": do_whatsapp,
@@ -917,7 +930,181 @@ async def tick_board(request: Request):
         "receipts_active": (await real_receipts_count(30)) > 0,
         "rows": board,
         "summary": summary,
+        "nudge": {
+            "enabled": bool(ncfg.get("enabled", False)),
+            "fire_time_uae": ncfg.get("fire_time_uae") or "19:00",
+            "mode": ncfg.get("nudge_mode") or "not_read",
+            "done": bool(nudge_log.get("done")),
+            "reason": nudge_log.get("reason"),
+            "ran_at": nudge_log.get("ran_at"),
+            "nudged_count": len(nudged_by_id),
+            "can_nudge": (actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000,
+        },
     }
+
+
+# ── pt.269 — Read-receipt nudge ──────────────────────────────────
+NUDGE_LOG_COL = "sales_report_nudge_log"
+NUDGE_KEY = "sales_report_nudge"
+NUDGE_DEFAULT_MESSAGE = ("Hi {first_name}, gentle reminder from Nishka One — today's Daily Sales report (for {report_date}) "
+                         "is waiting in your WhatsApp above. Please have a look when you get a moment. 🙏")
+_NUDGE_ELIGIBLE = {"not_read": ("sent", "delivered", "awaiting"), "not_delivered": ("sent", "awaiting")}
+NUDGE_MIN_GAP_MIN = 60   # never nudge within an hour of the report going out
+
+
+def _first_name(name: str) -> str:
+    parts = str(name or "").strip().split()
+    return parts[0].title() if parts else "there"
+
+
+def _nudge_due(cfg: dict, now: datetime) -> bool:
+    days = cfg.get("days_of_week") or [0, 1, 2, 3, 4, 5, 6]
+    if now.weekday() not in days:
+        return False
+    try:
+        hh, mm = (cfg.get("fire_time_uae") or "19:00").split(":")
+        return (now.hour, now.minute) >= (int(hh), int(mm))
+    except Exception:
+        return now.hour >= 19
+
+
+async def _mark_nudge(day_key: str, reason: str, done: bool = True, extra: dict | None = None):
+    await db[NUDGE_LOG_COL].update_one(
+        {"day_key": day_key},
+        {"$set": {"day_key": day_key, "done": done, "reason": reason, "ran_at": _now_uae().isoformat(), **(extra or {})}},
+        upsert=True)
+
+
+async def _run_read_nudge(force: bool = False, dry_run: bool = False, resend: bool = False, requested_by: str = "") -> dict:
+    """Evening WhatsApp reminder to every Daily Sales recipient whose report still
+    has no ✓✓ read (or, in 'not_delivered' mode, no delivery). Idempotent: one
+    nudge per leader per day, one scheduled run per day, and it stays silent while
+    real delivery receipts aren't flowing (we can't tell who has read)."""
+    cfg = await get_scheduler(NUDGE_KEY)
+    now = _now_uae()
+    day_key = now.strftime("%Y-%m-%d")
+    log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
+    if not force:
+        if not cfg.get("enabled", False):
+            return {"skipped": True, "reason": "disabled"}
+        if log.get("done"):
+            return {"skipped": True, "reason": "already ran today"}
+        if not _nudge_due(cfg, now):
+            return {"skipped": True, "reason": "not due"}
+
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key})
+    if not fire or not fire.get("success"):
+        return {"skipped": True, "reason": "report_not_sent", "note": "Today's Daily Sales report hasn't gone out yet — nothing to nudge about."}
+    ran = fire.get("ran_at")
+    if ran is not None and getattr(ran, "tzinfo", None) is None:
+        ran = ran.replace(tzinfo=timezone.utc)
+    if not force and ran and datetime.now(timezone.utc) < ran + timedelta(minutes=NUDGE_MIN_GAP_MIN):
+        return {"skipped": True, "reason": "too_soon", "note": f"Report went out less than {NUDGE_MIN_GAP_MIN} min ago."}
+
+    sales_cfg = await get_scheduler("sales_report")
+    if not (sales_cfg.get("channels") or {}).get("whatsapp", False):
+        if not force:
+            await _mark_nudge(day_key, "whatsapp channel off")
+        return {"skipped": True, "reason": "whatsapp_off", "note": "The Daily Sales WhatsApp channel is off."}
+
+    from routes.whatsapp_engati import real_receipts_count
+    if (await real_receipts_count(30)) == 0:
+        if not force:
+            await _mark_nudge(day_key, "receipts_inactive")
+        return {"skipped": True, "reason": "receipts_inactive", "receipts_active": False,
+                "note": "Delivery receipts aren't flowing yet, so we can't tell who has read the report. Wire the ConnectPanels status webhook (Check recipients → setup) and the nudge starts working automatically."}
+
+    _do_wa, rows, _since = await _recipient_delivery_rows(sales_cfg)
+    mode = cfg.get("nudge_mode") or "not_read"
+    eligible = _NUDGE_ELIGIBLE.get(mode, _NUDGE_ELIGIBLE["not_read"])
+    already = {(n.get("employee_id") or n.get("phone_masked")) for n in (log.get("nudged") or []) if n.get("success") or n.get("suppressed")}
+    targets, skipped_already, up_to_date = [], [], []
+    for r in rows:
+        if not r.get("whatsapp_target") or not r.get("_phone"):
+            continue
+        tick = _tick_of(r)
+        ident = r.get("employee_id") or r.get("phone_masked")
+        if tick not in eligible:
+            up_to_date.append({"name": r["name"], "employee_id": r.get("employee_id"), "tick": tick})
+            continue
+        if ident in already and not resend:
+            skipped_already.append({"name": r["name"], "employee_id": r.get("employee_id"), "tick": tick})
+            continue
+        targets.append((r, tick))
+
+    report_date = _ddmmyyyy(_yesterday_iso())
+    tmpl = (cfg.get("nudge_message") or NUDGE_DEFAULT_MESSAGE).strip() or NUDGE_DEFAULT_MESSAGE
+    preview = [{"name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"), "tick": t,
+                "message": tmpl.replace("{first_name}", _first_name(r["name"])).replace("{name}", r["name"]).replace("{report_date}", report_date)}
+               for r, t in targets]
+    if dry_run:
+        return {"dry_run": True, "receipts_active": True, "mode": mode, "would_nudge": preview,
+                "skipped_already_nudged": skipped_already, "up_to_date": up_to_date, "report_date": report_date}
+
+    from routes.whatsapp_service import send_whatsapp_text
+    results = []
+    for (r, tick), p in zip(targets, preview):
+        try:
+            res = await send_whatsapp_text(r["_phone"], p["message"])
+        except Exception as e:
+            res = {"success": False, "error": str(e)}
+        ok, sup = bool(res.get("success")), bool(res.get("suppressed"))
+        results.append({"employee_id": r.get("employee_id"), "name": r["name"], "phone_masked": r.get("phone_masked"),
+                        "status_before": tick, "success": ok, "suppressed": sup,
+                        "error": None if (ok or sup) else (res.get("error") or res.get("reason") or "send failed"),
+                        "at": now.isoformat(), "manual": bool(force)})
+        await log_send(scheduler_key=NUDGE_KEY, status="ok" if (ok or sup) else "failed", recipient=r["_phone"],
+                       subject=f"Daily Sales read nudge ({'manual' if force else 'scheduled'})",
+                       error="" if (ok or sup) else (res.get("error") or res.get("reason") or "send failed"))
+    sent_n = sum(1 for x in results if x["success"] or x["suppressed"])
+    await db[NUDGE_LOG_COL].update_one(
+        {"day_key": day_key},
+        {"$set": {"day_key": day_key, "ran_at": now.isoformat(), "mode": mode, "receipts_active": True,
+                  **({"done": True, "reason": f"nudged {sent_n} of {len(rows)}"} if not force else {"manual_by": requested_by, "manual_at": now.isoformat()})},
+         "$push": {"nudged": {"$each": results}}},
+        upsert=True)
+    if force and results:
+        try:
+            await log_audit(employee_id=requested_by or "system", action="daily_sales_read_nudge_sent",
+                            details=f"Manual read nudge → {sent_n} leader(s): " + ", ".join(x["name"] for x in results))
+        except Exception:
+            pass
+    return {"receipts_active": True, "mode": mode, "nudged": results, "nudged_count": sent_n,
+            "skipped_already_nudged": skipped_already, "up_to_date": up_to_date, "report_date": report_date,
+            "suppressed": any(x["suppressed"] for x in results)}
+
+
+class NudgeNowBody(BaseModel):
+    dry_run: bool | None = False
+    resend: bool | None = False
+
+
+@router.post("/nudge-now")
+async def nudge_now(request: Request, body: NudgeNowBody | None = None):
+    """Send (or preview with dry_run) the read nudge right now — Tariq, Javeed or
+    Super Admin only. Leaders already nudged today are skipped unless `resend`."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
+        raise HTTPException(403, "Only Tariq, Javeed or Super Admin can send the read nudge.")
+    dry = bool(body and body.dry_run)
+    return await _run_read_nudge(force=True, dry_run=dry, resend=bool(body and body.resend),
+                                 requested_by=actor.get("employee_id") or "")
+
+
+@router.get("/nudge-status")
+async def nudge_status(request: Request):
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    role = (actor.get("role") or "").lower()
+    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+        raise HTTPException(403, "Only leadership can view the nudge status.")
+    cfg = await get_scheduler(NUDGE_KEY)
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
+    return {"day_key": day_key, "enabled": bool(cfg.get("enabled", False)), "fire_time_uae": cfg.get("fire_time_uae") or "19:00",
+            "mode": cfg.get("nudge_mode") or "not_read", "message": cfg.get("nudge_message") or NUDGE_DEFAULT_MESSAGE,
+            "today": log}
 
 
 @router.get("/recipients-status")
@@ -930,6 +1117,8 @@ async def recipients_status():
     from routes.whatsapp_engati import get_engati_config
     cfg = await get_scheduler("sales_report")
     do_whatsapp, rows, _since = await _recipient_delivery_rows(cfg)
+    for r in rows:
+        r.pop("_phone", None)
 
     # Webhook readiness — pt.267: only REAL provider callbacks count (our own
     # seeded 'sent' rows and self-tests never do), so the setup box shows until

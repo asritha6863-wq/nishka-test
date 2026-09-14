@@ -6,11 +6,12 @@ import { api } from '../services/api';
 import Colors from '../constants/Colors';
 
 type Tick = 'read' | 'delivered' | 'sent' | 'awaiting' | 'not_sent' | 'failed' | 'undelivered' | 'rejected';
-interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null }
+interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null; nudged_at?: string | null }
 interface Board {
   day: string; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
   send_count: number; sent_by?: string | null; sending: boolean; receipts_active: boolean; rows: Row[];
   summary: { total: number; read: number; delivered: number; sent: number; awaiting: number; failed: number; reached: number };
+  nudge?: { enabled: boolean; fire_time_uae: string; mode: string; done: boolean; reason?: string | null; ran_at?: string | null; nudged_count: number; can_nudge: boolean };
 }
 
 const TICK: Record<string, { glyph: string; color: string; label: string }> = {
@@ -104,10 +105,22 @@ export function DeliveryTickBoardCard() {
               <Text style={[styles.glyph, { color: t.color }]} testID={`tick-board-glyph-${r.employee_id || i}`}>{t.glyph}</Text>
               <Text style={styles.name} numberOfLines={1}>{shortName(r.name)}{r.employee_id ? <Text style={styles.eid}> #{r.employee_id}</Text> : null}</Text>
               {!!r.at && <Text style={styles.time}>{gst(r.at)}</Text>}
+              {!!r.nudged_at && <Ionicons name="notifications" size={11} color="#D97706" testID={`tick-board-nudged-${r.employee_id || i}`} />}
             </View>
           );
         })}
       </View>
+
+      {!!data.nudge && (
+        <Text style={styles.nudgeLine} testID="tick-board-nudge-line">
+          <Ionicons name="notifications-outline" size={11} color="#D97706" />{' '}
+          {!data.nudge.enabled ? `Read nudge off · turn on in Portal → Email Settings (${data.nudge.fire_time_uae || '19:00'} UAE)`
+            : data.nudge.done && data.nudge.reason === 'receipts_inactive' ? 'Read nudge skipped today — receipts not flowing yet'
+              : data.nudge.done ? `Read nudge ran ${gst(data.nudge.ran_at)} · ${data.nudge.reason || ''}`
+                : data.nudge.nudged_count ? `${data.nudge.nudged_count} nudged manually · auto nudge ${data.nudge.fire_time_uae} UAE`
+                  : `Read nudge at ${data.nudge.fire_time_uae} UAE for anyone still ${data.nudge.mode === 'not_delivered' ? 'undelivered' : 'unread'}`}
+        </Text>
+      )}
 
       {!data.receipts_active && (
         <Text style={styles.note} testID="tick-board-webhook-note">
@@ -137,5 +150,6 @@ const styles = StyleSheet.create({
   name: { fontSize: 11, fontWeight: '600', color: Colors.textPrimary, maxWidth: 170 },
   eid: { fontSize: 10, color: Colors.textSecondary, fontWeight: '400' },
   time: { fontSize: 10, color: '#94A3B8' },
+  nudgeLine: { fontSize: 10, color: '#475569', paddingHorizontal: 12, paddingBottom: 8 },
   note: { fontSize: 10, color: '#92400E', backgroundColor: '#FFFBEB', paddingHorizontal: 12, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#FDE68A' },
 });

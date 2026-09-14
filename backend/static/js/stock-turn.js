@@ -2169,7 +2169,8 @@ function _stTemplate() {
 }
 function _stExport(fmt) {
   const f = (fmt === 'pdf') ? 'pdf' : 'xlsx';
-  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + '&format=' + f;
+  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + '&format=' + f
+    + (_st_gapSort !== 'none' ? '&gap_sort=' + _st_gapSort : '');   // pt.269 — carry the GAP % header sort into the file
   window.open(url, '_blank');
 }
 function _stUploadPick() { const f = document.getElementById('st-file'); if (f) f.click(); }

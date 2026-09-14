@@ -213,6 +213,18 @@ SCHEDULER_DEFAULTS: list = [
         "whatsapp_recipients": [],
         "description": "Yesterday's turnover/GP sales PDF. Whole-company for SuperAdmin/COO, branch-only for directors/managers. Email carries the PDF; WhatsApp sends a summary + secure download link.",
     },
+    {
+        "key": "sales_report_nudge",
+        "label": "👀 Daily Sales Read Nudge (WhatsApp)",
+        "enabled": False,
+        "fire_time_uae": "19:00",
+        "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+        "recipients": [],  # auto: today's Daily Sales WhatsApp recipients without a read receipt
+        "channels": {"email": False, "whatsapp": True},
+        "nudge_mode": "not_read",   # not_read → anyone without a blue ✓✓ | not_delivered → only those not even delivered
+        "nudge_message": "Hi {first_name}, gentle reminder from Nishka One — today's Daily Sales report (for {report_date}) is waiting in your WhatsApp above. Please have a look when you get a moment. 🙏",
+        "description": "Evening WhatsApp reminder to every Daily Sales recipient whose report still shows no ✓✓ read receipt. One nudge per leader per day. Skips automatically (and says why on the delivery board) while the ConnectPanels delivery webhook is not wired.",
+    },
 ]
 
 

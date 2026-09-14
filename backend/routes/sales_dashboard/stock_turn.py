@@ -30,7 +30,7 @@ _ST_REPORT_CACHE: Dict[str, tuple] = {}
 _ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
 _ST_SCRAP_CACHE: Dict[str, tuple] = {}  # pt.196 — scrap + old-jewellery panel cache
 _ST_PURITY_CACHE: Dict[str, tuple] = {}  # pt.197.1 — purity-audit (data-quality) cache
-_ST_REPORT_TTL = 300.0  # pt.174 — cache harder (5 min) so repeat loads feel instant
+_ST_REPORT_TTL = 900.0  # pt.269 — 15 min: every data change clears the cache anyway, and stale entries are served instantly while refreshing (SWR)
 
 # pt.196 — background warmer. All users with the same branch access get identical
 # report data, so the cache is keyed by resolved SCOPE (see _scope_sig) and a
@@ -43,6 +43,62 @@ _ST_WARM_INTERVAL = 120.0        # refresh cadence (< the 300s cache TTL)
 _ST_WARM_MAX = 60                # safety cap on entries refreshed per cycle
 _ST_WARM_TASK = None
 _ST_REWARM_TASK = None
+
+# pt.269 — PERSISTENT snapshot of every computed report (Mongo), so the first
+# open after a deploy/restart is served instantly from the last snapshot while
+# a background recompute refreshes it (stale-while-revalidate). Cleared with
+# the in-memory cache on every stock upload / settings change.
+_ST_SNAPSHOT_COL = "stock_turn_report_cache"
+_ST_INFLIGHT: set = set()
+
+
+def _snapshot_kick(kind: str, ck: str, params: dict):
+    """Recompute ONE entry in the background (deduped per key)."""
+    key = f"{kind}|{ck}"
+    if key in _ST_INFLIGHT:
+        return
+
+    async def _run():
+        try:
+            await _warm_one(kind, params)
+        finally:
+            _ST_INFLIGHT.discard(key)
+
+    try:
+        _ST_INFLIGHT.add(key)
+        _st_asyncio.create_task(_run())
+    except RuntimeError:
+        _ST_INFLIGHT.discard(key)
+
+
+async def _snapshot_load(ck: str):
+    try:
+        doc = await db[_ST_SNAPSHOT_COL].find_one({"_id": f"report|{ck}"}, {"payload": 1, "computed_at": 1})
+        if doc and doc.get("payload"):
+            import json as _json
+            return float(doc.get("computed_at") or 0), _json.loads(doc["payload"])
+    except Exception as e:
+        logger.warning(f"[stock-turn] snapshot load failed: {e}")
+    return None
+
+
+async def _snapshot_save(ck: str, payload: dict, computed_at: float):
+    try:
+        import json as _json
+        await db[_ST_SNAPSHOT_COL].replace_one(
+            {"_id": f"report|{ck}"},
+            {"_id": f"report|{ck}", "kind": "report", "ck": ck, "computed_at": computed_at,
+             "payload": _json.dumps(payload, default=str)},
+            upsert=True)
+    except Exception as e:
+        logger.warning(f"[stock-turn] snapshot save failed: {e}")
+
+
+def _snapshot_clear():
+    try:
+        _st_asyncio.create_task(db[_ST_SNAPSHOT_COL].delete_many({}))
+    except RuntimeError:
+        pass
 
 
 def _kick_rewarm():
@@ -63,6 +119,7 @@ def _clear_stock_turn_cache():
     _ST_VALUE_CACHE.clear()
     _ST_SCRAP_CACHE.clear()
     _ST_PURITY_CACHE.clear()
+    _snapshot_clear()  # pt.269 — persisted snapshots are stale too
     _kick_rewarm()   # pt.197 — warm-on-change: rebuild the common presets now
 
 
@@ -83,15 +140,26 @@ def _uae_today():
 
 
 def _preset_ranges():
-    """The common Stock-Turn presets, computed in UAE time to match what the
-    (UAE-based) clients send: This Month + Last Month (the ~90% case)."""
+    """Every quick-range the app offers (UAE time, matching what the UAE-based
+    clients send): This Month · Last Month · Last 90 Days · This Year."""
     from datetime import timedelta
     t = _uae_today()
     first_this = t.replace(day=1)
     last_prev = first_this - timedelta(days=1)
     first_prev = last_prev.replace(day=1)
     s = lambda d: d.isoformat()
-    return [(s(first_this), s(t)), (s(first_prev), s(last_prev))]
+    return [(s(first_this), s(t)), (s(first_prev), s(last_prev)),
+            (s(t - timedelta(days=89)), s(t)), (s(t.replace(month=1, day=1)), s(t))]
+
+
+def _prev_window(f: str, t: str):
+    """Equal-length window immediately before [f, t] — the app fetches it for the
+    trend arrows, so it must be warm too."""
+    from datetime import date, timedelta
+    d1, d2 = date.fromisoformat(f), date.fromisoformat(t)
+    p_to = d1 - timedelta(days=1)
+    p_from = p_to - timedelta(days=(d2 - d1).days)
+    return p_from.isoformat(), p_to.isoformat()
 
 
 _ST_CACHE_BY_KIND = None  # (reserved)
@@ -116,11 +184,38 @@ async def _warm_one(kind: str, params: dict):
         pass
 
 
-async def _prewarm_leadership():
-    # Warm the leadership (superadmin) scope across the common presets for
-    # report + value-report + scrap + purity so the first open after a deploy is hot.
-    for (f, t) in _preset_ranges():
+async def _prewarm_leadership(skip_fresh: bool = False):
+    # Warm the leadership (superadmin) scope across EVERY quick range (+ Till Date
+    # and each range's previous window for the trend arrows) for report +
+    # value-report + scrap + purity, so the first open after a deploy is hot.
+    # skip_fresh (boot path): a persisted snapshot younger than 12 h is simply
+    # hydrated into memory instead of recomputed — every data change clears the
+    # snapshots, so an existing one is still correct and the CPU is spared.
+    ranges = _preset_ranges()
+    try:
+        first = await db[DAILY_STOCK_COL].find({}, {"_id": 0, "date": 1}).sort("date", 1).limit(1).to_list(1)
+        fd = (first[0].get("date") if first else None)
+        if fd and (fd, _uae_today().isoformat()) not in ranges:
+            ranges.append((str(fd)[:10], _uae_today().isoformat()))
+    except Exception:
+        pass
+
+    async def _warm_report(f, t):
+        ck = f"ALL|{f}|{t}|None"
+        if skip_fresh:
+            snap = await _snapshot_load(ck)
+            if snap and (_st_time.time() - snap[0]) < 12 * 3600:
+                _ST_REPORT_CACHE[ck] = snap
+                return
         await _warm_one("report", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None, "category": None})
+
+    for (f, t) in ranges:
+        await _warm_report(f, t)
+        try:
+            pf, pt = _prev_window(f, t)
+            await _warm_report(pf, pt)
+        except Exception:
+            pass
         await _warm_one("value", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
         await _warm_one("scrap", {"employee_id": "superadmin", "from_date": f, "to_date": t, "branch": None})
         await _warm_one("purity", {"employee_id": "superadmin", "from_date": f, "to_date": t})
@@ -130,7 +225,7 @@ async def _prewarm_leadership():
 async def _warm_loop():
     await _st_asyncio.sleep(3)
     try:
-        await _prewarm_leadership()
+        await _prewarm_leadership(skip_fresh=True)
     except Exception:
         pass
     while True:
@@ -620,12 +715,20 @@ async def get_stock_turn_report(
     # pt.196 — cache keyed by resolved SCOPE (not employee_id) so every user with
     # the same branch access shares one warm entry; the warmer keeps it hot.
     _ck = f"{_scope_sig(final)}|{d_from}|{d_to}|{cat_filter}"
-    _register_warm("report", _ck, {"employee_id": employee_id, "from_date": from_date,
-                                   "to_date": to_date, "branch": branch, "category": category})
+    _params = {"employee_id": employee_id, "from_date": from_date, "to_date": to_date, "branch": branch, "category": category}
+    _register_warm("report", _ck, _params)
     if not refresh:
         _hit = _ST_REPORT_CACHE.get(_ck)
-        if _hit and (_st_time.time() - _hit[0]) < _ST_REPORT_TTL:
+        if _hit:
+            if (_st_time.time() - _hit[0]) >= _ST_REPORT_TTL:
+                _snapshot_kick("report", _ck, _params)   # pt.269 — serve stale, refresh in background
             return _hit[1]
+        _snap = await _snapshot_load(_ck)                 # pt.269 — cold process → last persisted snapshot
+        if _snap:
+            _ST_REPORT_CACHE[_ck] = _snap
+            if (_st_time.time() - _snap[0]) >= _ST_REPORT_TTL:
+                _snapshot_kick("report", _ck, _params)
+            return _snap[1]
 
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
@@ -950,7 +1053,12 @@ async def get_stock_turn_report(
         "diamond_aed_per_ct_override": dia_override,
         "branches": branches_out,
     }
-    _ST_REPORT_CACHE[_ck] = (_st_time.time(), _payload)
+    _now_ts = _st_time.time()
+    _ST_REPORT_CACHE[_ck] = (_now_ts, _payload)
+    try:
+        _st_asyncio.create_task(_snapshot_save(_ck, _payload, _now_ts))   # pt.269 — persist for the next cold start
+    except RuntimeError:
+        pass
     return _payload
 
 
@@ -1620,6 +1728,7 @@ async def export_stock_turn_report(
     branch: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     format: str = Query("xlsx", description="xlsx | pdf"),
+    gap_sort: Optional[str] = Query(None, description="pt.269 — over (most overstocked first) | short (most short first); mirrors the GAP % header sort"),
 ):
     data = await get_stock_turn_report(
         employee_id=employee_id, from_date=from_date, to_date=to_date,
@@ -1636,7 +1745,42 @@ async def export_stock_turn_report(
             return ""
         return "" if row.get("value_turn") is None else round(row["value_turn"], 2)
 
+    # pt.269 — GAP % = (proposal − avg) ÷ proposal on the weight basis; negative =
+    # holding MORE than proposed (overstocked), positive = short. Same formula as
+    # the app / portal GAP % column so the export matches what leaders see.
+    def _gap(row):
+        prop = row.get("proposal_stock_wt") or 0
+        if not prop or prop <= 0:
+            return None
+        return ((prop - (row.get("avg_stock_wt") or 0)) / prop) * 100.0
+
+    _gs = (gap_sort or "").strip().lower()
+    _gs = _gs if _gs in ("over", "short") else None
+
+    def _gap_sorted(rows):
+        if not _gs:
+            return list(rows)
+        with_gap = [r for r in rows if _gap(r) is not None]
+        no_gap = [r for r in rows if _gap(r) is None]
+        with_gap.sort(key=_gap, reverse=(_gs == "short"))
+        return with_gap + no_gap
+
+    if _gs:
+        import copy as _copy
+        data = _copy.deepcopy(data)   # never reorder the shared cached payload
+        for _b in data.get("branches", []):
+            _b["categories"] = _gap_sorted(_b.get("categories", []))
+            for _c in _b["categories"]:
+                _c["purities"] = _gap_sorted(_c.get("purities", []))
+                for _pu in _c["purities"]:
+                    _pu["products"] = _gap_sorted(_pu.get("products", []))
+
+    def _gap_xl(row):
+        g = _gap(row)
+        return "" if g is None else round(g, 1)
+
     _period = f"{_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days"
+    _sort_note = {"over": "Sorted: most overstocked first (GAP %)", "short": "Sorted: most short first (GAP %)"}.get(_gs or "", "")
 
     if (format or "xlsx").lower() == "pdf":
         from reportlab.lib import colors
@@ -1648,6 +1792,17 @@ async def export_stock_turn_report(
         def _wt_str(row):
             u = row.get("unit", "g")
             return f"{(row.get('avg_stock_wt') or 0):,.2f} {u}"
+
+        def _prop_str(row):
+            u = row.get("unit", "g")
+            p = row.get("proposal_stock_wt") or 0
+            return "—" if not p else f"{p:,.2f} {u}"
+
+        def _gap_pdf(row):
+            g = _gap(row)
+            if g is None:
+                return "—"
+            return f"{'+' if g >= 0 else '-'}{abs(g):.0f}%"
 
         def _sold_str(row):
             u = row.get("unit", "g")
@@ -1670,25 +1825,32 @@ async def export_stock_turn_report(
         title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#1A1A2E"))
         sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
         cat_st = ParagraphStyle("c", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#7C3AED"))
-        elems = [Paragraph("Stock Turn Report", title_st), Paragraph(_period, sub_st), Spacer(1, 8)]
-        HEAD = ["Branch", "Category", "Purity", "Sold", "Avg Stock", "Turn",
+        elems = [Paragraph("Stock Turn Report", title_st), Paragraph(_period + (f"  ·  {_sort_note}" if _sort_note else ""), sub_st), Spacer(1, 8)]
+        HEAD = ["Branch", "Category", "Purity", "Sold", "Avg Stock", "Proposal", "Gap %", "Turn",
                 "Sold Cost", "Avg Stock Cost", "Value Turn"]
         table_rows = [HEAD]
         val_cells = []  # row indexes with value data → tint the value turn cell
+        gap_cells = []  # (row index, colour) for the GAP % cell
         for b in data.get("branches", []):
             for c in b.get("categories", []):
                 for pu in c.get("purities", []):
                     ri = len(table_rows)
                     table_rows.append([
                         b["branch"], c["category"], pu["purity"], _sold_str(pu), _wt_str(pu),
+                        _prop_str(pu), _gap_pdf(pu),
                         _t_str(pu.get("stock_turn_wt")),
                         _aed(pu, "sold_cost"), _aed(pu, "avg_stock_cost"),
                         _vturn_pdf(pu),
                     ])
                     if pu.get("is_value_cat"):
                         val_cells.append(ri)
+                    g = _gap(pu)
+                    if g is not None and g <= -5:
+                        gap_cells.append((ri, colors.HexColor("#B42318")))
+                    elif g is not None and g >= 5:
+                        gap_cells.append((ri, colors.HexColor("#C2620E")))
         if len(table_rows) == 1:
-            table_rows.append(["—", "No stock-turn data for this period", "", "", "", "", "", "", ""])
+            table_rows.append(["—", "No stock-turn data for this period", "", "", "", "", "", "", "", "", ""])
         t = Table(table_rows, repeatRows=1, hAlign="LEFT")
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#C04365")),
@@ -1700,12 +1862,16 @@ async def export_stock_turn_report(
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-            ("TEXTCOLOR", (6, 1), (8, -1), colors.HexColor("#7C3AED")),
+            ("TEXTCOLOR", (8, 1), (10, -1), colors.HexColor("#7C3AED")),
         ]
+        for ri, col in gap_cells:
+            style.append(("TEXTCOLOR", (6, ri), (6, ri), col))
+            style.append(("FONTNAME", (6, ri), (6, ri), "Helvetica-Bold"))
         t.setStyle(TableStyle(style))
         elems.append(t)
         elems.append(Spacer(1, 8))
-        elems.append(Paragraph("Value columns (Sold Cost / Avg Stock Cost / Value Turn) apply to studded lines — Diamond, Precious Stone, Uncut Diamond, Platinum. Value Turn = Cost of Sale ÷ Average Stock Value (raw). Gold lines are weight-based.", sub_st))
+        elems.append(Paragraph("Gap % = (Proposal − Avg Stock) ÷ Proposal. Negative (red) = holding more than proposed (overstocked); positive (amber) = short of the proposal. "
+                               "Value columns (Sold Cost / Avg Stock Cost / Value Turn) apply to studded lines — Diamond, Precious Stone, Uncut Diamond, Platinum. Value Turn = Cost of Sale ÷ Average Stock Value (raw). Gold lines are weight-based.", sub_st))
         # pt.174 — per-branch studded (Diamond/Precious/Uncut/Platinum) stock value.
         _brows = [["Branch", "Studded Stock Value (AED)"]]
         _btot = 0.0
@@ -1746,7 +1912,7 @@ async def export_stock_turn_report(
     ws1 = wb.active
     ws1.title = "Products"
     phead = ["Branch", "Category", "Purity", "Product", "Unit", "Sales Wt", "Sales Pcs",
-             "Avg Stock", "Proposal Stock", "Annualized Wt",
+             "Avg Stock", "Proposal Stock", "Gap % (+short / -over)", "Annualized Wt",
              "Stock Turn (Wt)", "Avg Stock (pcs)", "Stock Turn (Pcs)", "Stock Value (AED)",
              "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws1.append(phead)
@@ -1754,7 +1920,7 @@ async def export_stock_turn_report(
 
     ws2 = wb.create_sheet("Categories")
     chead = ["Branch", "Category", "Unit", "Purities", "Products", "Sales Wt", "Sales Pcs",
-             "Avg Stock", "Proposal Stock", "Annualized Wt",
+             "Avg Stock", "Proposal Stock", "Gap % (+short / -over)", "Annualized Wt",
              "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)",
              "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws2.append(chead)
@@ -1762,7 +1928,7 @@ async def export_stock_turn_report(
 
     ws3 = wb.create_sheet("Purities")
     puhead = ["Branch", "Category", "Purity", "Unit", "Products", "Sales Wt", "Sales Pcs",
-              "Avg Stock", "Proposal Stock", "Annualized Wt",
+              "Avg Stock", "Proposal Stock", "Gap % (+short / -over)", "Annualized Wt",
               "Stock Turn (Wt)", "Stock Turn (Pcs)", "Stock Value (AED)",
               "Sold Cost (AED)", "Avg Stock Cost (AED)", "Value Turn"]
     ws3.append(puhead)
@@ -1799,28 +1965,40 @@ async def export_stock_turn_report(
         for c in b.get("categories", []):
             ws2.append([
                 b["branch"], c["category"], c.get("unit", "g"), c.get("purity_count", 0), c["product_count"], c["sales_wt"], c["sales_pcs"],
-                c["avg_stock_wt"], c["proposal_stock_wt"], c["annualized_wt"],
+                c["avg_stock_wt"], c["proposal_stock_wt"], _gap_xl(c), c["annualized_wt"],
                 _v(c["stock_turn_wt"]), _v(c["stock_turn_pcs"]), _stock_value(c),
                 _vcost(c, "sold_cost"), _vcost(c, "avg_stock_cost"), _vturn(c),
             ])
             for pu in c.get("purities", []):
                 ws3.append([
                     b["branch"], c["category"], pu["purity"], pu.get("unit", "g"), pu["product_count"], pu["sales_wt"], pu["sales_pcs"],
-                    pu["avg_stock_wt"], pu["proposal_stock_wt"], pu["annualized_wt"],
+                    pu["avg_stock_wt"], pu["proposal_stock_wt"], _gap_xl(pu), pu["annualized_wt"],
                     _v(pu["stock_turn_wt"]), _v(pu["stock_turn_pcs"]), _stock_value(pu),
                     _vcost(pu, "sold_cost"), _vcost(pu, "avg_stock_cost"), _vturn(pu),
                 ])
                 for p in pu.get("products", []):
                     ws1.append([
                         b["branch"], c["category"], pu["purity"], p["product"], p.get("unit", "g"), p["sales_wt"], p["sales_pcs"],
-                        p["avg_stock_wt"], p["proposal_stock_wt"], p["annualized_wt"],
+                        p["avg_stock_wt"], p["proposal_stock_wt"], _gap_xl(p), p["annualized_wt"],
                         _v(p["stock_turn_wt"]), p["avg_stock_pcs"], _v(p["stock_turn_pcs"]), _stock_value(p),
                         _vcost(p, "sold_cost"), _vcost(p, "avg_stock_cost"), _vturn(p),
                     ])
 
-    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 16, 14, 14, 14, 16, 16, 18, 12]),
-                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 16, 14, 14, 16, 16, 18, 12]),
-                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 16, 14, 14, 16, 16, 18, 12])):
+    # pt.269 — tint the GAP % column: red = overstocked (negative), amber = short (≥ +5%)
+    _red = Font(bold=True, color="B42318")
+    _amber = Font(bold=True, color="C2620E")
+    for ws, col in ((ws1, 10), (ws2, 10), (ws3, 10)):
+        for row in ws.iter_rows(min_row=2, min_col=col, max_col=col):
+            cell = row[0]
+            if isinstance(cell.value, (int, float)):
+                if cell.value <= -5:
+                    cell.font = _red
+                elif cell.value >= 5:
+                    cell.font = _amber
+
+    for ws, widths in ((ws1, [16, 22, 9, 34, 7, 14, 10, 14, 16, 20, 16, 14, 14, 14, 16, 16, 18, 12]),
+                       (ws2, [16, 22, 7, 10, 10, 14, 10, 14, 16, 20, 16, 14, 14, 16, 16, 18, 12]),
+                       (ws3, [16, 22, 9, 7, 10, 14, 10, 14, 16, 20, 16, 14, 14, 16, 16, 18, 12])):
         ws.freeze_panes = "A2"
         for i, w in enumerate(widths, start=1):
             from openpyxl.utils import get_column_letter
@@ -1829,7 +2007,7 @@ async def export_stock_turn_report(
     try:
         from helpers.excel_branding import brand_workbook
         brand_workbook(wb, title="Stock Turn Report",
-                       subtitle=f"{_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days",
+                       subtitle=f"{_iso_to_ddmmyyyy(data['from_date'])} → {_iso_to_ddmmyyyy(data['to_date'])}  ·  {data['days']} days" + (f"  ·  {_sort_note}" if _sort_note else ""),
                        span_cols=len(phead))
     except Exception:
         pass

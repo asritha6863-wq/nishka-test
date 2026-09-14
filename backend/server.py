@@ -604,6 +604,10 @@ async def _deferred_boot():
             from routes.walk_in_summary import start_walk_in_summary_scheduler
             start_walk_in_summary_scheduler()
 
+            # pt.269 — Stock Turn cache warmer starts at boot (not on first open)
+            from routes.sales_dashboard.stock_turn import _ensure_warmer_started
+            _ensure_warmer_started()
+
             # v213.178 — Workflow Builder SLA escalation poller
             from routes.workflow_builder import start_workflow_sla_scheduler
             start_workflow_sla_scheduler()

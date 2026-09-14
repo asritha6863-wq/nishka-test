@@ -79,6 +79,8 @@ class SchedulerPatch(BaseModel):
     delivery_alert_enabled: Optional[bool] = None
     delivery_alert_offset_min: Optional[int] = None
     delivery_alert_ids: Optional[List[str]] = None
+    nudge_message: Optional[str] = None   # pt.269 — read-nudge wording ({first_name} {name} {report_date})
+    nudge_mode: Optional[str] = None      # 'not_read' | 'not_delivered'
 
 
 class SettingsPatch(BaseModel):
