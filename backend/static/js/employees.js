@@ -6,14 +6,25 @@
 // The hidden <input id="..."> keeps the same id the save code reads, so the
 // existing form-submit logic is untouched.
 function _empEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function _empRoleTag(e){
+  const role = String(e.role || '').replace(/_/g,' ').trim();
+  const branch = String(e.branch_id || e.branch || '').trim();
+  if(!role && !branch) return '';
+  let h = '<span style="display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle">';
+  if(role) h += '<span data-testid="emp-opt-role-tag" style="font-size:10px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;padding:1px 6px;border-radius:9px;background:#F8E8EC;color:#8B1A3A">'+_empEsc(role)+'</span>';
+  if(branch) h += '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px;background:#F3F4F6;color:#6B7280">'+_empEsc(branch)+'</span>';
+  return h + '</span>';
+}
 function _empSelectHTML(id, emps, selected){
   selected = selected || '';
   const sel = emps.find(e => e.employee_id === selected);
   const selLabel = sel ? (sel.employee_id + ' - ' + sel.name) : '';
-  let opts = '<div class="emp-opt" data-id="" data-search="" onmousedown="_empSelPick(event,\''+id+'\',\'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;color:#999;border-bottom:1px solid #f3f3f3">-- None --</div>';
+  let opts = '<div class="emp-opt" data-id="" data-search="" data-label="" onmousedown="_empSelPick(event,\''+id+'\',\'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;color:#999;border-bottom:1px solid #f3f3f3">-- None --</div>';
   emps.forEach(e => {
     const label = e.employee_id + ' - ' + e.name;
-    opts += '<div class="emp-opt" data-id="'+_empEsc(e.employee_id)+'" data-search="'+_empEsc((e.employee_id+' '+e.name).toLowerCase())+'" onmousedown="_empSelPick(event,\''+id+'\',\''+_empEsc(e.employee_id)+'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f3f3f3">'+_empEsc(label)+'</div>';
+    // pt.272 — role/branch hint beside the name so the right "Reviewer" is picked at a glance; searchable by role too.
+    const search = (e.employee_id+' '+e.name+' '+(e.role||'').replace(/_/g,' ')+' '+(e.branch_id||'')).toLowerCase();
+    opts += '<div class="emp-opt" data-id="'+_empEsc(e.employee_id)+'" data-label="'+_empEsc(label)+'" data-search="'+_empEsc(search)+'" onmousedown="_empSelPick(event,\''+id+'\',\''+_empEsc(e.employee_id)+'\')" style="padding:7px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f3f3f3;display:flex;align-items:center;justify-content:space-between"><span>'+_empEsc(label)+'</span>'+_empRoleTag(e)+'</div>';
   });
   let h = '<div class="emp-select" style="position:relative">';
   h += '<input type="hidden" id="'+id+'" value="'+_empEsc(selected)+'">';
@@ -38,7 +49,7 @@ function _empSelPick(ev, id, val){
   const hidden=document.getElementById(id); const disp=document.getElementById(id+'_disp'); const l=document.getElementById(id+'_list');
   if(hidden) hidden.value=val;
   if(disp){
-    if(val && l){ const o=l.querySelector('.emp-opt[data-id="'+val+'"]'); disp.value = o ? o.textContent : val; }
+    if(val && l){ const o=l.querySelector('.emp-opt[data-id="'+val+'"]'); disp.value = o ? (o.getAttribute('data-label') || o.textContent) : val; }
     else disp.value='';
   }
   if(l) l.style.display='none';
@@ -918,14 +929,22 @@ function _empCanChangeCode(){
   try { return !!(currentUser && (currentUser.is_admin || String(currentUser.employee_id) === 'superadmin' || String(currentUser.role||'').toLowerCase() === 'superadmin')); }
   catch(e){ return false; }
 }
-function _empCodeEditRow(eid, name){
+function _empCodeEditRow(eid, name, u){
   const canChange = _empCanChangeCode();
   const btn = canChange
-    ? '<button type="button" class="btn" data-testid="open-change-code-btn" style="background:#C04365;color:#fff;padding:8px 12px;font-size:12px;white-space:nowrap" onclick="changeEmpCodePrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-key" style="margin-right:5px"></i>Change code</button>'
+    ? '<button type="button" class="btn" data-testid="open-change-code-btn" style="background:#C04365;color:#fff;padding:8px 12px;font-size:12px;white-space:nowrap" onclick="changeEmpCodePrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-key" style="margin-right:5px"></i>Change code</button>' + _empMergeButton(eid, name)
     : '';
-  const note = canChange
-    ? '<div style="font-size:11px;color:#999;margin-top:4px">The code is the login ID &amp; links every record. Use \u201cChange code\u201d to move everything safely.</div>'
+  let note = canChange
+    ? '<div style="font-size:11px;color:#999;margin-top:4px">The code is the login ID &amp; links every record. Use \u201cChange code\u201d to move everything safely, or \u201cMerge duplicate\u201d to fold a second record into this one.</div>'
     : '<div style="font-size:11px;color:#999;margin-top:4px">Employee code cannot be edited directly.</div>';
+  // pt.272 — code history line (changes + merges), newest first.
+  const hist = (u && Array.isArray(u.code_history)) ? u.code_history.slice().reverse() : [];
+  if(hist.length){
+    note += '<div style="font-size:11px;color:#6B7280;margin-top:6px" data-testid="edit-code-history">'
+      + '<i class="fas fa-clock-rotate-left" style="margin-right:4px;color:#C04365"></i><strong>Code history:</strong> '
+      + hist.map(function(h){ return _empEsc(h.kind==='merge' ? (h.from+' merged in') : (h.from+' \u2192 '+h.to)) + ' <span style="color:#999">('+_empEsc(fmtDate(h.at))+')</span>'; }).join(' \u00b7 ')
+      + '</div>';
+  }
   return '<div class="form-row"><div class="form-group"><label>Employee Code</label>'
     + '<div style="display:flex;gap:8px;align-items:center"><input value="'+_empEsc(eid)+'" readonly style="flex:1;background:#F7F7F9;color:#555;font-weight:700" data-testid="edit-employee-code-display">'+btn+'</div>'
     + note + '</div><div class="form-group"></div></div>';
@@ -988,6 +1007,81 @@ async function confirmEmpCodeChange(eid, nc){
     const mm = document.getElementById('emp-code-change-modal'); if(mm) mm.remove();
     closeEmployeeModal();
     alert('\u2713 Code changed to '+d.new_code+'.\nMoved '+(d.records_moved||0).toLocaleString()+' linked record(s).\nThe employee must log in again (password unchanged).');
+    const c = document.getElementById('page-content'); if(c) renderUsers(c);
+  } catch(e){ alert('Error: '+e.message); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} }
+}
+
+// ===== pt.272 — Merge Duplicate Employee (fold another code INTO this record) =====
+function _empMergeButton(eid, name){
+  if(!_empCanChangeCode()) return '';
+  return '<button type="button" class="btn" data-testid="open-merge-duplicate-btn" style="background:#7C3AED;color:#fff;padding:8px 12px;font-size:12px;white-space:nowrap" onclick="mergeEmpPrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-code-merge" style="margin-right:5px"></i>Merge duplicate</button>';
+}
+function mergeEmpPrompt(eid, name){
+  const ex = document.getElementById('emp-merge-modal'); if(ex) ex.remove();
+  const others = (window._allUsersCache || window._portalUsers || []).filter(function(u){ return u.employee_id !== eid && String(u.role||'').toLowerCase() !== 'superadmin'; });
+  const m = document.createElement('div');
+  m.id = 'emp-merge-modal';
+  m.innerHTML =
+    '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.remove()">'
+    + '<div style="background:#fff;border-radius:12px;max-width:600px;width:100%;max-height:90vh;overflow-y:auto;padding:22px" data-testid="merge-duplicate-modal">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0;color:#7C3AED">Merge Duplicate Employee</h3><button onclick="document.getElementById(\'emp-merge-modal\').remove()" style="background:none;border:none;font-size:22px;cursor:pointer">&times;</button></div>'
+    + '<div style="font-size:13px;color:#555;margin-bottom:14px">Keep <strong>'+_empEsc(eid)+' \u2014 '+_empEsc(name||'')+'</strong> and fold a duplicate record into it.</div>'
+    + '<div style="background:#F5F3FF;border:1px solid #DDD6FE;border-radius:8px;padding:10px 12px;font-size:12px;color:#5B21B6;margin-bottom:14px"><i class="fas fa-circle-info" style="margin-right:6px"></i>Every record linked to the duplicate (targets, reviews, attendance, incentives, walk-ins, reporting chain) moves to <strong>'+_empEsc(eid)+'</strong>. The duplicate\u2019s code becomes a sales alias of this person, blank fields here are filled from it, and the duplicate login is removed (archived, not lost).</div>'
+    + '<label style="font-size:12px;font-weight:700;color:#444">Duplicate to merge in</label>'
+    + '<div style="margin:6px 0 12px">'+_empSelectHTML('emp-merge-dup', others, '')+'</div>'
+    + '<label style="font-size:12px;font-weight:700;color:#444">Reason <span style="color:#999;font-weight:400">(optional)</span></label>'
+    + '<input id="emp-merge-reason" data-testid="merge-reason-input" style="width:100%;padding:9px;border:1px solid #E5D4DA;border-radius:6px;font-size:13px;margin:6px 0 12px" placeholder="e.g. created twice during onboarding">'
+    + '<button type="button" class="btn" data-testid="preview-merge-btn" style="background:#0EA5E9;color:#fff;padding:9px 14px;font-size:13px" onclick="previewEmpMerge(\''+_empEsc(eid)+'\')"><i class="fas fa-magnifying-glass" style="margin-right:5px"></i>Check impact</button>'
+    + '<div id="emp-merge-preview-box" style="margin-top:14px"></div>'
+    + '</div></div>';
+  document.body.appendChild(m);
+}
+async function previewEmpMerge(eid){
+  const dup = ((document.getElementById('emp-merge-dup')||{}).value || '').trim();
+  const box = document.getElementById('emp-merge-preview-box');
+  if(!dup){ box.innerHTML = '<div style="color:#B42318;font-size:13px">Pick the duplicate employee first.</div>'; return; }
+  box.innerHTML = '<div style="color:#888;font-size:13px">Checking impact\u2026</div>';
+  try {
+    const res = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/merge-preview?duplicate_id='+encodeURIComponent(dup)+'&requested_by='+encodeURIComponent(currentUser.employee_id));
+    const d = await res.json();
+    if(!res.ok){ box.innerHTML = '<div style="color:#B42318;font-size:13px" data-testid="merge-preview-error">'+_empEsc(d.detail||'Preview failed')+'</div>'; return; }
+    let rows = '';
+    const bd = d.breakdown || {};
+    Object.keys(bd).sort(function(a,b){return bd[b]-bd[a];}).forEach(function(k){
+      rows += '<tr><td style="padding:3px 8px;border-bottom:1px solid #F1F1F1">'+k.replace(/_/g,' ')+'</td><td style="padding:3px 8px;border-bottom:1px solid #F1F1F1;text-align:right;font-weight:700">'+(bd[k]||0).toLocaleString()+'</td></tr>';
+    });
+    if(!rows) rows = '<tr><td colspan="2" style="padding:6px 8px;color:#888">No linked records on the duplicate \u2014 clean merge.</td></tr>';
+    const nameWarn = d.same_name ? '' : '<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:8px 10px;font-size:12px;color:#9A3412;margin-bottom:10px" data-testid="merge-name-warning"><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>Names differ: <strong>'+_empEsc(d.keep.name||'')+'</strong> vs <strong>'+_empEsc(d.duplicate.name||'')+'</strong>. Make sure these really are the same person.</div>';
+    const fills = (d.fill_fields||[]);
+    box.innerHTML =
+      nameWarn
+      + '<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;margin-bottom:10px;font-size:12px">'
+      +   '<div style="border:1px solid #DDD6FE;border-radius:8px;padding:8px;background:#FAF5FF"><div style="color:#7C3AED;font-weight:700;font-size:10px;text-transform:uppercase">Merging away</div><strong>'+_empEsc(d.duplicate.employee_id)+'</strong> '+_empEsc(d.duplicate.name||'')+'<div style="color:#777">'+_empEsc((d.duplicate.role||'').replace(/_/g,' '))+' \u00b7 '+_empEsc(d.duplicate.branch_id||'\u2014')+(d.duplicate.is_active===false?' \u00b7 inactive':'')+'</div></div>'
+      +   '<i class="fas fa-arrow-right" style="color:#7C3AED"></i>'
+      +   '<div style="border:1px solid #BBF7D0;border-radius:8px;padding:8px;background:#F0FDF4"><div style="color:#166534;font-weight:700;font-size:10px;text-transform:uppercase">Keeping</div><strong>'+_empEsc(d.keep.employee_id)+'</strong> '+_empEsc(d.keep.name||'')+'<div style="color:#777">'+_empEsc((d.keep.role||'').replace(/_/g,' '))+' \u00b7 '+_empEsc(d.keep.branch_id||'\u2014')+'</div></div>'
+      + '</div>'
+      + '<div style="font-size:13px;margin-bottom:6px" data-testid="merge-impact-summary"><strong>'+(d.total_records||0).toLocaleString()+'</strong> linked record(s) will move to '+_empEsc(d.keep.employee_id)+(d.reports_repointed?', <strong>'+d.reports_repointed+'</strong> direct report(s) re-pointed':'')+'.'
+      + (fills.length ? ' <strong>'+fills.length+'</strong> blank field(s) filled: <span style="color:#666">'+_empEsc(fills.slice(0,8).join(', '))+(fills.length>8?' \u2026':'')+'</span>.' : '')
+      + ((d.salesperson_codes_added||[]).length ? ' Sales alias added: <strong>'+_empEsc(d.salesperson_codes_added.join(', '))+'</strong>.' : '')
+      + '</div>'
+      + '<div style="max-height:180px;overflow-y:auto;border:1px solid #EEE;border-radius:6px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#FAFAFA"><th style="padding:5px 8px;text-align:left">Area</th><th style="padding:5px 8px;text-align:right">Records</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+      + '<button type="button" class="btn" data-testid="confirm-merge-btn" style="background:#7C3AED;color:#fff;padding:10px 16px;font-size:13px;margin-top:14px;width:100%" onclick="confirmEmpMerge(\''+_empEsc(eid)+'\',\''+_empEsc(d.duplicate.employee_id)+'\')"><i class="fas fa-code-merge" style="margin-right:6px"></i>Confirm \u2014 merge '+_empEsc(d.duplicate.employee_id)+' into '+_empEsc(d.keep.employee_id)+'</button>';
+  } catch(e){ box.innerHTML = '<div style="color:#B42318;font-size:13px">Error: '+e.message+'</div>'; }
+}
+async function confirmEmpMerge(eid, dup){
+  if(!confirm('Merge '+dup+' into '+eid+'?\n\nThe '+dup+' login will be removed (archived) and all its records will belong to '+eid+'. This cannot be undone from the portal.')) return;
+  const btn = document.querySelector('[data-testid="confirm-merge-btn"]');
+  if(btn){ btn.disabled = true; btn.innerHTML = 'Merging\u2026'; }
+  try {
+    const res = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/merge', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ duplicate_id: dup, requested_by: currentUser.employee_id, reason: ((document.getElementById('emp-merge-reason')||{}).value||'') })
+    });
+    const d = await res.json();
+    if(!res.ok){ alert(d.detail||'Merge failed'); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} return; }
+    const mm = document.getElementById('emp-merge-modal'); if(mm) mm.remove();
+    closeEmployeeModal();
+    alert('\u2713 '+d.merged_code+' merged into '+d.kept_code+'.\nMoved '+(d.records_moved||0).toLocaleString()+' linked record(s); filled '+(d.filled_fields||[]).length+' blank field(s).');
     const c = document.getElementById('page-content'); if(c) renderUsers(c);
   } catch(e){ alert('Error: '+e.message); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} }
 }
@@ -1157,7 +1251,7 @@ async function editEmployee(eid) {
   
   // Basic Info - Name As Per Passport
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Basic Information (Name As Per Passport)</h4>';
-  html += _empCodeEditRow(eid, u.name);
+  html += _empCodeEditRow(eid, u.name, u);
   const _fn = u.first_name || (u.name||'').split(' ')[0] || '';
   const _nameParts = (u.name||'').split(' ');
   const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');

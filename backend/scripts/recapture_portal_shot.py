@@ -10,7 +10,7 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
-API = "https://nishka-perf-mgmt-24.preview.emergentagent.com"
+API = "https://nishka-one-preview-5.preview.emergentagent.com"
 IMG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "img")
 EMP = os.environ.get("SHOT_EMP", "superadmin")
 PWD = os.environ.get("SHOT_PWD", "25101986")

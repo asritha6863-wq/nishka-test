@@ -1,6 +1,6 @@
 import { formatNum } from './salesShared';
 
-export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: any) {
+export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: any, branchBreakdown?: any[]) {
   if (!type || !kpi) return null;
   const pct = (val: number, total: number) => total > 0 ? ((val/total)*100).toFixed(1) : '0.0';
   switch(type) {
@@ -182,6 +182,53 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
           ...((kpi.silver_profit || kpi.silver_turnover) ? [{name:'Silver Profit', display:`AED ${formatNum(kpi.silver_profit||0)}`, pct: pct(kpi.silver_profit||0, kpi.gross_profit||0)}] : []),
           ...branchGpItems,
         ]
+      };
+    }
+    // pt.272 — Silver Split View: Silver vs Gold headline + SJW/SCSB + purity + per-store slices.
+    case 'silver': {
+      const split = kpi.silver_split || {};
+      const goldT = kpi.gold_turnover || 0, silverT = kpi.silver_turnover || 0;
+      const goldW = kpi.total_gold_weight || 0, silverW = kpi.silver_weight || 0;
+      const goldP = kpi.gold_gross_profit || kpi.gold_making_profit || 0, silverP = kpi.silver_profit || 0;
+      const items: any[] = [
+        {type: 'section', name: 'Silver vs Gold — Turnover (Net)'},
+        {name: 'Gold', display: `AED ${formatNum(goldT)}`, pct: pct(goldT, goldT + silverT)},
+        {name: 'Silver', display: `AED ${formatNum(silverT)}`, pct: pct(silverT, goldT + silverT)},
+        {type: 'section', name: 'Silver vs Gold — Weight'},
+        {name: 'Gold Gross Wt', display: `${goldW.toFixed(3)} gm`, pct: pct(goldW, goldW + silverW)},
+        {name: 'Silver Wt', display: `${silverW.toFixed(3)} gm`, pct: pct(silverW, goldW + silverW)},
+        {type: 'section', name: 'Silver vs Gold — Gross Profit'},
+        {name: 'Gold GP', display: `AED ${formatNum(goldP)}`, pct: pct(goldP, goldP + silverP)},
+        {name: 'Silver GP', display: `AED ${formatNum(silverP)}${silverT > 0 ? ` (${(silverP / silverT * 100).toFixed(1)}%)` : ''}`, pct: pct(silverP, goldP + silverP)},
+      ];
+      const byArticle: any[] = split.by_article || [];
+      if (byArticle.length) {
+        items.push({type: 'section', name: 'Silver by Article'});
+        for (const a of byArticle) {
+          items.push({name: `${a.label} (${a.key})`, display: `AED ${formatNum(a.net_amount)}`, pct: pct(a.net_amount, silverT)});
+          items.push({name: `  ${a.gross_wt.toFixed(3)} gm · ${a.bills} bills · GP ${a.gp_pct.toFixed(1)}%`, display: `AED ${formatNum(a.profit)}`, indent: true});
+        }
+      }
+      const byPurity: any[] = (split.by_purity || []).filter((p: any) => p.key !== 'UNSPECIFIED' || (split.by_purity || []).length === 1);
+      if (byPurity.length) {
+        items.push({type: 'section', name: 'Silver by Purity'});
+        for (const p of byPurity) {
+          items.push({name: p.key === 'UNSPECIFIED' ? 'Unspecified' : p.key, display: `AED ${formatNum(p.net_amount)}`, pct: pct(p.net_amount, silverT)});
+          items.push({name: `  ${p.gross_wt.toFixed(3)} gm · ${p.bills} bills`, display: `GP AED ${formatNum(p.profit)}`, indent: true});
+        }
+      }
+      const stores: any[] = (branchBreakdown || []).filter((b: any) => (b.silver_wt || 0) > 0 || (b.silver_profit || 0) > 0);
+      if (stores.length > 1) {
+        items.push({type: 'section', name: 'Silver by Store'});
+        for (const b of stores.sort((x: any, y: any) => (y.silver_wt || 0) - (x.silver_wt || 0))) {
+          items.push({name: b.branch || b.name || '—', display: `${(b.silver_wt || 0).toFixed(3)} gm`, pct: pct(b.silver_wt || 0, silverW)});
+          items.push({name: '  Silver GP', display: `AED ${formatNum(b.silver_profit || 0)}`, indent: true});
+        }
+      }
+      return {
+        title: 'Silver Split View', totalLabel: 'Silver Turnover (Net)',
+        totalDisplay: `AED ${formatNum(silverT)}`,
+        items,
       };
     }
     case 'profit_margin': {

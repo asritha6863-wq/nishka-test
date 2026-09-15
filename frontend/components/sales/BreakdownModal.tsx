@@ -12,7 +12,7 @@ import { StockDrillModal, CategoryDrillModal, ProductDrillModal, PurityDrillModa
 
 
 function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, dashboardData}: {activeType: string|null, kpi: any, onClose: () => void, filterParams?: any, periodInfo?: any, dashboardData?: any}) {
-  const config = getBreakdownConfig(activeType||'', kpi, dashboardData?.branch_gold_purity);
+  const config = getBreakdownConfig(activeType||'', kpi, dashboardData?.branch_gold_purity, dashboardData?.branch_breakdown);
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canExport = hasPermission('sales_dashboard', 'export');
@@ -1571,7 +1571,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
                   </View>
                   <View style={{alignItems:'flex-end'}}>
                     <DhValue value={item.display} style={{fontSize: item.indent ? 12 : 13, fontWeight:'700', color: item.indent ? '#2196F3' : '#1565C0'}} />
-                    <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>
+                    {item.pct != null && <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>{item.pct}%</Text>}
                   </View>
                 </TouchableOpacity>
               );

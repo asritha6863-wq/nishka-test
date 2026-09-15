@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import * as WebBrowser from 'expo-web-browser';
 import Colors from '../../constants/Colors';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 export default function Profile() {
   const router = useRouter();
@@ -231,6 +232,13 @@ export default function Profile() {
               <View style={styles.infoContent}>
                 <Text style={styles.infoLabel}>Employee ID</Text>
                 <Text style={styles.infoValue}>{user?.employee_id}</Text>
+                {Array.isArray((user as any)?.code_history) && (user as any).code_history.length > 0 && (
+                  <Text style={styles.codeHistory} data-testid="profile-code-history">
+                    {'Code history: ' + (user as any).code_history.slice().reverse().map((h: any) =>
+                      (h.kind === 'merge' ? `${h.from} merged in` : `${h.from} → ${h.to}`) + ` (${formatDateDDMMYYYY(h.at)})`
+                    ).join(' · ')}
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -463,6 +471,7 @@ const styles = StyleSheet.create({
   infoContent: { marginLeft: 12, flex: 1 },
   infoLabel: { fontSize: 11, color: Colors.textSecondary, marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.5 },
   infoValue: { fontSize: 16, color: Colors.textPrimary, fontWeight: '500' },
+  codeHistory: { fontSize: 11, color: Colors.textSecondary, marginTop: 4 },
   infoPlaceholder: { color: Colors.textDisabled, fontStyle: 'italic' },
   menuItem: {
     flexDirection: 'row',

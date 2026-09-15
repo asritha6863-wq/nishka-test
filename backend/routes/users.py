@@ -1444,7 +1444,9 @@ async def change_employee_code(employee_id: str, req: ChangeCodeRequest):
     # 1) Re-key the user doc IN PLACE (password / _id / flags / salesperson_codes preserved)
     await db.users.update_one(
         {"employee_id": employee_id},
-        {"$set": {"employee_id": nc, "code_changed_at": now_iso, "code_changed_from": employee_id}},
+        {"$set": {"employee_id": nc, "code_changed_at": now_iso, "code_changed_from": employee_id},
+         "$push": {"code_history": {"kind": "change", "from": employee_id, "to": nc, "at": now_iso,
+                                    "by": req.requested_by or "", "reason": req.reason or ""}}},
     )
 
     # 2) Cascade every FK reference old -> new across all collections
@@ -1468,6 +1470,7 @@ async def change_employee_code(employee_id: str, req: ChangeCodeRequest):
     except Exception:
         pass
 
+    _bump_users_cache()
     return {
         "success": True,
         "old_code": employee_id,
@@ -1476,6 +1479,161 @@ async def change_employee_code(employee_id: str, req: ChangeCodeRequest):
         "records_moved": sum(moved.values()),
         "moved": moved,
         "message": f"Employee code changed to {nc}. The employee must log in again using the new code (password unchanged).",
+    }
+
+
+# ---------------------------------------------------------------------------
+# pt.272 — Merge Duplicate Employee. Folds a duplicate code into the record we
+# keep: every FK that pointed at the duplicate is cascaded to the kept code via
+# the same EMP_CODE_FK_MAP engine, salesperson_codes are unioned so sales
+# attribution follows, blank fields on the kept record are filled from the
+# duplicate, and the duplicate doc is archived (users_merged_archive) then
+# removed so its code is freed. SuperAdmin/Admin only (same gate as change-code).
+# ---------------------------------------------------------------------------
+class MergeEmployeeRequest(BaseModel):
+    duplicate_id: str
+    requested_by: Optional[str] = None
+    reason: Optional[str] = None
+    fill_blanks: bool = True
+
+# Fields that are never copied from the duplicate onto the kept record.
+_MERGE_SKIP_FIELDS = {
+    "_id", "employee_id", "password", "must_change_password", "is_active", "role",
+    "created_at", "updated_at", "code_changed_at", "code_changed_from", "code_history",
+    "salesperson_codes", "merged_from", "last_login", "session_version", "session_id",
+    "biometric_token", "push_tokens", "device_id", "permissions_override", "employee_permissions",
+}
+_SELF_REF_FIELDS = ("manager_id", "hod_id", "director_id", "reviewer_1", "reviewer_2", "reviewer_3")
+
+
+def _merge_fillable(keep: dict, dup: dict) -> dict:
+    """Return the dup fields that would fill blanks on keep."""
+    fill = {}
+    for k, v in (dup or {}).items():
+        if k in _MERGE_SKIP_FIELDS or v in (None, "", [], {}):
+            continue
+        if keep.get(k) in (None, "", [], {}):
+            fill[k] = v
+    return fill
+
+
+@router.get("/employees/{employee_id}/merge-preview")
+async def preview_employee_merge(employee_id: str, duplicate_id: str, requested_by: Optional[str] = None):
+    """Dry-run for the Merge Duplicate dialog: validate + count what moves + which blanks get filled."""
+    await _gate_code_change(requested_by)
+    dup_id = (duplicate_id or "").strip().upper()
+    if dup_id == employee_id:
+        raise HTTPException(status_code=400, detail="Pick a different employee to merge into this one")
+    keep = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
+    dup = await db.users.find_one({"employee_id": dup_id}, {"_id": 0, "password": 0})
+    if not keep:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if not dup:
+        raise HTTPException(status_code=404, detail=f"Duplicate employee {dup_id} not found")
+    breakdown = await _count_code_references(dup_id)
+    reports = await db.users.count_documents({"$or": [{f: dup_id} for f in _SELF_REF_FIELDS]})
+    fill = _merge_fillable(keep, dup)
+    sp_keep = set(keep.get("salesperson_codes") or [])
+    sp_new = [c for c in (dup.get("salesperson_codes") or []) if c not in sp_keep]
+    return {
+        "keep": {"employee_id": employee_id, "name": keep.get("name"), "role": keep.get("role"),
+                 "branch_id": keep.get("branch_id"), "is_active": keep.get("is_active", True)},
+        "duplicate": {"employee_id": dup_id, "name": dup.get("name"), "role": dup.get("role"),
+                      "branch_id": dup.get("branch_id"), "is_active": dup.get("is_active", True)},
+        "same_name": (keep.get("name") or "").strip().upper() == (dup.get("name") or "").strip().upper(),
+        "reports_repointed": reports,
+        "total_records": sum(breakdown.values()),
+        "breakdown": breakdown,
+        "fill_fields": sorted(fill.keys()),
+        "salesperson_codes_added": sp_new + ([dup_id] if dup_id not in sp_keep else []),
+    }
+
+
+@router.post("/employees/{employee_id}/merge")
+async def merge_duplicate_employee(employee_id: str, req: MergeEmployeeRequest):
+    """Fold duplicate `req.duplicate_id` into `employee_id` (the record we keep)."""
+    await _gate_code_change(req.requested_by)
+    dup_id = (req.duplicate_id or "").strip().upper()
+    if dup_id == employee_id:
+        raise HTTPException(status_code=400, detail="Pick a different employee to merge into this one")
+    keep = await db.users.find_one({"employee_id": employee_id})
+    dup = await db.users.find_one({"employee_id": dup_id})
+    if not keep:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if not dup:
+        raise HTTPException(status_code=404, detail=f"Duplicate employee {dup_id} not found")
+    if dup.get("role") == "superadmin":
+        raise HTTPException(status_code=400, detail="A SuperAdmin account cannot be merged away")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # 1) Archive the duplicate (full doc incl. password hash) so the merge is recoverable.
+    archive = dict(dup)
+    archive.pop("_id", None)
+    archive.update({"merged_into": employee_id, "merged_at": now_iso, "merged_by": req.requested_by or "",
+                    "merge_reason": req.reason or ""})
+    await db.users_merged_archive.insert_one(archive)
+
+    # 2) Remove the duplicate doc FIRST so cascading users.* FKs never hits it.
+    await db.users.delete_one({"employee_id": dup_id})
+
+    # 3) Cascade every FK reference dup -> keep across all collections.
+    moved = {}
+    for coll, scalars, arrays in EMP_CODE_FK_MAP:
+        c = 0
+        for f in scalars + arrays:
+            c += await _cascade_code_field(coll, f, dup_id, employee_id)
+        if c:
+            moved[coll] = c
+
+    # 4) Kept record: union salesperson codes (dup code itself becomes an alias),
+    #    fill blanks, drop any self-reference the cascade may have created.
+    sp_codes = list(dict.fromkeys((keep.get("salesperson_codes") or []) + (dup.get("salesperson_codes") or []) + [dup_id]))
+    sp_codes = [c for c in sp_codes if c]
+    fill = _merge_fillable(keep, dup) if req.fill_blanks else {}
+    set_doc = {**fill, "salesperson_codes": sp_codes, "updated_at": now_iso}
+    unset_doc = {}
+    fresh = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, **{f: 1 for f in _SELF_REF_FIELDS}}) or {}
+    for f in _SELF_REF_FIELDS:
+        if fresh.get(f) == employee_id or set_doc.get(f) == employee_id:
+            set_doc.pop(f, None)
+            unset_doc[f] = ""
+    update = {
+        "$set": set_doc,
+        "$push": {
+            "merged_from": {"employee_id": dup_id, "name": dup.get("name"), "at": now_iso,
+                            "by": req.requested_by or "", "records_moved": sum(moved.values())},
+            "code_history": {"kind": "merge", "from": dup_id, "to": employee_id, "at": now_iso,
+                             "by": req.requested_by or "", "reason": req.reason or ""},
+        },
+    }
+    if unset_doc:
+        update["$unset"] = unset_doc
+    await db.users.update_one({"employee_id": employee_id}, update)
+    _bump_users_cache()
+
+    try:
+        from helpers.audit import log_audit
+        await log_audit(
+            employee_id=req.requested_by or "",
+            action="employee_merged",
+            details=(f"Merged duplicate {dup_id} ({dup.get('name','')}) into {employee_id} ({keep.get('name','')}). "
+                     f"Cascaded {sum(moved.values())} linked records; filled {len(fill)} blank field(s). "
+                     f"Reason: {req.reason or '-'}"),
+        )
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "kept_code": employee_id,
+        "merged_code": dup_id,
+        "name": keep.get("name"),
+        "records_moved": sum(moved.values()),
+        "moved": moved,
+        "filled_fields": sorted(fill.keys()),
+        "salesperson_codes": sp_codes,
+        "message": f"{dup_id} merged into {employee_id}. Code {dup_id} is now free; its sales history stays attributed via salesperson codes.",
     }
 
 

@@ -990,6 +990,131 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
     
     return {"message": f"Permissions updated for role: {role}", "role": role, "permissions": permissions}
 
+
+# ---------------------------------------------------------------------------
+# pt.272 — Access Templates: save a role's effective RBAC matrix as a reusable,
+# named template and apply it to any (non-superadmin) role later.
+# ---------------------------------------------------------------------------
+class AccessTemplateCreate(BaseModel):
+    name: str
+    source_role: Optional[str] = None
+    permissions: Optional[Dict[str, List[str]]] = None
+    description: Optional[str] = ""
+    created_by: Optional[str] = "system"
+
+
+async def _effective_role_rbac(role: str) -> Dict[str, List[str]]:
+    eff = {k: list(v) for k, v in DEFAULT_RBAC_PERMISSIONS.get(role, {}).items()}
+    saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0, "permissions": 1})
+    if saved and saved.get("permissions"):
+        eff.update({k: list(v) for k, v in saved["permissions"].items() if isinstance(v, list)})
+    return eff
+
+
+def _template_public(t: dict) -> dict:
+    perms = t.get("permissions") or {}
+    return {
+        "template_id": t.get("template_id"),
+        "name": t.get("name"),
+        "description": t.get("description") or "",
+        "source_role": t.get("source_role"),
+        "permissions": perms,
+        "module_count": sum(1 for v in perms.values() if v),
+        "action_count": sum(len(v) for v in perms.values() if isinstance(v, list)),
+        "created_by": t.get("created_by"),
+        "created_at": t.get("created_at"),
+        "last_applied_to": t.get("last_applied_to"),
+        "last_applied_at": t.get("last_applied_at"),
+        "apply_count": t.get("apply_count", 0),
+    }
+
+
+@router.get("/access-templates")
+async def list_access_templates():
+    docs = await db.access_templates.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"templates": [_template_public(t) for t in docs]}
+
+
+@router.post("/access-templates")
+async def create_access_template(body: AccessTemplateCreate):
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if await db.access_templates.find_one({"name_lc": name.lower()}):
+        raise HTTPException(status_code=409, detail=f"A template named '{name}' already exists")
+    if body.permissions:
+        perms = {k: [a for a in v if isinstance(a, str)] for k, v in body.permissions.items() if isinstance(v, list)}
+    elif body.source_role:
+        if body.source_role == "superadmin":
+            raise HTTPException(status_code=400, detail="SuperAdmin cannot be used as a template source")
+        if body.source_role not in SYSTEM_ROLES and not await db.custom_roles.find_one({"role_id": body.source_role}):
+            raise HTTPException(status_code=404, detail=f"Role '{body.source_role}' not found")
+        perms = await _effective_role_rbac(body.source_role)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a source_role or an explicit permissions map")
+    doc = {
+        "template_id": str(uuid.uuid4()),
+        "name": name,
+        "name_lc": name.lower(),
+        "description": (body.description or "").strip(),
+        "source_role": body.source_role,
+        "permissions": perms,
+        "created_by": body.created_by or "system",
+        "created_at": datetime.utcnow().isoformat(),
+        "apply_count": 0,
+    }
+    await db.access_templates.insert_one(doc)
+    await log_permission_change("access_template_created", "template", doc["template_id"], doc["created_by"],
+                                {"name": name, "source_role": body.source_role, "module_count": len(perms)})
+    return _template_public(doc)
+
+
+@router.delete("/access-templates/{template_id}")
+async def delete_access_template(template_id: str, deleted_by: str = "system"):
+    t = await db.access_templates.find_one({"template_id": template_id}, {"_id": 0, "name": 1})
+    if not t:
+        raise HTTPException(status_code=404, detail="Template not found")
+    await db.access_templates.delete_one({"template_id": template_id})
+    await log_permission_change("access_template_deleted", "template", template_id, deleted_by, {"name": t.get("name")})
+    return {"message": f"Template '{t.get('name')}' deleted"}
+
+
+@router.get("/access-templates/{template_id}/diff/{role}")
+async def diff_access_template(template_id: str, role: str):
+    """Preview what applying the template to `role` would add / remove."""
+    t = await db.access_templates.find_one({"template_id": template_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Template not found")
+    current = await _effective_role_rbac(role)
+    target = t.get("permissions") or {}
+    changes = {}
+    for mod in set(current) | set(target):
+        cur, new = set(current.get(mod, [])), set(target.get(mod, []))
+        if cur != new:
+            changes[mod] = {"added": sorted(new - cur), "removed": sorted(cur - new)}
+    return {"template_id": template_id, "role": role, "changes": changes, "unchanged": not changes}
+
+
+@router.post("/access-templates/{template_id}/apply/{role}")
+async def apply_access_template(template_id: str, role: str, applied_by: str = "system"):
+    if role == "superadmin":
+        raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
+    if role not in SYSTEM_ROLES and not await db.custom_roles.find_one({"role_id": role}):
+        raise HTTPException(status_code=404, detail=f"Role '{role}' not found")
+    t = await db.access_templates.find_one({"template_id": template_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Template not found")
+    perms = {k: list(v) for k, v in (t.get("permissions") or {}).items() if isinstance(v, list)}
+    await update_role_permissions(role, perms, changed_by=applied_by)
+    now = datetime.utcnow().isoformat()
+    await db.access_templates.update_one(
+        {"template_id": template_id},
+        {"$set": {"last_applied_to": role, "last_applied_at": now}, "$inc": {"apply_count": 1}},
+    )
+    await log_permission_change("access_template_applied", "role", role, applied_by,
+                                {"template_id": template_id, "template_name": t.get("name")})
+    return {"message": f"Template '{t.get('name')}' applied to {role}", "role": role, "permissions": perms}
+
 @router.get("/permissions/matrix/export")
 async def export_permissions_matrix():
     """Download the FULL Roles × Modules × Actions RBAC matrix as CSV (read-only).

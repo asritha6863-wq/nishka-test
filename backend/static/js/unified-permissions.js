@@ -114,6 +114,7 @@ function _renderPermCenter(c) {
   html += _upcTab('store', 'Store Visibility', 'fa-store');
   html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
   html += _upcTab('diff', 'Role vs Override', 'fa-balance-scale');
+  html += _upcTab('templates', 'Access Templates', 'fa-layer-group');
   html += _upcTab('audit', 'Audit Log', 'fa-history');
   html += '</div>';
 
@@ -125,6 +126,8 @@ function _renderPermCenter(c) {
     html += _renderEmployeeOverrides();
   } else if (_upcActiveTab === 'diff') {
     html += _renderDiffTab();
+  } else if (_upcActiveTab === 'templates') {
+    html += _renderTemplatesTab();
   } else if (_upcActiveTab === 'audit') {
     html += _renderAuditLogTab();
   }
@@ -316,6 +319,152 @@ function _renderRoleMatrix() {
 function _actionIcon(action) {
   const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus',view_all:'globe'};
   return map[action] || 'circle';
+}
+
+// ==================== ACCESS TEMPLATES TAB (pt.272) ====================
+// Save any role's effective RBAC matrix as a named, reusable template and
+// apply it to another role later (with an add/remove preview first).
+let _upcTemplates = null;
+let _upcTplDiff = {};
+let _upcTplTarget = {};
+
+function _upcAllRoleOptions(selected) {
+  const custom = Object.keys(_upcRbacMap || {}).filter(r => !UPC_ROLES.includes(r) && r !== 'superadmin');
+  return UPC_ROLES.concat(custom).map(r => '<option value="'+r+'"'+(r===selected?' selected':'')+'>'+r.replace(/_/g,' ').toUpperCase()+'</option>').join('');
+}
+
+function _renderTemplatesTab() {
+  if (_upcTemplates === null) {
+    _upcLoadTemplates();
+    return '<div class="card" style="padding:40px;text-align:center"><div class="spinner"></div><p style="color:#666;margin-top:12px">Loading templates…</p></div>';
+  }
+  let html = '<div class="card" style="padding:16px" data-testid="access-templates-card">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px">';
+  html += '<div><div style="font-size:15px;font-weight:700;color:#1E1B2E"><i class="fas fa-layer-group" style="color:#C04365;margin-right:6px"></i>Access Templates</div>';
+  html += '<div style="font-size:12px;color:#6B7280;margin-top:2px">Snapshot a role\u2019s permissions once, then re-apply the same access to any role in one click.</div></div>';
+  html += '</div>';
+
+  // Save-as-template form
+  html += '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;padding:12px;background:#FDF2F4;border:1px solid #F8E8EC;border-radius:10px;margin-bottom:16px" data-testid="tpl-create-form">';
+  html += '<div style="flex:1;min-width:180px"><label style="font-size:11px;font-weight:600;color:#6B7280;display:block;margin-bottom:3px">Template name</label><input id="tpl-name" data-testid="tpl-name-input" placeholder="e.g. Store Manager \u2014 Standard" style="width:100%;padding:8px 10px;border:1.5px solid #D1D5DB;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<div style="min-width:170px"><label style="font-size:11px;font-weight:600;color:#6B7280;display:block;margin-bottom:3px">Copy access from role</label><select id="tpl-source-role" data-testid="tpl-source-role" style="width:100%;padding:8px 10px;border:1.5px solid #D1D5DB;border-radius:8px;font-size:13px">'+_upcAllRoleOptions('manager')+'</select></div>';
+  html += '<div style="flex:1;min-width:180px"><label style="font-size:11px;font-weight:600;color:#6B7280;display:block;margin-bottom:3px">Description <span style="font-weight:400">(optional)</span></label><input id="tpl-desc" data-testid="tpl-desc-input" placeholder="What this access is for" style="width:100%;padding:8px 10px;border:1.5px solid #D1D5DB;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  html += '<button data-testid="tpl-save-btn" onclick="_upcSaveTemplate()" style="padding:9px 16px;border:none;border-radius:8px;background:#C04365;color:#fff;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap"><i class="fas fa-save" style="margin-right:6px"></i>Save template</button>';
+  html += '</div>';
+
+  if (!_upcTemplates.length) {
+    html += '<div style="padding:28px;text-align:center;color:#9CA3AF;font-size:13px;border:1.5px dashed #E5E7EB;border-radius:10px" data-testid="tpl-empty">No templates yet. Save a role\u2019s current access above to create the first one.</div>';
+    return html + '</div>';
+  }
+
+  html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px">';
+  _upcTemplates.forEach(t => {
+    const color = UPC_ROLE_COLORS[t.source_role] || '#6B7280';
+    const diff = _upcTplDiff[t.template_id];
+    html += '<div style="border:1px solid #E5E7EB;border-radius:12px;padding:14px;background:#fff;display:flex;flex-direction:column;gap:8px" data-testid="tpl-card-'+t.template_id+'">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">';
+    html += '<div><div style="font-size:14px;font-weight:700;color:#1E1B2E" data-testid="tpl-card-name">'+_upcEsc(t.name)+'</div>';
+    if (t.description) html += '<div style="font-size:12px;color:#6B7280;margin-top:2px">'+_upcEsc(t.description)+'</div>';
+    html += '</div>';
+    html += '<button data-testid="tpl-delete-'+t.template_id+'" onclick="_upcDeleteTemplate(\''+t.template_id+'\',\''+_upcEsc(t.name).replace(/'/g,'')+'\')" title="Delete template" style="border:none;background:#FEF2F2;color:#DC2626;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px"><i class="fas fa-trash-alt"></i></button>';
+    html += '</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#6B7280">';
+    if (t.source_role) html += '<span style="padding:2px 8px;border-radius:10px;border:1px solid '+color+';color:'+color+';font-weight:600;text-transform:uppercase">from '+_upcEsc(t.source_role)+'</span>';
+    html += '<span style="padding:2px 8px;border-radius:10px;background:#F3F4F6">'+t.module_count+' modules \u00b7 '+t.action_count+' actions</span>';
+    if (t.apply_count) html += '<span style="padding:2px 8px;border-radius:10px;background:#F0FDF4;color:#166534">applied '+t.apply_count+'\u00d7'+(t.last_applied_to?' \u00b7 last to '+_upcEsc(t.last_applied_to).toUpperCase():'')+'</span>';
+    html += '</div>';
+    html += '<div style="font-size:11px;color:#9CA3AF">Saved '+(typeof fmtDateTime==='function'?fmtDateTime(t.created_at):(t.created_at||'').slice(0,10))+(t.created_by?' by '+_upcEsc(t.created_by):'')+'</div>';
+    html += '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;padding-top:10px;border-top:1px dashed #E5E7EB">';
+    html += '<select id="tpl-target-'+t.template_id+'" data-testid="tpl-target-role-'+t.template_id+'" onchange="_upcTplTarget[\''+t.template_id+'\']=this.value;var d=document.getElementById(\'tpl-diff-'+t.template_id+'\');if(d)d.style.display=\'none\'" style="flex:1;padding:7px 8px;border:1.5px solid #D1D5DB;border-radius:8px;font-size:12px"><option value="">Apply to role\u2026</option>'+_upcAllRoleOptions(_upcTplTarget[t.template_id] || (diff ? diff.role : ''))+'</select>';
+    html += '<button data-testid="tpl-preview-'+t.template_id+'" onclick="_upcPreviewTemplate(\''+t.template_id+'\')" style="padding:7px 10px;border:1px solid #0EA5E9;border-radius:8px;background:#F0F9FF;color:#0369A1;font-size:12px;font-weight:600;cursor:pointer">Preview</button>';
+    html += '<button data-testid="tpl-apply-'+t.template_id+'" onclick="_upcApplyTemplate(\''+t.template_id+'\',\''+_upcEsc(t.name).replace(/'/g,'')+'\')" style="padding:7px 12px;border:none;border-radius:8px;background:#C04365;color:#fff;font-size:12px;font-weight:600;cursor:pointer">Apply</button>';
+    html += '</div>';
+    if (diff) {
+      const mods = Object.keys(diff.changes || {});
+      html += '<div style="font-size:11px;background:#F9FAFB;border-radius:8px;padding:8px 10px" id="tpl-diff-'+t.template_id+'" data-testid="tpl-diff-'+t.template_id+'">';
+      if (!mods.length) html += '<span style="color:#166534"><i class="fas fa-check" style="margin-right:4px"></i>'+diff.role.toUpperCase()+' already matches this template.</span>';
+      else {
+        html += '<div style="font-weight:600;color:#374151;margin-bottom:4px">Applying to '+diff.role.toUpperCase()+' changes '+mods.length+' module(s):</div>';
+        mods.sort().forEach(m => {
+          const c = diff.changes[m];
+          html += '<div style="display:flex;gap:6px;flex-wrap:wrap;padding:2px 0"><span style="min-width:110px;color:#6B7280">'+_upcEsc(m.replace(/_/g,' '))+'</span>';
+          (c.added||[]).forEach(a => { html += '<span style="color:#166534">+'+a+'</span>'; });
+          (c.removed||[]).forEach(a => { html += '<span style="color:#B91C1C">\u2212'+a+'</span>'; });
+          html += '</div>';
+        });
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+  });
+  html += '</div></div>';
+  return html;
+}
+
+function _upcEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+async function _upcLoadTemplates() {
+  try {
+    const r = await fetch(API+'/access-templates');
+    const d = await r.json();
+    _upcTemplates = d.templates || [];
+  } catch(e) { _upcTemplates = []; }
+  if (_upcActiveTab === 'templates') _renderPermCenter(document.getElementById('content'));
+}
+
+async function _upcSaveTemplate() {
+  const name = (document.getElementById('tpl-name')||{}).value || '';
+  const source_role = (document.getElementById('tpl-source-role')||{}).value || '';
+  const description = (document.getElementById('tpl-desc')||{}).value || '';
+  if (!name.trim()) { alert('Give the template a name first.'); return; }
+  try {
+    const r = await fetch(API+'/access-templates', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name, source_role, description, created_by: currentUser?.employee_id||'system'})});
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Could not save template'); return; }
+    _upcTemplates = null;
+    await _upcLoadTemplates();
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcDeleteTemplate(id, name) {
+  if (!confirm('Delete template "'+name+'"? Roles it was applied to keep their current access.')) return;
+  try {
+    const r = await fetch(API+'/access-templates/'+id+'?deleted_by='+(currentUser?.employee_id||'system'), {method:'DELETE'});
+    if (!r.ok) { const d = await r.json(); alert(d.detail || 'Delete failed'); return; }
+    delete _upcTplDiff[id];
+    _upcTemplates = null;
+    await _upcLoadTemplates();
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcPreviewTemplate(id) {
+  const role = (document.getElementById('tpl-target-'+id)||{}).value || '';
+  if (!role) { alert('Pick the role to apply this template to first.'); return; }
+  try {
+    const r = await fetch(API+'/access-templates/'+id+'/diff/'+role);
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Preview failed'); return; }
+    _upcTplDiff[id] = d;
+    _renderPermCenter(document.getElementById('content'));
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function _upcApplyTemplate(id, name) {
+  const role = (document.getElementById('tpl-target-'+id)||{}).value || '';
+  if (!role) { alert('Pick the role to apply this template to first.'); return; }
+  if (!confirm('Apply template "'+name+'" to '+role.toUpperCase()+'?\n\nThis replaces the role\u2019s current permissions (logged in the Audit Log).')) return;
+  try {
+    const r = await fetch(API+'/access-templates/'+id+'/apply/'+role+'?applied_by='+(currentUser?.employee_id||'system'), {method:'POST'});
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Apply failed'); return; }
+    const [mr, rr] = await Promise.all([fetch(API+'/module-permissions'), fetch(API+'/permissions')]);
+    _upcModMap = await mr.json();
+    _upcRbacMap = await rr.json();
+    delete _upcTplDiff[id];
+    _upcTemplates = null;
+    await _upcLoadTemplates();
+    alert('\u2713 ' + d.message);
+  } catch(e) { alert('Error: ' + e.message); }
 }
 
 function _upcToggleExpand(modKey) {

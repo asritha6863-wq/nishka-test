@@ -752,6 +752,18 @@ export default function SalesTab() {
           </TouchableOpacity>
         </View>
 
+        {/* pt.272 — KPI Row 3b: Silver (SJW + SCSB), split from Gold Wt. Hidden when the period has no silver. */}
+        {((kpi.silver_weight||0) > 0 || (kpi.silver_turnover||0) > 0) && (
+          <View style={s.kpiGrid} data-testid="kpi-row-silver">
+            <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-silver-wt">
+              <KpiCard label="Silver Weight" value={`${(kpi.silver_weight||0).toFixed(3)} gm`} color="#8E9AAF" sub="Tap for Silver vs Gold" fullWidth/>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-silver-turnover">
+              <KpiCard label="Silver Turnover" value={`AED ${formatNum(kpi.silver_turnover||0)}`} color="#8E9AAF" sub={`${kpi.silver_bills||0} bills · GP AED ${formatNum(kpi.silver_profit||0)}`} fullWidth/>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* KPI Row 4: Profit */}
         <View style={s.kpiGrid} data-testid="kpi-row-profit">
           <TouchableOpacity onPress={() => setActiveBreakdown('profit')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gross-profit">

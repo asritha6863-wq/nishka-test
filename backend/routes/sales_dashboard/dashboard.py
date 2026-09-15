@@ -49,6 +49,50 @@ def clear_targets_vs_actuals_cache():
     _TVA_CACHE.clear()
 
 
+_SILVER_LABELS = {"SJW": "Silver Jewellery", "SCSB": "Silver Coins & Bars"}
+
+
+def _build_silver_split(rows: list) -> dict:
+    """pt.272 — Silver Split View: fold the silver_split facet into by_article + by_purity lists."""
+    by_article: Dict[str, dict] = {}
+    by_purity: Dict[str, dict] = {}
+    for r in rows or []:
+        key = r.get("_id") or {}
+        art = (key.get("article") or "").upper()
+        pur = str(key.get("purity") or "").strip().upper() or "UNSPECIFIED"
+        bills = set(r.get("invoices") or [])
+        for bucket, k in ((by_article, art), (by_purity, pur)):
+            e = bucket.setdefault(k, {"net_amount": 0.0, "gross_wt": 0.0, "profit": 0.0, "pcs": 0, "_inv": set()})
+            e["net_amount"] += r.get("net_amount", 0) or 0
+            e["gross_wt"] += r.get("gross_wt", 0) or 0
+            e["profit"] += r.get("profit", 0) or 0
+            e["pcs"] += r.get("pcs", 0) or 0
+            e["_inv"] |= bills
+
+    def _finish(bucket, label_fn):
+        out = []
+        for k, e in bucket.items():
+            net = e["net_amount"]
+            out.append({
+                "key": k,
+                "label": label_fn(k),
+                "net_amount": round(net, 2),
+                "gross_wt": round(e["gross_wt"], 3),
+                "profit": round(e["profit"], 2),
+                "gp_pct": round(e["profit"] / net * 100, 2) if net > 0 else 0,
+                "pcs": int(e["pcs"]),
+                "bills": len(e["_inv"]),
+            })
+        out.sort(key=lambda x: -x["net_amount"])
+        return out
+
+    return {
+        "by_article": _finish(by_article, lambda k: _SILVER_LABELS.get(k, k)),
+        "by_purity": _finish(by_purity, lambda k: k),
+    }
+
+
+
 @router.get("/performance")
 async def get_performance_dashboard(
     month: int = Query(...),
@@ -876,6 +920,18 @@ async def get_dashboard_v2(
                     "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }}
             ],
+            # pt.272 — Silver Split View: SJW vs SCSB and per-purity slices for the drill-down.
+            "silver_split": [
+                {"$match": {"article_type": {"$in": list(SILVER_TYPES)}}},
+                {"$group": {
+                    "_id": {"article": "$article_type", "purity": {"$ifNull": ["$purity", ""]}},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "gross_wt": {"$sum": "$gross_wt"},
+                    "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                    "pcs": {"$sum": {"$ifNull": ["$pcs", 0]}},
+                    "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
+                }}
+            ],
             "studded_breakdown": [
                 {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
                 {"$group": {
@@ -1024,6 +1080,7 @@ async def get_dashboard_v2(
     silver_weight = round(silver_data.get("gross_wt", 0), 3)
     silver_turnover = round(silver_data.get("net_amount", 0), 2)
     silver_bills = len(silver_data.get("invoices", []))
+    silver_split = _build_silver_split(facets.get("silver_split", []))
     total_profit = round(gold_gross_profit + diamond_profit + silver_profit, 2)
     total_gold_weight = round(gold_wt_data.get("total_gold_wt", 0), 3)
     # Gross Weight = only GJW + GCGB (gold items)
@@ -1217,6 +1274,7 @@ async def get_dashboard_v2(
         "silver_weight": silver_weight,
         "silver_turnover": silver_turnover,
         "silver_bills": silver_bills,
+        "silver_split": silver_split,
         "diamond_silver_value": studded_value,
         "studded_breakdown": studded_breakdown,
         "gold_turnover": gold_turnover,
