@@ -24,6 +24,7 @@ import { LeadershipAlertsCard } from '../../components/LeadershipAlertsCard';
 import { MyConversionCard } from '../../components/MyConversionCard';
 import { SecurityTodayCard } from '../../components/SecurityTodayCard';
 import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
+import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -431,6 +432,13 @@ export default function Home() {
         {deferReady && (user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SecurityTodayCard />
+          </View>
+        )}
+
+        {/* pt.271 — personal Daily Sales read streak (every WhatsApp recipient; hides for others) */}
+        {deferReady && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <MyReadStreakCard />
           </View>
         )}
 

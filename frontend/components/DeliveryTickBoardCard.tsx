@@ -6,7 +6,7 @@ import { api } from '../services/api';
 import Colors from '../constants/Colors';
 
 type Tick = 'read' | 'delivered' | 'sent' | 'awaiting' | 'not_sent' | 'failed' | 'undelivered' | 'rejected';
-interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null; nudged_at?: string | null }
+interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null; nudged_at?: string | null; streak?: number; on_time_days?: number; send_days?: number }
 interface Board {
   day: string; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
   send_count: number; sent_by?: string | null; sending: boolean; receipts_active: boolean; rows: Row[];
@@ -107,6 +107,9 @@ export function DeliveryTickBoardCard() {
               <Text style={styles.name} numberOfLines={1}>{shortName(r.name)}{r.employee_id ? <Text style={styles.eid}> #{r.employee_id}</Text> : null}</Text>
               {!!r.at && <Text style={styles.time}>{gst(r.at)}</Text>}
               {!!r.nudged_at && <Ionicons name="notifications" size={11} color="#D97706" testID={`tick-board-nudged-${r.employee_id || i}`} />}
+              {data.receipts_active && (r.streak || 0) > 0 && (
+                <Text style={styles.streak} testID={`tick-board-streak-${r.employee_id || i}`}>🔥{r.streak}</Text>
+              )}
             </View>
           );
         })}
@@ -158,6 +161,7 @@ const styles = StyleSheet.create({
   name: { fontSize: 11, fontWeight: '600', color: Colors.textPrimary, maxWidth: 170 },
   eid: { fontSize: 10, color: Colors.textSecondary, fontWeight: '400' },
   time: { fontSize: 10, color: '#94A3B8' },
+  streak: { fontSize: 10, fontWeight: '800', color: '#EA580C' },
   nudgeLine: { fontSize: 10, color: '#475569', paddingHorizontal: 12, paddingBottom: 8 },
   note: { fontSize: 10, color: '#92400E', backgroundColor: '#FFFBEB', paddingHorizontal: 12, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#FDE68A' },
 });

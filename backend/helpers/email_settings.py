@@ -228,6 +228,32 @@ SCHEDULER_DEFAULTS: list = [
         "escalation_ids": ["107", "007"],
         "description": "Evening WhatsApp reminder to every Daily Sales recipient whose report still shows no ✓✓ read receipt. One nudge per leader per day. At 21:00 Tariq & Javeed get the names of anyone STILL unread. Skips automatically (and says why on the delivery board) while the ConnectPanels delivery webhook is not wired.",
     },
+    {
+        "key": "overstock_alerts",
+        "label": "📦 Overstock Alerts (Monday WhatsApp)",
+        "enabled": False,
+        "fire_time_uae": "09:30",
+        "days_of_week": [0],
+        "recipients": [],  # auto: each active branch's Director (Masters → Branches) + all COOs (summary)
+        "channels": {"email": False, "whatsapp": True},
+        "window_days": 30,
+        "top_n": 3,
+        "threshold_gap": -5,
+        "coo_summary": True,
+        "description": "Every Monday each ACTIVE branch's Director (from Masters → Branches) gets the branch's 3 most overstocked categories — average stock above proposal over the last 30 days (weight GAP %). Branches with nothing beyond −5% get no message. Every COO receives one chain-wide summary.",
+    },
+    {
+        "key": "template_drift_reminder",
+        "label": "🔔 Six-Store WhatsApp Template Reminder (Monday)",
+        "enabled": True,
+        "fire_time_uae": "10:00",
+        "days_of_week": [0],
+        "recipients": [],  # auto: reminder_ids + everyone with the coo role
+        "channels": {"email": True, "whatsapp": True},
+        "reminder_ids": ["107"],
+        "reminder_roles": ["coo"],
+        "description": "Weekly nudge that the combined Walk-In WhatsApp template still covers fewer stores than are active (needs a new 16-variable template in ConnectPanels). Tells you whether the new template is missing, pending Meta approval, or approved and ready to adopt. Stops automatically the week it is adopted.",
+    },
 ]
 
 

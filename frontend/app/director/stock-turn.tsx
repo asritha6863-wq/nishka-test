@@ -10,6 +10,7 @@ import { api, authedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { GapHeatmap } from '../../components/stock-turn/GapHeatmap';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 import { showAlert, confirmDialog } from '../../utils/dialog';
 
@@ -627,6 +628,9 @@ export default function StockTurnPage() {
   const [expandedPurity, setExpandedPurity] = useState<Record<string, boolean>>({});
   const [gapSort, setGapSort] = useState<'none' | 'over' | 'short'>('none');  // pt.268 — tap GAP % header: overstocked first → short first → default
   const [slowHint, setSlowHint] = useState(false);   // pt.269 — "first open after an update can take a minute"
+  const [heatMode, setHeatMode] = useState(false);   // pt.271 — Branch × Category overstock heatmap
+  const scrollRef = useRef<ScrollView>(null);
+  const pendingScroll = useRef<string | null>(null);  // branch card to scroll to after a heatmap drill-down
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
   const [oldJewellery, setOldJewellery] = useState<any[]>([]);   // pt.194 — old/exchanged pieces pulled out of Stock Turn
   const [oldStockDays, setOldStockDays] = useState(90);          // pt.196 — stale threshold
@@ -667,6 +671,17 @@ export default function StockTurnPage() {
   const [oldOpen, setOldOpen] = useState(false);
 
   const [data, setData] = useState<{ days: number; scope_branches: string[] | null; has_inventory: boolean; has_daily_stock?: boolean; branches: BranchRow[]; turn_goals?: { jewellery_turn: number; coins_turn: number; diamond_turn: number }; diamond_aed_per_ct?: number; diamond_aed_per_ct_auto?: number; diamond_aed_per_ct_override?: number } | null>(null);
+  // pt.271 — heatmap cell tap → filter to the branch, open the category + its purities, scroll to it
+  const drillTo = useCallback((branch: string, category: string) => {
+    setHeatMode(false);
+    setBranchFilter(branch);
+    const key = `${branch}::${category}`;
+    setExpanded((p) => ({ ...p, [key]: true }));
+    const b = (data?.branches || []).find((x: any) => x.branch === branch);
+    const c = (b?.categories || []).find((x: any) => x.category === category);
+    if (c) setExpandedPurity((p) => ({ ...p, ...Object.fromEntries((c.purities || []).map((pu: any) => [`${key}::${pu.purity}`, true])) }));
+    pendingScroll.current = branch;
+  }, [data]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string>('');
@@ -1348,6 +1363,7 @@ export default function StockTurnPage() {
         </View>
       ) : (
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={Colors.primary} />}
       >
@@ -1489,7 +1505,7 @@ export default function StockTurnPage() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.compareBtn, valueMode && { backgroundColor: '#4338CA', borderColor: '#4338CA' }]}
-            onPress={() => { setValueMode((v) => !v); setAlertsMode(false); setCompareMode(false); setTrendMode(false); }}
+            onPress={() => { setValueMode((v) => !v); setAlertsMode(false); setCompareMode(false); setTrendMode(false); setHeatMode(false); }}
             testID="st-value-toggle"
           >
             <Ionicons name="cash-outline" size={15} color={valueMode ? '#fff' : '#4338CA'} />
@@ -1497,11 +1513,19 @@ export default function StockTurnPage() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.compareBtn, trendMode && { backgroundColor: '#7E22CE', borderColor: '#7E22CE' }]}
-            onPress={() => { setTrendMode((v) => !v); setValueMode(false); setAlertsMode(false); setCompareMode(false); }}
+            onPress={() => { setTrendMode((v) => !v); setValueMode(false); setAlertsMode(false); setCompareMode(false); setHeatMode(false); }}
             testID="st-trend-toggle"
           >
             <Ionicons name="trending-up-outline" size={15} color={trendMode ? '#fff' : '#7E22CE'} />
             <Text style={[styles.compareBtnTxt, { color: trendMode ? '#fff' : '#7E22CE' }]}>Trends</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.compareBtn, heatMode && { backgroundColor: '#B42318', borderColor: '#B42318' }]}
+            onPress={() => { setHeatMode((v) => !v); setValueMode(false); setTrendMode(false); setAlertsMode(false); setCompareMode(false); }}
+            testID="st-heatmap-toggle"
+          >
+            <Ionicons name="grid-outline" size={15} color={heatMode ? '#fff' : '#B42318'} />
+            <Text style={[styles.compareBtnTxt, { color: heatMode ? '#fff' : '#B42318' }]}>Heatmap</Text>
           </TouchableOpacity>
           {isGoalAdmin && (
             <TouchableOpacity style={styles.goalsBtn} onPress={openGoals} testID="st-goals-btn">
@@ -1562,9 +1586,10 @@ export default function StockTurnPage() {
         {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} />}
         {valueMode && renderScrapCard()}
         {trendMode && <MonthTrendView eid={eid} branchFilter={branchFilter} />}
+        {heatMode && !loading && <GapHeatmap branches={branches} onCell={drillTo} />}
 
         {/* Branch filter */}
-        {!valueMode && !trendMode && branches.length > 1 && (
+        {!valueMode && !trendMode && !heatMode && branches.length > 1 && (
           <View style={styles.chipRow}>
             <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} testID="st-branch-all">
               <Text style={[styles.bchipTxt, branchFilter === 'all' && styles.bchipTxtActive]}>All Branches</Text>
@@ -1577,7 +1602,7 @@ export default function StockTurnPage() {
           </View>
         )}
 
-        {!valueMode && !trendMode && (loading ? (
+        {!valueMode && !trendMode && !heatMode && (loading ? (
           <>
             <StockTurnSkeleton />
             {slowHint && (
@@ -1790,7 +1815,18 @@ export default function StockTurnPage() {
                 )}
               </View>
             ) : shownBranches.map((b) => (
-              <View key={b.branch} style={styles.branchCard} testID={`st-branch-card-${b.branch}`}>
+              <View
+                key={b.branch}
+                style={styles.branchCard}
+                testID={`st-branch-card-${b.branch}`}
+                onLayout={(e) => {
+                  if (pendingScroll.current === b.branch) {
+                    pendingScroll.current = null;
+                    const y = Math.max(0, e.nativeEvent.layout.y - 8);
+                    setTimeout(() => scrollRef.current?.scrollTo({ y, animated: true }), 50);
+                  }
+                }}
+              >
                 <View style={styles.branchHead}>
                   <Text style={styles.branchName}>{b.branch}</Text>
                   {unit === 'wt' ? (

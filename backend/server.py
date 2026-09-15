@@ -140,6 +140,9 @@ app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotli
 app.include_router(weekly_radar_scheduler.router)  # v213.116 — Weekly Stock Radar
 app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (ConnectPanels)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
+from routes import overstock_alerts_scheduler  # pt.271 — Monday overstock alerts + six-store template reminder
+app.include_router(overstock_alerts_scheduler.router)
+app.include_router(overstock_alerts_scheduler.reminder_router)
 app.include_router(doc_expiry_scheduler.router)  # pt.224 — Document Expiry digest
 app.include_router(security_digest_scheduler.router)  # pt.248 — Weekly Security Digest
 from routes import hr_expiry_alerts  # pt.261 — HR expiry milestone alerts

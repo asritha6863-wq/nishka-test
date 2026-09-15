@@ -644,9 +644,21 @@ function _esRenderSchedulers() {
           <span style="color:#6B7280;font-weight:600">Days:</span>
           <div>${daysHtml}</div>
           <span style="color:#6B7280;font-weight:600">Recipients:</span>
-          ${isManual
+          ${s.key === 'overstock_alerts'
+            ? '<div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto: each active branch\'s <b>Director</b> from Masters → Branches gets their store\'s list; every <b>COO</b> gets the all-stores summary.</div>'
+            : s.key === 'template_drift_reminder'
+              ? `<div style="font-size:11px;color:#6B7280">Employee IDs <input id="es-reminder-ids-${s.key}" data-testid="es-reminder-ids" value="${(s.reminder_ids || ['107']).join(', ')}" style="${inp};width:140px" /> <span style="color:#9CA3AF">+ everyone with the <b>COO</b> role · WhatsApp + email · stops automatically once the new template is adopted.</span></div>`
+              : isManual
             ? '<div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto-resolved at send time (HR/SuperAdmin lookup).</div>'
             : `<input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="email1@..., email2@..." style="${inp};width:100%;max-width:500px" />`}
+          ${s.key === 'overstock_alerts' ? `
+          <span style="color:#6B7280;font-weight:600">Rules:</span>
+          <div style="font-size:11px;color:#6B7280;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            last <input id="es-ov-window-${s.key}" data-testid="es-ov-window" type="number" min="7" max="120" value="${s.window_days || 30}" style="${inp};width:64px" /> days ·
+            top <input id="es-ov-topn-${s.key}" data-testid="es-ov-topn" type="number" min="1" max="10" value="${s.top_n || 3}" style="${inp};width:56px" /> categories ·
+            only when GAP ≤ <input id="es-ov-thr-${s.key}" data-testid="es-ov-thr" type="number" max="0" step="1" value="${s.threshold_gap != null ? s.threshold_gap : -5}" style="${inp};width:64px" /> % ·
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="es-ov-coo-${s.key}" data-testid="es-ov-coo" ${s.coo_summary !== false ? 'checked' : ''} /> COO summary</label>
+          </div>` : ''}
         </div>
       `;
     }
@@ -669,6 +681,12 @@ function _esRenderSchedulers() {
                 : ''}
               ${s.key === 'sales_report_nudge'
                 ? '<button onclick="_esNudge(true)" data-testid="es-nudge-preview" style="margin-left:8px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview who\'d be nudged</button><button onclick="_esNudge(false)" data-testid="es-nudge-now" style="margin-left:6px;padding:3px 10px;background:#D97706;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Nudge now</button><button onclick="_esEscalation(true)" data-testid="es-esc-preview" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview escalation</button>'
+                : ''}
+              ${s.key === 'overstock_alerts'
+                ? '<button onclick="_esOverstockPreview()" data-testid="es-overstock-preview" style="margin-left:8px;padding:3px 10px;background:#B42318;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview this Monday\'s alerts</button>'
+                : ''}
+              ${s.key === 'template_drift_reminder'
+                ? '<button onclick="_esTemplateReminderPreview()" data-testid="es-template-reminder-preview" style="margin-left:8px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview reminder</button>'
                 : ''}
               ${s.key === 'document_expiry'
                 ? '<button onclick="_esRunDocExpiry()" data-testid="es-run-doc-expiry" style="margin-left:8px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test now</button>'
@@ -768,6 +786,7 @@ function _esTickBoardHtml(d) {
         + '<span style="font-weight:600;color:#0F172A;white-space:nowrap">' + _esShortName(x.name) + (x.employee_id ? ' <span style="color:#9CA3AF;font-weight:400">#' + x.employee_id + '</span>' : '') + '</span>'
         + (x.at ? '<span style="color:#94A3B8;font-size:10px">' + _esTickTime(x.at) + '</span>' : '')
         + (x.nudged_at ? '<span data-testid="es-tick-nudged-' + (x.employee_id || i) + '" title="Read nudge sent ' + _esTickTime(x.nudged_at) + '" style="color:#D97706;font-size:10px;font-weight:700"><i class="fas fa-bell"></i></span>' : '')
+        + (d.receipts_active && x.streak > 0 ? '<span data-testid="es-tick-streak-' + (x.employee_id || i) + '" title="' + x.streak + '-day on-time read streak · ' + x.on_time_days + '/' + x.send_days + ' this week" style="color:#EA580C;font-size:10px;font-weight:800">🔥' + x.streak + '</span>' : '')
         + '</div>';
     });
     h += '</div>';
@@ -939,6 +958,15 @@ async function _esSaveSchedulers() {
     if (escOn) row.escalation_enabled = escOn.checked;
     if (escTime && escTime.value) row.escalation_time_uae = escTime.value;
     if (escIds) row.escalation_ids = escIds.value.split(',').map(x => x.trim()).filter(Boolean);
+    // pt.271 — overstock alert rules + template reminder recipients
+    const ovW = document.getElementById('es-ov-window-' + s.key), ovN = document.getElementById('es-ov-topn-' + s.key),
+      ovT = document.getElementById('es-ov-thr-' + s.key), ovC = document.getElementById('es-ov-coo-' + s.key);
+    if (ovW && ovW.value) row.window_days = Math.max(7, Math.min(120, parseInt(ovW.value, 10) || 30));
+    if (ovN && ovN.value) row.top_n = Math.max(1, Math.min(10, parseInt(ovN.value, 10) || 3));
+    if (ovT && ovT.value !== '') row.threshold_gap = Math.min(0, parseFloat(ovT.value) || -5);
+    if (ovC) row.coo_summary = ovC.checked;
+    const remIds = document.getElementById('es-reminder-ids-' + s.key);
+    if (remIds) row.reminder_ids = remIds.value.split(',').map(x => x.trim()).filter(Boolean);
 
     // Multi-channel report schedulers carry channels + recipient targeting
     const emailCh = document.getElementById('es-ch-email-' + s.key);
@@ -1382,6 +1410,54 @@ async function _esEscalation(dryRun) {
     if (!dryRun) _esLoadTickBoard(true);
   } catch (e) {
     if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Escalation failed: ' + e.message + '</span>';
+  }
+}
+
+// pt.271 — Monday overstock alerts preview (per-branch director messages + COO summary)
+async function _esOverstockPreview() {
+  const box = document.getElementById('es-recip-status');
+  if (box) box.innerHTML = '<span style="color:#6B7280;font-size:12px">Building this Monday\'s overstock alerts from the Stock Turn figures…</span>';
+  try {
+    const r = await fetch(API + '/overstock-alerts/preview');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    let h = '<div data-testid="es-overstock-result" style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">'
+      + '<div style="font-size:12px;font-weight:700;color:#0F172A;margin-bottom:6px">Overstock alerts · ' + d.period + ' · GAP ≤ ' + d.threshold + '% · top ' + d.top_n + (d.enabled ? '' : ' · <span style="color:#B45309">scheduler OFF — preview only</span>') + '</div>';
+    (d.branches || []).forEach(function (b) {
+      h += '<div data-testid="es-overstock-branch-' + b.branch + '" style="border-top:1px solid #F1F5F9;padding:6px 0">'
+        + '<div style="font-size:12px;font-weight:700;color:#0F172A">' + b.branch + ' <span style="color:#6B7280;font-weight:400">→ ' + (b.director ? (b.director + ' #' + b.director_id) : '<span style="color:#DC2626">no director assigned</span>') + (b.has_director === false && b.director ? ' <span style="color:#DC2626">(no mobile)</span>' : '') + '</span></div>'
+        + (b.message ? '<pre style="margin:4px 0 0;font-size:11px;color:#374151;white-space:pre-wrap;font-family:inherit;background:#F8FAFC;border-radius:6px;padding:6px 8px">' + b.message.replace(/</g, '&lt;') + '</pre>' : '<div style="font-size:11px;color:#059669">✓ nothing overstocked beyond the threshold — no message</div>')
+        + '</div>';
+    });
+    if (d.summary) h += '<div style="border-top:1px solid #F1F5F9;padding:6px 0"><div style="font-size:12px;font-weight:700;color:#0F172A">COO summary → ' + (d.coo_recipients || []).map(function (u) { return '#' + u.employee_id; }).join(', ') + '</div><pre style="margin:4px 0 0;font-size:11px;color:#374151;white-space:pre-wrap;font-family:inherit;background:#F8FAFC;border-radius:6px;padding:6px 8px">' + d.summary.replace(/</g, '&lt;') + '</pre></div>';
+    if (d.this_week) h += '<div style="font-size:11px;color:#6B7280;margin-top:4px">This week: ran ' + _esTickTime(d.this_week.ran_at) + ' · ' + (d.this_week.sent || 0) + ' message(s)' + (d.this_week.done ? '' : ' (manual)') + '</div>';
+    h += '</div>';
+    if (box) box.innerHTML = h;
+  } catch (e) {
+    if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Preview failed: ' + e.message + '</span>';
+  }
+}
+
+// pt.271 — six-store template reminder preview (state + wording + who gets it)
+async function _esTemplateReminderPreview() {
+  const box = document.getElementById('es-recip-status');
+  if (box) box.innerHTML = '<span style="color:#6B7280;font-size:12px">Checking the WhatsApp template status…</span>';
+  try {
+    const r = await fetch(API + '/walk-ins/daily-summary/template-reminder/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: true }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    let h = '<div data-testid="es-template-reminder-result" style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
+    if (d.skipped && d.reason === 'resolved') h += '<div style="font-size:12px;color:#059669;font-weight:700">✓ ' + d.note + '</div>';
+    else if (d.skipped) h += '<div style="font-size:12px;color:#B45309">Skipped — ' + (d.note || d.reason) + '</div>';
+    else {
+      const col = { missing: '#B91C1C', pending: '#B45309', ready: '#059669' }[d.state] || '#374151';
+      h += '<div style="font-size:12px;font-weight:700;color:' + col + '">' + (d.subject || '') + '</div>'
+        + '<pre style="margin:6px 0;font-size:11px;color:#374151;white-space:pre-wrap;font-family:inherit;background:#F8FAFC;border-radius:6px;padding:6px 8px">' + String(d.message || '').replace(/</g, '&lt;') + '</pre>';
+    }
+    h += '<div style="font-size:11px;color:#6B7280">Recipients: ' + (d.recipients || []).map(function (u) { return u.name + ' #' + u.employee_id; }).join(', ') + '</div></div>';
+    if (box) box.innerHTML = h;
+  } catch (e) {
+    if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Preview failed: ' + e.message + '</span>';
   }
 }
 

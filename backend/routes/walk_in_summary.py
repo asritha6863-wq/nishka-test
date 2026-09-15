@@ -1122,6 +1122,11 @@ async def combined_template_proposal(employee_id: str = Query(...)):
     role = await _get_role(employee_id)
     if role not in GLOBAL_EDIT_ROLES:
         raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can manage the combined WhatsApp template.")
+    return await combined_template_status()
+
+
+async def combined_template_status() -> dict:
+    """pt.271 — auth-free core of the proposal (shared with the weekly reminder)."""
     settings = await get_summary_settings()
     wa = settings.get("whatsapp") or {}
     drift = await _detect_combined_store_drift(settings)

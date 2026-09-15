@@ -84,6 +84,12 @@ class SchedulerPatch(BaseModel):
     escalation_enabled: Optional[bool] = None   # pt.270
     escalation_time_uae: Optional[str] = None
     escalation_ids: Optional[List[str]] = None
+    window_days: Optional[int] = None           # pt.271 — overstock alerts
+    top_n: Optional[int] = None
+    threshold_gap: Optional[float] = None
+    coo_summary: Optional[bool] = None
+    reminder_ids: Optional[List[str]] = None    # pt.271 — template reminder
+    reminder_roles: Optional[List[str]] = None
 
 
 class SettingsPatch(BaseModel):

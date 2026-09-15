@@ -768,6 +768,12 @@ async def _loop():
                 await _run_nudge_escalation(force=False)
             except Exception as e:
                 logger.error(f"[sales-report] nudge escalation error: {e}")
+            # pt.271 — Monday overstock alerts + six-store template reminder
+            try:
+                from routes.overstock_alerts_scheduler import tick_monday_schedulers
+                await tick_monday_schedulers()
+            except Exception as e:
+                logger.error(f"[sales-report] monday schedulers error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)
@@ -905,14 +911,21 @@ async def tick_board(request: Request):
     for n in nudge_log.get("nudged") or []:
         if n.get("success") or n.get("suppressed"):
             nudged_by_id[n.get("employee_id") or n.get("phone_masked")] = n.get("at")
+    try:
+        _sc = await read_scorecard_cached(7)   # pt.271 — 🔥 streak badges per leader
+        _streaks = {str(l.get("employee_id") or l.get("phone_masked")): l for l in (_sc.get("leaders") or [])}
+    except Exception:
+        _sc, _streaks = {"receipts_active": False}, {}
     for r in rows:
         if not r.get("whatsapp_target"):
             continue
+        _l = _streaks.get(str(r.get("employee_id") or r.get("phone_masked")), {})
         board.append({
             "name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"),
             "scope": r.get("scope"), "tick": _tick_of(r), "at": r.get("delivery_at") or r.get("last_send_at"),
             "error": r.get("delivery_error"),
             "nudged_at": nudged_by_id.get(r.get("employee_id") or r.get("phone_masked")),
+            "streak": int(_l.get("streak") or 0), "on_time_days": int(_l.get("on_time_days") or 0), "send_days": int(_l.get("send_days") or 0),
         })
     board.sort(key=lambda b: (_TICK_ORDER.index(b["tick"]) if b["tick"] in _TICK_ORDER else 9, b["name"] or ""))
     summary = {k: 0 for k in ("total", "read", "delivered", "sent", "awaiting", "failed")}
@@ -1086,6 +1099,58 @@ async def _run_read_nudge(force: bool = False, dry_run: bool = False, resend: bo
     return {"receipts_active": True, "mode": mode, "nudged": results, "nudged_count": sent_n,
             "skipped_already_nudged": skipped_already, "up_to_date": up_to_date, "report_date": report_date,
             "suppressed": any(x["suppressed"] for x in results)}
+
+
+_SCORECARD_CACHE: dict = {"ts": 0.0, "data": None}
+_SCORECARD_TTL = 300.0
+
+
+async def read_scorecard_cached(days: int = 7) -> dict:
+    """pt.271 — 5-min memoised scorecard (≈63 receipt lookups) shared by the tick
+    board, the personal streak strip and the radar."""
+    import time as _t
+    if days == 7 and _SCORECARD_CACHE["data"] is not None and (_t.time() - _SCORECARD_CACHE["ts"]) < _SCORECARD_TTL:
+        return _SCORECARD_CACHE["data"]
+    data = await read_scorecard(days)
+    if days == 7:
+        _SCORECARD_CACHE["ts"] = _t.time()
+        _SCORECARD_CACHE["data"] = data
+    return data
+
+
+@router.get("/my-read-streak")
+async def my_read_streak(request: Request):
+    """pt.271 — The signed-in leader's own Daily-Sales read discipline: today's
+    tick, current on-time streak and this week's counts. `recipient:false` for
+    anyone who doesn't receive the WhatsApp report (the Home strip hides)."""
+    from helpers.session_auth import current_actor
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(401, "Sign in required")
+    eid = str(actor.get("employee_id") or "")
+    sc = await read_scorecard_cached(7)
+    me = next((l for l in sc.get("leaders") or [] if str(l.get("employee_id") or "") == eid), None)
+    if not me:
+        return {"recipient": False}
+    sales_cfg = await get_scheduler("sales_report")
+    _do_wa, rows, _since = await _recipient_delivery_rows(sales_cfg)
+    row = next((r for r in rows if str(r.get("employee_id") or "") == eid), None)
+    day_key = _now_uae().strftime("%Y-%m-%d")
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}, {"_id": 0, "ran_at": 1})
+    tick = _tick_of(row) if row else "not_sent"
+    n = me["send_days"]
+    return {
+        "recipient": True,
+        "receipts_active": sc.get("receipts_active", False),
+        "day": _now_uae().strftime("%d/%m/%Y"),
+        "today": {"sent": bool(fire), "tick": tick, "read": tick == "read", "at": (row or {}).get("delivery_at"),
+                  "on_time": bool(tick == "read" and (row or {}).get("delivery_at") and
+                                  str((row or {}).get("delivery_at")) <= (datetime.strptime(day_key, "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(hours=19) - UAE_OFFSET).isoformat())},
+        "streak": me["streak"], "on_time_days": me["on_time_days"], "read_days": me["read_days"], "send_days": n,
+        "pct_on_time": int(round(100 * me["on_time_days"] / n)) if n else 0,
+        "cutoff_hhmm": sc.get("cutoff_hhmm", "19:00"),
+        "days": me["days"],
+    }
 
 
 class NudgeNowBody(BaseModel):
