@@ -724,10 +724,32 @@ export default function StockTurnPage() {
     try { (input as any).showPicker(); } catch { input.click(); }
   }, [fromISO, toISO]);
 
+  // pt.270 — while the server recomputes in the background (cache_meta.refreshing),
+  // quietly re-fetch and swap the fresh figures in — no spinner, no flicker.
+  const silentTimer = useRef<any>(null);
+  const scheduleSilentRefresh = useCallback((meta: any, f: string, t: string) => {
+    if (!meta || !meta.refreshing || !eid) return;
+    if (silentTimer.current) clearTimeout(silentTimer.current);
+    silentTimer.current = setTimeout(async () => {
+      silentTimer.current = null;
+      try {
+        const r = await api.get('/sales-dashboard/stock-turn/report', { params: { employee_id: eid, from_date: f, to_date: t }, timeout: 90000 });
+        const fresh = r.data;
+        setData((cur: any) => {
+          if (!cur || (cur.from_date !== fresh.from_date) || (cur.to_date !== fresh.to_date)) return cur;
+          return fresh.cache_meta?.computed_ts !== cur.cache_meta?.computed_ts ? fresh : cur;
+        });
+        if (fresh.cache_meta?.refreshing) scheduleSilentRefresh(fresh.cache_meta, f, t);
+      } catch { /* silent */ }
+    }, 30000);
+  }, [eid]);
+  useEffect(() => () => { if (silentTimer.current) clearTimeout(silentTimer.current); }, []);
+
   const load = useCallback(async () => {
     if (!eid) return;
     setLoading(true);
     setSlowHint(false);
+    if (silentTimer.current) { clearTimeout(silentTimer.current); silentTimer.current = null; }
     const slowTimer = setTimeout(() => setSlowHint(true), 8000);
     // Previous equal-length window immediately before `from` — for the trend arrow.
     const d1 = new Date(fromISO), d2 = new Date(toISO);
@@ -749,6 +771,7 @@ export default function StockTurnPage() {
       setLoading(false);
       setRefreshing(false);
       clearTimeout(slowTimer);
+      scheduleSilentRefresh(r.data?.cache_meta, fromISO, toISO);
       const [pr, sc, pa, wa] = await secondary;
       setOldJewellery(sc?.data?.old_jewellery || []);
       setOldStockDays(sc?.data?.old_stock_days || 90);
@@ -777,7 +800,7 @@ export default function StockTurnPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [eid, fromISO, toISO]);
+  }, [eid, fromISO, toISO, scheduleSilentRefresh]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -1401,6 +1424,11 @@ export default function StockTurnPage() {
               <Text style={styles.sumLabel}>PERIOD</Text>
               <Text style={styles.sumVal} testID="st-days">{isoToDisplayDate((data as any).from_date || fromISO)} → {isoToDisplayDate((data as any).to_date || toISO)}</Text>
               <Text style={styles.sumSub}>{data.days} days</Text>
+              {!!(data as any).cache_meta && (
+                <Text style={[styles.cacheChip, (data as any).cache_meta.refreshing && { color: '#B45309' }]} testID="st-cache-chip">
+                  figures as of {(data as any).cache_meta.computed_hhmm}{(data as any).cache_meta.refreshing ? ' · refreshing…' : ''}
+                </Text>
+              )}
             </View>
             <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>NET SALES</Text>
@@ -2450,6 +2478,7 @@ const styles = StyleSheet.create({
   prodH: { flex: 1, fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.3 },
   gapSortHint: { fontSize: 10, color: '#4338CA', paddingVertical: 4, textAlign: 'right' },
   slowHint: { fontSize: 11, color: '#92400E', backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 8, padding: 8, marginTop: 8, textAlign: 'center' },
+  cacheChip: { fontSize: 9, color: '#94A3B8', marginTop: 2 },
   prodRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
   prodTxt: { flex: 1, fontSize: 11.5, color: '#475569' },
   prodTurn: { flex: 1, fontSize: 12.5, fontWeight: '800' },

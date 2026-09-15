@@ -1901,9 +1901,37 @@ async function _stLoad() {
     } catch (e) { _st_missing = null; }
     await _stLoadAudit('std');
     _stRender();
+    _stScheduleSilentRefresh();
   } catch (e) {
     if (body) body.innerHTML = '<div style="color:#EF4444;padding:20px;font-size:13px">Failed to load stock turn: ' + e.message + '</div>';
   }
+}
+
+// pt.270 — while a background recompute is running (cache_meta.refreshing), poll
+// quietly and swap the numbers in once the fresh figures land (no spinner).
+let _st_refreshTimer = null;
+function _stScheduleSilentRefresh() {
+  if (_st_refreshTimer) { clearTimeout(_st_refreshTimer); _st_refreshTimer = null; }
+  const cm = _st_data && _st_data.cache_meta;
+  if (!cm || !cm.refreshing) return;
+  const wantFrom = _st_from, wantTo = _st_to, prevTs = cm.computed_ts;
+  _st_refreshTimer = setTimeout(async function () {
+    _st_refreshTimer = null;
+    if (_st_from !== wantFrom || _st_to !== wantTo || !document.getElementById('st-summary')) return;
+    try {
+      const params = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to });
+      const res = await fetch(API + '/sales-dashboard/stock-turn/report?' + params.toString());
+      if (!res.ok) return;
+      const fresh = await res.json();
+      const fcm = fresh.cache_meta || {};
+      if (fcm.computed_ts && fcm.computed_ts !== prevTs) {
+        _st_data = fresh;
+        _st_settings = (_st_data && _st_data.turn_goals) || _st_settings;
+        _stRender();
+      }
+      if (fcm.refreshing) _stScheduleSilentRefresh();
+    } catch (e) { /* silent */ }
+  }, 30000);
 }
 
 function _stRender() {
@@ -1919,8 +1947,12 @@ function _stRender() {
   (d.branches || []).forEach(b => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); sv += (b.studded_stock_value || 0); });
   const chip = (label, val, sub, color, testid) => `<div ${testid ? 'data-testid="' + testid + '"' : ''} style="background:#fff;border:1px solid #E5E7EB;border-left:4px solid ${color};border-radius:10px;padding:10px 16px;min-width:150px"><div style="font-size:10px;color:#94A3B8;font-weight:700;letter-spacing:.5px">${label}</div><div style="font-size:16px;font-weight:800;color:#1A1A2E;margin-top:2px">${val}</div><div style="font-size:10px;color:#94A3B8;margin-top:1px">${sub}</div></div>`;
   const sum = document.getElementById('st-summary');
+  const cm = d.cache_meta || null;
+  const cacheNote = cm
+    ? ' · <span data-testid="st-cache-chip" data-refreshing="' + (cm.refreshing ? '1' : '0') + '" title="' + (cm.served_from === 'live' ? 'Computed just now' : 'Served from the ' + cm.served_from + ' cache') + '" style="color:' + (cm.refreshing ? '#B45309' : '#94A3B8') + '">figures as of ' + cm.computed_hhmm + (cm.refreshing ? ' · <i class="fas fa-sync-alt fa-spin"></i> refreshing…' : '') + '</span>'
+    : '';
   if (sum) sum.innerHTML =
-    chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days', '#0D9488', 'st-card-period') +
+    chip('PERIOD', _stDisplay(d.from_date) + ' → ' + _stDisplay(d.to_date), d.days + ' days' + cacheNote, '#0D9488', 'st-card-period') +
     chip('NET SALES', _stFmtWt(sw), sp.toLocaleString() + ' pcs' + (swS > 0 ? ' · ' + swS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), '#4361ee', 'st-card-netsales') +
     chip('AVG STOCK', _stFmtWt(aw) + (awS > 0 ? ' · ' + awS.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ct' : ''), hasStock ? (d.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set', '#D4A017', 'st-card-avgstock') +
     chip('STUDDED STOCK', _stFmtAED(sv), 'avg value · Diamond/Precious/Uncut/Platinum', '#7C3AED', 'st-card-studded-value');

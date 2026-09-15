@@ -292,6 +292,14 @@ async def _build_weekly_radar_html() -> tuple[str, str]:
         return (f'<div style="font-weight:700;color:#1F2937;margin:20px 0 8px;'
                 f'font-size:15px">{title}</div>{body}')
 
+    # pt.270 — Daily Sales read scorecard (who opened the WhatsApp report, how fast)
+    try:
+        from routes.sales_report_scheduler import read_scorecard, read_scorecard_html
+        scorecard_html = read_scorecard_html(await read_scorecard(7))
+    except Exception as _e:
+        logger.warning(f"[weekly-radar] read scorecard skipped: {_e}")
+        scorecard_html = '<div style="color:#6B7280;font-size:12px">Read scorecard unavailable this week.</div>'
+
     html = f"""<!doctype html>
 <html><body style="font-family:Arial,sans-serif;color:#1F2937;line-height:1.55;padding:20px 0">
   <div style="max-width:640px;margin:0 auto">
@@ -301,6 +309,7 @@ async def _build_weekly_radar_html() -> tuple[str, str]:
     {section("🐢 Slow / Dead Stock", stalled_html)}
     {section("🔥 Fast Movers (this week)", movers_html)}
     {section("🏆 Branch Leaderboard (this week, by GP)", leaderboard_html)}
+    {section("👀 Daily Sales Read Scorecard (last 7 days)", scorecard_html)}
     <div style="color:#9CA3AF;font-size:11px;margin-top:24px;border-top:1px solid #E5E7EB;padding-top:10px">
       Auto-generated weekly radar · Nishka One · Data through {latest_d.strftime("%d/%m/%Y")} ·
       Generated {_now_uae().strftime("%d/%m/%Y %H:%M")} GST.

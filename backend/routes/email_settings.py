@@ -81,6 +81,9 @@ class SchedulerPatch(BaseModel):
     delivery_alert_ids: Optional[List[str]] = None
     nudge_message: Optional[str] = None   # pt.269 — read-nudge wording ({first_name} {name} {report_date})
     nudge_mode: Optional[str] = None      # 'not_read' | 'not_delivered'
+    escalation_enabled: Optional[bool] = None   # pt.270
+    escalation_time_uae: Optional[str] = None
+    escalation_ids: Optional[List[str]] = None
 
 
 class SettingsPatch(BaseModel):

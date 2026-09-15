@@ -11,7 +11,8 @@ interface Board {
   day: string; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
   send_count: number; sent_by?: string | null; sending: boolean; receipts_active: boolean; rows: Row[];
   summary: { total: number; read: number; delivered: number; sent: number; awaiting: number; failed: number; reached: number };
-  nudge?: { enabled: boolean; fire_time_uae: string; mode: string; done: boolean; reason?: string | null; ran_at?: string | null; nudged_count: number; can_nudge: boolean };
+  nudge?: { enabled: boolean; fire_time_uae: string; mode: string; done: boolean; reason?: string | null; ran_at?: string | null; nudged_count: number; can_nudge: boolean;
+    escalation?: { enabled: boolean; time_uae: string; ids: string[]; done: boolean; reason?: string | null; at?: string | null; unread_count: number } };
 }
 
 const TICK: Record<string, { glyph: string; color: string; label: string }> = {
@@ -119,6 +120,13 @@ export function DeliveryTickBoardCard() {
               : data.nudge.done ? `Read nudge ran ${gst(data.nudge.ran_at)} · ${data.nudge.reason || ''}`
                 : data.nudge.nudged_count ? `${data.nudge.nudged_count} nudged manually · auto nudge ${data.nudge.fire_time_uae} UAE`
                   : `Read nudge at ${data.nudge.fire_time_uae} UAE for anyone still ${data.nudge.mode === 'not_delivered' ? 'undelivered' : 'unread'}`}
+          {data.nudge.enabled && data.nudge.escalation?.enabled ? (
+            <Text testID="tick-board-esc-note">
+              {data.nudge.escalation.done && data.nudge.escalation.reason === 'all_read' ? ` · ${data.nudge.escalation.time_uae} check: everyone had read`
+                : data.nudge.escalation.done && (data.nudge.escalation.reason || '').startsWith('escalated') ? ` · escalated ${data.nudge.escalation.unread_count} unread to #${data.nudge.escalation.ids.join(', #')}`
+                  : ` · still-unread names → #${data.nudge.escalation.ids.join(', #')} at ${data.nudge.escalation.time_uae}`}
+            </Text>
+          ) : null}
         </Text>
       )}
 

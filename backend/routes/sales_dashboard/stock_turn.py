@@ -101,6 +101,22 @@ def _snapshot_clear():
         pass
 
 
+def _with_cache_meta(payload: dict, computed_ts: float, served_from: str, ck: str) -> dict:
+    """pt.270 — shallow copy + `cache_meta` so clients can show 'Figures as of
+    HH:MM · refreshing…' and silently re-fetch once the background recompute lands.
+    Never mutates the shared cached payload."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    uae = _dt.fromtimestamp(computed_ts, tz=_tz.utc) + _td(hours=4)
+    return {**payload, "cache_meta": {
+        "computed_at": uae.strftime("%Y-%m-%dT%H:%M:%S+04:00"),
+        "computed_hhmm": uae.strftime("%H:%M"),
+        "computed_ts": round(computed_ts, 3),
+        "age_sec": int(max(0.0, _st_time.time() - computed_ts)),
+        "served_from": served_from,
+        "refreshing": f"report|{ck}" in _ST_INFLIGHT,
+    }}
+
+
 def _kick_rewarm():
     """pt.197 — after an upload/change clears the cache, immediately re-warm the
     common presets in the background so the numbers are hot again within seconds
@@ -722,13 +738,13 @@ async def get_stock_turn_report(
         if _hit:
             if (_st_time.time() - _hit[0]) >= _ST_REPORT_TTL:
                 _snapshot_kick("report", _ck, _params)   # pt.269 — serve stale, refresh in background
-            return _hit[1]
+            return _with_cache_meta(_hit[1], _hit[0], "memory", _ck)
         _snap = await _snapshot_load(_ck)                 # pt.269 — cold process → last persisted snapshot
         if _snap:
             _ST_REPORT_CACHE[_ck] = _snap
             if (_st_time.time() - _snap[0]) >= _ST_REPORT_TTL:
                 _snapshot_kick("report", _ck, _params)
-            return _snap[1]
+            return _with_cache_meta(_snap[1], _snap[0], "snapshot", _ck)
 
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}}
     if clause:
@@ -801,9 +817,13 @@ async def get_stock_turn_report(
     daily_avg: Dict[tuple, dict] = {}
     daily_prod: Dict[tuple, dict] = {}
     _cat_dates: Dict[tuple, set] = {}
+    _yield_n = 0
     async for doc in db[DAILY_STOCK_COL].find(
         daily_q, {"_id": 0, "branch": 1, "article_type": 1, "date": 1, "gross_wt": 1, "qty": 1, "purchase_amount": 1, "products": 1}
     ):
+        _yield_n += 1
+        if _yield_n % 40 == 0:
+            await _st_asyncio.sleep(0)   # pt.270 — let other requests through during a long recompute (this is the CPU-heavy loop)
         b_ = normalize_branch(doc.get("branch") or "")
         cat_ = _cat_label(doc.get("article_type"))
         dt_ = doc.get("date")
@@ -868,7 +888,9 @@ async def get_stock_turn_report(
 
     # branch -> category -> purity -> list[product rows]
     grouped: Dict[str, Dict[str, Dict[str, list]]] = {}
-    for key in all_keys:
+    for _i_key, key in enumerate(all_keys):
+        if _i_key % 200 == 199:
+            await _st_asyncio.sleep(0)   # pt.270 — keep the event loop responsive
         b, cat, pur, prod = key
         s = sales_map.get(key) or {}
         inv = inv_map.get(key) or {}
@@ -1059,7 +1081,7 @@ async def get_stock_turn_report(
         _st_asyncio.create_task(_snapshot_save(_ck, _payload, _now_ts))   # pt.269 — persist for the next cold start
     except RuntimeError:
         pass
-    return _payload
+    return _with_cache_meta(_payload, _now_ts, "live", _ck)
 
 
 # ---------------------------------------------------------------------------
@@ -1720,6 +1742,61 @@ async def upload_stock_turn_excel(
 # ---------------------------------------------------------------------------
 # EXPORT — the computed report as Excel (Products + Categories sheets).
 # ---------------------------------------------------------------------------
+def _gap_bucket(g):
+    """pt.270 — heatmap colour bucket for a weight GAP % (None = no proposal).
+    Returns (fill hex, text hex, label)."""
+    if g is None:
+        return "F1F5F9", "94A3B8", "no proposal"
+    if g <= -25:
+        return "991B1B", "FFFFFF", "heavily overstocked"
+    if g < -5:
+        return "FCA5A5", "7F1D1D", "overstocked"
+    if g <= 5:
+        return "BBF7D0", "14532D", "balanced"
+    if g <= 25:
+        return "FDE68A", "78350F", "short"
+    return "FDBA74", "7C2D12", "very short"
+
+
+def _gap_matrix(data: dict) -> dict:
+    """Branch × Category weight GAP % matrix (+ ALL column / TOTAL row on summed
+    proposal vs summed average stock). Categories ordered by total sales."""
+    def gap(prop, avg):
+        return None if not prop or prop <= 0 else ((prop - avg) / prop) * 100.0
+
+    cells, cat_sales, cat_tot, br_tot = {}, {}, {}, {}
+    all_tot = [0.0, 0.0]
+    branches = []
+    for b in data.get("branches", []):
+        br = b["branch"]
+        branches.append(br)
+        br_tot.setdefault(br, [0.0, 0.0])
+        for c in b.get("categories", []):
+            cat = c["category"]
+            prop = float(c.get("proposal_stock_wt") or 0)
+            avg = float(c.get("avg_stock_wt") or 0)
+            cells[(br, cat)] = gap(prop, avg)
+            cat_sales[cat] = cat_sales.get(cat, 0.0) + float(c.get("sales_wt") or 0)
+            ct = cat_tot.setdefault(cat, [0.0, 0.0])
+            ct[0] += prop
+            ct[1] += avg
+            br_tot[br][0] += prop
+            br_tot[br][1] += avg
+            all_tot[0] += prop
+            all_tot[1] += avg
+    cats = sorted(cat_sales.keys(), key=lambda k: -cat_sales[k])
+    return {
+        "branches": branches, "categories": cats, "cells": cells,
+        "branch_all": {br: gap(*br_tot[br]) for br in branches},
+        "category_total": {cat: gap(*cat_tot[cat]) for cat in cats},
+        "grand": gap(*all_tot),
+    }
+
+
+def _gap_txt(g):
+    return "—" if g is None else f"{'+' if g >= 0 else '-'}{abs(g):.0f}%"
+
+
 @router.get("/stock-turn/report/export")
 async def export_stock_turn_report(
     employee_id: str = Query(...),
@@ -1825,7 +1902,79 @@ async def export_stock_turn_report(
         title_st = ParagraphStyle("t", parent=styles["Title"], fontSize=16, textColor=colors.HexColor("#1A1A2E"))
         sub_st = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#64748B"))
         cat_st = ParagraphStyle("c", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#7C3AED"))
-        elems = [Paragraph("Stock Turn Report", title_st), Paragraph(_period + (f"  ·  {_sort_note}" if _sort_note else ""), sub_st), Spacer(1, 8)]
+
+        # pt.270 — PAGE 1: Overstock heatmap (Branch × Category, weight GAP %)
+        from reportlab.platypus import PageBreak
+        hm = _gap_matrix(data)
+        elems = [Paragraph("Overstock Heatmap — Branch × Category", title_st),
+                 Paragraph(_period + "  ·  GAP % = (Proposal − Avg Stock) ÷ Proposal, weight basis. Negative = holding more than proposed.", sub_st),
+                 Spacer(1, 8)]
+        if hm["branches"] and hm["categories"]:
+            hcats = hm["categories"]
+            hm_rows = [["Branch"] + hcats + ["ALL"]]
+            hm_style = [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.white),
+                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#F8FAFC")),
+            ]
+
+            def _paint(ri, ci, g):
+                fill, fg, _ = _gap_bucket(g)
+                hm_style.append(("BACKGROUND", (ci, ri), (ci, ri), colors.HexColor("#" + fill)))
+                hm_style.append(("TEXTCOLOR", (ci, ri), (ci, ri), colors.HexColor("#" + fg)))
+
+            for br in hm["branches"]:
+                ri = len(hm_rows)
+                row = [br]
+                for ci, cat in enumerate(hcats, start=1):
+                    g = hm["cells"].get((br, cat))
+                    row.append(_gap_txt(g))
+                    _paint(ri, ci, g if (br, cat) in hm["cells"] else None)
+                g_all = hm["branch_all"].get(br)
+                row.append(_gap_txt(g_all))
+                _paint(ri, len(hcats) + 1, g_all)
+                hm_rows.append(row)
+            ri = len(hm_rows)
+            trow = ["TOTAL"]
+            for ci, cat in enumerate(hcats, start=1):
+                g = hm["category_total"].get(cat)
+                trow.append(_gap_txt(g))
+                _paint(ri, ci, g)
+            trow.append(_gap_txt(hm["grand"]))
+            _paint(ri, len(hcats) + 1, hm["grand"])
+            hm_rows.append(trow)
+            hm_style.append(("FONTNAME", (0, ri), (-1, ri), "Helvetica-Bold"))
+            hm_style.append(("LINEABOVE", (0, ri), (-1, ri), 1.2, colors.HexColor("#1A1A2E")))
+            avail = landscape(A4)[0] - 24 * mm
+            first_w = 34 * mm
+            col_w = max(16 * mm, (avail - first_w) / (len(hcats) + 1))
+            hm_t = Table(hm_rows, repeatRows=1, hAlign="LEFT", colWidths=[first_w] + [col_w] * (len(hcats) + 1))
+            hm_t.setStyle(TableStyle(hm_style))
+            elems.append(hm_t)
+            elems.append(Spacer(1, 10))
+            legend_rows = [["≤ -25%  heavily overstocked", "-25 … -5%  overstocked", "-5 … +5%  balanced", "+5 … +25%  short", "> +25%  very short", "—  no proposal"]]
+            lg = Table(legend_rows, hAlign="LEFT", colWidths=[avail / 6] * 6)
+            lg_style = [("FONTSIZE", (0, 0), (-1, -1), 7), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+            for ci, g in enumerate([-30, -10, 0, 10, 30, None]):
+                fill, fg, _ = _gap_bucket(g)
+                lg_style.append(("BACKGROUND", (ci, 0), (ci, 0), colors.HexColor("#" + fill)))
+                lg_style.append(("TEXTCOLOR", (ci, 0), (ci, 0), colors.HexColor("#" + fg)))
+            lg.setStyle(TableStyle(lg_style))
+            elems.append(lg)
+            elems.append(Spacer(1, 6))
+            elems.append(Paragraph("ALL column / TOTAL row compare summed proposal vs summed average stock. Read down a column to spot a category that is overstocked chain-wide; read across a row to spot a branch holding too much overall.", sub_st))
+        else:
+            elems.append(Paragraph("No stock-turn data for this period — heatmap not available.", sub_st))
+        elems.append(PageBreak())
+        elems += [Paragraph("Stock Turn Report", title_st), Paragraph(_period + (f"  ·  {_sort_note}" if _sort_note else ""), sub_st), Spacer(1, 8)]
         HEAD = ["Branch", "Category", "Purity", "Sold", "Avg Stock", "Proposal", "Gap %", "Turn",
                 "Sold Cost", "Avg Stock Cost", "Value Turn"]
         table_rows = [HEAD]
@@ -1949,6 +2098,49 @@ async def export_stock_turn_report(
     from openpyxl.utils import get_column_letter as _gcl4
     for i, w in enumerate([18, 14, 12, 16, 14, 24], start=1):
         ws4.column_dimensions[_gcl4(i)].width = w
+
+    # pt.270 — Heatmap sheet (very first tab): Branch × Category weight GAP %, colour-coded.
+    hm = _gap_matrix(data)
+    ws0 = wb.create_sheet("Heatmap", 0)
+    hcats = hm["categories"]
+    ws0.append(["Branch"] + hcats + ["ALL"])
+    _style_header(ws0)
+
+    def _hm_cell(cell, g):
+        fill, fg, _lbl = _gap_bucket(g)
+        cell.fill = PatternFill("solid", fgColor=fill)
+        cell.font = Font(bold=True, color=fg, size=10)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.number_format = '+0"%";-0"%";0"%"'
+
+    for br in hm["branches"]:
+        vals = [hm["cells"].get((br, cat)) for cat in hcats]
+        ws0.append([br] + [("" if g is None else round(g, 1)) for g in vals] + [("" if hm["branch_all"].get(br) is None else round(hm["branch_all"][br], 1))])
+        r = ws0.max_row
+        ws0.cell(row=r, column=1).font = Font(bold=True)
+        for ci, g in enumerate(vals, start=2):
+            _hm_cell(ws0.cell(row=r, column=ci), g if (br, hcats[ci - 2]) in hm["cells"] else None)
+        _hm_cell(ws0.cell(row=r, column=len(hcats) + 2), hm["branch_all"].get(br))
+    tot_vals = [hm["category_total"].get(cat) for cat in hcats]
+    ws0.append(["TOTAL"] + [("" if g is None else round(g, 1)) for g in tot_vals] + [("" if hm["grand"] is None else round(hm["grand"], 1))])
+    r = ws0.max_row
+    ws0.cell(row=r, column=1).font = Font(bold=True)
+    for ci, g in enumerate(tot_vals, start=2):
+        _hm_cell(ws0.cell(row=r, column=ci), g)
+    _hm_cell(ws0.cell(row=r, column=len(hcats) + 2), hm["grand"])
+    ws0.append([])
+    ws0.append(["GAP % = (Proposal − Avg Stock) ÷ Proposal on the weight basis. Negative = holding MORE than proposed (overstocked); positive = short. ALL / TOTAL compare summed proposal vs summed average stock."])
+    ws0.append(["Legend:"])
+    for g, lbl in ((-30, "≤ -25%  heavily overstocked"), (-10, "-25 … -5%  overstocked"), (0, "-5 … +5%  balanced"), (10, "+5 … +25%  short"), (30, "> +25%  very short"), (None, "no proposal set")):
+        ws0.append(["", lbl])
+        c = ws0.cell(row=ws0.max_row, column=2)
+        fill, fg, _lbl = _gap_bucket(g)
+        c.fill = PatternFill("solid", fgColor=fill)
+        c.font = Font(bold=True, color=fg)
+    ws0.freeze_panes = "B2"
+    ws0.column_dimensions["A"].width = 20
+    for i in range(2, len(hcats) + 3):
+        ws0.column_dimensions[_gcl4(i)].width = 20
 
     def _v(x):
         return "" if x is None else x

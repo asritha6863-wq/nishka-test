@@ -629,15 +629,20 @@ CONNECTPANELS_SETUP_STEPS = [
 ]
 
 
-async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None) -> Optional[dict]:
-    """Best delivery status reached for a phone since `since_iso` (ISO string).
+async def latest_status_for_phone(phone: str, since_iso: Optional[str] = None, until_iso: Optional[str] = None) -> Optional[dict]:
+    """Best delivery status reached for a phone since `since_iso` (ISO string,
+    optionally up to `until_iso` — pt.270 read scorecard per send-day).
     A confirmed delivery wins: read > delivered. Only if the message never reached
     delivered/read does 'failed' win (so an accepted-but-undelivered send is never
     hidden by an earlier 'sent'); otherwise the highest-rank status."""
     ph = _norm_wa_phone(phone)
     q: Dict[str, Any] = {"phone": ph, "test": {"$ne": True}}
-    if since_iso:
-        q["received_at"] = {"$gte": since_iso}
+    if since_iso or until_iso:
+        q["received_at"] = {}
+        if since_iso:
+            q["received_at"]["$gte"] = since_iso
+        if until_iso:
+            q["received_at"]["$lt"] = until_iso
     docs = await db[DELIVERY_RECEIPTS_COLLECTION].find(q, {"_id": 0}).to_list(200)
     if not docs:
         return None

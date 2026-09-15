@@ -763,6 +763,11 @@ async def _loop():
                 await _run_read_nudge(force=False)
             except Exception as e:
                 logger.error(f"[sales-report] read nudge error: {e}")
+            # pt.270 — 21:00 escalation of still-unread leaders to Tariq/Javeed
+            try:
+                await _run_nudge_escalation(force=False)
+            except Exception as e:
+                logger.error(f"[sales-report] nudge escalation error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)
@@ -939,6 +944,15 @@ async def tick_board(request: Request):
             "ran_at": nudge_log.get("ran_at"),
             "nudged_count": len(nudged_by_id),
             "can_nudge": (actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000,
+            "escalation": {
+                "enabled": bool(ncfg.get("enabled", False)) and bool(ncfg.get("escalation_enabled", True)),
+                "time_uae": ncfg.get("escalation_time_uae") or "21:00",
+                "ids": [str(x) for x in (ncfg.get("escalation_ids") or ESCALATION_DEFAULT_IDS)],
+                "done": bool(nudge_log.get("escalation_done")),
+                "reason": nudge_log.get("escalation_reason"),
+                "at": nudge_log.get("escalation_at"),
+                "unread_count": len(nudge_log.get("escalation_unread") or []),
+            },
         },
     }
 
@@ -1077,6 +1091,250 @@ async def _run_read_nudge(force: bool = False, dry_run: bool = False, resend: bo
 class NudgeNowBody(BaseModel):
     dry_run: bool | None = False
     resend: bool | None = False
+
+
+# ── pt.270 — 21:00 escalation to Tariq/Javeed + weekly read scorecard ─────────
+ESCALATION_DEFAULT_IDS = ["107", "007"]   # Tariq, Javeed
+
+
+def _escalation_due(cfg: dict, now: datetime) -> bool:
+    try:
+        hh, mm = (cfg.get("escalation_time_uae") or "21:00").split(":")
+        return (now.hour, now.minute) >= (int(hh), int(mm))
+    except Exception:
+        return now.hour >= 21
+
+
+async def _escalation_targets(cfg: dict) -> list:
+    ids = [str(x).strip() for x in (cfg.get("escalation_ids") or ESCALATION_DEFAULT_IDS) if str(x).strip()]
+    return await _alert_recipients({"delivery_alert_ids": ids}) if ids else []
+
+
+async def _run_nudge_escalation(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """21:00 UAE: if the read nudge ran today and leaders are STILL unread, ping the
+    escalation recipients (Tariq/Javeed) once with the names. Silent while receipts
+    aren't flowing, when the nudge never ran, or when everyone has read."""
+    cfg = await get_scheduler(NUDGE_KEY)
+    now = _now_uae()
+    day_key = now.strftime("%Y-%m-%d")
+    log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
+    if not force:
+        if not cfg.get("enabled", False) or not cfg.get("escalation_enabled", True):
+            return {"skipped": True, "reason": "disabled"}
+        if log.get("escalation_done"):
+            return {"skipped": True, "reason": "already escalated today"}
+        if not _escalation_due(cfg, now):
+            return {"skipped": True, "reason": "not due"}
+
+    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key})
+    if not fire or not fire.get("success"):
+        return {"skipped": True, "reason": "report_not_sent", "note": "Today's Daily Sales report hasn't gone out yet."}
+    nudged_ok = [n for n in (log.get("nudged") or []) if n.get("success") or n.get("suppressed")]
+    if not log.get("done") and not nudged_ok:
+        if not force:
+            await _mark_nudge(day_key, log.get("reason") or "nudge not run", done=bool(log.get("done")),
+                              extra={"escalation_done": True, "escalation_reason": "nudge_not_run", "escalation_at": now.isoformat()})
+        return {"skipped": True, "reason": "nudge_not_run", "note": "The 19:00 nudge hasn't run today — escalation only follows a nudge."}
+    from routes.whatsapp_engati import real_receipts_count
+    if (await real_receipts_count(30)) == 0:
+        if not force:
+            await _mark_nudge(day_key, log.get("reason") or "receipts_inactive", done=bool(log.get("done")),
+                              extra={"escalation_done": True, "escalation_reason": "receipts_inactive", "escalation_at": now.isoformat()})
+        return {"skipped": True, "reason": "receipts_inactive", "receipts_active": False,
+                "note": "Delivery receipts aren't flowing yet — we can't tell who has read the report."}
+
+    sales_cfg = await get_scheduler("sales_report")
+    _do_wa, rows, _since = await _recipient_delivery_rows(sales_cfg)
+    mode = cfg.get("nudge_mode") or "not_read"
+    eligible = _NUDGE_ELIGIBLE.get(mode, _NUDGE_ELIGIBLE["not_read"])
+    nudged_at = {(n.get("employee_id") or n.get("phone_masked")): n.get("at") for n in nudged_ok}
+    unread = []
+    for r in rows:
+        if not r.get("whatsapp_target"):
+            continue
+        tick = _tick_of(r)
+        if tick in eligible:
+            ident = r.get("employee_id") or r.get("phone_masked")
+            unread.append({"name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"),
+                           "tick": tick, "nudged_at": nudged_at.get(ident)})
+    report_date = _ddmmyyyy(_yesterday_iso())
+    targets = await _escalation_targets(cfg)
+    if not unread:
+        if not force:
+            await _mark_nudge(day_key, log.get("reason") or "", done=bool(log.get("done")),
+                              extra={"escalation_done": True, "escalation_reason": "all_read", "escalation_at": now.isoformat(), "escalation_unread": []})
+        return {"skipped": True, "reason": "all_read", "receipts_active": True, "unread": [], "report_date": report_date,
+                "note": "Everyone has read today's report — nothing to escalate. 🎉",
+                "targets": [t.get("name") for t in targets]}
+
+    def _nm(u):
+        parts = str(u["name"] or "").split()
+        short = " ".join(parts[:2]).title() if parts else "(leader)"
+        extra = []
+        if u.get("employee_id"):
+            extra.append(f"#{u['employee_id']}")
+        if u.get("nudged_at"):
+            try:
+                extra.append("nudged " + (datetime.fromisoformat(u["nudged_at"])).strftime("%H:%M"))
+            except Exception:
+                pass
+        return short + (f" ({', '.join(extra)})" if extra else "")
+
+    total_wa = sum(1 for r in rows if r.get("whatsapp_target"))
+    label = "haven't opened" if mode == "not_read" else "haven't received"
+    msg = (f"👀 Nishka Daily Sales read-check {cfg.get('escalation_time_uae') or '21:00'} · report for {report_date} — "
+           f"{len(unread)} of {total_wa} leader(s) still {label} today's WhatsApp report: " + "; ".join(_nm(u) for u in unread)
+           + ". Everyone else has read it. Open the portal → Email Settings → Delivery board to follow up.")
+    if dry_run:
+        return {"dry_run": True, "receipts_active": True, "unread": unread, "message": msg, "report_date": report_date,
+                "targets": [{"name": t.get("name"), "employee_id": t.get("employee_id"), "phone_masked": _mask_phone(t.get("mobile")) if t.get("mobile") else None} for t in targets]}
+
+    from routes.whatsapp_service import send_whatsapp_text
+    results = []
+    for t in targets:
+        if not t.get("mobile"):
+            results.append({"employee_id": t.get("employee_id"), "name": t.get("name"), "success": False, "suppressed": False, "error": "no mobile number"})
+            continue
+        try:
+            res = await send_whatsapp_text(t["mobile"], msg)
+        except Exception as e:
+            res = {"success": False, "error": str(e)}
+        ok, sup = bool(res.get("success")), bool(res.get("suppressed"))
+        results.append({"employee_id": t.get("employee_id"), "name": t.get("name"), "phone_masked": _mask_phone(t["mobile"]),
+                        "success": ok, "suppressed": sup, "error": None if (ok or sup) else (res.get("error") or res.get("reason") or "send failed")})
+        await log_send(scheduler_key=NUDGE_KEY, status="ok" if (ok or sup) else "failed", recipient=t["mobile"],
+                       subject=f"Read-nudge escalation ({len(unread)} unread)",
+                       error="" if (ok or sup) else (res.get("error") or res.get("reason") or "send failed"))
+    sent_n = sum(1 for x in results if x["success"] or x["suppressed"])
+    await db[NUDGE_LOG_COL].update_one(
+        {"day_key": day_key},
+        {"$set": {"day_key": day_key,
+                  **({"escalation_done": True} if not force else {"escalation_manual_by": requested_by}),
+                  "escalation_reason": f"escalated {len(unread)} unread to {sent_n}",
+                  "escalation_at": now.isoformat(), "escalation_unread": unread, "escalation_results": results}},
+        upsert=True)
+    return {"receipts_active": True, "unread": unread, "message": msg, "report_date": report_date, "results": results,
+            "escalated_count": sent_n, "suppressed": any(x["suppressed"] for x in results)}
+
+
+@router.post("/nudge-escalation-now")
+async def nudge_escalation_now(request: Request, body: NudgeNowBody | None = None):
+    """Run (or preview with dry_run) the 21:00 unread escalation right now."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
+        raise HTTPException(403, "Only Tariq, Javeed or Super Admin can run the escalation.")
+    return await _run_nudge_escalation(force=True, dry_run=bool(body and body.dry_run), requested_by=actor.get("employee_id") or "")
+
+
+async def read_scorecard(days: int = 7) -> dict:
+    """pt.270 — Per-leader read discipline for the Daily Sales WhatsApp report over
+    the last `days` send-days: read? · read ON TIME (before the nudge hour on the
+    send day) · current on-time streak. Powers the Monday Weekly Stock Radar section."""
+    from routes.whatsapp_engati import latest_status_for_phone, real_receipts_count
+    sales_cfg = await get_scheduler("sales_report")
+    ncfg = await get_scheduler(NUDGE_KEY)
+    try:
+        cut_h, cut_m = [int(x) for x in (ncfg.get("fire_time_uae") or "19:00").split(":")]
+    except Exception:
+        cut_h, cut_m = 19, 0
+    now = _now_uae()
+    since_day = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+    fires = await db[FIRE_LOG_COLLECTION].find(
+        {"day_key": {"$gte": since_day}, "success": True}, {"_id": 0, "day_key": 1, "ran_at": 1}).sort("day_key", 1).to_list(60)
+    send_days = []
+    for i, f in enumerate(fires):
+        ran = f.get("ran_at")
+        if not ran:
+            continue
+        if getattr(ran, "tzinfo", None) is None:
+            ran = ran.replace(tzinfo=timezone.utc)
+        nxt = None
+        for g in fires[i + 1:]:
+            if g.get("ran_at"):
+                nxt = g["ran_at"] if getattr(g["ran_at"], "tzinfo", None) else g["ran_at"].replace(tzinfo=timezone.utc)
+                break
+        until = min(nxt, ran + timedelta(hours=24)) if nxt else ran + timedelta(hours=24)
+        d = datetime.strptime(f["day_key"], "%Y-%m-%d")
+        cutoff_utc = (d.replace(hour=cut_h, minute=cut_m, tzinfo=timezone.utc) - UAE_OFFSET)
+        send_days.append({"day_key": f["day_key"], "since": (ran - timedelta(minutes=5)).isoformat(),
+                          "until": until.isoformat(), "cutoff": cutoff_utc.isoformat()})
+    receipts_active = (await real_receipts_count(30)) > 0
+    recips = await _resolve_scoped_recipients(sales_cfg)
+    leaders = []
+    for rc in recips:
+        phone = rc.get("phone")
+        if not phone:
+            continue
+        per_day, read_n, on_time_n = [], 0, 0
+        for sd in send_days:
+            rec = await latest_status_for_phone(phone, sd["since"], sd["until"]) if receipts_active else None
+            st = (rec or {}).get("status") or "no_data"
+            at = (rec or {}).get("status_at")
+            is_read = st == "read"
+            on_time = bool(is_read and at and str(at) <= sd["cutoff"])
+            read_n += 1 if is_read else 0
+            on_time_n += 1 if on_time else 0
+            per_day.append({"day": _ddmmyyyy(sd["day_key"]), "status": st, "read": is_read, "on_time": on_time, "at": at})
+        streak = 0
+        for pdy in reversed(per_day):
+            if pdy["on_time"]:
+                streak += 1
+            else:
+                break
+        leaders.append({"name": rc.get("name") or "(recipient)", "employee_id": rc.get("employee_id"),
+                        "phone_masked": _mask_phone(phone), "scope": "All Branches" if not rc.get("branches") else ", ".join(rc["branches"]),
+                        "send_days": len(send_days), "read_days": read_n, "on_time_days": on_time_n, "streak": streak, "days": per_day})
+    leaders.sort(key=lambda l: (-l["on_time_days"], -l["read_days"], l["name"]))
+    return {"days_window": days, "send_days": [_ddmmyyyy(s["day_key"]) for s in send_days], "cutoff_hhmm": f"{cut_h:02d}:{cut_m:02d}",
+            "receipts_active": receipts_active, "leaders": leaders,
+            "generated_at": now.strftime("%d/%m/%Y %H:%M")}
+
+
+@router.get("/read-scorecard")
+async def read_scorecard_endpoint(request: Request, days: int = 7):
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    role = (actor.get("role") or "").lower()
+    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+        raise HTTPException(403, "Only leadership can view the read scorecard.")
+    return await read_scorecard(max(1, min(int(days or 7), 31)))
+
+
+def read_scorecard_html(sc: dict) -> str:
+    """Email-safe HTML block for the Weekly Stock Radar."""
+    if not sc.get("receipts_active"):
+        return ('<div style="color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px;font-size:12px">'
+                'No read data yet — the ConnectPanels delivery webhook isn\'t wired, so read receipts aren\'t flowing. '
+                'Once it is, this table shows who opened the Daily Sales report and how quickly.</div>')
+    leaders = sc.get("leaders") or []
+    if not leaders or not sc.get("send_days"):
+        return '<div style="color:#6B7280;font-size:12px">No Daily Sales sends in the last 7 days.</div>'
+    n = len(sc["send_days"])
+    rows = ""
+    for i, l in enumerate(leaders):
+        pct = int(round(100 * l["on_time_days"] / n)) if n else 0
+        color = "#15803D" if pct >= 80 else ("#B45309" if pct >= 50 else "#B91C1C")
+        streak = f"🔥 {l['streak']}" if l["streak"] >= 3 else (str(l["streak"]) if l["streak"] else "—")
+        dots = "".join(
+            f'<span title="{d["day"]} · {d["status"]}" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px;background:{"#22C55E" if d["on_time"] else ("#93C5FD" if d["read"] else "#E5E7EB")}"></span>'
+            for d in l["days"])
+        rows += (f'<tr style="background:{"#fff" if i % 2 == 0 else "#F8FAFC"}">'
+                 f'<td style="padding:6px 10px;border-bottom:1px solid #F1F5F9">{l["name"]}'
+                 + (f' <span style="color:#9CA3AF">#{l["employee_id"]}</span>' if l.get("employee_id") else "") + '</td>'
+                 f'<td style="padding:6px 10px;text-align:right;border-bottom:1px solid #F1F5F9;color:{color};font-weight:700">{l["on_time_days"]}/{n} ({pct}%)</td>'
+                 f'<td style="padding:6px 10px;text-align:right;border-bottom:1px solid #F1F5F9">{l["read_days"]}/{n}</td>'
+                 f'<td style="padding:6px 10px;text-align:right;border-bottom:1px solid #F1F5F9">{streak}</td>'
+                 f'<td style="padding:6px 10px;border-bottom:1px solid #F1F5F9;white-space:nowrap">{dots}</td></tr>')
+    return (f'<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;width:100%;max-width:640px">'
+            f'<thead><tr style="background:#0F766E;color:#fff">'
+            f'<th style="padding:7px 10px;text-align:left">Leader</th>'
+            f'<th style="padding:7px 10px;text-align:right">Read on time (by {sc.get("cutoff_hhmm", "19:00")})</th>'
+            f'<th style="padding:7px 10px;text-align:right">Read</th>'
+            f'<th style="padding:7px 10px;text-align:right">Streak</th>'
+            f'<th style="padding:7px 10px;text-align:left">Last {n} sends</th>'
+            f'</tr></thead><tbody>{rows}</tbody></table>'
+            f'<div style="color:#9CA3AF;font-size:11px;margin-top:4px">● green = read before {sc.get("cutoff_hhmm", "19:00")} UAE on the send day · ● blue = read later · ● grey = not read. Streak = consecutive send-days read on time.</div>')
 
 
 @router.post("/nudge-now")

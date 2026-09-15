@@ -579,6 +579,16 @@ function _esRenderSchedulers() {
           </div>
           <span style="color:#6B7280;font-weight:600">Recipients:</span>
           <div style="font-size:11px;color:#9CA3AF;font-style:italic">Auto: today's Daily Sales WhatsApp recipients still without a read receipt at nudge time.</div>
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">21:00 escalation:</span>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:#374151">
+              <input type="checkbox" id="es-esc-enabled-${s.key}" data-testid="es-esc-enabled" ${s.escalation_enabled !== false ? 'checked' : ''} /> On
+            </label>
+            <input id="es-esc-time-${s.key}" data-testid="es-esc-time" type="time" value="${s.escalation_time_uae || '21:00'}" style="width:110px;${inp}" />
+            <span style="font-size:11px;color:#6B7280">ping employee IDs</span>
+            <input id="es-esc-ids-${s.key}" data-testid="es-esc-ids" value="${(s.escalation_ids || ['107','007']).join(', ')}" placeholder="107, 007" style="${inp};width:160px" />
+            <span style="font-size:10px;color:#9CA3AF">WhatsApp to Tariq (#107) &amp; Javeed (#007) with the names still unread after the nudge — only when someone is still unread.</span>
+          </div>
         </div>
       `;
     } else if (isReport) {
@@ -658,7 +668,7 @@ function _esRenderSchedulers() {
                 ? '<button onclick="_esRunSalesReport()" data-testid="es-run-sales-report" style="margin-left:8px;padding:3px 10px;background:#059669;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run Now</button><button onclick="_esTestSalesReport()" data-testid="es-test-sales-report" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test to #</button><button onclick="_esCheckRecipients()" data-testid="es-check-recipients" style="margin-left:6px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Check recipients</button><button onclick="_esRunDeliveryAudit()" data-testid="es-run-delivery-audit" style="margin-left:6px;padding:3px 10px;background:#DC2626;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Run delivery check</button>'
                 : ''}
               ${s.key === 'sales_report_nudge'
-                ? '<button onclick="_esNudge(true)" data-testid="es-nudge-preview" style="margin-left:8px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview who\'d be nudged</button><button onclick="_esNudge(false)" data-testid="es-nudge-now" style="margin-left:6px;padding:3px 10px;background:#D97706;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Nudge now</button>'
+                ? '<button onclick="_esNudge(true)" data-testid="es-nudge-preview" style="margin-left:8px;padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview who\'d be nudged</button><button onclick="_esNudge(false)" data-testid="es-nudge-now" style="margin-left:6px;padding:3px 10px;background:#D97706;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Nudge now</button><button onclick="_esEscalation(true)" data-testid="es-esc-preview" style="margin-left:6px;padding:3px 10px;background:#7C3AED;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview escalation</button>'
                 : ''}
               ${s.key === 'document_expiry'
                 ? '<button onclick="_esRunDocExpiry()" data-testid="es-run-doc-expiry" style="margin-left:8px;padding:3px 10px;background:#0891B2;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Send test now</button>'
@@ -778,8 +788,16 @@ function _esTickNudgeLine(d) {
   else if (n.done) txt = 'Read nudge ran at ' + _esTickTime(n.ran_at) + ' · ' + (n.reason || '') + '.';
   else if (n.nudged_count) txt = n.nudged_count + ' leader(s) nudged manually · scheduled nudge at ' + (n.fire_time_uae || '19:00') + ' UAE.';
   else txt = 'Read nudge scheduled ' + (n.fire_time_uae || '19:00') + ' UAE for anyone still ' + (n.mode === 'not_delivered' ? 'undelivered' : 'unread') + '.';
+  const esc = n.escalation || {};
+  let escTxt = '';
+  if (n.enabled && esc.enabled) {
+    if (esc.done && esc.reason === 'all_read') escTxt = ' Escalation ' + esc.time_uae + ': everyone had read — nothing sent.';
+    else if (esc.done && esc.reason && esc.reason.indexOf('escalated') === 0) escTxt = ' Escalated ' + esc.unread_count + ' unread to #' + (esc.ids || []).join(', #') + ' at ' + _esTickTime(esc.at) + '.';
+    else if (esc.done) escTxt = ' Escalation skipped (' + (esc.reason || '').replace(/_/g, ' ') + ').';
+    else escTxt = ' Still-unread names go to #' + (esc.ids || []).join(', #') + ' at ' + (esc.time_uae || '21:00') + '.';
+  }
   return '<div data-testid="es-tick-nudge-line" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid #F1F5F9;font-size:10.5px;color:' + (n.enabled ? '#475569' : '#9CA3AF') + '">'
-    + '<span><i class="fas fa-bell" style="color:#D97706;margin-right:5px"></i>' + txt + '</span>'
+    + '<span><i class="fas fa-bell" style="color:#D97706;margin-right:5px"></i>' + txt + '<span data-testid="es-tick-esc-note">' + escTxt + '</span></span>'
     + (n.can_nudge && d.report_sent_at ? '<button onclick="_esNudge(false)" data-testid="es-tick-nudge-now" style="padding:3px 9px;border:1px solid #F59E0B;background:#FFFBEB;color:#92400E;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Nudge now</button>' : '')
     + '</div>';
 }
@@ -914,6 +932,13 @@ async function _esSaveSchedulers() {
     const nudgeMode = document.getElementById('es-nudge-mode-' + s.key);
     if (nudgeMsg) row.nudge_message = nudgeMsg.value.trim() || (s.nudge_message || '');
     if (nudgeMode) row.nudge_mode = nudgeMode.value;
+    // pt.270 — 21:00 escalation settings
+    const escOn = document.getElementById('es-esc-enabled-' + s.key);
+    const escTime = document.getElementById('es-esc-time-' + s.key);
+    const escIds = document.getElementById('es-esc-ids-' + s.key);
+    if (escOn) row.escalation_enabled = escOn.checked;
+    if (escTime && escTime.value) row.escalation_time_uae = escTime.value;
+    if (escIds) row.escalation_ids = escIds.value.split(',').map(x => x.trim()).filter(Boolean);
 
     // Multi-channel report schedulers carry channels + recipient targeting
     const emailCh = document.getElementById('es-ch-email-' + s.key);
@@ -1329,6 +1354,34 @@ async function _esNudge(dryRun) {
     if (!dryRun) _esLoadTickBoard(true);
   } catch (e) {
     if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Nudge failed: ' + e.message + '</span>';
+  }
+}
+
+// pt.270 — 21:00 escalation preview / run (dry run shows the exact message + who gets it)
+async function _esEscalation(dryRun) {
+  const box = document.getElementById('es-recip-status');
+  if (!dryRun && !window.confirm('Send the unread escalation to Tariq / Javeed NOW?')) return;
+  if (box) box.innerHTML = '<span style="color:#6B7280;font-size:12px">' + (dryRun ? 'Checking who is still unread…' : 'Sending escalation…') + '</span>';
+  try {
+    const r = await fetch(API + '/sales-report/nudge-escalation-now', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dry_run: !!dryRun }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error((d.detail && d.detail.message) || d.detail || 'HTTP ' + r.status);
+    let h = '<div data-testid="es-esc-result" style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
+    if (d.skipped) {
+      const why = { receipts_inactive: 'Delivery receipts aren\'t flowing yet, so we can\'t tell who has read the report.', report_not_sent: 'Today\'s Daily Sales report hasn\'t gone out yet.', nudge_not_run: 'The 19:00 nudge hasn\'t run today — the escalation only follows a nudge.', all_read: 'Everyone has read today\'s report — nothing to escalate. 🎉' }[d.reason] || (d.note || d.reason);
+      h += '<div style="font-size:12px;color:' + (d.reason === 'all_read' ? '#059669' : '#B45309') + ';background:' + (d.reason === 'all_read' ? '#ECFDF5' : '#FEF3C7') + ';border-radius:6px;padding:8px">' + (d.reason === 'all_read' ? '✓ ' : '⚠ Escalation skipped — ') + why + '</div>';
+    } else {
+      const who = (d.targets || d.results || []).map(function (t) { return t.name + (t.employee_id ? ' #' + t.employee_id : ''); }).join(', ') || '(no escalation recipients)';
+      h += '<div style="font-size:12px;font-weight:700;color:#0F172A;margin-bottom:6px">' + (dryRun ? 'Would escalate ' : (d.suppressed ? 'Preview mode — escalation for ' : 'Escalated ')) + (d.unread || []).length + ' unread leader(s) → ' + who + '</div>';
+      h += '<div style="font-size:11px;color:#475569;background:#F8FAFC;border-radius:6px;padding:8px;margin-bottom:6px"><b>Message:</b> ' + String(d.message || '').replace(/</g, '&lt;') + '</div>';
+      if (!dryRun) (d.results || []).forEach(function (x) { h += '<div style="font-size:11px">' + x.name + ': ' + (x.success ? '<span style="color:#059669">✔ sent</span>' : x.suppressed ? '<span style="color:#B45309">suppressed (preview pod)</span>' : '<span style="color:#DC2626">✗ ' + (x.error || 'failed') + '</span>') + '</div>'; });
+    }
+    h += '</div>';
+    if (box) box.innerHTML = h;
+    if (!dryRun) _esLoadTickBoard(true);
+  } catch (e) {
+    if (box) box.innerHTML = '<span style="color:#DC2626;font-size:12px">Escalation failed: ' + e.message + '</span>';
   }
 }
 
