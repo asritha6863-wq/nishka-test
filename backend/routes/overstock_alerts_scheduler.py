@@ -129,7 +129,7 @@ async def build_overstock_alerts(window_days: int = 30, top_n: int = 3, threshol
         top = rows[:top_n]
         did = str(meta.get("director_id") or "").strip()
         director = directors.get(did)
-        lines = [f"{i + 1}. {r['category'].title()} {r['gap']:+.0f}% (avg {_fmt_w(r['avg'], r['unit'])} vs proposal {_fmt_w(r['proposal'], r['unit'])})" for i, r in enumerate(top)]
+        lines = [f"{i + 1}. {r['category'].title()} — over by {abs(r['gap']):.0f}% (avg {_fmt_w(r['avg'], r['unit'])} vs proposal {_fmt_w(r['proposal'], r['unit'])})" for i, r in enumerate(top)]
         msg = (f"📦 Nishka Overstock check · {name} · {period}\n"
                f"Most overstocked vs proposal (weight):\n" + "\n".join(lines) +
                "\nPlease review the mix — Nishka One → Stock Turn → Heatmap.") if top else None
@@ -139,9 +139,9 @@ async def build_overstock_alerts(window_days: int = 30, top_n: int = 3, threshol
         for r in top:
             chain_rows.append({"branch": name, **r})
     chain_rows.sort(key=lambda r: r["gap"])
-    by_branch = [f"{b['branch']}: " + ", ".join(f"{r['category'].title()} {r['gap']:+.0f}%" for r in b["top"]) for b in branches_out if b["top"]]
+    by_branch = [f"{b['branch']}: " + ", ".join(f"{r['category'].title()} over by {abs(r['gap']):.0f}%" for r in b["top"]) for b in branches_out if b["top"]]
     summary = (f"📦 Nishka Overstock summary · all stores · {period}\n" + "\n".join(by_branch) +
-               (f"\nChain-wide worst: " + "; ".join(f"{r['category'].title()} @ {r['branch']} {r['gap']:+.0f}%" for r in chain_rows[:3]) if chain_rows else "") +
+               (f"\nChain-wide worst: " + "; ".join(f"{r['category'].title()} @ {r['branch']} over by {abs(r['gap']):.0f}%" for r in chain_rows[:3]) if chain_rows else "") +
                "\nDirectors have each received their store's list.") if by_branch else None
     return {"window_days": window_days, "period": period, "from_date": d_from, "to_date": d_to, "threshold": threshold, "top_n": top_n,
             "branches": branches_out, "summary": summary, "coo_recipients": await _users_by_role("coo"),
