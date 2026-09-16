@@ -1,0 +1,48 @@
+const TOKEN_KEY = 'nishka_proc_token';
+const USER_KEY = 'nishka_proc_user';
+
+export const API_BASE = window.location.origin;
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); },
+  getUser: () => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } },
+  setUser: (u) => localStorage.setItem(USER_KEY, JSON.stringify(u)),
+};
+
+export class ApiError extends Error {
+  constructor(status, detail, code) { super(detail || `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; }
+}
+
+let onUnauthorized = () => {};
+export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
+
+export async function api(path, { method = 'GET', body, raw = false, auth = true } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const tok = tokenStore.get();
+  if (auth && tok) headers['Authorization'] = `Bearer ${tok}`;
+  const res = await fetch(`${API_BASE}${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const fresh = res.headers.get('X-Refreshed-Token');
+  if (fresh) tokenStore.set(fresh);
+  if (res.status === 401 && auth) { onUnauthorized(); }
+  if (raw) return res;
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) {
+    const detail = (data && typeof data === 'object' && data.detail) ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : (typeof data === 'string' && data ? data : `Request failed (${res.status})`);
+    throw new ApiError(res.status, detail, data && data.code);
+  }
+  return data;
+}
+
+export const get = (p) => api(p);
+export const post = (p, body) => api(p, { method: 'POST', body: body ?? {} });
+export const put = (p, body) => api(p, { method: 'PUT', body });
+
+export async function openPdf(path) {
+  const { download_token } = await post('/api/auth/download-token', { path_prefix: '/api/procurement/' });
+  window.open(`${API_BASE}${path}?_tk=${encodeURIComponent(download_token)}`, '_blank', 'noopener');
+}

@@ -33,6 +33,8 @@ next-env.d.ts
 # Production builds
 /build
 dist/
+# pt.273 — the procurement portal build IS deployed (served by FastAPI on Render)
+!erp-procurement-frontend/dist/
 
 # Logs and debug files
 npm-debug.log*

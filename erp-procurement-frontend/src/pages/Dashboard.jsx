@@ -1,0 +1,87 @@
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Plus, ArrowUpRight } from 'lucide-react';
+import { get } from '../api';
+import { useAuth } from '../auth';
+import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge } from '../ui';
+import { money, fmtDateTime, actionLabel } from '../format';
+
+function Bars({ data }) {
+  const max = Math.max(...data.map((d) => d.value), 1);
+  if (!data.length) return <Empty title="No purchase orders yet" hint="Spend appears here once the first PO is issued." />;
+  return (
+    <div className="flex items-end gap-3 h-40 pt-2" data-testid="spend-bars">
+      {data.map((d) => (
+        <div key={d.month} className="flex-1 flex flex-col items-center gap-1 group">
+          <div className="text-[11px] num text-ink/60 opacity-0 group-hover:opacity-100 transition-opacity">{money(d.value).replace('AED ', '')}</div>
+          <div className="w-full rounded-t-lg bg-brand/85 group-hover:bg-brand-deep transition-colors" style={{ height: `${Math.max(6, (d.value / max) * 120)}px` }} />
+          <div className="text-[11px] font-bold text-ink/55">{d.month.slice(5)}/{d.month.slice(2, 4)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function Dashboard() {
+  const nav = useNavigate();
+  const { me } = useAuth();
+  const { data, loading } = useAsync(() => get('/api/procurement/dashboard'), []);
+  if (loading) return <Spinner />;
+  const d = data || {};
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return (
+    <>
+      <PageHeader eyebrow="Overview" title={`${greet}, ${(me?.name || '').split(' ')[0]}`} sub={`${d.open_prs || 0} open requisitions · ${d.inbox_count || 0} item(s) waiting for you`}
+        actions={<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="dash-new-pr"><Plus size={16} /> New requisition</button>} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3 mb-6">
+        <Stat label="Awaiting approval" value={d.pending_approval || 0} tone="brand" sub="requisitions in the chain" onClick={() => nav('/approvals')} testId="stat-pending" />
+        <Stat label="Open POs" value={d.open_pos?.n || 0} tone="sky" sub={money(d.open_pos?.value)} onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-open-pos" />
+        <Stat label="Overdue deliveries" value={d.overdue_deliveries || 0} tone={d.overdue_deliveries ? 'rust' : 'ink'} sub="past expected date" onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-overdue" />
+        <Stat label="Invoices to approve" value={d.invoices_pending?.n || 0} tone={d.invoices_pending?.mismatch ? 'amber' : 'moss'} sub={`${d.invoices_pending?.mismatch || 0} with mismatches`} onClick={() => nav('/invoices?status=matched,mismatch')} testId="stat-invoices" />
+        <Stat label="Approved, unpaid" value={money(d.invoices_unpaid?.value).replace('AED ', '')} tone="ink" sub={`${d.invoices_unpaid?.n || 0} invoice(s) · AED`} onClick={() => nav('/invoices?status=approved')} testId="stat-unpaid" />
+        <Stat label="Your inbox" value={d.inbox_count || 0} tone="moss" sub="actions waiting" onClick={() => nav('/approvals')} testId="stat-inbox" />
+      </div>
+      <div className="grid lg:grid-cols-3 gap-4">
+        <Card title="Spend by month (POs)" className="lg:col-span-2 rise rise-1" testId="card-spend"><Bars data={d.spend_by_month || []} /></Card>
+        <Card title="Top suppliers" className="rise rise-2" testId="card-suppliers">
+          {!d.top_suppliers?.length ? <Empty title="No supplier spend yet" /> : (
+            <ul className="divide-y divide-ink/[0.06]">
+              {d.top_suppliers.map((s, i) => (
+                <li key={s.name} className="flex items-center gap-3 py-2.5">
+                  <span className="w-6 h-6 rounded-lg bg-paper-2 text-[11px] font-extrabold flex items-center justify-center">{i + 1}</span>
+                  <span className="flex-1 font-semibold truncate">{s.name}</span>
+                  <span className="num text-[12.5px] text-ink/70">{money(s.value)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title="Requisition value by store" className="rise rise-2" testId="card-branches">
+          {!d.by_branch?.length ? <Empty title="No requisitions yet" /> : (
+            <ul className="space-y-2">
+              {d.by_branch.map((b) => { const max = d.by_branch[0].value || 1; return (
+                <li key={b.branch}>
+                  <div className="flex justify-between text-[12.5px]"><span className="font-bold">{b.branch}</span><span className="num text-ink/60">{money(b.value)} · {b.n}</span></div>
+                  <div className="h-1.5 rounded-full bg-paper-2 mt-1"><div className="h-full rounded-full bg-ink" style={{ width: `${(b.value / max) * 100}%` }} /></div>
+                </li>); })}
+            </ul>
+          )}
+        </Card>
+        <Card title="Recent activity" className="lg:col-span-2 rise rise-3" testId="card-activity" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/audit')}>All activity <ArrowUpRight size={14} /></button>}>
+          {!d.recent?.length ? <Empty title="No activity yet" /> : (
+            <ul className="divide-y divide-ink/[0.06]">
+              {d.recent.map((a) => (
+                <li key={a.audit_id} className="flex items-start gap-3 py-2.5 text-[13px]">
+                  <Badge status={a.entity_type} className="mt-0.5 !bg-paper-2 !text-ink/60 uppercase">{a.entity_type.replace(/_/g, ' ')}</Badge>
+                  <div className="flex-1 min-w-0"><span className="font-bold">{actionLabel(a.action)}</span> {a.number && <span className="num text-ink/70">{a.number}</span>} <span className="text-ink/55">{a.note}</span></div>
+                  <div className="text-[11.5px] text-ink/45 whitespace-nowrap">{a.by?.name?.split(' ')[0]} · {fmtDateTime(a.at)}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,148 @@
+import React, { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare } from 'lucide-react';
+import { get, post, openPdf } from '../api';
+import { useAuth } from '../auth';
+import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
+import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+
+export default function PurchaseOrderDetail() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const toast = useToast();
+  const { caps } = useAuth();
+  const { data: po, loading, reload } = useAsync(() => get(`/api/procurement/purchase-orders/${id}`), [id]);
+  const [modal, setModal] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {} });
+  const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
+  const [err, setErr] = useState('');
+
+  const act = async (path, body, ok) => {
+    setBusy(true); setErr('');
+    try { const r = await post(path, body); toast(ok, 'success'); setModal(null); setNote(''); await reload(); return r; }
+    catch (e) { setErr(e.detail || 'Action failed'); toast(e.detail || 'Action failed', 'error'); } finally { setBusy(false); }
+  };
+
+  if (loading) return <Spinner />;
+  if (!po) return <Notice tone="error">Purchase order not found.</Notice>;
+  const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
+  const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
+  const openGrn = () => { setErr(''); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const openInv = () => { setErr(''); setInv({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { qty: invoiceable(l), unit_price: l.unit_price }])) }); setModal('invoice'); };
+  const invSubtotal = Object.values(inv.lines).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_price || 0), 0);
+
+  return (
+    <>
+      <PageHeader eyebrow={`Purchase order · ${po.branch}`} title={<span className="num">{po.number}</span>} sub={<span className="flex items-center gap-2"><Badge status={po.status} /> <span>{po.supplier?.name} · from <span className="num">{po.pr_number}</span></span></span>}
+        actions={<>
+          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> PDF</button>
+          {po.status === 'draft' && caps.procurement && <button className="btn-primary" onClick={() => act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`)} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
+          {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
+          {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
+          {['received', 'partially_received'].includes(po.status) && caps.procurement && <button className="btn-ghost" onClick={() => setModal('close')} data-testid="po-close-btn"><CheckSquare size={15} /> Close PO</button>}
+          {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
+        </>} />
+
+      <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
+        <div className="space-y-4">
+          <Card title="Lines" pad={false} className="rise" testId="po-lines">
+            <Table testId="po-lines-table" rows={po.lines} rowKey={(l) => l.line_id} cols={[
+              { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
+              { h: 'Description', render: (l) => <span className="font-semibold">{l.description}</span> },
+              { h: 'Ordered', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
+              { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
+              { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
+              { h: 'Unit price', right: true, render: (l) => money(l.unit_price) },
+              { h: 'Total', right: true, render: (l) => <b>{money(l.total)}</b> },
+            ]} />
+            <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
+              <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal</span><span className="num w-32 text-right">{money(po.subtotal)}</span></div>
+              <div className="flex justify-end gap-6"><span className="text-ink/55">VAT {po.vat_pct}%</span><span className="num w-32 text-right">{money(po.vat_amount)}</span></div>
+              <div className="flex justify-end gap-6 font-extrabold text-base"><span>Total</span><span className="num w-32 text-right" data-testid="po-total">{money(po.total)}</span></div>
+            </div>
+          </Card>
+          <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
+            <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
+              { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> },
+              { h: 'Received', render: (g) => fmtDateTime(g.received_at) },
+              { h: 'By', render: (g) => g.received_by?.name },
+              { h: 'Delivery note', key: 'delivery_note_no' },
+              { h: 'Units', right: true, render: (g) => qty(g.lines.reduce((s, l) => s + l.received_qty, 0)) },
+              { h: 'Value', right: true, render: (g) => money(g.total_value) },
+            ]} />
+          </Card>
+          <Card title={`Supplier invoices · ${po.invoices.length}`} pad={false} className="rise rise-2" testId="po-invoices">
+            <Table testId="po-inv-table" rows={po.invoices} rowKey={(i) => i.inv_id} onRow={(i) => nav(`/invoices/${i.inv_id}`)} empty={<Empty title="No invoices recorded" />} cols={[
+              { h: 'Invoice', render: (i) => <><span className="num font-bold">{i.supplier_invoice_no}</span> <span className="text-[11px] text-ink/40 num">{i.number}</span></> },
+              { h: 'Date', render: (i) => fmtDate(i.invoice_date) },
+              { h: '3-way match', render: (i) => <Badge status={i.status}>{i.status === 'matched' ? 'matched' : i.status === 'mismatch' ? `${i.match?.issues?.length} issue(s)` : i.status}</Badge> },
+              { h: 'Total', right: true, render: (i) => money(i.total) },
+            ]} />
+          </Card>
+        </div>
+        <div className="space-y-4">
+          <Card title="Supplier" className="rise rise-1" testId="po-supplier">
+            <div className="font-bold text-[15px]">{po.supplier?.name}</div>
+            <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email && <div>{po.supplier.email}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
+          </Card>
+          <Card title="Details" className="rise rise-2" testId="po-details">
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Payment terms', po.payment_terms || '—'], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
+            {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
+          </Card>
+          <Card title="Timeline" className="rise rise-3" testId="po-timeline">
+            <ul className="space-y-2 text-[12.5px]">{[...(po.history || [])].reverse().map((h, i) => (
+              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/_/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+          </Card>
+        </div>
+      </div>
+
+      <Modal open={modal === 'close' || modal === 'cancel'} onClose={() => setModal(null)} width="max-w-md" title={modal === 'close' ? 'Close purchase order' : 'Cancel purchase order'} testId="po-action-modal">
+        {modal === 'cancel' && <Notice tone="warn">The requisition goes back to “Approved” so a new PO can be raised.</Notice>}
+        <Field label={modal === 'close' ? 'Note (optional)' : 'Reason'} className="mt-3"><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="po-action-note" autoFocus /></Field>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className={modal === 'close' ? 'btn-dark' : 'btn-danger'} disabled={busy || (modal === 'cancel' && !note.trim())} data-testid="po-action-confirm" onClick={() => act(`/api/procurement/purchase-orders/${id}/${modal}`, { note }, modal === 'close' ? 'Purchase order closed' : 'Purchase order cancelled')}>Confirm</button></div>
+      </Modal>
+
+      <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`Goods receipt · ${po.number}`} testId="grn-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="grn-error">{err}</Notice></div>}
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="Delivery note no."><Input value={grn.delivery_note_no} onChange={(e) => setGrn({ ...grn, delivery_note_no: e.target.value })} data-testid="grn-dn" /></Field>
+          <Field label="Received on"><Input type="date" value={grn.received_at} onChange={(e) => setGrn({ ...grn, received_at: e.target.value })} data-testid="grn-date" /></Field>
+          <Field label="Notes"><Input value={grn.notes} onChange={(e) => setGrn({ ...grn, notes: e.target.value })} /></Field>
+        </div>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Ordered</th><th className="th text-right">Already in</th><th className="th text-right">Receive now</th><th className="th text-right">Rejected</th><th className="th">Remarks</th></tr></thead>
+          <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td font-semibold">{l.description}</td><td className="td text-right num">{qty(l.qty)}</td><td className="td text-right num text-ink/50">{qty(l.received_qty)}</td>
+            <td className="td text-right"><Input type="number" min="0" max={remaining(l)} step="any" className="w-24 ml-auto text-right" value={grn.lines[l.line_id]?.received_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], received_qty: e.target.value } } })} data-testid={`grn-qty-${l.line_id}`} /></td>
+            <td className="td text-right"><Input type="number" min="0" step="any" className="w-20 ml-auto text-right" value={grn.lines[l.line_id]?.rejected_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], rejected_qty: e.target.value } } })} /></td>
+            <td className="td"><Input value={grn.lines[l.line_id]?.remarks ?? ''} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], remarks: e.target.value } } })} /></td></tr>))}</tbody></table></div>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => act(`/api/procurement/purchase-orders/${id}/grn`, { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) }, 'Goods receipt posted — stock updated')}><PackageCheck size={15} /> Post GRN</button></div>
+      </Modal>
+
+      <Modal open={modal === 'invoice'} onClose={() => setModal(null)} title={`Record supplier invoice · ${po.number}`} testId="invoice-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="invoice-error">{err}</Notice></div>}
+        <Notice tone="info">The invoice is matched three ways on save: quantities against goods received (GRN), prices against the PO (±{po.vat_pct != null ? '' : ''}tolerance in Settings), and VAT against the PO rate.</Notice>
+        <div className="grid sm:grid-cols-3 gap-3 mt-4">
+          <Field label="Supplier invoice no."><Input value={inv.supplier_invoice_no} onChange={(e) => setInv({ ...inv, supplier_invoice_no: e.target.value })} data-testid="inv-number" autoFocus /></Field>
+          <Field label="Invoice date"><Input type="date" value={inv.invoice_date} onChange={(e) => setInv({ ...inv, invoice_date: e.target.value })} data-testid="inv-date" /></Field>
+          <Field label="Due date"><Input type="date" value={inv.due_date} onChange={(e) => setInv({ ...inv, due_date: e.target.value })} data-testid="inv-due" /></Field>
+        </div>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Received</th><th className="th text-right">Un-invoiced</th><th className="th text-right">Invoice qty</th><th className="th text-right">Unit price</th><th className="th text-right">Total</th></tr></thead>
+          <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td font-semibold">{l.description}<div className="text-[11px] text-ink/45">PO price {money(l.unit_price)}</div></td><td className="td text-right num">{qty(l.received_qty)}</td><td className="td text-right num text-ink/50">{qty(invoiceable(l))}</td>
+            <td className="td text-right"><Input type="number" min="0" step="any" className="w-24 ml-auto text-right" value={inv.lines[l.line_id]?.qty ?? 0} onChange={(e) => setInv({ ...inv, lines: { ...inv.lines, [l.line_id]: { ...inv.lines[l.line_id], qty: e.target.value } } })} data-testid={`inv-qty-${l.line_id}`} /></td>
+            <td className="td text-right"><Input type="number" min="0" step="any" className="w-28 ml-auto text-right" value={inv.lines[l.line_id]?.unit_price ?? 0} onChange={(e) => setInv({ ...inv, lines: { ...inv.lines, [l.line_id]: { ...inv.lines[l.line_id], unit_price: e.target.value } } })} data-testid={`inv-price-${l.line_id}`} /></td>
+            <td className="td text-right num">{money(Number(inv.lines[l.line_id]?.qty || 0) * Number(inv.lines[l.line_id]?.unit_price || 0))}</td></tr>))}</tbody></table></div>
+        <div className="grid sm:grid-cols-3 gap-3 mt-3 items-end">
+          <Field label={`VAT amount (blank = ${po.vat_pct}% auto)`}><Input type="number" step="any" value={inv.vat_amount} onChange={(e) => setInv({ ...inv, vat_amount: e.target.value })} placeholder={money(invSubtotal * po.vat_pct / 100)} data-testid="inv-vat" /></Field>
+          <Field label="Notes"><Input value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} /></Field>
+          <div className="text-right text-[13px]"><div className="text-ink/50">Subtotal</div><div className="num font-extrabold text-lg">{money(invSubtotal)}</div></div>
+        </div>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-dark" disabled={busy || !inv.supplier_invoice_no.trim()} data-testid="inv-save" onClick={async () => { const r = await act(`/api/procurement/purchase-orders/${id}/invoices`, { supplier_invoice_no: inv.supplier_invoice_no, invoice_date: inv.invoice_date || null, due_date: inv.due_date || null, vat_amount: inv.vat_amount === '' ? null : Number(inv.vat_amount), notes: inv.notes, lines: po.lines.filter((l) => Number(inv.lines[l.line_id]?.qty || 0) > 0).map((l) => ({ line_id: l.line_id, qty: Number(inv.lines[l.line_id].qty), unit_price: Number(inv.lines[l.line_id].unit_price || 0) })) }, 'Invoice recorded and matched'); if (r?.inv_id) nav(`/invoices/${r.inv_id}`); }}><Receipt size={15} /> Save & match</button></div>
+      </Modal>
+    </>
+  );
+}

@@ -1,0 +1,117 @@
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, NavLink, useLocation } from 'react-router-dom';
+import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu } from 'lucide-react';
+import { useAuth } from './auth';
+import { get } from './api';
+import { Spinner } from './ui';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import Approvals from './pages/Approvals';
+import Requisitions from './pages/Requisitions';
+import RequisitionForm from './pages/RequisitionForm';
+import RequisitionDetail from './pages/RequisitionDetail';
+import Suppliers from './pages/Suppliers';
+import PurchaseOrders from './pages/PurchaseOrders';
+import PurchaseOrderDetail from './pages/PurchaseOrderDetail';
+import Grns from './pages/Grns';
+import Invoices from './pages/Invoices';
+import InvoiceDetail from './pages/InvoiceDetail';
+import Inventory from './pages/Inventory';
+import Settings from './pages/Settings';
+import ErpGuide from './pages/ErpGuide';
+import Audit from './pages/Audit';
+
+const NAV = [
+  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
+  { to: '/requisitions', label: 'Requisitions', icon: ClipboardList },
+  { to: '/purchase-orders', label: 'Purchase Orders', icon: FileText },
+  { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
+  { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
+  { to: '/suppliers', label: 'Suppliers', icon: Building2 },
+  { to: '/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/audit', label: 'Audit Trail', icon: History },
+  { to: '/erp-guide', label: 'JewelStep API Guide', icon: BookOpen },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'procurement', 'finance'] },
+];
+
+function Sidebar({ inboxCount, open, onClose }) {
+  const { me, caps, logout } = useAuth();
+  const roleTags = ['admin', 'coo', 'finance', 'procurement'].filter((c) => caps[c]);
+  return (
+    <aside className={`fixed inset-y-0 left-0 z-40 w-[248px] bg-ink text-white flex flex-col transition-transform lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`} data-testid="sidebar">
+      <div className="px-5 pt-6 pb-4 border-b border-white/10">
+        <div className="flex items-center gap-3">
+          <img src="/api/portal-assets/img/nishka-icon-512.png" alt="" className="w-9 h-9 rounded-xl" />
+          <div>
+            <div className="font-extrabold tracking-tight leading-tight">Nishka Procurement</div>
+            <div className="text-[11px] text-white/45 tracking-wide">Nishka One · ERP</div>
+          </div>
+        </div>
+      </div>
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
+        {NAV.filter((n) => !n.caps || n.caps.some((c) => caps[c])).map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end} onClick={onClose} data-testid={`nav-${n.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+            className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${isActive ? 'bg-brand text-white shadow-[0_8px_20px_-8px_rgba(192,67,101,.9)]' : 'text-white/65 hover:bg-white/[0.07] hover:text-white'}`}>
+            <n.icon size={17} /><span className="flex-1">{n.label}</span>
+            {n.badge && inboxCount > 0 && <span className="text-[10.5px] font-extrabold bg-white text-brand-deep rounded-full px-1.5 py-0.5 min-w-[20px] text-center" data-testid="nav-inbox-count">{inboxCount}</span>}
+          </NavLink>
+        ))}
+      </nav>
+      <div className="px-4 py-4 border-t border-white/10">
+        <div className="text-[13px] font-bold truncate" data-testid="sidebar-user-name">{me?.name || '—'}</div>
+        <div className="text-[11px] text-white/45 truncate">{me?.employee_id} · {(me?.role || '').replace(/_/g, ' ')} {me?.branch_id ? `· ${me.branch_id}` : ''}</div>
+        <div className="flex flex-wrap gap-1 mt-2">
+          {roleTags.map((t) => <span key={t} className="pill bg-white/10 text-white/80 uppercase" data-testid={`cap-${t}`}>{t}</span>)}
+          {!roleTags.length && <span className="pill bg-white/10 text-white/80 uppercase">requester</span>}
+        </div>
+        <button onClick={() => logout()} className="mt-3 flex items-center gap-2 text-[12.5px] text-white/60 hover:text-white" data-testid="logout-btn"><LogOut size={14} /> Sign out</button>
+      </div>
+    </aside>
+  );
+}
+
+function Shell() {
+  const [inboxCount, setInboxCount] = useState(0);
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { get('/api/procurement/approvals/inbox').then((d) => setInboxCount(d.count || 0)).catch(() => {}); }, [loc.pathname]);
+  return (
+    <div className="min-h-full lg:pl-[248px]">
+      <Sidebar inboxCount={inboxCount} open={open} onClose={() => setOpen(false)} />
+      {open && <div className="fixed inset-0 z-30 bg-ink/40 lg:hidden" onClick={() => setOpen(false)} />}
+      <div className="lg:hidden sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-paper/90 backdrop-blur border-b border-ink/10">
+        <button onClick={() => setOpen(true)} className="p-2 rounded-lg hover:bg-ink/5" data-testid="menu-btn"><Menu size={20} /></button>
+        <span className="font-extrabold">Nishka Procurement</span>
+      </div>
+      <main className="px-5 sm:px-8 py-7 max-w-[1400px]">
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/approvals" element={<Approvals />} />
+          <Route path="/requisitions" element={<Requisitions />} />
+          <Route path="/requisitions/new" element={<RequisitionForm />} />
+          <Route path="/requisitions/:id/edit" element={<RequisitionForm />} />
+          <Route path="/requisitions/:id" element={<RequisitionDetail />} />
+          <Route path="/purchase-orders" element={<PurchaseOrders />} />
+          <Route path="/purchase-orders/:id" element={<PurchaseOrderDetail />} />
+          <Route path="/grns" element={<Grns />} />
+          <Route path="/invoices" element={<Invoices />} />
+          <Route path="/invoices/:id" element={<InvoiceDetail />} />
+          <Route path="/suppliers" element={<Suppliers />} />
+          <Route path="/inventory" element={<Inventory />} />
+          <Route path="/audit" element={<Audit />} />
+          <Route path="/erp-guide" element={<ErpGuide />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  const { user, me, loading } = useAuth();
+  if (loading) return <div className="h-full flex items-center justify-center"><Spinner label="Signing you in…" /></div>;
+  if (!user || !me) return <Login />;
+  return <Shell />;
+}

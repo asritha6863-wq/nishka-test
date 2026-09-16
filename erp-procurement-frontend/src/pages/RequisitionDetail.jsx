@@ -1,0 +1,186 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight } from 'lucide-react';
+import { get, post } from '../api';
+import { useAuth } from '../auth';
+import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
+import { money, fmtDate, fmtDateTime, qty, PRIORITY } from '../format';
+
+const STAGES = ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'];
+
+function Chain({ pr }) {
+  const stages = STAGES.filter((s) => s !== 'pending_coo' || pr.needs_coo || pr.approvals.some((a) => a.stage === 'pending_coo'));
+  const idx = pr.status === 'draft' ? -1 : stages.indexOf(pr.status);
+  const lastReturn = pr.approvals.map((a) => a.action).lastIndexOf('returned');
+  const live = pr.approvals.slice(lastReturn + 1);
+  const done = (s) => live.some((a) => a.stage === s && a.action === 'approved') || ['approved', 'po_created', 'closed'].includes(pr.status);
+  const labels = { pending_procurement: 'Procurement', pending_finance: 'Finance HOD', pending_coo: 'COO', approved: 'Approved' };
+  return (
+    <ol className="flex items-center gap-2 flex-wrap" data-testid="approval-chain">
+      <li className={`pill ${pr.status === 'draft' ? 'bg-ink text-white' : 'bg-moss-soft text-moss'}`}>Requester</li>
+      {stages.map((s, i) => (
+        <React.Fragment key={s}>
+          <ArrowRight size={14} className="text-ink/30" />
+          <li className={`pill ${done(s) ? 'bg-moss-soft text-moss' : i === idx ? 'bg-brand text-white' : 'bg-ink/5 text-ink/45'}`} data-testid={`chain-${s}`}>{labels[s]}</li>
+        </React.Fragment>
+      ))}
+      {['rejected', 'cancelled'].includes(pr.status) && <><ArrowRight size={14} className="text-ink/30" /><li className="pill bg-rust-soft text-rust">{pr.status}</li></>}
+    </ol>
+  );
+}
+
+export default function RequisitionDetail() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const toast = useToast();
+  const { caps } = useAuth();
+  const { data: pr, loading, reload } = useAsync(() => get(`/api/procurement/requisitions/${id}`), [id]);
+  const [modal, setModal] = useState(null); // approve|reject|return|cancel|quote|convert|select
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
+  const [quote, setQuote] = useState({ supplier_id: '', quote_ref: '', quote_date: '', valid_until: '', delivery_days: '', payment_terms: '', notes: '', lines: {} });
+  const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '' });
+  const [compare, setCompare] = useState(null);
+
+  useEffect(() => { if (modal === 'quote' || modal === 'convert') get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers)); }, [modal]);
+  useEffect(() => { if (pr?.quotations?.length) get(`/api/procurement/requisitions/${id}/quotations/compare`).then(setCompare).catch(() => {}); else setCompare(null); }, [pr, id]);
+
+  const act = async (path, body = {}, ok) => {
+    setBusy(true);
+    try { await post(path, body); toast(ok, 'success'); setModal(null); setNote(''); await reload(); }
+    catch (e) { toast(e.detail || 'Action failed', 'error'); } finally { setBusy(false); }
+  };
+
+  if (loading) return <Spinner />;
+  if (!pr) return <Notice tone="error">Requisition not found.</Notice>;
+  const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (pr.status === 'pending_procurement' && caps.procurement);
+  const canQuote = caps.procurement && ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status);
+  const canConvert = caps.procurement && pr.status === 'approved';
+  const canCancel = ['draft', 'pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
+
+  return (
+    <>
+      <PageHeader eyebrow={`Requisition · ${pr.branch}`} title={<span className="num">{pr.number}</span>} sub={<Chain pr={pr} />}
+        actions={<>
+          {pr.status === 'draft' && pr.is_owner && <button className="btn-primary" onClick={() => act(`/api/procurement/requisitions/${id}/submit`, {}, 'Submitted for procurement review')} data-testid="pr-submit-btn"><Send size={15} /> Submit</button>}
+          {editable && <button className="btn-ghost" onClick={() => nav(`/requisitions/${id}/edit`)} data-testid="pr-edit-btn"><Pencil size={15} /> Edit</button>}
+          {pr.can_act && <>
+            <button className="btn-success" onClick={() => setModal('approve')} data-testid="pr-approve-btn"><Check size={15} /> Approve</button>
+            <button className="btn-ghost" onClick={() => setModal('return')} data-testid="pr-return-btn"><Undo2 size={15} /> Return</button>
+            <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
+          </>}
+          {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, l.est_unit_price || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
+          {canConvert && <button className="btn-dark" onClick={() => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); }} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
+          {pr.po_id && <button className="btn-dark" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-open-po-btn"><FileText size={15} /> Open {pr.po_number}</button>}
+          {canCancel && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="pr-cancel-btn"><Ban size={15} /> Cancel</button>}
+        </>} />
+
+      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">This requisition is waiting for <b>{pr.stage_label}</b> — that's you. {pr.status === 'pending_procurement' && 'Record supplier quotations, pick the best one, then approve to forward to Finance.'}{pr.status === 'pending_finance' && pr.needs_coo && ` After you, COO approval is required (above AED ${Number(pr.est_total).toLocaleString()} threshold).`}</Notice></div>}
+      {pr.status === 'draft' && pr.approvals.some((a) => a.action === 'returned') && <div className="mb-4"><Notice tone="warn" testId="pr-returned-note">Returned by {pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].by.name}: “{pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].note}”. Edit and re-submit.</Notice></div>}
+
+      <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
+        <div className="space-y-4">
+          <Card title="Lines" pad={false} className="rise" testId="pr-lines">
+            <Table testId="pr-lines-table" rows={pr.lines} rowKey={(l) => l.line_id} cols={[
+              { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
+              { h: 'Description', render: (l) => <span className="font-semibold">{l.description}</span> },
+              { h: 'Qty', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
+              { h: 'Unit price', right: true, render: (l) => money(l.est_unit_price) },
+              { h: 'Total', right: true, render: (l) => <b>{money(l.est_total)}</b> },
+            ]} />
+            <div className="flex justify-end px-4 py-3 border-t border-ink/[0.06] text-[13px]"><span className="text-ink/55 mr-4">Estimated total</span><span className="num font-extrabold text-lg" data-testid="pr-total">{money(pr.est_total)}</span></div>
+          </Card>
+
+          <Card title={`Quotations · ${pr.quotations.length}`} className="rise rise-1" testId="pr-quotations">
+            {!pr.quotations.length ? <Empty title="No quotations recorded" hint={caps.procurement ? 'Record at least two supplier quotes to compare before approving.' : 'Procurement will attach supplier quotations here.'} /> : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[13px]" data-testid="quote-compare">
+                    <thead><tr><th className="th">Line</th><th className="th text-right">Qty</th>{compare?.quotes?.map((q) => <th key={q.quote_id} className="th text-right">{q.supplier_name}{q.is_selected && <Trophy size={12} className="inline ml-1 text-amber" />}</th>)}</tr></thead>
+                    <tbody>
+                      {compare?.matrix?.map((m) => (
+                        <tr key={m.line_id}><td className="td font-semibold">{m.description}</td><td className="td text-right num">{qty(m.qty)}</td>
+                          {m.cells.map((c) => <td key={c.quote_id} className={`td text-right num ${c.is_lowest ? 'text-moss font-bold' : ''}`}>{c.unit_price == null ? <span className="text-ink/30">—</span> : money(c.unit_price)}</td>)}</tr>
+                      ))}
+                      <tr className="bg-paper/60"><td className="td font-extrabold">Total incl. VAT</td><td className="td" />
+                        {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>
+                      <tr><td className="td text-ink/55">Delivery · terms</td><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right text-[12px] text-ink/60">{q.delivery_days ?? '—'} days · {q.payment_terms || '—'}</td>)}</tr>
+                      {caps.procurement && !pr.po_id && ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status) && (
+                        <tr><td className="td" /><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right">{q.is_selected ? <span className="pill bg-amber-soft text-amber">Selected</span> : <button className="btn-ghost btn-sm" onClick={() => act(`/api/procurement/quotations/${q.quote_id}/select`, {}, `${q.supplier_name} selected — requisition re-priced`)} data-testid={`select-quote-${q.quote_id}`}>Select</button>}</td>)}</tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {pr.selected_supplier_name && <div className="mt-3 text-[12.5px] text-ink/60">Selected supplier: <b className="text-ink">{pr.selected_supplier_name}</b> — requisition lines were re-priced from this quote.</div>}
+              </>
+            )}
+          </Card>
+
+          <Card title="Approval history" className="rise rise-2" testId="pr-approvals">
+            {!pr.approvals.length ? <div className="text-[13px] text-ink/50">No decisions yet.</div> : (
+              <ul className="space-y-2">{pr.approvals.map((a, i) => (
+                <li key={i} className="flex items-start gap-3 text-[13px]" data-testid={`approval-${a.action}`}>
+                  <Badge status={a.action === 'approved' ? 'approved' : a.action === 'rejected' ? 'rejected' : 'draft'}>{a.action}</Badge>
+                  <div className="flex-1"><b>{a.stage_label}</b> by {a.by.name} <span className="text-ink/45">· {fmtDateTime(a.at)}</span>{a.note && <div className="text-ink/65 mt-0.5">“{a.note}”</div>}</div>
+                </li>))}</ul>
+            )}
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          <Card title="Details" className="rise rise-1" testId="pr-details">
+            <dl className="text-[13px] space-y-2.5">
+              {[['Status', <Badge status={pr.status} />], ['Requested by', pr.requested_by.name], ['Department', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['COO approval', pr.needs_coo ? 'Required (above threshold)' : 'Not required']].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
+            </dl>
+            {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}
+          </Card>
+          <Card title="Timeline" className="rise rise-2" testId="pr-timeline">
+            <ul className="space-y-2 text-[12.5px]">{[...pr.history].reverse().map((h, i) => (
+              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+          </Card>
+        </div>
+      </div>
+
+      <Modal open={['approve', 'reject', 'return', 'cancel'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition' }[modal] || ''} testId="pr-action-modal">
+        <Field label={modal === 'approve' ? 'Note (optional)' : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus /></Field>
+        <div className="flex justify-end gap-2 mt-4">
+          <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className={modal === 'approve' ? 'btn-success' : 'btn-danger'} disabled={busy || (modal !== 'approve' && !note.trim())} data-testid="pr-action-confirm"
+            onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled' }[modal])}>Confirm</button>
+        </div>
+      </Modal>
+
+      <Modal open={modal === 'quote'} onClose={() => setModal(null)} title="Record supplier quotation" testId="quote-modal">
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Supplier"><Select value={quote.supplier_id} onChange={(e) => setQuote({ ...quote, supplier_id: e.target.value })} data-testid="quote-supplier"><option value="">Select…</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
+          <Field label="Quote reference"><Input value={quote.quote_ref} onChange={(e) => setQuote({ ...quote, quote_ref: e.target.value })} data-testid="quote-ref" /></Field>
+          <Field label="Quote date"><Input type="date" value={quote.quote_date} onChange={(e) => setQuote({ ...quote, quote_date: e.target.value })} /></Field>
+          <Field label="Valid until"><Input type="date" value={quote.valid_until} onChange={(e) => setQuote({ ...quote, valid_until: e.target.value })} /></Field>
+          <Field label="Delivery (days)"><Input type="number" value={quote.delivery_days} onChange={(e) => setQuote({ ...quote, delivery_days: e.target.value })} data-testid="quote-delivery" /></Field>
+          <Field label="Payment terms"><Input value={quote.payment_terms} onChange={(e) => setQuote({ ...quote, payment_terms: e.target.value })} placeholder="e.g. 30 days" /></Field>
+        </div>
+        <div className="mt-4 label">Unit prices (AED, ex-VAT)</div>
+        <div className="space-y-2">{pr.lines.map((l) => (
+          <div key={l.line_id} className="grid grid-cols-[1fr_90px_130px] gap-2 items-center text-[13px]"><span className="font-semibold truncate">{l.description}</span><span className="num text-ink/50 text-right">{qty(l.qty)} {l.unit}</span>
+            <Input type="number" step="any" min="0" value={quote.lines[l.line_id] ?? ''} onChange={(e) => setQuote({ ...quote, lines: { ...quote.lines, [l.line_id]: e.target.value } })} data-testid={`quote-price-${l.line_id}`} /></div>))}</div>
+        <Field label="Notes" className="mt-3"><Input value={quote.notes} onChange={(e) => setQuote({ ...quote, notes: e.target.value })} /></Field>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-primary" disabled={busy || !quote.supplier_id} data-testid="quote-save" onClick={() => act(`/api/procurement/requisitions/${id}/quotations`, { ...quote, delivery_days: quote.delivery_days === '' ? null : Number(quote.delivery_days), quote_date: quote.quote_date || null, valid_until: quote.valid_until || null, lines: pr.lines.filter((l) => quote.lines[l.line_id] !== '' && quote.lines[l.line_id] != null).map((l) => ({ line_id: l.line_id, unit_price: Number(quote.lines[l.line_id]) })) }, 'Quotation recorded')}>Save quotation</button></div>
+      </Modal>
+
+      <Modal open={modal === 'convert'} onClose={() => setModal(null)} title="Create purchase order" width="max-w-lg" testId="convert-modal">
+        <Notice tone="info">Prices come from the selected quotation when one exists; otherwise the requisition's estimates are used. The PO is created as a draft you then issue.</Notice>
+        <div className="grid sm:grid-cols-2 gap-3 mt-4">
+          <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
+          <Field label="Expected delivery"><Input type="date" value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
+          <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder="from supplier / quote" /></Field>
+          <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>
+        </div>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id)} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null }); toast(`${po.number} created as draft`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
+      </Modal>
+    </>
+  );
+}

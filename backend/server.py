@@ -156,6 +156,36 @@ from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manage
 from routes import workflow_builder  # v213.178 — Custom Workflow Builder
 app.include_router(walk_in_summary.router)
 app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
+from routes import procurement  # pt.273 — ERP Procurement module
+app.include_router(procurement.router)
+
+# pt.273 — Procurement portal SPA (Vite build in /erp-procurement-frontend/dist),
+# served under /api/procurement-portal so it shares the backend domain + JWT.
+PROC_PORTAL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "erp-procurement-frontend", "dist")
+
+
+def _proc_portal_response(rel_path: str = ""):
+    import mimetypes
+    from starlette.responses import Response as _Resp
+    if not os.path.isdir(PROC_PORTAL_DIR):
+        return HTMLResponse("<h3 style='font-family:sans-serif'>Procurement portal is not built yet. Run <code>yarn build</code> in erp-procurement-frontend.</h3>", status_code=503)
+    file_path = os.path.normpath(os.path.join(PROC_PORTAL_DIR, rel_path)) if rel_path else ""
+    if rel_path and file_path.startswith(PROC_PORTAL_DIR) and os.path.isfile(file_path):
+        mime, _ = mimetypes.guess_type(file_path)
+        with open(file_path, "rb") as fh:
+            return _Resp(content=fh.read(), media_type=mime or "application/octet-stream", headers={"Cache-Control": "public, max-age=31536000, immutable" if "/assets/" in file_path else "no-cache"})
+    with open(os.path.join(PROC_PORTAL_DIR, "index.html"), "r", encoding="utf-8") as fh:
+        return HTMLResponse(fh.read(), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
+@app.get("/api/procurement-portal", include_in_schema=False)
+async def serve_proc_portal_root():
+    return _proc_portal_response()
+
+
+@app.get("/api/procurement-portal/{rel_path:path}", include_in_schema=False)
+async def serve_proc_portal(rel_path: str):
+    return _proc_portal_response(rel_path)
 
 # Health check (on main app, not a router)
 @app.get("/api/health", tags=["Health"])
@@ -338,7 +368,7 @@ async def force_official_domain_middleware(request: Request, call_next):
         is_page = (
             request.method == "GET"
             and "text/html" in accept
-            and (not path.startswith("/api/") or path == "/api/portal")
+            and (not path.startswith("/api/") or path == "/api/portal" or path.startswith("/api/procurement-portal"))
         )
         if is_page:
             return HTMLResponse(content=_RENDER_BLOCK_HTML, status_code=403)

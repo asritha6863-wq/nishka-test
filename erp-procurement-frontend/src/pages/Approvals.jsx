@@ -1,0 +1,67 @@
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { get } from '../api';
+import { Card, PageHeader, Spinner, Table, Badge, Empty, useAsync } from '../ui';
+import { money, fmtDate, PRIORITY } from '../format';
+
+export default function Approvals() {
+  const nav = useNavigate();
+  const { data, loading } = useAsync(() => get('/api/procurement/approvals/inbox'), []);
+  if (loading) return <Spinner />;
+  const d = data || {};
+  const empty = !d.count;
+  return (
+    <>
+      <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision`} />
+      {empty && <Card><Empty title="Nothing waiting for you" hint="Requisitions, invoices and POs that need your action will appear here." /></Card>}
+      {d.requisitions?.length > 0 && (
+        <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
+          <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
+            { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
+            { h: 'Store', key: 'branch' },
+            { h: 'Requested by', render: (r) => r.requested_by?.name },
+            { h: 'Stage', render: (r) => <Badge status={r.status} /> },
+            { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
+            { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
+            { h: 'Lines', render: (r) => r.lines?.length, right: true },
+            { h: 'Est. total', right: true, render: (r) => <>{money(r.est_total)}{r.needs_coo && <span className="pill bg-brand-soft text-brand-deep ml-2">COO</span>}</> },
+          ]} />
+        </Card>
+      )}
+      {d.to_convert?.length > 0 && (
+        <Card title={`Approved · ready for purchase order · ${d.to_convert.length}`} pad={false} className="mb-4 rise rise-1" testId="inbox-convert">
+          <Table testId="inbox-convert" rows={d.to_convert} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
+            { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
+            { h: 'Store', key: 'branch' },
+            { h: 'Supplier (selected quote)', render: (r) => r.selected_supplier_name || <span className="text-ink/40">choose on convert</span> },
+            { h: 'Approved', render: (r) => fmtDate(r.approved_at) },
+            { h: 'Total', right: true, render: (r) => money(r.est_total) },
+          ]} />
+        </Card>
+      )}
+      {d.pos_to_issue?.length > 0 && (
+        <Card title={`Draft purchase orders to issue · ${d.pos_to_issue.length}`} pad={false} className="mb-4 rise rise-2" testId="inbox-pos">
+          <Table testId="inbox-po" rows={d.pos_to_issue} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
+            { h: 'PO', render: (r) => <span className="num font-bold">{r.number}</span> },
+            { h: 'Supplier', render: (r) => r.supplier?.name },
+            { h: 'Store', key: 'branch' },
+            { h: 'From', render: (r) => <span className="num">{r.pr_number}</span> },
+            { h: 'Total', right: true, render: (r) => money(r.total) },
+          ]} />
+        </Card>
+      )}
+      {d.invoices?.length > 0 && (
+        <Card title={`Supplier invoices awaiting Finance · ${d.invoices.length}`} pad={false} className="rise rise-3" testId="inbox-invoices">
+          <Table testId="inbox-inv" rows={d.invoices} rowKey={(r) => r.inv_id} onRow={(r) => nav(`/invoices/${r.inv_id}`)} cols={[
+            { h: 'Invoice', render: (r) => <><span className="num font-bold">{r.supplier_invoice_no}</span> <span className="text-ink/40 text-[11px] num">{r.number}</span></> },
+            { h: 'Supplier', key: 'supplier_name' },
+            { h: 'PO', render: (r) => <span className="num">{r.po_number}</span> },
+            { h: 'Match', render: (r) => <Badge status={r.status}>{r.status === 'matched' ? '3-way matched' : `${r.match?.issues?.length || 0} issue(s)`}</Badge> },
+            { h: 'Due', render: (r) => fmtDate(r.due_date) },
+            { h: 'Total', right: true, render: (r) => money(r.total) },
+          ]} />
+        </Card>
+      )}
+    </>
+  );
+}

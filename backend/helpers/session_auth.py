@@ -72,6 +72,7 @@ _PUBLIC_EXACT = {
 }
 _PUBLIC_PREFIXES = (
     "/api/portal-assets/",
+    "/api/procurement-portal",
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
 )

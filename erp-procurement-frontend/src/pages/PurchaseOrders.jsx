@@ -1,0 +1,53 @@
+import React, { useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Search } from 'lucide-react';
+import { get } from '../api';
+import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
+import { money, fmtDate } from '../format';
+
+const TABS = [
+  { value: 'open', label: 'Open', statuses: ['draft', 'issued', 'partially_received'] },
+  { value: 'received', label: 'Received', statuses: ['received'] },
+  { value: 'closed', label: 'Closed / cancelled', statuses: ['closed', 'cancelled'] },
+  { value: 'all', label: 'All', statuses: null },
+];
+
+export default function PurchaseOrders() {
+  const nav = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') || (sp.get('status') ? 'all' : 'open');
+  const preset = sp.get('status')?.split(',');
+  const [q, setQ] = useState('');
+  const { data, loading } = useAsync(() => get('/api/procurement/purchase-orders?limit=500'), []);
+  const rows = useMemo(() => {
+    const t = TABS.find((x) => x.value === tab);
+    let r = data?.purchase_orders || [];
+    if (preset && tab === 'all') r = r.filter((x) => preset.includes(x.status));
+    else if (t?.statuses) r = r.filter((x) => t.statuses.includes(x.status));
+    if (q) { const s = q.toLowerCase(); r = r.filter((x) => x.number.toLowerCase().includes(s) || (x.supplier?.name || '').toLowerCase().includes(s) || (x.pr_number || '').toLowerCase().includes(s) || x.branch.toLowerCase().includes(s)); }
+    return r;
+  }, [data, tab, q, preset]);
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <>
+      <PageHeader eyebrow="Ordering" title="Purchase orders" sub="Issued to suppliers from approved requisitions. Receive goods and record invoices from each PO." />
+      <div className="flex flex-wrap items-center gap-3">
+        <Tabs tabs={TABS} value={tab} onChange={(v) => setSp({ tab: v })} testId="po-tabs" />
+        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
+      </div>
+      <Card pad={false} className="rise">
+        {loading ? <Spinner /> : (
+          <Table testId="po-table" rows={rows} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="No purchase orders in this view" hint="Approved requisitions are converted into POs by procurement." />} cols={[
+            { h: 'PO', render: (r) => <><div className="num font-bold">{r.number}</div><div className="text-[11px] text-ink/45 num">from {r.pr_number}</div></> },
+            { h: 'Supplier', render: (r) => <span className="font-semibold">{r.supplier?.name}</span> },
+            { h: 'Deliver to', key: 'branch' },
+            { h: 'Expected', render: (r) => <span className={r.expected_delivery && r.expected_delivery < today && ['issued', 'partially_received'].includes(r.status) ? 'text-rust font-bold' : ''}>{fmtDate(r.expected_delivery)}</span> },
+            { h: 'Received', render: (r) => <div className="w-28"><div className="flex justify-between text-[11px] text-ink/55"><span>{r.received_pct}%</span></div><div className="h-1.5 rounded-full bg-paper-2"><div className={`h-full rounded-full ${r.received_pct >= 100 ? 'bg-moss' : 'bg-amber'}`} style={{ width: `${Math.min(100, r.received_pct)}%` }} /></div></div> },
+            { h: 'Status', render: (r) => <Badge status={r.status} /> },
+            { h: 'Total', right: true, render: (r) => <b>{money(r.total)}</b> },
+          ]} />
+        )}
+      </Card>
+    </>
+  );
+}

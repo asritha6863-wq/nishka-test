@@ -1,0 +1,1293 @@
+# ruff: noqa: E501
+"""ERP Procurement module (pt.273).
+
+Standalone procurement workflow — Requisition → approvals → Purchase Order →
+GRN → Supplier Invoice (3-way match) → Inventory — sharing Nishka One's JWT
+sessions. All collections are prefixed `proc_`.
+
+Approval chain (Settings, editable): requester → Procurement review →
+Finance HOD approval → COO approval only when est_total > coo_threshold.
+"""
+from fastapi import APIRouter, HTTPException, Request, Query
+from fastapi.responses import Response, PlainTextResponse
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone, date
+import os
+import uuid
+
+from database import db
+from helpers.session_auth import current_actor, actor_rank
+from helpers.pdf_table import generate_table_pdf
+
+router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
+
+SETTINGS_KEY = "main"
+DEFAULT_SETTINGS = {
+    "key": SETTINGS_KEY,
+    "procurement_ids": [],
+    "finance_ids": [],
+    "coo_threshold": 50000.0,
+    "vat_pct": 5.0,
+    "currency": "AED",
+    "price_tolerance_pct": 2.0,
+    "company_name": "Nishka Jewellery LLC",
+    "company_address": "Dubai, United Arab Emirates",
+    "company_trn": "",
+}
+COO_ROLES = {"coo", "chairman", "md"}
+PR_STAGES = ("pending_procurement", "pending_finance", "pending_coo")
+PR_OPEN = ("draft", *PR_STAGES, "approved", "po_created")
+DOCS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _r2(v) -> float:
+    try:
+        return round(float(v or 0), 2)
+    except Exception:
+        return 0.0
+
+
+def _who(actor: dict) -> dict:
+    return {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or actor.get("display_name") or ""}
+
+
+async def get_settings() -> dict:
+    doc = await db.proc_settings.find_one({"key": SETTINGS_KEY}, {"_id": 0})
+    merged = dict(DEFAULT_SETTINGS)
+    if doc:
+        merged.update({k: v for k, v in doc.items() if v is not None})
+    return merged
+
+
+async def next_number(prefix: str) -> str:
+    year = datetime.now(timezone.utc).year
+    key = f"{prefix}-{year}"
+    doc = await db.proc_counters.find_one_and_update(
+        {"key": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=True
+    )
+    return f"{prefix}-{year}-{int(doc['seq']):04d}"
+
+
+def _caps(actor: dict, settings: dict) -> dict:
+    """Capabilities of the signed-in user inside the procurement portal."""
+    eid = str(actor.get("employee_id") or "")
+    role = (actor.get("role") or "employee").lower()
+    dept = (actor.get("department") or "").upper()
+    admin = actor_rank(actor) >= 1000
+    coo = admin or role in COO_ROLES
+    proc_ids, fin_ids = settings.get("procurement_ids") or [], settings.get("finance_ids") or []
+    procurement = admin or eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES)
+    finance = admin or eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES)
+    manager = role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr") or coo
+    return {
+        "admin": admin, "coo": coo, "finance": finance, "procurement": procurement,
+        "manager": manager, "requester": True,
+        "all_branches": admin or coo or finance or procurement or role in ("cluster_director", "zonal_director", "hr"),
+    }
+
+
+async def _ctx(request: Request) -> tuple:
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    settings = await get_settings()
+    return actor, settings, _caps(actor, settings)
+
+
+def _branch_filter(actor: dict, caps: dict, extra: Optional[dict] = None) -> dict:
+    q = dict(extra or {})
+    if not caps["all_branches"]:
+        branches = [b for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b]
+        q["branch"] = {"$in": [str(b).upper() for b in branches]} if branches else "__none__"
+    return q
+
+
+async def _audit(actor: dict, action: str, entity_type: str, entity_id: str, number: str = "", note: str = "", branch: str = ""):
+    await db.proc_audit.insert_one({
+        "audit_id": str(uuid.uuid4()), "at": _now(), "by": _who(actor), "action": action,
+        "entity_type": entity_type, "entity_id": entity_id, "number": number, "note": note or "", "branch": branch or "",
+    })
+
+
+def _hist(actor: dict, action: str, note: str = "") -> dict:
+    return {"at": _now(), "by": _who(actor), "action": action, "note": note or ""}
+
+
+def _clean(doc):
+    if isinstance(doc, list):
+        return [_clean(d) for d in doc]
+    if isinstance(doc, dict):
+        doc.pop("_id", None)
+    return doc
+
+
+# ─────────────────────────────── models ───────────────────────────────
+class SettingsUpdate(BaseModel):
+    procurement_ids: Optional[List[str]] = None
+    finance_ids: Optional[List[str]] = None
+    coo_threshold: Optional[float] = None
+    vat_pct: Optional[float] = None
+    price_tolerance_pct: Optional[float] = None
+    company_name: Optional[str] = None
+    company_address: Optional[str] = None
+    company_trn: Optional[str] = None
+
+
+class SupplierIn(BaseModel):
+    name: str
+    contact_person: Optional[str] = ""
+    phone: Optional[str] = ""
+    email: Optional[str] = ""
+    address: Optional[str] = ""
+    trn: Optional[str] = ""
+    payment_terms: Optional[str] = "30 days"
+    lead_time_days: Optional[int] = 7
+    categories: Optional[List[str]] = []
+    rating: Optional[int] = 0
+    notes: Optional[str] = ""
+    is_active: Optional[bool] = True
+
+
+class ItemIn(BaseModel):
+    name: str
+    code: Optional[str] = ""
+    category: Optional[str] = "General"
+    unit: Optional[str] = "pcs"
+    default_price: Optional[float] = 0
+    reorder_level: Optional[float] = 0
+    is_active: Optional[bool] = True
+
+
+class PRLine(BaseModel):
+    line_id: Optional[str] = None
+    item_id: Optional[str] = None
+    description: str
+    qty: float = Field(gt=0)
+    unit: Optional[str] = "pcs"
+    est_unit_price: Optional[float] = 0
+
+
+class RequisitionIn(BaseModel):
+    branch: str
+    department: Optional[str] = ""
+    needed_by: Optional[str] = None
+    priority: Optional[str] = "normal"
+    justification: Optional[str] = ""
+    lines: List[PRLine]
+    submit: Optional[bool] = False
+
+
+class ActionIn(BaseModel):
+    note: Optional[str] = ""
+
+
+class QuoteLine(BaseModel):
+    line_id: str
+    unit_price: float = Field(ge=0)
+    qty: Optional[float] = None
+
+
+class QuotationIn(BaseModel):
+    supplier_id: str
+    quote_ref: Optional[str] = ""
+    quote_date: Optional[str] = None
+    valid_until: Optional[str] = None
+    delivery_days: Optional[int] = None
+    payment_terms: Optional[str] = ""
+    notes: Optional[str] = ""
+    lines: List[QuoteLine]
+
+
+class ConvertIn(BaseModel):
+    supplier_id: Optional[str] = None
+    quote_id: Optional[str] = None
+    expected_delivery: Optional[str] = None
+    payment_terms: Optional[str] = None
+    notes: Optional[str] = ""
+
+
+class GRNLine(BaseModel):
+    line_id: str
+    received_qty: float = Field(ge=0)
+    rejected_qty: Optional[float] = 0
+    remarks: Optional[str] = ""
+
+
+class GRNIn(BaseModel):
+    delivery_note_no: Optional[str] = ""
+    received_at: Optional[str] = None
+    notes: Optional[str] = ""
+    lines: List[GRNLine]
+
+
+class InvLine(BaseModel):
+    line_id: str
+    qty: float = Field(gt=0)
+    unit_price: float = Field(ge=0)
+
+
+class InvoiceIn(BaseModel):
+    supplier_invoice_no: str
+    invoice_date: Optional[str] = None
+    due_date: Optional[str] = None
+    vat_amount: Optional[float] = None
+    notes: Optional[str] = ""
+    lines: List[InvLine]
+
+
+class PayIn(BaseModel):
+    payment_ref: Optional[str] = ""
+    paid_at: Optional[str] = None
+    note: Optional[str] = ""
+
+
+class MovementIn(BaseModel):
+    type: str  # IN | OUT | ADJUST | TRANSFER
+    item_id: str
+    branch: str
+    to_branch: Optional[str] = None
+    qty: float = Field(gt=0)
+    unit_cost: Optional[float] = 0
+    reason: Optional[str] = ""
+
+
+# ─────────────────────────────── me / settings ───────────────────────────────
+@router.get("/me")
+async def me(request: Request):
+    actor, settings, caps = await _ctx(request)
+    return {
+        "employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"),
+        "branch_id": actor.get("branch_id"), "department": actor.get("department"),
+        "assigned_branches": actor.get("assigned_branches") or [], "caps": caps,
+        "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct")},
+    }
+
+
+@router.get("/settings")
+async def read_settings(request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["admin"] or caps["procurement"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only procurement/finance/admin can view settings")
+    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or [])})
+    users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
+    settings["people"] = {u["employee_id"]: u for u in users}
+    return settings
+
+
+@router.put("/settings")
+async def update_settings(body: SettingsUpdate, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Only SuperAdmin can change procurement settings")
+    upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "coo_threshold" in upd and upd["coo_threshold"] < 0:
+        raise HTTPException(status_code=400, detail="Threshold must be ≥ 0")
+    upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
+    await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    await _audit(actor, "settings_updated", "settings", SETTINGS_KEY, note=", ".join(sorted(k for k in upd if k not in ("key", "updated_at", "updated_by"))))
+    return await get_settings()
+
+
+@router.get("/lookups")
+async def lookups(request: Request):
+    """Branches + light user list for pickers (any signed-in user)."""
+    await _ctx(request)
+    branches = await db.branches.find({}, {"_id": 0, "branch_id": 1, "name": 1, "is_active": 1}).to_list(100)
+    names = sorted({str(b.get("name") or b.get("branch_id") or "").upper() for b in branches if (b.get("name") or b.get("branch_id")) and b.get("is_active", True)})
+    users = await db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "department": 1}).sort("name", 1).to_list(1000)
+    return {"branches": names, "users": users}
+
+
+# ─────────────────────────────── suppliers ───────────────────────────────
+@router.get("/suppliers")
+async def list_suppliers(request: Request, q: Optional[str] = None, include_inactive: bool = False):
+    await _ctx(request)
+    filt: dict = {} if include_inactive else {"is_active": {"$ne": False}}
+    if q:
+        filt["$or"] = [{"name": {"$regex": q, "$options": "i"}}, {"code": {"$regex": q, "$options": "i"}}, {"categories": {"$regex": q, "$options": "i"}}]
+    rows = await db.proc_suppliers.find(filt, {"_id": 0}).sort("name", 1).to_list(500)
+    # spend + open PO counts per supplier
+    agg = await db.proc_purchase_orders.aggregate([
+        {"$match": {"status": {"$nin": ["cancelled", "draft"]}}},
+        {"$group": {"_id": "$supplier_id", "spend": {"$sum": "$total"}, "po_count": {"$sum": 1}}},
+    ]).to_list(1000)
+    stats = {a["_id"]: a for a in agg}
+    for r in rows:
+        s = stats.get(r["supplier_id"], {})
+        r["spend"] = _r2(s.get("spend", 0))
+        r["po_count"] = int(s.get("po_count", 0))
+    return {"suppliers": rows}
+
+
+@router.post("/suppliers")
+async def create_supplier(body: SupplierIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can add suppliers")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Supplier name is required")
+    if await db.proc_suppliers.find_one({"name_lc": name.lower()}):
+        raise HTTPException(status_code=409, detail=f"Supplier '{name}' already exists")
+    doc = body.model_dump()
+    doc.update({"supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": name, "name_lc": name.lower(),
+                "created_at": _now(), "created_by": _who(actor)})
+    await db.proc_suppliers.insert_one(doc)
+    await _audit(actor, "supplier_created", "supplier", doc["supplier_id"], doc["code"], name)
+    return _clean(doc)
+
+
+@router.put("/suppliers/{supplier_id}")
+async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can edit suppliers")
+    existing = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    name = body.name.strip()
+    clash = await db.proc_suppliers.find_one({"name_lc": name.lower(), "supplier_id": {"$ne": supplier_id}})
+    if clash:
+        raise HTTPException(status_code=409, detail=f"Another supplier is already named '{name}'")
+    upd = body.model_dump()
+    upd.update({"name": name, "name_lc": name.lower(), "updated_at": _now(), "updated_by": _who(actor)})
+    await db.proc_suppliers.update_one({"supplier_id": supplier_id}, {"$set": upd})
+    await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name)
+    return await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
+
+
+# ─────────────────────────────── items master ───────────────────────────────
+@router.get("/items")
+async def list_items(request: Request, q: Optional[str] = None, include_inactive: bool = False):
+    await _ctx(request)
+    filt: dict = {} if include_inactive else {"is_active": {"$ne": False}}
+    if q:
+        filt["$or"] = [{"name": {"$regex": q, "$options": "i"}}, {"code": {"$regex": q, "$options": "i"}}, {"category": {"$regex": q, "$options": "i"}}]
+    rows = await db.proc_items.find(filt, {"_id": 0}).sort("name", 1).to_list(1000)
+    return {"items": rows}
+
+
+@router.post("/items")
+async def create_item(body: ItemIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can add items")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Item name is required")
+    if await db.proc_items.find_one({"name_lc": name.lower()}):
+        raise HTTPException(status_code=409, detail=f"Item '{name}' already exists")
+    doc = body.model_dump()
+    doc.update({"item_id": str(uuid.uuid4()), "code": (body.code or "").strip() or await next_number("ITM"), "name": name,
+                "name_lc": name.lower(), "created_at": _now(), "created_by": _who(actor)})
+    await db.proc_items.insert_one(doc)
+    await _audit(actor, "item_created", "item", doc["item_id"], doc["code"], name)
+    return _clean(doc)
+
+
+@router.put("/items/{item_id}")
+async def update_item(item_id: str, body: ItemIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can edit items")
+    if not await db.proc_items.find_one({"item_id": item_id}):
+        raise HTTPException(status_code=404, detail="Item not found")
+    upd = body.model_dump()
+    upd.update({"name": body.name.strip(), "name_lc": body.name.strip().lower(), "updated_at": _now()})
+    if not upd.get("code"):
+        upd.pop("code")
+    await db.proc_items.update_one({"item_id": item_id}, {"$set": upd})
+    await _audit(actor, "item_updated", "item", item_id, upd.get("code", ""), upd["name"])
+    return await db.proc_items.find_one({"item_id": item_id}, {"_id": 0})
+
+
+# ─────────────────────────────── requisitions ───────────────────────────────
+def _pr_lines(lines: List[PRLine]) -> tuple:
+    out, total = [], 0.0
+    for ln in lines:
+        d = ln.model_dump()
+        d["line_id"] = d.get("line_id") or str(uuid.uuid4())[:8]
+        d["description"] = (d.get("description") or "").strip()
+        if not d["description"]:
+            raise HTTPException(status_code=400, detail="Every line needs a description")
+        d["est_unit_price"] = _r2(d.get("est_unit_price"))
+        d["est_total"] = _r2(d["qty"] * d["est_unit_price"])
+        total += d["est_total"]
+        out.append(d)
+    if not out:
+        raise HTTPException(status_code=400, detail="Add at least one line")
+    return out, _r2(total)
+
+
+def _next_stage(pr: dict, settings: dict, after: str) -> str:
+    if after == "pending_procurement":
+        return "pending_finance"
+    if after == "pending_finance":
+        return "pending_coo" if _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0) else "approved"
+    return "approved"
+
+
+def _can_act_on_stage(stage: str, caps: dict) -> bool:
+    return caps["admin"] or {"pending_procurement": caps["procurement"], "pending_finance": caps["finance"], "pending_coo": caps["coo"]}.get(stage, False)
+
+
+def _stage_label(stage: str) -> str:
+    return {"pending_procurement": "Procurement review", "pending_finance": "Finance HOD approval", "pending_coo": "COO approval"}.get(stage, stage)
+
+
+@router.get("/requisitions")
+async def list_requisitions(request: Request, status: Optional[str] = None, branch: Optional[str] = None, mine: bool = False, q: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if status:
+        filt["status"] = {"$in": status.split(",")}
+    if branch:
+        filt["branch"] = branch.upper()
+    if mine:
+        filt["requested_by.employee_id"] = str(actor.get("employee_id"))
+    if q:
+        filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
+    rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
+    for r in rows:
+        r["can_act"] = r["status"] in PR_STAGES and _can_act_on_stage(r["status"], caps)
+        r["stage_label"] = _stage_label(r["status"])
+    return {"requisitions": rows}
+
+
+@router.post("/requisitions")
+async def create_requisition(body: RequisitionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    branch = (body.branch or "").strip().upper()
+    if not branch:
+        raise HTTPException(status_code=400, detail="Branch is required")
+    if not caps["all_branches"]:
+        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
+        if branch not in allowed:
+            raise HTTPException(status_code=403, detail=f"You can only raise requisitions for your own store ({', '.join(sorted(allowed)) or 'none'})")
+    lines, total = _pr_lines(body.lines)
+    doc = {
+        "pr_id": str(uuid.uuid4()), "number": await next_number("PR"), "branch": branch,
+        "department": (body.department or actor.get("department") or "").upper(),
+        "requested_by": _who(actor), "needed_by": body.needed_by, "priority": (body.priority or "normal").lower(),
+        "justification": body.justification or "", "lines": lines, "est_total": total,
+        "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
+        "created_at": _now(), "updated_at": _now(), "history": [_hist(actor, "created")],
+    }
+    if body.submit:
+        doc["status"] = "pending_procurement"
+        doc["submitted_at"] = _now()
+        doc["history"].append(_hist(actor, "submitted"))
+    await db.proc_requisitions.insert_one(doc)
+    await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{branch} · AED {total:,.2f}", branch)
+    return _clean(doc)
+
+
+async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
+    pr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="Requisition not found")
+    if not caps["all_branches"]:
+        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
+        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != str(actor.get("employee_id")):
+            raise HTTPException(status_code=403, detail="This requisition belongs to another store")
+    return pr
+
+
+@router.get("/requisitions/{pr_id}")
+async def get_requisition(pr_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).sort("total", 1).to_list(50)
+    pr["quotations"] = quotes
+    pr["can_act"] = pr["status"] in PR_STAGES and _can_act_on_stage(pr["status"], caps)
+    pr["stage_label"] = _stage_label(pr["status"])
+    pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
+    pr["needs_coo"] = _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0)
+    if pr.get("po_id"):
+        pr["po"] = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
+    return pr
+
+
+@router.put("/requisitions/{pr_id}")
+async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    owner = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
+    if pr["status"] == "draft" and not (owner or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the requester can edit a draft")
+    if pr["status"] == "pending_procurement" and not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can edit a requisition under review")
+    if pr["status"] not in ("draft", "pending_procurement"):
+        raise HTTPException(status_code=400, detail=f"A requisition in status '{pr['status']}' can no longer be edited")
+    lines, total = _pr_lines(body.lines)
+    upd = {"lines": lines, "est_total": total, "needed_by": body.needed_by, "priority": (body.priority or "normal").lower(),
+           "justification": body.justification or "", "department": (body.department or pr.get("department") or "").upper(), "updated_at": _now()}
+    if caps["all_branches"]:
+        upd["branch"] = (body.branch or pr["branch"]).upper()
+    hist = [_hist(actor, "edited")]
+    if body.submit and pr["status"] == "draft":
+        upd["status"] = "pending_procurement"
+        upd["submitted_at"] = _now()
+        hist.append(_hist(actor, "submitted"))
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
+    await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], f"AED {total:,.2f}", pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+@router.post("/requisitions/{pr_id}/submit")
+async def submit_requisition(pr_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    if pr["status"] != "draft":
+        raise HTTPException(status_code=400, detail="Only drafts can be submitted")
+    if not (pr["requested_by"]["employee_id"] == str(actor.get("employee_id")) or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the requester can submit this draft")
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "pending_procurement", "submitted_at": _now(), "updated_at": _now()}, "$push": {"history": _hist(actor, "submitted")}})
+    await _audit(actor, "pr_submitted", "requisition", pr_id, pr["number"], "", pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+@router.post("/requisitions/{pr_id}/approve")
+async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    stage = pr["status"]
+    if stage not in PR_STAGES:
+        raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
+    if not _can_act_on_stage(stage, caps):
+        raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
+    if stage == "pending_procurement" and pr.get("quotations_required", False) and not pr.get("selected_quotation_id"):
+        raise HTTPException(status_code=400, detail="Select a quotation before forwarding to Finance")
+    nxt = _next_stage(pr, settings, stage)
+    approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "approved", "by": _who(actor), "at": _now(), "note": body.note or ""}
+    upd = {"status": nxt, "updated_at": _now()}
+    if nxt == "approved":
+        upd["approved_at"] = _now()
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"approvals": approval, "history": _hist(actor, f"approved:{stage}", body.note or "")}})
+    await _audit(actor, "pr_approved", "requisition", pr_id, pr["number"], f"{_stage_label(stage)} → {nxt.replace('_', ' ')}", pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+@router.post("/requisitions/{pr_id}/reject")
+async def reject_requisition(pr_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    stage = pr["status"]
+    if stage not in PR_STAGES:
+        raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
+    if not _can_act_on_stage(stage, caps):
+        raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
+    if not (body.note or "").strip():
+        raise HTTPException(status_code=400, detail="A reason is required to reject")
+    approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "rejected", "by": _who(actor), "at": _now(), "note": body.note}
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "rejected", "rejected_at": _now(), "updated_at": _now()}, "$push": {"approvals": approval, "history": _hist(actor, f"rejected:{stage}", body.note)}})
+    await _audit(actor, "pr_rejected", "requisition", pr_id, pr["number"], body.note, pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+@router.post("/requisitions/{pr_id}/return")
+async def return_requisition(pr_id: str, body: ActionIn, request: Request):
+    """Send back to the requester as a draft for changes."""
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    stage = pr["status"]
+    if stage not in PR_STAGES or not _can_act_on_stage(stage, caps):
+        raise HTTPException(status_code=403, detail="You cannot return this requisition")
+    if not (body.note or "").strip():
+        raise HTTPException(status_code=400, detail="Tell the requester what to change")
+    approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "returned", "by": _who(actor), "at": _now(), "note": body.note}
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "draft", "updated_at": _now()}, "$push": {"approvals": approval, "history": _hist(actor, f"returned:{stage}", body.note)}})
+    await _audit(actor, "pr_returned", "requisition", pr_id, pr["number"], body.note, pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+@router.post("/requisitions/{pr_id}/cancel")
+async def cancel_requisition(pr_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    if pr["status"] not in ("draft", *PR_STAGES, "approved"):
+        raise HTTPException(status_code=400, detail="Only open requisitions (before a PO exists) can be cancelled")
+    if not (pr["requested_by"]["employee_id"] == str(actor.get("employee_id")) or caps["procurement"]):
+        raise HTTPException(status_code=403, detail="Only the requester or procurement can cancel")
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "cancelled", "updated_at": _now()}, "$push": {"history": _hist(actor, "cancelled", body.note or "")}})
+    await _audit(actor, "pr_cancelled", "requisition", pr_id, pr["number"], body.note or "", pr["branch"])
+    return await get_requisition(pr_id, request)
+
+
+# ─────────────────────────────── quotations ───────────────────────────────
+@router.post("/requisitions/{pr_id}/quotations")
+async def add_quotation(pr_id: str, body: QuotationIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can record quotations")
+    pr = await _get_pr(pr_id, actor, caps)
+    if pr["status"] not in ("pending_procurement", "pending_finance", "pending_coo", "approved"):
+        raise HTTPException(status_code=400, detail="Quotations can only be added to a submitted, open requisition")
+    sup = await db.proc_suppliers.find_one({"supplier_id": body.supplier_id}, {"_id": 0})
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    pr_lines = {ln["line_id"]: ln for ln in pr["lines"]}
+    lines, subtotal = [], 0.0
+    for ql in body.lines:
+        base = pr_lines.get(ql.line_id)
+        if not base:
+            raise HTTPException(status_code=400, detail=f"Unknown requisition line {ql.line_id}")
+        qty = float(ql.qty if ql.qty is not None else base["qty"])
+        total = _r2(qty * ql.unit_price)
+        subtotal += total
+        lines.append({"line_id": ql.line_id, "description": base["description"], "qty": qty, "unit": base.get("unit"), "unit_price": _r2(ql.unit_price), "total": total})
+    if not lines:
+        raise HTTPException(status_code=400, detail="Quote at least one line")
+    vat_pct = float(settings.get("vat_pct") or 0)
+    vat = _r2(subtotal * vat_pct / 100)
+    doc = {
+        "quote_id": str(uuid.uuid4()), "pr_id": pr_id, "pr_number": pr["number"], "supplier_id": sup["supplier_id"], "supplier_name": sup["name"],
+        "quote_ref": body.quote_ref or "", "quote_date": body.quote_date, "valid_until": body.valid_until,
+        "delivery_days": body.delivery_days if body.delivery_days is not None else sup.get("lead_time_days"),
+        "payment_terms": body.payment_terms or sup.get("payment_terms") or "", "notes": body.notes or "",
+        "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat, "total": _r2(subtotal + vat),
+        "is_selected": False, "created_at": _now(), "created_by": _who(actor),
+    }
+    await db.proc_quotations.insert_one(doc)
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · AED {doc['total']:,.2f}")}})
+    await _audit(actor, "quotation_added", "quotation", doc["quote_id"], pr["number"], f"{sup['name']} · AED {doc['total']:,.2f}", pr["branch"])
+    return _clean(doc)
+
+
+@router.get("/requisitions/{pr_id}/quotations/compare")
+async def compare_quotations(pr_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).to_list(50)
+    matrix = []
+    for ln in pr["lines"]:
+        cells, prices = [], []
+        for q in quotes:
+            ql = next((x for x in q["lines"] if x["line_id"] == ln["line_id"]), None)
+            price = ql["unit_price"] if ql else None
+            cells.append({"quote_id": q["quote_id"], "supplier_name": q["supplier_name"], "unit_price": price, "total": ql["total"] if ql else None})
+            if price is not None:
+                prices.append(price)
+        lowest = min(prices) if prices else None
+        for c in cells:
+            c["is_lowest"] = lowest is not None and c["unit_price"] == lowest
+        matrix.append({"line_id": ln["line_id"], "description": ln["description"], "qty": ln["qty"], "unit": ln.get("unit"), "est_unit_price": ln.get("est_unit_price"), "cells": cells, "lowest": lowest})
+    totals = sorted(({"quote_id": q["quote_id"], "supplier_name": q["supplier_name"], "total": q["total"], "delivery_days": q.get("delivery_days"), "payment_terms": q.get("payment_terms"), "is_selected": q.get("is_selected")} for q in quotes), key=lambda x: x["total"])
+    for i, t in enumerate(totals):
+        t["rank"] = i + 1
+        t["is_cheapest"] = i == 0
+    return {"pr_number": pr["number"], "quotes": quotes, "matrix": matrix, "totals": totals, "selected_quotation_id": pr.get("selected_quotation_id")}
+
+
+@router.post("/quotations/{quote_id}/select")
+async def select_quotation(quote_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can select a quotation")
+    q = await db.proc_quotations.find_one({"quote_id": quote_id}, {"_id": 0})
+    if not q:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    pr = await _get_pr(q["pr_id"], actor, caps)
+    if pr["status"] not in ("pending_procurement", "pending_finance", "pending_coo", "approved"):
+        raise HTTPException(status_code=400, detail="The requisition is no longer open")
+    if pr.get("po_id"):
+        raise HTTPException(status_code=400, detail="A purchase order already exists for this requisition")
+    await db.proc_quotations.update_many({"pr_id": q["pr_id"]}, {"$set": {"is_selected": False}})
+    await db.proc_quotations.update_one({"quote_id": quote_id}, {"$set": {"is_selected": True, "selected_at": _now(), "selected_by": _who(actor)}})
+    # re-price the PR from the winning quote so Finance/COO approve the real number
+    price = {ln["line_id"]: ln["unit_price"] for ln in q["lines"]}
+    lines = []
+    for ln in pr["lines"]:
+        if ln["line_id"] in price:
+            ln["est_unit_price"] = price[ln["line_id"]]
+            ln["est_total"] = _r2(ln["qty"] * ln["est_unit_price"])
+        lines.append(ln)
+    total = _r2(sum(ln["est_total"] for ln in lines))
+    await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": {"selected_quotation_id": quote_id, "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines, "est_total": total, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · AED {q['total']:,.2f}" + (f" — {body.note}" if body.note else ""))}})
+    await _audit(actor, "quotation_selected", "quotation", quote_id, pr["number"], q["supplier_name"], pr["branch"])
+    return await get_requisition(q["pr_id"], request)
+
+
+# ─────────────────────────────── purchase orders ───────────────────────────────
+def _po_status_from_lines(po: dict) -> str:
+    ordered = sum(float(ln["qty"]) for ln in po["lines"])
+    received = sum(float(ln.get("received_qty") or 0) for ln in po["lines"])
+    if received <= 0:
+        return "issued"
+    return "received" if received >= ordered - 1e-9 else "partially_received"
+
+
+@router.get("/purchase-orders")
+async def list_pos(request: Request, status: Optional[str] = None, supplier_id: Optional[str] = None, branch: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if status:
+        filt["status"] = {"$in": status.split(",")}
+    if supplier_id:
+        filt["supplier_id"] = supplier_id
+    if branch:
+        filt["branch"] = branch.upper()
+    if q:
+        filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"supplier.name": {"$regex": q, "$options": "i"}}, {"pr_number": {"$regex": q, "$options": "i"}}]
+    rows = await db.proc_purchase_orders.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
+    for r in rows:
+        r["received_pct"] = _receive_pct(r)
+    return {"purchase_orders": rows}
+
+
+def _receive_pct(po: dict) -> float:
+    ordered = sum(float(ln["qty"]) for ln in po.get("lines", [])) or 0
+    received = sum(float(ln.get("received_qty") or 0) for ln in po.get("lines", []))
+    return round(received / ordered * 100, 1) if ordered else 0.0
+
+
+@router.post("/requisitions/{pr_id}/convert-to-po")
+async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can create purchase orders")
+    pr = await _get_pr(pr_id, actor, caps)
+    if pr["status"] != "approved":
+        raise HTTPException(status_code=400, detail="Only an approved requisition can become a purchase order")
+    if pr.get("po_id"):
+        raise HTTPException(status_code=400, detail=f"Purchase order {pr.get('po_number')} already exists")
+    quote = None
+    qid = body.quote_id or pr.get("selected_quotation_id")
+    if qid:
+        quote = await db.proc_quotations.find_one({"quote_id": qid, "pr_id": pr_id}, {"_id": 0})
+    supplier_id = body.supplier_id or (quote or {}).get("supplier_id") or pr.get("selected_supplier_id")
+    if not supplier_id:
+        raise HTTPException(status_code=400, detail="Choose a supplier (or select a quotation) first")
+    sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    qprice = {ln["line_id"]: ln for ln in (quote or {}).get("lines", [])}
+    lines, subtotal = [], 0.0
+    for ln in pr["lines"]:
+        ql = qprice.get(ln["line_id"])
+        unit_price = _r2(ql["unit_price"] if ql else ln.get("est_unit_price"))
+        qty = float(ql["qty"] if ql else ln["qty"])
+        total = _r2(qty * unit_price)
+        subtotal += total
+        lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "qty": qty, "unit": ln.get("unit") or "pcs",
+                      "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0})
+    vat_pct = float(settings.get("vat_pct") or 0)
+    vat = _r2(subtotal * vat_pct / 100)
+    po = {
+        "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
+        "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "trn", "payment_terms")},
+        "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
+        "total": _r2(subtotal + vat), "currency": settings.get("currency", "AED"),
+        "payment_terms": body.payment_terms or (quote or {}).get("payment_terms") or sup.get("payment_terms") or "",
+        "expected_delivery": body.expected_delivery, "notes": body.notes or "", "status": "draft",
+        "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "created", f"from {pr['number']}")],
+    }
+    await db.proc_purchase_orders.insert_one(po)
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
+    await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
+    return _clean(po)
+
+
+async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
+    po = await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    if not caps["all_branches"]:
+        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
+        if po["branch"] not in allowed:
+            raise HTTPException(status_code=403, detail="This purchase order belongs to another store")
+    return po
+
+
+@router.get("/purchase-orders/{po_id}")
+async def get_po(po_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    po["grns"] = await db.proc_grns.find({"po_id": po_id}, {"_id": 0}).sort("received_at", -1).to_list(100)
+    po["invoices"] = await db.proc_invoices.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    po["received_pct"] = _receive_pct(po)
+    po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])
+    po["can_invoice"] = po["status"] in ("issued", "partially_received", "received") and (caps["procurement"] or caps["finance"])
+    return po
+
+
+@router.post("/purchase-orders/{po_id}/issue")
+async def issue_po(po_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can issue purchase orders")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] != "draft":
+        raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}, "$push": {"history": _hist(actor, "issued", body.note or "")}})
+    await _audit(actor, "po_issued", "purchase_order", po_id, po["number"], po["supplier"]["name"], po["branch"])
+    return await get_po(po_id, request)
+
+
+@router.post("/purchase-orders/{po_id}/cancel")
+async def cancel_po(po_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can cancel purchase orders")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] not in ("draft", "issued"):
+        raise HTTPException(status_code=400, detail="Goods have already been received against this PO")
+    if not (body.note or "").strip():
+        raise HTTPException(status_code=400, detail="A reason is required")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "cancelled", "updated_at": _now()}, "$push": {"history": _hist(actor, "cancelled", body.note)}})
+    await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "approved", "po_id": None, "po_number": None, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_cancelled", po["number"])}})
+    await _audit(actor, "po_cancelled", "purchase_order", po_id, po["number"], body.note, po["branch"])
+    return await get_po(po_id, request)
+
+
+@router.post("/purchase-orders/{po_id}/close")
+async def close_po(po_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only procurement can close purchase orders")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] not in ("received", "partially_received"):
+        raise HTTPException(status_code=400, detail="Only received (or partially received) POs can be closed")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "closed", "closed_at": _now(), "updated_at": _now()}, "$push": {"history": _hist(actor, "closed", body.note or "")}})
+    await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "closed", "updated_at": _now()}, "$push": {"history": _hist(actor, "closed", po["number"])}})
+    await _audit(actor, "po_closed", "purchase_order", po_id, po["number"], body.note or "", po["branch"])
+    return await get_po(po_id, request)
+
+
+def _fmt_date(s: Optional[str]) -> str:
+    if not s:
+        return "—"
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).strftime("%d/%m/%Y")
+    except Exception:
+        try:
+            return date.fromisoformat(str(s)[:10]).strftime("%d/%m/%Y")
+        except Exception:
+            return str(s)
+
+
+@router.get("/purchase-orders/{po_id}/pdf")
+async def po_pdf(po_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    sup = po["supplier"]
+    rows = [[i + 1, ln["description"], f"{ln['qty']:g} {ln.get('unit') or ''}", f"{ln['unit_price']:,.2f}", f"{ln['total']:,.2f}"] for i, ln in enumerate(po["lines"])]
+    rows.append(["", "", "", "Subtotal", f"{po['subtotal']:,.2f}"])
+    rows.append(["", "", "", f"VAT {po['vat_pct']:g}%", f"{po['vat_amount']:,.2f}"])
+    rows.append(["", "", "", "TOTAL AED", f"{po['total']:,.2f}"])
+    kpis = [("Supplier", sup.get("name", "")), ("Deliver to", po["branch"]), ("Status", po["status"].replace("_", " ").title()),
+            ("Expected", _fmt_date(po.get("expected_delivery"))), ("Payment", po.get("payment_terms") or "—")]
+    note = (f"{settings.get('company_name')} · {settings.get('company_address')}" + (f" · TRN {settings.get('company_trn')}" if settings.get("company_trn") else "")
+            + f"  |  Supplier: {sup.get('address') or ''} {('· TRN ' + sup['trn']) if sup.get('trn') else ''} {sup.get('phone') or ''} {sup.get('email') or ''}"
+            + f"  |  Ref {po['pr_number']} · Requested by {po['requested_by'].get('name')}" + (f"  |  Notes: {po['notes']}" if po.get("notes") else ""))
+    pdf = generate_table_pdf(
+        title=f"Purchase Order {po['number']}", columns=["#", "Description", "Qty", "Unit Price (AED)", "Total (AED)"], rows=rows,
+        period_label=f"Issued {_fmt_date(po.get('issued_at') or po.get('created_at'))}", summary_kpis=kpis,
+        col_widths=[10, 110, 30, 40, 40], landscape_mode=False, note=note,
+    )
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{po["number"]}.pdf"'})
+
+
+# ─────────────────────────────── GRN ───────────────────────────────
+@router.get("/grns")
+async def list_grns(request: Request, po_id: Optional[str] = None, branch: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if po_id:
+        filt["po_id"] = po_id
+    if branch:
+        filt["branch"] = branch.upper()
+    rows = await db.proc_grns.find(filt, {"_id": 0}).sort("received_at", -1).to_list(max(1, min(limit, 1000)))
+    return {"grns": rows}
+
+
+@router.post("/purchase-orders/{po_id}/grn")
+async def create_grn(po_id: str, body: GRNIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["manager"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the store manager or procurement can receive goods")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] not in ("issued", "partially_received"):
+        raise HTTPException(status_code=400, detail="Goods can only be received against an issued purchase order")
+    po_lines = {ln["line_id"]: ln for ln in po["lines"]}
+    grn_lines, any_qty = [], False
+    for gl in body.lines:
+        ln = po_lines.get(gl.line_id)
+        if not ln:
+            raise HTTPException(status_code=400, detail=f"Unknown PO line {gl.line_id}")
+        remaining = float(ln["qty"]) - float(ln.get("received_qty") or 0)
+        if gl.received_qty > remaining + 1e-9:
+            raise HTTPException(status_code=400, detail=f"'{ln['description']}': receiving {gl.received_qty:g} exceeds the remaining {remaining:g}")
+        if gl.received_qty <= 0 and not gl.rejected_qty:
+            continue
+        any_qty = True
+        grn_lines.append({"line_id": gl.line_id, "item_id": ln.get("item_id"), "description": ln["description"], "unit": ln.get("unit"), "ordered_qty": ln["qty"],
+                          "previously_received": _r2(ln.get("received_qty") or 0), "received_qty": float(gl.received_qty), "rejected_qty": float(gl.rejected_qty or 0),
+                          "unit_price": ln["unit_price"], "remarks": gl.remarks or ""})
+    if not any_qty:
+        raise HTTPException(status_code=400, detail="Enter a received quantity on at least one line")
+    received_at = body.received_at or _now()
+    grn = {"grn_id": str(uuid.uuid4()), "number": await next_number("GRN"), "po_id": po_id, "po_number": po["number"], "supplier_id": po["supplier_id"],
+           "supplier_name": po["supplier"]["name"], "branch": po["branch"], "delivery_note_no": body.delivery_note_no or "", "received_at": received_at,
+           "received_by": _who(actor), "notes": body.notes or "", "lines": grn_lines, "status": "posted", "created_at": _now(),
+           "total_value": _r2(sum(l["received_qty"] * l["unit_price"] for l in grn_lines))}
+    await db.proc_grns.insert_one(grn)
+    for gl in grn_lines:
+        ln = po_lines[gl["line_id"]]
+        ln["received_qty"] = _r2(float(ln.get("received_qty") or 0) + gl["received_qty"])
+        ln["rejected_qty"] = _r2(float(ln.get("rejected_qty") or 0) + gl["rejected_qty"])
+        if gl["received_qty"] > 0:
+            await db.proc_stock_movements.insert_one({
+                "mv_id": str(uuid.uuid4()), "type": "IN", "item_id": gl.get("item_id"), "item_name": gl["description"], "branch": po["branch"], "qty": gl["received_qty"],
+                "unit": gl.get("unit"), "unit_cost": gl["unit_price"], "ref_type": "GRN", "ref_id": grn["grn_id"], "ref_number": grn["number"], "at": received_at, "by": _who(actor), "reason": f"Goods receipt against {po['number']}",
+            })
+    po["lines"] = list(po_lines.values())
+    new_status = _po_status_from_lines(po)
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · {sum(l['received_qty'] for l in grn_lines):g} units")}})
+    await _audit(actor, "grn_posted", "grn", grn["grn_id"], grn["number"], f"{po['number']} · {po['supplier']['name']}", po["branch"])
+    return _clean(grn)
+
+
+# ─────────────────────────────── invoices + 3-way match ───────────────────────────────
+def _three_way_match(po: dict, inv_lines: List[dict], vat_amount: float, tolerance_pct: float, other_invoiced: Dict[str, float]) -> dict:
+    issues = []
+    po_lines = {ln["line_id"]: ln for ln in po["lines"]}
+    for il in inv_lines:
+        ln = po_lines.get(il["line_id"])
+        if not ln:
+            issues.append({"line_id": il["line_id"], "type": "unknown_line", "detail": "Line is not on the purchase order"})
+            continue
+        received = float(ln.get("received_qty") or 0)
+        already = float(other_invoiced.get(il["line_id"], 0))
+        if il["qty"] > received - already + 1e-9:
+            issues.append({"line_id": il["line_id"], "type": "qty_over_grn", "detail": f"Invoiced {il['qty']:g} but only {max(received - already, 0):g} received & un-invoiced (GRN)"})
+        if il["qty"] > float(ln["qty"]) + 1e-9:
+            issues.append({"line_id": il["line_id"], "type": "qty_over_po", "detail": f"Invoiced {il['qty']:g} exceeds ordered {float(ln['qty']):g}"})
+        po_price = float(ln["unit_price"])
+        if po_price > 0:
+            var = (il["unit_price"] - po_price) / po_price * 100
+            if abs(var) > tolerance_pct + 1e-9:
+                issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"Unit price AED {il['unit_price']:,.2f} vs PO AED {po_price:,.2f} ({var:+.1f}%, tolerance ±{tolerance_pct:g}%)"})
+        elif il["unit_price"] > 0:
+            issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"PO price is 0 but invoiced AED {il['unit_price']:,.2f}"})
+    subtotal = _r2(sum(l["total"] for l in inv_lines))
+    expected_vat = _r2(subtotal * float(po.get("vat_pct") or 0) / 100)
+    if abs(vat_amount - expected_vat) > max(1.0, expected_vat * 0.01):
+        issues.append({"line_id": None, "type": "vat_variance", "detail": f"VAT AED {vat_amount:,.2f} vs expected AED {expected_vat:,.2f}"})
+    return {"ok": not issues, "issues": issues, "tolerance_pct": tolerance_pct, "checked_at": _now(),
+            "po_total": po["total"], "grn_received_units": _r2(sum(float(l.get("received_qty") or 0) for l in po["lines"]))}
+
+
+@router.get("/invoices")
+async def list_invoices(request: Request, status: Optional[str] = None, po_id: Optional[str] = None, supplier_id: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if status:
+        filt["status"] = {"$in": status.split(",")}
+    if po_id:
+        filt["po_id"] = po_id
+    if supplier_id:
+        filt["supplier_id"] = supplier_id
+    rows = await db.proc_invoices.find(filt, {"_id": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
+    for r in rows:
+        r["can_approve"] = r["status"] in ("matched", "mismatch") and caps["finance"]
+        r["can_pay"] = r["status"] == "approved" and caps["finance"]
+    return {"invoices": rows}
+
+
+@router.post("/purchase-orders/{po_id}/invoices")
+async def create_invoice(po_id: str, body: InvoiceIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only procurement or finance can record supplier invoices")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] not in ("issued", "partially_received", "received", "closed"):
+        raise HTTPException(status_code=400, detail="Invoices can only be recorded against an issued purchase order")
+    sinv = (body.supplier_invoice_no or "").strip()
+    if not sinv:
+        raise HTTPException(status_code=400, detail="Supplier invoice number is required")
+    if await db.proc_invoices.find_one({"supplier_id": po["supplier_id"], "supplier_invoice_no_lc": sinv.lower(), "status": {"$ne": "rejected"}}):
+        raise HTTPException(status_code=409, detail=f"Invoice {sinv} from this supplier is already recorded")
+    po_lines = {ln["line_id"]: ln for ln in po["lines"]}
+    inv_lines = []
+    for il in body.lines:
+        ln = po_lines.get(il.line_id)
+        if not ln:
+            raise HTTPException(status_code=400, detail=f"Unknown PO line {il.line_id}")
+        inv_lines.append({"line_id": il.line_id, "description": ln["description"], "qty": float(il.qty), "unit": ln.get("unit"), "unit_price": _r2(il.unit_price), "total": _r2(il.qty * il.unit_price), "po_unit_price": ln["unit_price"]})
+    if not inv_lines:
+        raise HTTPException(status_code=400, detail="Add at least one invoice line")
+    subtotal = _r2(sum(l["total"] for l in inv_lines))
+    vat = _r2(body.vat_amount) if body.vat_amount is not None else _r2(subtotal * float(po.get("vat_pct") or 0) / 100)
+    # quantities already invoiced on other live invoices for this PO
+    other = {}
+    async for inv in db.proc_invoices.find({"po_id": po_id, "status": {"$ne": "rejected"}}, {"_id": 0, "lines": 1}):
+        for l in inv.get("lines", []):
+            other[l["line_id"]] = other.get(l["line_id"], 0) + float(l["qty"])
+    match = _three_way_match(po, inv_lines, vat, float(settings.get("price_tolerance_pct") or 0), other)
+    inv = {"inv_id": str(uuid.uuid4()), "number": await next_number("SINV"), "supplier_invoice_no": sinv, "supplier_invoice_no_lc": sinv.lower(),
+           "invoice_date": body.invoice_date, "due_date": body.due_date, "po_id": po_id, "po_number": po["number"], "pr_number": po.get("pr_number"),
+           "supplier_id": po["supplier_id"], "supplier_name": po["supplier"]["name"], "branch": po["branch"], "lines": inv_lines, "subtotal": subtotal,
+           "vat_amount": vat, "total": _r2(subtotal + vat), "currency": po.get("currency", "AED"), "notes": body.notes or "",
+           "status": "matched" if match["ok"] else "mismatch", "match": match, "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "recorded")]}
+    await db.proc_invoices.insert_one(inv)
+    for il in inv_lines:
+        po_lines[il["line_id"]]["invoiced_qty"] = _r2(float(po_lines[il["line_id"]].get("invoiced_qty") or 0) + il["qty"])
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": list(po_lines.values()), "updated_at": _now()}, "$push": {"history": _hist(actor, "invoice_recorded", f"{inv['number']} · {sinv} · {'matched' if match['ok'] else str(len(match['issues'])) + ' issue(s)'}")}})
+    await _audit(actor, "invoice_recorded", "invoice", inv["inv_id"], inv["number"], f"{sinv} · {po['supplier']['name']} · {'MATCHED' if match['ok'] else 'MISMATCH'}", po["branch"])
+    return _clean(inv)
+
+
+async def _get_inv(inv_id: str, actor: dict, caps: dict) -> dict:
+    inv = await db.proc_invoices.find_one({"inv_id": inv_id}, {"_id": 0})
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if not caps["all_branches"]:
+        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
+        if inv["branch"] not in allowed:
+            raise HTTPException(status_code=403, detail="This invoice belongs to another store")
+    return inv
+
+
+@router.get("/invoices/{inv_id}")
+async def get_invoice(inv_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    inv = await _get_inv(inv_id, actor, caps)
+    inv["can_approve"] = inv["status"] in ("matched", "mismatch") and caps["finance"]
+    inv["can_pay"] = inv["status"] == "approved" and caps["finance"]
+    inv["po"] = await db.proc_purchase_orders.find_one({"po_id": inv["po_id"]}, {"_id": 0, "history": 0})
+    inv["grns"] = await db.proc_grns.find({"po_id": inv["po_id"]}, {"_id": 0}).sort("received_at", -1).to_list(50)
+    return inv
+
+
+@router.post("/invoices/{inv_id}/rematch")
+async def rematch_invoice(inv_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only procurement or finance can re-run matching")
+    inv = await _get_inv(inv_id, actor, caps)
+    if inv["status"] not in ("matched", "mismatch"):
+        raise HTTPException(status_code=400, detail="Only un-approved invoices can be re-matched")
+    po = await db.proc_purchase_orders.find_one({"po_id": inv["po_id"]}, {"_id": 0})
+    other = {}
+    async for o in db.proc_invoices.find({"po_id": inv["po_id"], "inv_id": {"$ne": inv_id}, "status": {"$ne": "rejected"}}, {"_id": 0, "lines": 1}):
+        for l in o.get("lines", []):
+            other[l["line_id"]] = other.get(l["line_id"], 0) + float(l["qty"])
+    match = _three_way_match(po, inv["lines"], float(inv["vat_amount"]), float(settings.get("price_tolerance_pct") or 0), other)
+    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"match": match, "status": "matched" if match["ok"] else "mismatch", "updated_at": _now()}, "$push": {"history": _hist(actor, "rematched", "matched" if match["ok"] else f"{len(match['issues'])} issue(s)")}})
+    return await get_invoice(inv_id, request)
+
+
+@router.post("/invoices/{inv_id}/approve")
+async def approve_invoice(inv_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["finance"]:
+        raise HTTPException(status_code=403, detail="Only Finance can approve supplier invoices")
+    inv = await _get_inv(inv_id, actor, caps)
+    if inv["status"] not in ("matched", "mismatch"):
+        raise HTTPException(status_code=400, detail=f"Invoice is already {inv['status']}")
+    if inv["status"] == "mismatch" and not (body.note or "").strip():
+        raise HTTPException(status_code=400, detail="This invoice has matching issues — add an override note to approve it")
+    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"status": "approved", "approved_at": _now(), "approved_by": _who(actor), "override_note": body.note or "", "updated_at": _now()}, "$push": {"history": _hist(actor, "approved" + (":override" if inv["status"] == "mismatch" else ""), body.note or "")}})
+    await _audit(actor, "invoice_approved", "invoice", inv_id, inv["number"], (("OVERRIDE: " + body.note) if inv["status"] == "mismatch" else "3-way matched"), inv["branch"])
+    return await get_invoice(inv_id, request)
+
+
+@router.post("/invoices/{inv_id}/reject")
+async def reject_invoice(inv_id: str, body: ActionIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["finance"] or caps["procurement"]):
+        raise HTTPException(status_code=403, detail="Only Finance or procurement can reject invoices")
+    inv = await _get_inv(inv_id, actor, caps)
+    if inv["status"] in ("paid", "rejected"):
+        raise HTTPException(status_code=400, detail=f"Invoice is already {inv['status']}")
+    if not (body.note or "").strip():
+        raise HTTPException(status_code=400, detail="A reason is required")
+    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"status": "rejected", "rejected_at": _now(), "updated_at": _now()}, "$push": {"history": _hist(actor, "rejected", body.note)}})
+    po = await db.proc_purchase_orders.find_one({"po_id": inv["po_id"]}, {"_id": 0, "lines": 1})
+    if po:
+        for il in inv["lines"]:
+            for ln in po["lines"]:
+                if ln["line_id"] == il["line_id"]:
+                    ln["invoiced_qty"] = _r2(max(0.0, float(ln.get("invoiced_qty") or 0) - float(il["qty"])))
+        await db.proc_purchase_orders.update_one({"po_id": inv["po_id"]}, {"$set": {"lines": po["lines"]}})
+    await _audit(actor, "invoice_rejected", "invoice", inv_id, inv["number"], body.note, inv["branch"])
+    return await get_invoice(inv_id, request)
+
+
+@router.post("/invoices/{inv_id}/mark-paid")
+async def pay_invoice(inv_id: str, body: PayIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not caps["finance"]:
+        raise HTTPException(status_code=403, detail="Only Finance can mark invoices as paid")
+    inv = await _get_inv(inv_id, actor, caps)
+    if inv["status"] != "approved":
+        raise HTTPException(status_code=400, detail="Only approved invoices can be paid")
+    paid_at = body.paid_at or _now()
+    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"status": "paid", "paid_at": paid_at, "paid_by": _who(actor), "payment_ref": body.payment_ref or "", "updated_at": _now()}, "$push": {"history": _hist(actor, "paid", body.payment_ref or body.note or "")}})
+    await _audit(actor, "invoice_paid", "invoice", inv_id, inv["number"], f"AED {inv['total']:,.2f} · {body.payment_ref or ''}", inv["branch"])
+    return await get_invoice(inv_id, request)
+
+
+# ─────────────────────────────── inventory ───────────────────────────────
+@router.get("/inventory/stock")
+async def stock_levels(request: Request, branch: Optional[str] = None, q: Optional[str] = None):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if branch:
+        filt["branch"] = branch.upper()
+    pipeline = [
+        {"$match": filt},
+        {"$group": {"_id": {"item_id": "$item_id", "item_name": "$item_name", "branch": "$branch"},
+                    "qty": {"$sum": {"$cond": [{"$in": ["$type", ["IN", "TRANSFER_IN"]]}, "$qty", {"$cond": [{"$in": ["$type", ["OUT", "TRANSFER_OUT"]]}, {"$multiply": ["$qty", -1]}, "$qty"]}]}},
+                    "value": {"$sum": {"$cond": [{"$in": ["$type", ["IN", "TRANSFER_IN"]]}, {"$multiply": ["$qty", {"$ifNull": ["$unit_cost", 0]}]}, {"$cond": [{"$in": ["$type", ["OUT", "TRANSFER_OUT"]]}, {"$multiply": ["$qty", {"$ifNull": ["$unit_cost", 0]}, -1]}, {"$multiply": ["$qty", {"$ifNull": ["$unit_cost", 0]}]}]}]}},
+                    "last_movement": {"$max": "$at"}, "unit": {"$last": "$unit"}}},
+        {"$sort": {"_id.item_name": 1, "_id.branch": 1}},
+    ]
+    rows = []
+    items = {i["item_id"]: i for i in await db.proc_items.find({}, {"_id": 0, "item_id": 1, "code": 1, "reorder_level": 1, "category": 1}).to_list(2000)}
+    async for r in db.proc_stock_movements.aggregate(pipeline):
+        k = r["_id"]
+        it = items.get(k.get("item_id"), {})
+        row = {"item_id": k.get("item_id"), "item_name": k.get("item_name"), "item_code": it.get("code", ""), "category": it.get("category", ""), "branch": k.get("branch"),
+               "qty": round(r["qty"], 3), "value": _r2(r["value"]), "unit": r.get("unit") or "pcs", "last_movement": r.get("last_movement"),
+               "reorder_level": it.get("reorder_level", 0), "below_reorder": bool(it.get("reorder_level")) and r["qty"] < float(it.get("reorder_level") or 0)}
+        if q and q.lower() not in (row["item_name"] or "").lower() and q.lower() not in (row["item_code"] or "").lower():
+            continue
+        rows.append(row)
+    return {"stock": rows}
+
+
+@router.get("/inventory/movements")
+async def list_movements(request: Request, item_id: Optional[str] = None, branch: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt = _branch_filter(actor, caps)
+    if item_id:
+        filt["item_id"] = item_id
+    if branch:
+        filt["branch"] = branch.upper()
+    rows = await db.proc_stock_movements.find(filt, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 1000)))
+    return {"movements": rows}
+
+
+@router.post("/inventory/movements")
+async def add_movement(body: MovementIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["manager"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only store managers or procurement can post stock movements")
+    mtype = (body.type or "").upper()
+    if mtype not in ("IN", "OUT", "ADJUST", "TRANSFER"):
+        raise HTTPException(status_code=400, detail="type must be IN, OUT, ADJUST or TRANSFER")
+    item = await db.proc_items.find_one({"item_id": body.item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    branch = body.branch.upper()
+    if not caps["all_branches"]:
+        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
+        if branch not in allowed:
+            raise HTTPException(status_code=403, detail="You can only move stock in your own store")
+    base = {"item_id": item["item_id"], "item_name": item["name"], "unit": item.get("unit"), "unit_cost": _r2(body.unit_cost or item.get("default_price") or 0),
+            "ref_type": "MANUAL", "ref_id": None, "ref_number": "", "at": _now(), "by": _who(actor), "reason": body.reason or ""}
+    docs = []
+    if mtype == "TRANSFER":
+        to_branch = (body.to_branch or "").upper()
+        if not to_branch or to_branch == branch:
+            raise HTTPException(status_code=400, detail="Choose a different destination store")
+        tid = str(uuid.uuid4())
+        docs.append({**base, "mv_id": str(uuid.uuid4()), "type": "TRANSFER_OUT", "branch": branch, "to_branch": to_branch, "qty": float(body.qty), "transfer_id": tid})
+        docs.append({**base, "mv_id": str(uuid.uuid4()), "type": "TRANSFER_IN", "branch": to_branch, "from_branch": branch, "qty": float(body.qty), "transfer_id": tid})
+    elif mtype == "ADJUST":
+        # ADJUST stores a signed delta so a negative correction is possible
+        docs.append({**base, "mv_id": str(uuid.uuid4()), "type": "ADJUST", "branch": branch, "qty": float(body.qty) * (-1 if (body.reason or "").strip().startswith("-") else 1)})
+    else:
+        docs.append({**base, "mv_id": str(uuid.uuid4()), "type": mtype, "branch": branch, "qty": float(body.qty)})
+    await db.proc_stock_movements.insert_many(docs)
+    await _audit(actor, f"stock_{mtype.lower()}", "movement", docs[0]["mv_id"], item.get("code", ""), f"{item['name']} · {body.qty:g} {item.get('unit') or ''} @ {branch}" + (f" → {body.to_branch.upper()}" if mtype == "TRANSFER" else ""), branch)
+    return {"movements": _clean(docs)}
+
+
+# ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
+@router.get("/approvals/inbox")
+async def approvals_inbox(request: Request):
+    actor, settings, caps = await _ctx(request)
+    stages = [s for s in PR_STAGES if _can_act_on_stage(s, caps)]
+    prs = await db.proc_requisitions.find({"status": {"$in": stages}}, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(500) if stages else []
+    for p in prs:
+        p["stage_label"] = _stage_label(p["status"])
+        p["needs_coo"] = _r2(p.get("est_total")) > float(settings.get("coo_threshold") or 0)
+    invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
+    pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
+    to_convert = await db.proc_requisitions.find({"status": "approved"}, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200) if caps["procurement"] else []
+    return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert,
+            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert)}
+
+
+@router.get("/dashboard")
+async def dashboard(request: Request):
+    actor, settings, caps = await _ctx(request)
+    scope = _branch_filter(actor, caps)
+    pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
+    inv_pending = await db.proc_invoices.aggregate([{"$match": {**scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(5)
+    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
+    today = datetime.now(timezone.utc).date().isoformat()
+    overdue = await db.proc_purchase_orders.count_documents({**scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
+    spend = await db.proc_purchase_orders.aggregate([
+        {"$match": {**scope, "status": {"$nin": ["draft", "cancelled"]}}},
+        {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
+    ]).to_list(6)
+    top_suppliers = await db.proc_purchase_orders.aggregate([
+        {"$match": {**scope, "status": {"$nin": ["draft", "cancelled"]}}},
+        {"$group": {"_id": "$supplier.name", "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
+    ]).to_list(5)
+    by_branch = await db.proc_requisitions.aggregate([
+        {"$match": {**scope, "status": {"$nin": ["cancelled", "rejected"]}}},
+        {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
+    ]).to_list(20)
+    recent = await db.proc_audit.find({} if caps["all_branches"] else {"$or": [scope, {"branch": ""}]}, {"_id": 0}).sort("at", -1).to_list(12)
+    inbox = await approvals_inbox(request)
+    return {
+        "pr_counts": pr_counts, "open_prs": sum(v for k, v in pr_counts.items() if k in PR_OPEN),
+        "pending_approval": sum(pr_counts.get(s, 0) for s in PR_STAGES),
+        "open_pos": {"n": po_agg[0]["n"] if po_agg else 0, "value": _r2(po_agg[0]["value"]) if po_agg else 0},
+        "overdue_deliveries": overdue,
+        "invoices_pending": {"n": sum(i["n"] for i in inv_pending), "value": _r2(sum(i["value"] for i in inv_pending)), "mismatch": next((i["n"] for i in inv_pending if i["_id"] == "mismatch"), 0)},
+        "invoices_unpaid": {"n": inv_unpaid[0]["n"] if inv_unpaid else 0, "value": _r2(inv_unpaid[0]["value"]) if inv_unpaid else 0},
+        "spend_by_month": [{"month": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in reversed(spend)],
+        "top_suppliers": [{"name": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in top_suppliers],
+        "by_branch": [{"branch": b["_id"], "value": _r2(b["value"]), "n": b["n"]} for b in by_branch],
+        "recent": recent, "inbox_count": inbox["count"], "caps": caps,
+    }
+
+
+@router.get("/audit")
+async def audit_trail(request: Request, entity_type: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
+    actor, settings, caps = await _ctx(request)
+    filt: dict = {}
+    if not caps["all_branches"]:
+        filt = {"$or": [_branch_filter(actor, caps), {"branch": ""}]}
+    if entity_type:
+        filt["entity_type"] = entity_type
+    if q:
+        filt["$and"] = [{"$or": [{"number": {"$regex": q, "$options": "i"}}, {"note": {"$regex": q, "$options": "i"}}, {"by.name": {"$regex": q, "$options": "i"}}, {"action": {"$regex": q, "$options": "i"}}]}]
+    rows = await db.proc_audit.find(filt, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 2000)))
+    return {"audit": rows}
+
+
+# ─────────────────────────────── JewelStep sales API guide ───────────────────────────────
+@router.get("/erp-guide", response_class=PlainTextResponse)
+async def erp_guide(request: Request, download: bool = False):
+    await _ctx(request)
+    path = os.path.join(DOCS_DIR, "JEWELSTEP_SALES_API_SPEC.md")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Guide not found")
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    headers = {"Content-Disposition": 'attachment; filename="Nishka-One-JewelStep-Sales-API-Spec.md"'} if download else {}
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)

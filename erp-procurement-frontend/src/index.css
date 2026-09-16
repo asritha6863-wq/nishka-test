@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+html, body, #root { height: 100%; }
+body { @apply bg-paper text-ink font-sans antialiased text-[14px]; }
+::selection { background: #C04365; color: #fff; }
+
+.num { @apply font-mono tabular-nums; }
+.card { @apply bg-white rounded-2xl shadow-card border border-black/[0.04]; }
+.btn { @apply inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-semibold transition-[background-color,transform,box-shadow] duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none; }
+.btn-primary { @apply btn bg-brand text-white hover:bg-brand-deep shadow-[0_6px_16px_-6px_rgba(192,67,101,.6)]; }
+.btn-ghost { @apply btn bg-transparent text-ink hover:bg-ink/5 border border-ink/10; }
+.btn-dark { @apply btn bg-ink text-white hover:bg-ink-3; }
+.btn-danger { @apply btn bg-rust-soft text-rust hover:bg-rust hover:text-white; }
+.btn-success { @apply btn bg-moss-soft text-moss hover:bg-moss hover:text-white; }
+.btn-sm { @apply px-3 py-1.5 text-[12px]; }
+.input { @apply w-full rounded-xl border border-ink/10 bg-white px-3 py-2 text-[13px] outline-none transition-[border-color,box-shadow] focus:border-brand focus:ring-4 focus:ring-brand/10 placeholder:text-ink/30; }
+.label { @apply block text-[11px] font-bold uppercase tracking-[.08em] text-ink/50 mb-1; }
+.th { @apply text-left text-[11px] font-bold uppercase tracking-[.08em] text-ink/45 px-3 py-2.5 whitespace-nowrap; }
+.td { @apply px-3 py-2.5 border-t border-ink/[0.06] align-top; }
+.tr-link { @apply cursor-pointer transition-colors hover:bg-brand-soft/40; }
+.pill { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide; }
+.section-title { @apply text-[11px] font-extrabold uppercase tracking-[.14em] text-brand-deep; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .35s cubic-bezier(.2,.7,.2,1) both; }
+.rise-1 { animation-delay: .05s } .rise-2 { animation-delay: .1s } .rise-3 { animation-delay: .15s } .rise-4 { animation-delay: .2s }
+
+.md h1 { @apply text-2xl font-extrabold mt-2 mb-3 text-ink; }
+.md h2 { @apply text-lg font-extrabold mt-8 mb-2 text-brand-deep border-b border-ink/10 pb-1; }
+.md h3 { @apply text-[15px] font-bold mt-5 mb-1.5; }
+.md p { @apply my-2 leading-relaxed; }
+.md ul, .md ol { @apply my-2 pl-6 list-disc space-y-1; }
+.md ol { @apply list-decimal; }
+.md code { @apply font-mono text-[12px] bg-ink/5 rounded px-1 py-0.5 text-brand-deep; }
+.md pre { @apply bg-ink text-paper rounded-xl p-4 my-3 overflow-auto text-[12px] leading-relaxed; }
+.md pre code { @apply bg-transparent text-paper p-0; }
+.md table { @apply w-full text-[12.5px] my-3 border-collapse; }
+.md th { @apply text-left bg-paper-2 px-2.5 py-1.5 font-bold border border-ink/10; }
+.md td { @apply px-2.5 py-1.5 border border-ink/10 align-top; }
+.md hr { @apply my-6 border-ink/10; }
+.md blockquote { @apply border-l-4 border-brand pl-3 text-ink/70 italic; }
