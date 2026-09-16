@@ -98,6 +98,12 @@ async def _ctx(request: Request) -> tuple:
     # the session cache keeps a slim user projection — pull the org fields this module scopes on
     extra = await db.users.find_one({"employee_id": actor.get("employee_id")}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}) or {}
     actor.update({k: v for k, v in extra.items() if v is not None})
+    # Store scope = explicit assigned_branches ∪ every ACTIVE branch this person manages or directs
+    # (Branch Management → manager_id / director_id) — e.g. 018 runs MUSAFFAH + SILVER-MUSSAFAH.
+    eid = actor.get("employee_id")
+    managed = [b.get("branch_id") or b.get("name") async for b in db.branches.find(
+        {"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "name": 1})]
+    actor["assigned_branches"] = list(dict.fromkeys(str(b).upper() for b in list(actor.get("assigned_branches") or []) + managed if b))
     settings = await get_settings()
     return actor, settings, _caps(actor, settings)
 

@@ -33,7 +33,7 @@
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
 | Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
 | Employee (sales) | 050 | 06071998 | MUSAFFAH | Asmita — DOB 06/07/1998 |
-| Manager | 018 | 13111983 | MUSAFFAH | YAKOOB KOPPAN — role=manager. Manages MUSAFFAH + SILVER-MUSSAFAH (per-store walk-in target). DOB 13/11/1983 |
+| Manager | 018 | 13111983 | MUSAFFAH | YAKOOB KOPPAN — role=manager. Manages MUSAFFAH + SILVER-MUSSAFAH (`branches.manager_id`; procurement scope derives from it since pt.274). `portal_access` is EMPTY (no portal login) — grant `['procurement']` via `PUT /api/users/018/portal-access` to test the embedded Procurement as a store manager, then revert to `[]`. DOB 13/11/1983 |
 | Manager | 021 | 15111990 | SAFARI MALL | AMEERSHAN NASARUDEEN — role=manager, SENIOR EXECUTIVE-SALES. Used to verify Workflows module is HIDDEN for managers (RBAC workflows=False). DOB 15/11/1990 |
 | Director | 057 | 05081988 | MUSAFFAH | AFNAS CHONARATH KANDI — role=director. assigned_branches HAMDAN/MUSAFFAH/SILVER-MUSSAFAH. DOB 05/08/1988 |
 | Director / Finance HOD | 107 | 31051988 | HO | THARIQUE PONNAMBATH MADOLIL — role=director, department=FINANCE & ACCOUNTS, **HOD of Finance** (masters.metadata.hod_id). Sees ALL Finance-routed helpdesk tickets cross-branch. DOB 31/05/1988 |
