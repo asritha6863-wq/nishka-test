@@ -63,7 +63,7 @@ function Sidebar({ inboxCount, open, onClose }) {
         <div className="text-[11px] text-white/45 truncate">{me?.employee_id} · {(me?.role || '').replace(/_/g, ' ')} {me?.branch_id ? `· ${me.branch_id}` : ''}</div>
         <div className="flex flex-wrap gap-1 mt-2">
           {roleTags.map((t) => <span key={t} className="pill bg-white/10 text-white/80 uppercase" data-testid={`cap-${t}`}>{t}</span>)}
-          {!roleTags.length && <span className="pill bg-white/10 text-white/80 uppercase">requester</span>}
+          {!roleTags.length && <span className="pill bg-white/10 text-white/80 uppercase" data-testid="cap-requester">requester</span>}
         </div>
         <button onClick={() => logout()} className="mt-3 flex items-center gap-2 text-[12.5px] text-white/60 hover:text-white" data-testid="logout-btn"><LogOut size={14} /> Sign out</button>
       </div>
