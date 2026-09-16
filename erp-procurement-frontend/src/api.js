@@ -1,7 +1,21 @@
-const TOKEN_KEY = 'nishka_proc_token';
-const USER_KEY = 'nishka_proc_user';
+// pt.274 — EMBED mode: the app runs inside the Nishka One portal shell (iframe,
+// same origin) and rides on the portal's own session (portal_token / portal_user).
+export const EMBED = (() => {
+  try {
+    if (new URLSearchParams(window.location.search).get('embed') === '1') return true;
+    return window.self !== window.top;
+  } catch { return true; }
+})();
+
+const TOKEN_KEY = EMBED ? 'portal_token' : 'nishka_proc_token';
+const USER_KEY = EMBED ? 'portal_user' : 'nishka_proc_user';
 
 export const API_BASE = window.location.origin;
+
+export function postToPortal(msg) {
+  if (!EMBED) return;
+  try { window.parent.postMessage({ source: 'nishka-procurement', ...msg }, window.location.origin); } catch { /* ignore */ }
+}
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),

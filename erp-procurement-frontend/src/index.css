@@ -5,6 +5,7 @@
 :root { color-scheme: light; }
 html, body, #root { height: 100%; }
 body { @apply bg-paper text-ink font-sans antialiased text-[14px]; }
+html.embed body { background: #FDF5F7; }
 ::selection { background: #C04365; color: #fff; }
 
 .num { @apply font-mono tabular-nums; }

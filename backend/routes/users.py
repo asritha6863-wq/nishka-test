@@ -3327,6 +3327,8 @@ VALID_PORTAL_MODULES: set[str] = {
     "crm-customers", "crm-admin", "walkins-admin",
     "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing",
     "task-management", "task-compliance",
+    # Procurement ERP (pt.274 — embedded React app, one key gates the whole group)
+    "procurement",
     # Settings / Admin
     "settings", "admin-management", "team-assignment", "login-audit", "audit-log", "trusted-devices-admin",
     "notification-center", "notification-report", "email-settings", "hr-scheduler", "performance-reports",

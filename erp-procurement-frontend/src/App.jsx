@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Routes, Route, Navigate, NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu } from 'lucide-react';
+import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert } from 'lucide-react';
 import { useAuth } from './auth';
-import { get } from './api';
+import { get, EMBED, postToPortal } from './api';
 import { Spinner } from './ui';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -75,16 +75,32 @@ function Shell() {
   const [inboxCount, setInboxCount] = useState(0);
   const [open, setOpen] = useState(false);
   const loc = useLocation();
+  const nav = useNavigate();
   useEffect(() => { get('/api/procurement/approvals/inbox').then((d) => setInboxCount(d.count || 0)).catch(() => {}); }, [loc.pathname]);
+  // pt.274 — keep the portal shell in step: active section, inbox badge, and route commands from its sidebar.
+  useEffect(() => { postToPortal({ type: 'proc:route', route: loc.pathname }); }, [loc.pathname]);
+  useEffect(() => { postToPortal({ type: 'proc:inbox', count: inboxCount }); }, [inboxCount]);
+  useEffect(() => {
+    if (!EMBED) return undefined;
+    const onMsg = (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const d = ev.data || {};
+      if (d.type === 'proc:navigate' && typeof d.route === 'string') nav(d.route);
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [nav]);
   return (
-    <div className="min-h-full lg:pl-[248px]">
-      <Sidebar inboxCount={inboxCount} open={open} onClose={() => setOpen(false)} />
-      {open && <div className="fixed inset-0 z-30 bg-ink/40 lg:hidden" onClick={() => setOpen(false)} />}
-      <div className="lg:hidden sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-paper/90 backdrop-blur border-b border-ink/10">
-        <button onClick={() => setOpen(true)} className="p-2 rounded-lg hover:bg-ink/5" data-testid="menu-btn"><Menu size={20} /></button>
-        <span className="font-extrabold">Nishka Procurement</span>
-      </div>
-      <main className="px-5 sm:px-8 py-7 max-w-[1400px]">
+    <div className={EMBED ? 'min-h-full' : 'min-h-full lg:pl-[248px]'} data-testid={EMBED ? 'proc-embedded-shell' : 'proc-standalone-shell'}>
+      {!EMBED && <Sidebar inboxCount={inboxCount} open={open} onClose={() => setOpen(false)} />}
+      {!EMBED && open && <div className="fixed inset-0 z-30 bg-ink/40 lg:hidden" onClick={() => setOpen(false)} />}
+      {!EMBED && (
+        <div className="lg:hidden sticky top-0 z-20 flex items-center gap-3 px-4 py-3 bg-paper/90 backdrop-blur border-b border-ink/10">
+          <button onClick={() => setOpen(true)} className="p-2 rounded-lg hover:bg-ink/5" data-testid="menu-btn"><Menu size={20} /></button>
+          <span className="font-extrabold">Nishka Procurement</span>
+        </div>
+      )}
+      <main className={EMBED ? 'px-1 py-1 max-w-[1400px]' : 'px-5 sm:px-8 py-7 max-w-[1400px]'}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/approvals" element={<Approvals />} />
@@ -109,9 +125,23 @@ function Shell() {
   );
 }
 
+function EmbedGate({ error, onRetry }) {
+  return (
+    <div className="h-full flex items-center justify-center p-8" data-testid="embed-gate">
+      <div className="card max-w-md w-full p-7 text-center rise">
+        <div className="mx-auto w-11 h-11 rounded-2xl bg-brand-soft text-brand flex items-center justify-center mb-3"><ShieldAlert size={22} /></div>
+        <div className="section-title mb-1">Procurement</div>
+        <h2 className="text-lg font-extrabold">{error ? "Couldn't load your procurement profile" : 'Your Nishka One session has ended'}</h2>
+        <p className="text-ink/60 mt-2 text-[13px]" data-testid="embed-gate-msg">{error || 'Sign in to the Nishka One portal again to continue.'}</p>
+        {error && <button className="btn-primary mt-5" onClick={onRetry} data-testid="embed-retry-btn">Retry</button>}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
-  const { user, me, loading } = useAuth();
+  const { user, me, loading, authError, retry } = useAuth();
   if (loading) return <div className="h-full flex items-center justify-center"><Spinner label="Signing you in…" /></div>;
-  if (!user || !me) return <Login />;
+  if (!user || !me) return EMBED ? <EmbedGate error={authError} onRetry={retry} /> : <Login />;
   return <Shell />;
 }
