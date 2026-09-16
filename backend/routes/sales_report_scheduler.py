@@ -587,6 +587,35 @@ class ConfirmSendBody(BaseModel):
     requested_by_name: str | None = None
     delay_minutes: int | None = 5
     resend: bool | None = False  # pt.266 — explicit "yes, send it AGAIN today"
+    force_incomplete: bool | None = False  # pt.276 — explicit "send even though a file is missing"
+
+
+async def report_readiness(day: str | None = None) -> dict:
+    """pt.276 — the Daily Sales report covers BOTH files. Ready only when yesterday
+    has rows from the Gold file AND the Diamond/Stone file (uploads are per file)."""
+    yday = day or _yesterday_iso()
+    gold = await db[SALES_COL].count_documents({"date": yday, "file_type": "gold"})
+    diamond = await db[SALES_COL].count_documents({"date": yday, "file_type": "diamond_stone"})
+    missing = [n for n, c in (("Gold", gold), ("Diamond/Stone", diamond)) if c == 0]
+    last_by_type: dict = {}
+    async for u in db["excel_uploads"].find({"file_type": {"$in": ["gold", "diamond_stone"]}}, {"_id": 0, "file_type": 1, "created_at": 1, "created_by": 1, "date_range": 1}).sort("created_at", -1).limit(20):
+        last_by_type.setdefault(u["file_type"], u)
+    return {
+        "day": yday, "day_display": _ddmmyyyy(yday), "ready": not missing,
+        "gold_rows": gold, "diamond_rows": diamond, "missing": missing,
+        "last_uploads": last_by_type,
+        "message": (f"Daily Sales report for {_ddmmyyyy(yday)} is ready — Gold ({gold} rows) and Diamond/Stone ({diamond} rows) both uploaded."
+                    if not missing else
+                    f"Not ready for {_ddmmyyyy(yday)}: {' and '.join(missing)} file{'s' if len(missing) > 1 else ''} not uploaded yet"
+                    + (f" (Gold {gold} rows" if gold else "") + (f", Diamond/Stone {diamond} rows" if diamond and gold else (f" (Diamond/Stone {diamond} rows" if diamond else ""))
+                    + (")" if (gold or diamond) else "") + ". Upload the missing file and run Fix Everything before sending."),
+    }
+
+
+@router.get("/readiness")
+async def get_report_readiness(day: str | None = None):
+    """Both-files check for yesterday (or `day`=YYYY-MM-DD to inspect another date)."""
+    return await report_readiness(day if day and len(day) == 10 else None)
 
 
 class PublishActionBody(BaseModel):
@@ -627,6 +656,20 @@ async def confirm_send_daily_report(body: ConfirmSendBody):
         raise HTTPException(status_code=403, detail="Only Tariq, Javeed or Super Admin can send the Daily Sales report.")
     now = _now_uae()
     day_key = now.strftime("%Y-%m-%d")
+
+    # pt.276 — never send a half-day report: both the Gold and the Diamond/Stone
+    # files must be in for yesterday, unless the sender explicitly overrides.
+    if body.action in ("send_now", "send_later") and not body.force_incomplete:
+        ready = await report_readiness()
+        if not ready["ready"]:
+            raise HTTPException(status_code=409, detail={"code": "data_incomplete", "message": ready["message"],
+                                                         "missing": ready["missing"], "day": ready["day_display"],
+                                                         "gold_rows": ready["gold_rows"], "diamond_rows": ready["diamond_rows"]})
+    elif body.force_incomplete:
+        ready = await report_readiness()
+        if not ready["ready"]:
+            await log_audit(employee_id=rb or "system", action="daily_sales_report_forced_incomplete",
+                            details=f"Daily Sales report for {ready['day_display']} {body.action} by {body.requested_by_name or rb} although {' and '.join(ready['missing'])} file(s) missing")
 
     if body.action == "send_now":
         # pt.266 — duplicate guard: the report already went out today (or is

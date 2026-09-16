@@ -7,6 +7,11 @@ import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, T
 import { money, fmtDate, fmtDateTime, qty, PRIORITY } from '../format';
 
 const STAGES = ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'];
+const NOTIF_LABEL = {
+  approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
+  requester_approved_final: 'Requester told: fully approved', requester_rejected: 'Requester told: rejected', requester_returned: 'Requester told: returned',
+  requester_po_issued: 'Requester told: PO issued', aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
+};
 
 function Chain({ pr }) {
   const stages = STAGES.filter((s) => s !== 'pending_coo' || pr.needs_coo || pr.approvals.some((a) => a.stage === 'pending_coo'));
@@ -77,6 +82,7 @@ export default function RequisitionDetail() {
         </>} />
 
       {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">This requisition is waiting for <b>{pr.stage_label}</b> — that's you. {pr.status === 'pending_procurement' && 'Record supplier quotations, pick the best one, then approve to forward to Finance.'}{pr.status === 'pending_finance' && pr.needs_coo && ` After you, COO approval is required (above AED ${Number(pr.est_total).toLocaleString()} threshold).`}</Notice></div>}
+      {pr.is_aging && <div className="mb-4"><Notice tone="warn" testId="pr-aging-notice">⏳ Waiting <b>{pr.aging_days} working days</b> at {pr.stage_label} (since {fmtDateTime(pr.stage_since)}).{pr.aging_alerted ? ' The approver(s) have been reminded.' : ' A reminder will go to the approver(s) on the next hourly check.'}</Notice></div>}
       {pr.status === 'draft' && pr.approvals.some((a) => a.action === 'returned') && <div className="mb-4"><Notice tone="warn" testId="pr-returned-note">Returned by {pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].by.name}: “{pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].note}”. Edit and re-submit.</Notice></div>}
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
@@ -139,6 +145,21 @@ export default function RequisitionDetail() {
           <Card title="Timeline" className="rise rise-2" testId="pr-timeline">
             <ul className="space-y-2 text-[12.5px]">{[...pr.history].reverse().map((h, i) => (
               <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+          </Card>
+          <Card title={`Notifications sent · ${(pr.notifications || []).length}`} className="rise rise-3" testId="pr-notifications">
+            {!(pr.notifications || []).length ? <div className="text-[13px] text-ink/50">No WhatsApp / e-mail alerts yet — approvers are notified the moment the requisition reaches their stage.</div> : (
+              <ul className="space-y-2.5 text-[12.5px]">{pr.notifications.map((n) => (
+                <li key={n.log_id} data-testid={`pr-notif-${n.kind}`}>
+                  <div className="flex justify-between gap-2"><b>{NOTIF_LABEL[n.kind] || n.kind.replace(/_/g, ' ')}</b><span className="text-ink/45 whitespace-nowrap">{fmtDateTime(n.at)}</span></div>
+                  <div className="flex flex-wrap gap-1 mt-1">{n.recipients.map((r) => (
+                    <span key={r.employee_id} className="pill bg-paper-2 text-ink/70" title={`WhatsApp: ${r.whatsapp || 'off'} · E-mail: ${r.email || 'off'}`}>
+                      {r.name?.split(' ').slice(0, 2).join(' ')} <span className="opacity-60 num">{r.employee_id}</span>
+                      <span className={`ml-1 ${/sent|suppressed/.test(r.whatsapp || '') ? 'text-moss' : 'text-ink/35'}`}>WA</span>
+                      <span className={`ml-1 ${/sent|suppressed/.test(r.email || '') ? 'text-moss' : 'text-ink/35'}`}>✉</span>
+                    </span>))}
+                    {!n.recipients.length && <span className="text-ink/45 italic">nobody to notify</span>}</div>
+                </li>))}</ul>
+            )}
           </Card>
         </div>
       </div>

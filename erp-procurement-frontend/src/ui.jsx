@@ -141,6 +141,12 @@ export const Tabs = ({ tabs, value, onChange, testId = 'tabs' }) => (
   </div>
 );
 
+/* pt.276 — supplier scorecard grade */
+export const GradePill = ({ grade, testId }) => {
+  const cls = { A: 'bg-moss text-white', B: 'bg-amber text-white', C: 'bg-rust text-white' }[grade] || 'bg-ink/5 text-ink/40';
+  return <span className={`pill ${cls} !px-2.5 font-extrabold`} data-testid={testId} title={grade ? `Supplier grade ${grade}` : 'Not enough history to grade'}>{grade || '—'}</span>;
+};
+
 export const Notice = ({ tone = 'info', children, testId }) => (
   <div data-testid={testId} className={`flex gap-2 items-start rounded-xl px-4 py-3 text-[13px] ${{ info: 'bg-sky-soft text-sky', warn: 'bg-amber-soft text-amber', error: 'bg-rust-soft text-rust', success: 'bg-moss-soft text-moss' }[tone]}`}>
     {tone === 'error' || tone === 'warn' ? <AlertTriangle size={16} className="mt-0.5 shrink-0" /> : tone === 'success' ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <Info size={16} className="mt-0.5 shrink-0" />}

@@ -158,6 +158,8 @@ app.include_router(walk_in_summary.router)
 app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
 from routes import procurement  # pt.273 — ERP Procurement module
 app.include_router(procurement.router)
+from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts
+app.include_router(procurement_alerts.router)
 
 # pt.273 — Procurement portal SPA (Vite build in /erp-procurement-frontend/dist),
 # served under /api/procurement-portal so it shares the backend domain + JWT.
@@ -581,6 +583,9 @@ async def _deferred_boot():
             # pt.257 — remind HR about locks still open after 24h
             from routes.security_digest_scheduler import start_lock_reminder_scheduler
             start_lock_reminder_scheduler()
+            # pt.276 — hourly requisition aging nudges (Procurement)
+            from routes.procurement_alerts import start_procurement_aging_scheduler
+            start_procurement_aging_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)

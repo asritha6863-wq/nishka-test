@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Pencil, Star, Search } from 'lucide-react';
 import { get, post, put } from '../api';
 import { useAuth } from '../auth';
-import { Card, PageHeader, Spinner, Table, Modal, Field, Input, Select, Textarea, useToast, useAsync, Empty, Notice } from '../ui';
+import { Card, PageHeader, Spinner, Table, Modal, Field, Input, Select, Textarea, useToast, useAsync, Empty, Notice, GradePill } from '../ui';
 import { money } from '../format';
 
 const blank = { name: '', contact_person: '', phone: '', email: '', address: '', trn: '', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
@@ -28,7 +28,7 @@ export default function Suppliers() {
 
   return (
     <>
-      <PageHeader eyebrow="Master data" title="Suppliers" sub="Vendors you buy from — spend and open orders roll up automatically."
+      <PageHeader eyebrow="Master data" title="Suppliers" sub="Vendors you buy from — spend, on-time delivery and price variance roll up automatically."
         actions={caps.procurement && <button className="btn-primary" onClick={() => open(null)} data-testid="new-supplier-btn"><Plus size={16} /> Add supplier</button>} />
       <div className="flex items-center gap-3 mb-4">
         <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
@@ -42,6 +42,9 @@ export default function Suppliers() {
             { h: 'Categories', render: (s) => <div className="flex flex-wrap gap-1">{(s.categories || []).map((c) => <span key={c} className="pill bg-paper-2 text-ink/60">{c}</span>)}</div> },
             { h: 'Terms', render: (s) => <>{s.payment_terms || '—'}<div className="text-[11.5px] text-ink/50">{s.lead_time_days ?? '—'} day lead</div></> },
             { h: 'Rating', render: (s) => <span className="text-amber">{'★'.repeat(s.rating || 0)}<span className="text-ink/15">{'★'.repeat(5 - (s.rating || 0))}</span></span> },
+            { h: 'On-time', right: true, render: (s) => { const c = s.scorecard || {}; return c.on_time_pct == null ? <span className="text-ink/35">—</span> : <span className={c.on_time_pct >= 90 ? 'text-moss font-bold' : c.on_time_pct >= 70 ? 'text-amber font-bold' : 'text-rust font-bold'} data-testid={`sup-ontime-${s.supplier_id}`}>{c.on_time_pct}%{c.avg_days_late ? <div className="text-[10.5px] font-normal text-ink/50">avg {c.avg_days_late} d late</div> : null}</span>; } },
+            { h: 'Price var.', right: true, render: (s) => { const c = s.scorecard || {}; return c.price_variance_pct == null ? <span className="text-ink/35">—</span> : <span className={Math.abs(c.price_variance_pct) <= (data?.tolerance_pct ?? 2) ? 'text-moss' : 'text-rust'} data-testid={`sup-var-${s.supplier_id}`}>{c.price_variance_pct > 0 ? '+' : ''}{c.price_variance_pct}%{c.mismatch_count ? <div className="text-[10.5px] text-rust">{c.mismatch_count} mismatch</div> : null}</span>; } },
+            { h: 'Score', right: true, render: (s) => <GradePill grade={s.scorecard?.grade} testId={`sup-grade-${s.supplier_id}`} /> },
             { h: 'POs', right: true, key: 'po_count' },
             { h: 'Spend', right: true, render: (s) => money(s.spend) },
             { h: '', render: () => caps.procurement && <Pencil size={14} className="text-ink/35" /> },

@@ -310,9 +310,13 @@ async function _saSaveGoldRate() {
   if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
   try {
     const res = await fetch(API + '/sales-dashboard/stock-turn/gold-rate?rate_24k_aed_per_g=' + encodeURIComponent(rate) + '&updated_by=' + encodeURIComponent(uid), { method: 'PUT' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      let d = ''; try { const j = await res.json(); d = (j && j.detail) ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : ''; } catch (e) { /* ignore */ }
+      throw new Error(d || ('HTTP ' + res.status));
+    }
     const dlg = document.getElementById('sa-gold-rate-dialog');
     if (dlg) dlg.remove();
+    if (typeof showToast === 'function') showToast('24K gold rate saved: AED ' + rate + '/g', 'success');
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = 'Save rate'; }
     alert('Could not save the gold rate: ' + e.message);
@@ -1916,12 +1920,17 @@ function closeDailyReportDialog() {
   if (m) m.remove();
 }
 
-// Confirmation dialog shown after "Fix Everything" (both Gold + Diamond files
-// uploaded and corrections applied). Send now, or "Not yet" → auto-sends in 5
-// minutes as a safety net.
-function promptDailySalesReport() {
+// Confirmation dialog shown after "Fix Everything". pt.276 — it now checks that
+// BOTH the Gold and the Diamond/Stone files are in for yesterday first; if one
+// is missing it explains what's pending instead of offering to send.
+async function promptDailySalesReport() {
   if (!canSendReport()) return;
   closeDailyReportDialog();
+  let ready = null;
+  try { const r = await fetch(API + '/sales-report/readiness'); if (r.ok) ready = await r.json(); } catch (e) { /* fall through to the normal dialog */ }
+  if (ready && !ready.ready) { showReportNotReadyDialog(ready); return; }
+  const readyLine = ready ? ('<div data-testid="daily-report-readiness" style="margin-top:10px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;color:#065f46;font-size:12px;font-weight:600">'
+    + '\u2713 Gold file (' + ready.gold_rows + ' rows) \u00b7 \u2713 Diamond/Stone file (' + ready.diamond_rows + ' rows) \u2014 ' + ready.day_display + '</div>') : '';
   const overlay = document.createElement('div');
   overlay.id = 'daily-report-dialog';
   overlay.setAttribute('data-testid', 'daily-report-dialog');
@@ -1933,7 +1942,8 @@ function promptDailySalesReport() {
     + '</div>'
     + '<div style="padding:18px 22px;font-size:13px;color:#444;line-height:1.6">'
       + 'Please confirm the day\u2019s data is <b>complete</b> \u2014 both the <b>Gold</b> and <b>Diamond/Stone</b> files uploaded and <b>Fix Everything</b> run.'
-      + '<br><br>This sends the WhatsApp Daily Sales report (for <b>yesterday</b>) to all leadership recipients.'
+      + readyLine
+      + '<br>This sends the WhatsApp Daily Sales report (for <b>yesterday</b>) to all leadership recipients.'
       + '<br><span style="color:#8a6d1a">\u201cNot yet\u201d schedules it with a <b>5-minute grace window</b> \u2014 you can still <b>Stop send</b> before it fires.</span>'
       + '<div id="daily-report-dialog-status" style="margin-top:10px;font-size:12px;color:#666;min-height:16px"></div>'
     + '</div>'
@@ -1945,7 +1955,32 @@ function promptDailySalesReport() {
   document.body.appendChild(overlay);
 }
 
-async function sendDailySalesReport(action, resend) {
+function showReportNotReadyDialog(ready) {
+  closeDailyReportDialog();
+  const row = function (label, n, testid) {
+    const ok = n > 0;
+    return '<div data-testid="' + testid + '" style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:' + (ok ? '#ecfdf5' : '#fef2f2') + ';color:' + (ok ? '#065f46' : '#991b1b') + ';font-weight:600;font-size:13px;margin-top:6px">'
+      + '<span style="font-size:15px">' + (ok ? '\u2713' : '\u2717') + '</span><span style="flex:1">' + label + ' file</span><span style="font-size:12px">' + (ok ? (n + ' rows uploaded') : 'not uploaded yet') + '</span></div>';
+  };
+  const overlay = document.createElement('div');
+  overlay.id = 'daily-report-dialog';
+  overlay.setAttribute('data-testid', 'daily-report-not-ready');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10002;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.innerHTML =
+    '<div style="background:#fff;border-radius:14px;max-width:470px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.35);overflow:hidden">'
+    + '<div style="padding:18px 22px;border-bottom:1px solid #eee"><div style="font-size:16px;font-weight:800;color:#1a1a2e">Daily Sales report not ready yet</div>'
+    + '<div style="font-size:12px;color:#6b7280;margin-top:2px">Report day: <b>' + ready.day_display + '</b> \u2014 it needs both files before it can go out.</div></div>'
+    + '<div style="padding:14px 22px;font-size:13px;color:#444;line-height:1.5">'
+      + row('Gold', ready.gold_rows, 'readiness-gold') + row('Diamond/Stone', ready.diamond_rows, 'readiness-diamond')
+      + '<div style="margin-top:12px;color:#7a5900;font-size:12px">Upload the missing file, run <b>Fix Everything</b> again, and the send prompt will appear.</div>'
+    + '</div>'
+    + '<div style="padding:14px 22px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:10px">'
+      + '<button data-testid="daily-report-not-ready-ok" onclick="closeDailyReportDialog()" style="padding:8px 18px;background:#1a1a2e;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700">OK, I\u2019ll upload it</button>'
+    + '</div></div>';
+  document.body.appendChild(overlay);
+}
+
+async function sendDailySalesReport(action, resend, forceIncomplete) {
   const statusEl = document.getElementById('daily-report-dialog-status');
   const btns = ['daily-report-now', 'daily-report-later'].map(function (t) { return document.querySelector('[data-testid="' + t + '"]'); }).filter(Boolean);
   btns.forEach(function (b) { b.disabled = true; b.style.opacity = '0.6'; });  // pt.266 — no double-click double-send
@@ -1953,14 +1988,21 @@ async function sendDailySalesReport(action, resend) {
   try {
     const res = await fetch(API + '/sales-report/confirm-send', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name, resend: !!resend }),
+      body: JSON.stringify({ action: action, requested_by: String(currentUser.employee_id), requested_by_name: currentUser.name, resend: !!resend, force_incomplete: !!forceIncomplete }),
     });
     const j = await res.json();
+    if (res.status === 409 && j.detail && j.detail.code === 'data_incomplete') {
+      // pt.276 — a file is missing for yesterday: explain, and only send on an explicit override
+      btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
+      if (statusEl) statusEl.innerHTML = '<span style="color:#b91c1c;font-weight:700" data-testid="daily-report-incomplete">' + j.detail.message + '</span>';
+      if (confirm(j.detail.message + '\n\nThe report would be INCOMPLETE. Send it anyway?')) return sendDailySalesReport(action, resend, true);
+      return;
+    }
     if (res.status === 409 && j.detail && j.detail.code === 'already_sent_today') {
       // pt.266 — already went out today: make the duplicate an explicit choice
       btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
       if (statusEl) statusEl.innerHTML = '<span style="color:#b45309;font-weight:700">' + j.detail.message + '</span>';
-      if (confirm(j.detail.message + '\n\nSend it AGAIN anyway?')) return sendDailySalesReport(action, true);
+      if (confirm(j.detail.message + '\n\nSend it AGAIN anyway?')) return sendDailySalesReport(action, true, forceIncomplete);
       return;
     }
     if (!res.ok) {

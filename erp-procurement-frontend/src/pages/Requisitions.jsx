@@ -46,7 +46,7 @@ export default function Requisitions() {
             { h: 'Items', render: (r) => <div className="max-w-[320px] truncate text-ink/75">{r.lines.map((l) => l.description).join(', ')}</div> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
-            { h: 'Status', render: (r) => <><Badge status={r.status} />{r.can_act && <span className="pill bg-brand text-white ml-1.5">your turn</span>}</> },
+            { h: 'Status', render: (r) => <><Badge status={r.status} />{r.can_act && <span className="pill bg-brand text-white ml-1.5">your turn</span>}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
             { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
           ]} />
         )}

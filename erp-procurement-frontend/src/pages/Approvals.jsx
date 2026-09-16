@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { get } from '../api';
-import { Card, PageHeader, Spinner, Table, Badge, Empty, useAsync } from '../ui';
+import { Card, PageHeader, Spinner, Table, Badge, Empty, Notice, useAsync } from '../ui';
 import { money, fmtDate, PRIORITY } from '../format';
 
 export default function Approvals() {
@@ -10,9 +10,11 @@ export default function Approvals() {
   if (loading) return <Spinner />;
   const d = data || {};
   const empty = !d.count;
+  const agingN = (d.requisitions || []).filter((r) => r.is_aging).length;
   return (
     <>
-      <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision`} />
+      <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
+      {agingN > 0 && <div className="mb-4"><Notice tone="warn" testId="inbox-aging-notice">{agingN} requisition{agingN === 1 ? ' has' : 's have'} been waiting more than the allowed working days — they are listed first.</Notice></div>}
       {empty && <Card><Empty title="Nothing waiting for you" hint="Requisitions, invoices and POs that need your action will appear here." /></Card>}
       {d.requisitions?.length > 0 && (
         <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
@@ -20,7 +22,7 @@ export default function Approvals() {
             { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
             { h: 'Store', key: 'branch' },
             { h: 'Requested by', render: (r) => r.requested_by?.name },
-            { h: 'Stage', render: (r) => <Badge status={r.status} /> },
+            { h: 'Stage', render: (r) => <><Badge status={r.status} />{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Lines', render: (r) => r.lines?.length, right: true },

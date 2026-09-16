@@ -95,9 +95,15 @@ async def _snapshot_save(ck: str, payload: dict, computed_at: float):
 
 
 def _snapshot_clear():
+    # Motor methods return Futures, not coroutines — wrap so create_task accepts it.
+    async def _wipe():
+        try:
+            await db[_ST_SNAPSHOT_COL].delete_many({})
+        except Exception:
+            pass
     try:
-        _st_asyncio.create_task(db[_ST_SNAPSHOT_COL].delete_many({}))
-    except RuntimeError:
+        _st_asyncio.create_task(_wipe())
+    except Exception:
         pass
 
 

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, ArrowUpRight } from 'lucide-react';
 import { get } from '../api';
 import { useAuth } from '../auth';
-import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge } from '../ui';
+import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
 import { money, fmtDateTime, actionLabel } from '../format';
 
 function Bars({ data }) {
@@ -34,8 +34,9 @@ export default function Dashboard() {
     <>
       <PageHeader eyebrow="Overview" title={`${greet}, ${(me?.name || '').split(' ')[0]}`} sub={`${d.open_prs || 0} open requisitions · ${d.inbox_count || 0} item(s) waiting for you`}
         actions={<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="dash-new-pr"><Plus size={16} /> New requisition</button>} />
-      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
         <Stat label="Awaiting approval" value={d.pending_approval || 0} tone="brand" sub="requisitions in the chain" onClick={() => nav('/approvals')} testId="stat-pending" />
+        <Stat label="Aging requisitions" value={d.aging_count || 0} tone={d.aging_count ? 'amber' : 'ink'} sub={`> ${d.aging_limit_days || 2} working days at one stage`} onClick={() => nav('/approvals')} testId="stat-aging" />
         <Stat label="Open POs" value={d.open_pos?.n || 0} tone="sky" sub={money(d.open_pos?.value)} onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-open-pos" />
         <Stat label="Overdue deliveries" value={d.overdue_deliveries || 0} tone={d.overdue_deliveries ? 'rust' : 'ink'} sub="past expected date" onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-overdue" />
         <Stat label="Invoices to approve" value={d.invoices_pending?.n || 0} tone={d.invoices_pending?.mismatch ? 'amber' : 'moss'} sub={`${d.invoices_pending?.mismatch || 0} with mismatches`} onClick={() => nav('/invoices?status=matched,mismatch')} testId="stat-invoices" />
@@ -68,6 +69,35 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
+        <Card title="Supplier scorecard" className="lg:col-span-2 rise rise-2" testId="card-scorecard" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/suppliers')}>All suppliers <ArrowUpRight size={14} /></button>}>
+          {!d.supplier_scorecard?.length ? <Empty title="No supplier history yet" hint="On-time delivery and price variance appear once POs are received and invoiced." /> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]" data-testid="scorecard-table">
+                <thead><tr><th className="th">Supplier</th><th className="th text-right">POs</th><th className="th text-right">On-time</th><th className="th text-right">Avg late</th><th className="th text-right">Price var.</th><th className="th text-right">Score</th></tr></thead>
+                <tbody>{d.supplier_scorecard.map((s) => (
+                  <tr key={s.supplier_id} className="tr-link" onClick={() => nav('/suppliers')} data-testid={`scorecard-row-${s.supplier_id}`}>
+                    <td className="td font-semibold">{s.name}<div className="text-[11px] text-ink/45 num">{money(s.spend)}</div></td>
+                    <td className="td text-right num">{s.po_count}</td>
+                    <td className="td text-right num">{s.on_time_pct == null ? <span className="text-ink/35">—</span> : <span className={s.on_time_pct >= 90 ? 'text-moss font-bold' : s.on_time_pct >= 70 ? 'text-amber font-bold' : 'text-rust font-bold'}>{s.on_time_pct}%</span>}{s.overdue_open ? <div className="text-[10.5px] text-rust">{s.overdue_open} overdue open</div> : null}</td>
+                    <td className="td text-right num">{s.late ? `${s.avg_days_late} d` : <span className="text-ink/35">—</span>}</td>
+                    <td className="td text-right num">{s.price_variance_pct == null ? <span className="text-ink/35">—</span> : <span className={Math.abs(s.price_variance_pct) <= (d.scorecard_tolerance_pct ?? 2) ? 'text-moss' : 'text-rust'}>{s.price_variance_pct > 0 ? '+' : ''}{s.price_variance_pct}%</span>}</td>
+                    <td className="td text-right"><GradePill grade={s.grade} /></td>
+                  </tr>))}</tbody>
+              </table>
+              <div className="text-[11px] text-ink/45 mt-2 px-1">A = {d.scorecard_legend?.A} · B = {d.scorecard_legend?.B} · C = below B. Open POs past their expected date count as late.</div>
+            </div>
+          )}
+        </Card>
+        {d.aging?.length > 0 && (
+          <Card title={`Aging requisitions · ${d.aging_count}`} className="rise rise-3" testId="card-aging" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/approvals')}>Inbox <ArrowUpRight size={14} /></button>}>
+            <ul className="divide-y divide-ink/[0.06]">{d.aging.map((a) => (
+              <li key={a.pr_id} className="flex items-center gap-3 py-2.5 text-[13px] cursor-pointer" onClick={() => nav(`/requisitions/${a.pr_id}`)} data-testid={`aging-row-${a.number}`}>
+                <span className="num font-bold">{a.number}</span><span className="text-ink/60">{a.branch}</span>
+                <span className="flex-1 text-ink/55 truncate">{a.stage_label}</span>
+                <span className="pill bg-amber-soft text-amber">⏳ {a.aging_days} d</span>
+              </li>))}</ul>
+          </Card>
+        )}
         <Card title="Recent activity" className="lg:col-span-2 rise rise-3" testId="card-activity" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/audit')}>All activity <ArrowUpRight size={14} /></button>}>
           {!d.recent?.length ? <Empty title="No activity yet" /> : (
             <ul className="divide-y divide-ink/[0.06]">
