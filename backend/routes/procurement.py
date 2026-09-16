@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response, PlainTextResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 import os
 import uuid
 
@@ -1222,6 +1222,77 @@ async def add_movement(body: MovementIn, request: Request):
 
 
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
+_STEP_LABELS = {"draft": "Submitted", "pending_procurement": "Procurement", "pending_finance": "Finance HOD", "pending_coo": "COO", "approved": "Approved", "po_created": "PO issued"}
+
+
+def _pr_chain(pr: dict, settings: dict) -> list:
+    needs_coo = _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0)
+    return ["draft", "pending_procurement", "pending_finance"] + (["pending_coo"] if needs_coo else []) + ["approved", "po_created"]
+
+
+def _pr_steps(pr: dict, settings: dict) -> list:
+    """Approval chain for the mobile card: done / current / todo / failed per step."""
+    chain = _pr_chain(pr, settings)
+    st = pr.get("status")
+    if st in ("rejected", "cancelled"):
+        last = (pr.get("approvals") or [{}])[-1]
+        stop = last.get("stage") if st == "rejected" and last.get("stage") in chain else "draft"
+        idx = chain.index(stop)
+        return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "failed" if i == idx else "todo"} for i, k in enumerate(chain)]
+    idx = chain.index(st) if st in chain else 0
+    if st == "po_created":
+        idx = len(chain)
+    return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "current" if i == idx else "todo"} for i, k in enumerate(chain)]
+
+
+def _pr_status_label(pr: dict) -> str:
+    st = pr.get("status")
+    last = (pr.get("approvals") or [{}])[-1]
+    if st == "draft":
+        return "Returned for changes" if last.get("action") == "returned" else "Draft — not submitted"
+    if st in PR_STAGES:
+        return f"Awaiting {_stage_label(st)}"
+    return {"approved": "Approved — PO pending", "po_created": f"PO {pr.get('po_number') or ''} issued".strip(),
+            "rejected": "Rejected", "cancelled": "Cancelled"}.get(st, st)
+
+
+@router.get("/my-summary")
+async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
+    """pt.275 — mobile Home card: my (or my stores') requisitions + where each sits in the approval chain."""
+    actor, settings, caps = await _ctx(request)
+    eid = str(actor.get("employee_id"))
+    mine = {"requested_by.employee_id": eid}
+    scope = mine
+    if not caps["all_branches"]:
+        bf = _branch_filter(actor, caps)
+        if bf.get("branch") != "__none__":
+            scope = {"$or": [bf, mine]}
+    proj = {"_id": 0, "history": 0, "lines": 0, "justification": 0}
+    open_rows = await db.proc_requisitions.find({**scope, "status": {"$in": list(PR_OPEN)}}, proj).sort("updated_at", -1).to_list(limit)
+    since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    recent = await db.proc_requisitions.find({**scope, "status": {"$in": ["rejected", "cancelled"]}, "updated_at": {"$gte": since}}, proj).sort("updated_at", -1).to_list(limit)
+    counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+    stages = [s for s in PR_STAGES if _can_act_on_stage(s, caps)]
+    inbox = await db.proc_requisitions.count_documents({"status": {"$in": stages}}) if stages else 0
+
+    def _row(pr: dict) -> dict:
+        last = (pr.get("approvals") or [{}])[-1]
+        return {"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "status": pr.get("status"),
+                "status_label": _pr_status_label(pr), "stage_label": _stage_label(pr.get("status")), "est_total": _r2(pr.get("est_total")),
+                "priority": pr.get("priority"), "needed_by": pr.get("needed_by"), "updated_at": pr.get("updated_at"),
+                "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
+                "last_note": last.get("note") if last.get("action") in ("returned", "rejected") else "",
+                "steps": _pr_steps(pr, settings)}
+    return {
+        "has_data": bool(open_rows or recent or inbox or counts),
+        "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
+        "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
+                   "po_created": counts.get("po_created", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},
+        "inbox_count": inbox, "can_approve": bool(stages), "scope": "stores" if scope is not mine else "mine",
+        "portal_route": "/api/portal?page=procurement&route=/requisitions",
+    }
+
+
 @router.get("/approvals/inbox")
 async def approvals_inbox(request: Request):
     actor, settings, caps = await _ctx(request)

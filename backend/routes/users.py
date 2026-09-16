@@ -3463,6 +3463,70 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     }
 
 
+# Senior roles with an EMPTY portal_access whitelist already see every module
+# (portal.html canSeeModule). Writing a one-module list onto them would make the
+# list authoritative and hide everything else — so the bulk grant skips them.
+_PORTAL_SEES_ALL_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "it"}
+
+
+@router.post("/portal-access/bulk-grant")
+async def bulk_grant_portal_access(body: dict, request: Request):
+    """pt.275 — grant ONE portal module to a whole group in one action.
+    {module:'procurement', target:'store_managers' | 'role:<role>' | 'ids', employee_ids?:[], dry_run?:bool}
+    `store_managers` = active users with role manager ∪ managers named on an active
+    branch (Branch Management → manager_id). Existing modules are kept (add-only)."""
+    performed_by = actor_id(request) or (body.get("performed_by") or "").strip()
+    await _require_employees_perm(performed_by, "update")
+    module = str(body.get("module") or "").strip()
+    from helpers.module_registry import get_portal_module_keys
+    if module not in set(get_portal_module_keys(VALID_PORTAL_MODULES)):
+        raise HTTPException(status_code=400, detail=f"Unknown portal module '{module}'")
+    target = str(body.get("target") or "store_managers").strip().lower()
+    dry_run = bool(body.get("dry_run", True))
+    proj = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "role": 1, "is_admin": 1, "is_active": 1, "portal_access": 1}
+    if target == "store_managers":
+        mgr_ids = {str(b.get("manager_id")) async for b in db.branches.find({"manager_id": {"$nin": [None, ""]}, "status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1})}
+        q = {"is_active": {"$ne": False}, "$or": [{"role": "manager"}, {"employee_id": {"$in": sorted(mgr_ids)}}]}
+    elif target.startswith("role:"):
+        q = {"is_active": {"$ne": False}, "role": target.split(":", 1)[1].strip()}
+    elif target == "ids":
+        ids = [str(x).strip() for x in (body.get("employee_ids") or []) if str(x).strip()]
+        if not ids:
+            raise HTTPException(status_code=400, detail="employee_ids is required for target 'ids'")
+        q = {"employee_id": {"$in": ids}}
+    else:
+        raise HTTPException(status_code=400, detail="target must be 'store_managers', 'role:<role>' or 'ids'")
+    users = await db.users.find(q, proj).sort("name", 1).to_list(2000)
+    rows, to_update = [], []
+    for u in users:
+        current = u.get("portal_access") if isinstance(u.get("portal_access"), list) else []
+        role = (u.get("role") or "").lower()
+        if module in current:
+            state, reason = "already", "already granted"
+        elif not current and (u.get("is_admin") or role in _PORTAL_SEES_ALL_ROLES):
+            state, reason = "skipped", "sees every module already (no whitelist)"
+        else:
+            state, reason = "grant", ""
+            to_update.append(u["employee_id"])
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name"), "branch_id": u.get("branch_id"), "role": u.get("role"),
+                     "current": current, "state": state, "reason": reason})
+    out = {"module": module, "target": target, "dry_run": dry_run, "total": len(rows), "would_update": len(to_update),
+           "already": sum(1 for r in rows if r["state"] == "already"), "skipped": sum(1 for r in rows if r["state"] == "skipped"), "rows": rows}
+    if dry_run or not to_update:
+        out["updated"] = 0
+        return out
+    r1 = await db.users.update_many({"employee_id": {"$in": to_update}, "portal_access": {"$type": "array"}}, {"$addToSet": {"portal_access": module}})
+    r2 = await db.users.update_many({"employee_id": {"$in": to_update}, "portal_access": {"$not": {"$type": "array"}}}, {"$set": {"portal_access": [module]}})
+    _bump_users_cache()
+    from helpers.audit import log_audit
+    ip = request.client.host if request and request.client else ""
+    await log_audit(employee_id=performed_by, action="portal_access_bulk_granted",
+                    details=f"Granted portal module '{module}' to {len(to_update)} user(s) [{target}]: " + ", ".join(to_update[:60]) + (" …" if len(to_update) > 60 else ""),
+                    ip_address=ip)
+    out["updated"] = int(r1.modified_count + r2.modified_count)
+    return out
+
+
 @router.get("/portal-access/bundles")
 async def list_portal_access_bundles(requester_id: Optional[str] = None):
     """Returns the pre-defined module bundles + the full module

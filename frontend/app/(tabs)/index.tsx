@@ -25,6 +25,7 @@ import { MyConversionCard } from '../../components/MyConversionCard';
 import { SecurityTodayCard } from '../../components/SecurityTodayCard';
 import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
+import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -427,6 +428,13 @@ export default function Home() {
 
         {/* pt.108 — My Conversion (own attended → billed → conversion%, any staff) */}
         {deferReady && <MyConversionCard />}
+
+        {/* pt.275 — My Requisitions (store managers / requesters / approvers; hides itself when nothing in Procurement) */}
+        {deferReady && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <MyRequisitionsCard />
+          </View>
+        )}
 
         {/* pt.249 — Security today (admins / HR / leadership; card hides itself on 403). pt.264: mounts after the tiles */}
         {deferReady && (user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (

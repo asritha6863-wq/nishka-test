@@ -71,6 +71,29 @@
     postEvent('possible-capture');
   }
 
+  // pt.275 — Focus that merely moves between the portal page and one of its
+  // same-origin embedded frames (e.g. the Procurement app) is NOT a capture:
+  // the browser tab still has system focus. window 'blur' fires on the parent
+  // every time the user clicks inside the iframe, which used to raise the
+  // "Protected content" overlay on every click and log false possible-captures.
+  var EMBEDDED = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+  function focusStillInBrowser() {
+    try { var td = window.top.document; if (td && td.hasFocus && td.hasFocus()) return true; } catch (e) {}
+    var ae = document.activeElement;
+    return !!(ae && ae.tagName === 'IFRAME');
+  }
+  function onWindowBlur() {
+    setTimeout(function () {
+      if (focusStillInBrowser()) return;
+      blurNow(true);
+      logPossibleCapture();
+    }, 0);
+  }
+  function healOverlay() {
+    var ov = document.getElementById('ss-blur-overlay');
+    if (ov && ov.style.display !== 'none' && !document.hidden && focusStillInBrowser()) blurNow(false);
+  }
+
   // Visible tiled watermark (ID + name + timestamp) so any leaked screenshot —
   // including OS snip tools we can't block — is traceable to the person.
   function fmtNow() {
@@ -115,12 +138,17 @@
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('keyup', onKeyUp, true);
     document.addEventListener('contextmenu', onCtx, true);
-    window.addEventListener('blur', function () { blurNow(true); logPossibleCapture(); });
-    window.addEventListener('focus', function () { blurNow(false); });
-    document.addEventListener('visibilitychange', function () { blurNow(document.hidden); });
     var st = document.createElement('style');
     st.innerHTML = '@media print { body { display:none !important; } } body { -webkit-user-select:none; user-select:none; } input,textarea,[contenteditable] { -webkit-user-select:text; user-select:text; }';
     document.head.appendChild(st);
+    // Inside an embedded frame the parent portal already owns the watermark and
+    // the focus-loss overlay (both are fixed layers covering the frame) — only
+    // the keyboard / right-click / print guards are needed here.
+    if (EMBEDDED) return;
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', function () { blurNow(false); });
+    document.addEventListener('visibilitychange', function () { blurNow(document.hidden); });
+    setInterval(healOverlay, 1000);
     ensureWatermark();
     setInterval(ensureWatermark, 2500);
   }
@@ -158,6 +186,5 @@
         if (last24 > 0 && last24 !== prev) { sessionStorage.setItem('ss_seen_count', String(last24)); adminToast(last24, (d.attempts && d.attempts[0]) || null); }
       }).catch(function () {});
   }
-  setTimeout(adminCheck, 8000);
-  setInterval(adminCheck, 300000);
+  if (!EMBEDDED) { setTimeout(adminCheck, 8000); setInterval(adminCheck, 300000); }
 })();

@@ -1550,7 +1550,7 @@ async function toggleAdminAccess(eid, makeAdmin) {
 // click "Apply Accounts bundle" button so the Accounts hire workflow is
 // fast.
 async function showPortalAccessModal(eid, name) {
-  let bundles = {}, allModules = [];
+  let bundles = {}, allModules = [], metaByKey = {};
   let current = [], currentBranches = [];
   let allBranches = [];
   try {
@@ -1561,6 +1561,7 @@ async function showPortalAccessModal(eid, name) {
     ]);
     bundles = bundlesRes.bundles || {};
     allModules = bundlesRes.all_modules || [];
+    (bundlesRes.all_modules_meta || []).forEach(m => { metaByKey[m.key] = m; });
     current = currentRes.portal_access || [];
     currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
     allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
@@ -1647,8 +1648,10 @@ async function showPortalAccessModal(eid, name) {
     'audit-signoffs': 'Audit Sign-Off Dashboard',
     'category-remap': 'Category Re-map',
     'trusted-devices-admin': 'Trusted Devices',
+    'security-log': 'Security Log',
+    'procurement': 'Procurement (ERP)',
   };
-  const labelOf = (k) => LABELS[k] || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  const labelOf = (k) => LABELS[k] || (metaByKey[k] && metaByKey[k].label) || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
   // Group modules by section for a cleaner UI.
   const GROUPS = [
@@ -1658,9 +1661,30 @@ async function showPortalAccessModal(eid, name) {
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign', 'category-remap']},
     {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'task-management', 'task-compliance']},
-    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'trusted-devices-admin', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration']},
+    {title: 'Procurement', keys: ['procurement']},
+    {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'trusted-devices-admin', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration', 'security-log']},
     {title: 'Data', keys: ['upload', 'reports', 'forms']},
   ];
+  // pt.275 — auto-file newly discovered modules into the right section using the
+  // backend's category (module_registry.infer_category); only truly unknown ones
+  // fall through to "Other Modules".
+  const CAT_TO_GROUP = {
+    'Sales': 'Sales & Incentives', 'Incentives': 'Sales & Incentives', 'Payroll': 'Payroll',
+    'People': 'HR & People', 'Performance': 'HR & People', 'Home': 'HR & People',
+    'Attendance': 'Attendance', 'Leave': 'Attendance', 'Data': 'Data',
+    'Helpdesk': 'CRM / Tickets / Tasks', 'Operations': 'CRM / Tickets / Tasks',
+    'Procurement': 'Procurement', 'Admin': 'Admin & Integrations', 'Permissions': 'Admin & Integrations', 'Reports': 'Admin & Integrations',
+  };
+  const _grouped = new Set();
+  GROUPS.forEach(g => g.keys.forEach(k => _grouped.add(k)));
+  const _autoFiled = new Set();
+  const _others = [];
+  (allModules || []).forEach(k => {
+    if (_grouped.has(k) || k === 'manual') return;
+    const cat = (metaByKey[k] || {}).category;
+    const g = CAT_TO_GROUP[cat] && GROUPS.find(x => x.title === CAT_TO_GROUP[cat]);
+    if (g) { g.keys.push(k); _autoFiled.add(k); _grouped.add(k); } else _others.push(k);
+  });
 
   const currentSet = new Set(current);
   const currentBranchSet = new Set(currentBranches);
@@ -1698,20 +1722,19 @@ async function showPortalAccessModal(eid, name) {
   modalHtml += '<div style="position:sticky;top:-14px;background:#fff;padding:8px 0 10px;margin:-2px 0 8px;z-index:3;border-bottom:1px solid #F1F5F9"><input id="pa-module-search" data-testid="portal-access-search" type="text" placeholder="🔍  Search modules…" oninput="filterPortalModules(this.value)" autocomplete="off" style="width:100%;padding:9px 12px;border:1px solid #E0C4CB;border-radius:8px;font-size:13px;box-sizing:border-box;outline:none"><div id="pa-search-empty" style="display:none;font-size:12px;color:#9CA3AF;margin-top:8px;text-align:center">No module matches your search.</div></div>';
 
   GROUPS.forEach(g => {
-    modalHtml += '<div class="pa-group" style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
+    if (!g.keys.length) return;
+    modalHtml += '<div class="pa-group" data-testid="pa-group-'+g.title.toLowerCase().replace(/[^a-z]+/g, '-')+'" style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
     g.keys.forEach(k => {
       const checked = currentSet.has(k) ? 'checked' : '';
-      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+'><span>'+labelOf(k)+'</span></label>';
+      const tag = _autoFiled.has(k) ? ' <span data-testid="pa-autofiled-'+k+'" title="Newly discovered module — filed here automatically" style="font-size:9px;font-weight:800;color:#B45309;background:#FEF3C7;border-radius:999px;padding:1px 6px;letter-spacing:.3px">NEW</span>' : '';
+      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+'><span>'+labelOf(k)+tag+'</span></label>';
     });
     modalHtml += '</div></div>';
   });
 
-  // Auto-surface any discovered module not covered by a known section, so a
-  // newly-added portal module appears here without editing GROUPS.
-  const _grouped = new Set();
-  GROUPS.forEach(g => g.keys.forEach(k => _grouped.add(k)));
-  const _others = (allModules || []).filter(k => !_grouped.has(k));
+  // Anything the category filer could not place still surfaces here, so a
+  // brand-new portal module is never hidden from the picker.
   if (_others.length) {
     modalHtml += '<div class="pa-group" style="margin-bottom:14px" data-testid="portal-access-other-modules"><div style="font-size:11px;font-weight:800;color:#B45309;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #FDE68A">Other Modules <span style="font-weight:500;color:#92400E;text-transform:none;letter-spacing:0">— newly discovered</span></div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
@@ -1981,6 +2004,7 @@ function _empExportBar(users) {
   h += '<span id="emp-list-count" data-testid="emp-list-count" style="display:none;font-size:12px;color:#7A1E38;font-weight:700"></span>';
   h += '<span style="flex:1"></span>';
   h += '<button class="btn" onclick="_empOpenReassign()" data-testid="emp-reassign-manager-btn" id="emp-reassign-manager-btn" title="Move a whole team (or the filtered list) under a new reporting manager in one action" style="font-size:12px;background:#fff;color:#7A1E38;border:1px solid #F0D4DB;display:none"><i class="fas fa-people-arrows" style="margin-right:5px"></i>Reassign manager</button>';
+  h += '<button class="btn" onclick="_empOpenBulkGrant()" data-testid="emp-bulk-grant-btn" id="emp-bulk-grant-btn" title="Give a portal module (e.g. Procurement) to every store manager in one click" style="font-size:12px;background:#fff;color:#0F6E9E;border:1px solid #BAE6FD;display:none"><i class="fas fa-key" style="margin-right:5px"></i>Grant portal module</button>';
   h += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
   h += '<span id="emp-salary-btns" data-testid="export-salary-group" style="display:none;gap:6px;align-items:center;border-left:1px solid #F0D4DB;padding-left:8px;margin-left:2px" title="Payroll-only export: salary, allowances, bank & IBAN (Finance HOD / HR / leadership)">';
@@ -1998,6 +2022,8 @@ async function _empLoadExportPerms() {
     if (g && r.ok && d.can_salary) g.style.display = 'inline-flex';
     var rb = document.getElementById('emp-reassign-manager-btn');
     if (rb && r.ok && (d.can_reassign || currentUser.is_admin)) rb.style.display = 'inline-block';
+    var gb = document.getElementById('emp-bulk-grant-btn');
+    if (gb && r.ok && (d.can_reassign || currentUser.is_admin)) gb.style.display = 'inline-block';
     if (r.ok && d.can_export === false) ['export-employees-excel-btn', 'export-employees-pdf-btn'].forEach(function (t) {
       var b = document.querySelector('[data-testid="' + t + '"]'); if (b) b.style.display = 'none';
     });
@@ -2602,5 +2628,77 @@ async function _empApplyReassign() {
     if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ ' + d.updated + ' moved to ' + (d.new_manager.name || d.new_manager.employee_id) + '</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' failed</span>' : '');
     var btn = document.getElementById('emp-reassign-apply'); if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
     if (d.updated && typeof renderPage === 'function') setTimeout(function () { var m = document.getElementById('emp-reassign-modal'); if (m) m.remove(); renderPage('users'); }, 1800);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>'; }
+}
+
+// pt.275 — Bulk grant ONE portal module to a whole group (default: Procurement → every store manager).
+var _empBulkMeta = [];
+async function _empOpenBulkGrant() {
+  var old = document.getElementById('emp-bulk-grant-modal'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'emp-bulk-grant-modal'; ov.setAttribute('data-testid', 'emp-bulk-grant-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  var fld = 'width:100%;margin-top:4px;padding:8px;border:1px solid #BAE6FD;border-radius:6px;font-size:13px;background:#fff';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(820px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="padding:14px 18px;border-bottom:1px solid #BAE6FD"><div style="font-weight:800;color:#0F6E9E">Grant a portal module to a group</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">Adds the module to everyone in the group — existing access is kept. You get a preview first; the grant is audit-logged. Senior roles who already see every module are skipped automatically.</div></div>'
+    + '<div style="padding:14px 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px">'
+    + '<div><label style="font-size:11px;font-weight:700;color:#0F6E9E;text-transform:uppercase;letter-spacing:0.5px">Module</label><select id="emp-bulk-module" data-testid="emp-bulk-module" onchange="_empBulkPreview()" style="' + fld + '"><option value="procurement">Procurement (ERP)</option></select></div>'
+    + '<div><label style="font-size:11px;font-weight:700;color:#0F6E9E;text-transform:uppercase;letter-spacing:0.5px">Grant to</label><select id="emp-bulk-target" data-testid="emp-bulk-target" onchange="_empBulkPreview()" style="' + fld + '">'
+    + '<option value="store_managers">All store managers (role Manager + managers named on a branch)</option>'
+    + '<option value="role:manager">Everyone with role Manager</option>'
+    + '<option value="role:director">Everyone with role Director</option>'
+    + '<option value="role:employee">Everyone with role Employee</option>'
+    + '<option value="ids">Employees currently shown in the list (filters/search)</option></select></div></div>'
+    + '<div id="emp-bulk-preview" data-testid="emp-bulk-preview" style="padding:0 18px 12px;font-size:12px;color:#475569;max-height:42vh;overflow:auto">Loading preview…</div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid #BAE6FD"><span id="emp-bulk-msg" data-testid="emp-bulk-msg" style="font-size:12px;color:#475569"></span>'
+    + '<div style="display:flex;gap:8px"><button class="btn" id="emp-bulk-apply" data-testid="emp-bulk-apply" onclick="_empBulkApply()" disabled style="font-size:12px;background:#0F6E9E;color:#fff;opacity:.6">Grant</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-bulk-grant-modal\').remove()" data-testid="emp-bulk-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div></div>';
+  document.body.appendChild(ov);
+  try {
+    var r = await fetch(API + '/portal-access/bundles?requester_id=' + encodeURIComponent(currentUser.employee_id));
+    var d = await r.json();
+    _empBulkMeta = (d.all_modules_meta || []).slice().sort(function (a, b) { return (a.category + a.label).localeCompare(b.category + b.label); });
+    var sel = document.getElementById('emp-bulk-module');
+    if (sel && _empBulkMeta.length) sel.innerHTML = _empBulkMeta.map(function (m) { return '<option value="' + m.key + '"' + (m.key === 'procurement' ? ' selected' : '') + '>' + m.category + ' · ' + m.label + '</option>'; }).join('');
+  } catch (e) {}
+  _empBulkPreview();
+}
+function _empBulkBody(dry) {
+  var target = (document.getElementById('emp-bulk-target') || {}).value || 'store_managers';
+  var body = { module: (document.getElementById('emp-bulk-module') || {}).value || 'procurement', target: target, dry_run: !!dry };
+  if (target === 'ids') body.employee_ids = _empVisibleIds();
+  return body;
+}
+async function _empBulkPreview() {
+  var pv = document.getElementById('emp-bulk-preview'), btn = document.getElementById('emp-bulk-apply');
+  if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
+  if (pv) pv.textContent = 'Previewing…';
+  try {
+    var r = await fetch(API + '/portal-access/bulk-grant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(_empBulkBody(true)) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    var rows = d.rows || [];
+    var pill = function (s) { return s === 'grant' ? '<span style="color:#0F766E;font-weight:700">will get it</span>' : s === 'already' ? '<span style="color:#6B7280">already has it</span>' : '<span style="color:#B45309">skipped</span>'; };
+    if (pv) pv.innerHTML = '<div style="margin-bottom:6px"><b data-testid="emp-bulk-count">' + d.would_update + '</b> of ' + d.total + ' will receive <b>' + d.module + '</b>' + (d.already ? ' · ' + d.already + ' already have it' : '') + (d.skipped ? ' · ' + d.skipped + ' skipped (see every module already)' : '') + '</div>'
+      + (rows.length ? '<table style="width:100%;border-collapse:collapse;font-size:12px"><tbody>' + rows.map(function (t) { return '<tr data-testid="emp-bulk-row-' + t.employee_id + '" style="border-top:1px solid #F1F5F9"><td style="padding:4px 6px"><b>' + t.employee_id + '</b></td><td style="padding:4px 6px">' + (t.name || '') + '</td><td style="padding:4px 6px;color:#6B7280">' + [t.role, t.branch_id].filter(Boolean).join(' · ') + '</td><td style="padding:4px 6px">' + pill(t.state) + (t.reason && t.state === 'skipped' ? ' <span style="color:#9CA3AF">· ' + t.reason + '</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '<span style="color:#9CA3AF">Nobody matches this group.</span>');
+    if (btn && d.would_update > 0) { btn.disabled = false; btn.style.opacity = '1'; btn.textContent = 'Grant to ' + d.would_update; }
+    else if (btn) btn.textContent = 'Grant';
+  } catch (e) { if (pv) pv.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>'; }
+}
+async function _empBulkApply() {
+  var b = _empBulkBody(false);
+  var cnt = document.querySelector('[data-testid="emp-bulk-count"]');
+  if (!confirm('Grant "' + b.module + '" to ' + (cnt ? cnt.textContent : '?') + ' employee(s) now?\n\nThey will see it in the portal on their next login. This is written to the audit log.')) return;
+  var msg = document.getElementById('emp-bulk-msg');
+  if (msg) msg.textContent = 'Granting…';
+  try {
+    var r = await fetch(API + '/portal-access/bulk-grant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700" data-testid="emp-bulk-done">✓ ' + d.updated + ' granted ' + d.module + '</span>';
+    var btn = document.getElementById('emp-bulk-apply'); if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
+    setTimeout(_empBulkPreview, 600);
   } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>'; }
 }

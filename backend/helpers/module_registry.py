@@ -72,6 +72,37 @@ CATEGORY_ORDER = [
     "Incentives", "Support", "Sales", "Operations", "Other",
 ]
 
+# pt.275 — Auto-filing of newly discovered modules. Each rule maps a keyword
+# pattern (tested against key + label + route) to (portal-nav category, RBAC
+# registry category). Order matters: the first match wins, so the specific
+# business words come before the generic "admin/config" catch-all.
+_CATEGORY_RULES = [
+    (r"procure|requisition|supplier|purchase|grn|goods[- ]receipt|invoice|inventory", "Procurement", "Operations"),
+    (r"security|login|session|trusted|device|lock|impersonat", "Admin", "Administration"),
+    (r"payroll|salary|payslip|advance|wps|loan", "Payroll", "HR Management"),
+    (r"attendance|shift|roster|holiday|leave|biotime|check-?in|face|weekly[- ]off", "Attendance", "HR Management"),
+    (r"ticket|helpdesk|sla", "Helpdesk", "Support"),
+    (r"incentive|pool|exemption", "Incentives", "Incentives"),
+    (r"crm|walk|customer|salesperson|sales|stock|target|scrap|leaderboard|erp|jewelstep", "Sales", "Sales"),
+    (r"sop|task|compliance|workflow|incident|celebration", "Operations", "Operations"),
+    (r"form|assessment|appraisal|quarterly|response|review|score|ranking|position|performance", "Performance", "Assessment & Forms"),
+    (r"employee|staff|team|hr\b|hr[-_]|people|user|profile|probation|visa|feedback|branch|department|onboard", "People", "HR Management"),
+    (r"upload|export|download|migration|backup|remap|categor|master", "Data", "Administration"),
+    (r"email|notification|alert|scheduler|schedule|report|analytics|digest", "Admin", "Administration"),
+    (r"api|integration|config|docs|setting|permission|rbac|role|password|admin|module|audit", "Admin", "Administration"),
+]
+
+
+def infer_category(key: str, label: str = "", route: str = "", vocab: str = "portal") -> str:
+    """Best-effort category for a module the code did not curate. `vocab` picks
+    the vocabulary: 'portal' (Portal Access / CMD_MODULES cats) or 'rbac'
+    (Permission Center CATEGORY_ORDER). Falls back to 'Other'."""
+    hay = " ".join(str(x or "") for x in (key, label, route)).lower()
+    for pat, portal_cat, rbac_cat in _CATEGORY_RULES:
+        if re.search(pat, hay):
+            return portal_cat if vocab == "portal" else rbac_cat
+    return "Other"
+
 _COLLECTION = "module_registry"
 _cache: Dict = {"ts": 0.0, "data": None}
 _CACHE_TTL = 60  # seconds
@@ -143,7 +174,7 @@ def scan_frontend_modules() -> List[Dict]:
                 "actions": DEFAULT_ACTIONS,
                 "icon": "cube",
                 "route": f"/{base_no_ext}",
-                "category": "Other",
+                "category": infer_category(key, _prettify(key), base_no_ext, vocab="rbac"),
                 "discovered": True,
             }
     return list(discovered.values())
@@ -180,10 +211,18 @@ async def get_module_registry(force_scan: bool = False) -> List[Dict]:
     result: List[Dict] = [dict(m) for m in BASE_MODULES]
     seen = {m["key"].lower() for m in result} | {m["rbac"].lower() for m in result}
 
-    # persisted discovered
+    # persisted discovered (rows filed under "Other" before pt.275 are re-filed once)
     for m in await _load_persisted():
         k = str(m.get("key", "")).lower()
         if k and k not in seen:
+            if (m.get("category") or "Other") == "Other":
+                cat = infer_category(m.get("key"), m.get("label"), m.get("route"), vocab="rbac")
+                if cat != "Other":
+                    m["category"] = cat
+                    try:
+                        await db[_COLLECTION].update_one({"key": m["key"]}, {"$set": {"category": cat}})
+                    except Exception:
+                        pass
             result.append(m)
             seen.add(k)
 
@@ -245,9 +284,10 @@ def scan_portal_modules() -> List[Dict]:
 
     def _put(key: str, label: str, cat: str) -> None:
         if key and key not in out:
-            out[key] = {"key": key,
-                        "label": _clean_label(label) or _prettify(key.replace("-", "_")),
-                        "category": cat or "Other"}
+            clean = _clean_label(label) or _prettify(key.replace("-", "_"))
+            if not cat or cat == "Other":
+                cat = infer_category(key, clean, "", vocab="portal")
+            out[key] = {"key": key, "label": clean, "category": cat or "Other"}
     try:
         if os.path.isfile(PORTAL_HTML_PATH):
             with open(PORTAL_HTML_PATH, "r", encoding="utf-8") as f:
@@ -260,10 +300,16 @@ def scan_portal_modules() -> List[Dict]:
                     block.group(1),
                 ):
                     _put(m.group(1), m.group(2), m.group(3) or "Other")
-            # 2) Left-nav leaf/root items: _add('key','Label'..) / _addRoot('key','Label')
+            # 2) Left-nav sub-menu items: the GROUP label (e.g. "Attendance Settings",
+            #    "Payroll") is the best category hint for its {key,label} children.
+            for g in re.finditer(r"_addGroup\(\s*'[^']+'\s*,\s*'([^']*)'\s*,\s*\[(.*?)\]\s*\)", text, re.S):
+                gcat = infer_category("", g.group(1), "", vocab="portal")
+                for m in re.finditer(r"\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']*)'\s*\}", g.group(2)):
+                    _put(m.group(1), m.group(2), gcat)
+            # 3) Left-nav leaf/root items: _add('key','Label'..) / _addRoot('key','Label')
             for m in re.finditer(r"_add(?:Root)?\(\s*'([^']+)'\s*,\s*'([^']*)'", text):
                 _put(m.group(1), m.group(2), "Other")
-            # 3) Left-nav sub-menu items inside _addGroup([...]): { key:'k', label:'l' }
+            # 4) Any remaining { key:'k', label:'l' } literals
             for m in re.finditer(r"\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']*)'\s*\}", text):
                 _put(m.group(1), m.group(2), "Other")
     except Exception:
