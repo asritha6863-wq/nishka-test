@@ -1263,7 +1263,8 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     eid = str(actor.get("employee_id"))
     mine = {"requested_by.employee_id": eid}
     scope = mine
-    if not caps["all_branches"]:
+    # Store scope only for people who RUN stores (manager/director caps); plain staff see just their own PRs.
+    if caps["manager"] and not caps["all_branches"]:
         bf = _branch_filter(actor, caps)
         if bf.get("branch") != "__none__":
             scope = {"$or": [bf, mine]}
