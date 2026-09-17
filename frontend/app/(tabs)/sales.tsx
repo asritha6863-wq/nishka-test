@@ -581,7 +581,7 @@ export default function SalesTab() {
               borderRadius: 10, padding: 10,
               flexDirection: 'row', alignItems: 'center', gap: 8,
             }}
-            data-testid="coverage-gap-banner"
+            testID="coverage-gap-banner"
           >
             <Ionicons name="warning-outline" size={18} color="#92400E" />
             <View style={{ flex: 1 }}>
@@ -594,7 +594,7 @@ export default function SalesTab() {
             </View>
             <TouchableOpacity
               onPress={() => setCoverageDismissed(true)}
-              data-testid="coverage-gap-dismiss"
+              testID="coverage-gap-dismiss"
               style={{ padding: 4 }}
             >
               <Ionicons name="close" size={16} color="#92400E" />
@@ -603,7 +603,7 @@ export default function SalesTab() {
         )}
 
         {/* Header */}
-        <View style={s.header} data-testid="sales-header">
+        <View style={s.header} testID="sales-header">
           <View style={s.headerRow}>
             <View>
               <Text style={s.headerTitle}>Sales Dashboard</Text>
@@ -614,7 +614,6 @@ export default function SalesTab() {
                 onPress={onRefresh}
                 disabled={refreshing}
                 style={[s.lastDateBadge, { flexDirection: 'row', alignItems: 'center' }]}
-                data-testid="sales-refresh-btn"
                 testID="sales-refresh-btn"
               >
                 <Ionicons name={refreshing ? 'sync' : 'refresh'} size={12} color="#C04365" style={{ marginRight: 4 }} />
@@ -630,7 +629,7 @@ export default function SalesTab() {
             <TouchableOpacity
               onPress={() => setShowPivotModal(true)}
               style={{marginLeft:8,backgroundColor:'#7C3AED',paddingHorizontal:10,paddingVertical:6,borderRadius:14,flexDirection:'row',alignItems:'center',gap:4}}
-              data-testid="open-pivot-modal-btn"
+              testID="open-pivot-modal-btn"
             >
               <Text style={{fontSize:10,color:'#fff',fontWeight:'700'}}>📊 Pivot</Text>
             </TouchableOpacity>
@@ -638,7 +637,7 @@ export default function SalesTab() {
         </View>
 
         {/* Period: Custom | Month | Year */}
-        <View style={s.periodRow} data-testid="period-selector">
+        <View style={s.periodRow} testID="period-selector">
           {(['custom','month','year'] as PeriodType[]).map(p => (
             <TouchableOpacity key={p} onPress={() => setPeriod(p)} style={[s.periodBtn, period===p && s.periodBtnActive]}>
               <Text style={[s.periodBtnText, period===p && s.periodBtnTextActive]}>
@@ -650,7 +649,7 @@ export default function SalesTab() {
 
         {/* Date Navigation */}
         {period === 'custom' && (
-          <View style={s.customDateRow} data-testid="custom-date">
+          <View style={s.customDateRow} testID="custom-date">
             <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowFromCal(true)}>
               <Text style={s.dateInputLabel}>From</Text>
               <Text style={s.datePickerValue}>{toDisplay(fromDate) || 'Select date'}</Text>
@@ -669,7 +668,7 @@ export default function SalesTab() {
           </View>
         )}
         {period === 'year' && (
-          <View style={s.dateNav} data-testid="year-nav">
+          <View style={s.dateNav} testID="year-nav">
             <TouchableOpacity onPress={() => setYear(y=>y-1)} style={s.navBtn}><Text style={s.navBtnText}>{'<'}</Text></TouchableOpacity>
             <Text style={s.navLabel}>{year}</Text>
             <TouchableOpacity onPress={() => setYear(y=>y+1)} style={s.navBtn}><Text style={s.navBtnText}>{'>'}</Text></TouchableOpacity>
@@ -677,7 +676,7 @@ export default function SalesTab() {
         )}
 
         {/* Multi-Select Filters */}
-        <View style={s.filtersRow} data-testid="filters-row">
+        <View style={s.filtersRow} testID="filters-row">
           <TouchableOpacity onPress={() => setShowBranchPicker(true)} style={s.filterChip}>
             <Text style={s.filterChipText} numberOfLines={1}>
               {selectedBranches.length ? `${selectedBranches.length} Branch${selectedBranches.length>1?'es':''}` : 'All Branches'}
@@ -690,7 +689,7 @@ export default function SalesTab() {
             </Text>
             <Text style={s.filterChipArrow}>{'\u25BC'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShowPurityPicker(true)} style={s.filterChip} data-testid="filter-chip-purity">
+          <TouchableOpacity onPress={() => setShowPurityPicker(true)} style={s.filterChip} testID="filter-chip-purity">
             <Text style={s.filterChipText} numberOfLines={1}>
               {selectedPurities.length
                 ? selectedPurities.map(p => p.replace('K', 'kt')).join(', ')
@@ -723,61 +722,61 @@ export default function SalesTab() {
         />
 
         {/* KPI Row 1: Turnover */}
-        <View style={s.kpiGrid} data-testid="kpi-row-turnover">
-          <TouchableOpacity onPress={() => setActiveBreakdown('turnover')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-turnover">
+        <View style={s.kpiGrid} testID="kpi-row-turnover">
+          <TouchableOpacity onPress={() => setActiveBreakdown('turnover')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-turnover">
             <KpiCard label="Turnover (Net)" value={`AED ${formatNum(kpi.turnover_net||0)}`} color="#2ecc71" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('avg_turnover')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-turnover">
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_turnover')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-avg-turnover">
             <KpiCard label="Avg Turnover" value={`AED ${formatNum(kpi.avg_turnover||0)}`} color="#2ecc71" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Row 2: Gold Wt | Silver Wt — pt.277 headline weight split (silver always shown) */}
-        <View style={s.kpiGrid} data-testid="kpi-row-gold">
-          <TouchableOpacity onPress={() => setActiveBreakdown('gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gold-wt">
+        <View style={s.kpiGrid} testID="kpi-row-gold">
+          <TouchableOpacity onPress={() => setActiveBreakdown('gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-gold-wt">
             <KpiCard label="Gold Gross Wt" value={`${kpi.total_gold_weight?.toFixed(3)||'0.000'} gm`} color="#D4A017" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-silver-wt">
+          <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-silver-wt">
             <KpiCard label="Silver Weight" value={`${(kpi.silver_weight||0).toFixed(3)} gm`} color="#8E9AAF" sub={(kpi.silver_weight||0) > 0 ? 'Tap for Silver vs Gold' : 'No silver in this period'} fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Row 2b: Avg Gold Wt | Silver Turnover */}
-        <View style={s.kpiGrid} data-testid="kpi-row-gold-avg">
-          <TouchableOpacity onPress={() => setActiveBreakdown('avg_gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-gold-wt">
+        <View style={s.kpiGrid} testID="kpi-row-gold-avg">
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_gold_wt')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-avg-gold-wt">
             <KpiCard label="Avg Gold Wt" value={`${(kpi.avg_weight||0).toFixed(1)} gm/day`} color="#D4A017" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-silver-turnover">
+          <TouchableOpacity onPress={() => setActiveBreakdown('silver')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-silver-turnover">
             <KpiCard label="Silver Turnover" value={`AED ${formatNum(kpi.silver_turnover||0)}`} color="#8E9AAF" sub={`${kpi.silver_bills||0} bills · GP AED ${formatNum(kpi.silver_profit||0)}`} fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Row 3: Studded */}
-        <View style={s.kpiGrid} data-testid="kpi-row-studded">
-          <TouchableOpacity onPress={() => setActiveBreakdown('studded')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-studded">
+        <View style={s.kpiGrid} testID="kpi-row-studded">
+          <TouchableOpacity onPress={() => setActiveBreakdown('studded')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-studded">
             <KpiCard label="Studded" value={`AED ${formatNum(kpi.diamond_silver_value||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('avg_studded')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-studded">
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_studded')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-avg-studded">
             <KpiCard label="Avg Studded" value={`AED ${formatNum(kpi.avg_studded||0)}`} color="#90CAF9" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Row 4: Profit */}
-        <View style={s.kpiGrid} data-testid="kpi-row-profit">
-          <TouchableOpacity onPress={() => setActiveBreakdown('profit')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-gross-profit">
+        <View style={s.kpiGrid} testID="kpi-row-profit">
+          <TouchableOpacity onPress={() => setActiveBreakdown('profit')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-gross-profit">
             <KpiCard label="Gross Profit" value={`AED ${formatNum(kpi.gross_profit)}`} color={kpi.gross_profit>=0?'#2d6a4f':'#DC2626'} sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('profit_margin')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-profit-margin">
+          <TouchableOpacity onPress={() => setActiveBreakdown('profit_margin')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-profit-margin">
             <KpiCard label="Gross Margin" value={`${kpi.total_sales > 0 ? ((kpi.gross_profit/(kpi.total_sales||kpi.total_turnover))*100).toFixed(1) : '0.0'}%`} color="#a29bfe" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
 
         {/* KPI Row 5: Bills */}
-        <View style={s.kpiGrid} data-testid="kpi-row-bills">
-          <TouchableOpacity onPress={() => setActiveBreakdown('bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-total-bills">
+        <View style={s.kpiGrid} testID="kpi-row-bills">
+          <TouchableOpacity onPress={() => setActiveBreakdown('bills')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-total-bills">
             <KpiCard label="Total Bills" value={`${kpi.total_bills||0}`} color="#374151" sub={kpi.total_returns ? `${kpi.total_returns} returns excluded · Tap for breakdown` : 'Net of returns · Tap for breakdown'} fullWidth/>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setActiveBreakdown('avg_bills')} activeOpacity={0.7} style={{width:'48%' as any}} data-testid="kpi-avg-bills">
+          <TouchableOpacity onPress={() => setActiveBreakdown('avg_bills')} activeOpacity={0.7} style={{width:'48%' as any}} testID="kpi-avg-bills">
             <KpiCard label="Avg Bills" value={`${formatNum(kpi.avg_bills||0)}/day`} color="#374151" sub="Tap for breakdown" fullWidth/>
           </TouchableOpacity>
         </View>
@@ -791,18 +790,18 @@ export default function SalesTab() {
           <>
             {/* Threshold alert banner — only when the combined number breaches 50% */}
             {kpi.gold_making_discount.combined?.tier === 'red' && (
-              <View style={s.gmdAlertBanner} data-testid="gmd-alert-banner">
+              <View style={s.gmdAlertBanner} testID="gmd-alert-banner">
                 <Text style={s.gmdAlertText}>
                   ⚠ Gold Making Discount {kpi.gold_making_discount.combined?.discount_pct?.toFixed(1)}% — above 50% alert threshold
                 </Text>
               </View>
             )}
-            <View style={s.kpiGrid} data-testid="kpi-row-gold-discount">
+            <View style={s.kpiGrid} testID="kpi-row-gold-discount">
               <TouchableOpacity
                 onPress={() => setActiveBreakdown('gold_discount')}
                 activeOpacity={0.7}
                 style={{width:'100%' as any}}
-                data-testid="kpi-gold-discount"
+                testID="kpi-gold-discount"
               >
                 <KpiCard
                   label={`Gold Making Discount${kpi.gold_making_discount.combined?.tier === 'red' ? ' ⚠' : ''}`}
@@ -867,7 +866,7 @@ export default function SalesTab() {
             onPress={() => setShowVelocityRadar(true)}
             activeOpacity={0.85}
             style={{backgroundColor:'#1A1A2E',borderRadius:14,padding:16,flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}
-            data-testid="open-velocity-radar"
+            testID="open-velocity-radar"
           >
             <View style={{flex:1}}>
               <Text style={{color:'#F4E5A1',fontSize:11,fontWeight:'700',letterSpacing:0.8}}>STOCK VELOCITY RADAR</Text>
@@ -926,7 +925,7 @@ export default function SalesTab() {
         {data?.my_data && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>My Performance</Text>
-            <View style={s.myCard} data-testid="my-performance">
+            <View style={s.myCard} testID="my-performance">
               <View style={s.myCardHeader}>
                 <Text style={s.myCardName}>{data.my_data.sales_person}</Text>
                 <View style={s.rankBadge}><Text style={s.rankNum}>#{data.my_data.rank}</Text><Text style={s.rankOf}>of {data.total_salespeople}</Text></View>
@@ -942,7 +941,7 @@ export default function SalesTab() {
                   so show the GP target with its achievement bar. Sales target
                   is included only when it is actually set (>0). */}
               {((data.my_data.gp_target_amount || 0) > 0 || (data.my_data.target_amount || 0) > 0) && (
-                <View style={s.targetBlock} data-testid="my-target-block">
+                <View style={s.targetBlock} testID="my-target-block">
                   <Text style={s.targetBlockTitle}>
                     {MONTH_NAMES[data.my_data.target_month || month]} Target
                   </Text>
@@ -965,7 +964,7 @@ export default function SalesTab() {
                 </View>
               )}
               {(data.my_data.gp_target_amount || 0) === 0 && (data.my_data.target_amount || 0) === 0 && (
-                <View style={s.targetEmpty} data-testid="my-target-empty">
+                <View style={s.targetEmpty} testID="my-target-empty">
                   <Text style={s.targetEmptyText}>
                     No target set for {MONTH_NAMES[data.my_data.target_month || month]} yet. Ask your director to set your GP target.
                   </Text>
@@ -974,7 +973,7 @@ export default function SalesTab() {
 
               {/* Incentive earned this period */}
               {data.my_data.incentive && (
-                <View style={s.incentiveBlock} data-testid="my-incentive-block">
+                <View style={s.incentiveBlock} testID="my-incentive-block">
                   <View style={s.incentiveHeader}>
                     <Text style={s.incentiveTitle}>Incentive Earned</Text>
                     <DhValue
@@ -1084,7 +1083,7 @@ export default function SalesTab() {
 
         {/* Empty State */}
         {!data?.article_breakdown?.length && !data?.my_data && !error && (
-          <View style={s.emptyCard} data-testid="no-data">
+          <View style={s.emptyCard} testID="no-data">
             <Text style={s.emptyTitle}>No Sales Data</Text>
             <Text style={s.emptyText}>No sales data available for the selected period. Data is uploaded via the Admin Portal.</Text>
           </View>

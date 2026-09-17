@@ -34,7 +34,7 @@ export const SearchableDropdown: React.FC<Props> = ({ label, options, selectedVa
       <TouchableOpacity
         style={styles.trigger}
         onPress={() => { setSearch(''); setVisible(true); }}
-        data-testid={testID}
+        testID={testID}
       >
         <Text style={[styles.triggerText, !selectedValue && { color: '#999' }]} numberOfLines={1}>
           {selectedLabel}
@@ -77,6 +77,7 @@ export const SearchableDropdown: React.FC<Props> = ({ label, options, selectedVa
                 <TouchableOpacity
                   style={[styles.item, item.value === selectedValue && styles.itemActive]}
                   onPress={() => { onSelect(item.value); setVisible(false); }}
+                  testID={testID ? `${testID}-option-${item.value}` : undefined}
                 >
                   <Text style={[styles.itemText, item.value === selectedValue && styles.itemTextActive]} numberOfLines={1}>
                     {item.label}
