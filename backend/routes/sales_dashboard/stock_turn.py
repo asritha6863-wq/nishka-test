@@ -662,6 +662,15 @@ def _iso_to_ddmmyyyy(iso: str) -> str:
 # ---------------------------------------------------------------------------
 # Scope helper — mirrors purity_pivot._scoped_branch_filter.
 # ---------------------------------------------------------------------------
+async def _stock_view_all(employee_id: str) -> bool:
+    """True when the caller's effective `stock_turn` RBAC actions include `view_all`."""
+    from helpers.module_scope import _effective_actions
+    u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "role": 1})
+    if not u:
+        return False
+    return "view_all" in (await _effective_actions(str(employee_id), (u.get("role") or "").lower(), "stock_turn"))
+
+
 async def _stock_scope(employee_id: Optional[str], branch: Optional[str]):
     """Resolve the caller's allowed branch set + a Mongo clause for
     `sales_invoices.branch`.
@@ -674,6 +683,12 @@ async def _stock_scope(employee_id: Optional[str], branch: Optional[str]):
     """
     from helpers.branch_scope import get_user_allowed_branches
     allowed = await get_user_allowed_branches(db, employee_id)
+    # pt.278 — Stock Turn "View All (all stores)" RBAC tick (Permission Center → Stock Turn →
+    # view_all, per role or per employee) lifts the station/directorship scope for THIS module
+    # only — e.g. the HO Procurement manager needs the chain-wide stock picture without
+    # widening his sales-target / CRM scope (can_view_all_branches would do that).
+    if allowed is not None and employee_id and await _stock_view_all(employee_id):
+        allowed = None
     allowed_norm = {normalize_branch(b) for b in allowed} if allowed is not None else None
 
     requested = None

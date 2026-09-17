@@ -53,7 +53,7 @@ BASE_MODULES: List[Dict] = [
     {"key": "tasks", "rbac": "task_management", "label": "Task Management", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "tasks", "route": "/tasks", "category": "Operations"},
     {"key": "crm", "rbac": "crm", "label": "CRM", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "address-book", "route": "/crm", "category": "Operations"},
     {"key": "walk_ins", "rbac": "walk_ins", "label": "Walk-Ins", "actions": DEFAULT_ACTIONS, "icon": "walking", "route": "/walk-ins", "category": "Operations"},
-    {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations"},
+    {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export", "view_all"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations"},
     {"key": "workflows", "rbac": "workflows", "label": "Workflow Builder", "actions": DEFAULT_ACTIONS, "icon": "project-diagram", "route": "(coming soon)", "category": "Operations"},
     {"key": "incidents", "rbac": "incidents", "label": "Incident Reports", "actions": DEFAULT_ACTIONS, "icon": "exclamation-triangle", "route": "(coming soon)", "category": "Operations"},
     {"key": "user_management", "rbac": "user_management", "label": "User Management", "actions": DEFAULT_ACTIONS, "icon": "user-cog", "route": "portal: Users", "category": "Administration"},

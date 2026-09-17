@@ -2549,6 +2549,14 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     )
     _bump_users_cache()
 
+    # pt.278 — audit the "Always include in Sales Targets" override: it silently puts a
+    # person onto every Set-Targets roster (Shanbacker/IT was left ON by a test session
+    # with no trace), so record who flipped it and when.
+    if "always_include_in_targets" in update_data and bool(existing.get("always_include_in_targets")) != update_data["always_include_in_targets"]:
+        _actor = current_actor(request) or {}
+        await log_audit(employee_id=str(_actor.get("employee_id") or ""), action="always_include_in_targets_changed",
+                        details=f"{existing.get('name')} ({employee_id}): Always include in Sales Targets → {'ON' if update_data['always_include_in_targets'] else 'OFF'}")
+
     # 2026-06 — Branch-transfer cleanup (history-preserving, per user pt.122):
     # when a staffer moves branches we KEEP every historical AND current-month
     # target/sales row exactly as-is under its original period+branch (full

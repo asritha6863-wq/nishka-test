@@ -343,7 +343,7 @@ export default function Home() {
       'sales-targets':      'sales-targets',
       'performance-review': 'performance-review',
       'incentive-audit':    'incentive-audit',
-      'stock-turn':         'stock_turn',
+      'stock-turn':         'stock-turn',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
