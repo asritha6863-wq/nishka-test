@@ -1852,6 +1852,84 @@ async function _stLoadAudit(scope) {
 }
 
 
+// ---------------------------------------------------------------------------
+// pt.279 — Procurement shortcuts on category rows: "Raise PR" (New Requisition
+// prefilled with the stock-turn figures) + "Hold reorders" (a note per store +
+// category, shown on the row and flagged on any PR raised for it). Only the
+// procurement team / admins can act; everyone else just sees an existing hold.
+// ---------------------------------------------------------------------------
+let _st_proc = null;   // { can_manage, holds: [] }
+async function _stProcLoad() {
+  try { const r = await fetch(API + '/procurement/reorder-holds'); _st_proc = r.ok ? await r.json() : { can_manage: false, holds: [] }; }
+  catch (e) { _st_proc = { can_manage: false, holds: [] }; }
+}
+function _stHoldFor(branch, category) {
+  return ((_st_proc && _st_proc.holds) || []).find(h => h.branch === String(branch).toUpperCase() && h.category === String(category).toUpperCase());
+}
+function _stCatFlags(cat, wt, goal) {
+  const turn = wt ? cat.stock_turn_wt : cat.stock_turn_pcs;
+  const avg = wt ? cat.avg_stock_wt : cat.avg_stock_pcs;
+  const prop = wt ? cat.proposal_stock_wt : cat.proposal_stock_pcs;
+  const slow = turn !== null && turn !== undefined && turn < (goal || 4) * 0.5;
+  const overstock = !!prop && prop > 0 && !!avg && avg > prop;
+  return { turn, avg, prop, slow, overstock, status: slow && overstock ? 'Slow + overstocked' : slow ? 'Slow' : overstock ? 'Overstocked' : 'On hold' };
+}
+function _stEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function _stJsArg(v) { return "'" + String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'"; }
+function _stReorderHtml(branch, cat, wt, goal) {
+  const hold = _stHoldFor(branch, cat.category);
+  const can = !!(_st_proc && _st_proc.can_manage);
+  const f = _stCatFlags(cat, wt, goal);
+  if (!hold && !(can && (f.slow || f.overstock))) return '';
+  const tid = _stEsc(branch + '-' + cat.category);
+  const title = hold
+    ? 'Reorders on hold · ' + _stEsc(hold.by_name || hold.by) + ' · ' + _stDisplay(String(hold.at || '').slice(0, 10))
+    : f.status + ' — procurement action';
+  let btns = '';
+  if (can) {
+    btns += '<button onclick="event.stopPropagation();_stRaisePR(' + _stJsArg(branch) + ',' + _stJsArg(cat.category) + ',' + (wt ? 'true' : 'false') + ',' + Number(goal || 4) + ')" data-testid="st-raise-pr-' + tid + '" style="padding:3px 10px;border-radius:999px;border:1px solid #BFDBFE;background:#fff;color:#0F6E9E;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-cart-plus" style="margin-right:4px"></i>Raise PR</button>';
+    btns += hold
+      ? '<button onclick="event.stopPropagation();_stRelease(' + _stJsArg(hold.hold_id) + ',' + _stJsArg(cat.category) + ',' + _stJsArg(branch) + ')" data-testid="st-release-hold-' + tid + '" style="padding:3px 10px;border-radius:999px;border:1px solid #FDE68A;background:#fff;color:#92400E;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-play-circle" style="margin-right:4px"></i>Release</button>'
+      : '<button onclick="event.stopPropagation();_stHold(' + _stJsArg(branch) + ',' + _stJsArg(cat.category) + ')" data-testid="st-hold-' + tid + '" style="padding:3px 10px;border-radius:999px;border:1px solid #FDE68A;background:#fff;color:#92400E;font-size:11px;font-weight:800;cursor:pointer"><i class="fas fa-pause-circle" style="margin-right:4px"></i>Hold reorders</button>';
+  }
+  return '<div data-testid="st-reorder-' + tid + '" style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:' + (hold ? '#FFFBEB' : '#EFF6FF') + ';border-top:1px solid ' + (hold ? '#FDE68A' : '#DBEAFE') + '">' +
+    '<i class="fas ' + (hold ? 'fa-pause-circle' : 'fa-cart-shopping') + '" style="color:' + (hold ? '#B45309' : '#0F6E9E') + ';font-size:12px"></i>' +
+    '<div style="flex:1;min-width:0"><div data-testid="st-reorder-status-' + tid + '" style="font-size:11px;font-weight:700;color:' + (hold ? '#92400E' : '#1E40AF') + '">' + title + '</div>' +
+    (hold && hold.note ? '<div data-testid="st-hold-note-' + tid + '" style="font-size:11px;color:#92400E;font-style:italic">“' + _stEsc(hold.note) + '”</div>' : '') + '</div>' +
+    '<div style="display:flex;gap:6px">' + btns + '</div></div>';
+}
+function _stRaisePR(branch, category, wt, goal) {
+  const d = _st_data || {};
+  const b = (d.branches || []).find(x => x.branch === branch) || {};
+  const cat = (b.categories || []).find(c => c.category === category) || {};
+  const f = _stCatFlags(cat, wt, goal);
+  const u = cat.unit || (wt ? 'g' : 'pcs');
+  const num = (v, dd) => (v == null ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: dd == null ? 1 : dd }));
+  const just = 'Stock Turn ' + _stDisplay(d.from_date) + '–' + _stDisplay(d.to_date) + ' · ' + category + ' @ ' + branch + ': turn ' + num(f.turn, 2) + '× vs goal ' + num(goal, 1) + '× (' + f.status.toLowerCase() + '); avg stock ' + num(f.avg) + ' ' + u + ' vs proposal ' + num(f.prop) + ' ' + u + '; sold ' + num(wt ? cat.sales_wt : cat.sales_pcs) + ' ' + u + '.';
+  const qs = new URLSearchParams({ branch: branch, stock_category: category, line: 'Stock review – ' + category, justification: just,
+    turn: f.turn == null ? '' : String(f.turn), goal: String(goal || ''), avg_stock: f.avg == null ? '' : String(f.avg), proposal: f.prop == null ? '' : String(f.prop),
+    unit: u, from: d.from_date || '', to: d.to_date || '', status: f.status });
+  if (typeof navigateProcurement === 'function') navigateProcurement('/requisitions/new?' + qs.toString());
+  else window.open('/api/procurement-portal/requisitions/new?' + qs.toString(), '_blank');
+}
+async function _stHold(branch, category) {
+  const note = window.prompt('Hold reorders for ' + category + ' at ' + branch + '.\nWhy? (shown on the row and on any PR raised for this category)', '');
+  if (note === null) return;
+  try {
+    const r = await fetch(API + '/procurement/reorder-holds', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: branch, category: category, note: note }) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + r.status)); }
+    await _stProcLoad(); _stRender();
+  } catch (e) { alert('Could not set the hold: ' + e.message); }
+}
+async function _stRelease(holdId, category, branch) {
+  if (!window.confirm('Release the hold on ' + category + ' at ' + branch + '? Reorders will be allowed again.')) return;
+  try {
+    const r = await fetch(API + '/procurement/reorder-holds/' + encodeURIComponent(holdId), { method: 'DELETE' });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + r.status)); }
+    await _stProcLoad(); _stRender();
+  } catch (e) { alert('Could not release the hold: ' + e.message); }
+}
+
 async function _stLoad() {
   const body = document.getElementById('st-body');
   if (body) body.innerHTML = '<div style="text-align:center;padding:40px;color:#9CA3AF"><div class="spinner"></div></div>';
@@ -1900,6 +1978,7 @@ async function _stLoad() {
       _st_missing = mres.ok ? await mres.json() : null;
     } catch (e) { _st_missing = null; }
     await _stLoadAudit('std');
+    await _stProcLoad();
     _stRender();
     _stScheduleSilentRefresh();
   } catch (e) {
@@ -2080,6 +2159,7 @@ function _stRender() {
           <span style="background:${ctc.bg};color:${ctc.fg};font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">${_stFmtTurn(wt ? cat.stock_turn_wt : cat.stock_turn_pcs)}</span>
           ${cat.is_value_cat ? '<span data-testid="st-cat-valueturn-' + b.branch + '-' + cat.category + '" style="background:#F3E8FF;color:#7C3AED;font-weight:800;font-size:11px;border-radius:999px;padding:3px 9px;margin-left:6px" title="Value Turn (raw): Cost of Sale ÷ Average Stock Value">' + _stFmtTurn(cat.value_turn) + ' val</span>' : ''}
         </div>`;
+      html += _stReorderHtml(b.branch, cat, wt, _catGoal);
       html += _stBullionNote(cat, wt);
       html += _stStoneNote(cat, d.diamond_aed_per_ct);
       if (open) {

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Plus, Trash2, Save, Send } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Plus, Trash2, Save, Send, PauseCircle, Boxes } from 'lucide-react';
 import { get, post, put } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
@@ -13,8 +13,12 @@ export default function RequisitionForm() {
   const nav = useNavigate();
   const toast = useToast();
   const { me, caps } = useAuth();
+  const [sp] = useSearchParams();
+  // pt.279 — prefill when opened from Stock Turn ("Raise PR" on a slow / overstocked category)
+  const stockReview = sp.get('stock_category') ? { category: sp.get('stock_category'), turn: Number(sp.get('turn')) || null, goal: Number(sp.get('goal')) || null, avg_stock: Number(sp.get('avg_stock')) || null, proposal: Number(sp.get('proposal')) || null, unit: sp.get('unit') || '', from: sp.get('from') || '', to: sp.get('to') || '', status: sp.get('status') || '' } : null;
   const [lk, setLk] = useState({ branches: [], items: [] });
-  const [form, setForm] = useState({ branch: me?.branch_id || '', department: me?.department || '', needed_by: '', priority: 'normal', justification: '', lines: [blankLine()] });
+  const [holds, setHolds] = useState([]);
+  const [form, setForm] = useState({ branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal', justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()] });
   const [loading, setLoading] = useState(!!id);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -23,6 +27,11 @@ export default function RequisitionForm() {
     Promise.all([get('/api/procurement/lookups'), get('/api/procurement/items')]).then(([l, it]) => setLk({ branches: l.branches, items: it.items }));
     if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => { setForm({ branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', lines: pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })) }); setLoading(false); }).catch((e) => { setErr(e.detail); setLoading(false); });
   }, [id]);
+  useEffect(() => {
+    if (!form.branch) { setHolds([]); return; }
+    get(`/api/procurement/reorder-holds?branch=${encodeURIComponent(form.branch)}`).then((r) => setHolds(r.holds || [])).catch(() => setHolds([]));
+  }, [form.branch]);
+  const hitHolds = holds.filter((h) => (stockReview?.category || '').toUpperCase() === h.category || form.lines.some((l) => String(l.description || '').toUpperCase().includes(h.category)));
 
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const pickItem = (i, item_id) => {
@@ -35,7 +44,7 @@ export default function RequisitionForm() {
   const save = async (submit) => {
     setErr(''); setBusy(true);
     try {
-      const body = { ...form, needed_by: form.needed_by || null, submit, lines: form.lines.map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) })) };
+      const body = { ...form, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview, lines: form.lines.map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) })) };
       const pr = id ? await put(`/api/procurement/requisitions/${id}`, body) : await post('/api/procurement/requisitions', body);
       toast(submit ? `${pr.number} submitted for procurement review` : `${pr.number} saved as draft`, 'success');
       nav(`/requisitions/${pr.pr_id}`);
@@ -47,6 +56,17 @@ export default function RequisitionForm() {
     <>
       <PageHeader eyebrow="Purchase requisition" title={id ? 'Edit requisition' : 'New requisition'} sub="Describe what the store needs; procurement will source and price it." />
       {err && <div className="mb-4"><Notice tone="error" testId="pr-form-error">{err}</Notice></div>}
+      {stockReview && <div className="mb-4"><Notice tone="info" testId="pr-stock-review"><span className="inline-flex items-center gap-1.5"><Boxes size={14} /> From Stock Turn · <b>{stockReview.category}</b>{stockReview.status ? ` · ${stockReview.status}` : ''}{stockReview.turn != null ? ` · turn ${stockReview.turn.toFixed(2)}× vs goal ${stockReview.goal ?? '—'}×` : ''}</span></Notice></div>}
+      {hitHolds.length > 0 && (
+        <div className="mb-4"><Notice tone="warn" testId="pr-hold-warning">
+          <div className="flex items-start gap-2"><PauseCircle size={16} className="mt-0.5 shrink-0" /><div>
+            <div className="font-bold">Reorders on hold at {form.branch}</div>
+            {hitHolds.map((h) => <div key={h.hold_id} data-testid={`pr-hold-${h.category}`}>• {h.category}{h.note ? ` — “${h.note}”` : ''} ({h.by_name || 'procurement'})</div>)}
+            <div className="text-[12px] opacity-80 mt-1">You can still submit; approvers will see this hold flagged on the requisition.</div>
+          </div></div>
+        </Notice></div>
+      )}
+      {holds.length > 0 && !hitHolds.length && <div className="mb-3 text-[12px] text-amber" data-testid="pr-hold-hint">{holds.length} categor{holds.length === 1 ? 'y is' : 'ies are'} on reorder hold at {form.branch}: {holds.map((h) => h.category).join(', ')}</div>}
       <div className="grid lg:grid-cols-[1fr_320px] gap-4 items-start">
         <div className="space-y-4">
           <Card title="Request details" className="rise" testId="pr-form-details">

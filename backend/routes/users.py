@@ -2552,10 +2552,25 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     # pt.278 — audit the "Always include in Sales Targets" override: it silently puts a
     # person onto every Set-Targets roster (Shanbacker/IT was left ON by a test session
     # with no trace), so record who flipped it and when.
+    roster_warning = None
     if "always_include_in_targets" in update_data and bool(existing.get("always_include_in_targets")) != update_data["always_include_in_targets"]:
         _actor = current_actor(request) or {}
         await log_audit(employee_id=str(_actor.get("employee_id") or ""), action="always_include_in_targets_changed",
                         details=f"{existing.get('name')} ({employee_id}): Always include in Sales Targets → {'ON' if update_data['always_include_in_targets'] else 'OFF'}")
+        # pt.279 — roster sanity: warn HR when the override is the ONLY reason this person
+        # lands on a Set-Targets roster (HO / IT / Finance / Marketing / Store Director).
+        if update_data["always_include_in_targets"]:
+            from routes.sales_dashboard.core import roster_override_reason
+            from helpers.roster_sanity import alert_roster_override
+            _merged = {**existing, **update_data, "employee_id": employee_id}
+            _why = roster_override_reason(_merged)
+            if _why:
+                try:
+                    _alert = await alert_roster_override(_merged, _actor, _why)
+                    roster_warning = {"reason": _why, "hr_notified": [r["name"] for r in _alert.get("recipients", [])]}
+                except Exception as _e:  # noqa: BLE001
+                    logging.getLogger(__name__).warning("[roster-sanity] alert failed for %s: %s", employee_id, _e)
+                    roster_warning = {"reason": _why, "hr_notified": []}
 
     # 2026-06 — Branch-transfer cleanup (history-preserving, per user pt.122):
     # when a staffer moves branches we KEEP every historical AND current-month
@@ -2583,7 +2598,7 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
                 _res = await db.employee_sales_targets.delete_many({"_id": {"$in": _stale_ids}})
                 stale_cleared = _res.deleted_count
 
-    return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared}
+    return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared, "roster_warning": roster_warning}
 
 @router.get("/employees/expiring-documents")
 async def get_expiring_documents_list(days: int = None):

@@ -8,7 +8,7 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -35,15 +35,24 @@ function toISO(ddmmyyyy: string): string | null | undefined {
   return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
+interface Hold { hold_id: string; branch: string; category: string; note: string; by_name?: string; at: string }
+
 export default function NewRequisition() {
   const router = useRouter();
+  // pt.279 — prefill when opened from Stock Turn ("Raise PR" on a slow / overstocked category)
+  const params = useLocalSearchParams<Record<string, string>>();
+  const stockReview = useMemo(() => (params.stock_category ? {
+    category: String(params.stock_category), turn: Number(params.turn) || null, goal: Number(params.goal) || null, avg_stock: Number(params.avg_stock) || null,
+    proposal: Number(params.proposal) || null, unit: params.unit || '', from: params.from || '', to: params.to || '', status: params.status || '',
+  } : null), [params.stock_category]);
+  const [holds, setHolds] = useState<Hold[]>([]);
   const [loading, setLoading] = useState(true);
   const [branches, setBranches] = useState<string[]>([]);
   const [branch, setBranch] = useState('');
   const [priority, setPriority] = useState('normal');
   const [neededBy, setNeededBy] = useState('');
-  const [justification, setJustification] = useState('');
-  const [lines, setLines] = useState<Line[]>([blankLine()]);
+  const [justification, setJustification] = useState(String(params.justification || ''));
+  const [lines, setLines] = useState<Line[]>([params.line ? { ...blankLine(), description: String(params.line) } : blankLine()]);
   const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
   const [error, setError] = useState('');
 
@@ -59,11 +68,21 @@ export default function NewRequisition() {
           list = Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean).map((b: string) => String(b).toUpperCase())));
         }
         setBranches(list);
-        setBranch(list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
+        const want = String(params.branch || '').toUpperCase();
+        setBranch(want && list.includes(want) ? want : list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
       } catch { setError('Could not load your stores. Pull back and try again.'); }
       finally { setLoading(false); }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!branch) { setHolds([]); return; }
+    api.get(`/procurement/reorder-holds?branch=${encodeURIComponent(branch)}`, { timeout: 15000 }).then((r) => setHolds(r.data?.holds || [])).catch(() => setHolds([]));
+  }, [branch]);
+  const hitHolds = useMemo(() => {
+    const texts = lines.map((l) => l.description.toUpperCase());
+    return holds.filter((h) => (stockReview?.category || '').toUpperCase() === h.category || texts.some((t) => t.includes(h.category)));
+  }, [holds, lines, stockReview]);
 
   const total = useMemo(() => lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0), [lines]);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -88,7 +107,7 @@ export default function NewRequisition() {
     setError(''); setBusy(submit ? 'submit' : 'draft');
     try {
       const body = {
-        branch, priority, needed_by: toISO(neededBy) || null, justification: justification.trim(), submit,
+        branch, priority, needed_by: toISO(neededBy) || null, justification: justification.trim(), submit, stock_review: stockReview,
         lines: lines.filter((l) => l.description.trim()).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
       };
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
@@ -123,6 +142,26 @@ export default function NewRequisition() {
               ))}
               {!branches.length && <Text style={styles.muted}>No store is linked to your account — ask HR to set your branch.</Text>}
             </View>
+
+            {!!stockReview && (
+              <View style={styles.reviewBox} testID="pr-stock-review">
+                <Ionicons name="cube-outline" size={14} color="#1E40AF" />
+                <Text style={styles.reviewTxt}>From Stock Turn · <Text style={{ fontWeight: '800' }}>{stockReview.category}</Text>{stockReview.status ? ` · ${stockReview.status}` : ''}{stockReview.turn != null ? ` · turn ${stockReview.turn.toFixed(2)}× vs goal ${stockReview.goal ?? '—'}×` : ''}</Text>
+              </View>
+            )}
+            {hitHolds.length > 0 && (
+              <View style={styles.holdBox} testID="pr-hold-warning">
+                <Ionicons name="pause-circle" size={15} color="#92400E" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.holdTitle}>Reorders on hold at {branch}</Text>
+                  {hitHolds.map((h) => <Text key={h.hold_id} style={styles.holdTxt} testID={`pr-hold-${h.category}`}>• {h.category}{h.note ? ` — “${h.note}”` : ''} ({h.by_name || 'procurement'})</Text>)}
+                  <Text style={styles.holdSub}>You can still submit; approvers will see this hold flagged on the requisition.</Text>
+                </View>
+              </View>
+            )}
+            {holds.length > 0 && !hitHolds.length && (
+              <Text style={styles.holdHint} testID="pr-hold-hint">{holds.length} categor{holds.length === 1 ? 'y is' : 'ies are'} on reorder hold at {branch}: {holds.map((h) => h.category).join(', ')}</Text>
+            )}
 
             <Text style={styles.label}>Priority</Text>
             <View style={styles.chips}>
@@ -231,6 +270,13 @@ const styles = StyleSheet.create({
   totalLbl: { fontSize: 12.5, color: Colors.textSecondary, fontWeight: '600' },
   totalVal: { fontSize: 18, fontWeight: '900', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, marginTop: 12 },
+  reviewBox: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFF6FF', borderRadius: 10, padding: 9, marginTop: 12 },
+  reviewTxt: { flex: 1, fontSize: 12, color: '#1E40AF' },
+  holdBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 10, padding: 10, marginTop: 10 },
+  holdTitle: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },
+  holdTxt: { fontSize: 12, color: '#78350F', marginTop: 2 },
+  holdSub: { fontSize: 11, color: '#A16207', marginTop: 4 },
+  holdHint: { fontSize: 11, color: '#A16207', marginTop: 8 },
   errorTxt: { flex: 1, fontSize: 12.5, color: '#B91C1C', fontWeight: '600' },
   footer: { flexDirection: 'row', gap: 10, padding: 12, borderTopWidth: 1, borderTopColor: Colors.border, backgroundColor: Colors.cardBackground },
   btnGhost: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: Colors.primary, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },

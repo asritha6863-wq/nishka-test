@@ -1313,8 +1313,9 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="edit-grade"><option value="">--</option>'+_gradeList.map(g=>'<option value="'+g+'"'+((u.grade||'').toLowerCase()===(g||'').toLowerCase()?' selected':'')+'>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Section</label><select id="edit-section"><option value="">--</option>'+_sectionList.map(s=>'<option value="'+s+'"'+((u.section||'').toLowerCase()===(s||'').toLowerCase()?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   
   // Sales Target Eligibility (v213.148 — HR self-serve override)
+  _editingEmployee = u;
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Sales Target</h4>';
-  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-always_include_in_targets" data-testid="edit-always-include-targets"'+(u.always_include_in_targets?' checked':'')+' style="width:18px;height:18px;cursor:pointer"> Always include in Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Forces this employee onto the Set-Targets &amp; Performance grids even if their Department / Section / Designation does not contain &quot;SALES&quot;. Use for sellers the automatic rules miss. (Resigned / deactivated staff are still excluded.)</div></div></div>';
+  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-always_include_in_targets" data-testid="edit-always-include-targets"'+(u.always_include_in_targets?' checked':'')+' onchange="_rosterOverrideWarn()" style="width:18px;height:18px;cursor:pointer"> Always include in Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Forces this employee onto the Set-Targets &amp; Performance grids even if their Department / Section / Designation does not contain &quot;SALES&quot;. Use for sellers the automatic rules miss. (Resigned / deactivated staff are still excluded.)</div><div id="edit-roster-warning" data-testid="edit-roster-warning" style="display:none;margin-top:8px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400E"></div></div></div>';
 
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
@@ -1405,6 +1406,27 @@ async function editEmployee(eid) {
   }, 100);
 }
 
+// pt.279 — roster sanity (mirrors backend roster_override_reason): why the override would be
+// the ONLY reason this person lands on a Set-Targets roster; '' when they are a seller anyway.
+let _editingEmployee = null;
+function _rosterOverrideReason(e) {
+  const val = id => { const el = document.getElementById('edit-' + id); return el ? String(el.value || '') : String((e && e[id]) || ''); };
+  const role = val('role').toLowerCase(), desig = val('designation').toUpperCase(), dept = val('department').toUpperCase(), section = val('section').toUpperCase();
+  const branch = val('branch_id').toUpperCase();
+  if ((dept.includes('SALES') || section.includes('SALES') || desig.includes('SALES')) && role !== 'director' && !desig.includes('DIRECTOR') && !['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return '';
+  const what = desig || dept || 'no sales role';
+  if (role === 'director' || desig.includes('DIRECTOR')) return 'Store Director (' + what + ') — directors don\'t carry a target';
+  if (['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return 'Head-Office staff (' + what + ') — not posted in a store';
+  return 'Not a sales role (' + what + ') — no SALES in department / section / designation';
+}
+function _rosterOverrideWarn() {
+  const cb = document.getElementById('edit-always_include_in_targets'), box = document.getElementById('edit-roster-warning');
+  if (!cb || !box) return;
+  const why = cb.checked ? _rosterOverrideReason(_editingEmployee) : '';
+  box.style.display = why ? 'block' : 'none';
+  box.innerHTML = why ? '<i class="fas fa-triangle-exclamation" style="margin-right:6px"></i><b>Roster check:</b> ' + why + '. Saving will alert HR by WhatsApp + in-app and the person will appear on every Set Sales Targets roster.' : '';
+}
+
 async function submitEditEmployee(eid) {
   // Upload profile picture first if selected
   const picInput = document.getElementById('edit-profile-pic-input');
@@ -1463,6 +1485,11 @@ async function submitEditEmployee(eid) {
   // v213.148 — "Always include in targets" override checkbox
   const _aiEl = document.getElementById('edit-always_include_in_targets');
   if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
+  // pt.279 — roster sanity: ticking the override for an HO / non-sales person needs an explicit OK
+  if(_aiEl && _aiEl.checked && !(_editingEmployee && _editingEmployee.always_include_in_targets)) {
+    const why = _rosterOverrideReason(body);
+    if(why && !window.confirm('⚠ Sales-target roster check\n\n' + body.name + ' will be forced onto every Set Sales Targets roster, but the rules say they are not a seller:\n' + why + '\n\nHR will be alerted by WhatsApp + in-app. Continue?')) return;
+  }
   // Compose full name from parts
   const fn = (body.first_name||'').trim();
   const mn = (body.middle_name||'').trim();

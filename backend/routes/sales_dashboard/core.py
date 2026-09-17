@@ -84,6 +84,26 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     return ("SALES" in dept) or ("SALES" in section) or ("SALES" in desig)
 
 
+def roster_override_reason(u: Dict) -> Optional[str]:
+    """pt.279 — why the 'Always include in Sales Targets' override is the ONLY reason this
+    person sits on a Set-Targets roster. None when the base rule already makes them a seller
+    (or the override is off), so genuine sellers HR hand-picked never trigger the warning."""
+    if u.get("always_include_in_targets") is not True or u.get("is_active") is False:
+        return None
+    if _is_sales_target_eligible({**u, "always_include_in_targets": False}):
+        return None
+    role = (u.get("role") or "").lower()
+    desig = (u.get("designation") or "").upper()
+    dept = (u.get("department") or "").upper()
+    what = desig or dept or "no sales role"
+    if role == "director" or "DIRECTOR" in desig:
+        return f"Store Director ({what}) — directors don't carry a target"
+    branch = (u.get("branch") or u.get("branch_id") or "").upper()
+    if branch in {"HO", "HEAD OFFICE", "HEADOFFICE"}:
+        return f"Head-Office staff ({what}) — not posted in a store"
+    return f"Not a sales role ({what}) — no SALES in department / section / designation"
+
+
 
 
 async def get_incentive_slabs():
@@ -1078,17 +1098,22 @@ async def aggregate_salespeople_performance(
 
     # ---- Phase 2: employee roster from users ----
     eligible_branch: dict = {}   # UPPER name -> HR posting branch (users.branch_id)
+    forced_reason: dict = {}     # pt.279 — UPPER name -> why only the 'always include' override put them here
     blocked_names: set = set()
     async for _u in db["users"].find(
         {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
              "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1,
-             "always_include_in_targets": 1}
+             "always_include_in_targets": 1, "employee_id": 1}
     ):
         _nm = (_u.get("name") or "").strip().upper()
         if not _nm:
             continue
         if _is_sales_target_eligible(_u):
             eligible_branch[_nm] = (_u.get("branch_id") or _u.get("branch") or "")
+            _why = roster_override_reason(_u)
+            if _why:
+                forced_reason[_nm] = {"employee_id": str(_u.get("employee_id") or ""), "reason": _why,
+                                      "designation": _u.get("designation") or "", "department": _u.get("department") or ""}
         else:
             blocked_names.add(_nm)
 
@@ -1173,6 +1198,7 @@ async def aggregate_salespeople_performance(
         s["hr_branch"] = eligible_branch.get(key, "") or disp_branch
         s["branch_mismatch"] = False
         s["per_branch"] = per_branch_split.get(key, [])
+        s["roster_warning"] = forced_reason.get(key)
         # Promo add-back = adjusted incentive GP − true GP (making/stone cost
         # forgiven on zero-making EXEMPT barcodes). 0 when nothing is exempt.
         _true = s.get("total_true_profit", s["total_profit"])

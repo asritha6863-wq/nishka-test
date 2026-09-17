@@ -243,6 +243,13 @@ class RequisitionIn(BaseModel):
     justification: Optional[str] = ""
     lines: List[PRLine]
     submit: Optional[bool] = False
+    stock_review: Optional[dict] = None  # pt.279 — {category, turn, goal, avg_stock, proposal, unit, from, to} when raised from Stock Turn
+
+
+class HoldIn(BaseModel):
+    branch: str
+    category: str
+    note: Optional[str] = ""
 
 
 class ActionIn(BaseModel):
@@ -633,6 +640,78 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
     return {"requisitions": rows}
 
 
+# ─────────────────────────────── pt.279 — "Hold reorders" notes from Stock Turn ───────────────────────────────
+HOLDS = "proc_reorder_holds"
+
+
+def _hold_key(branch: str, category: str) -> dict:
+    return {"branch": (branch or "").strip().upper(), "category": (category or "").strip().upper(), "active": True}
+
+
+async def _active_holds(branch: Optional[str] = None) -> list:
+    q = {"active": True, **({"branch": branch.strip().upper()} if branch else {})}
+    return await db[HOLDS].find(q, {"_id": 0}).sort([("branch", 1), ("category", 1)]).to_list(500)
+
+
+async def _hold_warnings(branch: str, lines: list, stock_category: Optional[str] = None) -> list:
+    """Active holds for `branch` whose category appears in a line description (or is the PR's stock-review category)."""
+    holds = await _active_holds(branch)
+    if not holds:
+        return []
+    texts = [str(l.get("description") or "").upper() for l in lines]
+    out = []
+    for h in holds:
+        cat = h["category"]
+        words = [w for w in cat.replace("-", " ").split() if len(w) > 2]
+        hit = (stock_category or "").upper() == cat or any(cat in t or (words and all(w in t for w in words)) for t in texts)
+        if hit:
+            out.append({"hold_id": h["hold_id"], "category": cat, "note": h.get("note") or "", "by_name": h.get("by_name") or h.get("by"), "at": h.get("at")})
+    return out
+
+
+@router.get("/reorder-holds")
+async def list_reorder_holds(request: Request, branch: Optional[str] = None):
+    """Active 'Hold reorders' notes (store-scoped for store users, chain-wide for procurement/leadership)."""
+    actor, settings, caps = await _ctx(request)
+    scope = _branch_filter(actor, caps)
+    rows = await _active_holds(branch)
+    if scope:
+        b = scope["branch"]
+        allowed = {str(x).upper() for x in b["$in"]} if isinstance(b, dict) else set()
+        rows = [r for r in rows if r["branch"] in allowed]
+    return {"holds": rows, "can_manage": bool(caps["procurement"] or caps["admin"])}
+
+
+@router.post("/reorder-holds")
+async def put_reorder_hold(body: HoldIn, request: Request):
+    """Create/replace the hold for branch+category (procurement team & admins)."""
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the procurement team can put reorders on hold")
+    key = _hold_key(body.branch, body.category)
+    if not key["branch"] or not key["category"]:
+        raise HTTPException(status_code=400, detail="Branch and category are required")
+    now = _now()
+    await db[HOLDS].update_many({**key}, {"$set": {"active": False, "released_at": now, "released_by": _who(actor)}})
+    doc = {"hold_id": str(uuid.uuid4()), **key, "note": (body.note or "").strip()[:300], "by": str(actor.get("employee_id")), "by_name": actor.get("name"), "at": now}
+    await db[HOLDS].insert_one(doc)
+    await _audit(actor, "reorder_hold_set", "reorder_hold", doc["hold_id"], f"{key['branch']} · {key['category']}", doc["note"], key["branch"])
+    return _clean(doc)
+
+
+@router.delete("/reorder-holds/{hold_id}")
+async def release_reorder_hold(hold_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the procurement team can release a hold")
+    h = await db[HOLDS].find_one({"hold_id": hold_id, "active": True}, {"_id": 0})
+    if not h:
+        raise HTTPException(status_code=404, detail="Hold not found or already released")
+    await db[HOLDS].update_one({"hold_id": hold_id}, {"$set": {"active": False, "released_at": _now(), "released_by": _who(actor)}})
+    await _audit(actor, "reorder_hold_released", "reorder_hold", hold_id, f"{h['branch']} · {h['category']}", h.get("note") or "", h["branch"])
+    return {"ok": True, "hold_id": hold_id}
+
+
 @router.post("/requisitions")
 async def create_requisition(body: RequisitionIn, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -652,6 +731,12 @@ async def create_requisition(body: RequisitionIn, request: Request):
         "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
         "created_at": _now(), "updated_at": _now(), "history": [_hist(actor, "created")],
     }
+    if body.stock_review and isinstance(body.stock_review, dict):
+        doc["stock_review"] = {k: body.stock_review.get(k) for k in ("category", "turn", "goal", "avg_stock", "proposal", "unit", "from", "to", "status") if body.stock_review.get(k) is not None}
+    # pt.279 — flag lines that hit an active "Hold reorders" note for this store (approvers see it on the PR)
+    doc["reorder_hold_warnings"] = await _hold_warnings(branch, lines, (doc.get("stock_review") or {}).get("category"))
+    if doc["reorder_hold_warnings"]:
+        doc["history"].append(_hist({"employee_id": "system", "name": "Nishka One"}, "reorder_hold_flagged", "; ".join(f"{w['category']} on hold — {w['note'] or 'no note'} ({w['by_name']})" for w in doc["reorder_hold_warnings"])))
     if body.submit:
         upd, hist = await _submit_fields(doc, actor)
         doc.update(upd)

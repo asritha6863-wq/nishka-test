@@ -249,7 +249,8 @@ async def get_performance_dashboard(
             "gp_target_amount": round(gp_target, 2),
             "total_pieces": s.get("total_pieces", 0),
             "incentive": incentive,
-            "categories": s["categories"]
+            "categories": s["categories"],
+            "roster_warning": s.get("roster_warning"),
         })
 
     # Rank by GP-target ACHIEVEMENT % descending (highest achiever first), per the
@@ -302,6 +303,8 @@ async def get_performance_dashboard(
         "year": year,
         "branch_filter": branch,
         "salespeople": results,
+        # pt.279 — people on this roster ONLY because of the HR "Always include" override
+        "roster_warnings": [{"sales_person": r["sales_person"], "branch": r["branch"], **r["roster_warning"]} for r in results if r.get("roster_warning")],
         "branch_summary": list(branch_summary.values()),
         "slabs_used": slabs,
         # Actual latest invoice date for the queried window (not the end-of-month).

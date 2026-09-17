@@ -169,6 +169,8 @@ export default function EmployeeSalesTargets() {
   const [unassignedBranchFilter, setUnassignedBranchFilter] = useState<string>('all');
   // pt.176 — sales names not tied to any employee (phantom rows).
   const [unlinked, setUnlinked] = useState<{ sales_name: string; branch: string; invoices: number }[]>([]);
+  // pt.279 — people on this roster ONLY because of the HR "Always include in Sales Targets" override
+  const [rosterWarnings, setRosterWarnings] = useState<{ sales_person: string; branch: string; employee_id: string; reason: string; designation?: string; department?: string }[]>([]);
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
   // 2026-06 — canonical branch keys the current user may EDIT (their roster's
   // branches). Editing is branch-based: any branch the director/manager heads,
@@ -226,6 +228,7 @@ export default function EmployeeSalesTargets() {
         api.get(`/sales-dashboard/targets/unlinked-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, unlinked: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
+      setRosterWarnings(perfRes.data?.roster_warnings || []);
       const targetMap: Record<string, number> = {};
       const gpTargetMap: Record<string, number> = {};
       (targetsRes.data?.items || [])
@@ -843,6 +846,29 @@ export default function EmployeeSalesTargets() {
                     </View>
                   </View>
                 ))}
+              </View>
+            )}
+
+            {/* pt.279 — Roster sanity: HO / non-sales people forced onto this roster by the HR override */}
+            {rosterWarnings.length > 0 && (
+              <View testID="est-roster-warning-banner" style={{ backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="alert-circle-outline" size={16} color="#B45309" />
+                  <Text style={{ flex: 1, fontWeight: '800', color: '#92400E', fontSize: 13 }}>
+                    {rosterWarnings.length} non-sales {rosterWarnings.length === 1 ? 'person is' : 'people are'} on this roster via “Always include in Sales Targets”
+                  </Text>
+                </View>
+                <Text style={{ color: '#78350F', fontSize: 11, marginTop: 4, lineHeight: 16 }}>
+                  They only appear because HR ticked the override. If that is a mistake, untick it in Employee Management → Edit Employee → Sales Target.
+                </Text>
+                <View style={{ marginTop: 8, gap: 4 }}>
+                  {rosterWarnings.slice(0, 6).map((w, i) => (
+                    <Text key={i} testID={`est-roster-warning-${w.employee_id || i}`} style={{ fontSize: 12, color: '#92400E' }}>
+                      • {w.sales_person}{w.employee_id ? ` (${w.employee_id})` : ''} <Text style={{ color: '#B45309' }}>· {w.branch} · {w.reason}</Text>
+                    </Text>
+                  ))}
+                  {rosterWarnings.length > 6 && <Text style={{ fontSize: 11, color: '#B45309' }}>+{rosterWarnings.length - 6} more…</Text>}
+                </View>
               </View>
             )}
 

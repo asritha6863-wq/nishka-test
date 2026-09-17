@@ -1414,7 +1414,7 @@ function navigateProcurement(route) {
   navigate('procurement');
 }
 function renderProcurement(c) {
-  const src = '/api/procurement-portal' + (_procRoute === '/' ? '/' : _procRoute) + '?embed=1';
+  const src = '/api/procurement-portal' + (_procRoute === '/' ? '/' : _procRoute) + (_procRoute.indexOf('?') >= 0 ? '&embed=1' : '?embed=1');
   c.innerHTML = '<iframe id="proc-frame" data-testid="procurement-frame" title="Procurement" src="' + src + '" ' +
     'style="display:block;width:100%;height:calc(100vh - 104px);border:0;border-radius:14px;background:#FDF5F7"></iframe>';
   _procSyncActive(_procRoute);

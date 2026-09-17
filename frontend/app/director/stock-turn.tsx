@@ -11,6 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { GapHeatmap } from '../../components/stock-turn/GapHeatmap';
+import { ReorderActions, useReorderHolds } from '../../components/stock-turn/ReorderActions';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 import { showAlert, confirmDialog } from '../../utils/dialog';
 
@@ -629,6 +630,7 @@ export default function StockTurnPage() {
   const [gapSort, setGapSort] = useState<'none' | 'over' | 'short'>('none');  // pt.268 — tap GAP % header: overstocked first → short first → default
   const [slowHint, setSlowHint] = useState(false);   // pt.269 — "first open after an update can take a minute"
   const [heatMode, setHeatMode] = useState(false);   // pt.271 — Branch × Category overstock heatmap
+  const reorder = useReorderHolds();                  // pt.279 — Raise PR / Hold reorders shortcuts (procurement)
   const scrollRef = useRef<ScrollView>(null);
   const pendingScroll = useRef<string | null>(null);  // branch card to scroll to after a heatmap drill-down
   const [prevTurn, setPrevTurn] = useState<Record<string, { wt: number | null; pcs: number | null }>>({});
@@ -1889,6 +1891,7 @@ export default function StockTurnPage() {
                       </TouchableOpacity>
 
                       <RollupStrip row={c} cunit={c.unit} unit={unit} testID={`st-cat-rollup-${b.branch}-${c.category}`} />
+                      <ReorderActions branch={b.branch} row={c} unit={unit} goal={groupGoal(c.category)} fromISO={fromISO} toISO={toISO} hold={reorder.holdFor(b.branch, c.category)} canManage={reorder.canManage} onChanged={reorder.reload} />
 
                       {bnote && (
                         <View style={[styles.bullionNote, { borderLeftColor: bnote.color }]} testID={`st-bullion-note-${b.branch}`}>
