@@ -78,7 +78,7 @@ export default function RequisitionForm() {
         <Card title="Summary" className="rise rise-2 lg:sticky lg:top-6" testId="pr-form-summary">
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Lines</span><span className="num font-bold">{form.lines.length}</span></div>
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Estimated total</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total)}</span></div>
-          {total > (me?.settings?.coo_threshold || 0) && <div className="mt-2"><Notice tone="warn" testId="pr-form-coo-note">Above AED {Number(me?.settings?.coo_threshold || 0).toLocaleString()} — COO approval will be required after Finance.</Notice></div>}
+          <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Approval chain: {(me?.chain || []).map((c) => c.label.replace(' approval', '')).join(' → ') || 'Store Head → Budget Controller → Operations Head → Finance'} → Procurement raises the PO.</div>
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>

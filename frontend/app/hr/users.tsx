@@ -20,6 +20,7 @@ import Colors from '../../constants/Colors';
 import * as ImagePicker from 'expo-image-picker';
 import { Picker } from '@react-native-picker/picker';
 import { SearchableDropdown } from '../../components/SearchableDropdown';
+import { personTag } from '../../constants/roles';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 
@@ -996,7 +997,7 @@ export default function ManageUsers() {
                 label="Reviewer 1 (First Level)"
                 options={allUsers
                   .filter(u => u.employee_id !== editingUser?.employee_id && u.role !== 'employee')
-                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                  .map(u => ({ label: personTag(u), value: u.employee_id }))}
                 selectedValue={editForm.reviewer_1}
                 onSelect={(val) => setEditForm({ ...editForm, reviewer_1: val })}
                 placeholder="-- None --"
@@ -1008,7 +1009,7 @@ export default function ManageUsers() {
                 label="Reviewer 2 (Second Level)"
                 options={allUsers
                   .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.role !== 'employee')
-                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                  .map(u => ({ label: personTag(u), value: u.employee_id }))}
                 selectedValue={editForm.reviewer_2}
                 onSelect={(val) => setEditForm({ ...editForm, reviewer_2: val })}
                 placeholder="-- None --"
@@ -1020,7 +1021,7 @@ export default function ManageUsers() {
                 label="Reviewer 3 (Final Level - Optional)"
                 options={allUsers
                   .filter(u => u.employee_id !== editingUser?.employee_id && u.employee_id !== editForm.reviewer_1 && u.employee_id !== editForm.reviewer_2 && u.role !== 'employee')
-                  .map(u => ({ label: `${u.employee_id} - ${u.name} (${u.role})`, value: u.employee_id }))}
+                  .map(u => ({ label: personTag(u), value: u.employee_id }))}
                 selectedValue={editForm.reviewer_3}
                 onSelect={(val) => setEditForm({ ...editForm, reviewer_3: val })}
                 placeholder="-- None --"

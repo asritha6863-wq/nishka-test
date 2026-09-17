@@ -18,8 +18,11 @@ export const todayISO = () => new Date().toISOString().slice(0, 10);
 
 export const STATUS = {
   draft: { label: 'Draft', cls: 'bg-ink/5 text-ink/60' },
-  pending_procurement: { label: 'Procurement review', cls: 'bg-sky-soft text-sky' },
+  pending_store_head: { label: 'Store Head approval', cls: 'bg-sky-soft text-sky' },
+  pending_budget: { label: 'Budget Controller', cls: 'bg-amber-soft text-amber' },
+  pending_operations: { label: 'Operations Head', cls: 'bg-brand-soft text-brand-deep' },
   pending_finance: { label: 'Finance approval', cls: 'bg-amber-soft text-amber' },
+  pending_procurement: { label: 'Procurement review', cls: 'bg-sky-soft text-sky' },
   pending_coo: { label: 'COO approval', cls: 'bg-brand-soft text-brand-deep' },
   approved: { label: 'Approved', cls: 'bg-moss-soft text-moss' },
   po_created: { label: 'PO created', cls: 'bg-moss-soft text-moss' },
@@ -36,6 +39,7 @@ export const STATUS = {
 };
 export const statusOf = (s) => STATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 
+export const OPEN_STAGES = ['pending_store_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_procurement', 'pending_coo'];
 export const PRIORITY = { low: 'text-ink/50', normal: 'text-ink/70', high: 'text-amber', urgent: 'text-rust font-bold' };
 
 export const ACTION_LABEL = {

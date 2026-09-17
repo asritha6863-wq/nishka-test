@@ -6,6 +6,18 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 
+const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued' };
+
+/** pt.277 — where the delivery stands vs the expected date (open POs only) */
+function DeliveryPill({ d }) {
+  if (!d || d.days_to_due == null) return <span className="text-ink/40" data-testid="po-delivery-state">—</span>;
+  const rem = d.reminders || {};
+  const late = d.days_to_due < 0;
+  const txt = late ? `⚠ ${Math.abs(d.days_to_due)} d overdue` : d.days_to_due === 0 ? '📦 due today' : `📦 due in ${d.days_to_due} d`;
+  const tip = [rem.delivery_due && `Due reminder sent ${fmtDateTime(rem.delivery_due.at)}`, rem.delivery_overdue && `Overdue nudge sent ${fmtDateTime(rem.delivery_overdue.at)}`].filter(Boolean).join(' · ');
+  return <span className={`pill ${late ? 'bg-rust-soft text-rust' : 'bg-sky-soft text-sky'}`} title={tip} data-testid="po-delivery-state">{txt}{d.reminded ? ' · reminded ✓' : ''}</span>;
+}
+
 export default function PurchaseOrderDetail() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -88,9 +100,24 @@ export default function PurchaseOrderDetail() {
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email && <div>{po.supplier.email}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
-            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Payment terms', po.payment_terms || '—'], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
+          </Card>
+          <Card title={`Reminders sent · ${(po.notifications || []).length}`} className="rise rise-2" testId="po-notifications">
+            {!(po.notifications || []).length ? <div className="text-[13px] text-ink/50">{po.expected_delivery ? 'No delivery reminders yet — the store manager, requester and procurement are reminded before the expected date and nudged the day after if the goods are not in.' : 'Set an expected delivery date on the PO to get delivery reminders.'}</div> : (
+              <ul className="space-y-2.5 text-[12.5px]">{po.notifications.map((n) => (
+                <li key={n.log_id} data-testid={`po-notif-${n.kind}`}>
+                  <div className="flex justify-between gap-2"><b>{NOTIF_LABEL[n.kind] || n.kind.replace(/_/g, ' ')}</b><span className="text-ink/45 whitespace-nowrap">{fmtDateTime(n.at)}</span></div>
+                  <div className="flex flex-wrap gap-1 mt-1">{(n.recipients || []).map((r) => (
+                    <span key={r.employee_id} className="pill bg-paper-2 text-ink/70" title={`WhatsApp: ${r.whatsapp || 'off'} · E-mail: ${r.email || 'off'}`}>
+                      {r.name?.split(' ').slice(0, 2).join(' ')} <span className="opacity-60 num">{r.employee_id}</span>
+                      <span className={`ml-1 ${/sent|suppressed/.test(r.whatsapp || '') ? 'text-moss' : 'text-ink/35'}`}>WA</span>
+                      <span className={`ml-1 ${/sent|suppressed/.test(r.email || '') ? 'text-moss' : 'text-ink/35'}`}>✉</span>
+                    </span>))}
+                    {!(n.recipients || []).length && <span className="text-ink/45 italic">nobody to notify</span>}</div>
+                </li>))}</ul>
+            )}
           </Card>
           <Card title="Timeline" className="rise rise-3" testId="po-timeline">
             <ul className="space-y-2 text-[12.5px]">{[...(po.history || [])].reverse().map((h, i) => (

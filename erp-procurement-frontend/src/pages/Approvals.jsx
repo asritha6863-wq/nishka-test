@@ -26,7 +26,7 @@ export default function Approvals() {
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Lines', render: (r) => r.lines?.length, right: true },
-            { h: 'Est. total', right: true, render: (r) => <>{money(r.est_total)}{r.needs_coo && <span className="pill bg-brand-soft text-brand-deep ml-2">COO</span>}</> },
+            { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
           ]} />
         </Card>
       )}

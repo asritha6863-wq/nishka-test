@@ -3,10 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
-import { money, fmtDate, PRIORITY } from '../format';
+import { money, fmtDate, PRIORITY, OPEN_STAGES } from '../format';
 
 const TABS = [
-  { value: 'open', label: 'Open', statuses: ['draft', 'pending_procurement', 'pending_finance', 'pending_coo', 'approved'] },
+  { value: 'open', label: 'Open', statuses: ['draft', ...OPEN_STAGES, 'approved'] },
   { value: 'ordered', label: 'Ordered', statuses: ['po_created'] },
   { value: 'closed', label: 'Closed', statuses: ['closed', 'rejected', 'cancelled'] },
   { value: 'all', label: 'All', statuses: null },

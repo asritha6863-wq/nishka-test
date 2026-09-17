@@ -17,7 +17,7 @@ import { Picker } from '@react-native-picker/picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import Colors from '../../constants/Colors';
-import { SYSTEM_ROLES, formatRole } from '../../constants/roles';
+import { SYSTEM_ROLES, formatRole, personTag } from '../../constants/roles';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -1185,9 +1185,9 @@ export default function CreateEmployeePage() {
       {renderPicker('Work Schedule', 'work_schedule', mastersData.work_schedule || WORK_SCHEDULES)}
       
       <Text style={styles.subSectionTitle}>Reporting Hierarchy</Text>
-      {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: `${m.name} (${m.employee_id})`, value: m.employee_id })))}
-      {renderPicker('Director', 'director_id', directors.map(d => ({ label: `${d.name} (${d.employee_id})`, value: d.employee_id })))}
-      {renderPicker('HOD (Head Office)', 'hod_id', hods.map(h => ({ label: `${h.name} (${h.employee_id})`, value: h.employee_id })))}
+      {renderPicker('Reporting Manager', 'manager_id', managers.map(m => ({ label: personTag(m), value: m.employee_id })))}
+      {renderPicker('Director', 'director_id', directors.map(d => ({ label: personTag(d), value: d.employee_id })))}
+      {renderPicker('HOD (Head Office)', 'hod_id', hods.map(h => ({ label: personTag(h), value: h.employee_id })))}
       
       {/* Assigned Branches - for Director, Zonal, Cluster roles */}
       {['director', 'cluster_director', 'zonal_director'].includes(formData.role) && (
@@ -1225,9 +1225,9 @@ export default function CreateEmployeePage() {
       <TouchableOpacity style={styles.autoFillButton} onPress={autoFillApprovalChain}>
         <Text style={styles.autoFillButtonText}>⚡ Auto-Fill Based on Branch</Text>
       </TouchableOpacity>
-      {renderPicker('Reviewer 1 (Manager Level)', 'reviewer_1', allUsers.filter(u => ['manager', 'hod'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
-      {renderPicker('Reviewer 2 (Director Level)', 'reviewer_2', allUsers.filter(u => ['director', 'coo'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
-      {renderPicker('Reviewer 3 (Executive Level)', 'reviewer_3', allUsers.filter(u => ['coo', 'md', 'chairman'].includes(u.role)).map(u => ({ label: `${u.name} - ${u.role?.toUpperCase()} (${u.employee_id})`, value: u.employee_id })))}
+      {renderPicker('Reviewer 1 (Manager Level)', 'reviewer_1', allUsers.filter(u => ['manager', 'hod'].includes(u.role)).map(u => ({ label: personTag(u), value: u.employee_id })))}
+      {renderPicker('Reviewer 2 (Director Level)', 'reviewer_2', allUsers.filter(u => ['director', 'coo'].includes(u.role)).map(u => ({ label: personTag(u), value: u.employee_id })))}
+      {renderPicker('Reviewer 3 (Executive Level)', 'reviewer_3', allUsers.filter(u => ['coo', 'md', 'chairman'].includes(u.role)).map(u => ({ label: personTag(u), value: u.employee_id })))}
     </View>
   );
 

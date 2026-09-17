@@ -1,7 +1,7 @@
 /**
  * pt.276 — Raise a purchase requisition from the app (store managers).
  * Store auto-filled from the manager's stores, up to 5 lines, save as draft or
- * submit straight into the Procurement → Finance HOD → COO chain.
+ * submit straight into the Store Head → Budget → Operations → Finance chain.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -108,7 +108,7 @@ export default function NewRequisition() {
         <BackButton testID="pr-new-back" />
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>New requisition</Text>
-          <Text style={styles.headerSub}>Store Manager → Procurement → Finance HOD → COO</Text>
+          <Text style={styles.headerSub}>Requester → Store Head → Budget → Operations → Finance</Text>
         </View>
       </View>
       {loading ? <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View> : (

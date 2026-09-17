@@ -4,32 +4,28 @@ import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight 
 import { get, post } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, PRIORITY } from '../format';
+import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES } from '../format';
 
-const STAGES = ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'];
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
   requester_approved_final: 'Requester told: fully approved', requester_rejected: 'Requester told: rejected', requester_returned: 'Requester told: returned',
   requester_po_issued: 'Requester told: PO issued', aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
+  delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
 
 function Chain({ pr }) {
-  const stages = STAGES.filter((s) => s !== 'pending_coo' || pr.needs_coo || pr.approvals.some((a) => a.stage === 'pending_coo'));
-  const idx = pr.status === 'draft' ? -1 : stages.indexOf(pr.status);
-  const lastReturn = pr.approvals.map((a) => a.action).lastIndexOf('returned');
-  const live = pr.approvals.slice(lastReturn + 1);
-  const done = (s) => live.some((a) => a.stage === s && a.action === 'approved') || ['approved', 'po_created', 'closed'].includes(pr.status);
-  const labels = { pending_procurement: 'Procurement', pending_finance: 'Finance HOD', pending_coo: 'COO', approved: 'Approved' };
+  // pt.277 — steps come from the backend (Requester → Store Head → Budget → Operations → Finance → Approved → PO)
+  const steps = pr.steps || [];
+  const cls = { done: 'bg-moss-soft text-moss', current: 'bg-brand text-white', todo: 'bg-ink/5 text-ink/45', failed: 'bg-rust-soft text-rust' };
   return (
     <ol className="flex items-center gap-2 flex-wrap" data-testid="approval-chain">
-      <li className={`pill ${pr.status === 'draft' ? 'bg-ink text-white' : 'bg-moss-soft text-moss'}`}>Requester</li>
-      {stages.map((s, i) => (
-        <React.Fragment key={s}>
-          <ArrowRight size={14} className="text-ink/30" />
-          <li className={`pill ${done(s) ? 'bg-moss-soft text-moss' : i === idx ? 'bg-brand text-white' : 'bg-ink/5 text-ink/45'}`} data-testid={`chain-${s}`}>{labels[s]}</li>
+      {steps.map((s, i) => (
+        <React.Fragment key={s.key}>
+          {i > 0 && <ArrowRight size={14} className="text-ink/30" />}
+          <li className={`pill ${cls[s.state] || cls.todo}`} data-testid={`chain-${s.key}`}>{s.key === 'draft' ? 'Requester' : s.label}{s.state === 'failed' ? ' ✕' : ''}</li>
         </React.Fragment>
       ))}
-      {['rejected', 'cancelled'].includes(pr.status) && <><ArrowRight size={14} className="text-ink/30" /><li className="pill bg-rust-soft text-rust">{pr.status}</li></>}
+      {pr.status === 'cancelled' && <><ArrowRight size={14} className="text-ink/30" /><li className="pill bg-rust-soft text-rust">cancelled</li></>}
     </ol>
   );
 }
@@ -59,10 +55,10 @@ export default function RequisitionDetail() {
 
   if (loading) return <Spinner />;
   if (!pr) return <Notice tone="error">Requisition not found.</Notice>;
-  const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (pr.status === 'pending_procurement' && caps.procurement);
-  const canQuote = caps.procurement && ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status);
+  const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (caps.procurement || caps.admin));
+  const canQuote = caps.procurement && [...OPEN_STAGES, 'approved'].includes(pr.status);
   const canConvert = caps.procurement && pr.status === 'approved';
-  const canCancel = ['draft', 'pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
+  const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
 
   return (
     <>
@@ -81,7 +77,7 @@ export default function RequisitionDetail() {
           {canCancel && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="pr-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">This requisition is waiting for <b>{pr.stage_label}</b> — that's you. {pr.status === 'pending_procurement' && 'Record supplier quotations, pick the best one, then approve to forward to Finance.'}{pr.status === 'pending_finance' && pr.needs_coo && ` After you, COO approval is required (above AED ${Number(pr.est_total).toLocaleString()} threshold).`}</Notice></div>}
+      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</Notice></div>}
       {pr.is_aging && <div className="mb-4"><Notice tone="warn" testId="pr-aging-notice">⏳ Waiting <b>{pr.aging_days} working days</b> at {pr.stage_label} (since {fmtDateTime(pr.stage_since)}).{pr.aging_alerted ? ' The approver(s) have been reminded.' : ' A reminder will go to the approver(s) on the next hourly check.'}</Notice></div>}
       {pr.status === 'draft' && pr.approvals.some((a) => a.action === 'returned') && <div className="mb-4"><Notice tone="warn" testId="pr-returned-note">Returned by {pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].by.name}: “{pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].note}”. Edit and re-submit.</Notice></div>}
 
@@ -112,7 +108,7 @@ export default function RequisitionDetail() {
                       <tr className="bg-paper/60"><td className="td font-extrabold">Total incl. VAT</td><td className="td" />
                         {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>
                       <tr><td className="td text-ink/55">Delivery · terms</td><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right text-[12px] text-ink/60">{q.delivery_days ?? '—'} days · {q.payment_terms || '—'}</td>)}</tr>
-                      {caps.procurement && !pr.po_id && ['pending_procurement', 'pending_finance', 'pending_coo', 'approved'].includes(pr.status) && (
+                      {caps.procurement && !pr.po_id && [...OPEN_STAGES, 'approved'].includes(pr.status) && (
                         <tr><td className="td" /><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right">{q.is_selected ? <span className="pill bg-amber-soft text-amber">Selected</span> : <button className="btn-ghost btn-sm" onClick={() => act(`/api/procurement/quotations/${q.quote_id}/select`, {}, `${q.supplier_name} selected — requisition re-priced`)} data-testid={`select-quote-${q.quote_id}`}>Select</button>}</td>)}</tr>
                       )}
                     </tbody>
@@ -137,7 +133,7 @@ export default function RequisitionDetail() {
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="pr-details">
             <dl className="text-[13px] space-y-2.5">
-              {[['Status', <Badge status={pr.status} />], ['Requested by', pr.requested_by.name], ['Department', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['COO approval', pr.needs_coo ? 'Required (above threshold)' : 'Not required']].map(([k, v]) => (
+              {[['Status', <Badge status={pr.status} />], ['Requested by', pr.requested_by.name], ['Department', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
             </dl>
             {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}

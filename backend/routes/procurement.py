@@ -28,6 +28,8 @@ DEFAULT_SETTINGS = {
     "key": SETTINGS_KEY,
     "procurement_ids": [],
     "finance_ids": [],
+    "budget_ids": [],
+    "operations_ids": [],
     "coo_threshold": 50000.0,
     "vat_pct": 5.0,
     "currency": "AED",
@@ -40,9 +42,16 @@ DEFAULT_SETTINGS = {
     "notify_email": True,
     "aging_enabled": True,
     "aging_working_days": 2.0,
+    # pt.277 — PO delivery reminders (T-N due + overdue nudge)
+    "delivery_reminders_enabled": True,
+    "delivery_lead_days": 2,
 }
 COO_ROLES = {"coo", "chairman", "md"}
-PR_STAGES = ("pending_procurement", "pending_finance", "pending_coo")
+# pt.277 — approval chain (user spec): Requester → Store Head → Budget Controller → Operations Head → Finance → Procurement raises the PO.
+PR_STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
+LEGACY_STAGE_MAP = {"pending_procurement": "pending_store_head", "pending_coo": "pending_operations"}
+STAGE_LABELS = {"pending_store_head": "Store Head approval", "pending_budget": "Budget Controller approval", "pending_operations": "Operations Head approval",
+                "pending_finance": "Finance approval", "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 PR_OPEN = ("draft", *PR_STAGES, "approved", "po_created")
 DOCS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs")
 
@@ -87,13 +96,17 @@ def _caps(actor: dict, settings: dict) -> dict:
     admin = actor_rank(actor) >= 1000
     coo = admin or role in COO_ROLES
     proc_ids, fin_ids = settings.get("procurement_ids") or [], settings.get("finance_ids") or []
+    budget_ids, ops_ids = settings.get("budget_ids") or [], settings.get("operations_ids") or []
     procurement = admin or eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES)
     finance = admin or eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES)
+    budget = admin or eid in budget_ids or (not budget_ids and role in COO_ROLES)
+    operations = admin or eid in ops_ids or (not ops_ids and role in COO_ROLES)
     manager = role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr") or coo
     return {
-        "admin": admin, "coo": coo, "finance": finance, "procurement": procurement,
+        "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations,
+        "store_head": bool(actor.get("headed_branches")),
         "manager": manager, "requester": True,
-        "all_branches": admin or coo or finance or procurement or role in ("cluster_director", "zonal_director", "hr"),
+        "all_branches": admin or coo or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
     }
 
 
@@ -109,9 +122,36 @@ async def _ctx(request: Request) -> tuple:
     eid = actor.get("employee_id")
     managed = [b.get("branch_id") or b.get("name") async for b in db.branches.find(
         {"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "name": 1})]
+    actor["headed_branches"] = list(dict.fromkeys(str(b).upper() for b in managed if b))
     actor["assigned_branches"] = list(dict.fromkeys(str(b).upper() for b in list(actor.get("assigned_branches") or []) + managed if b))
     settings = await get_settings()
     return actor, settings, _caps(actor, settings)
+
+
+def _can_act(pr: dict, caps: dict, actor: dict, heads: dict) -> bool:
+    """Can this actor decide the PR at its CURRENT stage? Store Head is per-branch
+    (Branch Management director → manager, never the requester); the rest are caps."""
+    st = pr.get("status")
+    if st not in PR_STAGES:
+        return False
+    if caps["admin"]:
+        return True
+    if st == "pending_store_head":
+        return str(actor.get("employee_id")) in alerts.store_head_ids(pr, heads)
+    return bool({"pending_budget": caps["budget"], "pending_operations": caps["operations"], "pending_finance": caps["finance"]}.get(st))
+
+
+def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
+    """Mongo filter for PRs that MAY be waiting on this actor (refine with _can_act)."""
+    if caps["admin"]:
+        return {"status": {"$in": list(PR_STAGES)}}
+    ors = []
+    stages = [s for s, ok in (("pending_budget", caps["budget"]), ("pending_operations", caps["operations"]), ("pending_finance", caps["finance"])) if ok]
+    if stages:
+        ors.append({"status": {"$in": stages}})
+    if actor.get("headed_branches"):
+        ors.append({"status": "pending_store_head", "branch": {"$in": list(actor["headed_branches"])}})
+    return {"$or": ors} if ors else None
 
 
 def _branch_filter(actor: dict, caps: dict, extra: Optional[dict] = None) -> dict:
@@ -145,6 +185,8 @@ def _clean(doc):
 class SettingsUpdate(BaseModel):
     procurement_ids: Optional[List[str]] = None
     finance_ids: Optional[List[str]] = None
+    budget_ids: Optional[List[str]] = None
+    operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
     vat_pct: Optional[float] = None
     price_tolerance_pct: Optional[float] = None
@@ -155,6 +197,8 @@ class SettingsUpdate(BaseModel):
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
     aging_working_days: Optional[float] = None
+    delivery_reminders_enabled: Optional[bool] = None
+    delivery_lead_days: Optional[int] = None
 
 
 class SupplierIn(BaseModel):
@@ -282,17 +326,18 @@ async def me(request: Request):
     return {
         "employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"),
         "branch_id": actor.get("branch_id"), "department": actor.get("department"),
-        "assigned_branches": actor.get("assigned_branches") or [], "caps": caps,
+        "assigned_branches": actor.get("assigned_branches") or [], "headed_branches": actor.get("headed_branches") or [], "caps": caps,
         "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days")},
+        "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in PR_STAGES],
     }
 
 
 @router.get("/settings")
 async def read_settings(request: Request):
     actor, settings, caps = await _ctx(request)
-    if not (caps["admin"] or caps["procurement"] or caps["finance"]):
-        raise HTTPException(status_code=403, detail="Only procurement/finance/admin can view settings")
-    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or [])})
+    if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
+        raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
+    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     return settings
@@ -308,6 +353,8 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Threshold must be ≥ 0")
     if "aging_working_days" in upd and not (0.5 <= upd["aging_working_days"] <= 30):
         raise HTTPException(status_code=400, detail="Aging limit must be between 0.5 and 30 working days")
+    if "delivery_lead_days" in upd and not (0 <= upd["delivery_lead_days"] <= 14):
+        raise HTTPException(status_code=400, detail="Delivery reminder lead time must be between 0 and 14 days")
     upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
     await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
     await _audit(actor, "settings_updated", "settings", SETTINGS_KEY, note=", ".join(sorted(k for k in upd if k not in ("key", "updated_at", "updated_by"))))
@@ -534,20 +581,35 @@ def _pr_lines(lines: List[PRLine]) -> tuple:
     return out, _r2(total)
 
 
+def _first_stage(pr: dict, heads: dict) -> tuple:
+    """Stage a freshly submitted PR enters — Store Head unless nobody heads that store."""
+    if alerts.store_head_ids(pr, heads):
+        return "pending_store_head", []
+    return "pending_budget", ["pending_store_head"]
+
+
 def _next_stage(pr: dict, settings: dict, after: str) -> str:
-    if after == "pending_procurement":
-        return "pending_finance"
-    if after == "pending_finance":
-        return "pending_coo" if _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0) else "approved"
+    after = LEGACY_STAGE_MAP.get(after, after)
+    if after in PR_STAGES:
+        i = PR_STAGES.index(after)
+        return PR_STAGES[i + 1] if i + 1 < len(PR_STAGES) else "approved"
     return "approved"
 
 
-def _can_act_on_stage(stage: str, caps: dict) -> bool:
-    return caps["admin"] or {"pending_procurement": caps["procurement"], "pending_finance": caps["finance"], "pending_coo": caps["coo"]}.get(stage, False)
-
-
 def _stage_label(stage: str) -> str:
-    return {"pending_procurement": "Procurement review", "pending_finance": "Finance HOD approval", "pending_coo": "COO approval"}.get(stage, stage)
+    return STAGE_LABELS.get(stage, stage)
+
+
+async def _submit_fields(pr: dict, actor: dict) -> tuple:
+    """($set fields, extra history rows) for moving a draft into the chain."""
+    heads = await alerts.branch_heads()
+    stage, skipped = _first_stage(pr, heads)
+    ts = _now()
+    upd = {"status": stage, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped}
+    hist = [_hist(actor, "submitted")]
+    if skipped:
+        hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_skipped", "note": f"No Store Head configured for {pr['branch']} — went straight to Budget Controller"})
+    return upd, hist
 
 
 @router.get("/requisitions")
@@ -563,8 +625,9 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
+    heads = await alerts.branch_heads()
     for r in rows:
-        r["can_act"] = r["status"] in PR_STAGES and _can_act_on_stage(r["status"], caps)
+        r["can_act"] = _can_act(r, caps, actor, heads)
         r["stage_label"] = _stage_label(r["status"])
         r.update(alerts.aging_info(r, settings))
     return {"requisitions": rows}
@@ -590,15 +653,14 @@ async def create_requisition(body: RequisitionIn, request: Request):
         "created_at": _now(), "updated_at": _now(), "history": [_hist(actor, "created")],
     }
     if body.submit:
-        doc["status"] = "pending_procurement"
-        doc["submitted_at"] = _now()
-        doc["stage_entered_at"] = doc["submitted_at"]
-        doc["history"].append(_hist(actor, "submitted"))
+        upd, hist = await _submit_fields(doc, actor)
+        doc.update(upd)
+        doc["history"].extend(hist)
     await db.proc_requisitions.insert_one(doc)
     await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{branch} · AED {total:,.2f}", branch)
     doc = _clean(doc)
     if body.submit:
-        alerts.kick(alerts.notify_stage(doc, "pending_procurement", actor, settings))
+        alerts.kick(alerts.notify_stage(doc, doc["status"], actor, settings))
     return doc
 
 
@@ -619,10 +681,11 @@ async def get_requisition(pr_id: str, request: Request):
     pr = await _get_pr(pr_id, actor, caps)
     quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).sort("total", 1).to_list(50)
     pr["quotations"] = quotes
-    pr["can_act"] = pr["status"] in PR_STAGES and _can_act_on_stage(pr["status"], caps)
+    pr["can_act"] = _can_act(pr, caps, actor, await alerts.branch_heads())
     pr["stage_label"] = _stage_label(pr["status"])
     pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
-    pr["needs_coo"] = _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0)
+    pr["steps"] = _pr_steps(pr, settings)
+    pr["chain"] = _pr_chain(pr, settings)
     pr.update(alerts.aging_info(pr, settings))
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     if pr.get("po_id"):
@@ -637,9 +700,9 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
     owner = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
     if pr["status"] == "draft" and not (owner or caps["admin"]):
         raise HTTPException(status_code=403, detail="Only the requester can edit a draft")
-    if pr["status"] == "pending_procurement" and not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can edit a requisition under review")
-    if pr["status"] not in ("draft", "pending_procurement"):
+    if pr["status"] in PR_STAGES and not (caps["procurement"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only procurement can edit a requisition that is in the approval chain")
+    if pr["status"] not in ("draft", *PR_STAGES):
         raise HTTPException(status_code=400, detail=f"A requisition in status '{pr['status']}' can no longer be edited")
     lines, total = _pr_lines(body.lines)
     upd = {"lines": lines, "est_total": total, "needed_by": body.needed_by, "priority": (body.priority or "normal").lower(),
@@ -648,15 +711,14 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
         upd["branch"] = (body.branch or pr["branch"]).upper()
     hist = [_hist(actor, "edited")]
     if body.submit and pr["status"] == "draft":
-        upd["status"] = "pending_procurement"
-        upd["submitted_at"] = _now()
-        upd["stage_entered_at"] = upd["submitted_at"]
-        hist.append(_hist(actor, "submitted"))
+        s_upd, s_hist = await _submit_fields({**pr, **upd}, actor)
+        upd.update(s_upd)
+        hist.extend(s_hist)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
     await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], f"AED {total:,.2f}", pr["branch"])
     if upd.get("status"):
         fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
-        alerts.kick(alerts.notify_stage(fresh, "pending_procurement", actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
+        alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
     return await get_requisition(pr_id, request)
 
 
@@ -668,11 +730,11 @@ async def submit_requisition(pr_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Only drafts can be submitted")
     if not (pr["requested_by"]["employee_id"] == str(actor.get("employee_id")) or caps["admin"]):
         raise HTTPException(status_code=403, detail="Only the requester can submit this draft")
-    ts = _now()
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "pending_procurement", "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts}, "$push": {"history": _hist(actor, "submitted")}})
+    upd, hist = await _submit_fields(pr, actor)
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
     await _audit(actor, "pr_submitted", "requisition", pr_id, pr["number"], "", pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
-    alerts.kick(alerts.notify_stage(fresh, "pending_procurement", actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
+    alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
     return await get_requisition(pr_id, request)
 
 
@@ -683,10 +745,8 @@ async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
     stage = pr["status"]
     if stage not in PR_STAGES:
         raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
-    if not _can_act_on_stage(stage, caps):
+    if not _can_act(pr, caps, actor, await alerts.branch_heads()):
         raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
-    if stage == "pending_procurement" and pr.get("quotations_required", False) and not pr.get("selected_quotation_id"):
-        raise HTTPException(status_code=400, detail="Select a quotation before forwarding to Finance")
     nxt = _next_stage(pr, settings, stage)
     approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "approved", "by": _who(actor), "at": _now(), "note": body.note or ""}
     upd = {"status": nxt, "updated_at": _now(), "stage_entered_at": _now()}
@@ -711,7 +771,7 @@ async def reject_requisition(pr_id: str, body: ActionIn, request: Request):
     stage = pr["status"]
     if stage not in PR_STAGES:
         raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
-    if not _can_act_on_stage(stage, caps):
+    if not _can_act(pr, caps, actor, await alerts.branch_heads()):
         raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
     if not (body.note or "").strip():
         raise HTTPException(status_code=400, detail="A reason is required to reject")
@@ -728,7 +788,7 @@ async def return_requisition(pr_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)
     pr = await _get_pr(pr_id, actor, caps)
     stage = pr["status"]
-    if stage not in PR_STAGES or not _can_act_on_stage(stage, caps):
+    if stage not in PR_STAGES or not _can_act(pr, caps, actor, await alerts.branch_heads()):
         raise HTTPException(status_code=403, detail="You cannot return this requisition")
     if not (body.note or "").strip():
         raise HTTPException(status_code=400, detail="Tell the requester what to change")
@@ -891,6 +951,8 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
         raise HTTPException(status_code=400, detail=f"Purchase order {pr.get('po_number')} already exists")
     quote = None
     qid = body.quote_id or pr.get("selected_quotation_id")
+    if pr.get("quotations_required", False) and not qid:
+        raise HTTPException(status_code=400, detail="Select the winning quotation before creating the purchase order")
     if qid:
         quote = await db.proc_quotations.find_one({"quote_id": qid, "pr_id": pr_id}, {"_id": 0})
     supplier_id = body.supplier_id or (quote or {}).get("supplier_id") or pr.get("selected_supplier_id")
@@ -947,6 +1009,9 @@ async def get_po(po_id: str, request: Request):
     po["received_pct"] = _receive_pct(po)
     po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])
     po["can_invoice"] = po["status"] in ("issued", "partially_received", "received") and (caps["procurement"] or caps["finance"])
+    # pt.277 — delivery reminder state + the reminders actually sent for this PO
+    po["delivery"] = alerts.delivery_state(po, lead=alerts.lead_days(settings))
+    po["notifications"] = await db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     return po
 
 
@@ -1349,25 +1414,27 @@ async def add_movement(body: MovementIn, request: Request):
 
 
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
-_STEP_LABELS = {"draft": "Submitted", "pending_procurement": "Procurement", "pending_finance": "Finance HOD", "pending_coo": "COO", "approved": "Approved", "po_created": "PO issued"}
+_STEP_LABELS = {"draft": "Submitted", "pending_store_head": "Store Head", "pending_budget": "Budget", "pending_operations": "Operations", "pending_finance": "Finance",
+                "approved": "Approved", "po_created": "PO issued", "pending_procurement": "Procurement", "pending_coo": "COO"}
 
 
 def _pr_chain(pr: dict, settings: dict) -> list:
-    needs_coo = _r2(pr.get("est_total")) > float(settings.get("coo_threshold") or 0)
-    return ["draft", "pending_procurement", "pending_finance"] + (["pending_coo"] if needs_coo else []) + ["approved", "po_created"]
+    skipped = set(pr.get("skipped_stages") or [])
+    return ["draft"] + [s for s in PR_STAGES if s not in skipped] + ["approved", "po_created"]
 
 
 def _pr_steps(pr: dict, settings: dict) -> list:
     """Approval chain for the mobile card: done / current / todo / failed per step."""
     chain = _pr_chain(pr, settings)
-    st = pr.get("status")
+    st = LEGACY_STAGE_MAP.get(pr.get("status"), pr.get("status"))
     if st in ("rejected", "cancelled"):
         last = (pr.get("approvals") or [{}])[-1]
-        stop = last.get("stage") if st == "rejected" and last.get("stage") in chain else "draft"
+        last_stage = LEGACY_STAGE_MAP.get(last.get("stage"), last.get("stage"))
+        stop = last_stage if st == "rejected" and last_stage in chain else "draft"
         idx = chain.index(stop)
         return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "failed" if i == idx else "todo"} for i, k in enumerate(chain)]
     idx = chain.index(st) if st in chain else 0
-    if st == "po_created":
+    if st in ("po_created", "closed"):
         idx = len(chain)
     return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "current" if i == idx else "todo"} for i, k in enumerate(chain)]
 
@@ -1400,8 +1467,8 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
     recent = await db.proc_requisitions.find({**scope, "status": {"$in": ["rejected", "cancelled"]}, "updated_at": {"$gte": since}}, proj).sort("updated_at", -1).to_list(limit)
     counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
-    stages = [s for s in PR_STAGES if _can_act_on_stage(s, caps)]
-    inbox = await db.proc_requisitions.count_documents({"status": {"$in": stages}}) if stages else 0
+    heads = await alerts.branch_heads()
+    inbox_rows = await _inbox_rows(actor, caps, heads, settings)
 
     def _row(pr: dict) -> dict:
         last = (pr.get("approvals") or [{}])[-1]
@@ -1415,27 +1482,43 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     # pt.276 — store managers (and anyone who runs a store / leadership) can raise a PR from the app
     can_raise = bool(caps["manager"] or caps["procurement"])
     branches = sorted({str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b})
+    # pt.277 — approver quick actions: what is waiting on ME (lines brief + justification for the card)
+    inbox = [{**_row(p), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
+              + (f" (+{len(p['lines']) - 4} more)" if len(p.get("lines") or []) > 4 else ""), "justification": p.get("justification") or "",
+              "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
     return {
-        "has_data": bool(open_rows or recent or inbox or counts),
+        "has_data": bool(open_rows or recent or inbox_rows or counts),
         "can_raise": can_raise, "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},
-        "inbox_count": inbox, "can_approve": bool(stages), "scope": "stores" if scope is not mine else "mine",
+        "inbox_count": len(inbox_rows), "inbox": inbox, "can_approve": bool(_inbox_filter(caps, actor)), "scope": "stores" if scope is not mine else "mine",
         "portal_route": "/api/portal?page=procurement&route=/requisitions",
     }
+
+
+async def _inbox_rows(actor: dict, caps: dict, heads: dict, settings: dict) -> list:
+    """PRs waiting on THIS actor at their current stage — aging first, then oldest submitted."""
+    filt = _inbox_filter(caps, actor)
+    if not filt:
+        return []
+    rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(500)
+    out = []
+    for p in rows:
+        if not _can_act(p, caps, actor, heads):
+            continue
+        p["can_act"] = True
+        p["stage_label"] = _stage_label(p["status"])
+        p.update(alerts.aging_info(p, settings))
+        out.append(p)
+    out.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
+    return out
 
 
 @router.get("/approvals/inbox")
 async def approvals_inbox(request: Request):
     actor, settings, caps = await _ctx(request)
-    stages = [s for s in PR_STAGES if _can_act_on_stage(s, caps)]
-    prs = await db.proc_requisitions.find({"status": {"$in": stages}}, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(500) if stages else []
-    for p in prs:
-        p["stage_label"] = _stage_label(p["status"])
-        p["needs_coo"] = _r2(p.get("est_total")) > float(settings.get("coo_threshold") or 0)
-        p.update(alerts.aging_info(p, settings))
-    prs.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
+    prs = await _inbox_rows(actor, caps, await alerts.branch_heads(), settings)
     invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
     pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
     to_convert = await db.proc_requisitions.find({"status": "approved"}, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200) if caps["procurement"] else []
@@ -1472,13 +1555,15 @@ async def dashboard(request: Request):
     aging = sorted([{"pr_id": p["pr_id"], "number": p["number"], "branch": p["branch"], "status": p["status"], "stage_label": _stage_label(p["status"]), "est_total": _r2(p.get("est_total")), **alerts.aging_info(p, settings)} for p in pending_rows], key=lambda r: -r["aging_days"])
     aging = [a for a in aging if a["is_aging"]]
     scorecard = await _supplier_scorecard(scope, settings)
+    deliveries = await alerts.deliveries_overview(scope, settings)
     return {
         "pr_counts": pr_counts, "open_prs": sum(v for k, v in pr_counts.items() if k in PR_OPEN),
         "pending_approval": sum(pr_counts.get(s, 0) for s in PR_STAGES),
         "aging_count": len(aging), "aging": aging[:6], "aging_limit_days": float(settings.get("aging_working_days") or 2),
         "supplier_scorecard": scorecard["suppliers"][:6], "scorecard_legend": scorecard["legend"], "scorecard_tolerance_pct": scorecard["tolerance_pct"],
+        "deliveries": {**deliveries, "rows": deliveries["rows"][:8]},
         "open_pos": {"n": po_agg[0]["n"] if po_agg else 0, "value": _r2(po_agg[0]["value"]) if po_agg else 0},
-        "overdue_deliveries": overdue,
+        "overdue_deliveries": deliveries["overdue"] or overdue,
         "invoices_pending": {"n": sum(i["n"] for i in inv_pending), "value": _r2(sum(i["value"] for i in inv_pending)), "mismatch": next((i["n"] for i in inv_pending if i["_id"] == "mismatch"), 0)},
         "invoices_unpaid": {"n": inv_unpaid[0]["n"] if inv_unpaid else 0, "value": _r2(inv_unpaid[0]["value"]) if inv_unpaid else 0},
         "spend_by_month": [{"month": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in reversed(spend)],

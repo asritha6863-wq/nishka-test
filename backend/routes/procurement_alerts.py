@@ -36,8 +36,9 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_procurement", "pending_finance", "pending_coo")
-STAGE_LABEL = {"pending_procurement": "Procurement review", "pending_finance": "Finance HOD approval", "pending_coo": "COO approval"}
+STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
+STAGE_LABEL = {"pending_store_head": "Store Head approval", "pending_budget": "Budget Controller approval", "pending_operations": "Operations Head approval",
+               "pending_finance": "Finance approval", "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
 AGING_HOURS_UAE = range(8, 21)
 _task = None
@@ -157,15 +158,24 @@ async def _contacts(query: dict, active_only: bool = True) -> list:
     return out
 
 
-async def stage_approvers(stage: str, settings: dict) -> list:
-    """Who can act on a stage — mirrors procurement._caps: explicit Settings lists first,
-    then department/HOD inference, then COOs as the fallback."""
-    if stage == "pending_procurement":
-        ids = [str(x) for x in (settings.get("procurement_ids") or []) if str(x)]
+async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None) -> list:
+    """Who can act on a stage — mirrors procurement._caps/_can_act: Store Head comes from
+    Branch Management (director → manager, never the requester); the other stages use the
+    explicit Settings lists first, then department/HOD inference, then COOs as the fallback."""
+    coos = {"role": {"$in": list(COO_ROLES)}}
+    if stage == "pending_store_head":
+        ids = store_head_ids(pr or {}, await branch_heads())
+        return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_budget":
+        ids = [str(x) for x in (settings.get("budget_ids") or []) if str(x)]
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
         if not people:
-            people = await _contacts({"department": {"$regex": "PROCUREMENT|PURCHAS", "$options": "i"}})
-        return people or await _contacts({"role": {"$in": list(COO_ROLES)}})
+            people = await _contacts({"$or": [{"designation": {"$regex": "BUDGET", "$options": "i"}}, {"department": {"$regex": "BUDGET", "$options": "i"}}]})
+        return people or await _contacts(coos)
+    if stage == "pending_operations":
+        ids = [str(x) for x in (settings.get("operations_ids") or []) if str(x)]
+        people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+        return people or await _contacts({"role": "coo"}) or await _contacts(coos)
     if stage == "pending_finance":
         ids = [str(x) for x in (settings.get("finance_ids") or []) if str(x)]
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
@@ -174,9 +184,37 @@ async def stage_approvers(stage: str, settings: dict) -> list:
         if not people:
             head = await get_department_head("FINANCE & ACCOUNTS")
             people = await _contacts({"employee_id": str(head)}) if head else []
-        return people or await _contacts({"role": {"$in": list(COO_ROLES)}})
-    if stage == "pending_coo":
-        return await _contacts({"role": {"$in": list(COO_ROLES)}})
+        return people or await _contacts(coos)
+    return []
+
+
+async def procurement_team(settings: dict) -> list:
+    """Procurement people (Settings list → PROCUREMENT/PURCHASE department → COOs) — they raise the PO."""
+    ids = [str(x) for x in (settings.get("procurement_ids") or []) if str(x)]
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if not people:
+        people = await _contacts({"department": {"$regex": "PROCUREMENT|PURCHAS", "$options": "i"}})
+    return people or await _contacts({"role": {"$in": list(COO_ROLES)}})
+
+
+async def branch_heads() -> dict:
+    """{BRANCH: {director_id, manager_id}} for active branches (Branch Management is the source of truth)."""
+    out = {}
+    async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "name": 1, "director_id": 1, "manager_id": 1}):
+        for key in (b.get("branch_id"), b.get("name")):
+            if key:
+                out[str(key).upper()] = {"director_id": str(b.get("director_id") or "").strip() or None, "manager_id": str(b.get("manager_id") or "").strip() or None}
+    return out
+
+
+def store_head_ids(pr: dict, heads: dict) -> list:
+    """Store Head approver(s) for a PR: the branch director, else its manager — never the requester."""
+    h = heads.get(str(pr.get("branch") or "").upper()) or {}
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    for key in ("director_id", "manager_id"):
+        eid = h.get(key)
+        if eid and eid != requester:
+            return [eid]
     return []
 
 
@@ -212,11 +250,10 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     rb = pr.get("requested_by") or {}
     label = STAGE_LABEL.get(stage, stage)
     via = f"Forwarded by {actor.get('name')}" if reason == "forwarded" and actor else ("Re-submitted after changes" if reason == "resubmitted" else f"Submitted by {rb.get('name')}")
-    wa = (f"🛒 Approval needed · {pr.get('number')} · {pr.get('branch')}\n"
-          f"{_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
-          + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "") + "\n"
-          f"Items: {_lines_brief(pr)}\n{via}. Waiting for your {label}.\n"
-          f"Review & approve: {pr_link(pr['pr_id'])}")
+    # single line — WhatsApp template variables must not contain newlines (see whatsapp_engati._sanitize_template_text)
+    wa = (f"🛒 Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
+          + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
+          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
     html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Open the requisition to approve, return it for changes, or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"]))
     return wa, subject, html
@@ -239,7 +276,7 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -
         head, lead, tone = f"📦 Purchase order {pr.get('po_number') or ''} issued for {num}", f"Supplier: {note or '—'}. Goods will be received against this PO at {pr.get('branch')}.", "#16A34A"
     else:
         head, lead, tone = f"{num} updated", event.replace("_", " "), "#C04365"
-    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))}\n{lead}\nOpen: {link}"
+    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
     subject = f"[Nishka One] {head}"
     return wa, subject, _html(head, lead, _pr_rows(pr), "Open requisition", link, tone)
 
@@ -247,9 +284,8 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -
 def aging_messages(pr: dict, info: dict, limit: float) -> tuple:
     label = STAGE_LABEL.get(pr.get("status"), pr.get("status"))
     days = info["aging_days"]
-    wa = (f"⏳ Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')}\n"
-          f"{_money(pr.get('est_total'))} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days).\n"
-          f"Items: {_lines_brief(pr)}\nPlease decide: {pr_link(pr['pr_id'])}")
+    wa = (f"⏳ Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days)"
+          f" | Items: {_lines_brief(pr)} | Please decide: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] ⏳ {pr.get('number')} waiting {days:g} working days at {label}"
     html = _html(f"{pr.get('number')} has been waiting {days:g} working days", f"It has sat at <b>{label}</b> since {_ddmmyyyy(info['stage_since'])} — over the {limit:g}-working-day limit. Please approve, return or reject it.",
                  _pr_rows(pr) + [("Stage", label), ("Waiting", f"{days:g} working days (Mon–Sat)")], "Decide now", pr_link(pr["pr_id"]), "#B45309")
@@ -258,7 +294,7 @@ def aging_messages(pr: dict, info: dict, limit: float) -> tuple:
 
 # ─────────────────────────────── dispatch ───────────────────────────────
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
-                    notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "") -> list:
+                    notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None) -> list:
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
     use_wa = settings.get("notify_whatsapp", True)
@@ -291,16 +327,18 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
         rows.append(row)
     if rows:
         try:
-            await create_bulk_notifications([r["employee_id"] for r in rows], notif_title, wa_text.split("\n")[0], notif_type, reference_type="requisition", reference_id=pr["pr_id"])
+            await create_bulk_notifications([r["employee_id"] for r in rows], notif_title, wa_text.split(" | ")[0], notif_type,
+                                            reference_type="purchase_order" if po else "requisition", reference_id=po["po_id"] if po else pr["pr_id"])
         except Exception as e:  # noqa: BLE001
             logger.warning("[proc-notify] in-app notification failed: %s", e)
-    await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "kind": kind,
-                                     "stage": stage or pr.get("status"), "at": _iso(_now()), "recipients": rows, "message": wa_text, "subject": subject})
+    await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "pr_id": pr.get("pr_id"), "number": pr.get("number"), "branch": pr.get("branch"), "kind": kind,
+                                     "stage": stage or pr.get("status"), "at": _iso(_now()), "recipients": rows, "message": wa_text, "subject": subject,
+                                     **({"po_id": po["po_id"], "po_number": po.get("number")} if po else {})})
     return rows
 
 
 async def notify_stage(pr: dict, stage: str, actor: Optional[dict], settings: dict, reason: str = "submitted") -> list:
-    people = await stage_approvers(stage, settings)
+    people = await stage_approvers(stage, settings, pr)
     wa, subject, html = approver_messages(pr, stage, actor, reason)
     return await _dispatch(kind="approval_needed", pr=pr, people=people, wa_text=wa, subject=subject, html=html, settings=settings,
                            notif_title=f"Approval needed · {pr.get('number')}", notif_type="proc_approval_needed",
@@ -313,14 +351,14 @@ async def notify_requester(pr: dict, event: str, actor: Optional[dict], settings
         return []
     wa, subject, html = requester_messages(pr, event, actor, note)
     return await _dispatch(kind=f"requester_{event}", pr=pr, people=[person], wa_text=wa, subject=subject, html=html, settings=settings,
-                           notif_title=wa.split("\n")[0][:80], notif_type=f"proc_{event}",
+                           notif_title=wa.split(" | ")[0][:80], notif_type=f"proc_{event}",
                            exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
 
 async def notify_ready_for_po(pr: dict, actor: Optional[dict], settings: dict) -> list:
-    people = await stage_approvers("pending_procurement", settings)
-    wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')}\n{_money(pr.get('est_total'))} — fully approved"
-          + (f" (supplier {pr['selected_supplier_name']})" if pr.get("selected_supplier_name") else "") + f".\nCreate the PO: {pr_link(pr['pr_id'])}")
+    people = await procurement_team(settings)
+    wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} — fully approved"
+          + (f" (supplier {pr['selected_supplier_name']})" if pr.get("selected_supplier_name") else "") + f" | Create the PO: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] {pr.get('number')} fully approved — raise the purchase order"
     html = _html(f"{pr.get('number')} is fully approved", "All approvals are in. Convert the requisition into a purchase order and issue it to the supplier.", _pr_rows(pr), "Create purchase order", pr_link(pr["pr_id"]), "#16A34A")
     return await _dispatch(kind="ready_for_po", pr=pr, people=people, wa_text=wa, subject=subject, html=html, settings=settings,
@@ -362,7 +400,7 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
         if info["aging_alerted"]:
             results.append({**base, "skipped": "already nudged for this stage"})
             continue
-        approvers = await stage_approvers(pr["status"], settings)
+        approvers = await stage_approvers(pr["status"], settings, pr)
         requester = await requester_contact(pr)
         if dry_run:
             results.append({**base, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email"))} for p in approvers],
@@ -373,8 +411,8 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
                                notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days", notif_type="proc_aging")
         req_rows = []
         if requester:
-            rwa = (f"⏳ Your requisition {pr.get('number')} ({pr.get('branch')}) has waited {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}.\n"
-                   f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}. Track it: {pr_link(pr['pr_id'])}")
+            rwa = (f"⏳ Your requisition {pr.get('number')} ({pr.get('branch')}) has waited {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. | "
+                   f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}. | Track it: {pr_link(pr['pr_id'])}")
             req_rows = await _dispatch(kind="aging_requester", pr=pr, people=[requester], wa_text=rwa, subject=f"[Nishka One] ⏳ {pr.get('number')} still waiting at {STAGE_LABEL.get(pr['status'])}",
                                        html=_html(f"{pr.get('number')} is still waiting", f"It has been {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. The approver(s) have been reminded.", _pr_rows(pr), "Track requisition", pr_link(pr["pr_id"]), "#B45309"),
                                        settings=settings, notif_title=f"⏳ {pr.get('number')} still waiting", notif_type="proc_aging_requester")
@@ -392,7 +430,7 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
 
 
 async def _loop():
-    logger.info("[proc-aging] hourly requisition aging scheduler started")
+    logger.info("[proc-aging] hourly requisition aging + delivery reminder scheduler started")
     await asyncio.sleep(120)
     while True:
         try:
@@ -400,9 +438,160 @@ async def _loop():
                 res = await run_aging_check()
                 if res.get("nudged"):
                     logger.info("[proc-aging] nudged %s requisition(s)", res["nudged"])
+                dres = await run_delivery_reminders()
+                if dres.get("sent"):
+                    logger.info("[proc-deliveries] sent %s delivery reminder(s)", dres["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)
+
+
+# ─────────────────────────────── delivery reminders (pt.277) ───────────────────────────────
+PO_OPEN = ("issued", "partially_received")
+DELIVERY_LEAD_DAYS = 2
+DELIVERY_LOG = "proc_delivery_log"
+deliveries_router = APIRouter(prefix="/api/procurement/deliveries", tags=["Procurement"])
+
+
+def lead_days(settings: dict) -> int:
+    try:
+        return max(0, int(settings.get("delivery_lead_days") if settings.get("delivery_lead_days") is not None else DELIVERY_LEAD_DAYS))
+    except (TypeError, ValueError):
+        return DELIVERY_LEAD_DAYS
+
+
+def po_link(po_id: str) -> str:
+    return f"{_base_url()}/api/portal?page=procurement&route=/purchase-orders/{po_id}"
+
+
+def _po_date(s) -> Optional[datetime.date]:
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).date()
+    except Exception:
+        try:
+            return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
+        except Exception:
+            return None
+
+
+def _received_pct(po: dict) -> float:
+    ordered = sum(float(l.get("qty") or 0) for l in po.get("lines") or []) or 0
+    received = sum(float(l.get("received_qty") or 0) for l in po.get("lines") or [])
+    return round(received / ordered * 100, 1) if ordered else 0.0
+
+
+def _po_lines_brief(po: dict, n: int = 3) -> str:
+    ls = po.get("lines") or []
+    out = "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in ls[:n])
+    return out + (f" (+{len(ls) - n} more)" if len(ls) > n else "")
+
+
+async def delivery_recipients(po: dict, settings: dict, heads: dict) -> list:
+    """Store manager of the PO's branch (its director when no manager is set), the requester and the procurement team."""
+    h = heads.get(str(po.get("branch") or "").upper()) or {}
+    ids = [x for x in (h.get("manager_id") or h.get("director_id"), str((po.get("requested_by") or {}).get("employee_id") or "")) if x]
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    people += await procurement_team(settings)
+    seen, out = set(), []
+    for p in people:
+        if p["employee_id"] not in seen:
+            seen.add(p["employee_id"])
+            out.append(p)
+    return out
+
+
+def delivery_messages(po: dict, kind: str, days: int) -> tuple:
+    sup = (po.get("supplier") or {}).get("name") or "supplier"
+    exp = _ddmmyyyy(po.get("expected_delivery"))
+    pct = _received_pct(po)
+    rec = f" · {pct:g}% received so far" if pct else ""
+    if kind == "delivery_due":
+        when = "TODAY" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+        head = f"📦 Delivery due {when} · {po.get('number')} · {po.get('branch')}"
+        lead = f"{sup} is expected to deliver on {exp}{rec}. Be ready to receive and post the GRN in Procurement."
+        tone = "#0F6E9E"
+    else:
+        head = f"⚠️ Delivery overdue · {po.get('number')} · {po.get('branch')}"
+        lead = f"{sup} was due on {exp} — {days} day{'s' if days != 1 else ''} ago — and the goods are not fully received{rec}. Chase the supplier or update the expected date."
+        tone = "#DC2626"
+    wa = f"{head} | {lead} | Items: {_po_lines_brief(po)} | Open PO: {po_link(po['po_id'])}"
+    subject = f"[Nishka One] {head}"
+    rows = [("Purchase order", po.get("number", "")), ("Supplier", sup), ("Store", po.get("branch", "")), ("Expected delivery", exp),
+            ("Order value", _money(po.get("total"))), ("Received", f"{pct:g}%"), ("Items", _po_lines_brief(po, 5) or "—"), ("Requested by", (po.get("requested_by") or {}).get("name", ""))]
+    return wa, subject, _html(head, lead, rows, "Open purchase order", po_link(po["po_id"]), tone)
+
+
+def delivery_state(po: dict, today: Optional[datetime.date] = None, lead: int = DELIVERY_LEAD_DAYS) -> dict:
+    """{expected, days_to_due (negative = overdue), kind: delivery_due|delivery_overdue|None, reminded, reminders}"""
+    today = today or (_now() + UAE).date()
+    exp = _po_date(po.get("expected_delivery"))
+    rem = po.get("delivery_reminders") or {}
+    if not exp or po.get("status") not in PO_OPEN:
+        return {"expected": exp.isoformat() if exp else None, "days_to_due": None, "kind": None, "reminded": False, "reminders": rem}
+    delta = (exp - today).days
+    kind = "delivery_overdue" if delta < 0 else "delivery_due" if delta <= lead else None
+    reminded = bool(kind and rem.get(kind, {}).get("expected") == exp.isoformat())
+    return {"expected": exp.isoformat(), "days_to_due": delta, "kind": kind, "reminded": reminded, "reminders": rem}
+
+
+async def run_delivery_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """T-N 'delivery due' reminder + 'overdue, not received' nudge — once per PO per expected date."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    lead = lead_days(settings)
+    if not settings.get("delivery_reminders_enabled", True) and not force:
+        return {"skipped": True, "reason": "disabled", "lead_days": lead}
+    now = _now()
+    today = (now + UAE).date()
+    heads = await branch_heads()
+    checked, results = 0, []
+    async for po in db.proc_purchase_orders.find({"status": {"$in": list(PO_OPEN)}, "expected_delivery": {"$nin": [None, ""]}}, {"_id": 0, "history": 0}):
+        checked += 1
+        st = delivery_state(po, today, lead)
+        if not st["kind"]:
+            continue
+        base = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "expected": st["expected"],
+                "days_to_due": st["days_to_due"], "kind": st["kind"], "received_pct": _received_pct(po)}
+        if st["reminded"]:
+            results.append({**base, "skipped": "already reminded"})
+            continue
+        people = await delivery_recipients(po, settings, heads)
+        if dry_run:
+            results.append({**base, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email"))} for p in people]})
+            continue
+        wa, subject, html = delivery_messages(po, st["kind"], abs(st["days_to_due"]))
+        pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
+        rows = await _dispatch(kind=st["kind"], pr=pseudo_pr, people=people, wa_text=wa, subject=subject, html=html, settings=settings,
+                               notif_title=wa.split(" | ")[0][:80], notif_type=f"proc_{st['kind']}", stage=po.get("status"), po=po)
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {
+            "$set": {f"delivery_reminders.{st['kind']}": {"expected": st["expected"], "at": _iso(now), "by": requested_by or "scheduler", "recipients": [r["employee_id"] for r in rows]}},
+            "$push": {"history": {"at": _iso(now), "by": SYSTEM, "action": st["kind"], "note": f"Reminder sent to {', '.join(r['name'] for r in rows) or 'nobody'} (expected {_ddmmyyyy(st['expected'])})"}}})
+        await db[DELIVERY_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "at": _iso(now), "by": requested_by or "scheduler", "recipients": rows})
+        results.append({**base, "sent": rows})
+    out = {"checked": checked, "due": len(results), "sent": sum(1 for r in results if r.get("sent") is not None), "dry_run": dry_run, "lead_days": lead,
+           "results": results, "ran_at": _iso(now), "today": today.isoformat()}
+    if not dry_run:
+        await db.proc_settings.update_one({"key": "main"}, {"$set": {"delivery_last_run": {"at": _iso(now), "checked": checked, "due": out["due"], "sent": out["sent"], "by": requested_by or "scheduler"}}}, upsert=True)
+    return out
+
+
+async def deliveries_overview(scope: dict, settings: dict, horizon_days: int = 7) -> dict:
+    """Open POs with an expected date: overdue + due within `horizon_days` (dashboard card)."""
+    today = (_now() + UAE).date()
+    lead = lead_days(settings)
+    rows = []
+    async for po in db.proc_purchase_orders.find({**scope, "status": {"$in": list(PO_OPEN)}, "expected_delivery": {"$nin": [None, ""]}}, {"_id": 0, "history": 0}):
+        st = delivery_state(po, today, lead)
+        if st["days_to_due"] is None or st["days_to_due"] > horizon_days:
+            continue
+        rows.append({"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "expected": st["expected"],
+                     "days_to_due": st["days_to_due"], "state": "overdue" if st["days_to_due"] < 0 else "due", "received_pct": _received_pct(po), "total": po.get("total"),
+                     "reminded": st["reminded"], "requested_by": (po.get("requested_by") or {}).get("name")})
+    rows.sort(key=lambda r: r["days_to_due"])
+    return {"rows": rows, "overdue": sum(1 for r in rows if r["state"] == "overdue"), "due_soon": sum(1 for r in rows if r["state"] == "due"),
+            "horizon_days": horizon_days, "lead_days": lead, "enabled": bool(settings.get("delivery_reminders_enabled", True)), "last_run": settings.get("delivery_last_run")}
 
 
 def start_procurement_aging_scheduler():
@@ -449,4 +638,28 @@ async def aging_run_now(body: RunIn, request: Request):
 async def aging_log(request: Request, limit: int = 100):
     await _gate(request)
     rows = await db[AGING_LOG].find({}, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 500)))
+    return {"log": rows}
+
+
+# ─────────────────────────────── delivery reminder endpoints (pt.277) ───────────────────────────────
+@deliveries_router.get("/status")
+async def deliveries_status(request: Request, horizon_days: int = 7):
+    """Overdue + due-soon POs in the caller's store scope, reminder flags and the last scheduler run."""
+    from routes.procurement import _ctx, _branch_filter
+    actor, settings, caps = await _ctx(request)
+    out = await deliveries_overview(_branch_filter(actor, caps), settings, max(1, min(horizon_days, 60)))
+    out["schedule"] = f"hourly, 08:00–20:00 UAE · due reminder T-{out['lead_days']} · overdue nudge the day after · once per PO per expected date"
+    return out
+
+
+@deliveries_router.post("/run-now")
+async def deliveries_run_now(body: RunIn, request: Request):
+    actor, settings, caps = await _gate(request)
+    return await run_delivery_reminders(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+
+
+@deliveries_router.get("/log")
+async def deliveries_log(request: Request, limit: int = 100):
+    await _gate(request)
+    rows = await db[DELIVERY_LOG].find({}, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 500)))
     return {"log": rows}

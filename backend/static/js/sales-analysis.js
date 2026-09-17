@@ -687,7 +687,7 @@ function renderSummaryCards(s) {
   const cardStyle = 'background:linear-gradient(135deg,#1a1a2e,#16213e);border-radius:10px;padding:14px;color:#fff;text-align:center';
 
   div.innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px" data-testid="sa-summary-cards">
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px" data-testid="sa-summary-cards">
       <div style="${cardStyle}">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Total Sales</div>
         <div style="font-size:18px;font-weight:800;color:#4FC3F7;margin-top:4px">AED ${s.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
@@ -698,10 +698,15 @@ function renderSummaryCards(s) {
         <div style="font-size:18px;font-weight:800;color:#2ecc71;margin-top:4px">AED ${s.turnover_net.toLocaleString(undefined,{minimumFractionDigits:2})}</div>
         <div style="font-size:9px;color:#888;margin-top:2px">Avg: ${(s.avg_turnover_per_day||0).toLocaleString(undefined,{minimumFractionDigits:0})}/day</div>
       </div>
-      <div style="${cardStyle}">
+      <div style="${cardStyle}" data-testid="sa-gold-wt-card">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Gold Gross Wt</div>
         <div style="font-size:18px;font-weight:800;color:#e9c46a;margin-top:4px">${(s.gold_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
         <div style="font-size:9px;color:#888;margin-top:2px">Avg: ${(s.avg_weight_per_day||0).toLocaleString(undefined,{minimumFractionDigits:1})} gm/day</div>
+      </div>
+      <div style="${cardStyle}" data-testid="sa-silver-wt-card">
+        <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Silver Wt</div>
+        <div style="font-size:18px;font-weight:800;color:#B8C4D6;margin-top:4px" data-testid="sa-silver-wt-value">${(s.silver_gross_wt||0).toLocaleString(undefined,{minimumFractionDigits:3})} gm</div>
+        <div style="font-size:9px;color:#888;margin-top:2px">${(s.silver_bills||0) ? `${s.silver_bills} bills · AED ${(s.silver_turnover||0).toLocaleString(undefined,{minimumFractionDigits:0})}` : 'No silver in this period'}</div>
       </div>
       <div style="${cardStyle};cursor:pointer;position:relative" onclick="toggleStuddedBreakdown()" data-testid="studded-card">
         <div style="font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px">Studded Value</div>

@@ -17,7 +17,7 @@ from fastapi.responses import Response
 
 from database import db
 from helpers.gp_expr import GUARDED_RAW_GP_EXPR, SAFE_GP_EXPR, get_gp_plausible_ratio, get_gp_whitelist
-from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR
+from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR, SILVER_TYPES
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
 logger = logging.getLogger(__name__)
@@ -1993,6 +1993,11 @@ async def get_sales_data(
                 ]}},
                 {"$group": {"_id": None, "profit": {"$sum": "$_row_gp"}}}
             ],
+            # pt.277 — silver (SJW/SCSB) headline weight, split from gold
+            "silver_weight": [
+                {"$match": {"article_type": {"$in": list(SILVER_TYPES)}}},
+                {"$group": {"_id": None, "gross_wt": {"$sum": "$gross_wt"}, "net_amount": {"$sum": "$net_amount"}, "invoices": {"$addToSet": "$invoice_no"}}}
+            ],
             "diamond_profit_facet": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
                 {"$group": {"_id": None, "profit": {"$sum": "$_row_gp"}}}
@@ -2045,9 +2050,12 @@ async def get_sales_data(
     total_sales_val = round(overall.get("sales_amount", 0), 2)
     turnover_net_val = round(overall.get("net_amount", 0), 2)
     gold_gross_wt_val = round(gold_wt_data.get("gross_wt", 0), 3)
+    silver_wt_data = facets["silver_weight"][0] if facets.get("silver_weight") else {}
+    silver_gross_wt_val = round(silver_wt_data.get("gross_wt", 0), 3)
     avg_sale_per_day = round(total_sales_val / num_days, 2) if total_sales_val > 0 else 0
     avg_turnover_per_day = round(turnover_net_val / num_days, 2) if turnover_net_val > 0 else 0
     avg_weight_per_day = round(gold_gross_wt_val / num_days, 3) if gold_gross_wt_val > 0 else 0
+    avg_silver_weight_per_day = round(silver_gross_wt_val / num_days, 3) if silver_gross_wt_val > 0 else 0
 
     ARTICLE_LABELS = {
         "DJW": "Diamond Jewellery", "PRJW": "Precious Stone",
@@ -2062,6 +2070,10 @@ async def get_sales_data(
         "total_sales": total_sales_val,
         "total_gross_wt": round(overall.get("gross_wt", 0), 3),
         "gold_gross_wt": round(gold_wt_data.get("gross_wt", 0), 3),
+        "silver_gross_wt": silver_gross_wt_val,
+        "silver_turnover": round(silver_wt_data.get("net_amount", 0), 2),
+        "silver_bills": len(silver_wt_data.get("invoices", [])),
+        "avg_silver_weight_per_day": avg_silver_weight_per_day,
         "diamond_silver_value": round(value_sales_data.get("net_amount", 0), 2),
         "studded_breakdown": studded_breakdown,
         "diamond_silver_sales": round(value_sales_data.get("sales_amount", 0), 2),

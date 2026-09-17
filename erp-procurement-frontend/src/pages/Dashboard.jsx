@@ -98,6 +98,16 @@ export default function Dashboard() {
               </li>))}</ul>
           </Card>
         )}
+        <Card title={`Deliveries due / overdue · ${(d.deliveries?.overdue || 0) + (d.deliveries?.due_soon || 0)}`} className="rise rise-3" testId="card-deliveries" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/purchase-orders?status=issued,partially_received')}>Open POs <ArrowUpRight size={14} /></button>}>
+          {!d.deliveries?.rows?.length ? <Empty title="Nothing due this week" hint={`Open POs expected within ${d.deliveries?.horizon_days || 7} days, or already overdue, appear here.`} /> : (
+            <ul className="divide-y divide-ink/[0.06]">{d.deliveries.rows.map((r) => (
+              <li key={r.po_id} className="flex items-center gap-3 py-2.5 text-[13px] cursor-pointer" onClick={() => nav(`/purchase-orders/${r.po_id}`)} data-testid={`delivery-row-${r.number}`}>
+                <div className="min-w-0 flex-1"><span className="num font-bold">{r.number}</span> <span className="text-ink/60">{r.branch}</span><div className="text-[11.5px] text-ink/50 truncate">{r.supplier} · {r.received_pct}% received{r.reminded ? ' · reminded ✓' : ''}</div></div>
+                <span className={`pill ${r.state === 'overdue' ? 'bg-rust-soft text-rust' : 'bg-sky-soft text-sky'}`} data-testid={`delivery-state-${r.number}`}>{r.state === 'overdue' ? `⚠ ${Math.abs(r.days_to_due)} d late` : r.days_to_due === 0 ? '📦 today' : `📦 in ${r.days_to_due} d`}</span>
+              </li>))}</ul>
+          )}
+          <div className="text-[11px] text-ink/45 mt-2">{d.deliveries?.enabled === false ? 'Reminders are switched OFF in Settings.' : `Reminders go out T-${d.deliveries?.lead_days ?? 2} and the day after a missed delivery.`}</div>
+        </Card>
         <Card title="Recent activity" className="lg:col-span-2 rise rise-3" testId="card-activity" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/audit')}>All activity <ArrowUpRight size={14} /></button>}>
           {!d.recent?.length ? <Empty title="No activity yet" /> : (
             <ul className="divide-y divide-ink/[0.06]">

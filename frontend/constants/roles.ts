@@ -53,3 +53,11 @@ export function formatRole(role?: string | null): string {
     key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
   );
 }
+
+/** pt.277 — HR picker label "NAME (ID) · ROLE · BRANCH" so same-named people are easy to tell apart */
+export function personTag(u: any): string {
+  if (!u) return '';
+  const role = formatRole(u.role || 'employee').toUpperCase();
+  const branch = u.branch_id ? ` · ${String(u.branch_id).toUpperCase()}` : '';
+  return `${u.name || ''} (${u.employee_id || ''}) · ${role}${branch}`;
+}
