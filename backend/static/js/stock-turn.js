@@ -1883,7 +1883,7 @@ function _stReorderHtml(branch, cat, wt, goal) {
   if (!hold && !(can && (f.slow || f.overstock))) return '';
   const tid = _stEsc(branch + '-' + cat.category);
   const title = hold
-    ? 'Reorders on hold · ' + _stEsc(hold.by_name || hold.by) + ' · ' + _stDisplay(String(hold.at || '').slice(0, 10))
+    ? 'Reorders on hold · ' + _stEsc(hold.by_name || hold.by) + ' · ' + _stDisplay(String(hold.at || '').slice(0, 10)) + (hold.until ? ' · <span data-testid="st-hold-until-' + tid + '" style="color:#B45309">till ' + _stDisplay(hold.until) + '</span>' : '')
     : f.status + ' — procurement action';
   let btns = '';
   if (can) {
@@ -1915,8 +1915,17 @@ function _stRaisePR(branch, category, wt, goal) {
 async function _stHold(branch, category) {
   const note = window.prompt('Hold reorders for ' + category + ' at ' + branch + '.\nWhy? (shown on the row and on any PR raised for this category)', '');
   if (note === null) return;
+  let until = window.prompt('Hold until (DD/MM/YYYY) — leave blank to hold until someone releases it. The hold lifts itself the day after and the procurement team is told.', '');
+  if (until === null) return;
+  until = until.trim();
+  let untilISO = null;
+  if (until) {
+    const m = until.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+    if (!m) { alert('Please enter the date as DD/MM/YYYY'); return; }
+    untilISO = m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+  }
   try {
-    const r = await fetch(API + '/procurement/reorder-holds', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: branch, category: category, note: note }) });
+    const r = await fetch(API + '/procurement/reorder-holds', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: branch, category: category, note: note, until: untilISO }) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + r.status)); }
     await _stProcLoad(); _stRender();
   } catch (e) { alert('Could not set the hold: ' + e.message); }

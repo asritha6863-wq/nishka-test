@@ -12,7 +12,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import { showAlert, confirmDialog } from '../../utils/dialog';
 
-export interface Hold { hold_id: string; branch: string; category: string; note: string; by: string; by_name?: string; at: string }
+export interface Hold { hold_id: string; branch: string; category: string; note: string; by: string; by_name?: string; at: string; until?: string | null }
 
 export function useReorderHolds() {
   const [holds, setHolds] = useState<Hold[]>([]);
@@ -47,6 +47,7 @@ export function ReorderActions({ branch, row, unit, goal, fromISO, toISO, hold, 
   const router = useRouter();
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
+  const [until, setUntil] = useState('');
   const [busy, setBusy] = useState(false);
   const f = categoryFlags(row, unit, goal);
   if (!hold && !(canManage && (f.slow || f.overstock))) return null;
@@ -64,10 +65,16 @@ export function ReorderActions({ branch, row, unit, goal, fromISO, toISO, hold, 
   } as any);
 
   const saveHold = async () => {
+    let untilISO: string | null = null;
+    if (until.trim()) {
+      const m = until.trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+      if (!m) { showAlert('Check the date', 'Hold-until must be DD/MM/YYYY.'); return; }
+      untilISO = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    }
     setBusy(true);
     try {
-      await api.post('/procurement/reorder-holds', { branch, category: row.category, note: note.trim() }, { timeout: 15000 });
-      setNoteOpen(false); setNote(''); onChanged();
+      await api.post('/procurement/reorder-holds', { branch, category: row.category, note: note.trim(), until: untilISO }, { timeout: 15000 });
+      setNoteOpen(false); setNote(''); setUntil(''); onChanged();
     } catch (e: any) { showAlert('Could not set the hold', e?.response?.data?.detail || 'Please try again.'); }
     finally { setBusy(false); }
   };
@@ -85,6 +92,7 @@ export function ReorderActions({ branch, row, unit, goal, fromISO, toISO, hold, 
       <View style={{ flex: 1 }}>
         <Text style={[s.title, hold && { color: '#92400E' }]} testID={`st-reorder-status-${branch}-${row.category}`}>
           {hold ? `Reorders on hold · ${hold.by_name || hold.by} · ${fmtDDMMYYYY(hold.at)}` : `${status} — procurement action`}
+          {!!hold?.until && <Text style={{ color: '#B45309' }} testID={`st-hold-until-${branch}-${row.category}`}> · till {fmtDDMMYYYY(hold.until)}</Text>}
         </Text>
         {!!hold?.note && <Text style={s.note} testID={`st-hold-note-${branch}-${row.category}`}>“{hold.note}”</Text>}
       </View>
@@ -110,6 +118,7 @@ export function ReorderActions({ branch, row, unit, goal, fromISO, toISO, hold, 
             <Text style={s.cardTitle}>Hold reorders · {row.category}</Text>
             <Text style={s.cardSub}>{branch} · turn {num(f.turn, 2)}× vs goal {num(goal, 1)}× · avg {num(f.avg)} {u} vs proposal {num(f.prop)} {u}</Text>
             <TextInput style={s.input} value={note} onChangeText={setNote} multiline placeholder="Why are reorders on hold? (shown on the row and on any PR for this category)" placeholderTextColor="#9CA3AF" testID="st-hold-note-input" />
+            <TextInput style={[s.input, { minHeight: 0 }]} value={until} onChangeText={setUntil} placeholder="Hold until DD/MM/YYYY (optional — lifts itself the day after)" placeholderTextColor="#9CA3AF" keyboardType="numbers-and-punctuation" testID="st-hold-until-input" />
             <View style={s.cardBtns}>
               <TouchableOpacity style={s.cancel} onPress={() => setNoteOpen(false)} testID="st-hold-cancel"><Text style={s.cancelTxt}>Cancel</Text></TouchableOpacity>
               <TouchableOpacity style={s.confirm} onPress={saveHold} disabled={busy} testID="st-hold-confirm">

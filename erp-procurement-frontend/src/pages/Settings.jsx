@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Save, UserPlus, X, Clock, Send } from 'lucide-react';
+import { Save, UserPlus, X, Clock, Send, BellRing, Boxes } from 'lucide-react';
 import { get, put, post } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useAsync } from '../ui';
@@ -32,13 +32,19 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { get('/api/procurement/lookups').then((l) => setUsers(l.users)); }, []);
-  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2 }); }, [data]);
+  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
   const ro = !caps.admin;
-  const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
+  const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
   const [aging, setAging] = useState(null);
   const [agingBusy, setAgingBusy] = useState(false);
   const runAging = async (dry) => { setAgingBusy(true); try { const r = await post('/api/procurement/aging/run-now', { dry_run: dry }); setAging({ ...r, dry }); if (!dry) toast(r.nudged ? `Nudged ${r.nudged} requisition(s)` : 'Nothing to nudge', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setAgingBusy(false); } };
   const [deliv, setDeliv] = useState(null);
+  const [digest, setDigest] = useState(null);
+  const [digestBusy, setDigestBusy] = useState(false);
+  const runDigest = async (dry) => { setDigestBusy(true); try { const r = await post('/api/procurement/deliveries/digest/run-now', { dry_run: dry }); setDigest({ ...r, dry }); if (!dry) toast(r.sent ? `Digest sent to ${r.sent} person(s)` : 'Nobody to send to', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setDigestBusy(false); } };
+  const [apTest, setApTest] = useState(null);
+  const [apBusy, setApBusy] = useState(false);
+  const runApproverTest = async () => { if (!window.confirm('Send the “approval alerts are live” WhatsApp + e-mail to every named approver and the procurement team now?')) return; setApBusy(true); try { const r = await post('/api/procurement/notify-test', {}); setApTest(r); toast(`Test alert sent to ${r.sent} people`, 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setApBusy(false); } };
   const [delivBusy, setDelivBusy] = useState(false);
   const runDeliveries = async (dry) => { setDelivBusy(true); try { const r = await post('/api/procurement/deliveries/run-now', { dry_run: dry }); setDeliv({ ...r, dry }); if (!dry) toast(r.sent ? `Sent ${r.sent} delivery reminder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setDelivBusy(false); } };
   if (loading || !form) return <Spinner />;
@@ -104,6 +110,39 @@ export default function Settings() {
               </div>
             )}
           </Card>
+          <Card title="Monday overstock digest" className="rise rise-4" testId="settings-digest">
+            <p className="text-[12.5px] text-ink/60 mb-3">Every Monday morning the named people get a WhatsApp + e-mail + in-app digest of the top overstocked categories (average stock above the proposal, last 30 days) — each line with a one-tap <b>Raise PR</b> link that opens New Requisition prefilled. Sent once per week.</p>
+            <People label="Digest recipients" ids={form.digest_ids} onChange={(v) => setForm({ ...form, digest_ids: v })} users={users} disabled={ro} testId="settings-digest-people" hint="Falls back to the procurement team when empty." />
+            <div className="grid sm:grid-cols-3 gap-4 items-end mt-2">
+              <Field label="Categories per digest" hint="1–20"><Input type="number" min="1" max="20" step="1" value={form.digest_top_n} onChange={(e) => setForm({ ...form, digest_top_n: e.target.value })} disabled={ro} data-testid="settings-digest-top" /></Field>
+              <Field label="Send at (hour, UAE)" hint="06–20 · Mondays"><Input type="number" min="6" max="20" step="1" value={form.digest_hour_uae} onChange={(e) => setForm({ ...form, digest_hour_uae: e.target.value })} disabled={ro} data-testid="settings-digest-hour" /></Field>
+              <label className="flex items-center gap-2 text-[13px] font-semibold mb-6"><input type="checkbox" checked={form.overstock_digest_enabled} onChange={(e) => setForm({ ...form, overstock_digest_enabled: e.target.checked })} disabled={ro} data-testid="settings-digest-enabled" /> Digest enabled</label>
+            </div>
+            {(caps.admin || caps.procurement || caps.finance) && (
+              <div className="flex flex-wrap gap-2 mt-2">
+                <button className="btn-ghost" disabled={digestBusy} onClick={() => runDigest(true)} data-testid="settings-digest-preview"><Boxes size={15} /> Preview this week's digest</button>
+                <button className="btn-dark" disabled={digestBusy} onClick={() => { if (window.confirm('Send the overstock digest now to the recipients above?')) runDigest(false); }} data-testid="settings-digest-run"><Send size={15} /> Send digest now</button>
+              </div>
+            )}
+            {digest && (
+              <div className="mt-3 rounded-xl bg-paper p-3 text-[12.5px]" data-testid="settings-digest-result">
+                <div className="font-bold mb-1">{digest.dry ? 'Preview' : 'Sent'} · {digest.from && `${digest.from.split('-').reverse().join('/')} – ${digest.to.split('-').reverse().join('/')}`} · {digest.total_overstocked} overstocked, showing {digest.rows?.length || 0}{digest.dry ? ` · would go to ${(digest.would_notify || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}` : ` · sent to ${(digest.recipients || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}`}</div>
+                {!digest.rows?.length && <div className="text-ink/55">Nothing is above its proposal stock right now.</div>}
+                <ol className="space-y-1 list-decimal pl-5">{(digest.rows || []).map((r) => (
+                  <li key={`${r.branch}-${r.category}`} data-testid={`digest-row-${r.branch}-${r.category}`}><b>{r.category}</b> · {r.branch} · avg {Number(r.avg).toLocaleString()} vs proposal {Number(r.proposal).toLocaleString()} {r.unit} <span className="text-rust font-bold">+{r.excess_pct}%</span> · turn {r.turn ?? '—'}×{r.on_hold ? <span className="pill bg-amber-soft text-amber ml-1">on hold</span> : ''}</li>))}</ol>
+              </div>
+            )}
+          </Card>
+          {caps.admin && (
+            <Card title="Approver test alert" className="rise rise-4" testId="settings-approver-test">
+              <p className="text-[12.5px] text-ink/60 mb-3">One-off WhatsApp + e-mail + in-app to every named Budget Controller, Operations Head, Finance approver and the procurement team: “approval alerts are live”, with their role and the inbox link. Use it once after naming the approvers above.{data?.approver_test_last ? ` Last sent ${new Date(data.approver_test_last.at).toLocaleString('en-GB')} by ${data.approver_test_last.by} to ${data.approver_test_last.count} people.` : ''}</p>
+              <button className="btn-dark" disabled={apBusy} onClick={runApproverTest} data-testid="settings-approver-test-run"><BellRing size={15} /> Send test alert to approvers</button>
+              {apTest && (
+                <ul className="mt-3 rounded-xl bg-paper p-3 text-[12.5px] space-y-1" data-testid="settings-approver-test-result">{apTest.recipients.map((r) => (
+                  <li key={r.employee_id} data-testid={`approver-test-${r.employee_id}`}><b>{r.name}</b> <span className="num text-ink/50">{r.employee_id}</span> · {r.role} · WhatsApp {r.whatsapp} · e-mail {r.email}</li>))}</ul>
+              )}
+            </Card>
+          )}
           <Card title="Delivery reminders (purchase orders)" className="rise rise-4" testId="settings-delivery">
             <p className="text-[12.5px] text-ink/60 mb-3">Before a PO's expected delivery date the store manager, the requester and the procurement team get a WhatsApp + e-mail heads-up; if the goods are still not fully received the day after, everyone gets one “overdue, not received” nudge. Each reminder fires once per PO per expected date — change the date on the PO to restart the cycle.</p>
             <div className="grid sm:grid-cols-2 gap-4 items-end">

@@ -294,7 +294,9 @@ def aging_messages(pr: dict, info: dict, limit: float) -> tuple:
 
 # ─────────────────────────────── dispatch ───────────────────────────────
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
-                    notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None) -> list:
+                    notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
+                    ref: Optional[tuple] = None) -> list:
+    """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound)."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
     use_wa = settings.get("notify_whatsapp", True)
@@ -327,8 +329,9 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
         rows.append(row)
     if rows:
         try:
+            _rt, _rid = ref if ref else (("purchase_order", po["po_id"]) if po else ("requisition", pr.get("pr_id")))
             await create_bulk_notifications([r["employee_id"] for r in rows], notif_title, wa_text.split(" | ")[0], notif_type,
-                                            reference_type="purchase_order" if po else "requisition", reference_id=po["po_id"] if po else pr["pr_id"])
+                                            reference_type=_rt, reference_id=_rid)
         except Exception as e:  # noqa: BLE001
             logger.warning("[proc-notify] in-app notification failed: %s", e)
     await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "pr_id": pr.get("pr_id"), "number": pr.get("number"), "branch": pr.get("branch"), "kind": kind,
@@ -441,6 +444,12 @@ async def _loop():
                 dres = await run_delivery_reminders()
                 if dres.get("sent"):
                     logger.info("[proc-deliveries] sent %s delivery reminder(s)", dres["sent"])
+                hres = await run_hold_expiry()
+                if hres.get("expired"):
+                    logger.info("[proc-holds] lifted %s lapsed hold(s)", hres["expired"])
+                gres = await run_overstock_digest()
+                if gres.get("sent"):
+                    logger.info("[proc-digest] overstock digest sent to %s", gres["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)
@@ -663,3 +672,191 @@ async def deliveries_log(request: Request, limit: int = 100):
     await _gate(request)
     rows = await db[DELIVERY_LOG].find({}, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 500)))
     return {"log": rows}
+
+
+# ─────────────────────────────── pt.280 — approver test · hold expiry · Monday overstock digest ───────────────────────────────
+HOLDS = "proc_reorder_holds"
+DIGEST_LOG = "proc_digest_log"
+
+
+SHORT_LINKS = "proc_short_links"
+links_router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
+
+
+async def short_link(url: str) -> str:
+    """WhatsApp-friendly short URL → 302 to the (long) portal deep link."""
+    import secrets
+    code = secrets.token_urlsafe(6)
+    await db[SHORT_LINKS].insert_one({"code": code, "url": url, "at": _iso(_now()), "hits": 0})
+    return f"{_base_url()}/api/procurement/go/{code}"
+
+
+@links_router.get("/go/{code}")
+async def follow_short_link(code: str):
+    from fastapi.responses import RedirectResponse
+    row = await db[SHORT_LINKS].find_one_and_update({"code": code}, {"$inc": {"hits": 1}}, projection={"_id": 0, "url": 1})
+    if not row:
+        raise HTTPException(status_code=404, detail="Link not found")
+    return RedirectResponse(row["url"], status_code=302)
+
+
+async def _raise_pr_link(branch: str, category: str, just: str, extra: Optional[dict] = None) -> str:
+    """One-tap link → portal → embedded Procurement → New Requisition prefilled (login first if needed)."""
+    from urllib.parse import urlencode, quote
+    q = {"branch": branch, "stock_category": category, "line": f"Stock review – {category}", "justification": just, **(extra or {})}
+    return await short_link(f"{_base_url()}/api/portal?page=procurement&route={quote('/requisitions/new?' + urlencode(q), safe='')}")
+
+
+async def send_approver_test(settings: dict, actor: dict) -> dict:
+    """'Approval alerts are live' to every named stage approver + the procurement team (dedup by employee)."""
+    from routes.procurement import PR_STAGES, STAGE_LABELS
+    people, roles = [], {}
+    for st in PR_STAGES:
+        if st == "pending_store_head":
+            continue
+        for p in await stage_approvers(st, settings):
+            roles.setdefault(p["employee_id"], []).append(STAGE_LABELS.get(st, st).replace(" approval", ""))
+            people.append(p)
+    for p in await procurement_team(settings):
+        roles.setdefault(p["employee_id"], []).append("Procurement team")
+        people.append(p)
+    head = "✅ Nishka One · Procurement approval alerts are live"
+    rows = []
+    for p in {x["employee_id"]: x for x in people}.values():
+        role = " + ".join(dict.fromkeys(roles.get(p["employee_id"], [])))
+        lead = (f"Hi {p['name'].split()[0].title()}, you are set up as {role} in the purchase-requisition chain "
+                f"(Requester → Store Head → Budget Controller → Operations Head → Finance → PO). From now on you will get a WhatsApp + e-mail like this one whenever a "
+                f"requisition needs your action, when a PR is stuck for 2 working days, and for PO deliveries due / overdue. Approve, return or reject from the "
+                f"app Home card or the portal inbox. This is a one-time test sent by {actor.get('name') or actor.get('employee_id')}.")
+        wa = f"{head} | {lead} | Inbox: {_base_url()}/api/portal?page=procurement&route=/approvals"
+        html = _html(head, lead, [("Your role", role), ("Sent by", actor.get("name") or "")], "Open approvals inbox", f"{_base_url()}/api/portal?page=procurement&route=/approvals", "#15803D")
+        rows += await _dispatch(kind="approver_test", pr={"pr_id": None, "number": "TEST", "branch": ""}, people=[p], wa_text=wa, subject=f"[Nishka One] {head}", html=html,
+                                settings=settings, notif_title="Procurement approval alerts are live", notif_type="proc_approver_test", ref=("procurement", "approvals"))
+        rows[-1]["role"] = role
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {"approver_test_last": {"at": _iso(_now()), "by": actor.get("employee_id"), "count": len(rows)}}}, upsert=True)
+    return {"sent": len(rows), "recipients": rows, "at": _iso(_now())}
+
+
+async def run_hold_expiry(force: bool = False, dry_run: bool = False) -> dict:
+    """Lift reorder holds whose `until` date has passed (UAE) and tell the procurement team; once per UAE day."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    today = (_now() + UAE).date()
+    if not force and settings.get("hold_expiry_last_run") == today.isoformat():
+        return {"skipped": True, "reason": "already ran today", "expired": 0}
+    lapsed = await db[HOLDS].find({"active": True, "until": {"$nin": [None, ""], "$lt": today.isoformat()}}, {"_id": 0}).to_list(200)
+    team = await procurement_team(settings)
+    out = []
+    for h in lapsed:
+        if not dry_run:
+            await db[HOLDS].update_one({"hold_id": h["hold_id"]}, {"$set": {"active": False, "released_at": _iso(_now()), "released_by": SYSTEM, "release_reason": "expired"}})
+            head = f"⏰ Reorder hold lapsed · {h['category']} · {h['branch']}"
+            lead = (f"The hold placed by {h.get('by_name') or h.get('by')} on {_ddmmyyyy(str(h.get('at'))[:10])} ran until {_ddmmyyyy(h['until'])} and has lifted itself — "
+                    f"reorders for {h['category']} at {h['branch']} are allowed again." + (f" Note was: “{h['note']}”." if h.get("note") else "") + " Re-hold it from Stock Turn if the overstock is still there.")
+            link = f"{_base_url()}/api/portal?page=procurement&route=/holds"
+            wa = f"{head} | {lead} | Holds: {link}"
+            rows = await _dispatch(kind="hold_expired", pr={"pr_id": None, "number": h["category"], "branch": h["branch"]}, people=team, wa_text=wa, subject=f"[Nishka One] {head}",
+                                   html=_html(head, lead, [("Store", h["branch"]), ("Category", h["category"]), ("Held by", h.get("by_name") or ""), ("Until", _ddmmyyyy(h["until"]))], "Open holds report", link, "#B45309"),
+                                   settings=settings, notif_title=head[:80], notif_type="proc_hold_expired", ref=("reorder_hold", h["hold_id"]))
+            out.append({**h, "notified": rows})
+        else:
+            out.append({**h, "would_notify": [p["name"] for p in team]})
+    if not dry_run:
+        await db.proc_settings.update_one({"key": "main"}, {"$set": {"hold_expiry_last_run": today.isoformat()}}, upsert=True)
+    return {"expired": len(out), "holds": out, "dry_run": dry_run, "today": today.isoformat()}
+
+
+async def overstock_rows(days: int = 30, top_n: int = 5) -> dict:
+    """Chain-wide Stock Turn for the last `days` days → categories where avg stock exceeds the proposal, worst first."""
+    from routes.sales_dashboard.stock_turn import get_stock_turn_report
+    to_d = (_now() + UAE).date()
+    from_d = to_d - timedelta(days=days - 1)
+    rep = await get_stock_turn_report(employee_id="superadmin", from_date=from_d.isoformat(), to_date=to_d.isoformat(), branch=None, category=None, refresh=False)
+    holds = {(h["branch"], h["category"]): h for h in await db[HOLDS].find({"active": True}, {"_id": 0}).to_list(500)}
+    goals = rep.get("turn_goals") or {}
+    rows = []
+    for b in rep.get("branches") or []:
+        for c in b.get("categories") or []:
+            wt_ok = (c.get("proposal_stock_wt") or 0) > 0 and c.get("unit") in ("g", "ct")
+            avg = c.get("avg_stock_wt") if wt_ok else c.get("avg_stock_pcs")
+            prop = c.get("proposal_stock_wt") if wt_ok else c.get("proposal_stock_pcs")
+            if not prop or not avg or avg <= prop:
+                continue
+            unit = c.get("unit") if wt_ok else "pcs"
+            turn = c.get("stock_turn_wt") if wt_ok else c.get("stock_turn_pcs")
+            h = holds.get((b["branch"], c["category"]))
+            rows.append({"branch": b["branch"], "category": c["category"], "avg": round(avg, 1), "proposal": round(prop, 1), "excess": round(avg - prop, 1),
+                         "excess_pct": round((avg / prop - 1) * 100, 1), "unit": unit, "turn": turn, "goal": c.get("turn_goal") or goals.get("jewellery_turn") or 4,
+                         "on_hold": bool(h), "hold_until": (h or {}).get("until")})
+    rows.sort(key=lambda r: (r["excess_pct"], r["excess"]), reverse=True)
+    return {"from": from_d.isoformat(), "to": to_d.isoformat(), "rows": rows[:top_n], "total_overstocked": len(rows)}
+
+
+async def _digest_messages(data: dict, first_name: str) -> tuple:
+    fmt = lambda v: "—" if v is None else f"{v:,.1f}" if isinstance(v, float) else f"{v:,}"  # noqa: E731
+    head = f"📦 Monday overstock digest · {_ddmmyyyy(data['from'])}–{_ddmmyyyy(data['to'])}"
+    if not data["rows"]:
+        lead = f"Good morning {first_name} — no category is above its proposal stock in the last 30 days. Nothing to reorder-review this week."
+        return f"{head} | {lead}", f"[Nishka One] {head}", _html(head, lead, [], "Open Stock Turn", f"{_base_url()}/api/portal?page=stock-turn", "#15803D"), []
+    lines, table = [], []
+    for i, r in enumerate(data["rows"], 1):
+        just = (f"Overstock digest {_ddmmyyyy(data['from'])}–{_ddmmyyyy(data['to'])} · {r['category']} @ {r['branch']}: avg stock {fmt(r['avg'])} {r['unit']} vs proposal "
+                f"{fmt(r['proposal'])} {r['unit']} (+{r['excess_pct']:g}%), turn {fmt(r['turn'])}× vs goal {r['goal']}×.")
+        link = await _raise_pr_link(r["branch"], r["category"], just, {"status": "Overstocked", "turn": r["turn"] if r["turn"] is not None else "", "goal": r["goal"], "avg_stock": r["avg"], "proposal": r["proposal"], "unit": r["unit"], "from": data["from"], "to": data["to"]})
+        hold = f" ⏸ on hold{(' till ' + _ddmmyyyy(r['hold_until'])) if r.get('hold_until') else ''}" if r["on_hold"] else ""
+        lines.append(f"{i}. {r['category']} @ {r['branch']}: avg {fmt(r['avg'])} vs proposal {fmt(r['proposal'])} {r['unit']} (+{r['excess_pct']:g}%), turn {fmt(r['turn'])}×{hold} → Raise PR: {link}")
+        table.append((f"{i}. {r['category']} · {r['branch']}", f"avg {fmt(r['avg'])} vs proposal {fmt(r['proposal'])} {r['unit']} (+{r['excess_pct']:g}%) · turn {fmt(r['turn'])}× vs {r['goal']}×{hold} · <a href='{link}'>Raise PR</a>"))
+    lead = f"Good morning {first_name} — top {len(data['rows'])} of {data['total_overstocked']} overstocked categor{'y' if data['total_overstocked'] == 1 else 'ies'} (avg stock above proposal, last 30 days). Tap a link to raise a review PR."
+    wa = f"{head} | {lead} | " + " | ".join(lines)
+    return wa, f"[Nishka One] {head}", _html(head, lead, table, "Open Stock Turn", f"{_base_url()}/api/portal?page=stock-turn", "#B45309"), lines
+
+
+async def run_overstock_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Monday HH:00 UAE (Settings digest_hour_uae) once per ISO week → recipients in Settings digest_ids."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    now_uae = _now() + UAE
+    week = f"{now_uae.isocalendar()[0]}-W{now_uae.isocalendar()[1]:02d}"
+    if not force:
+        if not settings.get("overstock_digest_enabled", True):
+            return {"skipped": True, "reason": "disabled"}
+        if now_uae.weekday() != 0 or now_uae.hour < int(settings.get("digest_hour_uae") or 10):
+            return {"skipped": True, "reason": "not Monday digest hour"}
+        if (settings.get("digest_last_sent") or {}).get("week") == week:
+            return {"skipped": True, "reason": "already sent this week"}
+    ids = [str(x) for x in (settings.get("digest_ids") or []) if str(x)]
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if not people:
+        people = await procurement_team(settings)
+    data = await overstock_rows(30, int(settings.get("digest_top_n") or 5))
+    if dry_run:
+        wa, _s, _h, lines = await _digest_messages(data, "there")
+        return {"dry_run": True, "week": week, **data, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people], "preview": lines or [wa]}
+    rows = []
+    for p in people:
+        wa, subject, html, _lines = await _digest_messages(data, (p.get("name") or "").split()[0].title() or "there")
+        rows += await _dispatch(kind="overstock_digest", pr={"pr_id": None, "number": week, "branch": ""}, people=[p], wa_text=wa, subject=subject, html=html, settings=settings,
+                                notif_title=f"Monday overstock digest · {len(data['rows'])} categor{'y' if len(data['rows']) == 1 else 'ies'}", notif_type="proc_overstock_digest", ref=("stock_turn", week))
+    await db[DIGEST_LOG].insert_one({"log_id": str(uuid.uuid4()), "week": week, "at": _iso(_now()), "by": requested_by or "scheduler", "rows": data["rows"], "recipients": rows})
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {"digest_last_sent": {"week": week, "at": _iso(_now()), "by": requested_by or "scheduler", "count": len(rows), "categories": len(data["rows"])}}}, upsert=True)
+    return {"sent": len(rows), "week": week, **data, "recipients": rows}
+
+
+@deliveries_router.get("/digest/status")
+async def digest_status(request: Request):
+    actor, settings, caps = await _gate(request)
+    return {"enabled": bool(settings.get("overstock_digest_enabled", True)), "hour_uae": int(settings.get("digest_hour_uae") or 10), "top_n": int(settings.get("digest_top_n") or 5),
+            "recipient_ids": settings.get("digest_ids") or [], "last_sent": settings.get("digest_last_sent"), "hold_expiry_last_run": settings.get("hold_expiry_last_run"),
+            "approver_test_last": settings.get("approver_test_last"), "schedule": f"Every Monday {int(settings.get('digest_hour_uae') or 10):02d}:00 UAE · top {int(settings.get('digest_top_n') or 5)} overstocked categories · last 30 days"}
+
+
+@deliveries_router.post("/digest/run-now")
+async def digest_run_now(body: RunIn, request: Request):
+    actor, settings, caps = await _gate(request)
+    return await run_overstock_digest(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+
+
+@deliveries_router.post("/holds/expire-now")
+async def holds_expire_now(body: RunIn, request: Request):
+    await _gate(request)
+    return await run_hold_expiry(force=True, dry_run=bool(body.dry_run))

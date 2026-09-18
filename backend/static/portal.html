@@ -1385,6 +1385,7 @@ const PROC_SECTIONS = [
   {route: '/invoices', label: 'Supplier Invoices'},
   {route: '/suppliers', label: 'Suppliers'},
   {route: '/inventory', label: 'Inventory'},
+  {route: '/holds', label: 'Reorder Holds', caps: true},
   {route: '/audit', label: 'Audit Trail'},
   {route: '/erp-guide', label: 'JewelStep API Guide'},
   {route: '/settings', label: 'Settings', caps: true},
@@ -1445,8 +1446,8 @@ function _procLoadSidebarMeta() {
   if (!document.getElementById('menu-procurement') || !getAuthToken()) return;
   fetch(API + '/procurement/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
     const caps = (me && me.caps) || {};
-    const el = document.getElementById('proc-sub-settings');
-    if (el) el.style.display = (caps.admin || caps.procurement || caps.finance) ? '' : 'none';
+    const show = (caps.admin || caps.procurement || caps.finance) ? '' : 'none';
+    ['proc-sub-settings', 'proc-sub-holds'].forEach(function (id) { const el = document.getElementById(id); if (el) el.style.display = show; });
   }).catch(function () {});
   fetch(API + '/procurement/approvals/inbox').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     if (d) _procSetInboxBadge(d.count || 0);

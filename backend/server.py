@@ -161,6 +161,7 @@ app.include_router(procurement.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts
 app.include_router(procurement_alerts.router)
 app.include_router(procurement_alerts.deliveries_router)  # pt.277 — PO delivery reminders
+app.include_router(procurement_alerts.links_router)  # pt.280 — short links for WhatsApp deep links
 
 # pt.273 — Procurement portal SPA (Vite build in /erp-procurement-frontend/dist),
 # served under /api/procurement-portal so it shares the backend domain + JWT.

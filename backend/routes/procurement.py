@@ -45,6 +45,11 @@ DEFAULT_SETTINGS = {
     # pt.277 — PO delivery reminders (T-N due + overdue nudge)
     "delivery_reminders_enabled": True,
     "delivery_lead_days": 2,
+    # pt.280 — Monday overstock digest (WhatsApp + in-app) to the named recipients
+    "overstock_digest_enabled": True,
+    "digest_ids": ["114"],
+    "digest_top_n": 5,
+    "digest_hour_uae": 10,
 }
 COO_ROLES = {"coo", "chairman", "md"}
 # pt.277 — approval chain (user spec): Requester → Store Head → Budget Controller → Operations Head → Finance → Procurement raises the PO.
@@ -199,6 +204,10 @@ class SettingsUpdate(BaseModel):
     aging_working_days: Optional[float] = None
     delivery_reminders_enabled: Optional[bool] = None
     delivery_lead_days: Optional[int] = None
+    overstock_digest_enabled: Optional[bool] = None
+    digest_ids: Optional[List[str]] = None
+    digest_top_n: Optional[int] = None
+    digest_hour_uae: Optional[int] = None
 
 
 class SupplierIn(BaseModel):
@@ -250,6 +259,7 @@ class HoldIn(BaseModel):
     branch: str
     category: str
     note: Optional[str] = ""
+    until: Optional[str] = None  # pt.280 — YYYY-MM-DD; the hold lifts itself the day after
 
 
 class ActionIn(BaseModel):
@@ -362,6 +372,10 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Aging limit must be between 0.5 and 30 working days")
     if "delivery_lead_days" in upd and not (0 <= upd["delivery_lead_days"] <= 14):
         raise HTTPException(status_code=400, detail="Delivery reminder lead time must be between 0 and 14 days")
+    if "digest_top_n" in upd and not (1 <= upd["digest_top_n"] <= 20):
+        raise HTTPException(status_code=400, detail="Digest size must be between 1 and 20 categories")
+    if "digest_hour_uae" in upd and not (6 <= upd["digest_hour_uae"] <= 20):
+        raise HTTPException(status_code=400, detail="Digest hour must be between 06:00 and 20:00 UAE")
     upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
     await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
     await _audit(actor, "settings_updated", "settings", SETTINGS_KEY, note=", ".join(sorted(k for k in upd if k not in ("key", "updated_at", "updated_by"))))
@@ -691,9 +705,18 @@ async def put_reorder_hold(body: HoldIn, request: Request):
     key = _hold_key(body.branch, body.category)
     if not key["branch"] or not key["category"]:
         raise HTTPException(status_code=400, detail="Branch and category are required")
+    until = (body.until or "").strip() or None
+    if until:
+        try:
+            u_d = datetime.strptime(until, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Hold-until date must be YYYY-MM-DD")
+        if u_d < (datetime.now(timezone.utc) + timedelta(hours=4)).date():
+            raise HTTPException(status_code=400, detail="Hold-until date cannot be in the past")
+        until = u_d.isoformat()
     now = _now()
-    await db[HOLDS].update_many({**key}, {"$set": {"active": False, "released_at": now, "released_by": _who(actor)}})
-    doc = {"hold_id": str(uuid.uuid4()), **key, "note": (body.note or "").strip()[:300], "by": str(actor.get("employee_id")), "by_name": actor.get("name"), "at": now}
+    await db[HOLDS].update_many({**key}, {"$set": {"active": False, "released_at": now, "released_by": _who(actor), "release_reason": "replaced"}})
+    doc = {"hold_id": str(uuid.uuid4()), **key, "note": (body.note or "").strip()[:300], "until": until, "by": str(actor.get("employee_id")), "by_name": actor.get("name"), "at": now}
     await db[HOLDS].insert_one(doc)
     await _audit(actor, "reorder_hold_set", "reorder_hold", doc["hold_id"], f"{key['branch']} · {key['category']}", doc["note"], key["branch"])
     return _clean(doc)
@@ -707,9 +730,47 @@ async def release_reorder_hold(hold_id: str, request: Request):
     h = await db[HOLDS].find_one({"hold_id": hold_id, "active": True}, {"_id": 0})
     if not h:
         raise HTTPException(status_code=404, detail="Hold not found or already released")
-    await db[HOLDS].update_one({"hold_id": hold_id}, {"$set": {"active": False, "released_at": _now(), "released_by": _who(actor)}})
+    await db[HOLDS].update_one({"hold_id": hold_id}, {"$set": {"active": False, "released_at": _now(), "released_by": _who(actor), "release_reason": "released"}})
     await _audit(actor, "reorder_hold_released", "reorder_hold", hold_id, f"{h['branch']} · {h['category']}", h.get("note") or "", h["branch"])
     return {"ok": True, "hold_id": hold_id}
+
+
+@router.get("/reorder-holds/report")
+async def reorder_holds_report(request: Request):
+    """pt.280 — every active hold with age, until/days-left and the requisitions that hit it; plus recent releases."""
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["admin"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only procurement, finance or admin can see the holds report")
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    hits: dict = {}
+    async for pr in db.proc_requisitions.find({"reorder_hold_warnings.0": {"$exists": True}}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "created_at": 1, "requested_by": 1, "reorder_hold_warnings": 1, "est_total": 1}):
+        for w in pr.get("reorder_hold_warnings") or []:
+            hits.setdefault(w.get("hold_id"), []).append({"pr_id": pr["pr_id"], "number": pr.get("number"), "status": pr.get("status"), "created_at": pr.get("created_at"),
+                                                          "requested_by": (pr.get("requested_by") or {}).get("name"), "est_total": pr.get("est_total")})
+    rows = []
+    for h in await _active_holds():
+        at = h.get("at") or ""
+        try:
+            age = (today - datetime.fromisoformat(str(at).replace("Z", "+00:00")).date()).days
+        except ValueError:
+            age = None
+        until = h.get("until")
+        rows.append({**h, "age_days": age, "days_left": (datetime.strptime(until, "%Y-%m-%d").date() - today).days if until else None,
+                     "prs": sorted(hits.get(h["hold_id"], []), key=lambda x: x.get("created_at") or "", reverse=True)})
+    rows.sort(key=lambda r: (r.get("days_left") if r.get("days_left") is not None else 9999, -(r.get("age_days") or 0)))
+    released = await db[HOLDS].find({"active": False}, {"_id": 0}).sort("released_at", -1).to_list(20)
+    for r in released:
+        r["prs"] = hits.get(r["hold_id"], [])
+    return {"holds": rows, "released": released, "today": today.isoformat(), "can_manage": bool(caps["procurement"] or caps["admin"])}
+
+
+@router.post("/notify-test")
+async def notify_test(request: Request):
+    """pt.280 — one-off 'approval alerts are live' WhatsApp + in-app to every named approver and the procurement team (admin only)."""
+    actor, settings, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Only an admin can send the approver test alert")
+    return await alerts.send_approver_test(settings, actor)
 
 
 @router.post("/requisitions")

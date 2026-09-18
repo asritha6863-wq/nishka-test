@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert } from 'lucide-react';
+import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert, PauseCircle } from 'lucide-react';
 import { useAuth } from './auth';
 import { get, EMBED, postToPortal } from './api';
 import { Spinner } from './ui';
@@ -20,6 +20,7 @@ import Inventory from './pages/Inventory';
 import Settings from './pages/Settings';
 import ErpGuide from './pages/ErpGuide';
 import Audit from './pages/Audit';
+import ReorderHolds from './pages/ReorderHolds';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -30,6 +31,7 @@ const NAV = [
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/holds', label: 'Reorder Holds', icon: PauseCircle, caps: ['admin', 'procurement', 'finance'] },
   { to: '/audit', label: 'Audit Trail', icon: History },
   { to: '/erp-guide', label: 'JewelStep API Guide', icon: BookOpen },
   { to: '/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'procurement', 'finance'] },
@@ -116,6 +118,7 @@ function Shell() {
           <Route path="/suppliers" element={<Suppliers />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/holds" element={<ReorderHolds />} />
           <Route path="/erp-guide" element={<ErpGuide />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />

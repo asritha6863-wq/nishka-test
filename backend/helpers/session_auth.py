@@ -73,6 +73,7 @@ _PUBLIC_EXACT = {
 _PUBLIC_PREFIXES = (
     "/api/portal-assets/",
     "/api/procurement-portal",
+    "/api/procurement/go/",  # pt.280 — WhatsApp short links (302 → portal, which still needs login)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
 )
