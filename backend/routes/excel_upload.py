@@ -3344,6 +3344,7 @@ async def fix_all_records(confirm: str = Query(...), scope: str = Query("needed"
 
     if confirm != "YES":
         raise HTTPException(status_code=400, detail="Pass confirm=YES to fix all")
+    scope = scope if isinstance(scope, str) else "needed"
 
     stats = {
         "total_scanned": 0,
