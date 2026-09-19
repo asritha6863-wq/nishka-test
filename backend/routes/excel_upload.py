@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Query
 from typing import Optional, List
 from datetime import datetime, timezone
 import uuid
+import asyncio
 import logging
 import io
 import os
@@ -1233,13 +1234,20 @@ async def upload_and_save(
 
         await db[SALES_COLLECTION].create_index([("date", 1), ("branch", 1)])
 
-        # Refresh CRM customer purchase totals (sales file carries the customer
-        # name in `invoice_no`; link it to the customer master). Non-fatal.
-        try:
-            from routes.crm import recompute_contact_purchases
-            await recompute_contact_purchases()
-        except Exception as _e:
-            logger.warning(f"[excel-upload] purchase resync skipped: {_e}")
+        # Refresh CRM customer purchase totals for the customers in THIS file.
+        # pt.281 — incremental + in the background: the old full resync streamed
+        # every sales row and every contact through the app on each upload
+        # (minutes on the hosted cluster) and held the upload response hostage.
+        _batch_names = {r.get("ledger_name") for r in rows_to_insert if r.get("ledger_name")}
+        if _batch_names and (inserted_count or refreshed_count):
+            async def _crm_resync(names=_batch_names, bid=batch_id):
+                try:
+                    from routes.crm import recompute_contact_purchases
+                    r = await recompute_contact_purchases(names=names)
+                    logger.info(f"[excel-upload] CRM purchases resynced for {len(names)} customer(s) after batch {bid}: {r}")
+                except Exception as _e:
+                    logger.warning(f"[excel-upload] purchase resync skipped: {_e}")
+            asyncio.create_task(_crm_resync())
 
         # pt.37 — per-column health summary (blank%/numeric%) + drift warnings.
         column_health = []
@@ -3317,17 +3325,20 @@ async def normalize_gcgb(confirm: str = Query(...)):
 
 
 @router.post("/fix-all")
-async def fix_all_records(confirm: str = Query(...)):
+async def fix_all_records(confirm: str = Query(...), scope: str = Query("needed", description="needed (default) = only rows a rule can change · full = stream every row")):
     """
-    Advanced Fix Everything: Re-scans ALL existing sales records and fixes:
+    Advanced Fix Everything: fixes every sales record that a rule can change:
     1. Article type reclassification (OTHER -> correct type)
     2. Category assignment (derive from article_type)
     3. Purity values (re-derive from product name when missing/wrong)
     4. Missing diamond_charge / diamond_charge_collected fields
     5. Missing stone_collected / stone_cost fields
     6. Fingerprint backfill for dedup
-    Uses bulk_write for fast batch processing.
-    Pass confirm=YES to proceed.
+    pt.281 — the scan is now a SERVER-SIDE filter (`needs_fix`) that returns only the
+    candidate rows, projected to the fields the rules read. The old version streamed
+    every full document to the app (38k+ rows ≈ minutes on the hosted cluster) even
+    when nothing needed fixing. `scope=full` keeps the exhaustive stream for audits.
+    Uses bulk_write for fast batch processing. Pass confirm=YES to proceed.
     """
     from pymongo import UpdateOne
 
@@ -3336,6 +3347,7 @@ async def fix_all_records(confirm: str = Query(...)):
 
     stats = {
         "total_scanned": 0,
+        "candidates": 0,
         "article_type_fixed": 0,
         "category_fixed": 0,
         "purity_fixed": 0,
@@ -3344,6 +3356,7 @@ async def fix_all_records(confirm: str = Query(...)):
         "article_breakdown": {},
         "category_breakdown": {},
         "purity_breakdown": {},
+        "scope": scope,
     }
 
     ARTICLE_CAT_MAP = {
@@ -3354,13 +3367,31 @@ async def fix_all_records(confirm: str = Query(...)):
         "UDJW": "UNCUT DIAMOND",
         "PTJW": "PLATINUM",
     }
+    BACKFILL_FIELDS = ["diamond_charge", "diamond_charge_collected", "stone_collected", "stone_cost", "making_cost", "collected_making", "discount", "net_amount"]
+    BAD_CATS = [None, "", "UNKNOWN CATEGORY", "UNCATEGORIZED", "OTHER"]
+
+    needs_fix = {"$or": [
+        {"article_type": {"$in": ["OTHER", None, ""]}},
+        {"purity": {"$in": ["OTHER", None, ""]}},
+        {"row_fingerprint": {"$in": [None, ""]}},
+        {"category": {"$in": BAD_CATS}},
+        *[{f: {"$exists": False}} for f in BACKFILL_FIELDS],
+        *[{"article_type": a, "category": {"$ne": c}} for a, c in ARTICLE_CAT_MAP.items()],
+        {"article_type": {"$nin": list(ARTICLE_CAT_MAP) + ["OTHER", None, ""]},
+         "$expr": {"$ne": [{"$toUpper": {"$trim": {"input": {"$ifNull": ["$category", ""]}}}}, "$article_type"]}},
+    ]}
+    query = {} if scope == "full" else needs_fix
+    projection = {"article_type": 1, "article_raw": 1, "product": 1, "file_type": 1, "category": 1, "purity": 1, "row_fingerprint": 1,
+                  "date": 1, "branch": 1, "sales_person": 1, "gross_wt": 1, "sales_amount": 1, "profit": 1, **{f: 1 for f in BACKFILL_FIELDS}}
+
+    stats["total_scanned"] = await db[SALES_COLLECTION].estimated_document_count()
 
     batch_ops = []
     BATCH_SIZE = 500
 
-    cursor = db[SALES_COLLECTION].find({})
+    cursor = db[SALES_COLLECTION].find(query, projection).batch_size(5000)
     async for doc in cursor:
-        stats["total_scanned"] += 1
+        stats["candidates"] += 1
         updates = {}
 
         current_article = doc.get("article_type", "OTHER")
@@ -3406,7 +3437,7 @@ async def fix_all_records(confirm: str = Query(...)):
                 stats["purity_breakdown"][new_purity] = stats["purity_breakdown"].get(new_purity, 0) + 1
 
         backfilled_any = False
-        for field in ["diamond_charge", "diamond_charge_collected", "stone_collected", "stone_cost", "making_cost", "collected_making", "discount", "net_amount"]:
+        for field in BACKFILL_FIELDS:
             if field not in doc:
                 updates[field] = 0.0
                 backfilled_any = True
@@ -3433,10 +3464,12 @@ async def fix_all_records(confirm: str = Query(...)):
         stats["purity_fixed"] + stats["missing_fields_backfilled"] +
         stats["fingerprint_backfilled"]
     )
+    if total_fixed:
+        _invalidate_dashboard_cache()
 
     return {
         "success": True,
-        "message": f"Fix All complete. Scanned {stats['total_scanned']} records, applied {total_fixed} fixes.",
+        "message": f"Fix All complete. Checked {stats['total_scanned']} records ({stats['candidates']} candidates), applied {total_fixed} fixes.",
         "stats": stats
     }
 

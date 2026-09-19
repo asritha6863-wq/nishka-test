@@ -1931,6 +1931,25 @@ function closeDailyReportDialog() {
 async function promptDailySalesReport() {
   if (!canSendReport()) return;
   closeDailyReportDialog();
+  // pt.281 — once the day's report has gone out (or is going out / scheduled) the
+  // prompt must NOT come back after every re-upload + Fix Everything. It returns only
+  // when nothing was sent: no send today, an errored send, or a send that was
+  // stopped/cancelled by mistake.
+  try {
+    const sr = await fetch(API + '/sales-report/publish-status');
+    if (sr.ok) {
+      const st = await sr.json();
+      const p = st.publish || {};
+      if (st.already_fired || ['sent', 'sending', 'pending'].indexOf(p.status) >= 0) {
+        _reportPanelDismissed = false;
+        const host = document.getElementById('sa-report-status');
+        if (host && !p.status) host.innerHTML = '<div data-testid="report-already-sent-note" style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:10px 14px;font-size:13px;color:#065f46"><i class="fa fa-check-circle"></i> <b>Today\u2019s Daily Sales report has already been sent</b> \u2014 nothing more to do. It won\u2019t be offered again today.</div>';
+        else loadReportStatus();
+        if (p.status === 'sending' || p.status === 'pending') _startPublishPoll();
+        return;
+      }
+    }
+  } catch (e) { /* fall through to the normal dialog */ }
   let ready = null;
   try { const r = await fetch(API + '/sales-report/readiness'); if (r.ok) ready = await r.json(); } catch (e) { /* fall through to the normal dialog */ }
   if (ready && !ready.ready) { showReportNotReadyDialog(ready); return; }

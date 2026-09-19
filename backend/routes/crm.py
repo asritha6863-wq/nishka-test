@@ -1974,7 +1974,7 @@ import asyncio
 _recompute_lock = asyncio.Lock()
 
 
-async def recompute_contact_purchases(branch_filter=None):
+async def recompute_contact_purchases(branch_filter=None, names=None):
     """Link the customer master to the sales upload. The sales file's
     **Ledger Name** column (the customer) is stored on each invoice row as
     `ledger_name`; sum each customer's net sales (returns count as negatives)
@@ -1983,29 +1983,60 @@ async def recompute_contact_purchases(branch_filter=None):
     to the legacy `invoice_no`-as-name behaviour only for old rows that predate
     the ledger_name capture. Serialised via a single-flight lock so overlapping
     triggers (upload + manual Sync) don't race the bulk write. `branch_filter`
-    (list) limits the refresh to specific store(s) for store-scoped CRM users."""
+    (list) limits the refresh to specific store(s) for store-scoped CRM users.
+    pt.281 — `names` (set of ledger names, e.g. the customers in one sales upload)
+    makes the refresh INCREMENTAL: only those customers are aggregated (server-side)
+    and only their contacts are re-stamped, instead of streaming every sales row and
+    every contact through the app (which took minutes on the hosted cluster)."""
     async with _recompute_lock:
-        return await _recompute_contact_purchases_inner(branch_filter)
+        return await _recompute_contact_purchases_inner(branch_filter, names)
 
 
-async def _recompute_contact_purchases_inner(branch_filter=None):
+def _name_regexes(names):
+    """Anchored, case/space-insensitive regexes for a set of customer names."""
+    out = []
+    for n in names or []:
+        nn = _norm_name(n)
+        if nn:
+            out.append(re.compile(r"^\s*" + r"\s+".join(re.escape(w) for w in nn.split(" ")) + r"\s*$", re.I))
+    return out
+
+
+async def _recompute_contact_purchases_inner(branch_filter=None, names=None):
     from pymongo import UpdateOne
     settings = await get_crm_settings()
     tiers = settings.get("vip_tiers") or DEFAULT_VIP_TIERS
     agg = {}
-    cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "ledger_name": 1, "net_amount": 1, "is_return": 1, "date": 1})
-    async for d in cur:
-        # Prefer the customer Ledger Name; fall back to invoice_no for legacy rows.
-        nm = _norm_name(d.get("ledger_name") or d.get("invoice_no"))
-        if not nm:
-            continue
-        v = d.get("net_amount") or 0
-        if d.get("is_return"):
-            v = -abs(v)
-        e = agg.setdefault(nm, {"val": 0.0, "dates": set()})
-        e["val"] += v
-        if d.get("date"):
-            e["dates"].add(d.get("date"))
+    rx = _name_regexes(names) if names else None
+    if names and not rx:
+        return {"contacts_updated": 0, "matched": 0, "unmatched": 0, "tier_upgrades": 0, "total_value": 0, "sales_customers": 0, "incremental": True}
+    if rx:
+        # Incremental: aggregate ONLY this batch's customers, server-side.
+        pipe = [{"$match": {"ledger_name": {"$in": rx}}},
+                {"$group": {"_id": {"$toUpper": {"$trim": {"input": "$ledger_name"}}},
+                            "val": {"$sum": {"$cond": [{"$eq": ["$is_return", True]}, {"$multiply": [-1, {"$abs": {"$ifNull": ["$net_amount", 0]}}]}, {"$ifNull": ["$net_amount", 0]}]}},
+                            "dates": {"$addToSet": "$date"}}}]
+        async for g in db[SALES_INVOICES_COL].aggregate(pipe):
+            nm = _norm_name(g["_id"])
+            if not nm:
+                continue
+            e = agg.setdefault(nm, {"val": 0.0, "dates": set()})
+            e["val"] += g.get("val") or 0
+            e["dates"] |= {d for d in (g.get("dates") or []) if d}
+    else:
+        cur = db[SALES_INVOICES_COL].find({}, {"_id": 0, "invoice_no": 1, "ledger_name": 1, "net_amount": 1, "is_return": 1, "date": 1}).batch_size(20000)
+        async for d in cur:
+            # Prefer the customer Ledger Name; fall back to invoice_no for legacy rows.
+            nm = _norm_name(d.get("ledger_name") or d.get("invoice_no"))
+            if not nm:
+                continue
+            v = d.get("net_amount") or 0
+            if d.get("is_return"):
+                v = -abs(v)
+            e = agg.setdefault(nm, {"val": 0.0, "dates": set()})
+            e["val"] += v
+            if d.get("date"):
+                e["dates"].add(d.get("date"))
 
     ops, matched, total_val = [], 0, 0.0
     now = _now_iso()
@@ -2014,6 +2045,8 @@ async def _recompute_contact_purchases_inner(branch_filter=None):
     if branch_filter:
         from helpers.branch_scope import branch_match_regex
         _cq = {"$or": [{"branch": branch_match_regex(b)} for b in branch_filter]}
+    if rx:
+        _cq = {"$and": [_cq, {"$or": [{"name": {"$in": rx}}, {"sales_name_aliases": {"$in": rx}}]}]} if _cq else {"$or": [{"name": {"$in": rx}}, {"sales_name_aliases": {"$in": rx}}]}
     async for ct in db[CONTACTS_COL].find(_cq, {"_id": 0, "contact_id": 1, "name": 1, "sales_name_aliases": 1, "vip_tier": 1, "branch": 1}):
         keys = [_norm_name(ct.get("name"))] + [_norm_name(a) for a in (ct.get("sales_name_aliases") or [])]
         val, dates, found = 0.0, set(), False
@@ -2051,7 +2084,7 @@ async def _recompute_contact_purchases_inner(branch_filter=None):
         await db[TIER_EVENTS_COL].insert_many(tier_events)
     return {"contacts_updated": len(ops), "matched": matched,
             "unmatched": len(ops) - matched, "tier_upgrades": len(tier_events),
-            "total_value": round(total_val, 2), "sales_customers": len(agg)}
+            "total_value": round(total_val, 2), "sales_customers": len(agg), "incremental": bool(rx)}
 
 
 @router.post("/contacts/recompute-purchases")

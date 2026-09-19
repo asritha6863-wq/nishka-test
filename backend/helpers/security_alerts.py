@@ -17,6 +17,7 @@ in-app notification + audit rows, so the behaviour is fully testable in preview.
 """
 import asyncio
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -27,6 +28,13 @@ from helpers.notifications import create_notification
 logger = logging.getLogger(__name__)
 
 IMPERSONATION_DEFAULTS = {"impersonation_max_attempts": 10, "impersonation_window_minutes": 60, "impersonation_lock_minutes": 30}
+# pt.281 — the preview/test pod (SAFETY_MODE) shares the production database. Its
+# automated browser logins come from a cloud egress IP (34.7.x.x → "Groningen,
+# Netherlands") and were landing in the LIVE Location-flags / New-device lists and
+# nudging real owners ("Sign-in from outside the UAE"). Test-pod sign-in flags now go
+# to a side collection and never nudge the account owner.
+_SAFETY_MODE = os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes")
+LOGIN_EVENTS_COL = "security_events_preview" if _SAFETY_MODE else "security_events"
 HOME_COUNTRY = "United Arab Emirates"
 _GEO_UNKNOWN = {"", "Unknown", "Local"}
 UAE = timezone(timedelta(hours=4))
@@ -340,10 +348,12 @@ async def _notify_owner_flags(employee_id: str, session: dict, flags: list, emai
     deduped = False
     if "new_device" not in flags:
         day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-        deduped = await db.security_events.count_documents({
+        deduped = await db[LOGIN_EVENTS_COL].count_documents({
             "type": "geo_login", "employee_id": employee_id, "at": {"$gte": day_ago},
             "geo.city": (session.get("geo") or {}).get("city", ""), "in_app": {"$nin": ["deduped"]},
         }) > 0
+    if _SAFETY_MODE:
+        deduped = True  # test-pod sign-ins never nudge the real account owner
     if not deduped:
         await create_notification(
             title=title,
@@ -361,11 +371,13 @@ async def _notify_owner_flags(employee_id: str, session: dict, flags: list, emai
         "whatsapp": "email", "in_app": "deduped" if deduped else "sent",
         "recent_travel": session.get("recent_travel"),
     }
+    if _SAFETY_MODE:
+        base["env"] = "preview"
     if "new_device" in flags:
-        await db.security_events.insert_one({"type": "new_device_login", **base})
+        await db[LOGIN_EVENTS_COL].insert_one({"type": "new_device_login", **base})
     geo_flags = [f for f in flags if f in ("outside_uae", "new_city")]
     if geo_flags:
-        await db.security_events.insert_one({"type": "geo_login", "geo_flags": geo_flags, **base})
+        await db[LOGIN_EVENTS_COL].insert_one({"type": "geo_login", "geo_flags": geo_flags, **base})
 
 
 async def notify_new_device(employee_id: str, session: dict) -> None:
