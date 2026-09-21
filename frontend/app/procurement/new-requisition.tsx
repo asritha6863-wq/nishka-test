@@ -49,7 +49,7 @@ function toISO(ddmmyyyy: string): string | null | undefined {
   return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-async function uploadAttachment(uri: string, name: string, type: string): Promise<Attachment> {
+async function postFile(path: string, uri: string, name: string, type: string): Promise<any> {
   const fd = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(uri)).blob();
@@ -57,9 +57,11 @@ async function uploadAttachment(uri: string, name: string, type: string): Promis
   } else {
     fd.append('file', { uri, name, type: type || 'application/octet-stream' } as any);
   }
-  const r = await api.post('/procurement/attachments', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d });
+  const r = await api.post(path, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d });
   return r.data;
 }
+const uploadAttachment = (uri: string, name: string, type: string): Promise<Attachment> => postFile('/procurement/attachments', uri, name, type);
+const isoToDDMMYYYY = (iso?: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 
 export default function NewRequisition() {
   const router = useRouter();
@@ -76,7 +78,10 @@ export default function NewRequisition() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [catalogue, setCatalogue] = useState<Record<string, CatalogueItem[]>>({});
   const [departments, setDepartments] = useState<string[]>([]);
+  const [deptHeads, setDeptHeads] = useState<Record<string, { employee_id: string; name: string }>>({});
+  const [myId, setMyId] = useState('');
   const [hoBranch, setHoBranch] = useState('HO');
+  const [scan, setScan] = useState<{ busy: boolean; result: any }>({ busy: false, result: null });
   const [chains, setChains] = useState<Record<string, { key: string; label: string; optional?: boolean }[]>>({});
   const [categoryId, setCategoryId] = useState(stockReview ? 'jewellery' : '');
   const [suggested, setSuggested] = useState<string | null>(null);
@@ -101,6 +106,8 @@ export default function NewRequisition() {
         setBranches(list);
         setCategories(lk?.categories || []);
         setDepartments(lk?.departments || []);
+        setDeptHeads(lk?.department_heads || {});
+        setMyId(String(me?.employee_id || ''));
         setHoBranch(lk?.ho_branch || 'HO');
         setChains(me?.chains || {});
         const want = String(params.branch || '').toUpperCase();
@@ -181,6 +188,49 @@ export default function NewRequisition() {
     } catch { setError('Could not open the file picker.'); }
   };
 
+  // pt.284 — Bill Photo Scan: upload + read supplier / bill no / date / amount, keep the file attached
+  const applyScan = (r: any) => {
+    setBill((b) => ({ supplier_name: r.supplier_name || b.supplier_name, bill_no: r.bill_no || b.bill_no, bill_date: isoToDDMMYYYY(r.bill_date) || b.bill_date,
+      amount: r.amount_incl_vat != null ? String(r.amount_incl_vat) : b.amount, description: r.description || b.description }));
+    setScan({ busy: false, result: r });
+    setError('');
+  };
+  const scanBill = async (pick: 'photo' | 'file') => {
+    if (files.length >= MAX_FILES) { setError(`Remove an attachment first (max ${MAX_FILES}).`); return; }
+    let picked: { uri: string; name: string; type: string } | null = null;
+    try {
+      if (pick === 'photo') {
+        if (Platform.OS !== 'web') {
+          const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (status !== 'granted') { setError('Photo permission is needed to scan a bill.'); return; }
+        }
+        const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+        if (!r.canceled && r.assets?.[0]) picked = { uri: r.assets[0].uri, name: (r.assets[0] as any).fileName || `bill_${Date.now()}.jpg`, type: r.assets[0].mimeType || 'image/jpeg' };
+      } else {
+        const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], multiple: false, copyToCacheDirectory: true });
+        if (!r.canceled && r.assets?.[0]) picked = { uri: r.assets[0].uri, name: r.assets[0].name, type: r.assets[0].mimeType || 'application/pdf' };
+      }
+    } catch { setError('Could not open the picker.'); return; }
+    if (!picked) return;
+    setScan({ busy: true, result: null });
+    try {
+      const r = await postFile('/procurement/bill-scan/upload', picked.uri, picked.name, picked.type);
+      if (r.file) setFiles((fs) => [...fs, r.file]);
+      applyScan(r);
+    } catch (e: any) {
+      setScan({ busy: false, result: null });
+      setError(e?.response?.data?.detail || 'Could not read the bill — type the details instead.');
+    }
+  };
+  const scanExisting = async (f: Attachment) => {
+    setScan({ busy: true, result: null });
+    try { applyScan((await api.post('/procurement/bill-scan', { file_id: f.file_id }, { timeout: 90000 })).data); }
+    catch (e: any) { setScan({ busy: false, result: null }); setError(e?.response?.data?.detail || 'Could not read the bill.'); }
+  };
+  const deptHead = forDept ? deptHeads[forDept] : undefined;
+  const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== myId);
+  const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
+
   const validate = (): string => {
     if (!branch) return 'Choose the store this request is for.';
     const iso = toISO(neededBy);
@@ -224,7 +274,7 @@ export default function NewRequisition() {
     } finally { setBusy(null); }
   }, [branch, priority, rtype, effectiveCategory, forDept, neededBy, justification, lines, bill, files, router, isBill, billAmt]);
 
-  const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || (category?.owner_ids || []).length);
+  const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
   const headerSub = `Requester → ${chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${hoBranch} store`)).join(' → ')} → ${chainEnd}`;
 
@@ -287,6 +337,7 @@ export default function NewRequisition() {
               ))}
             </View>
             <TextInput style={[styles.input, { marginTop: 6 }]} value={forDept} onChangeText={(v) => setForDept(v.toUpperCase())} placeholder="Or type a department (e.g. IT, MARKETING)" placeholderTextColor="#9CA3AF" autoCapitalize="characters" testID="pr-for-department" />
+            {!!deptHead && <Text style={styles.ownerNote} testID="pr-dept-head-note">{deptHead.employee_id === myId ? `You head ${forDept} — no extra approval step.` : `Dept Head ${deptHead.name} approves ${forDept} requests after the Store Head.`}</Text>}
 
             {!!stockReview && (
               <View style={styles.reviewBox} testID="pr-stock-review">
@@ -322,7 +373,16 @@ export default function NewRequisition() {
 
             {isBill && (
               <View style={styles.billCard} testID="pr-bill-card">
-                <Text style={styles.billTitle}>Bill details</Text>
+                <View style={styles.billHead}>
+                  <Text style={styles.billTitle}>Bill details</Text>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <TouchableOpacity style={[styles.scanBtn, scan.busy && { opacity: 0.6 }]} disabled={scan.busy} onPress={() => scanBill('photo')} testID="pr-scan-photo"><Ionicons name="camera-outline" size={14} color="#fff" /><Text style={styles.scanTxt}>Scan photo</Text></TouchableOpacity>
+                    <TouchableOpacity style={[styles.scanBtn, styles.scanBtnAlt, scan.busy && { opacity: 0.6 }]} disabled={scan.busy} onPress={() => scanBill('file')} testID="pr-scan-file"><Ionicons name="document-text-outline" size={14} color="#92400E" /><Text style={[styles.scanTxt, { color: '#92400E' }]}>PDF</Text></TouchableOpacity>
+                  </View>
+                </View>
+                {scan.busy ? <View style={styles.scanRow} testID="pr-scan-busy"><ActivityIndicator size="small" color="#92400E" /><Text style={styles.scanHint}>Reading supplier, bill number, date and amount…</Text></View>
+                  : scan.result ? <Text style={[styles.scanHint, { color: '#065F46' }]} testID="pr-scan-done">Filled from the scan{scan.result.confidence != null ? ` (${Math.round(scan.result.confidence * 100)}% confident)` : ''} — check every value before you submit.</Text>
+                  : <Text style={styles.scanHint} testID="pr-scan-hint">Snap the bill and the fields fill themselves; the photo is attached automatically.</Text>}
                 <Text style={styles.miniLabel}>Supplier / biller</Text>
                 <TextInput style={styles.input} value={bill.supplier_name} onChangeText={(v) => setBill({ ...bill, supplier_name: v })} placeholder="e.g. Gulf Radio FZ LLC" placeholderTextColor="#9CA3AF" testID="pr-bill-supplier" />
                 <View style={styles.lineRow}>
@@ -404,6 +464,9 @@ export default function NewRequisition() {
                   <View key={f.file_id} style={styles.fileChip} testID={`pr-file-${f.file_id}`}>
                     {f.uploading ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name={/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name) ? 'image' : 'document-text'} size={13} color={Colors.textSecondary} />}
                     <Text style={styles.fileTxt} numberOfLines={1}>{f.name}</Text>
+                    {isBill && !f.uploading && /\.(pdf|jpe?g|png|webp)$/i.test(f.name) && (
+                      <TouchableOpacity onPress={() => scanExisting(f)} disabled={scan.busy} testID={`pr-file-scan-${f.file_id}`} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}><Text style={styles.fileScan}>Scan</Text></TouchableOpacity>
+                    )}
                     {!f.uploading && (
                       <TouchableOpacity onPress={() => setFiles((fs) => fs.filter((x) => x.file_id !== f.file_id))} testID={`pr-file-remove-${f.file_id}`} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}><Ionicons name="close-circle" size={15} color="#9CA3AF" /></TouchableOpacity>
                     )}
@@ -465,6 +528,13 @@ const styles = StyleSheet.create({
   input: { backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9, fontSize: 13.5, color: Colors.textPrimary },
   billCard: { backgroundColor: '#FFFBEB', borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', padding: 10, marginTop: 14 },
   billTitle: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },
+  billHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  scanBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#92400E', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  scanBtnAlt: { backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D' },
+  scanTxt: { fontSize: 11.5, fontWeight: '800', color: '#fff' },
+  scanRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  scanHint: { fontSize: 11, color: '#A16207', marginTop: 6 },
+  fileScan: { fontSize: 11, fontWeight: '800', color: Colors.primary },
   chipBox: { backgroundColor: Colors.cardBackground, borderRadius: 12, borderWidth: 1, borderColor: Colors.border, padding: 10, marginBottom: 8 },
   chipBoxTitle: { fontSize: 10.5, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   catChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.background },

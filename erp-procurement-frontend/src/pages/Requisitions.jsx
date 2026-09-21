@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
 import { money, fmtDate, PRIORITY, OPEN_STAGES, typeOf } from '../format';
@@ -17,8 +17,13 @@ export default function Requisitions() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') || 'open';
   const mine = sp.get('mine') === '1';
+  // pt.284 — drill-down filters from the spend card
+  const filters = { category: sp.get('category') || '', dept: sp.get('dept') || '', month: sp.get('month') || '', type: sp.get('type') || '' };
+  const hasFilters = Object.values(filters).some(Boolean);
   const [q, setQ] = useState('');
-  const { data, loading } = useAsync(() => get(`/api/procurement/requisitions?limit=500${mine ? '&mine=true' : ''}`), [mine]);
+  const { data, loading } = useAsync(() => get(`/api/procurement/requisitions?limit=500${mine ? '&mine=true' : ''}${filters.category ? `&category_id=${encodeURIComponent(filters.category)}` : ''}${filters.dept ? `&department=${encodeURIComponent(filters.dept)}` : ''}${filters.month ? `&approved_month=${filters.month}` : ''}${filters.type ? `&request_type=${filters.type}` : ''}`), [mine, filters.category, filters.dept, filters.month, filters.type]);
+  const keep = (extra) => ({ ...(filters.category ? { category: filters.category } : {}), ...(filters.dept ? { dept: filters.dept } : {}), ...(filters.month ? { month: filters.month } : {}), ...(filters.type ? { type: filters.type } : {}), ...extra });
+  const catName = (data?.requisitions || []).find((r) => r.category_id === filters.category)?.category_name || filters.category;
   const rows = useMemo(() => {
     const t = TABS.find((x) => x.value === tab);
     let r = data?.requisitions || [];
@@ -33,10 +38,21 @@ export default function Requisitions() {
       <PageHeader eyebrow="Purchase requisitions" title="Requisitions" sub="Raise, track and approve purchase requests from every store."
         actions={<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="new-pr-btn"><Plus size={16} /> New requisition</button>} />
       <div className="flex flex-wrap items-center gap-3 mb-2">
-        <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp({ tab: v, ...(mine ? { mine: '1' } : {}) })} testId="pr-tabs" />
-        <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60 mb-4"><input type="checkbox" checked={mine} onChange={(e) => setSp({ tab, ...(e.target.checked ? { mine: '1' } : {}) })} data-testid="pr-mine-toggle" /> Only mine</label>
+        <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp(keep({ tab: v, ...(mine ? { mine: '1' } : {}) }))} testId="pr-tabs" />
+        <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60 mb-4"><input type="checkbox" checked={mine} onChange={(e) => setSp(keep({ tab, ...(e.target.checked ? { mine: '1' } : {}) }))} data-testid="pr-mine-toggle" /> Only mine</label>
         <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search number, store, item…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="pr-search" /></div>
       </div>
+      {hasFilters && (
+        <div className="flex flex-wrap items-center gap-2 mb-3" data-testid="pr-filters">
+          <span className="text-[12px] font-bold text-ink/50">Filtered:</span>
+          {filters.month && <span className="pill bg-ink text-white" data-testid="pr-filter-month">approved {filters.month.slice(5)}/{filters.month.slice(0, 4)}</span>}
+          {filters.category && <span className="pill bg-ink text-white" data-testid="pr-filter-category">{catName}</span>}
+          {filters.dept && <span className="pill bg-ink text-white" data-testid="pr-filter-dept">{filters.dept === 'UNASSIGNED' ? 'no department' : `for ${filters.dept}`}</span>}
+          {filters.type && <span className="pill bg-ink text-white" data-testid="pr-filter-type">{typeOf(filters.type).short}</span>}
+          <button className="pill bg-white border border-ink/15 text-ink/70 hover:border-ink/40 inline-flex items-center gap-1" onClick={() => setSp({ tab: 'all' })} data-testid="pr-filters-clear"><X size={11} /> Clear</button>
+          <span className="text-[12px] text-ink/45 ml-1">{rows.length} request(s) · {money(rows.reduce((s, r) => s + Number(r.est_total || 0), 0))}</span>
+        </div>
+      )}
       <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="pr-table" rows={rows} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} empty={<Empty title="No requisitions in this view" hint="Create one with the button above." />} cols={[

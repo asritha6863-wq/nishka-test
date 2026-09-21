@@ -5,6 +5,7 @@ import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
 import { money, fmtDateTime, actionLabel } from '../format';
+import { SpendCard } from '../SpendCard';
 
 function Bars({ data }) {
   const max = Math.max(...data.map((d) => d.value), 1);
@@ -24,7 +25,7 @@ function Bars({ data }) {
 
 export default function Dashboard() {
   const nav = useNavigate();
-  const { me } = useAuth();
+  const { me, caps } = useAuth();
   const { data, loading } = useAsync(() => get('/api/procurement/dashboard'), []);
   if (loading) return <Spinner />;
   const d = data || {};
@@ -58,6 +59,7 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
+        {(caps.finance || caps.procurement || caps.admin || caps.budget || caps.operations) && <div className="lg:col-span-2"><SpendCard /></div>}
         <Card title="Requisition value by store" className="rise rise-2" testId="card-branches">
           {!d.by_branch?.length ? <Empty title="No requisitions yet" /> : (
             <ul className="space-y-2">

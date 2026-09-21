@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, date, timedelta
 import os
+import re
 import uuid
 
 from database import db
@@ -456,7 +457,12 @@ async def lookups(request: Request):
     # pt.283 — categories (with owners), departments people can request FOR, the HO store
     settings = await get_settings()
     departments = sorted({str(u.get("department") or "").strip().upper() for u in users if (u.get("department") or "").strip()})
-    return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments,
+    # pt.284 — who heads each department (explicit HOD on the master, else senior-most member) → Department Head rule
+    from helpers.org import build_department_head_map
+    head_map = await build_department_head_map()
+    by_id = {u["employee_id"]: u for u in users}
+    department_heads = {str(d).strip().upper(): {"employee_id": h, "name": by_id.get(h, {}).get("name") or h} for d, h in (head_map or {}).items() if h and str(d).strip().upper() in departments}
+    return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments, "department_heads": department_heads,
             "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES]}
 
 
@@ -775,12 +781,21 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     settings = settings or await get_settings()
     # pt.283 — Category Head owners are read fresh from the category at submit time
     cat = await catalog.get_category(pr.get("category_id")) if pr.get("category_id") else None
-    pr = {**pr, "category_owner_ids": [str(x) for x in ((cat or {}).get("owner_ids") or [])]}
+    owners = [str(x) for x in ((cat or {}).get("owner_ids") or [])]
+    # pt.284 — Department Head rule: a request tagged "for department X" is also approved by X's HOD
+    dept_head = None
+    if pr.get("for_department"):
+        from helpers.org import get_department_head
+        dept_head = await get_department_head(pr["for_department"])
+        if dept_head and str(dept_head) != str((pr.get("requested_by") or {}).get("employee_id")) and str(dept_head) not in owners:
+            owners.append(str(dept_head))
+    head_label = "Category Head" if not dept_head else (f"{pr['for_department'].title()} Dept Head" if not (cat or {}).get("owner_ids") else "Category & Dept Heads")
+    pr = {**pr, "category_owner_ids": owners}
     stages, skipped, notes = _build_stages(pr, settings, heads)
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
-           "category_owner_ids": pr["category_owner_ids"],
-           "issuer_ids": sorted({*pr["category_owner_ids"], *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
+           "category_owner_ids": owners, "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
+           "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
     for n in notes:
         hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_skipped", "note": n})
@@ -788,7 +803,8 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
 
 
 @router.get("/requisitions")
-async def list_requisitions(request: Request, status: Optional[str] = None, branch: Optional[str] = None, mine: bool = False, q: Optional[str] = None, limit: int = 200):
+async def list_requisitions(request: Request, status: Optional[str] = None, branch: Optional[str] = None, mine: bool = False, q: Optional[str] = None, limit: int = 200,
+                            category_id: Optional[str] = None, department: Optional[str] = None, approved_month: Optional[str] = None, request_type: Optional[str] = None):
     actor, settings, caps = await _ctx(request)
     filt = _branch_filter(actor, caps)
     if status:
@@ -797,6 +813,16 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["branch"] = branch.upper()
     if mine:
         filt["requested_by.employee_id"] = str(actor.get("employee_id"))
+    # pt.284 — drill-down filters from the spend card
+    if category_id:
+        filt["category_id"] = category_id.lower()
+    if request_type:
+        filt["request_type"] = {"$in": request_type.split(",")}
+    if department:
+        d = department.upper()
+        filt["$and"] = [{"$or": [{"for_department": d}, {"for_department": {"$in": ["", None]}, "department": d}]}] if d != "UNASSIGNED" else [{"for_department": {"$in": ["", None]}, "department": {"$in": ["", None]}}]
+    if approved_month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", approved_month):
+        filt["approved_at"] = {"$regex": f"^{approved_month}"}
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
@@ -1834,7 +1860,8 @@ def _pr_steps(pr: dict, settings: dict) -> list:
     idx = chain.index(st) if st in chain else 0
     if st in ("po_created", "closed", "invoice_created", "issued"):
         idx = len(chain)
-    return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "current" if i == idx else "todo"} for i, k in enumerate(chain)]
+    lbl = lambda k: pr.get("category_head_label") if k == "pending_category_head" and pr.get("category_head_label") else _STEP_LABELS[k]  # noqa: E731
+    return [{"key": k, "label": lbl(k), "state": "done" if i < idx else "current" if i == idx else "todo"} for i, k in enumerate(chain)]
 
 
 def _pr_status_label(pr: dict) -> str:
@@ -1925,6 +1952,51 @@ async def approvals_inbox(request: Request):
     to_convert = await db.proc_requisitions.find({"status": "approved"}, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200) if caps["procurement"] else []
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert,
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert)}
+
+
+@router.get("/spend")
+async def spend_by_category(request: Request, month: Optional[str] = None):
+    """pt.284 — approved spend (purchase + bill requests that passed final approval in `month`) by category × department."""
+    actor, settings, caps = await _ctx(request)
+    if not (caps["finance"] or caps["procurement"] or caps["admin"] or caps["budget"] or caps["operations"]):
+        raise HTTPException(status_code=403, detail="Finance, procurement and approvers can see spend")
+    today = datetime.now(timezone.utc)
+    if not (month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month)):
+        month = today.strftime("%Y-%m")
+    y, m = int(month[:4]), int(month[5:7])
+    prev = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+    scope = _branch_filter(actor, caps)
+    base = {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": ["approved", "po_created", "invoice_created", "closed"]}}
+    dept_expr = {"$let": {"vars": {"fd": {"$ifNull": ["$for_department", ""]}, "rd": {"$ifNull": ["$department", ""]}},
+                          "in": {"$cond": [{"$ne": ["$$fd", ""]}, "$$fd", {"$cond": [{"$ne": ["$$rd", ""]}, "$$rd", "UNASSIGNED"]}]}}}
+    rows = await db.proc_requisitions.aggregate([
+        {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
+        {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "cn": {"$ifNull": ["$category_name", "Other"]}, "d": dept_expr}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1},
+                    "bills": {"$sum": {"$cond": [{"$eq": ["$request_type", "bill"]}, "$est_total", 0]}}}},
+    ]).to_list(500)
+    prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
+    cats = await catalog.list_categories(include_inactive=True)
+    color = {c["category_id"]: c["color"] for c in cats}
+    by_cat: dict = {}
+    by_dept: dict = {}
+    for r in rows:
+        cid, cname, dept = r["_id"]["c"], r["_id"]["cn"], r["_id"]["d"]
+        c = by_cat.setdefault(cid, {"category_id": cid, "name": cname, "color": color.get(cid, "#64748B"), "value": 0.0, "n": 0, "bills": 0.0, "departments": []})
+        c["value"] += r["value"]; c["n"] += r["n"]; c["bills"] += r["bills"]
+        c["departments"].append({"department": dept, "value": _r2(r["value"]), "n": r["n"]})
+        d = by_dept.setdefault(dept, {"department": dept, "value": 0.0, "n": 0})
+        d["value"] += r["value"]; d["n"] += r["n"]
+    for c in by_cat.values():
+        c["value"], c["bills"] = _r2(c["value"]), _r2(c["bills"])
+        c["departments"].sort(key=lambda x: -x["value"])
+    total = _r2(sum(c["value"] for c in by_cat.values()))
+    pipeline_open = await db.proc_requisitions.aggregate([{"$match": {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": list(PR_STAGES)}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
+    return {"month": month, "prev_month": prev, "total": total, "count": sum(c["n"] for c in by_cat.values()),
+            "prev_total": _r2(prev_total[0]["value"]) if prev_total else 0.0, "prev_count": prev_total[0]["n"] if prev_total else 0,
+            "in_approval": {"value": _r2(pipeline_open[0]["value"]) if pipeline_open else 0.0, "n": pipeline_open[0]["n"] if pipeline_open else 0},
+            "by_category": sorted(by_cat.values(), key=lambda c: -c["value"]),
+            "by_department": sorted([{**d, "value": _r2(d["value"])} for d in by_dept.values()], key=lambda d: -d["value"]),
+            "basis": "Estimated total of purchase & bill requests whose final approval fell in the month (bill amount for bills)."}
 
 
 @router.get("/dashboard")

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles, ScanLine } from 'lucide-react';
 import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
@@ -18,10 +18,12 @@ export default function RequisitionForm() {
   const { me, caps } = useAuth();
   const [sp] = useSearchParams();
   const stockReview = sp.get('stock_category') ? { category: sp.get('stock_category'), turn: Number(sp.get('turn')) || null, goal: Number(sp.get('goal')) || null, avg_stock: Number(sp.get('avg_stock')) || null, proposal: Number(sp.get('proposal')) || null, unit: sp.get('unit') || '', from: sp.get('from') || '', to: sp.get('to') || '', status: sp.get('status') || '' } : null;
-  const [lk, setLk] = useState({ branches: [], categories: [], departments: [], ho_branch: 'HO' });
+  const [lk, setLk] = useState({ branches: [], categories: [], departments: [], department_heads: {}, ho_branch: 'HO' });
   const [catalogue, setCatalogue] = useState({});
   const [suppliers, setSuppliers] = useState([]);
   const [holds, setHolds] = useState([]);
+  const [scan, setScan] = useState({ busy: false, result: null }); // pt.284 — bill photo scan
+  const scanRef = useRef(null);
   const [form, setForm] = useState({
     request_type: sp.get('type') || (stockReview ? 'purchase' : 'purchase'), category_id: stockReview ? 'jewellery' : '', for_department: '',
     branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
@@ -92,8 +94,39 @@ export default function RequisitionForm() {
   const billAmt = Number(form.bill.amount_incl_vat || 0);
   const total = isBill ? billAmt : form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.est_unit_price || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
-  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => c.key !== 'pending_category_head' || (category?.owner_ids || []).length);
+  const deptHead = form.for_department ? (lk.department_heads || {})[form.for_department] : null;
+  const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== me?.employee_id);
+  const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
+  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'Procurement raises the PO', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
+
+  // pt.284 — apply a bill scan: fill the bill block (and match a registered supplier), keep the file as an attachment
+  const applyScan = (r) => {
+    const sup = r.supplier_match || suppliers.find((s) => r.supplier_name && s.name.toLowerCase() === r.supplier_name.toLowerCase());
+    setForm((f) => ({ ...f, request_type: 'bill', bill: { ...f.bill,
+      supplier_id: sup?.supplier_id || f.bill.supplier_id, supplier_name: r.supplier_name || f.bill.supplier_name, bill_no: r.bill_no || f.bill.bill_no,
+      bill_date: r.bill_date || f.bill.bill_date, amount_incl_vat: r.amount_incl_vat ?? f.bill.amount_incl_vat, vat_amount: r.vat_amount ?? f.bill.vat_amount, description: r.description || f.bill.description } }));
+    setScan({ busy: false, result: r });
+    const got = ['supplier_name', 'bill_no', 'bill_date', 'amount_incl_vat'].filter((k) => r[k] != null && r[k] !== '').length;
+    toast(got >= 3 ? `Bill read — ${r.supplier_name || 'supplier'} · ${r.bill_no || ''} · ${money(r.amount_incl_vat || 0)}. Check the values before submitting.` : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
+  };
+  const scanUpload = async (list) => {
+    const file = Array.from(list || [])[0];
+    if (scanRef.current) scanRef.current.value = '';
+    if (!file) return;
+    setScan({ busy: true, result: null });
+    try {
+      const r = await upload('/api/procurement/bill-scan/upload', file);
+      if (r.file && !id) setFiles((fs) => [...fs, r.file]);
+      else if (r.file && id) { /* attach to the existing PR too */ try { await upload(`/api/procurement/requisitions/${id}/attachments`, file); } catch { /* ignore */ } }
+      applyScan(r);
+    } catch (e) { setScan({ busy: false, result: null }); toast(e.detail || 'Could not read the bill', 'error'); }
+  };
+  const scanExisting = async (f) => {
+    setScan({ busy: true, result: null });
+    try { applyScan(await post('/api/procurement/bill-scan', { file_id: f.file_id })); }
+    catch (e) { setScan({ busy: false, result: null }); toast(e.detail || 'Could not read the bill', 'error'); }
+  };
 
   const save = async (submit) => {
     setErr('');
@@ -171,11 +204,16 @@ export default function RequisitionForm() {
                 {lk.departments.slice(0, 12).map((d) => <button key={d} type="button" className={`pill !py-1 border ${form.for_department === d ? 'bg-ink text-white border-ink' : 'bg-white border-ink/10 text-ink/60 hover:border-ink/30'}`} onClick={() => setForm({ ...form, for_department: form.for_department === d ? '' : d })} data-testid={`pr-dept-${d.replace(/[^A-Z0-9]+/g, '-')}`}>{d}</button>)}
               </div>
             )}
+            {deptHead && <div className="text-[12px] text-ink/55 mt-2" data-testid="pr-dept-head-note">{deptHead.employee_id === me?.employee_id ? <>You head <b>{form.for_department}</b> — no extra approval step is added.</> : <>Dept Head <b>{deptHead.name}</b> approves {form.for_department} requests after the Store Head.</>}</div>}
             <Field label="Justification" className="mt-4" hint="Why is this needed? Approvers read this first."><Textarea value={form.justification} onChange={(e) => setForm({ ...form, justification: e.target.value })} data-testid="pr-justification" placeholder={isBill ? 'e.g. Radio campaign for the Eid promotion, approved verbally by Marketing' : 'e.g. Display trays for the new silver counter opening 1 July'} /></Field>
           </Card>
 
           {isBill && (
-            <Card title="Bill details" className="rise rise-2" testId="pr-form-bill">
+            <Card title="Bill details" className="rise rise-2" testId="pr-form-bill" right={<>
+              <input ref={scanRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => scanUpload(e.target.files)} data-testid="pr-scan-input" />
+              <button className="btn-primary btn-sm" disabled={scan.busy} onClick={() => scanRef.current?.click()} data-testid="pr-scan-btn"><ScanLine size={14} /> {scan.busy ? 'Reading the bill…' : 'Scan bill photo / PDF'}</button>
+            </>}>
+              <div className="text-[12px] text-ink/55 mb-3" data-testid="pr-scan-hint">{scan.busy ? 'Reading supplier, bill number, date and amounts from the file…' : scan.result ? <span className="text-moss font-semibold">Filled from the scan{scan.result.confidence != null ? ` (confidence ${Math.round(scan.result.confidence * 100)}%)` : ''} — please check every value before you submit.</span> : 'Snap or upload the bill and the fields below fill themselves; the file is attached automatically.'}</div>
               <div className="grid sm:grid-cols-2 gap-4">
                 <Field label="Supplier (registered)"><Select value={form.bill.supplier_id} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_id: e.target.value, supplier_name: suppliers.find((s) => s.supplier_id === e.target.value)?.name || form.bill.supplier_name } })} data-testid="pr-bill-supplier"><option value="">Not registered — type the name →</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
                 <Field label="Supplier / biller name"><Input value={form.bill.supplier_name} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_name: e.target.value } })} placeholder="e.g. Gulf Radio FZ LLC" data-testid="pr-bill-supplier-name" /></Field>
@@ -216,6 +254,7 @@ export default function RequisitionForm() {
                 <li key={f.file_id} className="pill bg-paper-2 text-ink/80 !py-1.5 !pl-2.5 inline-flex items-center gap-1.5" data-testid={`pr-file-${f.file_id}`}>
                   {/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name) ? <ImageIcon size={13} /> : <FileText size={13} />}<span className="max-w-[200px] truncate">{f.name}</span>
                   <span className="text-ink/40 text-[10.5px]">{f.uploading ? 'uploading…' : `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`}</span>
+                  {isBill && !f.uploading && /\.(pdf|jpe?g|png|webp)$/i.test(f.name) && <button className="ml-1 text-[10.5px] font-bold text-brand-deep hover:underline" disabled={scan.busy} onClick={() => scanExisting(f)} data-testid={`pr-file-scan-${f.file_id}`}>Scan</button>}
                   {!f.uploading && !id && <button className="ml-1 rounded-full hover:bg-ink/10 p-0.5" onClick={() => setFiles((fs) => fs.filter((x) => x.file_id !== f.file_id))} aria-label="Remove" data-testid={`pr-file-remove-${f.file_id}`}><X size={12} /></button>}
                 </li>))}</ul>
             )}

@@ -160,6 +160,8 @@ from routes import procurement  # pt.273 — ERP Procurement module
 app.include_router(procurement.router)
 from routes import procurement_catalog  # pt.283 — categories, catalogue chips, attachments (object storage)
 app.include_router(procurement_catalog.router)
+from routes import procurement_billscan  # pt.284 — bill photo scan (gpt-5.4-mini)
+app.include_router(procurement_billscan.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts
 app.include_router(procurement_alerts.router)
 app.include_router(procurement_alerts.deliveries_router)  # pt.277 — PO delivery reminders

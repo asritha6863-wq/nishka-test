@@ -108,7 +108,7 @@ export default function Settings() {
           <ol className="text-[13px] space-y-1 mb-3 text-ink/70">
             <li><b className="text-ink">1. Requester</b> (store manager or anyone) raises the request for their store — a <b>Purchase</b>, an <b>Issue from the HO store</b>, or a <b>Bill approval</b>.</li>
             <li><b className="text-ink">2. Store Head</b> approves — the store's Director from Branch Management (its Manager when no director is set; never the requester).</li>
-            <li><b className="text-ink">2b. Category Head</b> (only when the category has one — see the card below) approves.</li>
+            <li><b className="text-ink">2b. Category Head / Dept Head</b> — the category's head (see the card below) and, when the request is tagged <i>for department X</i>, X's HOD from the Departments master (or its senior-most member) approve.</li>
             <li><b className="text-ink">3. Budget Controller</b> approves the spend against budget.</li>
             <li><b className="text-ink">4. Operations Head</b> approves.</li>
             <li><b className="text-ink">5. Finance</b> gives the final approval.</li>
@@ -119,7 +119,7 @@ export default function Settings() {
             <People label="Operations Head(s)" ids={form.operations_ids} onChange={(v) => setForm({ ...form, operations_ids: v })} users={users} disabled={ro} testId="settings-operations" hint="Defaults to the COO role when empty." />
             <People label="Finance approvers" ids={form.finance_ids} onChange={(v) => setForm({ ...form, finance_ids: v })} users={users} disabled={ro} testId="settings-finance" hint="HODs of a FINANCE / ACCOUNTS department are also finance approvers." />
             <People label="Procurement team" ids={form.procurement_ids} onChange={(v) => setForm({ ...form, procurement_ids: v })} users={users} disabled={ro} testId="settings-procurement" hint="Raise POs, record quotations, manage suppliers. Anyone in a PROCUREMENT / PURCHASE department is also treated as procurement." />
-            <People label="HO store issuers (Issue-from-HO requests)" ids={form.issue_ids} onChange={(v) => setForm({ ...form, issue_ids: v })} users={users} disabled={ro} testId="settings-issuers" hint="Mark 'Issue from HO' requests as issued. The procurement team and HR can always issue; add store-keepers here." />
+            <People label="HO store issuers (Issue-from-HO requests)" ids={form.issue_ids} onChange={(v) => setForm({ ...form, issue_ids: v })} users={users} disabled={ro} testId="settings-issuers" hint="Named store-keepers get the 'please issue' alerts (together with the category / dept head). When nobody is named, the procurement team and HR are alerted instead. Admins and procurement can always mark issued in an emergency." />
             <div className="grid sm:grid-cols-2 gap-4 items-end">
               <Field label="HO store branch" hint="Stock for issued catalogue items moves from this branch to the requesting store"><Input value={form.ho_branch} onChange={(e) => setForm({ ...form, ho_branch: e.target.value.toUpperCase() })} disabled={ro} data-testid="settings-ho-branch" /></Field>
               <label className="flex items-center gap-2 text-[13px] font-semibold mb-6"><input type="checkbox" checked={form.bills_skip_operations} onChange={(e) => setForm({ ...form, bills_skip_operations: e.target.checked })} disabled={ro} data-testid="settings-bills-skip-ops" /> Bills skip the Operations Head step</label>

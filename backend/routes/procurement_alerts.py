@@ -171,9 +171,12 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
         ids = [str(x) for x in ((pr or {}).get("category_owner_ids") or []) if str(x)]
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []
     if stage == "pending_issue":
-        # pt.283 — HO store issuers: named Settings issue_ids + the request's issuer_ids, plus procurement team and HR (user choice)
+        # pt.284 — named HO store-keepers (Settings issue_ids) + the request's issuer_ids (category / dept heads) get the alert;
+        # procurement team + HR are the fallback only when nobody is named
         ids = [str(x) for x in {*((pr or {}).get("issuer_ids") or []), *(settings.get("issue_ids") or [])} if str(x)]
-        people = (await _contacts({"employee_id": {"$in": ids}}) if ids else []) + await procurement_team(settings) + await _contacts({"role": "hr"})
+        people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+        if not people:
+            people = await procurement_team(settings) + await _contacts({"role": "hr"})
         return list({p["employee_id"]: p for p in people}.values())
     if stage == "pending_budget":
         ids = [str(x) for x in (settings.get("budget_ids") or []) if str(x)]
@@ -271,7 +274,7 @@ def _type_tag(pr: dict) -> str:
 
 def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) -> tuple:
     rb = pr.get("requested_by") or {}
-    label = STAGE_LABEL.get(stage, stage)
+    label = f"{pr['category_head_label']} approval" if stage == "pending_category_head" and pr.get("category_head_label") else STAGE_LABEL.get(stage, stage)
     via = f"Forwarded by {actor.get('name')}" if reason == "forwarded" and actor else ("Re-submitted after changes" if reason == "resubmitted" else f"Submitted by {rb.get('name')}")
     # single line — WhatsApp template variables must not contain newlines (see whatsapp_engati._sanitize_template_text)
     wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"

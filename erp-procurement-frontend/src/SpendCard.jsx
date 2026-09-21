@@ -1,0 +1,79 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-react';
+import { get } from './api';
+import { Card, Spinner, Empty, useAsync } from './ui';
+import { money } from './format';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const shift = (m, d) => { const y = Number(m.slice(0, 4)); const mo = Number(m.slice(5, 7)) - 1 + d; const dt = new Date(y, mo, 1); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`; };
+const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
+
+/* pt.284 — approved spend this month by category × department, drill-down to the requests */
+export function SpendCard() {
+  const nav = useNavigate();
+  const [month, setMonth] = useState(thisMonth());
+  const [open, setOpen] = useState(null);
+  const { data, loading } = useAsync(() => get(`/api/procurement/spend?month=${month}`), [month]);
+  const d = data || {};
+  const max = Math.max(...(d.by_category || []).map((c) => c.value), 1);
+  const delta = d.prev_total ? ((d.total - d.prev_total) / d.prev_total) * 100 : null;
+  const go = (c, dept) => nav(`/requisitions?tab=all&month=${month}&category=${c.category_id}${dept ? `&dept=${encodeURIComponent(dept)}` : ''}`);
+  return (
+    <Card title="Approved spend by category" className="rise rise-1" testId="card-spend-category" right={
+      <div className="flex items-center gap-1">
+        <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, -1))} aria-label="Previous month" data-testid="spend-prev"><ChevronLeft size={14} /></button>
+        <span className="text-[12.5px] font-extrabold num min-w-[80px] text-center" data-testid="spend-month">{monthLabel(month)}</span>
+        <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, 1))} disabled={month >= thisMonth()} aria-label="Next month" data-testid="spend-next"><ChevronRight size={14} /></button>
+      </div>}>
+      {loading ? <Spinner /> : (
+        <>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-1 mb-4">
+            <div><div className="label !mb-0">Approved this month</div><div className="num text-2xl font-extrabold" data-testid="spend-total">{money(d.total)}</div></div>
+            <div className="text-[12px] text-ink/55 pb-1" data-testid="spend-compare">{d.count || 0} request(s){delta != null ? <> · <span className={delta > 0 ? 'text-rust font-bold' : 'text-moss font-bold'}>{delta > 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(0)}%</span> vs {monthLabel(d.prev_month || shift(month, -1))} ({money(d.prev_total)})</> : d.prev_total === 0 ? <> · nothing approved in {monthLabel(d.prev_month || shift(month, -1))}</> : null}</div>
+            {d.in_approval?.n > 0 && <div className="text-[12px] text-amber pb-1" data-testid="spend-in-approval">{money(d.in_approval.value)} in {d.in_approval.n} request(s) still in the approval chain</div>}
+          </div>
+          {!(d.by_category || []).length ? <Empty title={`Nothing approved in ${monthLabel(month)}`} hint="Purchase and bill requests appear here once Finance gives the final approval." /> : (
+            <ul className="space-y-1.5" data-testid="spend-categories">
+              {d.by_category.map((c) => (
+                <li key={c.category_id} className="rounded-xl hover:bg-paper/70 transition-colors" data-testid={`spend-cat-${c.category_id}`}>
+                  <div className="flex items-center gap-3 px-2 py-1.5 cursor-pointer" onClick={() => setOpen(open === c.category_id ? null : c.category_id)}>
+                    <ChevronDown size={14} className={`text-ink/40 transition-transform ${open === c.category_id ? '' : '-rotate-90'}`} />
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-3 text-[13px]"><span className="font-bold truncate">{c.name}</span><span className="num font-extrabold" data-testid={`spend-cat-value-${c.category_id}`}>{money(c.value)}</span></div>
+                      <div className="h-1.5 rounded-full bg-ink/[0.06] mt-1 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${Math.max(3, (c.value / max) * 100)}%`, backgroundColor: c.color }} /></div>
+                      <div className="text-[11px] text-ink/45 mt-0.5">{c.n} request(s){c.bills ? ` · bills ${money(c.bills)}` : ''} · {c.departments.length} department(s)</div>
+                    </div>
+                    <button className="btn-ghost btn-sm !px-2" onClick={(e) => { e.stopPropagation(); go(c); }} title="Open these requests" data-testid={`spend-cat-open-${c.category_id}`}><ArrowUpRight size={14} /></button>
+                  </div>
+                  {open === c.category_id && (
+                    <ul className="ml-9 mr-2 mb-2 divide-y divide-ink/[0.05] rounded-lg bg-white border border-ink/[0.06]" data-testid={`spend-depts-${c.category_id}`}>
+                      {c.departments.map((dp) => (
+                        <li key={dp.department} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12.5px] hover:bg-brand-soft/40 cursor-pointer" onClick={() => go(c, dp.department)} data-testid={`spend-dept-${c.category_id}-${dp.department.replace(/[^A-Z0-9]+/gi, '-')}`}>
+                          <span className="font-semibold">{dp.department === 'UNASSIGNED' ? 'No department' : dp.department}</span>
+                          <span className="text-ink/45">{dp.n} req</span>
+                          <span className="num font-bold">{money(dp.value)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {(d.by_department || []).length > 0 && (
+            <div className="mt-4 pt-3 border-t border-ink/[0.06]">
+              <div className="label">By department</div>
+              <div className="flex flex-wrap gap-1.5" data-testid="spend-departments">
+                {d.by_department.map((dp) => <button key={dp.department} className="pill bg-paper-2 text-ink/75 hover:bg-brand-soft hover:text-brand-deep !py-1" onClick={() => nav(`/requisitions?tab=all&month=${month}&dept=${encodeURIComponent(dp.department)}`)} data-testid={`spend-dept-pill-${dp.department.replace(/[^A-Z0-9]+/gi, '-')}`}>{dp.department === 'UNASSIGNED' ? 'No department' : dp.department} <span className="num font-extrabold ml-1">{money(dp.value).replace('AED ', '')}</span></button>)}
+              </div>
+            </div>
+          )}
+          <div className="text-[11px] text-ink/40 mt-3">{d.basis}</div>
+        </>
+      )}
+    </Card>
+  );
+}
