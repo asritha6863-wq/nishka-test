@@ -2,7 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Empty, Notice, useAsync } from '../ui';
-import { money, fmtDate, PRIORITY } from '../format';
+import { money, fmtDate, PRIORITY, typeOf } from '../format';
 
 export default function Approvals() {
   const nav = useNavigate();
@@ -19,8 +19,8 @@ export default function Approvals() {
       {d.requisitions?.length > 0 && (
         <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
           <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
-            { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
-            { h: 'Store', key: 'branch' },
+            { h: 'Number', render: (r) => <><span className="num font-bold">{r.number}</span><div className="mt-0.5"><span className={`pill !py-0 !px-2 text-[10.5px] ${typeOf(r.request_type || 'purchase').cls}`} data-testid={`inbox-type-${r.number}`}>{typeOf(r.request_type || 'purchase').short}</span></div></> },
+            { h: 'Store', render: (r) => <>{r.branch}{r.for_department && <div className="text-[11px] text-ink/45">for {r.for_department}</div>}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },
             { h: 'Requested by', render: (r) => r.requested_by?.name },
             { h: 'Stage', render: (r) => <><Badge status={r.status} />{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },

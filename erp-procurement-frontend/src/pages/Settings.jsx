@@ -1,8 +1,58 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Save, UserPlus, X, Clock, Send, BellRing, Boxes } from 'lucide-react';
+import { Save, UserPlus, X, Clock, Send, BellRing, Boxes, Plus, Pencil } from 'lucide-react';
 import { get, put, post } from '../api';
 import { useAuth } from '../auth';
-import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useAsync } from '../ui';
+import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useAsync, Modal } from '../ui';
+import { TYPES } from '../format';
+
+/* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
+function CategoriesCard({ users, canManage }) {
+  const toast = useToast();
+  const { data, loading, reload } = useAsync(() => get('/api/procurement/categories?include_inactive=true'), []);
+  const [edit, setEdit] = useState(null); // {category_id?, name, keywords, owner_ids, default_type, is_active}
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const body = { name: edit.name, keywords: String(edit.keywords || '').split(',').map((k) => k.trim()).filter(Boolean), owner_ids: edit.owner_ids, default_type: edit.default_type, is_active: edit.is_active !== false };
+      if (edit.category_id) await put(`/api/procurement/categories/${edit.category_id}`, body); else await post('/api/procurement/categories', body);
+      toast(edit.category_id ? 'Category updated' : 'Category added', 'success'); setEdit(null); await reload();
+    } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); }
+  };
+  const byId = useMemo(() => Object.fromEntries(users.map((u) => [u.employee_id, u])), [users]);
+  return (
+    <Card title="Request categories & Category Heads" className="rise rise-1" testId="settings-categories" right={canManage && <button className="btn-ghost btn-sm" onClick={() => setEdit({ name: '', keywords: '', owner_ids: [], default_type: 'purchase', is_active: true })} data-testid="settings-category-add"><Plus size={14} /> Add category</button>}>
+      <p className="text-[12.5px] text-ink/60 mb-3">Every request carries a category (IT, Stationery, Uniforms, Marketing…). It is suggested from what the requester types — the <b>keywords</b> below drive that. A category with a <b>Category Head</b> adds their approval right after the Store Head (e.g. IT → IT Director, Marketing → Marketing Head, Uniforms → HR). The <b>default type</b> only pre-selects the request type in the form.</p>
+      {loading ? <Spinner /> : (
+        <ul className="divide-y divide-ink/[0.06]">{(data?.categories || []).map((c) => (
+          <li key={c.category_id} className={`py-2.5 flex items-start gap-3 ${c.is_active === false ? 'opacity-50' : ''}`} data-testid={`settings-category-${c.category_id}`}>
+            <span className="mt-1 w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-[13px]"><b>{c.name}</b><span className={`pill !py-0 ${TYPES[c.default_type]?.cls || ''}`}>{TYPES[c.default_type]?.short || c.default_type}</span>{c.is_active === false && <span className="pill bg-ink/5 text-ink/50 !py-0">hidden</span>}</div>
+              <div className="text-[12px] mt-0.5" data-testid={`settings-category-owners-${c.category_id}`}>{(c.owners || []).length ? <>Category Head: <b>{c.owners.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b>{c.owner_auto && <span className="text-ink/45"> · auto-detected</span>}</> : <span className="text-ink/45">No Category Head — goes straight from Store Head to Budget</span>}</div>
+              <div className="text-[11px] text-ink/45 truncate mt-0.5">{(c.keywords || []).slice(0, 14).join(' · ')}{(c.keywords || []).length > 14 ? ` · +${c.keywords.length - 14} more` : ''}</div>
+            </div>
+            {canManage && <button className="btn-ghost btn-sm" onClick={() => setEdit({ ...c, keywords: (c.keywords || []).join(', '), owner_ids: c.owner_ids || [] })} data-testid={`settings-category-edit-${c.category_id}`}><Pencil size={13} /> Edit</button>}
+          </li>))}</ul>
+      )}
+      <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.category_id ? `Edit · ${edit.name}` : 'New category'} width="max-w-lg" testId="settings-category-modal">
+        {edit && <div className="space-y-3">
+          <Field label="Name"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="settings-category-name" autoFocus /></Field>
+          <Field label="Default request type"><Select value={edit.default_type} onChange={(e) => setEdit({ ...edit, default_type: e.target.value })} data-testid="settings-category-type">{Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}</Select></Field>
+          <Field label="Keywords (comma-separated)" hint="Words in a line description or justification that pick this category automatically"><Input value={edit.keywords} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} data-testid="settings-category-keywords" /></Field>
+          <div>
+            <div className="label">Category Head(s) — approve after the Store Head</div>
+            <div className="flex flex-wrap gap-2 mb-2 min-h-[28px]">{!edit.owner_ids.length && <span className="text-[12px] text-ink/45 italic">Nobody — no extra approval step for this category.</span>}
+              {edit.owner_ids.map((id) => <span key={id} className="pill bg-ink text-white !py-1 !pl-3" data-testid={`settings-category-owner-chip-${id}`}>{byId[id]?.name || id} <span className="opacity-60 num">{id}</span><button onClick={() => setEdit({ ...edit, owner_ids: edit.owner_ids.filter((x) => x !== id) })} className="ml-1 rounded-full hover:bg-white/20 p-0.5" aria-label="Remove"><X size={12} /></button></span>)}</div>
+            <Select value="" onChange={(e) => e.target.value && setEdit({ ...edit, owner_ids: [...edit.owner_ids, e.target.value] })} data-testid="settings-category-owner-select"><option value="">Add a Category Head…</option>{users.filter((u) => !edit.owner_ids.includes(u.employee_id)).map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name} — {(u.role || '').replace(/_/g, ' ')}{u.department ? ` · ${u.department}` : ''}</option>)}</Select>
+          </div>
+          {edit.category_id && <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="settings-category-active" /> Shown to requesters</label>}
+          <div className="flex justify-end gap-2 pt-2"><button className="btn-ghost" onClick={() => setEdit(null)}>Back</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="settings-category-save"><Save size={15} /> Save</button></div>
+        </div>}
+      </Modal>
+    </Card>
+  );
+}
 
 function People({ label, ids, onChange, users, disabled, testId, hint }) {
   const [pick, setPick] = useState('');
@@ -32,7 +82,7 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { get('/api/procurement/lookups').then((l) => setUsers(l.users)); }, []);
-  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
+  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
   const ro = !caps.admin;
   const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
   const [aging, setAging] = useState(null);
@@ -55,22 +105,29 @@ export default function Settings() {
       {ro && <div className="mb-4"><Notice tone="info" testId="settings-readonly">Read-only — only SuperAdmin can change procurement settings.</Notice></div>}
       <div className="grid lg:grid-cols-2 gap-4 items-start">
         <Card title="Approval chain" className="rise" testId="settings-chain">
-          <ol className="text-[13px] space-y-1 mb-5 text-ink/70">
-            <li><b className="text-ink">1. Requester</b> (store manager or anyone) raises the requisition for their store.</li>
+          <ol className="text-[13px] space-y-1 mb-3 text-ink/70">
+            <li><b className="text-ink">1. Requester</b> (store manager or anyone) raises the request for their store — a <b>Purchase</b>, an <b>Issue from the HO store</b>, or a <b>Bill approval</b>.</li>
             <li><b className="text-ink">2. Store Head</b> approves — the store's Director from Branch Management (its Manager when no director is set; never the requester).</li>
+            <li><b className="text-ink">2b. Category Head</b> (only when the category has one — see the card below) approves.</li>
             <li><b className="text-ink">3. Budget Controller</b> approves the spend against budget.</li>
             <li><b className="text-ink">4. Operations Head</b> approves.</li>
             <li><b className="text-ink">5. Finance</b> gives the final approval.</li>
-            <li><b className="text-ink">6. Procurement</b> records quotations, picks the supplier and raises / issues the purchase order.</li>
+            <li><b className="text-ink">6. Purchase →</b> Procurement records quotations, picks the supplier and raises / issues the PO. <b>Bill →</b> lands in Invoices as approved, Finance marks it paid. <b>Issue →</b> skips 3–5: the HO store team hands the items over and marks it issued.</li>
           </ol>
           <div className="space-y-5">
             <People label="Budget Controller(s)" ids={form.budget_ids} onChange={(v) => setForm({ ...form, budget_ids: v })} users={users} disabled={ro} testId="settings-budget" hint="Until someone is named here, people with BUDGET in their designation/department act — else COO / Chairman / MD." />
             <People label="Operations Head(s)" ids={form.operations_ids} onChange={(v) => setForm({ ...form, operations_ids: v })} users={users} disabled={ro} testId="settings-operations" hint="Defaults to the COO role when empty." />
             <People label="Finance approvers" ids={form.finance_ids} onChange={(v) => setForm({ ...form, finance_ids: v })} users={users} disabled={ro} testId="settings-finance" hint="HODs of a FINANCE / ACCOUNTS department are also finance approvers." />
             <People label="Procurement team" ids={form.procurement_ids} onChange={(v) => setForm({ ...form, procurement_ids: v })} users={users} disabled={ro} testId="settings-procurement" hint="Raise POs, record quotations, manage suppliers. Anyone in a PROCUREMENT / PURCHASE department is also treated as procurement." />
+            <People label="HO store issuers (Issue-from-HO requests)" ids={form.issue_ids} onChange={(v) => setForm({ ...form, issue_ids: v })} users={users} disabled={ro} testId="settings-issuers" hint="Mark 'Issue from HO' requests as issued. The procurement team and HR can always issue; add store-keepers here." />
+            <div className="grid sm:grid-cols-2 gap-4 items-end">
+              <Field label="HO store branch" hint="Stock for issued catalogue items moves from this branch to the requesting store"><Input value={form.ho_branch} onChange={(e) => setForm({ ...form, ho_branch: e.target.value.toUpperCase() })} disabled={ro} data-testid="settings-ho-branch" /></Field>
+              <label className="flex items-center gap-2 text-[13px] font-semibold mb-6"><input type="checkbox" checked={form.bills_skip_operations} onChange={(e) => setForm({ ...form, bills_skip_operations: e.target.checked })} disabled={ro} data-testid="settings-bills-skip-ops" /> Bills skip the Operations Head step</label>
+            </div>
           </div>
         </Card>
         <div className="space-y-4">
+          <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
           <Card title="Tax & matching" className="rise rise-1" testId="settings-tax">
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="VAT %" hint="Applied to quotations and purchase orders"><Input type="number" step="any" value={form.vat_pct} onChange={(e) => setForm({ ...form, vat_pct: e.target.value })} disabled={ro} data-testid="settings-vat" /></Field>

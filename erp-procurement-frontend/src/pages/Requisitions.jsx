@@ -3,11 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
-import { money, fmtDate, PRIORITY, OPEN_STAGES } from '../format';
+import { money, fmtDate, PRIORITY, OPEN_STAGES, typeOf } from '../format';
 
 const TABS = [
   { value: 'open', label: 'Open', statuses: ['draft', ...OPEN_STAGES, 'approved'] },
-  { value: 'ordered', label: 'Ordered', statuses: ['po_created'] },
+  { value: 'ordered', label: 'Done', statuses: ['po_created', 'invoice_created', 'issued'] },
   { value: 'closed', label: 'Closed', statuses: ['closed', 'rejected', 'cancelled'] },
   { value: 'all', label: 'All', statuses: null },
 ];
@@ -40,10 +40,10 @@ export default function Requisitions() {
       <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="pr-table" rows={rows} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} empty={<Empty title="No requisitions in this view" hint="Create one with the button above." />} cols={[
-            { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
-            { h: 'Store', key: 'branch' },
+            { h: 'Number', render: (r) => <><span className="num font-bold">{r.number}</span><div className="mt-0.5"><span className={`pill !py-0 !px-2 text-[10.5px] ${typeOf(r.request_type || 'purchase').cls}`} data-testid={`pr-type-${r.number}`}>{typeOf(r.request_type || 'purchase').short}</span></div></> },
+            { h: 'Store', render: (r) => <>{r.branch}{r.for_department && <div className="text-[11px] text-ink/45">for {r.for_department}</div>}</> },
             { h: 'Requested by', render: (r) => <><div className="font-semibold">{r.requested_by?.name}</div><div className="text-[11px] text-ink/45">{fmtDate(r.created_at)}</div></> },
-            { h: 'Items', render: (r) => <div className="max-w-[320px] truncate text-ink/75">{r.lines.map((l) => l.description).join(', ')}</div> },
+            { h: 'Items', render: (r) => <><div className="max-w-[320px] truncate text-ink/75">{r.lines.map((l) => l.description).join(', ')}</div>{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}{(r.attachments || []).length ? ` · 📎 ${r.attachments.length}` : ''}</div>}</> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Status', render: (r) => <><Badge status={r.status} />{r.can_act && <span className="pill bg-brand text-white ml-1.5">your turn</span>}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },

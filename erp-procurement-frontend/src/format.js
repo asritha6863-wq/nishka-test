@@ -19,16 +19,16 @@ export const todayISO = () => new Date().toISOString().slice(0, 10);
 export const STATUS = {
   draft: { label: 'Draft', cls: 'bg-ink/5 text-ink/60' },
   pending_store_head: { label: 'Store Head approval', cls: 'bg-sky-soft text-sky' },
+  pending_category_head: { label: 'Category Head', cls: 'bg-sky-soft text-sky' },
   pending_budget: { label: 'Budget Controller', cls: 'bg-amber-soft text-amber' },
   pending_operations: { label: 'Operations Head', cls: 'bg-brand-soft text-brand-deep' },
   pending_finance: { label: 'Finance approval', cls: 'bg-amber-soft text-amber' },
+  pending_issue: { label: 'HO store to issue', cls: 'bg-brand-soft text-brand-deep' },
   pending_procurement: { label: 'Procurement review', cls: 'bg-sky-soft text-sky' },
   pending_coo: { label: 'COO approval', cls: 'bg-brand-soft text-brand-deep' },
   approved: { label: 'Approved', cls: 'bg-moss-soft text-moss' },
   po_created: { label: 'PO created', cls: 'bg-moss-soft text-moss' },
-  rejected: { label: 'Rejected', cls: 'bg-rust-soft text-rust' },
-  cancelled: { label: 'Cancelled', cls: 'bg-ink/5 text-ink/50 line-through' },
-  closed: { label: 'Closed', cls: 'bg-ink text-white' },
+  invoice_created: { label: 'Bill approved', cls: 'bg-moss-soft text-moss' },
   issued: { label: 'Issued', cls: 'bg-sky-soft text-sky' },
   partially_received: { label: 'Partly received', cls: 'bg-amber-soft text-amber' },
   received: { label: 'Received', cls: 'bg-moss-soft text-moss' },
@@ -39,8 +39,15 @@ export const STATUS = {
 };
 export const statusOf = (s) => STATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 
-export const OPEN_STAGES = ['pending_store_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_procurement', 'pending_coo'];
+export const OPEN_STAGES = ['pending_store_head', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_issue', 'pending_procurement', 'pending_coo'];
 export const PRIORITY = { low: 'text-ink/50', normal: 'text-ink/70', high: 'text-amber', urgent: 'text-rust font-bold' };
+// pt.283 — request types
+export const TYPES = {
+  purchase: { label: 'Purchase', short: 'Purchase', cls: 'bg-ink/5 text-ink/70', hint: 'Buy something new — Procurement sources it and raises a PO after approval.' },
+  issue: { label: 'Issue from HO store', short: 'Issue from HO', cls: 'bg-sky-soft text-sky', hint: 'Already in the HO store (stationery, uniforms, packaging) — the HO team hands it over after approval.' },
+  bill: { label: 'Bill / expense approval', short: 'Bill', cls: 'bg-amber-soft text-amber', hint: 'A bill already received (agency, courier, utility) — Finance approves it and it lands in Invoices for payment.' },
+};
+export const typeOf = (t) => TYPES[t] || TYPES.purchase;
 
 export const ACTION_LABEL = {
   pr_created: 'Requisition created', pr_submitted: 'Requisition submitted', pr_edited: 'Requisition edited', pr_approved: 'Requisition approved',

@@ -1,27 +1,41 @@
 /**
- * pt.276 — Raise a purchase requisition from the app (store managers).
- * Store auto-filled from the manager's stores, up to 5 lines, save as draft or
- * submit straight into the Store Head → Budget → Operations → Finance chain.
+ * pt.276 / pt.283 — Raise a request from the app: Purchase · Issue from HO store · Bill approval.
+ * Category chips (auto-suggested while typing), one-tap catalogue chips, "for department",
+ * bill block, photo / PDF attachments (Emergent Object Storage), save as draft or submit.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 
-interface Line { description: string; qty: string; unit: string; price: string }
-const MAX_LINES = 5;
+interface Line { description: string; qty: string; unit: string; price: string; item_id?: string | null }
+interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
+interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
+interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
+interface Hold { hold_id: string; branch: string; category: string; note: string; by_name?: string; at: string }
+type RType = 'purchase' | 'issue' | 'bill';
+
+const MAX_LINES = 8;
+const MAX_FILES = 6;
+const TYPES: { key: RType; label: string; icon: any; hint: string }[] = [
+  { key: 'purchase', label: 'Purchase', icon: 'cart-outline', hint: 'Buy something new — Procurement raises the PO' },
+  { key: 'issue', label: 'Issue from HO', icon: 'cube-outline', hint: 'Already in the HO store — they hand it over' },
+  { key: 'bill', label: 'Bill approval', icon: 'receipt-outline', hint: 'A bill received — Finance approves & pays' },
+];
 const PRIORITIES: { key: string; label: string; color: string }[] = [
   { key: 'low', label: 'Low', color: '#64748B' }, { key: 'normal', label: 'Normal', color: '#0F6E9E' },
   { key: 'high', label: 'High', color: '#B45309' }, { key: 'urgent', label: 'Urgent', color: '#DC2626' },
 ];
-const UNITS = ['pcs', 'box', 'roll', 'kg', 'set', 'pack', 'litre'];
-const blankLine = (): Line => ({ description: '', qty: '1', unit: 'pcs', price: '' });
+const UNITS = ['pcs', 'box', 'roll', 'pack', 'set', 'kg', 'litre'];
+const blankLine = (): Line => ({ description: '', qty: '1', unit: 'pcs', price: '', item_id: null });
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** DD/MM/YYYY → YYYY-MM-DD (null when blank, undefined when invalid) */
@@ -35,11 +49,20 @@ function toISO(ddmmyyyy: string): string | null | undefined {
   return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-interface Hold { hold_id: string; branch: string; category: string; note: string; by_name?: string; at: string }
+async function uploadAttachment(uri: string, name: string, type: string): Promise<Attachment> {
+  const fd = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(uri)).blob();
+    fd.append('file', new File([blob], name, { type: type || blob.type || 'application/octet-stream' }));
+  } else {
+    fd.append('file', { uri, name, type: type || 'application/octet-stream' } as any);
+  }
+  const r = await api.post('/procurement/attachments', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d });
+  return r.data;
+}
 
 export default function NewRequisition() {
   const router = useRouter();
-  // pt.279 — prefill when opened from Stock Turn ("Raise PR" on a slow / overstocked category)
   const params = useLocalSearchParams<Record<string, string>>();
   const stockReview = useMemo(() => (params.stock_category ? {
     category: String(params.stock_category), turn: Number(params.turn) || null, goal: Number(params.goal) || null, avg_stock: Number(params.avg_stock) || null,
@@ -49,27 +72,40 @@ export default function NewRequisition() {
   const [loading, setLoading] = useState(true);
   const [branches, setBranches] = useState<string[]>([]);
   const [branch, setBranch] = useState('');
+  const [rtype, setRtype] = useState<RType>((params.type as RType) || 'purchase');
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [catalogue, setCatalogue] = useState<Record<string, CatalogueItem[]>>({});
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [hoBranch, setHoBranch] = useState('HO');
+  const [chains, setChains] = useState<Record<string, { key: string; label: string; optional?: boolean }[]>>({});
+  const [categoryId, setCategoryId] = useState(stockReview ? 'jewellery' : '');
+  const [suggested, setSuggested] = useState<string | null>(null);
+  const [forDept, setForDept] = useState('');
   const [priority, setPriority] = useState('normal');
   const [neededBy, setNeededBy] = useState('');
   const [justification, setJustification] = useState(String(params.justification || ''));
   const [lines, setLines] = useState<Line[]>([params.line ? { ...blankLine(), description: String(params.line) } : blankLine()]);
+  const [bill, setBill] = useState({ supplier_name: '', bill_no: '', bill_date: '', amount: '', description: '' });
+  const [files, setFiles] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
   const [error, setError] = useState('');
+  const [showAllChips, setShowAllChips] = useState(false);
+  const suggestTimer = useRef<any>(null);
 
   useEffect(() => {
     (async () => {
       try {
         const me = (await api.get('/procurement/me', { timeout: 20000 })).data;
-        let list: string[] = [];
-        if (me?.caps?.all_branches) {
-          const lk = (await api.get('/procurement/lookups', { timeout: 20000 })).data;
-          list = lk?.branches || [];
-        } else {
-          list = Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean).map((b: string) => String(b).toUpperCase())));
-        }
+        const lk = (await api.get('/procurement/lookups', { timeout: 20000 })).data;
+        const list: string[] = me?.caps?.all_branches ? (lk?.branches || []) : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean).map((b: string) => String(b).toUpperCase())));
         setBranches(list);
+        setCategories(lk?.categories || []);
+        setDepartments(lk?.departments || []);
+        setHoBranch(lk?.ho_branch || 'HO');
+        setChains(me?.chains || {});
         const want = String(params.branch || '').toUpperCase();
         setBranch(want && list.includes(want) ? want : list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
+        api.get('/procurement/catalogue', { timeout: 20000 }).then((r) => setCatalogue(r.data?.by_category || {})).catch(() => {});
       } catch { setError('Could not load your stores. Pull back and try again.'); }
       finally { setLoading(false); }
     })();
@@ -79,25 +115,90 @@ export default function NewRequisition() {
     if (!branch) { setHolds([]); return; }
     api.get(`/procurement/reorder-holds?branch=${encodeURIComponent(branch)}`, { timeout: 15000 }).then((r) => setHolds(r.data?.holds || [])).catch(() => setHolds([]));
   }, [branch]);
+
+  // auto-suggest the category from the typed text (debounced)
+  const typed = useMemo(() => [...lines.map((l) => l.description), justification, bill.description].filter(Boolean).join(' '), [lines, justification, bill.description]);
+  useEffect(() => {
+    if (suggestTimer.current) clearTimeout(suggestTimer.current);
+    if (!typed.trim()) { setSuggested(null); return; }
+    suggestTimer.current = setTimeout(() => {
+      api.get(`/procurement/categories/suggest?q=${encodeURIComponent(typed)}`, { timeout: 10000 }).then((r) => setSuggested(r.data?.category_id || null)).catch(() => {});
+    }, 350);
+    return () => suggestTimer.current && clearTimeout(suggestTimer.current);
+  }, [typed]);
+  const effectiveCategory = categoryId || suggested || '';
+  const category = categories.find((c) => c.category_id === effectiveCategory);
+  const chips = catalogue[effectiveCategory] || [];
   const hitHolds = useMemo(() => {
     const texts = lines.map((l) => l.description.toUpperCase());
     return holds.filter((h) => (stockReview?.category || '').toUpperCase() === h.category || texts.some((t) => t.includes(h.category)));
   }, [holds, lines, stockReview]);
 
-  const total = useMemo(() => lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0), [lines]);
+  const isBill = rtype === 'bill';
+  const billAmt = Number(bill.amount) || 0;
+  const total = useMemo(() => (isBill ? billAmt : lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0)), [lines, isBill, billAmt]);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : ls));
+  const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()]));
+  const addChip = (it: CatalogueItem) => setLines((ls) => {
+    const line: Line = { description: it.name, qty: '1', unit: it.unit || 'pcs', price: it.default_price ? String(it.default_price) : '', item_id: it.item_id };
+    const blank = ls.findIndex((l) => !l.description.trim());
+    if (blank >= 0) return ls.map((l, j) => (j === blank ? line : l));
+    return ls.length < MAX_LINES ? [...ls, line] : ls;
+  });
+  const pickCategory = (cid: string) => {
+    setCategoryId((cur) => (cur === cid ? '' : cid));
+    const c = categories.find((x) => x.category_id === cid);
+    if (c?.default_type && !params.type && lines.every((l) => !l.description.trim())) setRtype(c.default_type as RType);
+  };
+
+  const addFiles = async (picked: { uri: string; name: string; type: string }[]) => {
+    for (const p of picked.slice(0, MAX_FILES - files.length)) {
+      const tmp: Attachment = { file_id: `tmp-${Math.random()}`, name: p.name, uploading: true };
+      setFiles((fs) => [...fs, tmp]);
+      try {
+        const saved = await uploadAttachment(p.uri, p.name, p.type);
+        setFiles((fs) => fs.map((f) => (f.file_id === tmp.file_id ? saved : f)));
+      } catch (e: any) {
+        setFiles((fs) => fs.filter((f) => f.file_id !== tmp.file_id));
+        setError(e?.response?.data?.detail || `Could not upload ${p.name}`);
+      }
+    }
+  };
+  const pickPhoto = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') { setError('Photo permission is needed to attach a picture.'); return; }
+      }
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsMultipleSelection: true, selectionLimit: MAX_FILES, quality: 0.7 });
+      if (!r.canceled && r.assets?.length) await addFiles(r.assets.map((a, i) => ({ uri: a.uri, name: (a as any).fileName || `photo_${Date.now()}_${i}.jpg`, type: a.mimeType || 'image/jpeg' })));
+    } catch { setError('Could not open the photo library.'); }
+  };
+  const pickDocument = async () => {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], multiple: true, copyToCacheDirectory: true });
+      if (!r.canceled && r.assets?.length) await addFiles(r.assets.map((a) => ({ uri: a.uri, name: a.name, type: a.mimeType || 'application/pdf' })));
+    } catch { setError('Could not open the file picker.'); }
+  };
 
   const validate = (): string => {
-    if (!branch) return 'Choose the store this requisition is for.';
+    if (!branch) return 'Choose the store this request is for.';
     const iso = toISO(neededBy);
     if (iso === undefined) return 'Needed-by date must be DD/MM/YYYY.';
-    const filled = lines.filter((l) => l.description.trim());
-    if (!filled.length) return 'Add at least one item.';
-    for (const l of filled) {
-      if (!(Number(l.qty) > 0)) return `Quantity for “${l.description.trim()}” must be more than 0.`;
-      if (l.price !== '' && Number(l.price) < 0) return 'Estimated price cannot be negative.';
+    if (isBill) {
+      if (!bill.supplier_name.trim()) return 'Who is the bill from?';
+      if (!bill.bill_no.trim()) return 'Enter the bill / invoice number.';
+      if (!(billAmt > 0)) return 'Enter the bill amount (incl. VAT).';
+      if (bill.bill_date && toISO(bill.bill_date) === undefined) return 'Bill date must be DD/MM/YYYY.';
+    } else {
+      const filled = lines.filter((l) => l.description.trim());
+      if (!filled.length) return 'Add at least one item.';
+      for (const l of filled) {
+        if (!(Number(l.qty) > 0)) return `Quantity for “${l.description.trim()}” must be more than 0.`;
+        if (l.price !== '' && Number(l.price) < 0) return 'Estimated price cannot be negative.';
+      }
     }
+    if (files.some((f) => f.uploading)) return 'Wait for the attachments to finish uploading.';
     return '';
   };
 
@@ -106,34 +207,51 @@ export default function NewRequisition() {
     if (err) { setError(err); return; }
     setError(''); setBusy(submit ? 'submit' : 'draft');
     try {
-      const body = {
-        branch, priority, needed_by: toISO(neededBy) || null, justification: justification.trim(), submit, stock_review: stockReview,
-        lines: lines.filter((l) => l.description.trim()).map((l) => ({ description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
+      const body: any = {
+        branch, priority, request_type: rtype, category_id: effectiveCategory || null, for_department: forDept.trim(), needed_by: toISO(neededBy) || null,
+        justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
+        lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
+        bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
       };
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
       const msg = submit
-        ? `${r.number} submitted for Procurement review (${money(r.est_total)}). The approvers have been notified.`
+        ? `${r.number} submitted (${money(r.est_total)}) — now waiting for ${r.stage_label || 'approval'}. The approvers have been notified.`
         : `${r.number} saved as a draft. Submit it from the card or the portal when ready.`;
       if (Platform.OS === 'web') { window.alert(msg); router.back(); }
-      else Alert.alert(submit ? 'Requisition submitted' : 'Draft saved', msg, [{ text: 'OK', onPress: () => router.back() }]);
+      else Alert.alert(submit ? 'Request submitted' : 'Draft saved', msg, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e: any) {
-      setError(e?.response?.data?.detail || 'Could not save the requisition. Please try again.');
+      setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, neededBy, justification, lines, router]);
+  }, [branch, priority, rtype, effectiveCategory, forDept, neededBy, justification, lines, bill, files, router, isBill, billAmt]);
+
+  const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || (category?.owner_ids || []).length);
+  const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
+  const headerSub = `Requester → ${chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${hoBranch} store`)).join(' → ')} → ${chainEnd}`;
 
   return (
     <SafeAreaView style={styles.container} testID="pr-new-screen">
       <View style={styles.header}>
         <BackButton testID="pr-new-back" />
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>New requisition</Text>
-          <Text style={styles.headerSub}>Requester → Store Head → Budget → Operations → Finance</Text>
+          <Text style={styles.headerTitle}>New request</Text>
+          <Text style={styles.headerSub} numberOfLines={2} testID="pr-chain-note">{headerSub}</Text>
         </View>
       </View>
       {loading ? <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View> : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
-            <Text style={styles.label}>Store</Text>
+            <Text style={styles.label}>What kind of request?</Text>
+            <View style={styles.typeRow}>
+              {TYPES.map((t) => (
+                <TouchableOpacity key={t.key} style={[styles.typeCard, rtype === t.key && styles.typeCardOn]} onPress={() => setRtype(t.key)} testID={`pr-type-${t.key}`}>
+                  <Ionicons name={t.icon} size={18} color={rtype === t.key ? Colors.primary : Colors.textSecondary} />
+                  <Text style={[styles.typeLbl, rtype === t.key && { color: Colors.primary }]}>{t.label}</Text>
+                  <Text style={styles.typeHint}>{t.hint}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.label}>{rtype === 'issue' ? 'Issue to store' : 'Store'}</Text>
             <View style={styles.chips}>
               {branches.map((b) => (
                 <TouchableOpacity key={b} style={[styles.chip, branch === b && styles.chipOn]} onPress={() => setBranch(b)} testID={`pr-branch-${b}`}>
@@ -142,6 +260,33 @@ export default function NewRequisition() {
               ))}
               {!branches.length && <Text style={styles.muted}>No store is linked to your account — ask HR to set your branch.</Text>}
             </View>
+
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Category</Text>
+              {!!suggested && !categoryId && <View style={styles.suggestPill} testID="pr-category-suggested"><Ionicons name="sparkles" size={11} color="#065F46" /><Text style={styles.suggestTxt}>suggested from your text</Text></View>}
+            </View>
+            <View style={styles.chips}>
+              {categories.map((c) => {
+                const on = effectiveCategory === c.category_id;
+                return (
+                  <TouchableOpacity key={c.category_id} style={[styles.chip, on && { backgroundColor: c.color, borderColor: c.color }]} onPress={() => pickCategory(c.category_id)} testID={`pr-category-${c.category_id}`}>
+                    <Text style={[styles.chipTxt, on && styles.chipTxtOn]}>{c.name}{(c.owner_ids || []).length ? ' ·' : ''}</Text>
+                    {(c.owner_ids || []).length > 0 && <Ionicons name="person-circle-outline" size={12} color={on ? '#fff' : Colors.textSecondary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {!!category && (category.owners || []).length > 0 && <Text style={styles.ownerNote} testID="pr-category-owner-note">Category Head {category.owners.map((o) => o.name).join(', ')} approves after the Store Head.</Text>}
+
+            <Text style={styles.label}>For department <Text style={styles.optional}>(optional)</Text></Text>
+            <View style={styles.chips}>
+              {departments.slice(0, 10).map((d) => (
+                <TouchableOpacity key={d} style={[styles.chipSm, forDept === d && styles.chipSmOn]} onPress={() => setForDept(forDept === d ? '' : d)} testID={`pr-dept-${d.replace(/[^A-Z0-9]+/g, '-')}`}>
+                  <Text style={[styles.chipSmTxt, forDept === d && { color: '#fff' }]}>{d}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput style={[styles.input, { marginTop: 6 }]} value={forDept} onChangeText={(v) => setForDept(v.toUpperCase())} placeholder="Or type a department (e.g. IT, MARKETING)" placeholderTextColor="#9CA3AF" autoCapitalize="characters" testID="pr-for-department" />
 
             {!!stockReview && (
               <View style={styles.reviewBox} testID="pr-stock-review">
@@ -175,18 +320,49 @@ export default function NewRequisition() {
             <Text style={styles.label}>Needed by <Text style={styles.optional}>(optional, DD/MM/YYYY)</Text></Text>
             <TextInput style={styles.input} value={neededBy} onChangeText={setNeededBy} placeholder="DD/MM/YYYY" placeholderTextColor="#9CA3AF" keyboardType="numbers-and-punctuation" testID="pr-needed-by" />
 
-            <Text style={styles.label}>Items <Text style={styles.optional}>({lines.length}/{MAX_LINES})</Text></Text>
-            {lines.map((l, i) => (
-              <View key={i} style={styles.lineCard} testID={`pr-line-${i}`}>
-                <View style={styles.lineHead}>
-                  <Text style={styles.lineNo}>#{i + 1}</Text>
-                  {lines.length > 1 && (
-                    <TouchableOpacity onPress={() => removeLine(i)} testID={`pr-line-remove-${i}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                      <Ionicons name="trash-outline" size={16} color="#DC2626" />
+            {isBill && (
+              <View style={styles.billCard} testID="pr-bill-card">
+                <Text style={styles.billTitle}>Bill details</Text>
+                <Text style={styles.miniLabel}>Supplier / biller</Text>
+                <TextInput style={styles.input} value={bill.supplier_name} onChangeText={(v) => setBill({ ...bill, supplier_name: v })} placeholder="e.g. Gulf Radio FZ LLC" placeholderTextColor="#9CA3AF" testID="pr-bill-supplier" />
+                <View style={styles.lineRow}>
+                  <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Bill / invoice no.</Text><TextInput style={styles.input} value={bill.bill_no} onChangeText={(v) => setBill({ ...bill, bill_no: v })} placeholder="INV-1234" placeholderTextColor="#9CA3AF" testID="pr-bill-no" /></View>
+                  <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Bill date (DD/MM/YYYY)</Text><TextInput style={styles.input} value={bill.bill_date} onChangeText={(v) => setBill({ ...bill, bill_date: v })} placeholder="DD/MM/YYYY" placeholderTextColor="#9CA3AF" keyboardType="numbers-and-punctuation" testID="pr-bill-date" /></View>
+                </View>
+                <Text style={styles.miniLabel}>Amount incl. VAT (AED)</Text>
+                <TextInput style={styles.input} value={bill.amount} onChangeText={(v) => setBill({ ...bill, amount: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID="pr-bill-amount" />
+                <Text style={styles.miniLabel}>What is the bill for?</Text>
+                <TextInput style={styles.input} value={bill.description} onChangeText={(v) => setBill({ ...bill, description: v })} placeholder="e.g. Radio spots for the Eid promotion" placeholderTextColor="#9CA3AF" testID="pr-bill-desc" />
+              </View>
+            )}
+
+            <Text style={styles.label}>{isBill ? 'Line detail' : rtype === 'issue' ? `Items to issue from ${hoBranch}` : 'Items'} <Text style={styles.optional}>({lines.length}/{MAX_LINES}{isBill ? ', optional' : ''})</Text></Text>
+            {chips.length > 0 && (
+              <View style={styles.chipBox} testID="pr-catalogue-chips">
+                <Text style={styles.chipBoxTitle}>Tap to add · {category?.name}</Text>
+                <View style={styles.chips}>
+                  {(showAllChips ? chips : chips.slice(0, 8)).map((it) => (
+                    <TouchableOpacity key={it.item_id} style={styles.catChip} onPress={() => addChip(it)} testID={`pr-chip-${it.code}`}>
+                      <Text style={styles.catChipTxt}>+ {it.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {chips.length > 8 && (
+                    <TouchableOpacity style={[styles.catChip, { borderStyle: 'dashed' }]} onPress={() => setShowAllChips((v) => !v)} testID="pr-chips-more">
+                      <Text style={[styles.catChipTxt, { color: Colors.primary }]}>{showAllChips ? 'Show less' : `+${chips.length - 8} more`}</Text>
                     </TouchableOpacity>
                   )}
                 </View>
-                <TextInput style={styles.input} value={l.description} onChangeText={(v) => setLine(i, { description: v })} placeholder="What do you need? e.g. Gift boxes 10cm" placeholderTextColor="#9CA3AF" testID={`pr-line-desc-${i}`} />
+              </View>
+            )}
+            {lines.map((l, i) => (
+              <View key={i} style={styles.lineCard} testID={`pr-line-${i}`}>
+                <View style={styles.lineHead}>
+                  <Text style={styles.lineNo}>#{i + 1}{l.item_id ? '  · catalogue' : ''}</Text>
+                  <TouchableOpacity onPress={() => removeLine(i)} testID={`pr-line-remove-${i}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                  </TouchableOpacity>
+                </View>
+                <TextInput style={styles.input} value={l.description} onChangeText={(v) => setLine(i, { description: v, item_id: null })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What do you need? e.g. Invoice roll 80mm'} placeholderTextColor="#9CA3AF" testID={`pr-line-desc-${i}`} />
                 <View style={styles.lineRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.miniLabel}>Qty</Text>
@@ -195,7 +371,7 @@ export default function NewRequisition() {
                   <View style={{ flex: 1.4 }}>
                     <Text style={styles.miniLabel}>Unit</Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
-                      {UNITS.map((u) => (
+                      {Array.from(new Set([l.unit, ...UNITS])).map((u) => (
                         <TouchableOpacity key={u} style={[styles.unitChip, l.unit === u && styles.unitChipOn]} onPress={() => setLine(i, { unit: u })} testID={`pr-line-unit-${i}-${u}`}>
                           <Text style={[styles.unitTxt, l.unit === u && { color: '#fff' }]}>{u}</Text>
                         </TouchableOpacity>
@@ -203,11 +379,11 @@ export default function NewRequisition() {
                     </ScrollView>
                   </View>
                   <View style={{ flex: 1.2 }}>
-                    <Text style={styles.miniLabel}>Est. price / unit</Text>
+                    <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : 'Est. price / unit'}</Text>
                     <TextInput style={styles.input} value={l.price} onChangeText={(v) => setLine(i, { price: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID={`pr-line-price-${i}`} />
                   </View>
                 </View>
-                <Text style={styles.lineTotal}>{money((Number(l.qty) || 0) * (Number(l.price) || 0))}</Text>
+                {!isBill && <Text style={styles.lineTotal}>{money((Number(l.qty) || 0) * (Number(l.price) || 0))}</Text>}
               </View>
             ))}
             {lines.length < MAX_LINES && (
@@ -217,11 +393,30 @@ export default function NewRequisition() {
               </TouchableOpacity>
             )}
 
+            <Text style={styles.label}>Attachments <Text style={styles.optional}>({files.length}/{MAX_FILES}{isBill ? ' — attach the bill' : ', optional'})</Text></Text>
+            <View style={styles.chips}>
+              <TouchableOpacity style={styles.attachBtn} onPress={pickPhoto} disabled={files.length >= MAX_FILES} testID="pr-attach-photo"><Ionicons name="image-outline" size={15} color={Colors.primary} /><Text style={styles.attachTxt}>Photo</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.attachBtn} onPress={pickDocument} disabled={files.length >= MAX_FILES} testID="pr-attach-file"><Ionicons name="document-attach-outline" size={15} color={Colors.primary} /><Text style={styles.attachTxt}>PDF / file</Text></TouchableOpacity>
+            </View>
+            {files.length > 0 && (
+              <View style={[styles.chips, { marginTop: 8 }]}>
+                {files.map((f) => (
+                  <View key={f.file_id} style={styles.fileChip} testID={`pr-file-${f.file_id}`}>
+                    {f.uploading ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name={/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name) ? 'image' : 'document-text'} size={13} color={Colors.textSecondary} />}
+                    <Text style={styles.fileTxt} numberOfLines={1}>{f.name}</Text>
+                    {!f.uploading && (
+                      <TouchableOpacity onPress={() => setFiles((fs) => fs.filter((x) => x.file_id !== f.file_id))} testID={`pr-file-remove-${f.file_id}`} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}><Ionicons name="close-circle" size={15} color="#9CA3AF" /></TouchableOpacity>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+
             <Text style={styles.label}>Why is this needed? <Text style={styles.optional}>(optional)</Text></Text>
             <TextInput style={[styles.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={justification} onChangeText={setJustification} placeholder="Short justification for the approvers" placeholderTextColor="#9CA3AF" testID="pr-justification" />
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLbl}>Estimated total</Text>
+              <Text style={styles.totalLbl}>{isBill ? 'Bill amount' : 'Estimated total'}</Text>
               <Text style={styles.totalVal} testID="pr-total">{money(total)}</Text>
             </View>
             {!!error && <View style={styles.errorBox} testID="pr-error"><Ionicons name="alert-circle" size={15} color="#B91C1C" /><Text style={styles.errorTxt}>{error}</Text></View>}
@@ -245,17 +440,35 @@ const styles = StyleSheet.create({
   centerFill: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
   headerTitle: { fontSize: 17, fontWeight: '800', color: Colors.textPrimary },
-  headerSub: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 1 },
+  headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
   label: { fontSize: 11, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 14, marginBottom: 6 },
+  labelRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
   optional: { textTransform: 'none', fontWeight: '600', letterSpacing: 0 },
-  miniLabel: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, marginBottom: 3 },
+  miniLabel: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, marginBottom: 3, marginTop: 6 },
   muted: { fontSize: 12, color: Colors.textSecondary },
+  typeRow: { flexDirection: 'row', gap: 8 },
+  typeCard: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground, padding: 10, gap: 3 },
+  typeCardOn: { borderColor: Colors.primary, backgroundColor: '#FDF2F5', borderWidth: 2 },
+  typeLbl: { fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary },
+  typeHint: { fontSize: 10.5, color: Colors.textSecondary, lineHeight: 13 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
   chipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipTxt: { fontSize: 12.5, fontWeight: '700', color: Colors.textPrimary },
   chipTxtOn: { color: '#fff' },
+  chipSm: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
+  chipSmOn: { backgroundColor: '#1F2937', borderColor: '#1F2937' },
+  chipSmTxt: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
+  suggestPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#ECFDF5', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 6 },
+  suggestTxt: { fontSize: 10.5, fontWeight: '700', color: '#065F46' },
+  ownerNote: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 6 },
   input: { backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9, fontSize: 13.5, color: Colors.textPrimary },
+  billCard: { backgroundColor: '#FFFBEB', borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', padding: 10, marginTop: 14 },
+  billTitle: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },
+  chipBox: { backgroundColor: Colors.cardBackground, borderRadius: 12, borderWidth: 1, borderColor: Colors.border, padding: 10, marginBottom: 8 },
+  chipBoxTitle: { fontSize: 10.5, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  catChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.background },
+  catChipTxt: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
   lineCard: { backgroundColor: Colors.cardBackground, borderRadius: 12, borderWidth: 1, borderColor: Colors.border, padding: 10, marginBottom: 8, gap: 7 },
   lineHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   lineNo: { fontSize: 11, fontWeight: '800', color: Colors.textSecondary },
@@ -266,6 +479,10 @@ const styles = StyleSheet.create({
   lineTotal: { alignSelf: 'flex-end', fontSize: 11.5, fontWeight: '700', color: Colors.textSecondary, fontVariant: ['tabular-nums'] },
   addLine: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8 },
   addLineTxt: { fontSize: 12.5, fontWeight: '700', color: Colors.primary },
+  attachBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.primary, backgroundColor: Colors.cardBackground },
+  attachTxt: { fontSize: 12.5, fontWeight: '700', color: Colors.primary },
+  fileChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: Colors.cardBackground, borderWidth: 1, borderColor: Colors.border, maxWidth: '100%' },
+  fileTxt: { fontSize: 11.5, fontWeight: '600', color: Colors.textPrimary, maxWidth: 180 },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: Colors.border },
   totalLbl: { fontSize: 12.5, color: Colors.textSecondary, fontWeight: '600' },
   totalVal: { fontSize: 18, fontWeight: '900', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },

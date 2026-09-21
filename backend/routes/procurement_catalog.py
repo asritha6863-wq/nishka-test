@@ -1,0 +1,339 @@
+# ruff: noqa: E501
+"""pt.283 — Procurement request categories, catalogue chips and attachments.
+
+* `proc_categories` — IT, Stationery, Packaging, Uniforms, Marketing … each with keywords
+  (auto-suggest from what the requester types), an optional OWNER list (adds a
+  "Category Head" approval after Store Head — IT → IT Director, Marketing → Marketing
+  Director, Jewellery/stock → SCM Director, Uniforms → HR) and a default request type.
+* `proc_items` — the catalogue; seeded with common items per category so the app can
+  show one-tap chips (Mouse, Invoice roll 80mm, Name badge, Tie …). Free text still works.
+* `proc_files` — attachments (bill PDF / photo) kept in Emergent Object Storage; the
+  backend is the only client, reads go through /api/procurement/files/{file_id}.
+"""
+import mimetypes
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Query
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from database import db
+from helpers import object_storage
+from helpers.session_auth import current_actor
+
+router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
+
+CATEGORIES = "proc_categories"
+FILES = "proc_files"
+MAX_FILE_MB = 10
+ALLOWED_EXT = {"pdf", "jpg", "jpeg", "png", "webp", "heic", "heif", "xlsx", "xls", "docx"}
+
+SEED_CATEGORIES = [
+    {"category_id": "it", "name": "IT & Electronics", "icon": "laptop", "color": "#0F6E9E", "default_type": "purchase",
+     "keywords": ["laptop", "computer", "desktop", "printer", "toner", "cartridge", "mouse", "keyboard", "monitor", "scanner", "barcode", "pos", "cable", "hdmi", "usb", "router", "wifi", "ups", "cctv", "camera", "phone", "mobile", "tablet", "software", "licence", "license", "hard disk", "ssd", "ram", "charger", "adapter", "sim", "headset", "speaker", "projector", "server"],
+     "owner_hint": {"designation": r"\bIT\b|INFORMATION TECH", "department": r"^IT$|INFORMATION TECH"}},
+    {"category_id": "stationery", "name": "Stationery & Printing", "icon": "file-text", "color": "#B45309", "default_type": "issue",
+     "keywords": ["a4", "a3", "paper", "invoice roll", "thermal roll", "receipt roll", "roll", "pen", "marker", "stapler", "staple", "pin", "clip", "file", "folder", "envelope", "form", "voucher", "voucher book", "visiting card", "business card", "letterhead", "notebook", "notepad", "tape", "sticker", "label", "printing", "print", "xerox", "photocopy", "tag", "stamp", "ink", "calculator", "punch", "register", "diary", "highlighter", "glue", "scissors"]},
+    {"category_id": "packaging", "name": "Packaging & Display", "icon": "package", "color": "#7C3AED", "default_type": "purchase",
+     "keywords": ["gift box", "box", "pouch", "carry bag", "bag", "jewellery box", "jewelry box", "ring box", "bangle box", "necklace box", "tray", "display", "stand", "bust", "velvet", "tissue paper", "ribbon", "polish cloth", "polishing cloth", "wrapping", "packing", "bubble", "carton", "insert", "cushion"]},
+    {"category_id": "uniforms", "name": "Uniforms & Accessories", "icon": "shirt", "color": "#0F766E", "default_type": "issue",
+     "keywords": ["uniform", "badge", "name badge", "name tag", "tie", "scarf", "shirt", "blazer", "apron", "id card", "lanyard", "shoes", "coat", "hijab", "abaya", "trouser", "gloves", "cap"],
+     "owner_hint": {"role": "hr", "designation": r"HUMAN RESOURCE|\bHR\b"}},
+    {"category_id": "marketing", "name": "Marketing & Advertising", "icon": "megaphone", "color": "#C04365", "default_type": "bill",
+     "keywords": ["advertisement", "advertising", "advert", "ad bill", "banner", "hoarding", "flex", "standee", "brochure", "flyer", "leaflet", "poster", "campaign", "social media", "instagram", "facebook", "google ads", "radio", "tv", "newspaper", "magazine", "photoshoot", "photo shoot", "video", "influencer", "sponsorship", "event", "exhibition", "promotion", "promo", "gift voucher", "loyalty", "sms campaign", "agency"],
+     "owner_hint": {"designation": r"MARKETING", "department": r"MARKETING|BRAND"}},
+    {"category_id": "maintenance", "name": "Maintenance & Repairs", "icon": "wrench", "color": "#4B5563", "default_type": "purchase",
+     "keywords": ["repair", "maintenance", "ac", "air condition", "a/c", "light", "bulb", "led", "tube light", "lock", "safe", "plumbing", "paint", "painting", "electrician", "carpenter", "glass", "door", "signage", "generator", "fire extinguisher", "alarm", "pest control", "civil work", "tiles", "false ceiling", "shutter"]},
+    {"category_id": "cleaning", "name": "Cleaning & Pantry", "icon": "sparkles", "color": "#15803D", "default_type": "purchase",
+     "keywords": ["cleaning", "tissue", "detergent", "soap", "sanitizer", "sanitiser", "mop", "broom", "dustbin", "garbage bag", "bin liner", "water", "tea", "coffee", "sugar", "milk", "cups", "paper cup", "pantry", "snacks", "biscuit", "dates", "air freshener", "hand wash", "toilet roll", "wipes", "gloves", "sponge", "brush", "floor cleaner", "glass cleaner"]},
+    {"category_id": "furniture", "name": "Furniture & Fixtures", "icon": "armchair", "color": "#92400E", "default_type": "purchase",
+     "keywords": ["chair", "table", "desk", "cabinet", "shelf", "shelving", "counter", "showcase", "sofa", "mirror", "carpet", "curtain", "fixture", "stool", "locker", "rack", "drawer", "partition", "workstation"]},
+    {"category_id": "services", "name": "Services & Subscriptions", "icon": "briefcase", "color": "#1D4ED8", "default_type": "bill",
+     "keywords": ["subscription", "courier", "internet", "telephone", "du", "etisalat", "insurance", "licence renewal", "license renewal", "trade license", "audit", "consultant", "legal", "training", "transport", "delivery", "amc", "maintenance contract", "software subscription", "domain", "hosting", "cloud", "saas", "visa", "typing", "attestation", "translation", "security guard", "valet", "parking", "dewa", "sewa", "addc", "utility", "rent", "membership"]},
+    {"category_id": "jewellery", "name": "Jewellery & Stock (Gold / Diamond)", "icon": "gem", "color": "#B8860B", "default_type": "purchase",
+     "keywords": ["gold", "diamond", "silver", "platinum", "jewellery", "jewelry", "bangle", "ring", "necklace", "chain", "pendant", "earring", "bracelet", "coin", "bar", "stone", "gemstone", "stock", "22k", "18k", "21k", "916", "karat", "carat", "mangalsutra", "anklet", "nose pin", "uncut", "polki", "cz", "findings", "clasp", "solder", "alloy"],
+     "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
+    {"category_id": "other", "name": "Other", "icon": "more-horizontal", "color": "#6B7280", "default_type": "purchase", "keywords": []},
+]
+
+SEED_ITEMS = {
+    "it": [("Wireless mouse", "pcs"), ("Keyboard", "pcs"), ("Barcode scanner", "pcs"), ("Thermal receipt printer", "pcs"), ("Laser printer toner", "pcs"), ("Laptop", "pcs"), ("Desktop computer", "pcs"), ("Monitor 24\"", "pcs"), ("UPS 1 kVA", "pcs"), ("HDMI cable", "pcs"), ("USB cable", "pcs"), ("Wi-Fi router", "pcs"), ("CCTV camera", "pcs"), ("Mobile phone", "pcs"), ("Headset", "pcs"), ("Power adapter / charger", "pcs")],
+    "stationery": [("A4 paper ream", "pack"), ("Invoice roll 80mm (thermal)", "roll"), ("Invoice roll 57mm (thermal)", "roll"), ("Ball pen (blue)", "pcs"), ("Permanent marker", "pcs"), ("Stapler", "pcs"), ("Staple pins", "box"), ("Box file", "pcs"), ("Envelopes (A4)", "pack"), ("Visiting cards", "box"), ("Letterhead", "pack"), ("Notebook", "pcs"), ("Cello tape", "roll"), ("Price tags / stickers", "pack"), ("Voucher book", "pcs"), ("Calculator", "pcs"), ("Highlighter", "pcs"), ("Paper clips", "box")],
+    "packaging": [("Gift box — small", "pcs"), ("Gift box — medium", "pcs"), ("Gift box — large", "pcs"), ("Ring box", "pcs"), ("Bangle box", "pcs"), ("Necklace box", "pcs"), ("Velvet pouch", "pcs"), ("Carry bag — small", "pcs"), ("Carry bag — large", "pcs"), ("Tissue paper", "pack"), ("Ribbon", "roll"), ("Polishing cloth", "pcs"), ("Display tray", "pcs"), ("Ring display stand", "pcs"), ("Necklace bust", "pcs")],
+    "uniforms": [("Uniform set", "set"), ("Name badge", "pcs"), ("Tie", "pcs"), ("Scarf", "pcs"), ("Blazer", "pcs"), ("Shirt", "pcs"), ("ID card", "pcs"), ("Lanyard", "pcs"), ("Apron", "pcs")],
+    "marketing": [("Advertisement — newspaper", "pcs"), ("Advertisement — radio", "pcs"), ("Social media campaign", "pcs"), ("Banner / flex", "pcs"), ("Standee", "pcs"), ("Brochure", "pack"), ("Flyer / leaflet", "pack"), ("Poster", "pcs"), ("Photoshoot", "pcs"), ("Video production", "pcs"), ("Hoarding", "pcs"), ("Event sponsorship", "pcs")],
+    "maintenance": [("AC service", "pcs"), ("LED bulb", "pcs"), ("Tube light", "pcs"), ("Door lock", "pcs"), ("Safe repair", "pcs"), ("Plumbing repair", "pcs"), ("Painting work", "pcs"), ("Electrical repair", "pcs"), ("Glass replacement", "pcs"), ("Signage repair", "pcs"), ("Fire extinguisher refill", "pcs"), ("Pest control", "pcs")],
+    "cleaning": [("Tissue box", "box"), ("Toilet roll", "pack"), ("Hand wash", "litre"), ("Sanitizer", "litre"), ("Floor cleaner", "litre"), ("Glass cleaner", "litre"), ("Garbage bags", "roll"), ("Mop", "pcs"), ("Broom", "pcs"), ("Drinking water 5 gal", "pcs"), ("Tea", "pack"), ("Coffee", "pack"), ("Sugar", "kg"), ("Milk", "litre"), ("Paper cups", "pack"), ("Air freshener", "pcs")],
+    "furniture": [("Office chair", "pcs"), ("Visitor chair", "pcs"), ("Desk / table", "pcs"), ("Filing cabinet", "pcs"), ("Shelf / rack", "pcs"), ("Display counter", "pcs"), ("Showcase", "pcs"), ("Mirror", "pcs"), ("Stool", "pcs"), ("Locker", "pcs")],
+    "services": [("Courier", "pcs"), ("Internet / telephone bill", "pcs"), ("Software subscription", "pcs"), ("Insurance", "pcs"), ("Trade licence renewal", "pcs"), ("Training", "pcs"), ("Transport / delivery", "pcs"), ("AMC (maintenance contract)", "pcs"), ("Consultant fee", "pcs"), ("Security services", "pcs"), ("Utility bill (DEWA / ADDC)", "pcs")],
+    "jewellery": [("Gold jewellery stock", "g"), ("Diamond jewellery stock", "pcs"), ("Silver jewellery stock", "g"), ("Gold coins / bars", "g"), ("Loose diamonds", "ct"), ("Gemstones", "ct"), ("Findings / clasps", "pcs"), ("Solder / alloy", "g")],
+}
+
+_seeded = {"done": False}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def _auto_owner(hint: Optional[dict]) -> list:
+    """Exactly-one leadership match by role / designation / department → seeded owner, flagged as auto-detected."""
+    if not hint:
+        return []
+    ors = []
+    if hint.get("role"):
+        ors.append({"role": hint["role"]})
+    if hint.get("designation"):
+        ors.append({"designation": {"$regex": hint["designation"], "$options": "i"}, "role": {"$in": ["coo", "director", "hod", "chairman", "md"]}})
+    if hint.get("department"):
+        ors.append({"department": {"$regex": hint["department"], "$options": "i"}, "role": {"$in": ["coo", "director", "hod"]}})
+    rows = await db.users.find({"$or": ors, "is_active": {"$ne": False}, "employment_status": {"$nin": ["RESIGNED", "TERMINATED"]}}, {"_id": 0, "employee_id": 1}).to_list(10)
+    return [str(rows[0]["employee_id"])] if len(rows) == 1 else []
+
+
+async def ensure_seed() -> None:
+    """Seed categories (once) and catalogue chips (only while the items master is empty)."""
+    if _seeded["done"]:
+        return
+    if await db[CATEGORIES].count_documents({}) == 0:
+        docs = []
+        for i, c in enumerate(SEED_CATEGORIES):
+            owners = await _auto_owner(c.get("owner_hint"))
+            docs.append({"category_id": c["category_id"], "name": c["name"], "icon": c["icon"], "color": c["color"], "default_type": c["default_type"],
+                         "keywords": c["keywords"], "owner_ids": owners, "owner_auto": bool(owners), "sort": i, "is_active": True, "seeded": True, "created_at": _now()})
+        await db[CATEGORIES].insert_many(docs)
+    if await db.proc_items.count_documents({}) == 0:
+        docs, n = [], 0
+        for cat, items in SEED_ITEMS.items():
+            for name, unit in items:
+                n += 1
+                docs.append({"item_id": str(uuid.uuid4()), "code": f"CAT-{n:03d}", "name": name, "name_lc": name.lower(), "category": cat, "unit": unit,
+                             "default_price": 0, "reorder_level": 0, "is_active": True, "seeded": True, "created_at": _now(), "created_by": {"employee_id": "system", "name": "Nishka One"}})
+        if docs:
+            await db.proc_items.insert_many(docs)
+    _seeded["done"] = True
+
+
+async def list_categories(include_inactive: bool = False) -> list:
+    await ensure_seed()
+    q = {} if include_inactive else {"is_active": {"$ne": False}}
+    rows = await db[CATEGORIES].find(q, {"_id": 0}).sort("sort", 1).to_list(100)
+    ids = sorted({o for r in rows for o in (r.get("owner_ids") or [])})
+    people = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1})} if ids else {}
+    for r in rows:
+        r["owners"] = [people.get(o, {"employee_id": o, "name": o}) for o in (r.get("owner_ids") or [])]
+    return rows
+
+
+async def get_category(category_id: str) -> Optional[dict]:
+    await ensure_seed()
+    return await db[CATEGORIES].find_one({"category_id": (category_id or "").strip().lower()}, {"_id": 0})
+
+
+def suggest_category(text: str, categories: list) -> Optional[str]:
+    """Longest keyword hit wins (so 'invoice roll' beats 'roll', 'gift box' beats 'box'); plurals ('rolls', 'boxes') match too."""
+    t = f" {re.sub(r'[^a-z0-9]+', ' ', (text or '').lower())} "
+    best, best_len = None, 0
+    for c in categories:
+        for k in c.get("keywords") or []:
+            kk = re.sub(r"[^a-z0-9]+", " ", k.lower()).strip()
+            if kk and re.search(rf"(?<![a-z0-9]){re.escape(kk)}(?:e?s)?(?![a-z0-9])", t) and len(kk) > best_len:
+                best, best_len = c["category_id"], len(kk)
+    return best
+
+
+# ─────────────────────────────── routes: categories ───────────────────────────────
+class CategoryIn(BaseModel):
+    name: str
+    keywords: Optional[List[str]] = None
+    owner_ids: Optional[List[str]] = None
+    default_type: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    is_active: Optional[bool] = None
+    sort: Optional[int] = None
+
+
+async def _ctx(request: Request):
+    from routes.procurement import _ctx as pctx
+    return await pctx(request)
+
+
+@router.get("/categories")
+async def categories(request: Request, include_inactive: bool = False):
+    actor, settings, caps = await _ctx(request)
+    return {"categories": await list_categories(include_inactive and (caps["admin"] or caps["procurement"])), "can_manage": bool(caps["admin"] or caps["procurement"])}
+
+
+@router.get("/categories/suggest")
+async def categories_suggest(request: Request, q: str = Query("")):
+    await _ctx(request)
+    cats = await list_categories()
+    cid = suggest_category(q, cats)
+    return {"category_id": cid, "category": next((c for c in cats if c["category_id"] == cid), None)}
+
+
+@router.post("/categories")
+async def create_category(body: CategoryIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["admin"] or caps["procurement"]):
+        raise HTTPException(status_code=403, detail="Only procurement or admin can add categories")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Category name is required")
+    cid = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or str(uuid.uuid4())[:8]
+    if await db[CATEGORIES].find_one({"category_id": cid}):
+        raise HTTPException(status_code=409, detail=f"Category '{name}' already exists")
+    n = await db[CATEGORIES].count_documents({})
+    doc = {"category_id": cid, "name": name, "icon": body.icon or "tag", "color": body.color or "#6B7280", "default_type": body.default_type or "purchase",
+           "keywords": [k.strip().lower() for k in (body.keywords or []) if k.strip()], "owner_ids": [str(x) for x in (body.owner_ids or [])], "owner_auto": False,
+           "sort": body.sort if body.sort is not None else n, "is_active": True, "seeded": False, "created_at": _now(), "created_by": actor.get("employee_id")}
+    await db[CATEGORIES].insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@router.put("/categories/{category_id}")
+async def update_category(category_id: str, body: CategoryIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    if not (caps["admin"] or caps["procurement"]):
+        raise HTTPException(status_code=403, detail="Only procurement or admin can edit categories")
+    if not await db[CATEGORIES].find_one({"category_id": category_id}):
+        raise HTTPException(status_code=404, detail="Category not found")
+    upd = {"name": body.name.strip(), "updated_at": _now(), "updated_by": actor.get("employee_id")}
+    if body.keywords is not None:
+        upd["keywords"] = [k.strip().lower() for k in body.keywords if k.strip()]
+    if body.owner_ids is not None:
+        upd["owner_ids"] = [str(x) for x in body.owner_ids]
+        upd["owner_auto"] = False
+    for k in ("default_type", "icon", "color", "is_active", "sort"):
+        v = getattr(body, k)
+        if v is not None:
+            upd[k] = v
+    await db[CATEGORIES].update_one({"category_id": category_id}, {"$set": upd})
+    return await db[CATEGORIES].find_one({"category_id": category_id}, {"_id": 0})
+
+
+@router.get("/catalogue")
+async def catalogue(request: Request, category_id: Optional[str] = None):
+    """Catalogue chips grouped by category (active items only)."""
+    await _ctx(request)
+    await ensure_seed()
+    q = {"is_active": {"$ne": False}}
+    if category_id:
+        q["category"] = category_id
+    rows = await db.proc_items.find(q, {"_id": 0, "item_id": 1, "code": 1, "name": 1, "category": 1, "unit": 1, "default_price": 1}).sort([("category", 1), ("name", 1)]).to_list(2000)
+    grouped: dict = {}
+    for r in rows:
+        grouped.setdefault(r.get("category") or "other", []).append(r)
+    return {"items": rows, "by_category": grouped}
+
+
+# ─────────────────────────────── routes: attachments ───────────────────────────────
+def _ext(name: str) -> str:
+    return (name.rsplit(".", 1)[-1].lower() if "." in name else "")
+
+
+async def _store(file: UploadFile, actor: dict, pr_id: Optional[str]) -> dict:
+    ext = _ext(file.filename or "")
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(status_code=400, detail=f"'{ext or 'no extension'}' files are not allowed — upload a PDF or a photo (jpg, png, webp, heic)")
+    data = await file.read()
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File is larger than {MAX_FILE_MB} MB")
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    file_id = str(uuid.uuid4())
+    ctype = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    path = f"{object_storage.APP_NAME}/procurement/{pr_id or 'unattached'}/{file_id}.{ext}"
+    stored = await run_in_threadpool(object_storage.put_object, path, data, ctype)
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable right now — save the request without the file and attach it later")
+    doc = {"file_id": file_id, "name": (file.filename or f"file.{ext}")[:140], "size": len(data), "content_type": ctype, "storage_path": stored.get("path") or path,
+           "pr_id": pr_id, "uploaded_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or actor.get("display_name") or ""},
+           "at": _now(), "deleted": False}
+    await db[FILES].insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+def public_file(doc: dict) -> dict:
+    return {k: doc.get(k) for k in ("file_id", "name", "size", "content_type", "uploaded_by", "at")}
+
+
+@router.post("/attachments")
+async def upload_unattached(request: Request, file: UploadFile = File(...)):
+    """Upload BEFORE the requisition exists (New requisition form); pass the file_id in `attachment_ids` on create."""
+    actor, settings, caps = await _ctx(request)
+    return public_file(await _store(file, actor, None))
+
+
+@router.post("/requisitions/{pr_id}/attachments")
+async def upload_to_requisition(pr_id: str, request: Request, file: UploadFile = File(...)):
+    from routes.procurement import _get_pr, _hist, _audit, PR_STAGES
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    owner = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
+    if not (owner or caps["procurement"] or caps["admin"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only the requester, procurement or finance can attach files")
+    if pr["status"] not in ("draft", *PR_STAGES, "approved"):
+        raise HTTPException(status_code=400, detail="This requisition is closed — files can no longer be attached")
+    doc = await _store(file, actor, pr_id)
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$push": {"attachments": public_file(doc), "history": _hist(actor, "attachment_added", doc["name"])}, "$set": {"updated_at": _now()}})
+    await _audit(actor, "attachment_added", "requisition", pr_id, pr["number"], doc["name"], pr["branch"])
+    return public_file(doc)
+
+
+@router.delete("/requisitions/{pr_id}/attachments/{file_id}")
+async def remove_attachment(pr_id: str, file_id: str, request: Request):
+    from routes.procurement import _get_pr, _hist, PR_STAGES
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    owner = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
+    if not (owner or caps["procurement"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the requester or procurement can remove attachments")
+    if pr["status"] not in ("draft", *PR_STAGES):
+        raise HTTPException(status_code=400, detail="Attachments can only be removed while the requisition is open")
+    att = next((a for a in pr.get("attachments") or [] if a.get("file_id") == file_id), None)
+    if not att:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$pull": {"attachments": {"file_id": file_id}}, "$push": {"history": _hist(actor, "attachment_removed", att.get("name", ""))}})
+    await db[FILES].update_one({"file_id": file_id}, {"$set": {"deleted": True, "deleted_at": _now()}})
+    return {"ok": True}
+
+
+@router.get("/files/{file_id}")
+async def download_file(file_id: str, request: Request, download: int = 0):
+    """Streams an attachment. Session header or a short-lived `?_tk=` download token (browser open)."""
+    from routes.procurement import _get_pr
+    actor, settings, caps = await _ctx(request)
+    doc = await db[FILES].find_one({"file_id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="File not found")
+    if doc.get("pr_id"):
+        await _get_pr(doc["pr_id"], actor, caps)  # same visibility rule as the requisition
+    elif doc["uploaded_by"]["employee_id"] != str(actor.get("employee_id")) and not (caps["admin"] or caps["procurement"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="This file belongs to another user")
+    res = await run_in_threadpool(object_storage.get_object, doc["storage_path"])
+    if not res:
+        raise HTTPException(status_code=404, detail="File is not available in storage")
+    content, ctype = res
+    disp = "attachment" if download else "inline"
+    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", doc["name"])
+    return Response(content=content, media_type=doc.get("content_type") or ctype, headers={"Content-Disposition": f'{disp}; filename="{safe}"', "Cache-Control": "private, max-age=300"})
+
+
+async def claim_attachments(file_ids: list, pr_id: str, actor: dict) -> list:
+    """Move 'unattached' uploads (from the form) onto a freshly created requisition."""
+    ids = [str(x) for x in (file_ids or []) if str(x)]
+    if not ids:
+        return []
+    docs = await db[FILES].find({"file_id": {"$in": ids}, "deleted": {"$ne": True}, "pr_id": None, "uploaded_by.employee_id": str(actor.get("employee_id"))}, {"_id": 0}).to_list(50)
+    if docs:
+        await db[FILES].update_many({"file_id": {"$in": [d["file_id"] for d in docs]}}, {"$set": {"pr_id": pr_id}})
+    return [public_file(d) for d in docs]

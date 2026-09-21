@@ -9,6 +9,7 @@ interface Step { key: string; label: string; state: 'done' | 'current' | 'todo' 
 interface Row {
   pr_id: string; number: string; branch: string; status: string; status_label: string; est_total: number;
   priority?: string; needed_by?: string | null; updated_at?: string; requested_by?: string; is_mine: boolean; last_note?: string; steps: Step[];
+  request_type?: string; type_label?: string; category_name?: string; attachments_count?: number;
   is_aging?: boolean; aging_days?: number;
 }
 interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string }
@@ -66,6 +67,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
     <View style={styles.inboxItem} testID={`my-pr-inbox-row-${row.number}`}>
       <View style={styles.rowTop}>
         <Text style={styles.num}>{row.number}</Text>
+        {!!row.request_type && row.request_type !== 'purchase' && <Text style={[styles.typeTag, row.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${row.number}`}>{row.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
         <Text style={styles.branch}>{row.branch}</Text>
         <Text style={styles.by} numberOfLines={1}>by {row.requested_by}</Text>
         <Text style={styles.amt}>{money(row.est_total)}</Text>
@@ -81,7 +83,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
         {(Object.keys(ACTION_META) as Action[]).map((a) => (
           <TouchableOpacity key={a} style={[styles.actBtn, { borderColor: ACTION_META[a].color }, a === 'approve' && { backgroundColor: ACTION_META[a].color }, busy && { opacity: 0.5 }]} disabled={busy} onPress={() => onAct(a)} testID={`my-pr-${a}-${row.number}`}>
             {busy && a === 'approve' ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name={ACTION_META[a].icon} size={13} color={a === 'approve' ? '#fff' : ACTION_META[a].color} />}
-            <Text style={[styles.actTxt, { color: a === 'approve' ? '#fff' : ACTION_META[a].color }]}>{ACTION_META[a].label}</Text>
+            <Text style={[styles.actTxt, { color: a === 'approve' ? '#fff' : ACTION_META[a].color }]}>{a === 'approve' && row.status === 'pending_issue' ? 'Mark issued' : ACTION_META[a].label}</Text>
           </TouchableOpacity>
         ))}
         <TouchableOpacity style={styles.openLink} onPress={() => openPortal(`/api/portal?page=procurement&route=/requisitions/${row.pr_id}`)} testID={`my-pr-inbox-open-${row.number}`}>
@@ -121,7 +123,8 @@ export function MyRequisitionsCard() {
       const r = await api.post(`/procurement/requisitions/${row.pr_id}/${action}`, { note: note.trim() }, { timeout: 30000 });
       setPending(null);
       const st = r.data?.status_label || r.data?.stage_label || r.data?.status || '';
-      const msg = action === 'approve' ? `${row.number} approved${st && !/^approved$/i.test(st) ? ` — now ${r.data?.status === 'approved' ? 'fully approved, Procurement will raise the PO' : 'waiting for ' + r.data?.stage_label}` : ''}.` : action === 'return' ? `${row.number} returned to ${row.requested_by}.` : `${row.number} rejected.`;
+      const fin: Record<string, string> = { approved: 'fully approved, Procurement will raise the PO', invoice_created: `bill approved — ${r.data?.inv_number || 'invoice'} is ready for payment`, issued: 'issued to the store' };
+      const msg = action === 'approve' ? `${row.number} ${r.data?.status === 'issued' ? 'issued' : 'approved'}${st && !/^approved$/i.test(st) ? ` — now ${fin[r.data?.status] || 'waiting for ' + r.data?.stage_label}` : ''}.` : action === 'return' ? `${row.number} returned to ${row.requested_by}.` : `${row.number} rejected.`;
       if (Platform.OS === 'web') window.alert(msg); else Alert.alert(ACTION_META[action].title, msg);
       await load();
     } catch (e: any) {
@@ -172,13 +175,14 @@ export function MyRequisitionsCard() {
         <TouchableOpacity key={r.pr_id} style={styles.row} onPress={() => openPortal(`/api/portal?page=procurement&route=/requisitions/${r.pr_id}`)} testID={`my-pr-row-${r.number}`}>
           <View style={styles.rowTop}>
             <Text style={styles.num}>{r.number}</Text>
+            {!!r.request_type && r.request_type !== 'purchase' && <Text style={[styles.typeTag, r.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${r.number}`}>{r.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
             <Text style={styles.branch}>{r.branch}</Text>
             {!r.is_mine && !!r.requested_by && <Text style={styles.by} numberOfLines={1}>by {r.requested_by}</Text>}
             <Text style={styles.amt}>{money(r.est_total)}</Text>
           </View>
           <View style={styles.rowMid}>
-            <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, (r.status === 'approved' || r.status === 'po_created') && styles.pillGreen]}>
-              <Text style={[styles.statusTxt, r.status === 'draft' && { color: '#475569' }, (r.status === 'approved' || r.status === 'po_created') && { color: '#065F46' }]} testID={`my-pr-status-${r.number}`}>{r.status_label}</Text>
+            <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, ['approved', 'po_created', 'invoice_created', 'issued'].includes(r.status) && styles.pillGreen]}>
+              <Text style={[styles.statusTxt, r.status === 'draft' && { color: '#475569' }, ['approved', 'po_created', 'invoice_created', 'issued'].includes(r.status) && { color: '#065F46' }]} testID={`my-pr-status-${r.number}`}>{r.status_label}</Text>
             </View>
             {!!r.is_aging && <View style={styles.agingPill} testID={`my-pr-aging-${r.number}`}><Ionicons name="hourglass-outline" size={10} color="#92400E" /><Text style={styles.agingTxt}>{r.aging_days} working days</Text></View>}
             {!!r.needed_by && <Text style={styles.meta}>needed by {ddmmyyyy(r.needed_by)}</Text>}
@@ -236,6 +240,8 @@ export function MyRequisitionsCard() {
 }
 
 const styles = StyleSheet.create({
+  typeTag: { fontSize: 9.5, fontWeight: '800', color: '#0F6E9E', backgroundColor: '#E0F2FE', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, textTransform: 'uppercase' },
+  typeTagBill: { color: '#92400E', backgroundColor: '#FEF3C7' },
   card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, marginBottom: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   iconWrap: { width: 26, height: 26, borderRadius: 8, backgroundColor: '#0F6E9E', alignItems: 'center', justifyContent: 'center' },

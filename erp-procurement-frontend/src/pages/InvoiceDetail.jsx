@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, X, RefreshCw, Banknote, FileText } from 'lucide-react';
-import { get, post } from '../api';
+import { get, post, openFile } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
@@ -22,50 +22,52 @@ export default function InvoiceDetail() {
   if (loading) return <Spinner />;
   if (!inv) return <Notice tone="error">Invoice not found.</Notice>;
   const m = inv.match || {};
+  const isBill = inv.source === 'bill_request' || !inv.po_id;
   const issuesByLine = (lid) => (m.issues || []).filter((i) => i.line_id === lid);
   const grnReceived = (lid) => (inv.po?.lines || []).find((l) => l.line_id === lid)?.received_qty ?? 0;
   return (
     <>
-      <PageHeader eyebrow={`Supplier invoice · ${inv.supplier_name}`} title={<span className="num">{inv.supplier_invoice_no}</span>} sub={<span className="flex items-center gap-2"><Badge status={inv.status} /> <span className="num text-ink/55">{inv.number}</span> · against <button className="num underline decoration-dotted" onClick={() => nav(`/purchase-orders/${inv.po_id}`)}>{inv.po_number}</button></span>}
+      <PageHeader eyebrow={`${isBill ? 'Approved bill' : 'Supplier invoice'} · ${inv.supplier_name}`} title={<span className="num">{inv.supplier_invoice_no}</span>} sub={<span className="flex items-center gap-2"><Badge status={inv.status} /> <span className="num text-ink/55">{inv.number}</span> · {isBill ? <>from bill request <button className="num underline decoration-dotted" onClick={() => nav(`/requisitions/${inv.pr_id}`)} data-testid="inv-open-pr">{inv.pr_number}</button></> : <>against <button className="num underline decoration-dotted" onClick={() => nav(`/purchase-orders/${inv.po_id}`)}>{inv.po_number}</button></>}</span>}
         actions={<>
-          {['matched', 'mismatch'].includes(inv.status) && (caps.procurement || caps.finance) && <button className="btn-ghost" onClick={() => act(`/api/procurement/invoices/${id}/rematch`, {}, 'Matching re-run')} data-testid="inv-rematch-btn"><RefreshCw size={15} /> Re-match</button>}
+          {!isBill && ['matched', 'mismatch'].includes(inv.status) && (caps.procurement || caps.finance) && <button className="btn-ghost" onClick={() => act(`/api/procurement/invoices/${id}/rematch`, {}, 'Matching re-run')} data-testid="inv-rematch-btn"><RefreshCw size={15} /> Re-match</button>}
           {inv.can_approve && <button className="btn-success" onClick={() => setModal('approve')} data-testid="inv-approve-btn"><Check size={15} /> {inv.status === 'mismatch' ? 'Approve with override' : 'Approve'}</button>}
           {inv.can_pay && <button className="btn-dark" onClick={() => setModal('pay')} data-testid="inv-pay-btn"><Banknote size={15} /> Mark paid</button>}
           {!['paid', 'rejected'].includes(inv.status) && (caps.finance || caps.procurement) && <button className="btn-danger" onClick={() => setModal('reject')} data-testid="inv-reject-btn"><X size={15} /> Reject</button>}
-          <button className="btn-ghost" onClick={() => nav(`/purchase-orders/${inv.po_id}`)} data-testid="inv-open-po"><FileText size={15} /> Open PO</button>
+          {isBill ? <button className="btn-ghost" onClick={() => nav(`/requisitions/${inv.pr_id}`)} data-testid="inv-open-pr-btn"><FileText size={15} /> Open request</button> : <button className="btn-ghost" onClick={() => nav(`/purchase-orders/${inv.po_id}`)} data-testid="inv-open-po"><FileText size={15} /> Open PO</button>}
         </>} />
 
       <div className="mb-4">
-        {inv.status === 'matched' && <Notice tone="success" testId="match-ok"><b>3-way match passed.</b> Quantities agree with goods received, prices are within ±{m.tolerance_pct}% of the PO, VAT matches. Finance can approve.</Notice>}
+        {isBill && inv.status === 'approved' && <Notice tone="info" testId="inv-bill-note"><b>Bill approved through the requisition chain</b> ({inv.pr_number}{inv.category_name ? ` · ${inv.category_name}` : ''}{inv.for_department ? ` · for ${inv.for_department}` : ''}) by {inv.approved_by?.name} on {fmtDateTime(inv.approved_at)}. No PO or goods receipt applies — Finance can mark it paid.{(inv.attachments || []).length ? <> Attached: {inv.attachments.map((a) => <button key={a.file_id} className="underline decoration-dotted ml-1" onClick={() => openFile(a.file_id)} data-testid={`inv-attachment-${a.file_id}`}>{a.name}</button>)}</> : null}</Notice>}
+        {!isBill && inv.status === 'matched' && <Notice tone="success" testId="match-ok"><b>3-way match passed.</b> Quantities agree with goods received, prices are within ±{m.tolerance_pct}% of the PO, VAT matches. Finance can approve.</Notice>}
         {inv.status === 'mismatch' && <Notice tone="error" testId="match-issues"><b>{m.issues.length} matching issue(s).</b> Fix at source (extra GRN, credit note, PO amendment) and re-match, or Finance may approve with a written override.<ul className="mt-2 list-disc pl-5 space-y-0.5">{m.issues.map((i, k) => <li key={k} data-testid={`match-issue-${i.type}`}><b className="uppercase text-[11px] tracking-wide">{i.type.replace(/_/g, ' ')}</b> — {i.detail}</li>)}</ul></Notice>}
-        {inv.status === 'approved' && <Notice tone="info" testId="inv-approved-note">Approved by {inv.approved_by?.name} on {fmtDateTime(inv.approved_at)}{inv.override_note && <> — override: “{inv.override_note}”</>}. Awaiting payment.</Notice>}
+        {!isBill && inv.status === 'approved' && <Notice tone="info" testId="inv-approved-note">Approved by {inv.approved_by?.name} on {fmtDateTime(inv.approved_at)}{inv.override_note && <> — override: “{inv.override_note}”</>}. Awaiting payment.</Notice>}
         {inv.status === 'paid' && <Notice tone="success" testId="inv-paid-note">Paid on {fmtDate(inv.paid_at)} {inv.payment_ref && <>· ref <b className="num">{inv.payment_ref}</b></>} by {inv.paid_by?.name}.</Notice>}
         {inv.status === 'rejected' && <Notice tone="error">Rejected — {inv.history?.slice(-1)[0]?.note}</Notice>}
       </div>
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
-          <Card title="Lines — invoice vs PO vs GRN" pad={false} className="rise" testId="inv-lines">
+          <Card title={isBill ? 'Bill lines' : 'Lines — invoice vs PO vs GRN'} pad={false} className="rise" testId="inv-lines">
             <Table testId="inv-lines-table" rows={inv.lines} rowKey={(l) => l.line_id} cols={[
               { h: 'Description', render: (l) => <><div className="font-semibold">{l.description}</div>{issuesByLine(l.line_id).map((i, k) => <div key={k} className="text-[11.5px] text-rust mt-0.5">⚠ {i.detail}</div>)}</> },
               { h: 'Invoiced qty', right: true, render: (l) => <b>{qty(l.qty)}</b> },
-              { h: 'GRN received', right: true, render: (l) => <span className={Number(l.qty) > Number(grnReceived(l.line_id)) ? 'text-rust font-bold' : 'text-moss'}>{qty(grnReceived(l.line_id))}</span> },
+              ...(isBill ? [] : [{ h: 'GRN received', right: true, render: (l) => <span className={Number(l.qty) > Number(grnReceived(l.line_id)) ? 'text-rust font-bold' : 'text-moss'}>{qty(grnReceived(l.line_id))}</span> }]),
               { h: 'Invoice price', right: true, render: (l) => <b>{money(l.unit_price)}</b> },
-              { h: 'PO price', right: true, render: (l) => <span className={Math.abs(l.unit_price - l.po_unit_price) > 0.005 ? 'text-amber' : 'text-ink/60'}>{money(l.po_unit_price)}</span> },
+              ...(isBill ? [] : [{ h: 'PO price', right: true, render: (l) => <span className={Math.abs(l.unit_price - l.po_unit_price) > 0.005 ? 'text-amber' : 'text-ink/60'}>{money(l.po_unit_price)}</span> }]),
               { h: 'Total', right: true, render: (l) => money(l.total) },
             ]} />
             <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
               <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal</span><span className="num w-32 text-right">{money(inv.subtotal)}</span></div>
               <div className="flex justify-end gap-6"><span className="text-ink/55">VAT</span><span className="num w-32 text-right">{money(inv.vat_amount)}</span></div>
               <div className="flex justify-end gap-6 font-extrabold text-base"><span>Total</span><span className="num w-32 text-right" data-testid="inv-total">{money(inv.total)}</span></div>
-              <div className="flex justify-end gap-6 text-ink/50"><span>PO total</span><span className="num w-32 text-right">{money(inv.po?.total)}</span></div>
+              {!isBill && <div className="flex justify-end gap-6 text-ink/50"><span>PO total</span><span className="num w-32 text-right">{money(inv.po?.total)}</span></div>}
             </div>
           </Card>
-          <Card title={`Goods receipts on ${inv.po_number} · ${inv.grns?.length || 0}`} pad={false} className="rise rise-1" testId="inv-grns">
+          {!isBill && <Card title={`Goods receipts on ${inv.po_number} · ${inv.grns?.length || 0}`} pad={false} className="rise rise-1" testId="inv-grns">
             <Table testId="inv-grn-table" rows={inv.grns || []} rowKey={(g) => g.grn_id} cols={[
               { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> }, { h: 'Received', render: (g) => fmtDateTime(g.received_at) }, { h: 'By', render: (g) => g.received_by?.name },
               { h: 'Units', right: true, render: (g) => qty(g.lines.reduce((s, l) => s + l.received_qty, 0)) }, { h: 'Value', right: true, render: (g) => money(g.total_value) }]} />
-          </Card>
+          </Card>}
         </div>
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="inv-details">

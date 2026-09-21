@@ -1,60 +1,122 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Save, Send, PauseCircle, Boxes } from 'lucide-react';
-import { get, post, put } from '../api';
+import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles } from 'lucide-react';
+import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
-import { money } from '../format';
+import { money, TYPES } from '../format';
 
 const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', qty: 1, unit: 'pcs', est_unit_price: 0 });
+const TYPE_ICON = { purchase: ShoppingCart, issue: PackageOpen, bill: Receipt };
+const MAX_FILES = 6;
 
+/* pt.283 — request type · category · catalogue chips · for-department · bill · attachments */
 export default function RequisitionForm() {
   const { id } = useParams();
   const nav = useNavigate();
   const toast = useToast();
   const { me, caps } = useAuth();
   const [sp] = useSearchParams();
-  // pt.279 — prefill when opened from Stock Turn ("Raise PR" on a slow / overstocked category)
   const stockReview = sp.get('stock_category') ? { category: sp.get('stock_category'), turn: Number(sp.get('turn')) || null, goal: Number(sp.get('goal')) || null, avg_stock: Number(sp.get('avg_stock')) || null, proposal: Number(sp.get('proposal')) || null, unit: sp.get('unit') || '', from: sp.get('from') || '', to: sp.get('to') || '', status: sp.get('status') || '' } : null;
-  const [lk, setLk] = useState({ branches: [], items: [] });
+  const [lk, setLk] = useState({ branches: [], categories: [], departments: [], ho_branch: 'HO' });
+  const [catalogue, setCatalogue] = useState({});
+  const [suppliers, setSuppliers] = useState([]);
   const [holds, setHolds] = useState([]);
-  const [form, setForm] = useState({ branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal', justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()] });
+  const [form, setForm] = useState({
+    request_type: sp.get('type') || (stockReview ? 'purchase' : 'purchase'), category_id: stockReview ? 'jewellery' : '', for_department: '',
+    branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
+    justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()],
+    bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
+  });
+  const [files, setFiles] = useState([]); // {file_id, name, size, uploading?}
+  const [suggested, setSuggested] = useState(null);
   const [loading, setLoading] = useState(!!id);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const fileRef = useRef(null);
 
   useEffect(() => {
-    Promise.all([get('/api/procurement/lookups'), get('/api/procurement/items')]).then(([l, it]) => setLk({ branches: l.branches, items: it.items }));
-    if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => { setForm({ branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', lines: pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })) }); setLoading(false); }).catch((e) => { setErr(e.detail); setLoading(false); });
+    Promise.all([get('/api/procurement/lookups'), get('/api/procurement/catalogue'), get('/api/procurement/suppliers').catch(() => ({ suppliers: [] }))])
+      .then(([l, c, s]) => { setLk(l); setCatalogue(c.by_category || {}); setSuppliers(s.suppliers || []); });
+    if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => {
+      setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '',
+        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })),
+        bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
+      setFiles(pr.attachments || []);
+      setLoading(false);
+    }).catch((e) => { setErr(e.detail); setLoading(false); });
   }, [id]);
   useEffect(() => {
     if (!form.branch) { setHolds([]); return; }
     get(`/api/procurement/reorder-holds?branch=${encodeURIComponent(form.branch)}`).then((r) => setHolds(r.holds || [])).catch(() => setHolds([]));
   }, [form.branch]);
+
+  // auto-suggest the category from what the requester types (debounced) — only while no category was picked by hand
+  const typed = useMemo(() => [...form.lines.map((l) => l.description), form.justification, form.bill.description].filter(Boolean).join(' '), [form.lines, form.justification, form.bill.description]);
+  useEffect(() => {
+    if (!typed.trim()) { setSuggested(null); return; }
+    const t = setTimeout(() => get(`/api/procurement/categories/suggest?q=${encodeURIComponent(typed)}`).then((r) => setSuggested(r.category_id || null)).catch(() => {}), 350);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const effectiveCategory = form.category_id || suggested || '';
+  const category = lk.categories.find((c) => c.category_id === effectiveCategory);
   const hitHolds = holds.filter((h) => (stockReview?.category || '').toUpperCase() === h.category || form.lines.some((l) => String(l.description || '').toUpperCase().includes(h.category)));
 
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
-  const pickItem = (i, item_id) => {
-    const it = lk.items.find((x) => x.item_id === item_id);
-    setLine(i, it ? { item_id, description: it.name, unit: it.unit || 'pcs', est_unit_price: it.default_price || 0 } : { item_id: '' });
+  const addChip = (it) => setForm((f) => {
+    const blankIdx = f.lines.findIndex((l) => !String(l.description || '').trim());
+    const line = { ...blankLine(), item_id: it.item_id, description: it.name, unit: it.unit || 'pcs', est_unit_price: it.default_price || 0 };
+    const lines = blankIdx >= 0 ? f.lines.map((l, j) => (j === blankIdx ? { ...l, ...line, line_id: l.line_id } : l)) : [...f.lines, line];
+    return { ...f, lines };
+  });
+  const pickType = (t) => setForm((f) => ({ ...f, request_type: t }));
+  const pickCategory = (cid) => setForm((f) => ({ ...f, category_id: f.category_id === cid ? '' : cid, request_type: f.request_type || 'purchase' }));
+
+  const onFiles = async (list) => {
+    const arr = Array.from(list || []).slice(0, MAX_FILES - files.length);
+    for (const file of arr) {
+      const tmp = { file_id: `tmp-${Math.random()}`, name: file.name, size: file.size, uploading: true };
+      setFiles((fs) => [...fs, tmp]);
+      try {
+        const saved = await upload(id ? `/api/procurement/requisitions/${id}/attachments` : '/api/procurement/attachments', file);
+        setFiles((fs) => fs.map((x) => (x.file_id === tmp.file_id ? saved : x)));
+      } catch (e) {
+        setFiles((fs) => fs.filter((x) => x.file_id !== tmp.file_id));
+        toast(e.detail || `Could not upload ${file.name}`, 'error');
+      }
+    }
+    if (fileRef.current) fileRef.current.value = '';
   };
-  const total = form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.est_unit_price || 0), 0);
+
+  const isBill = form.request_type === 'bill';
+  const billAmt = Number(form.bill.amount_incl_vat || 0);
+  const total = isBill ? billAmt : form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.est_unit_price || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
+  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => c.key !== 'pending_category_head' || (category?.owner_ids || []).length);
+  const chainEnd = { purchase: 'Procurement raises the PO', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
 
   const save = async (submit) => {
-    setErr(''); setBusy(true);
+    setErr('');
+    if (isBill && (!form.bill.bill_no.trim() || !(billAmt > 0) || !(form.bill.supplier_id || form.bill.supplier_name.trim()))) { setErr('Bill approval needs the supplier, the bill number and the bill amount (incl. VAT).'); return; }
+    if (!isBill && !form.lines.some((l) => String(l.description || '').trim())) { setErr('Add at least one item.'); return; }
+    if (files.some((f) => f.uploading)) { setErr('Wait for the attachments to finish uploading.'); return; }
+    setBusy(true);
     try {
-      const body = { ...form, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview, lines: form.lines.map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) })) };
+      const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) }));
+      const body = { ...form, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
+        bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
+        attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id) };
       const pr = id ? await put(`/api/procurement/requisitions/${id}`, body) : await post('/api/procurement/requisitions', body);
-      toast(submit ? `${pr.number} submitted for procurement review` : `${pr.number} saved as draft`, 'success');
+      toast(submit ? `${pr.number} submitted — ${pr.stage_label || 'approvers notified'}` : `${pr.number} saved as draft`, 'success');
       nav(`/requisitions/${pr.pr_id}`);
     } catch (e) { setErr(e.detail || 'Could not save'); } finally { setBusy(false); }
   };
 
   if (loading) return <Spinner />;
+  const chips = catalogue[effectiveCategory] || [];
   return (
     <>
-      <PageHeader eyebrow="Purchase requisition" title={id ? 'Edit requisition' : 'New requisition'} sub="Describe what the store needs; procurement will source and price it." />
+      <PageHeader eyebrow="Requisition" title={id ? 'Edit requisition' : 'New requisition'} sub="Purchases, HO-store issues and bill approvals for any store or department — pick the type, tap the items, attach the paperwork." />
       {err && <div className="mb-4"><Notice tone="error" testId="pr-form-error">{err}</Notice></div>}
       {stockReview && <div className="mb-4"><Notice tone="info" testId="pr-stock-review"><span className="inline-flex items-center gap-1.5"><Boxes size={14} /> From Stock Turn · <b>{stockReview.category}</b>{stockReview.status ? ` · ${stockReview.status}` : ''}{stockReview.turn != null ? ` · turn ${stockReview.turn.toFixed(2)}× vs goal ${stockReview.goal ?? '—'}×` : ''}</span></Notice></div>}
       {hitHolds.length > 0 && (
@@ -67,38 +129,107 @@ export default function RequisitionForm() {
         </Notice></div>
       )}
       {holds.length > 0 && !hitHolds.length && <div className="mb-3 text-[12px] text-amber" data-testid="pr-hold-hint">{holds.length} categor{holds.length === 1 ? 'y is' : 'ies are'} on reorder hold at {form.branch}: {holds.map((h) => h.category).join(', ')}</div>}
+
       <div className="grid lg:grid-cols-[1fr_320px] gap-4 items-start">
         <div className="space-y-4">
-          <Card title="Request details" className="rise" testId="pr-form-details">
+          <Card title="What kind of request?" className="rise" testId="pr-form-type">
+            <div className="grid sm:grid-cols-3 gap-2">
+              {Object.entries(TYPES).map(([k, t]) => { const Icon = TYPE_ICON[k]; const on = form.request_type === k; return (
+                <button key={k} type="button" onClick={() => pickType(k)} data-testid={`pr-type-${k}`} aria-pressed={on}
+                  className={`text-left rounded-xl border p-3 transition-colors ${on ? 'border-brand bg-brand-soft/60 ring-2 ring-brand/30' : 'border-ink/10 hover:border-ink/25 bg-white'}`}>
+                  <div className={`flex items-center gap-2 font-extrabold text-[13px] ${on ? 'text-brand-deep' : 'text-ink'}`}><Icon size={16} /> {t.label}</div>
+                  <div className="text-[11.5px] text-ink/55 mt-1 leading-snug">{t.hint}</div>
+                </button>); })}
+            </div>
+          </Card>
+
+          <Card title="Category" className="rise rise-1" testId="pr-form-category" right={suggested && !form.category_id ? <span className="pill bg-moss-soft text-moss inline-flex items-center gap-1" data-testid="pr-category-suggested"><Sparkles size={12} /> suggested from your text</span> : null}>
+            <div className="flex flex-wrap gap-2">
+              {lk.categories.map((c) => { const on = effectiveCategory === c.category_id; return (
+                <button key={c.category_id} type="button" onClick={() => pickCategory(c.category_id)} data-testid={`pr-category-${c.category_id}`} aria-pressed={on}
+                  className={`pill !py-1.5 !px-3 border transition-colors ${on ? 'text-white border-transparent' : 'bg-white border-ink/10 text-ink/70 hover:border-ink/30'}`} style={on ? { backgroundColor: c.color } : undefined}>
+                  {c.name}{(c.owner_ids || []).length ? <span className={`ml-1 text-[10px] ${on ? 'opacity-80' : 'text-ink/40'}`}>· head approves</span> : null}
+                </button>); })}
+            </div>
+            {category && (category.owners || []).length > 0 && <div className="text-[12px] text-ink/55 mt-3" data-testid="pr-category-owner-note">Category Head <b>{category.owners.map((o) => o.name).join(', ')}</b> approves {category.name} requests after the Store Head.</div>}
+          </Card>
+
+          <Card title="Request details" className="rise rise-1" testId="pr-form-details">
             <div className="grid sm:grid-cols-2 gap-4">
-              <Field label="Store / deliver to"><Select value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} data-testid="pr-branch" disabled={!caps.all_branches && branches.length <= 1}>
+              <Field label={form.request_type === 'issue' ? 'Issue to store' : 'Store / deliver to'}><Select value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} data-testid="pr-branch" disabled={!caps.all_branches && branches.length <= 1}>
                 <option value="">Select store…</option>{branches.map((b) => <option key={b} value={b}>{b}</option>)}</Select></Field>
-              <Field label="Department"><Input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value.toUpperCase() })} placeholder="e.g. RETAIL, IT, MAINTENANCE" data-testid="pr-department" /></Field>
+              <Field label="For department" hint="Who will use it — leave blank for the store itself">
+                <Input list="pr-dept-list" value={form.for_department} onChange={(e) => setForm({ ...form, for_department: e.target.value.toUpperCase() })} placeholder="e.g. IT, MARKETING, HR" data-testid="pr-for-department" />
+                <datalist id="pr-dept-list">{(lk.departments || []).map((d) => <option key={d} value={d} />)}</datalist>
+              </Field>
               <Field label="Needed by"><Input type="date" value={form.needed_by} onChange={(e) => setForm({ ...form, needed_by: e.target.value })} data-testid="pr-needed-by" /></Field>
               <Field label="Priority"><Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} data-testid="pr-priority">
                 {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}</Select></Field>
             </div>
-            <Field label="Justification" className="mt-4" hint="Why is this needed? Approvers read this first."><Textarea value={form.justification} onChange={(e) => setForm({ ...form, justification: e.target.value })} data-testid="pr-justification" placeholder="e.g. Display trays for the new silver counter opening 1 July" /></Field>
+            {(lk.departments || []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-3" data-testid="pr-dept-chips">
+                {lk.departments.slice(0, 12).map((d) => <button key={d} type="button" className={`pill !py-1 border ${form.for_department === d ? 'bg-ink text-white border-ink' : 'bg-white border-ink/10 text-ink/60 hover:border-ink/30'}`} onClick={() => setForm({ ...form, for_department: form.for_department === d ? '' : d })} data-testid={`pr-dept-${d.replace(/[^A-Z0-9]+/g, '-')}`}>{d}</button>)}
+              </div>
+            )}
+            <Field label="Justification" className="mt-4" hint="Why is this needed? Approvers read this first."><Textarea value={form.justification} onChange={(e) => setForm({ ...form, justification: e.target.value })} data-testid="pr-justification" placeholder={isBill ? 'e.g. Radio campaign for the Eid promotion, approved verbally by Marketing' : 'e.g. Display trays for the new silver counter opening 1 July'} /></Field>
           </Card>
-          <Card title="Lines" className="rise rise-1" testId="pr-form-lines" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="pr-add-line"><Plus size={14} /> Add line</button>}>
+
+          {isBill && (
+            <Card title="Bill details" className="rise rise-2" testId="pr-form-bill">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field label="Supplier (registered)"><Select value={form.bill.supplier_id} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_id: e.target.value, supplier_name: suppliers.find((s) => s.supplier_id === e.target.value)?.name || form.bill.supplier_name } })} data-testid="pr-bill-supplier"><option value="">Not registered — type the name →</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
+                <Field label="Supplier / biller name"><Input value={form.bill.supplier_name} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_name: e.target.value } })} placeholder="e.g. Gulf Radio FZ LLC" data-testid="pr-bill-supplier-name" /></Field>
+                <Field label="Bill / invoice number"><Input value={form.bill.bill_no} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_no: e.target.value } })} data-testid="pr-bill-no" /></Field>
+                <Field label="Bill date"><Input type="date" value={form.bill.bill_date || ''} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_date: e.target.value } })} data-testid="pr-bill-date" /></Field>
+                <Field label="Amount incl. VAT (AED)"><Input type="number" min="0" step="any" value={form.bill.amount_incl_vat} onChange={(e) => setForm({ ...form, bill: { ...form.bill, amount_incl_vat: e.target.value } })} data-testid="pr-bill-amount" /></Field>
+                <Field label="VAT amount" hint={`Blank = worked out from the ${me?.settings?.vat_pct ?? 5}% VAT setting`}><Input type="number" min="0" step="any" value={form.bill.vat_amount} onChange={(e) => setForm({ ...form, bill: { ...form.bill, vat_amount: e.target.value } })} data-testid="pr-bill-vat" /></Field>
+                <Field label="What is the bill for?" className="sm:col-span-2"><Input value={form.bill.description} onChange={(e) => setForm({ ...form, bill: { ...form.bill, description: e.target.value } })} placeholder="e.g. 30-second radio spots, 1–15 Sept" data-testid="pr-bill-desc" /></Field>
+              </div>
+            </Card>
+          )}
+
+          <Card title={isBill ? 'Line detail (optional)' : form.request_type === 'issue' ? `Items to issue from ${lk.ho_branch || 'HO'}` : 'Items'} className="rise rise-2" testId="pr-form-lines" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="pr-add-line"><Plus size={14} /> Add line</button>}>
+            {chips.length > 0 && (
+              <div className="mb-3" data-testid="pr-catalogue-chips">
+                <div className="label">Tap to add · {category?.name}</div>
+                <div className="flex flex-wrap gap-1.5">{chips.map((it) => <button key={it.item_id} type="button" className="pill !py-1 bg-paper-2 text-ink/75 hover:bg-brand-soft hover:text-brand-deep border border-transparent" onClick={() => addChip(it)} data-testid={`pr-chip-${it.code}`}>+ {it.name}</button>)}</div>
+              </div>
+            )}
             <div className="space-y-3">
               {form.lines.map((l, i) => (
                 <div key={l.line_id} className="grid grid-cols-12 gap-2 items-end rounded-xl bg-paper/70 p-3" data-testid={`pr-line-${i}`}>
-                  <Field label="Catalogue item" className="col-span-12 sm:col-span-3"><Select value={l.item_id} onChange={(e) => pickItem(i, e.target.value)} data-testid={`pr-line-item-${i}`}><option value="">Free text</option>{lk.items.map((it) => <option key={it.item_id} value={it.item_id}>{it.code} · {it.name}</option>)}</Select></Field>
-                  <Field label="Description" className="col-span-12 sm:col-span-4"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder="What exactly is needed" data-testid={`pr-line-desc-${i}`} /></Field>
-                  <Field label="Qty" className="col-span-4 sm:col-span-1"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
+                  <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '' })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed'} data-testid={`pr-line-desc-${i}`} /></Field>
+                  <Field label="Qty" className="col-span-4 sm:col-span-2"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
                   <Field label="Unit" className="col-span-4 sm:col-span-1"><Input value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} data-testid={`pr-line-unit-${i}`} /></Field>
-                  <Field label="Est. price" className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>
-                  <div className="col-span-12 sm:col-span-1 flex justify-end"><button className="p-2 rounded-lg text-rust hover:bg-rust-soft" onClick={() => setForm((f) => ({ ...f, lines: f.lines.length > 1 ? f.lines.filter((_, j) => j !== i) : f.lines }))} data-testid={`pr-line-remove-${i}`} aria-label="Remove line"><Trash2 size={16} /></button></div>
+                  <Field label={form.request_type === 'issue' ? 'Value / unit' : 'Est. price'} className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>
+                  <div className="col-span-12 sm:col-span-1 flex justify-end"><button className="p-2 rounded-lg text-rust hover:bg-rust-soft" onClick={() => setForm((f) => ({ ...f, lines: f.lines.length > 1 ? f.lines.filter((_, j) => j !== i) : [blankLine()] }))} data-testid={`pr-line-remove-${i}`} aria-label="Remove line"><Trash2 size={16} /></button></div>
+                  {l.item_id && <div className="col-span-12 -mt-1 text-[11px] text-moss" data-testid={`pr-line-catalogue-${i}`}>✓ catalogue item</div>}
                 </div>
               ))}
             </div>
           </Card>
+
+          <Card title={`Attachments · ${files.length}`} className="rise rise-3" testId="pr-form-attachments" right={<button className="btn-ghost btn-sm" disabled={files.length >= MAX_FILES} onClick={() => fileRef.current?.click()} data-testid="pr-attach-btn"><Paperclip size={14} /> Attach bill / photo</button>}>
+            <input ref={fileRef} type="file" className="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => onFiles(e.target.files)} data-testid="pr-attach-input" />
+            {!files.length ? <div className="text-[12.5px] text-ink/50">{isBill ? 'Attach the bill (PDF or photo) — Finance needs it to pay.' : 'Optional — quotation, photo of the broken item, sample, brochure… up to 10 MB each.'}</div> : (
+              <ul className="flex flex-wrap gap-2">{files.map((f) => (
+                <li key={f.file_id} className="pill bg-paper-2 text-ink/80 !py-1.5 !pl-2.5 inline-flex items-center gap-1.5" data-testid={`pr-file-${f.file_id}`}>
+                  {/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name) ? <ImageIcon size={13} /> : <FileText size={13} />}<span className="max-w-[200px] truncate">{f.name}</span>
+                  <span className="text-ink/40 text-[10.5px]">{f.uploading ? 'uploading…' : `${Math.max(1, Math.round((f.size || 0) / 1024))} KB`}</span>
+                  {!f.uploading && !id && <button className="ml-1 rounded-full hover:bg-ink/10 p-0.5" onClick={() => setFiles((fs) => fs.filter((x) => x.file_id !== f.file_id))} aria-label="Remove" data-testid={`pr-file-remove-${f.file_id}`}><X size={12} /></button>}
+                </li>))}</ul>
+            )}
+          </Card>
         </div>
+
         <Card title="Summary" className="rise rise-2 lg:sticky lg:top-6" testId="pr-form-summary">
-          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Lines</span><span className="num font-bold">{form.lines.length}</span></div>
-          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Estimated total</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total)}</span></div>
-          <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Approval chain: {(me?.chain || []).map((c) => c.label.replace(' approval', '')).join(' → ') || 'Store Head → Budget Controller → Operations Head → Finance'} → Procurement raises the PO.</div>
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Type</span><span className="font-bold" data-testid="pr-form-type-label">{TYPES[form.request_type]?.label}</span></div>
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Category</span><span className="font-bold text-right" data-testid="pr-form-category-label">{category?.name || <span className="text-ink/40">auto from text</span>}</span></div>
+          {form.for_department && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">For</span><span className="font-bold">{form.for_department}</span></div>}
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill' : 'Lines'}</span><span className="num font-bold">{isBill ? (form.bill.bill_no || '—') : form.lines.filter((l) => String(l.description || '').trim()).length}</span></div>
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total)}</span></div>
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
+          <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>

@@ -29,7 +29,7 @@ export default function Invoices() {
           <Table testId="inv-table" rows={rows} rowKey={(i) => i.inv_id} onRow={(i) => nav(`/invoices/${i.inv_id}`)} empty={<Empty title="No invoices in this view" hint="Record invoices from a purchase order page." />} cols={[
             { h: 'Invoice', render: (i) => <><div className="num font-bold">{i.supplier_invoice_no}</div><div className="text-[11px] text-ink/45 num">{i.number}</div></> },
             { h: 'Supplier', render: (i) => <span className="font-semibold">{i.supplier_name}</span> },
-            { h: 'PO', render: (i) => <span className="num">{i.po_number}</span> },
+            { h: 'PO / source', render: (i) => i.po_number ? <span className="num">{i.po_number}</span> : <span className="pill bg-amber-soft text-amber !py-0" data-testid={`inv-source-${i.number}`}>Bill · {i.pr_number}</span> },
             { h: 'Store', key: 'branch' },
             { h: 'Invoice date', render: (i) => fmtDate(i.invoice_date) },
             { h: 'Due', render: (i) => <span className={i.due_date && i.due_date < today && ['matched', 'mismatch', 'approved'].includes(i.status) ? 'text-rust font-bold' : ''}>{fmtDate(i.due_date)}</span> },

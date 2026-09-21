@@ -61,3 +61,25 @@ export async function openPdf(path) {
   const { download_token } = await post('/api/auth/download-token', { path_prefix: '/api/procurement/' });
   window.open(`${API_BASE}${path}?_tk=${encodeURIComponent(download_token)}`, '_blank', 'noopener');
 }
+
+/* pt.283 — multipart upload (requisition attachments) */
+export async function upload(path, file) {
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  const headers = {};
+  const tok = tokenStore.get();
+  if (tok) headers['Authorization'] = `Bearer ${tok}`;
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: fd });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, (data && data.detail) ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `Upload failed (${res.status})`);
+  return data;
+}
+
+/* pt.283 — open an attachment in a new tab (download-token so the browser can fetch it directly) */
+export async function openFile(fileId, download = false) {
+  const { download_token } = await post('/api/auth/download-token', { path_prefix: '/api/procurement/' });
+  window.open(`${API_BASE}/api/procurement/files/${fileId}?_tk=${encodeURIComponent(download_token)}${download ? '&download=1' : ''}`, '_blank', 'noopener');
+}

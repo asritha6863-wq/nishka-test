@@ -36,9 +36,10 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
-STAGE_LABEL = {"pending_store_head": "Store Head approval", "pending_budget": "Budget Controller approval", "pending_operations": "Operations Head approval",
-               "pending_finance": "Finance approval", "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
+STAGES = ("pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
+STAGE_LABEL = {"pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
+               "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
+               "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
 AGING_HOURS_UAE = range(8, 21)
 _task = None
@@ -166,6 +167,14 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
     if stage == "pending_store_head":
         ids = store_head_ids(pr or {}, await branch_heads())
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_category_head":
+        ids = [str(x) for x in ((pr or {}).get("category_owner_ids") or []) if str(x)]
+        return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_issue":
+        # pt.283 — HO store issuers: named Settings issue_ids + the request's issuer_ids, plus procurement team and HR (user choice)
+        ids = [str(x) for x in {*((pr or {}).get("issuer_ids") or []), *(settings.get("issue_ids") or [])} if str(x)]
+        people = (await _contacts({"employee_id": {"$in": ids}}) if ids else []) + await procurement_team(settings) + await _contacts({"role": "hr"})
+        return list({p["employee_id"]: p for p in people}.values())
     if stage == "pending_budget":
         ids = [str(x) for x in (settings.get("budget_ids") or []) if str(x)]
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
@@ -241,9 +250,23 @@ def _html(title: str, lead: str, rows: list, cta_label: str, cta_url: str, tone:
 
 def _pr_rows(pr: dict) -> list:
     rb = pr.get("requested_by") or {}
-    return [("Requisition", pr.get("number", "")), ("Store", pr.get("branch", "")), ("Estimated total", _money(pr.get("est_total"))),
-            ("Priority", str(pr.get("priority") or "normal").title()), ("Needed by", _ddmmyyyy(pr.get("needed_by")) if pr.get("needed_by") else "—"),
-            ("Requested by", f"{rb.get('name', '')} ({rb.get('employee_id', '')})"), ("Items", _lines_brief(pr, 5) or "—")]
+    rows = [("Requisition", pr.get("number", "")), ("Type", pr.get("type_label") or {"issue": "Issue from HO store", "bill": "Bill / expense approval"}.get(pr.get("request_type") or "", "Purchase")),
+            ("Category", pr.get("category_name") or "—"), ("Store", pr.get("branch", ""))]
+    if pr.get("for_department"):
+        rows.append(("For department", pr["for_department"]))
+    if pr.get("bill"):
+        b = pr["bill"]
+        rows += [("Bill", f"{b.get('bill_no', '')} · {b.get('supplier_name', '')}"), ("Bill amount", _money(b.get("amount_incl_vat")))]
+    rows += [("Estimated total", _money(pr.get("est_total"))),
+             ("Priority", str(pr.get("priority") or "normal").title()), ("Needed by", _ddmmyyyy(pr.get("needed_by")) if pr.get("needed_by") else "—"),
+             ("Requested by", f"{rb.get('name', '')} ({rb.get('employee_id', '')})"), ("Items", _lines_brief(pr, 5) or "—")]
+    if pr.get("attachments"):
+        rows.append(("Attachments", f"{len(pr['attachments'])} file(s)"))
+    return rows
+
+
+def _type_tag(pr: dict) -> str:
+    return {"issue": "📤 Issue from HO", "bill": "🧾 Bill approval"}.get(pr.get("request_type") or "", "🛒 Purchase")
 
 
 def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) -> tuple:
@@ -251,7 +274,8 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     label = STAGE_LABEL.get(stage, stage)
     via = f"Forwarded by {actor.get('name')}" if reason == "forwarded" and actor else ("Re-submitted after changes" if reason == "resubmitted" else f"Submitted by {rb.get('name')}")
     # single line — WhatsApp template variables must not contain newlines (see whatsapp_engati._sanitize_template_text)
-    wa = (f"🛒 Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
+    wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
+          + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
           + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
@@ -274,6 +298,11 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -
         head, lead, tone = f"↩️ {num} returned for changes by {who}", f"Requested change{q or ''}. Edit the draft and re-submit.", "#B45309"
     elif event == "po_issued":
         head, lead, tone = f"📦 Purchase order {pr.get('po_number') or ''} issued for {num}", f"Supplier: {note or '—'}. Goods will be received against this PO at {pr.get('branch')}.", "#16A34A"
+    elif event == "bill_approved":
+        b = pr.get("bill") or {}
+        head, lead, tone = f"🧾 Bill {b.get('bill_no') or ''} approved · {num}", f"Finance approved the {b.get('supplier_name') or ''} bill ({_money(b.get('amount_incl_vat') or pr.get('est_total'))}). It is now in Invoices as {pr.get('inv_number') or 'an approved invoice'}, ready for payment.", "#16A34A"
+    elif event == "issued":
+        head, lead, tone = f"📤 {num} issued by {who}", f"The HO store has issued your request for {pr.get('branch')}{q}. Collect / receive the items at the store.", "#16A34A"
     else:
         head, lead, tone = f"{num} updated", event.replace("_", " "), "#C04365"
     wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"

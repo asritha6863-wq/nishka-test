@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight } from 'lucide-react';
-import { get, post } from '../api';
+import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink } from 'lucide-react';
+import { get, post, upload, openFile } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES } from '../format';
+import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, typeOf } from '../format';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
   requester_approved_final: 'Requester told: fully approved', requester_rejected: 'Requester told: rejected', requester_returned: 'Requester told: returned',
-  requester_po_issued: 'Requester told: PO issued', aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
+  requester_po_issued: 'Requester told: PO issued', requester_bill_approved: 'Requester told: bill approved', requester_issued: 'Requester told: issued by HO store',
+  aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
 
@@ -43,6 +44,8 @@ export default function RequisitionDetail() {
   const [quote, setQuote] = useState({ supplier_id: '', quote_ref: '', quote_date: '', valid_until: '', delivery_days: '', payment_terms: '', notes: '', lines: {} });
   const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '' });
   const [compare, setCompare] = useState(null);
+  const [issue, setIssue] = useState({ note: '', post_stock: true });
+  const fileRef = useRef(null);
 
   useEffect(() => { if (modal === 'quote' || modal === 'convert') get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers)); }, [modal]);
   useEffect(() => { if (pr?.quotations?.length) get(`/api/procurement/requisitions/${id}/quotations/compare`).then(setCompare).catch(() => {}); else setCompare(null); }, [pr, id]);
@@ -52,32 +55,50 @@ export default function RequisitionDetail() {
     try { await post(path, body); toast(ok, 'success'); setModal(null); setNote(''); await reload(); }
     catch (e) { toast(e.detail || 'Action failed', 'error'); } finally { setBusy(false); }
   };
+  const attach = async (list) => {
+    for (const file of Array.from(list || [])) {
+      try { await upload(`/api/procurement/requisitions/${id}/attachments`, file); toast(`${file.name} attached`, 'success'); }
+      catch (e) { toast(e.detail || `Could not upload ${file.name}`, 'error'); }
+    }
+    if (fileRef.current) fileRef.current.value = '';
+    await reload();
+  };
 
   if (loading) return <Spinner />;
   if (!pr) return <Notice tone="error">Requisition not found.</Notice>;
+  const rtype = pr.request_type || 'purchase';
+  const isBill = rtype === 'bill';
+  const isIssue = rtype === 'issue';
   const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (caps.procurement || caps.admin));
-  const canQuote = caps.procurement && [...OPEN_STAGES, 'approved'].includes(pr.status);
-  const canConvert = caps.procurement && pr.status === 'approved';
+  const canQuote = !isBill && !isIssue && caps.procurement && [...OPEN_STAGES, 'approved'].includes(pr.status);
+  const canConvert = !isBill && !isIssue && caps.procurement && pr.status === 'approved';
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
+  const canAttach = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance);
+  const atIssue = pr.status === 'pending_issue' && pr.can_act;
 
   return (
     <>
-      <PageHeader eyebrow={`Requisition · ${pr.branch}`} title={<span className="num">{pr.number}</span>} sub={<Chain pr={pr} />}
+      <PageHeader eyebrow={<span className="inline-flex items-center gap-2">Requisition · {pr.branch} <span className={`pill ${typeOf(rtype).cls}`} data-testid="pr-type-badge">{typeOf(rtype).label}</span>{pr.category_name && <span className="pill bg-paper-2 text-ink/70" data-testid="pr-category-badge">{pr.category_name}</span>}</span>} title={<span className="num">{pr.number}</span>} sub={<Chain pr={pr} />}
         actions={<>
-          {pr.status === 'draft' && pr.is_owner && <button className="btn-primary" onClick={() => act(`/api/procurement/requisitions/${id}/submit`, {}, 'Submitted for procurement review')} data-testid="pr-submit-btn"><Send size={15} /> Submit</button>}
+          {pr.status === 'draft' && pr.is_owner && <button className="btn-primary" onClick={() => act(`/api/procurement/requisitions/${id}/submit`, {}, 'Submitted for approval')} data-testid="pr-submit-btn"><Send size={15} /> Submit</button>}
           {editable && <button className="btn-ghost" onClick={() => nav(`/requisitions/${id}/edit`)} data-testid="pr-edit-btn"><Pencil size={15} /> Edit</button>}
+          {atIssue && <button className="btn-success" onClick={() => setModal('issue')} data-testid="pr-issue-btn"><PackageCheck size={15} /> Mark issued</button>}
           {pr.can_act && <>
-            <button className="btn-success" onClick={() => setModal('approve')} data-testid="pr-approve-btn"><Check size={15} /> Approve</button>
+            {!atIssue && <button className="btn-success" onClick={() => setModal('approve')} data-testid="pr-approve-btn"><Check size={15} /> Approve</button>}
             <button className="btn-ghost" onClick={() => setModal('return')} data-testid="pr-return-btn"><Undo2 size={15} /> Return</button>
             <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
           </>}
           {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, l.est_unit_price || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
           {canConvert && <button className="btn-dark" onClick={() => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); }} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
           {pr.po_id && <button className="btn-dark" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-open-po-btn"><FileText size={15} /> Open {pr.po_number}</button>}
+          {pr.inv_id && <button className="btn-dark" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-open-invoice-btn"><Receipt size={15} /> Open {pr.inv_number}</button>}
+          {canAttach && <><input ref={fileRef} type="file" className="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => attach(e.target.files)} data-testid="pr-attach-input" /><button className="btn-ghost" onClick={() => fileRef.current?.click()} data-testid="pr-attach-btn"><Paperclip size={15} /> Attach</button></>}
           {canCancel && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="pr-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</Notice></div>}
+      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">{atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
+      {pr.status === 'invoice_created' && <div className="mb-4"><Notice tone="success" testId="pr-bill-approved-note">Bill approved — <b>{pr.inv_number}</b> is in Invoices as an approved invoice, ready for Finance to mark paid.{pr.invoice?.status === 'paid' ? ' Already paid.' : ''}</Notice></div>}
+      {pr.status === 'issued' && <div className="mb-4"><Notice tone="success" testId="pr-issued-note">Issued by <b>{pr.issued_by?.name}</b> on {fmtDateTime(pr.issued_at)}{(pr.stock_movements || []).length ? ` · ${pr.stock_movements.length / 2} catalogue item(s) transferred to ${pr.branch}` : ''}.</Notice></div>}
       {pr.is_aging && <div className="mb-4"><Notice tone="warn" testId="pr-aging-notice">⏳ Waiting <b>{pr.aging_days} working days</b> at {pr.stage_label} (since {fmtDateTime(pr.stage_since)}).{pr.aging_alerted ? ' The approver(s) have been reminded.' : ' A reminder will go to the approver(s) on the next hourly check.'}</Notice></div>}
       {pr.status === 'draft' && pr.approvals.some((a) => a.action === 'returned') && <div className="mb-4"><Notice tone="warn" testId="pr-returned-note">Returned by {pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].by.name}: “{pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].note}”. Edit and re-submit.</Notice></div>}
       {(pr.reorder_hold_warnings || []).length > 0 && <div className="mb-4"><Notice tone="warn" testId="pr-hold-flag"><b>Reorders on hold</b> at {pr.branch} for {pr.reorder_hold_warnings.map((w) => <span key={w.hold_id} data-testid={`pr-hold-flag-${w.category}`}><b>{w.category}</b>{w.note ? ` — “${w.note}”` : ''} ({w.by_name})</span>).reduce((acc, x, i) => (i ? [...acc, '; ', x] : [x]), [])}. Procurement flagged this category from Stock Turn — check before approving.</Notice></div>}
@@ -85,18 +106,40 @@ export default function RequisitionDetail() {
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
-          <Card title="Lines" pad={false} className="rise" testId="pr-lines">
+          {isBill && pr.bill && (
+            <Card title="Bill to approve" className="rise" testId="pr-bill">
+              <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-[13px]">
+                {[['Supplier / biller', pr.bill.supplier_name], ['Bill number', <span className="num">{pr.bill.bill_no}</span>], ['Bill date', fmtDate(pr.bill.bill_date)], ['For', pr.bill.description || '—'],
+                  ['Amount incl. VAT', <b className="num" data-testid="pr-bill-amount">{money(pr.bill.amount_incl_vat)}</b>], ['VAT', <span className="num">{money(pr.bill.vat_amount)}</span>]].map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-3 border-b border-ink/[0.05] py-1"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
+              </dl>
+              {pr.invoice && <div className="mt-3 text-[12.5px] text-ink/60">Invoice <button className="num underline decoration-dotted font-bold text-ink" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-bill-invoice-link">{pr.inv_number}</button> · <Badge status={pr.invoice.status} /></div>}
+            </Card>
+          )}
+          <Card title={isBill ? 'Line detail' : isIssue ? `Items to issue → ${pr.branch}` : 'Lines'} pad={false} className="rise" testId="pr-lines">
             <Table testId="pr-lines-table" rows={pr.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
-              { h: 'Description', render: (l) => <span className="font-semibold">{l.description}</span> },
+              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}</> },
               { h: 'Qty', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
-              { h: 'Unit price', right: true, render: (l) => money(l.est_unit_price) },
+              { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => money(l.est_unit_price) },
               { h: 'Total', right: true, render: (l) => <b>{money(l.est_total)}</b> },
             ]} />
-            <div className="flex justify-end px-4 py-3 border-t border-ink/[0.06] text-[13px]"><span className="text-ink/55 mr-4">Estimated total</span><span className="num font-extrabold text-lg" data-testid="pr-total">{money(pr.est_total)}</span></div>
+            <div className="flex justify-end px-4 py-3 border-t border-ink/[0.06] text-[13px]"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{money(pr.est_total)}</span></div>
           </Card>
 
-          <Card title={`Quotations · ${pr.quotations.length}`} className="rise rise-1" testId="pr-quotations">
+          <Card title={`Attachments · ${(pr.attachments || []).length}`} className="rise rise-1" testId="pr-attachments">
+            {!(pr.attachments || []).length ? <div className="text-[13px] text-ink/50">{isBill ? 'No bill attached yet — use Attach to add the PDF or photo.' : 'No files attached.'}</div> : (
+              <ul className="flex flex-wrap gap-2">{pr.attachments.map((a) => (
+                <li key={a.file_id}>
+                  <button className="pill bg-paper-2 text-ink/80 !py-1.5 !pl-2.5 inline-flex items-center gap-1.5 hover:bg-brand-soft hover:text-brand-deep" onClick={() => openFile(a.file_id)} data-testid={`pr-attachment-${a.file_id}`} title={`Uploaded by ${a.uploaded_by?.name || ''} · ${fmtDateTime(a.at)}`}>
+                    {/\.(jpe?g|png|webp|heic|heif)$/i.test(a.name) ? <ImageIcon size={13} /> : <FileText size={13} />}<span className="max-w-[240px] truncate">{a.name}</span>
+                    <span className="text-ink/40 text-[10.5px]">{Math.max(1, Math.round((a.size || 0) / 1024))} KB</span><ExternalLink size={11} className="opacity-50" />
+                  </button>
+                </li>))}</ul>
+            )}
+          </Card>
+
+          {!isBill && !isIssue && <Card title={`Quotations · ${pr.quotations.length}`} className="rise rise-1" testId="pr-quotations">
             {!pr.quotations.length ? <Empty title="No quotations recorded" hint={caps.procurement ? 'Record at least two supplier quotes to compare before approving.' : 'Procurement will attach supplier quotations here.'} /> : (
               <>
                 <div className="overflow-x-auto">
@@ -119,7 +162,7 @@ export default function RequisitionDetail() {
                 {pr.selected_supplier_name && <div className="mt-3 text-[12.5px] text-ink/60">Selected supplier: <b className="text-ink">{pr.selected_supplier_name}</b> — requisition lines were re-priced from this quote.</div>}
               </>
             )}
-          </Card>
+          </Card>}
 
           <Card title="Approval history" className="rise rise-2" testId="pr-approvals">
             {!pr.approvals.length ? <div className="text-[13px] text-ink/50">No decisions yet.</div> : (
@@ -135,7 +178,7 @@ export default function RequisitionDetail() {
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="pr-details">
             <dl className="text-[13px] space-y-2.5">
-              {[['Status', <Badge status={pr.status} />], ['Requested by', pr.requested_by.name], ['Department', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
+              {[['Status', <Badge status={pr.status} />], ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}</span>], ['Requested by', pr.requested_by.name], ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
             </dl>
             {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}
@@ -168,6 +211,16 @@ export default function RequisitionDetail() {
           <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className={modal === 'approve' ? 'btn-success' : 'btn-danger'} disabled={busy || (modal !== 'approve' && !note.trim())} data-testid="pr-action-confirm"
             onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled' }[modal])}>Confirm</button>
+        </div>
+      </Modal>
+
+      <Modal open={modal === 'issue'} onClose={() => setModal(null)} width="max-w-md" title={`Mark ${pr.number} as issued`} testId="pr-issue-modal">
+        <Notice tone="info">Confirms the HO store handed the items over to <b>{pr.branch}</b>. The requester is notified and the request closes as <b>Issued</b>.</Notice>
+        <Field label="Note (optional)" className="mt-3"><Textarea value={issue.note} onChange={(e) => setIssue({ ...issue, note: e.target.value })} placeholder="e.g. sent with the Tuesday van" data-testid="pr-issue-note" autoFocus /></Field>
+        <label className="flex items-center gap-2 text-[13px] font-semibold mt-3"><input type="checkbox" checked={issue.post_stock} onChange={(e) => setIssue({ ...issue, post_stock: e.target.checked })} data-testid="pr-issue-post-stock" /> Post stock transfer for catalogue items ({pr.lines.filter((l) => l.item_id).length} of {pr.lines.length} lines)</label>
+        <div className="flex justify-end gap-2 mt-4">
+          <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-success" disabled={busy} data-testid="pr-issue-confirm" onClick={() => act(`/api/procurement/requisitions/${id}/issue`, issue, `${pr.number} marked as issued`)}><PackageCheck size={15} /> Mark issued</button>
         </div>
       </Modal>
 
