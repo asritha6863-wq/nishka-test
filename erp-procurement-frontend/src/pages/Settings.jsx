@@ -54,14 +54,14 @@ function CategoriesCard({ users, canManage }) {
   );
 }
 
-function People({ label, ids, onChange, users, disabled, testId, hint }) {
+function People({ label, ids, onChange, users, disabled, testId, hint, empty }) {
   const [pick, setPick] = useState('');
   const byId = useMemo(() => Object.fromEntries(users.map((u) => [u.employee_id, u])), [users]);
   return (
     <div data-testid={testId}>
       <div className="label">{label}</div>
       <div className="flex flex-wrap gap-2 mb-2 min-h-[32px]">
-        {!ids.length && <span className="text-[12.5px] text-ink/45 italic">Nobody assigned — SuperAdmin and COOs act by default.</span>}
+        {!ids.length && <span className="text-[12.5px] text-ink/45 italic" data-testid={`${testId}-empty`}>{empty || 'Nobody assigned — SuperAdmin and COOs act by default.'}</span>}
         {ids.map((id) => (
           <span key={id} className="pill bg-ink text-white !py-1 !pl-3" data-testid={`${testId}-chip-${id}`}>{byId[id]?.name || id} <span className="opacity-60 num">{id}</span>
             {!disabled && <button onClick={() => onChange(ids.filter((x) => x !== id))} className="ml-1 rounded-full hover:bg-white/20 p-0.5" aria-label="Remove"><X size={12} /></button>}</span>
@@ -119,7 +119,7 @@ export default function Settings() {
             <People label="Operations Head(s)" ids={form.operations_ids} onChange={(v) => setForm({ ...form, operations_ids: v })} users={users} disabled={ro} testId="settings-operations" hint="Defaults to the COO role when empty." />
             <People label="Finance approvers" ids={form.finance_ids} onChange={(v) => setForm({ ...form, finance_ids: v })} users={users} disabled={ro} testId="settings-finance" hint="HODs of a FINANCE / ACCOUNTS department are also finance approvers." />
             <People label="Procurement team" ids={form.procurement_ids} onChange={(v) => setForm({ ...form, procurement_ids: v })} users={users} disabled={ro} testId="settings-procurement" hint="Raise POs, record quotations, manage suppliers. Anyone in a PROCUREMENT / PURCHASE department is also treated as procurement." />
-            <People label="HO store issuers (Issue-from-HO requests)" ids={form.issue_ids} onChange={(v) => setForm({ ...form, issue_ids: v })} users={users} disabled={ro} testId="settings-issuers" hint="Named store-keepers get the 'please issue' alerts (together with the category / dept head). When nobody is named, the procurement team and HR are alerted instead. Admins and procurement can always mark issued in an emergency." />
+            <People label="HO store issuers (Issue-from-HO requests)" ids={form.issue_ids} onChange={(v) => setForm({ ...form, issue_ids: v })} users={users} disabled={ro} testId="settings-issuers" empty="Nobody named yet — 'please issue' alerts fall back to the procurement team and HR." hint="Named store-keepers get the 'please issue' alerts (together with the category / dept head). When nobody is named, the procurement team and HR are alerted instead. Admins and procurement can always mark issued in an emergency." />
             <div className="grid sm:grid-cols-2 gap-4 items-end">
               <Field label="HO store branch" hint="Stock for issued catalogue items moves from this branch to the requesting store"><Input value={form.ho_branch} onChange={(e) => setForm({ ...form, ho_branch: e.target.value.toUpperCase() })} disabled={ro} data-testid="settings-ho-branch" /></Field>
               <label className="flex items-center gap-2 text-[13px] font-semibold mb-6"><input type="checkbox" checked={form.bills_skip_operations} onChange={(e) => setForm({ ...form, bills_skip_operations: e.target.checked })} disabled={ro} data-testid="settings-bills-skip-ops" /> Bills skip the Operations Head step</label>
