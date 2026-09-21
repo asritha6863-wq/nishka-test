@@ -17,7 +17,7 @@ export function SpendCard() {
   const [open, setOpen] = useState(null);
   const { data, loading } = useAsync(() => get(`/api/procurement/spend?month=${month}`), [month]);
   const d = data || {};
-  const max = Math.max(...(d.by_category || []).map((c) => c.value), 1);
+  const max = Math.max(...(d.by_category || []).map((c) => Math.max(c.value, c.budget || 0)), 1);
   const delta = d.prev_total ? ((d.total - d.prev_total) / d.prev_total) * 100 : null;
   const go = (c, dept) => nav(`/requisitions?tab=all&month=${month}&category=${c.category_id}${dept ? `&dept=${encodeURIComponent(dept)}` : ''}`);
   return (
@@ -33,6 +33,7 @@ export function SpendCard() {
             <div><div className="label !mb-0">Approved this month</div><div className="num text-2xl font-extrabold" data-testid="spend-total">{money(d.total)}</div></div>
             <div className="text-[12px] text-ink/55 pb-1" data-testid="spend-compare">{d.count || 0} request(s){delta != null ? <> · <span className={delta > 0 ? 'text-rust font-bold' : 'text-moss font-bold'}>{delta > 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(0)}%</span> vs {monthLabel(d.prev_month || shift(month, -1))} ({money(d.prev_total)})</> : d.prev_total === 0 ? <> · nothing approved in {monthLabel(d.prev_month || shift(month, -1))}</> : null}</div>
             {d.in_approval?.n > 0 && <div className="text-[12px] text-amber pb-1" data-testid="spend-in-approval">{money(d.in_approval.value)} in {d.in_approval.n} request(s) still in the approval chain</div>}
+            {d.total_budget > 0 && <div className={`text-[12px] pb-1 ${d.over_count ? 'text-rust font-bold' : 'text-ink/55'}`} data-testid="spend-budget-total">{money(d.total)} of {money(d.total_budget)} budget ({d.budget_pct}%){d.over_count ? ` · ${d.over_count} categor${d.over_count > 1 ? 'ies' : 'y'} over` : ''}</div>}
           </div>
           {!(d.by_category || []).length ? <Empty title={`Nothing approved in ${monthLabel(month)}`} hint="Purchase and bill requests appear here once Finance gives the final approval." /> : (
             <ul className="space-y-1.5" data-testid="spend-categories">
@@ -42,9 +43,12 @@ export function SpendCard() {
                     <ChevronDown size={14} className={`text-ink/40 transition-transform ${open === c.category_id ? '' : '-rotate-90'}`} />
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-3 text-[13px]"><span className="font-bold truncate">{c.name}</span><span className="num font-extrabold" data-testid={`spend-cat-value-${c.category_id}`}>{money(c.value)}</span></div>
-                      <div className="h-1.5 rounded-full bg-ink/[0.06] mt-1 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${Math.max(3, (c.value / max) * 100)}%`, backgroundColor: c.color }} /></div>
-                      <div className="text-[11px] text-ink/45 mt-0.5">{c.n} request(s){c.bills ? ` · bills ${money(c.bills)}` : ''} · {c.departments.length} department(s)</div>
+                      <div className="flex items-center justify-between gap-3 text-[13px]"><span className="font-bold truncate">{c.name}{c.over && <span className="pill bg-rust-soft text-rust ml-2 !py-0" data-testid={`spend-cat-over-${c.category_id}`}>over budget</span>}</span><span className="num font-extrabold" data-testid={`spend-cat-value-${c.category_id}`}>{money(c.value)}{c.budget ? <span className="text-ink/40 font-semibold text-[11px]"> / {money(c.budget).replace('AED ', '')}</span> : null}</span></div>
+                      <div className="relative h-1.5 rounded-full bg-ink/[0.06] mt-1 overflow-hidden">
+                        {c.budget ? <div className="absolute inset-y-0 left-0 rounded-full bg-ink/[0.08]" style={{ width: `${Math.max(3, (c.budget / max) * 100)}%` }} /> : null}
+                        <div className="absolute inset-y-0 left-0 h-full rounded-full" style={{ width: `${Math.max(3, (c.value / max) * 100)}%`, backgroundColor: c.over ? '#B42318' : c.color }} />
+                      </div>
+                      <div className="text-[11px] text-ink/45 mt-0.5">{c.n} request(s){c.bills ? ` · bills ${money(c.bills)}` : ''} · {c.departments.length} department(s){c.budget ? <span className={c.over ? 'text-rust font-bold' : ''} data-testid={`spend-cat-budget-${c.category_id}`}> · {c.over ? `over by ${money(c.value - c.budget)}` : `${money(c.remaining)} left (${c.pct}%)`}</span> : null}</div>
                     </div>
                     <button className="btn-ghost btn-sm !px-2" onClick={(e) => { e.stopPropagation(); go(c); }} title="Open these requests" data-testid={`spend-cat-open-${c.category_id}`}><ArrowUpRight size={14} /></button>
                   </div>

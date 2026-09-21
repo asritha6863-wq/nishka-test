@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles, ScanLine } from 'lucide-react';
+import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles, ScanLine, Repeat, Wallet } from 'lucide-react';
 import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
@@ -24,11 +24,15 @@ export default function RequisitionForm() {
   const [holds, setHolds] = useState([]);
   const [scan, setScan] = useState({ busy: false, result: null }); // pt.284 — bill photo scan
   const scanRef = useRef(null);
+  const [recurringDue, setRecurringDue] = useState([]); // pt.285 — my monthly bills not raised yet this month
+  const [budgets, setBudgets] = useState(null); // pt.285 — {rows} when the user may see budgets
+  const [repeatOf, setRepeatOf] = useState(null);
   const [form, setForm] = useState({
     request_type: sp.get('type') || (stockReview ? 'purchase' : 'purchase'), category_id: stockReview ? 'jewellery' : '', for_department: '',
     branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
     justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()],
     bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
+    recurring: false,
   });
   const [files, setFiles] = useState([]); // {file_id, name, size, uploading?}
   const [suggested, setSuggested] = useState(null);
@@ -37,11 +41,26 @@ export default function RequisitionForm() {
   const [err, setErr] = useState('');
   const fileRef = useRef(null);
 
+  const applyTemplate = (t) => {
+    setForm((f) => ({ ...f, request_type: 'bill', category_id: t.category_id || f.category_id, for_department: t.for_department || '', branch: (t.branch || f.branch || '').toUpperCase(), priority: t.priority || 'normal',
+      justification: t.justification || f.justification, recurring: true,
+      bill: { supplier_id: t.supplier_id || '', supplier_name: t.supplier_name || '', bill_no: '', bill_date: '', amount_incl_vat: t.amount_incl_vat ?? '', vat_amount: t.vat_amount ?? '', description: t.description || '' } }));
+    setRepeatOf(t);
+    toast(`Pre-filled from ${t.number} (${t.supplier_name}) — add this month's bill number, date and attach the bill.`, 'success');
+  };
   useEffect(() => {
     Promise.all([get('/api/procurement/lookups'), get('/api/procurement/catalogue'), get('/api/procurement/suppliers').catch(() => ({ suppliers: [] }))])
       .then(([l, c, s]) => { setLk(l); setCatalogue(c.by_category || {}); setSuppliers(s.suppliers || []); });
+    if (!id) {
+      get('/api/procurement/recurring-bills').then((r) => {
+        setRecurringDue(r.due || []);
+        const rep = sp.get('repeat');
+        if (rep) { const t = (r.templates || []).find((x) => x.template_id === rep); if (t) applyTemplate(t); }
+      }).catch(() => {});
+      get('/api/procurement/budgets').then(setBudgets).catch(() => setBudgets(null));
+    }
     if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => {
-      setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '',
+      setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
         lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })),
         bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
       setFiles(pr.attachments || []);
@@ -99,6 +118,14 @@ export default function RequisitionForm() {
   const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
   const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'Procurement raises the PO', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
+  // pt.285 — budget headroom for the chosen category (only for people allowed to see budgets)
+  const budgetRow = budgets?.rows?.find((r) => r.category_id === effectiveCategory);
+  const budgetInfo = budgetRow && (budgetRow.amount || budgetRow.branches?.[form.branch]) && form.request_type !== 'issue' ? (() => {
+    const out = [];
+    if (budgetRow.amount) out.push({ label: 'company', budget: budgetRow.amount, spent: budgetRow.spent });
+    if (budgetRow.branches?.[form.branch]) out.push({ label: form.branch, budget: budgetRow.branches[form.branch], spent: budgetRow.spent_branches?.[form.branch] || 0 });
+    return out.map((l) => ({ ...l, after: l.spent + total, over: l.spent + total > l.budget + 0.005 }));
+  })() : null;
 
   // pt.284 — apply a bill scan: fill the bill block (and match a registered supplier), keep the file as an attachment
   const applyScan = (r) => {
@@ -136,7 +163,7 @@ export default function RequisitionForm() {
     setBusy(true);
     try {
       const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) }));
-      const body = { ...form, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
+      const body = { ...form, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
         attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id) };
       const pr = id ? await put(`/api/procurement/requisitions/${id}`, body) : await post('/api/procurement/requisitions', body);
@@ -163,6 +190,16 @@ export default function RequisitionForm() {
       )}
       {holds.length > 0 && !hitHolds.length && <div className="mb-3 text-[12px] text-amber" data-testid="pr-hold-hint">{holds.length} categor{holds.length === 1 ? 'y is' : 'ies are'} on reorder hold at {form.branch}: {holds.map((h) => h.category).join(', ')}</div>}
 
+      {!id && recurringDue.length > 0 && !repeatOf && (
+        <div className="mb-4"><Card title={`Your monthly bills · ${recurringDue.length} not raised yet this month`} className="rise" testId="pr-recurring-chips">
+          <div className="flex flex-wrap gap-2">{recurringDue.map((t) => (
+            <button key={t.template_id} type="button" className="pill !py-1.5 !px-3 bg-sky-soft text-sky hover:bg-sky hover:text-white inline-flex items-center gap-1.5" onClick={() => applyTemplate(t)} data-testid={`pr-repeat-${t.template_id}`}>
+              <Repeat size={12} /> {t.supplier_name} · {money(t.amount_incl_vat)}<span className="opacity-70 text-[10.5px]">last {t.number}</span>
+            </button>))}</div>
+          <div className="text-[11.5px] text-ink/50 mt-2">One tap pre-fills supplier, amount, category and department — add the new bill number, date and attach the bill.</div>
+        </Card></div>
+      )}
+      {repeatOf && <div className="mb-4"><Notice tone="info" testId="pr-repeat-note"><span className="inline-flex items-center gap-1.5"><Repeat size={14} /> Repeating <b>{repeatOf.number}</b> ({repeatOf.supplier_name}, {money(repeatOf.amount_incl_vat)}) — last bill {repeatOf.last_bill_no || '—'}{repeatOf.last_bill_date ? ` dated ${repeatOf.last_bill_date.split('-').reverse().join('/')}` : ''}. Enter this month's bill number and date.</span></Notice></div>}
       <div className="grid lg:grid-cols-[1fr_320px] gap-4 items-start">
         <div className="space-y-4">
           <Card title="What kind of request?" className="rise" testId="pr-form-type">
@@ -185,6 +222,12 @@ export default function RequisitionForm() {
                 </button>); })}
             </div>
             {category && (category.owners || []).length > 0 && <div className="text-[12px] text-ink/55 mt-3" data-testid="pr-category-owner-note">Category Head <b>{category.owners.map((o) => o.name).join(', ')}</b> approves {category.name} requests after the Store Head.</div>}
+            {budgetInfo && (
+              <div className={`mt-3 rounded-xl px-3 py-2 text-[12px] ${budgetInfo.some((l) => l.over) ? 'bg-rust-soft text-rust' : 'bg-moss-soft text-moss'}`} data-testid="pr-budget-hint">
+                <span className="inline-flex items-center gap-1.5 font-bold"><Wallet size={13} /> {budgets.month.slice(5)}/{budgets.month.slice(0, 4)} budget · {category?.name}</span>
+                {budgetInfo.map((l) => <div key={l.label} data-testid={`pr-budget-hint-${l.label === 'company' ? 'company' : 'store'}`}>{l.label}: {money(l.spent)} approved of {money(l.budget)}{total > 0 ? <> → <b>{money(l.after)}</b> with this request{l.over ? ' — over budget, Finance will need an override note' : ''}</> : null}</div>)}
+              </div>
+            )}
           </Card>
 
           <Card title="Request details" className="rise rise-1" testId="pr-form-details">
@@ -223,6 +266,10 @@ export default function RequisitionForm() {
                 <Field label="VAT amount" hint={`Blank = worked out from the ${me?.settings?.vat_pct ?? 5}% VAT setting`}><Input type="number" min="0" step="any" value={form.bill.vat_amount} onChange={(e) => setForm({ ...form, bill: { ...form.bill, vat_amount: e.target.value } })} data-testid="pr-bill-vat" /></Field>
                 <Field label="What is the bill for?" className="sm:col-span-2"><Input value={form.bill.description} onChange={(e) => setForm({ ...form, bill: { ...form.bill, description: e.target.value } })} placeholder="e.g. 30-second radio spots, 1–15 Sept" data-testid="pr-bill-desc" /></Field>
               </div>
+              <label className="flex items-start gap-2 mt-4 text-[13px] font-semibold cursor-pointer" data-testid="pr-recurring-label">
+                <input type="checkbox" className="mt-0.5" checked={!!form.recurring} onChange={(e) => setForm({ ...form, recurring: e.target.checked })} data-testid="pr-recurring" />
+                <span><span className="inline-flex items-center gap-1.5"><Repeat size={13} /> Repeats monthly</span><span className="block text-[11.5px] text-ink/50 font-normal">Next month you'll get a one-tap "repeat" chip here (and a reminder on the 1st) with supplier, amount, category and department pre-filled.</span></span>
+              </label>
             </Card>
           )}
 
@@ -268,6 +315,7 @@ export default function RequisitionForm() {
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill' : 'Lines'}</span><span className="num font-bold">{isBill ? (form.bill.bill_no || '—') : form.lines.filter((l) => String(l.description || '').trim()).length}</span></div>
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total)}</span></div>
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
+          {isBill && form.recurring && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Repeats</span><span className="font-bold text-sky" data-testid="pr-form-recurring-label">🔁 monthly</span></div>}
           <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>

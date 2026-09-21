@@ -4,6 +4,7 @@ import { get, put, post } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useAsync, Modal } from '../ui';
 import { TYPES } from '../format';
+import { BudgetsCard } from '../BudgetsCard';
 
 /* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
 function CategoriesCard({ users, canManage }) {
@@ -79,9 +80,10 @@ export default function Settings() {
   const { caps, refreshMe } = useAuth();
   const { data, loading } = useAsync(() => get('/api/procurement/settings'), []);
   const [users, setUsers] = useState([]);
+  const [branches, setBranches] = useState([]);
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { get('/api/procurement/lookups').then((l) => setUsers(l.users)); }, []);
+  useEffect(() => { get('/api/procurement/lookups').then((l) => { setUsers(l.users); setBranches(l.branches || []); }); }, []);
   useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
   const ro = !caps.admin;
   const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
@@ -128,6 +130,7 @@ export default function Settings() {
         </Card>
         <div className="space-y-4">
           <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
+          <BudgetsCard branches={branches} />
           <Card title="Tax & matching" className="rise rise-1" testId="settings-tax">
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="VAT %" hint="Applied to quotations and purchase orders"><Input type="number" step="any" value={form.vat_pct} onChange={(e) => setForm({ ...form, vat_pct: e.target.value })} disabled={ro} data-testid="settings-vat" /></Field>

@@ -75,6 +75,8 @@ export default function RequisitionDetail() {
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
   const canAttach = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance);
   const atIssue = pr.status === 'pending_issue' && pr.can_act;
+  const overBudget = !!pr.budget?.over;
+  const overrideNeeded = overBudget && pr.status === 'pending_finance' && modal === 'approve';
 
   return (
     <>
@@ -97,6 +99,14 @@ export default function RequisitionDetail() {
         </>} />
 
       {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">{atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
+      {pr.budget && ['draft', ...OPEN_STAGES].includes(pr.status) && (
+        <div className="mb-4"><Notice tone={overBudget ? 'error' : 'success'} testId="pr-budget-note">
+          <div className="font-bold">{overBudget ? '⚠ ' : '✓ '}{pr.budget.headline}</div>
+          <ul className="mt-1 text-[12px] space-y-0.5">{pr.budget.lines.map((l) => <li key={l.scope} data-testid={`pr-budget-line-${l.scope}`}>{l.label}: spent {money(l.spent)} + this {money(pr.budget.amount)} = <b>{money(l.after)}</b> of {money(l.budget)} budget{l.over ? <span className="text-rust font-bold"> · over by {money(l.over_by)}</span> : <span className="text-moss"> · {money(l.remaining - pr.budget.amount)} left after</span>}</li>)}</ul>
+          {overBudget && pr.status === 'pending_finance' && pr.can_act && <div className="mt-1 text-[12px]">Finance can still approve — an <b>override note</b> is required.</div>}
+        </Notice></div>
+      )}
+      {pr.budget_override && <div className="mb-4"><Notice tone="warn" testId="pr-budget-override-note"><b>Approved over budget</b> by {pr.budget_override.by?.name} on {fmtDateTime(pr.budget_override.at)} — “{pr.budget_override.note}” ({pr.budget_override.headline})</Notice></div>}
       {pr.status === 'invoice_created' && <div className="mb-4"><Notice tone="success" testId="pr-bill-approved-note">Bill approved — <b>{pr.inv_number}</b> is in Invoices as an approved invoice, ready for Finance to mark paid.{pr.invoice?.status === 'paid' ? ' Already paid.' : ''}</Notice></div>}
       {pr.status === 'issued' && <div className="mb-4"><Notice tone="success" testId="pr-issued-note">Issued by <b>{pr.issued_by?.name}</b> on {fmtDateTime(pr.issued_at)}{(pr.stock_movements || []).length ? ` · ${pr.stock_movements.length / 2} catalogue item(s) transferred to ${pr.branch}` : ''}.</Notice></div>}
       {pr.is_aging && <div className="mb-4"><Notice tone="warn" testId="pr-aging-notice">⏳ Waiting <b>{pr.aging_days} working days</b> at {pr.stage_label} (since {fmtDateTime(pr.stage_since)}).{pr.aging_alerted ? ' The approver(s) have been reminded.' : ' A reminder will go to the approver(s) on the next hourly check.'}</Notice></div>}
@@ -178,7 +188,7 @@ export default function RequisitionDetail() {
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="pr-details">
             <dl className="text-[13px] space-y-2.5">
-              {[['Status', <Badge status={pr.status} />], ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}</span>], ['Requested by', pr.requested_by.name], ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
+              {[['Status', <Badge status={pr.status} />], ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}</span>], ['Requested by', pr.requested_by.name], ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ...(pr.recurring ? [['Repeats', <span className="pill bg-sky-soft text-sky" data-testid="pr-detail-recurring">🔁 monthly</span>]] : []), ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
             </dl>
             {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}
@@ -206,10 +216,11 @@ export default function RequisitionDetail() {
       </div>
 
       <Modal open={['approve', 'reject', 'return', 'cancel'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition' }[modal] || ''} testId="pr-action-modal">
-        <Field label={modal === 'approve' ? 'Note (optional)' : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus /></Field>
+        {overrideNeeded && <div className="mb-3"><Notice tone="error" testId="pr-override-required">{pr.budget.headline}. Add an override note explaining why Finance approves this over budget.</Notice></div>}
+        <Field label={modal === 'approve' ? (overrideNeeded ? 'Override note (required — over budget)' : 'Note (optional)') : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus /></Field>
         <div className="flex justify-end gap-2 mt-4">
           <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className={modal === 'approve' ? 'btn-success' : 'btn-danger'} disabled={busy || (modal !== 'approve' && !note.trim())} data-testid="pr-action-confirm"
+          <button className={modal === 'approve' ? 'btn-success' : 'btn-danger'} disabled={busy || ((modal !== 'approve' || overrideNeeded) && !note.trim())} data-testid="pr-action-confirm"
             onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled' }[modal])}>Confirm</button>
         </div>
       </Modal>

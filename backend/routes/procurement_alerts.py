@@ -265,6 +265,8 @@ def _pr_rows(pr: dict) -> list:
              ("Requested by", f"{rb.get('name', '')} ({rb.get('employee_id', '')})"), ("Items", _lines_brief(pr, 5) or "—")]
     if pr.get("attachments"):
         rows.append(("Attachments", f"{len(pr['attachments'])} file(s)"))
+    if (pr.get("budget") or {}).get("over"):
+        rows.append(("⚠ Budget", pr["budget"]["headline"]))
     return rows
 
 
@@ -280,6 +282,7 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
+          + (f" | ⚠ OVER BUDGET — {pr['budget']['headline']}" if (pr.get("budget") or {}).get("over") else "")
           + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
     html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Open the requisition to approve, return it for changes, or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"]))
@@ -482,6 +485,10 @@ async def _loop():
                 gres = await run_overstock_digest()
                 if gres.get("sent"):
                     logger.info("[proc-digest] overstock digest sent to %s", gres["sent"])
+                from routes.procurement_recurring import run_recurring_reminders  # pt.285 — monthly bill reminders on the 1st
+                rres = await run_recurring_reminders()
+                if rres.get("sent"):
+                    logger.info("[proc-recurring] %s monthly bill reminder(s) sent", rres["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

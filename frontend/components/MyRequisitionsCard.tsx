@@ -9,7 +9,7 @@ interface Step { key: string; label: string; state: 'done' | 'current' | 'todo' 
 interface Row {
   pr_id: string; number: string; branch: string; status: string; status_label: string; est_total: number;
   priority?: string; needed_by?: string | null; updated_at?: string; requested_by?: string; is_mine: boolean; last_note?: string; steps: Step[];
-  request_type?: string; type_label?: string; category_name?: string; attachments_count?: number;
+  request_type?: string; type_label?: string; category_name?: string; attachments_count?: number; over_budget?: boolean;
   is_aging?: boolean; aging_days?: number;
 }
 interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string }
@@ -68,6 +68,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
       <View style={styles.rowTop}>
         <Text style={styles.num}>{row.number}</Text>
         {!!row.request_type && row.request_type !== 'purchase' && <Text style={[styles.typeTag, row.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${row.number}`}>{row.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
+        {!!row.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${row.number}`}>⚠ over budget</Text>}
         <Text style={styles.branch}>{row.branch}</Text>
         <Text style={styles.by} numberOfLines={1}>by {row.requested_by}</Text>
         <Text style={styles.amt}>{money(row.est_total)}</Text>
@@ -117,7 +118,8 @@ export function MyRequisitionsCard() {
   const confirmAction = async () => {
     if (!pending) return;
     const { row, action } = pending;
-    if (ACTION_META[action].needsNote && !note.trim()) { setActErr(action === 'reject' ? 'A reason is required to reject.' : 'Tell the requester what to change.'); return; }
+    const overrideNeeded = action === 'approve' && !!row.over_budget && row.status === 'pending_finance';
+    if ((ACTION_META[action].needsNote || overrideNeeded) && !note.trim()) { setActErr(overrideNeeded ? 'This request is over budget — Finance must add an override note to approve.' : action === 'reject' ? 'A reason is required to reject.' : 'Tell the requester what to change.'); return; }
     setBusy(row.pr_id); setActErr('');
     try {
       const r = await api.post(`/procurement/requisitions/${row.pr_id}/${action}`, { note: note.trim() }, { timeout: 30000 });
@@ -176,6 +178,7 @@ export function MyRequisitionsCard() {
           <View style={styles.rowTop}>
             <Text style={styles.num}>{r.number}</Text>
             {!!r.request_type && r.request_type !== 'purchase' && <Text style={[styles.typeTag, r.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${r.number}`}>{r.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
+            {!!r.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${r.number}`}>⚠ over budget</Text>}
             <Text style={styles.branch}>{r.branch}</Text>
             {!r.is_mine && !!r.requested_by && <Text style={styles.by} numberOfLines={1}>by {r.requested_by}</Text>}
             <Text style={styles.amt}>{money(r.est_total)}</Text>
@@ -221,7 +224,8 @@ export function MyRequisitionsCard() {
                 <Text style={styles.modalTitle}>{ACTION_META[pending.action].title}</Text>
                 <Text style={styles.modalSub}>{pending.row.number} · {pending.row.branch} · {money(pending.row.est_total)} · by {pending.row.requested_by}</Text>
                 <Text style={styles.modalLines} numberOfLines={3}>{pending.row.lines_brief}</Text>
-                <Text style={styles.modalLabel}>{ACTION_META[pending.action].needsNote ? (pending.action === 'reject' ? 'Reason (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
+                {pending.action === 'approve' && !!pending.row.over_budget && <Text style={styles.overWarn} testID="my-pr-over-budget-warn">⚠ Over budget this month{pending.row.status === 'pending_finance' ? ' — an override note is required to approve.' : ' — Finance will need an override note at the final step.'}</Text>}
+                <Text style={styles.modalLabel}>{ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
                 <TextInput style={styles.modalInput} multiline value={note} onChangeText={setNote} placeholder={pending.action === 'approve' ? 'e.g. Approved within budget' : pending.action === 'return' ? 'e.g. Reduce quantity to 50' : 'e.g. Not needed this quarter'} placeholderTextColor="#9CA3AF" testID="my-pr-action-note" />
                 {!!actErr && <Text style={styles.modalErr} testID="my-pr-action-error">{actErr}</Text>}
                 <View style={styles.modalBtns}>
@@ -242,6 +246,8 @@ export function MyRequisitionsCard() {
 const styles = StyleSheet.create({
   typeTag: { fontSize: 9.5, fontWeight: '800', color: '#0F6E9E', backgroundColor: '#E0F2FE', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, textTransform: 'uppercase' },
   typeTagBill: { color: '#92400E', backgroundColor: '#FEF3C7' },
+  overTag: { fontSize: 9.5, fontWeight: '800', color: '#B42318', backgroundColor: '#FEE4E2', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  overWarn: { fontSize: 12, fontWeight: '700', color: '#B42318', backgroundColor: '#FEE4E2', borderRadius: 8, padding: 8, marginTop: 8 },
   card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, marginBottom: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   iconWrap: { width: 26, height: 26, borderRadius: 8, backgroundColor: '#0F6E9E', alignItems: 'center', justifyContent: 'center' },

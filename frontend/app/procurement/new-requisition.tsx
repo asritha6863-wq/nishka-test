@@ -21,6 +21,7 @@ interface Category { category_id: string; name: string; color: string; default_t
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
 interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
 interface Hold { hold_id: string; branch: string; category: string; note: string; by_name?: string; at: string }
+interface Template { template_id: string; number: string; branch: string; supplier_id?: string | null; supplier_name: string; amount_incl_vat: number; vat_amount?: number | null; description: string; category_id: string; category_name?: string; for_department: string; justification: string; priority: string; last_bill_no?: string; last_bill_date?: string; raised_this_month: boolean }
 type RType = 'purchase' | 'issue' | 'bill';
 
 const MAX_LINES = 8;
@@ -82,6 +83,9 @@ export default function NewRequisition() {
   const [myId, setMyId] = useState('');
   const [hoBranch, setHoBranch] = useState('HO');
   const [scan, setScan] = useState<{ busy: boolean; result: any }>({ busy: false, result: null });
+  const [recurring, setRecurring] = useState(false); // pt.285 — repeats monthly
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [repeatOf, setRepeatOf] = useState<Template | null>(null);
   const [chains, setChains] = useState<Record<string, { key: string; label: string; optional?: boolean }[]>>({});
   const [categoryId, setCategoryId] = useState(stockReview ? 'jewellery' : '');
   const [suggested, setSuggested] = useState<string | null>(null);
@@ -113,6 +117,12 @@ export default function NewRequisition() {
         const want = String(params.branch || '').toUpperCase();
         setBranch(want && list.includes(want) ? want : list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
         api.get('/procurement/catalogue', { timeout: 20000 }).then((r) => setCatalogue(r.data?.by_category || {})).catch(() => {});
+        api.get('/procurement/recurring-bills', { timeout: 20000 }).then((r) => {
+          const all: Template[] = r.data?.templates || [];
+          setTemplates(all.filter((t) => !t.raised_this_month));
+          const rep = String(params.repeat || '');
+          if (rep) { const t = all.find((x) => x.template_id === rep); if (t) applyTemplate(t, list); }
+        }).catch(() => {});
       } catch { setError('Could not load your stores. Pull back and try again.'); }
       finally { setLoading(false); }
     })();
@@ -227,6 +237,20 @@ export default function NewRequisition() {
     try { applyScan((await api.post('/procurement/bill-scan', { file_id: f.file_id }, { timeout: 90000 })).data); }
     catch (e: any) { setScan({ busy: false, result: null }); setError(e?.response?.data?.detail || 'Could not read the bill.'); }
   };
+  // pt.285 — one-tap repeat of last month's bill (bill no / date / attachment left for the new bill)
+  const applyTemplate = (t: Template, allowed?: string[]) => {
+    setRtype('bill');
+    setCategoryId(t.category_id || '');
+    setForDept(t.for_department || '');
+    setPriority(t.priority || 'normal');
+    setJustification(t.justification || '');
+    setBill({ supplier_name: t.supplier_name || '', bill_no: '', bill_date: '', amount: t.amount_incl_vat != null ? String(t.amount_incl_vat) : '', description: t.description || '' });
+    setRecurring(true);
+    setRepeatOf(t);
+    setError('');
+    const br = String(t.branch || '').toUpperCase();
+    if (br && (!allowed || allowed.includes(br))) setBranch(br);
+  };
   const deptHead = forDept ? deptHeads[forDept] : undefined;
   const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== myId);
   const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
@@ -262,6 +286,7 @@ export default function NewRequisition() {
         justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
         lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
+        recurring: isBill && recurring ? 'monthly' : null,
       };
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
       const msg = submit
@@ -272,7 +297,7 @@ export default function NewRequisition() {
     } catch (e: any) {
       setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, rtype, effectiveCategory, forDept, neededBy, justification, lines, bill, files, router, isBill, billAmt]);
+  }, [branch, priority, rtype, effectiveCategory, forDept, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring]);
 
   const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
@@ -290,6 +315,25 @@ export default function NewRequisition() {
       {loading ? <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View> : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
+            {templates.length > 0 && !repeatOf && (
+              <View style={styles.repeatBox} testID="pr-recurring-chips">
+                <Text style={styles.repeatTitle}>Your monthly bills · {templates.length} not raised yet this month</Text>
+                <View style={styles.chips}>
+                  {templates.map((t) => (
+                    <TouchableOpacity key={t.template_id} style={styles.repeatChip} onPress={() => applyTemplate(t, branches)} testID={`pr-repeat-${t.template_id}`}>
+                      <Ionicons name="repeat" size={12} color="#0F6E9E" /><Text style={styles.repeatChipTxt}>{t.supplier_name} · {money(t.amount_incl_vat)}</Text><Text style={styles.repeatChipSub}>last {t.number}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.repeatHint}>One tap pre-fills supplier, amount, category and department — add this month's bill number, date and attach the bill.</Text>
+              </View>
+            )}
+            {!!repeatOf && (
+              <View style={styles.reviewBox} testID="pr-repeat-note">
+                <Ionicons name="repeat" size={14} color="#1E40AF" />
+                <Text style={styles.reviewTxt}>Repeating <Text style={{ fontWeight: '800' }}>{repeatOf.number}</Text> ({repeatOf.supplier_name}, {money(repeatOf.amount_incl_vat)}) — last bill {repeatOf.last_bill_no || '—'}{repeatOf.last_bill_date ? ` dated ${isoToDDMMYYYY(repeatOf.last_bill_date)}` : ''}. Enter this month's bill number and date.</Text>
+              </View>
+            )}
             <Text style={styles.label}>What kind of request?</Text>
             <View style={styles.typeRow}>
               {TYPES.map((t) => (
@@ -393,6 +437,13 @@ export default function NewRequisition() {
                 <TextInput style={styles.input} value={bill.amount} onChangeText={(v) => setBill({ ...bill, amount: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID="pr-bill-amount" />
                 <Text style={styles.miniLabel}>What is the bill for?</Text>
                 <TextInput style={styles.input} value={bill.description} onChangeText={(v) => setBill({ ...bill, description: v })} placeholder="e.g. Radio spots for the Eid promotion" placeholderTextColor="#9CA3AF" testID="pr-bill-desc" />
+                <TouchableOpacity style={styles.recurringRow} onPress={() => setRecurring((v) => !v)} testID="pr-recurring" accessibilityRole="checkbox" accessibilityState={{ checked: recurring }}>
+                  <Ionicons name={recurring ? 'checkbox' : 'square-outline'} size={20} color={recurring ? '#0F6E9E' : Colors.textSecondary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.recurringTitle}>Repeats monthly</Text>
+                    <Text style={styles.recurringSub}>Next month you get a one-tap "repeat" chip (and a reminder on the 1st) with supplier, amount, category and department pre-filled.</Text>
+                  </View>
+                </TouchableOpacity>
               </View>
             )}
 
@@ -529,6 +580,15 @@ const styles = StyleSheet.create({
   billCard: { backgroundColor: '#FFFBEB', borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', padding: 10, marginTop: 14 },
   billTitle: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },
   billHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  recurringRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#FDE68A' },
+  recurringTitle: { fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary },
+  recurringSub: { fontSize: 10.5, color: Colors.textSecondary, marginTop: 2, lineHeight: 14 },
+  repeatBox: { backgroundColor: '#EFF6FF', borderRadius: 12, borderWidth: 1, borderColor: '#BFDBFE', padding: 10, marginBottom: 6 },
+  repeatTitle: { fontSize: 11, fontWeight: '800', color: '#1E40AF', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  repeatChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: '#93C5FD' },
+  repeatChipTxt: { fontSize: 12, fontWeight: '800', color: '#0F6E9E' },
+  repeatChipSub: { fontSize: 10, color: Colors.textSecondary },
+  repeatHint: { fontSize: 10.5, color: '#1E40AF', marginTop: 6 },
   scanBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#92400E', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   scanBtnAlt: { backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D' },
   scanTxt: { fontSize: 11.5, fontWeight: '800', color: '#fff' },

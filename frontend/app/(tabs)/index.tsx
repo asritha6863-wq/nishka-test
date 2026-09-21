@@ -26,6 +26,7 @@ import { SecurityTodayCard } from '../../components/SecurityTodayCard';
 import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
+import { SpendCard } from '../../components/SpendCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -433,6 +434,13 @@ export default function Home() {
         {deferReady && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <MyRequisitionsCard />
+          </View>
+        )}
+
+        {/* pt.285 — Approved spend by category (Finance / Budget / Operations approvers, procurement, admins; hides itself on 403) */}
+        {deferReady && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <SpendCard />
           </View>
         )}
 

@@ -22,6 +22,7 @@ from helpers.session_auth import current_actor, actor_rank
 from helpers.pdf_table import generate_table_pdf
 from routes import procurement_alerts as alerts  # pt.276 — approval notifications + aging
 from routes import procurement_catalog as catalog  # pt.283 — categories, catalogue chips, attachments
+from routes import procurement_budget as budget  # pt.285 — monthly budgets per category + over-budget check
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -246,6 +247,7 @@ class SettingsUpdate(BaseModel):
     issue_ids: Optional[List[str]] = None
     ho_branch: Optional[str] = None
     bills_skip_operations: Optional[bool] = None
+    recurring_reminders_enabled: Optional[bool] = None  # pt.285
 
 
 class SupplierIn(BaseModel):
@@ -308,6 +310,7 @@ class RequisitionIn(BaseModel):
     for_department: Optional[str] = ""
     bill: Optional[BillIn] = None
     attachment_ids: Optional[List[str]] = None
+    recurring: Optional[str] = None  # pt.285 — "monthly" marks a bill that repeats every month (one-tap repeat + reminder on the 1st)
 
 
 class IssueIn(BaseModel):
@@ -715,7 +718,8 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
     return {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid, "category_name": cat.get("name") or "Other",
             "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
-            "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": total}
+            "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": total,
+            "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None}
 
 
 def _first_stage(pr: dict, heads: dict) -> tuple:
@@ -795,8 +799,11 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
            "category_owner_ids": owners, "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
+           "budget": await budget.snapshot(pr, settings),  # pt.285 — over-budget flag travels with the request
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
+    if (upd["budget"] or {}).get("over"):
+        hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "over_budget", "note": upd["budget"]["headline"]})
     for n in notes:
         hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_skipped", "note": n})
     return upd, hist
@@ -1019,6 +1026,8 @@ async def get_requisition(pr_id: str, request: Request):
     pr["steps"] = _pr_steps(pr, settings)
     pr["chain"] = _pr_chain(pr, settings)
     pr["type_label"] = TYPE_LABELS.get(pr.get("request_type") or "purchase", "Purchase")
+    if pr["status"] in ("draft", *PR_STAGES):
+        pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
     pr["category_owners"] = await db.users.find({"employee_id": {"$in": pr.get("category_owner_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("category_owner_ids") else []
     pr.update(alerts.aging_info(pr, settings))
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
@@ -1129,6 +1138,12 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "issued" if stage == "pending_issue" else "approved", "by": _who(actor), "at": _now(), "note": note or ""}
     upd = {"status": nxt, "updated_at": _now(), "stage_entered_at": _now()}
     hist = [_hist(actor, ("issued" if stage == "pending_issue" else f"approved:{stage}"), note or "")]
+    # pt.285 — refresh the budget flag as the request moves; Finance approving over budget records the override
+    snap = await budget.snapshot(pr, settings)
+    upd["budget"] = snap
+    if snap and snap.get("over") and stage == "pending_finance":
+        upd["budget_override"] = {"note": note or "", "by": _who(actor), "at": _now(), "headline": snap["headline"], "over_by": max(l["over_by"] for l in snap["lines"])}
+        hist.append(_hist(actor, "budget_override", f"{snap['headline']} — override: {note}"))
     if nxt == "approved":
         upd["approved_at"] = _now()
     elif nxt == "invoice_created":
@@ -1167,6 +1182,10 @@ async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
         raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
     if not _can_act(pr, caps, actor, await alerts.branch_heads()):
         raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
+    if stage == "pending_finance" and not (body.note or "").strip():
+        snap = await budget.snapshot(pr, settings)
+        if snap and snap.get("over"):
+            raise HTTPException(status_code=400, detail=f"{snap['headline']}. Finance must add an override note to approve over budget.")
     await _finish_stage(pr_id, pr, stage, actor, settings, body.note or "")
     return await get_requisition(pr_id, request)
 
@@ -1901,7 +1920,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
         ag = alerts.aging_info(pr, settings)
         return {"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "status": pr.get("status"),
                 "request_type": pr.get("request_type") or "purchase", "type_label": TYPE_LABELS.get(pr.get("request_type") or "purchase", "Purchase"), "category_name": pr.get("category_name"),
-                "attachments_count": len(pr.get("attachments") or []),
+                "attachments_count": len(pr.get("attachments") or []), "over_budget": bool((pr.get("budget") or {}).get("over")),
                 "status_label": _pr_status_label(pr), "stage_label": _stage_label(pr.get("status")), "est_total": _r2(pr.get("est_total")),
                 "priority": pr.get("priority"), "needed_by": pr.get("needed_by"), "updated_at": pr.get("updated_at"),
                 "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
@@ -1977,6 +1996,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     cats = await catalog.list_categories(include_inactive=True)
     color = {c["category_id"]: c["color"] for c in cats}
+    budgets = budget.budgets_of(settings)
     by_cat: dict = {}
     by_dept: dict = {}
     for r in rows:
@@ -1986,15 +2006,27 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
         c["departments"].append({"department": dept, "value": _r2(r["value"]), "n": r["n"]})
         d = by_dept.setdefault(dept, {"department": dept, "value": 0.0, "n": 0})
         d["value"] += r["value"]; d["n"] += r["n"]
+    # pt.285 — categories with a budget but no spend still show (so Finance sees the headroom)
+    for cid, b in budgets.items():
+        if b.get("amount") and cid not in by_cat:
+            cinfo = next((c for c in cats if c["category_id"] == cid), {})
+            by_cat[cid] = {"category_id": cid, "name": cinfo.get("name") or cid, "color": color.get(cid, "#64748B"), "value": 0.0, "n": 0, "bills": 0.0, "departments": []}
     for c in by_cat.values():
         c["value"], c["bills"] = _r2(c["value"]), _r2(c["bills"])
         c["departments"].sort(key=lambda x: -x["value"])
+        amt = (budgets.get(c["category_id"]) or {}).get("amount")
+        c["budget"] = amt
+        c["remaining"] = _r2(amt - c["value"]) if amt else None
+        c["pct"] = round(c["value"] / amt * 100) if amt else None
+        c["over"] = bool(amt and c["value"] > amt + 0.005)
     total = _r2(sum(c["value"] for c in by_cat.values()))
+    total_budget = _r2(sum(b["amount"] or 0 for b in budgets.values()))
     pipeline_open = await db.proc_requisitions.aggregate([{"$match": {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": list(PR_STAGES)}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     return {"month": month, "prev_month": prev, "total": total, "count": sum(c["n"] for c in by_cat.values()),
+            "total_budget": total_budget, "budget_pct": round(total / total_budget * 100) if total_budget else None, "over_count": sum(1 for c in by_cat.values() if c["over"]),
             "prev_total": _r2(prev_total[0]["value"]) if prev_total else 0.0, "prev_count": prev_total[0]["n"] if prev_total else 0,
             "in_approval": {"value": _r2(pipeline_open[0]["value"]) if pipeline_open else 0.0, "n": pipeline_open[0]["n"] if pipeline_open else 0},
-            "by_category": sorted(by_cat.values(), key=lambda c: -c["value"]),
+            "by_category": sorted(by_cat.values(), key=lambda c: (-c["value"], -(c["budget"] or 0))),
             "by_department": sorted([{**d, "value": _r2(d["value"])} for d in by_dept.values()], key=lambda d: -d["value"]),
             "basis": "Estimated total of purchase & bill requests whose final approval fell in the month (bill amount for bills)."}
 
