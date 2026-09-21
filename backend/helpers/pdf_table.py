@@ -155,6 +155,50 @@ def generate_table_pdf(
     return buf.getvalue()
 
 
+def _kpi_strip(kpis: List[Tuple[str, str]], styles) -> Table:
+    t = Table([[Paragraph(f"<b>{l}</b>", styles["subtitle"]) for l, _ in kpis], [Paragraph(str(v), styles["section"]) for _, v in kpis]], hAlign="LEFT")
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, GRID), ("INNERGRID", (0, 0), (-1, -1), 0.25, GRID), ("BACKGROUND", (0, 0), (-1, 0), BRAND_LIGHT),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    return t
+
+
+def _data_table(columns: List[str], rows: List[List[Any]], col_widths: Optional[List[float]]) -> Table:
+    body = [columns] + [[_cell(c) for c in row] for row in rows]
+    t = Table(body, colWidths=[w * mm for w in col_widths] if col_widths else None, repeatRows=1, hAlign="LEFT")
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), BRAND), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                           ("FONTSIZE", (0, 0), (-1, 0), 9), ("ALIGN", (0, 0), (-1, 0), "CENTER"), ("FONTSIZE", (0, 1), (-1, -1), 8.5), ("TEXTCOLOR", (0, 1), (-1, -1), TEXT_DARK),
+                           ("GRID", (0, 0), (-1, -1), 0.25, GRID), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, BRAND_LIGHT]), ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 4), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    return t
+
+
+def generate_sections_pdf(title: str, sections: List[dict], period_label: str = "", summary_kpis: Optional[List[Tuple[str, str]]] = None,
+                          landscape_mode: bool = True, note: Optional[str] = None) -> bytes:
+    """pt.286 — one PDF, several headed sections. section = {heading, kpis?, columns, rows, col_widths?, note?, page_break?}."""
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if landscape_mode else A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=14 * mm, bottomMargin=14 * mm, title=title, author="Nishka One")
+    styles = _make_styles()
+    story: list = [Paragraph(title, styles["title"]), Paragraph(" · ".join([b for b in (period_label, f"Generated {datetime.now().strftime('%d/%m/%Y %H:%M')}") if b]), styles["subtitle"])]
+    if summary_kpis:
+        story += [_kpi_strip(summary_kpis, styles), Spacer(1, 8)]
+    for i, sec in enumerate(sections):
+        if i and sec.get("page_break"):
+            story.append(PageBreak())
+        elif i:
+            story.append(Spacer(1, 12))
+        story.append(Paragraph(sec.get("heading") or "", styles["section"]))
+        if sec.get("kpis"):
+            story += [Spacer(1, 3), _kpi_strip(sec["kpis"], styles), Spacer(1, 5)]
+        story.append(_data_table(sec["columns"], sec["rows"], sec.get("col_widths")) if sec.get("rows") else Paragraph("<i>No rows.</i>", styles["subtitle"]))
+        if sec.get("note"):
+            story += [Spacer(1, 4), Paragraph(f"<i>{sec['note']}</i>", styles["footer"])]
+    if note:
+        story += [Spacer(1, 8), Paragraph(f"<i>{note}</i>", styles["footer"])]
+    doc.build(story, onFirstPage=_page_footer, onLaterPages=_page_footer)
+    return buf.getvalue()
+
+
+
 def _cell(value: Any) -> Any:
     """Stringify a cell value safely for ReportLab. ReportLab Flowables
     (e.g. a Paragraph used for a multi-line/styled cell — like a salesperson

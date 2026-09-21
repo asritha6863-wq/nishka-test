@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, useAsync, Empty } from '../ui';
 import { money, fmtDate } from '../format';
+import { Statements } from '../Statements';
 
 const TABS = [
   { value: 'review', label: 'To approve', statuses: ['matched', 'mismatch'] },
@@ -10,6 +11,7 @@ const TABS = [
   { value: 'paid', label: 'Paid', statuses: ['paid'] },
   { value: 'rejected', label: 'Rejected', statuses: ['rejected'] },
   { value: 'all', label: 'All', statuses: null },
+  { value: 'statements', label: 'Statements', statuses: null },
 ];
 
 export default function Invoices() {
@@ -23,8 +25,8 @@ export default function Invoices() {
   return (
     <>
       <PageHeader eyebrow="Payables" title="Supplier invoices" sub="Every invoice is matched against its PO and goods receipts before Finance approves payment." />
-      <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp({ tab: v })} testId="inv-tabs" />
-      <Card pad={false} className="rise">
+      <Tabs tabs={TABS.map((t) => ({ ...t, count: t.value === 'statements' ? undefined : counts[t.value] }))} value={tab} onChange={(v) => setSp({ tab: v })} testId="inv-tabs" />
+      {tab === 'statements' ? <Statements /> : <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="inv-table" rows={rows} rowKey={(i) => i.inv_id} onRow={(i) => nav(`/invoices/${i.inv_id}`)} empty={<Empty title="No invoices in this view" hint="Record invoices from a purchase order page." />} cols={[
             { h: 'Invoice', render: (i) => <><div className="num font-bold">{i.supplier_invoice_no}</div><div className="text-[11px] text-ink/45 num">{i.number}</div></> },
@@ -37,7 +39,7 @@ export default function Invoices() {
             { h: 'Total', right: true, render: (i) => <b>{money(i.total)}</b> },
           ]} />
         )}
-      </Card>
+      </Card>}
     </>
   );
 }
