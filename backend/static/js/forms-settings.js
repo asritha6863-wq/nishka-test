@@ -851,6 +851,11 @@ async function renderSettings(c) {
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #7C3AED" id="session-settings-card"><h3 style="color:#7C3AED;margin:0 0 8px">Session &amp; Security</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Control how long an idle browser stays signed in, and force every user to re-login (e.g. after a company-wide password change). Changing the idle timeout does NOT log anyone out — it applies on each device\'s next check.</p>';
     html += '<div id="session-fields"><p style="color:#999">Loading...</p></div></div>';
+    // pt.282 — Infrastructure: backend ⇄ database region check
+    html += '<div class="card" style="margin-top:20px;border-left:4px solid #0F766E" id="region-check-card" data-testid="region-check-card"><h3 style="color:#0F766E;margin:0 0 8px">Infrastructure &mdash; Region Check</h3>';
+    html += '<p style="color:#666;margin-bottom:12px;font-size:13px">Measures where this backend runs, where the MongoDB cluster lives and how much the distance costs (round-trip time and how fast one connection can stream sales rows). Slow uploads and slow "Fix Everything" are mostly this distance, not the database itself. Run it on <b>production</b> for real numbers &mdash; the preview pod sits elsewhere.</p>';
+    html += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn btn-primary" onclick="runRegionCheck(true)" data-testid="region-check-run">Run region check</button><span id="region-check-hint" style="font-size:12px;color:#999">Takes 5&ndash;15 seconds.</span></div>';
+    html += '<div id="region-check-result" data-testid="region-check-result" style="margin-top:12px"></div></div>';
     // Document Expiry Notification Settings card
     html += '<div class="card" style="margin-top:20px;border-left:4px solid #C04365" id="doc-expiry-settings-card"><h3 style="color:#C04365;margin:0 0 8px">Document Expiry Notification Settings</h3>';
     html += '<p style="color:#666;margin-bottom:16px;font-size:13px">Configure how many days before expiry the system should trigger alerts for each document type. These thresholds apply to Dashboard alerts and Employee Profile warnings.</p>';
@@ -869,6 +874,48 @@ async function renderSettings(c) {
     loadSessionSettings();
     loadGeneralSettings();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+// pt.282 — Infrastructure region check (System Settings card)
+async function runRegionCheck(fresh) {
+  const out = document.getElementById('region-check-result');
+  const btn = document.querySelector('[data-testid="region-check-run"]');
+  if (!out) return;
+  out.innerHTML = '<p style="color:#0F766E;font-size:13px"><i class="fa fa-spinner fa-spin"></i> Measuring round-trips and streaming speed&hellip;</p>';
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(API + '/admin/region-check' + (fresh ? '?fresh=1' : ''));
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + res.status)); }
+    const d = await res.json();
+    const v = d.verdict || {}, m = d.mongo || {}, b = d.backend || {};
+    const col = v.status === 'same_region' ? '#15803d' : (v.status === 'near' ? '#b45309' : '#b91c1c');
+    const esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    const place = [b.city, b.region, b.country].filter(Boolean).join(', ') || 'unknown';
+    let h = '<div data-testid="region-check-verdict" style="padding:12px 14px;border-radius:10px;background:' + (v.status === 'same_region' ? '#f0fdf4' : (v.status === 'near' ? '#fffbeb' : '#fef2f2')) + ';border:1px solid ' + col + '33">';
+    h += '<div style="font-weight:800;color:' + col + ';font-size:14px">' + esc(v.headline) + '</div>';
+    h += '<div style="font-size:12px;color:#374151;margin-top:6px"><b>What to do:</b> ' + esc(v.action) + '</div>';
+    if (v.expected_gain) h += '<div style="font-size:12px;color:#374151;margin-top:4px"><b>Expected gain:</b> ' + esc(v.expected_gain) + '</div>';
+    h += '</div>';
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px;font-size:12px">';
+    h += '<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px" data-testid="region-check-backend"><div style="font-weight:700;color:#111827;margin-bottom:6px">Backend (' + esc(d.environment) + ')</div>'
+      + '<div>Location: <b>' + esc(place) + '</b></div>'
+      + '<div>Render region (guess): <b>' + esc(v.render_region_guess || (b.render_region_env || '—')) + '</b></div>'
+      + '<div style="color:#6b7280">Egress IP ' + esc(b.ip || '—') + (b.org ? ' &middot; ' + esc(b.org) : '') + '</div>'
+      + (b.render_service ? '<div style="color:#6b7280">Service ' + esc(b.render_service) + '</div>' : '') + '</div>';
+    h += '<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px" data-testid="region-check-mongo"><div style="font-weight:700;color:#111827;margin-bottom:6px">MongoDB Atlas</div>'
+      + '<div>Region: <b>' + esc(m.region_city) + '</b> <span style="color:#6b7280">(' + esc(m.region_cloud) + ')</span></div>'
+      + '<div>Primary: <span style="color:#6b7280">' + esc(m.host) + '</span></div>'
+      + '<div>Round-trip: <b style="color:' + col + '">' + esc(m.rtt_ms) + ' ms</b></div>'
+      + '<div>One connection streams: <b>' + esc(m.single_conn_kbps) + ' KB/s</b> &middot; 4 in parallel: <b>' + esc(m.parallel4_kbps) + ' KB/s</b></div>'
+      + '<div>Server-side group-by over all rows: <b>' + esc(m.server_side_aggregate_seconds) + ' s</b> ' + (v.db_is_fast ? '<span style="color:#15803d">(database itself is fast)</span>' : '') + '</div>'
+      + '<div style="color:#6b7280">sales_invoices: ' + esc((m.sales_invoices_count || 0).toLocaleString()) + ' rows &middot; ' + esc(m.sales_invoices_mb) + ' MB &middot; full stream on one connection &asymp; ' + esc(m.full_stream_estimate_seconds) + ' s</div></div>';
+    h += '</div>';
+    if (v.suggested_atlas_region) h += '<div style="font-size:12px;color:#374151;margin-top:10px">Suggested new cluster region: <b>' + esc(v.suggested_atlas_region) + '</b>. Runbook: <code>docs/REGION_MIGRATION.md</code> &middot; copier: <code>scripts/migrate_atlas_region.py</code>.</div>';
+    h += '<div style="font-size:11px;color:#9ca3af;margin-top:6px">Checked ' + esc(d.checked_at) + (d.cached ? ' (cached — press again for a fresh run)' : '') + '</div>';
+    out.innerHTML = h;
+  } catch (e) {
+    out.innerHTML = '<p style="color:#b91c1c;font-size:13px" data-testid="region-check-error">Region check failed: ' + e.message + '</p>';
+  } finally { if (btn) btn.disabled = false; }
 }
 
 async function loadGeneralSettings() {

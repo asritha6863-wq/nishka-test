@@ -174,7 +174,7 @@ function _saEsc(s) {
   });
 }
 
-async function handleSalesUpload(type) {
+async function handleSalesUpload(type, mapping) {
   const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
   const statusDiv = document.getElementById(type + '-upload-status');
   const file = fileInput.files[0];
@@ -183,6 +183,7 @@ async function handleSalesUpload(type) {
   statusDiv.innerHTML = '<span style="color:#4361ee">Checking file... <i class="fa fa-spinner fa-spin"></i></span>';
   const formData = new FormData();
   formData.append('file', file);
+  if (mapping) formData.append('mapping', mapping);
   try {
     const res = await fetch(API + '/excel-upload/validate', { method: 'POST', body: formData });
     if (!res.ok) {
@@ -196,19 +197,94 @@ async function handleSalesUpload(type) {
   }
 }
 
+// pt.282 — column-mapping table for sheets without a usable header row. Every
+// column shows what it was read as (with sample values) and can be corrected
+// via a dropdown; the Save button posts the (possibly adjusted) mapping.
+function _saConfBadge(c) {
+  if (c.source === 'unassigned') return '<span style="color:#9ca3af;font-size:10px">not used</span>';
+  if (c.source === 'header') return '<span style="color:#1d4ed8;font-size:10px;font-weight:600">heading</span>';
+  if (c.source === 'remembered') return '<span style="color:#7c3aed;font-size:10px;font-weight:600">remembered</span>';
+  if (c.source === 'user') return '<span style="color:#0f766e;font-size:10px;font-weight:600">confirmed</span>';
+  const pct = Math.round((c.confidence || 0) * 100);
+  const col = pct >= 80 ? '#15803d' : (pct >= 50 ? '#b45309' : '#b91c1c');
+  return '<span style="color:' + col + ';font-size:10px;font-weight:700" data-testid="sa-map-conf-' + c.col + '">' + pct + '% sure</span>';
+}
+
+function _saMappingHtml(type, ci) {
+  const opts = ci.field_options || [];
+  const low = ci.overall === 'low';
+  const modeTxt = ci.mode === 'partial_headers' ? 'The heading row is missing some key columns' : 'This file has no heading row';
+  let html = '<div data-testid="' + type + '-column-mapping" style="margin-top:10px;border:1px solid ' + (low ? '#f59e0b' : '#a7f3d0') + ';background:' + (low ? '#fffbeb' : '#f0fdf4') + ';border-radius:8px;padding:10px">';
+  html += '<div style="font-size:12px;font-weight:700;color:' + (low ? '#92400e' : '#065f46') + '">' + (low ? '&#9888; ' : '&#10003; ') + modeTxt + ' &mdash; columns were read from their values';
+  if (ci.remembered) html += ' <span style="font-weight:500;color:#6d28d9">(layout remembered from ' + _saEsc(ci.remembered.saved_by || 'an earlier upload') + ')</span>';
+  html += '</div>';
+  if (low) {
+    html += '<div style="font-size:11px;color:#92400e;margin-top:3px" data-testid="' + type + '-mapping-low-note">Please check the columns marked in amber/red' + ((ci.missing_critical_labels || []).length ? ' and pick the column for: <b>' + ci.missing_critical_labels.map(_saEsc).join(', ') + '</b>' : '') + ', then press <b>Looks right &rarr; Save</b>.</div>';
+  } else {
+    html += '<div style="font-size:11px;color:#065f46;margin-top:3px">All key columns were identified with confidence. Review below if you like &mdash; the mapping is remembered for the next file with this layout.</div>';
+  }
+  html += '<details ' + (low ? 'open' : '') + ' style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;font-weight:600;color:#475569">Column mapping (' + (ci.columns || []).filter(function (c) { return c.field; }).length + ' of ' + (ci.ncols || 0) + ' columns used)</summary>';
+  html += '<table style="margin-top:6px;font-size:11px;border-collapse:collapse;width:100%"><tr style="color:#64748b"><th style="text-align:left;padding:2px 6px">Col</th><th style="text-align:left;padding:2px 6px">Sample values</th><th style="text-align:left;padding:2px 6px">Read as</th><th style="text-align:left;padding:2px 6px"></th></tr>';
+  (ci.columns || []).forEach(function (c) {
+    const isLow = c.field && c.source === 'inferred' && (c.confidence || 0) < 0.8;
+    html += '<tr style="' + (isLow ? 'background:#fef3c7' : '') + '" data-testid="sa-map-row-' + c.col + '">';
+    html += '<td style="padding:3px 6px;font-weight:700;color:#334155">' + c.col + (c.label ? '<div style="font-weight:400;color:#94a3b8">' + _saEsc(c.label) + '</div>' : '') + '</td>';
+    html += '<td style="padding:3px 6px;color:#475569;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (c.samples || []).map(_saEsc).join(' &bull; ') + '</td>';
+    html += '<td style="padding:3px 6px"><select class="sa-map-sel" data-idx="' + c.index + '" data-testid="sa-map-sel-' + c.col + '" onchange="_saMappingChanged(\'' + type + '\')" style="font-size:11px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:5px;max-width:190px"><option value="">(not used)</option>';
+    opts.forEach(function (o) { html += '<option value="' + o.value + '"' + (o.value === c.field ? ' selected' : '') + '>' + _saEsc(o.label) + '</option>'; });
+    html += '</select></td><td style="padding:3px 6px">' + _saConfBadge(c) + '</td></tr>';
+  });
+  html += '</table>';
+  html += '<div style="margin-top:6px"><button type="button" onclick="_saRecheckMapping(\'' + type + '\')" data-testid="' + type + '-mapping-recheck" style="padding:4px 10px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:5px;cursor:pointer;font-size:11px">Re-check with this mapping</button></div>';
+  html += '</details></div>';
+  return html;
+}
+
+function _saCollectMapping(type) {
+  const report = _saLastReport[type];
+  if (!report || !report.column_inference || !report.column_inference.used) return null;
+  const host = document.getElementById(type + '-upload-status');
+  const map = {};
+  (host ? host.querySelectorAll('.sa-map-sel') : []).forEach(function (sel) { map[sel.getAttribute('data-idx')] = sel.value; });
+  return map;
+}
+
+function _saMissingCritical(type) {
+  const map = _saCollectMapping(type) || {};
+  const chosen = Object.keys(map).map(function (k) { return map[k]; });
+  return ['branch', 'date', 'invoice_no', 'sales_amount', 'gross_wt', 'sales_person'].filter(function (f) { return chosen.indexOf(f) < 0; });
+}
+
+function _saMappingChanged(type) {
+  const btn = document.querySelector('[data-testid="' + type + '-confirm-upload-btn"]');
+  const missing = _saMissingCritical(type);
+  const labels = { branch: 'Branch', date: 'Date', invoice_no: 'Invoice No', sales_amount: 'Sales Amount', gross_wt: 'Gross Wt', sales_person: 'Sales Person' };
+  const note = document.getElementById(type + '-mapping-missing');
+  if (note) note.innerHTML = missing.length ? '&#9888; Still needed: <b>' + missing.map(function (f) { return labels[f]; }).join(', ') + '</b>' : '';
+  if (btn) { btn.disabled = missing.length > 0; btn.style.opacity = missing.length ? '0.5' : '1'; }
+}
+
+function _saRecheckMapping(type) {
+  const map = _saCollectMapping(type);
+  if (map) handleSalesUpload(type, JSON.stringify(map));
+}
+
 function renderValidationReport(type, report, statusDiv) {
-  if (report.has_blocking) {
+  const ci = report.column_inference && report.column_inference.used ? report.column_inference : null;
+  if (report.has_blocking && !ci) {
     statusDiv.innerHTML = '<span style="color:#e76f51"><i class="fa fa-exclamation-circle"></i> No valid rows found in this file &mdash; nothing to upload. Check that the Branch column has values.</span>';
     return;
   }
   const s = report.summary || {};
   const dr = s.date_range || {};
   _saLastReport[type] = report;
+  const needsConfirm = !!(ci && (report.needs_confirmation || ci.overall === 'low'));
   let html = '<div style="text-align:left;border:1px solid #e0e0e0;border-radius:8px;padding:12px;margin-top:8px;background:#fff" data-testid="' + type + '-validation-report">';
   html += '<div style="font-weight:700;color:#1a1a2e;font-size:13px"><i class="fa fa-clipboard-list" style="color:#2d6a4f;margin-right:6px"></i>Pre-flight check &mdash; ' + (s.valid_rows || 0) + ' rows ready to save';
   if (dr.from_ddmm && dr.to_ddmm) html += ' <span style="font-weight:400;color:#666">(' + dr.from_ddmm + ' &ndash; ' + dr.to_ddmm + ')</span>';
   html += '</div>';
   html += '<div style="font-size:11px;color:#666;margin-top:2px">' + ((s.branches || []).length) + ' branch(es) &bull; ' + (s.returns || 0) + ' return(s)</div>';
+  if (ci) html += _saMappingHtml(type, ci);
 
   const issues = report.issues || [];
   if (issues.length) {
@@ -238,14 +314,18 @@ function renderValidationReport(type, report, statusDiv) {
     html += '<div style="color:#2d6a4f;font-size:12px;margin-top:6px"><i class="fa fa-check-circle"></i> No data-quality issues detected.</div>';
   }
 
-  html += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">';
-  html += '<button onclick="confirmAndSave(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:#2d6a4f;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Save ' + (s.valid_rows || 0) + ' rows &rarr;</button>';
+  html += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">';
+  const saveLabel = needsConfirm ? 'Looks right &rarr; Save ' + (s.valid_rows || 0) + ' rows' : 'Save ' + (s.valid_rows || 0) + ' rows &rarr;';
+  const saveBg = needsConfirm ? '#b45309' : '#2d6a4f';
+  html += '<button onclick="confirmAndSave(\'' + type + '\')" data-testid="' + type + '-confirm-upload-btn" style="padding:7px 16px;background:' + saveBg + ';color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">' + saveLabel + '</button>';
+  if (ci) html += '<span id="' + type + '-mapping-missing" data-testid="' + type + '-mapping-missing" style="font-size:11px;color:#b91c1c"></span>';
   if ((report.total_issue_rows || 0) > 0) {
     html += '<button onclick="downloadRejectedRows(\'' + type + '\')" data-testid="' + type + '-download-issues-btn" style="padding:7px 14px;background:#fff;color:#b45309;border:1px solid #f59e0b;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600"><i class="fa fa-download" style="margin-right:4px"></i>Download issues (CSV)</button>';
   }
   html += '<button onclick="cancelSalesUpload(\'' + type + '\')" data-testid="' + type + '-cancel-upload-btn" style="padding:7px 14px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;font-size:12px">Cancel</button>';
   html += '</div></div>';
   statusDiv.innerHTML = html;
+  if (ci) _saMappingChanged(type);
 }
 
 // pt.111 — When the file has rows whose Profit exceeds 60% of the sale
@@ -270,6 +350,13 @@ function confirmAndSave(type) {
     const msg = 'Please review before saving:\n\n' + warnLines.join('\n\n')
       + '\n\nClick Cancel to fix the source Excel and re-upload, or OK to proceed and save anyway.';
     if (!confirm(msg)) return;
+  }
+  // pt.282 — headerless sheet: post the (possibly corrected) column mapping with the save
+  const map = _saCollectMapping(type);
+  if (map) {
+    const missing = _saMissingCritical(type);
+    if (missing.length) { alert('Please pick the column for: ' + missing.join(', ') + ' before saving.'); return; }
+    return doSalesUpload(type, JSON.stringify(map));
   }
   doSalesUpload(type);
 }
@@ -336,6 +423,8 @@ async function downloadRejectedRows(type) {
   if (!file) return;
   const fd = new FormData();
   fd.append('file', file);
+  const _map = _saCollectMapping(type);
+  if (_map) fd.append('mapping', JSON.stringify(_map));
   try {
     const res = await fetch(API + '/excel-upload/rejected-rows-csv', { method: 'POST', body: fd });
     if (!res.ok) {
@@ -442,16 +531,17 @@ function _uploadDiffMiniHtml(df) {
 
 
 
-async function doSalesUpload(type) {
+async function doSalesUpload(type, mapping) {
   const fileInput = document.getElementById(type === 'gold' ? 'gold-excel-file' : 'diamond-excel-file');
   const statusDiv = document.getElementById(type + '-upload-status');
   const file = fileInput.files[0];
   if (!file) return;
 
-  statusDiv.innerHTML = '<span style="color:#4361ee">Uploading & saving... <i class="fa fa-spinner fa-spin"></i></span>';
+  statusDiv.innerHTML = '<span style="color:#4361ee">Uploading &amp; saving... <i class="fa fa-spinner fa-spin"></i></span><div style="font-size:11px;color:#94a3b8;margin-top:4px">Fix Everything runs automatically once the rows are saved.</div>';
 
   const formData = new FormData();
   formData.append('file', file);
+  if (mapping) formData.append('mapping', mapping);
 
   try {
     // v212.5 (18/05/2026): historic bug — the line used a typo'd global
@@ -475,6 +565,14 @@ async function doSalesUpload(type) {
 
     const data = await res.json();
 
+    // pt.282 — the server could not identify every column with confidence: show the
+    // mapping table (nothing was saved) so the user can confirm before saving.
+    if (data.needs_confirmation) {
+      _saLastReport[type] = { column_inference: data.column_inference, needs_confirmation: true, summary: {}, issues: [] };
+      renderValidationReport(type, _saLastReport[type], statusDiv);
+      return;
+    }
+
     let msg = `<span style="color:#2d6a4f;font-weight:600">`;
     msg += `<i class="fa fa-check-circle"></i> ${data.new_rows_inserted} new rows saved`;
     if (data.duplicates_skipped > 0) {
@@ -488,6 +586,24 @@ async function doSalesUpload(type) {
     }
     msg += '</span>';
     statusDiv.innerHTML = msg;
+
+    // pt.282 — Fix Everything ran automatically on the server.
+    const fx = data.auto_fix || {};
+    if (fx.ran) {
+      const n = fx.total_fixed || 0;
+      statusDiv.innerHTML += '<div data-testid="' + type + '-auto-fix-note" style="margin-top:6px;font-size:12px;color:#1565C0;font-weight:600"><i class="fa fa-wrench"></i> Fix Everything ran automatically &mdash; '
+        + (n ? (n + ' fix' + (n === 1 ? '' : 'es') + ' applied') : 'nothing needed fixing') + ' <span style="color:#94a3b8;font-weight:400">(' + (fx.seconds != null ? fx.seconds + 's' : '') + ')</span></div>';
+    } else if (fx.error) {
+      statusDiv.innerHTML += '<div data-testid="' + type + '-auto-fix-note" style="margin-top:6px;font-size:12px;color:#b45309"><i class="fa fa-exclamation-triangle"></i> Rows saved, but the automatic Fix Everything failed (' + _saEsc(fx.error) + ') &mdash; press <b>Fix Everything</b> below to run it manually.</div>';
+    }
+
+    // pt.282 — columns were inferred from the values (no header row in the file)
+    const ci = data.column_inference;
+    if (ci && ci.used) {
+      statusDiv.innerHTML += '<div data-testid="' + type + '-inferred-columns-note" style="margin-top:8px;padding:8px 10px;background:#FEF3C7;border:1px solid #FCD34D;border-radius:6px;color:#92400E;font-size:11px">'
+        + '<b>&#9888; ' + (ci.mode === 'partial_headers' ? 'Some headings were missing' : 'No heading row in this file') + '</b> &mdash; columns were read from their values: ' + _saEsc(ci.summary || '')
+        + '<div style="margin-top:3px;color:#a16207">This layout is now remembered, so the next file shaped like this saves without questions.</div></div>';
+    }
 
     // pt.35 — surface column-drift warnings (e.g. Metal Color mis-mapped)
     if (Array.isArray(data.warnings) && data.warnings.length) {
@@ -567,6 +683,10 @@ async function doSalesUpload(type) {
     // pt.212 — right after a GOLD upload, prompt for today's 24K rate so scrap
     // fine-gold gets valued in AED (Tharique sets the rate of the day here).
     if (type === 'gold') { _saPromptGoldRate(); }
+
+    // pt.282 — Fix Everything already ran on the server, so offer the Daily Sales
+    // report straight away (quiet inline note while the other file is still missing).
+    if (fx.ran) { promptDailySalesReport({ quietIfNotReady: true }); }
 
   } catch(e) {
     statusDiv.innerHTML = `<span style="color:#e76f51"><i class="fa fa-exclamation-circle"></i> ${e.message}</span>`;
@@ -1583,7 +1703,7 @@ async function loadSalesUploadHistory() {
     if (canSendReport()) {
       html += '<button onclick="promptDailySalesReport()" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
     }
-    html += '<button onclick="fixAllRecords()" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything</button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<button onclick="fixAllRecords()" title="Runs automatically after every upload — press only to re-run it manually" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything <span style="font-weight:400;opacity:.8">(auto after upload)</span></button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
     html += '<div id="sa-report-status" data-testid="report-status-panel" style="margin-top:10px"></div>';
     html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;
@@ -1928,7 +2048,8 @@ function closeDailyReportDialog() {
 // Confirmation dialog shown after "Fix Everything". pt.276 — it now checks that
 // BOTH the Gold and the Diamond/Stone files are in for yesterday first; if one
 // is missing it explains what's pending instead of offering to send.
-async function promptDailySalesReport() {
+async function promptDailySalesReport(opts) {
+  opts = opts || {};
   if (!canSendReport()) return;
   closeDailyReportDialog();
   // pt.281 — once the day's report has gone out (or is going out / scheduled) the
@@ -1952,7 +2073,17 @@ async function promptDailySalesReport() {
   } catch (e) { /* fall through to the normal dialog */ }
   let ready = null;
   try { const r = await fetch(API + '/sales-report/readiness'); if (r.ok) ready = await r.json(); } catch (e) { /* fall through to the normal dialog */ }
-  if (ready && !ready.ready) { showReportNotReadyDialog(ready); return; }
+  if (ready && !ready.ready) {
+    // pt.282 — right after an upload the other file is usually still on its way:
+    // a quiet inline note instead of a modal.
+    if (opts.quietIfNotReady) {
+      const host = document.getElementById('sa-report-status');
+      const missing = [ready.gold_rows > 0 ? null : 'Gold', ready.diamond_rows > 0 ? null : 'Diamond/Stone'].filter(Boolean);
+      if (host) host.innerHTML = '<div data-testid="report-waiting-note" style="border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:10px 14px;font-size:13px;color:#92400e"><i class="fa fa-hourglass-half"></i> <b>Daily Sales report for ' + _saEsc(ready.day_display || '') + ' is waiting for the ' + missing.join(' and ') + ' file.</b> Upload it and the send prompt appears automatically.</div>';
+      return;
+    }
+    showReportNotReadyDialog(ready); return;
+  }
   const readyLine = ready ? ('<div data-testid="daily-report-readiness" style="margin-top:10px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;color:#065f46;font-size:12px;font-weight:600">'
     + '\u2713 Gold file (' + ready.gold_rows + ' rows) \u00b7 \u2713 Diamond/Stone file (' + ready.diamond_rows + ' rows) \u2014 ' + ready.day_display + '</div>') : '';
   const overlay = document.createElement('div');
@@ -1965,7 +2096,7 @@ async function promptDailySalesReport() {
       + '<div style="font-size:16px;font-weight:800;color:#1a1a2e">Send Daily Sales report?</div>'
     + '</div>'
     + '<div style="padding:18px 22px;font-size:13px;color:#444;line-height:1.6">'
-      + 'Please confirm the day\u2019s data is <b>complete</b> \u2014 both the <b>Gold</b> and <b>Diamond/Stone</b> files uploaded and <b>Fix Everything</b> run.'
+      + 'Please confirm the day\u2019s data is <b>complete</b> \u2014 both the <b>Gold</b> and <b>Diamond/Stone</b> files uploaded (Fix Everything already ran automatically after each upload).'
       + readyLine
       + '<br>This sends the WhatsApp Daily Sales report (for <b>yesterday</b>) to all leadership recipients.'
       + '<br><span style="color:#8a6d1a">\u201cNot yet\u201d schedules it with a <b>5-minute grace window</b> \u2014 you can still <b>Stop send</b> before it fires.</span>'
@@ -1996,7 +2127,7 @@ function showReportNotReadyDialog(ready) {
     + '<div style="font-size:12px;color:#6b7280;margin-top:2px">Report day: <b>' + ready.day_display + '</b> \u2014 it needs both files before it can go out.</div></div>'
     + '<div style="padding:14px 22px;font-size:13px;color:#444;line-height:1.5">'
       + row('Gold', ready.gold_rows, 'readiness-gold') + row('Diamond/Stone', ready.diamond_rows, 'readiness-diamond')
-      + '<div style="margin-top:12px;color:#7a5900;font-size:12px">Upload the missing file, run <b>Fix Everything</b> again, and the send prompt will appear.</div>'
+      + '<div style="margin-top:12px;color:#7a5900;font-size:12px">Upload the missing file \u2014 Fix Everything runs automatically and the send prompt will appear.</div>'
     + '</div>'
     + '<div style="padding:14px 22px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:10px">'
       + '<button data-testid="daily-report-not-ready-ok" onclick="closeDailyReportDialog()" style="padding:8px 18px;background:#1a1a2e;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700">OK, I\u2019ll upload it</button>'

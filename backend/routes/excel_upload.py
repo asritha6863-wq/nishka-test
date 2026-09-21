@@ -3,15 +3,17 @@ Excel Upload routes for JewelStep Sales Analysis data.
 Parses Gold and Diamond/Stone Excel exports, saves invoice-level data to DB,
 supports monthly accumulation with deduplication, and provides date-range queries.
 """
-from fastapi import APIRouter, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Form
 from typing import Optional, List
 from datetime import datetime, timezone
 import uuid
 import asyncio
+import json
 import logging
 import io
 import os
 import re
+import time
 import hashlib
 import csv
 from fastapi.responses import Response
@@ -19,6 +21,7 @@ from fastapi.responses import Response
 from database import db
 from helpers.gp_expr import GUARDED_RAW_GP_EXPR, SAFE_GP_EXPR, get_gp_plausible_ratio, get_gp_whitelist
 from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR, SILVER_TYPES
+from helpers import column_inference as ci
 
 router = APIRouter(prefix="/api/excel-upload", tags=["Excel Upload"])
 logger = logging.getLogger(__name__)
@@ -490,6 +493,112 @@ def find_header_anywhere(wb):
     return None, None, None
 
 
+# pt.282 — header inference for headerless / partially-labelled sheets ---------
+_CRITICAL_HEADER_KEYS = {
+    "branch": ("Branch",),
+    "date": ("Date", "Inv Date", "Inv. Date", "Invoice Date", "Trans Date", "Transaction Date"),
+    "invoice_no": ("Invoice No", "Invoice_No", "Invoice No.", "Inv No", "Inv_No"),
+    "sales_amount": ("Sales Amount", "Sales_Amount"),
+    "gross_wt": ("Gross Wt", "Gross_Wt", "Wt"),
+    "sales_person": ("Sales Person", "Sales_Person"),
+}
+_VOCAB_CACHE = {"at": 0.0, "data": None}
+MAPPINGS_COLLECTION = "excel_column_mappings"
+
+
+def _missing_critical_headers(headers: list) -> list:
+    col_map = build_col_map(headers)
+    return [f for f, keys in _CRITICAL_HEADER_KEYS.items() if get_cell(headers, col_map, *keys) in (None, "")]
+
+
+async def _known_vocab() -> "ci.Known":
+    """Branch / staff / supplier … vocabulary from the live DB (cached 15 min)."""
+    if _VOCAB_CACHE["data"] is not None and time.time() - _VOCAB_CACHE["at"] < 900:
+        return _VOCAB_CACHE["data"]
+    from helpers.branch_scope import _BRANCH_ALIAS_MAP
+    sales = db[SALES_COLLECTION]
+
+    async def _distinct(field):
+        try:
+            return await sales.distinct(field)
+        except Exception:
+            return []
+
+    async def _names(coll, field):
+        return [d.get(field) async for d in db[coll].find({}, {"_id": 0, field: 1})]
+
+    async def _prefixes():
+        out = set()
+        try:
+            async for d in sales.aggregate([{"$sample": {"size": 200}}, {"$project": {"_id": 0, "invoice_no": 1}}]):
+                m = re.match(r"^([A-Za-z]+)", d.get("invoice_no") or "")
+                if m:
+                    out.add(m.group(1).upper())
+        except Exception:
+            pass
+        return out
+
+    (br_names, sp, staff, suppliers, cats, subcats, brands, colls, genders, colors, prefixes) = await asyncio.gather(
+        _names("branches", "name"), _distinct("sales_person"), _names("users", "name"), _distinct("supplier_name"),
+        _distinct("category"), _distinct("sub_category"), _distinct("sub_brand"), _distinct("collection"),
+        _distinct("gender"), _distinct("metal_color"), _prefixes(),
+    )
+    known = ci.Known(
+        branches=list(br_names) + list(_BRANCH_ALIAS_MAP.keys()) + list(_BRANCH_ALIAS_MAP.values()) + list(await _distinct("branch")),
+        staff=list(sp) + list(staff), suppliers=suppliers, categories=cats, sub_categories=subcats,
+        sub_brands=brands, collections=colls, genders=genders, metal_colors=colors, invoice_prefixes=prefixes,
+    )
+    _VOCAB_CACHE.update({"at": time.time(), "data": known})
+    return known
+
+
+async def resolve_sheet(wb, mapping: Optional[str] = None):
+    """Locate the data sheet + build headers. Returns (ws, header_row_idx, headers, inference_info).
+
+    Fast path: a real header row with every critical column → unchanged behaviour (info None).
+    Otherwise the columns are inferred from their contents (`helpers.column_inference`), a
+    remembered mapping for the same layout is applied, and finally the caller's confirmed
+    `mapping` ({column index: field}) overrides everything.
+    """
+    ws, header_row_idx, headers = find_header_anywhere(wb)
+    if headers and not _missing_critical_headers(headers) and not mapping:
+        return ws, header_row_idx, headers, None
+    known = await _known_vocab()
+    info = None
+    if headers:
+        info = ci.infer_sheet(ws, known, header_row_idx=header_row_idx, headers=headers)
+    else:
+        for name in ([wb.active.title] if wb.active is not None else []) + [n for n in wb.sheetnames if wb.active is None or n != wb.active.title]:
+            info = ci.infer_sheet(wb[name], known)
+            if info:
+                break
+    if not info:
+        return None, None, None, None
+    remembered = await db[MAPPINGS_COLLECTION].find_one({"signature": info["signature"]}, {"_id": 0})
+    if remembered and remembered.get("mapping") and not mapping:
+        info = ci.apply_mapping(info, remembered["mapping"], source="remembered")
+        info["remembered"] = {"saved_by": remembered.get("saved_by"), "saved_at": remembered.get("saved_at"), "uses": remembered.get("uses", 0)}
+    if mapping:
+        try:
+            user_map = json.loads(mapping) if isinstance(mapping, str) else dict(mapping)
+        except Exception:
+            raise HTTPException(status_code=400, detail="mapping must be a JSON object of {column index: field}")
+        info = ci.apply_mapping(info, user_map, source="user")
+    return info["ws"], info["data_start_row"] - 1, info["headers"], info
+
+
+async def _remember_mapping(info: dict, file_type: str, saved_by: str) -> None:
+    """Persist a confirmed layout so the next headerless file with the same shape saves itself."""
+    mapping = {str(c["index"]): c["field"] for c in info["columns"] if c["field"]}
+    await db[MAPPINGS_COLLECTION].update_one(
+        {"signature": info["signature"]},
+        {"$set": {"mapping": mapping, "file_type": file_type, "headers": info["headers"],
+                  "saved_by": saved_by, "saved_at": datetime.now(timezone.utc).isoformat()},
+         "$inc": {"uses": 1}},
+        upsert=True,
+    )
+
+
 def build_col_map(headers: list) -> dict:
     col_map = {}
     for i, h in enumerate(headers):
@@ -895,12 +1004,17 @@ async def upload_multiple_excels(
 @router.post("/upload")
 async def upload_and_save(
     file: UploadFile = File(...),
-    created_by: str = Query("SYSTEM", description="User who uploaded")
+    created_by: str = Query("SYSTEM", description="User who uploaded"),
+    mapping: Optional[str] = Form(None, description="pt.282 — confirmed {column index: field} JSON for headerless sheets"),
 ):
     """
     Parse JewelStep Excel export and save invoice rows to DB.
     Deduplicates by invoice_no — existing invoices are skipped.
     Data accumulates month over month.
+    pt.282 — headerless / partially-labelled sheets have their columns inferred from
+    the values; a low-confidence inference is returned as `needs_confirmation` (nothing
+    saved) until the caller re-posts with the confirmed `mapping`. Fix Everything runs
+    automatically at the end of every upload (`auto_fix`).
     """
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
@@ -910,16 +1024,25 @@ async def upload_and_save(
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 
-        ws, header_row_idx, headers = find_header_anywhere(wb)
+        ws, header_row_idx, headers, col_info = await resolve_sheet(wb, mapping)
         if not headers:
             tried = ", ".join(wb.sheetnames) or "(no sheets)"
             raise HTTPException(
                 status_code=400,
-                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}. Tip: the parser now auto-detects the header in any sheet and up to 50 rows deep — check that the workbook actually has a 'Branch' column somewhere."
+                detail=f"Could not find a header row or recognisable data columns. Scanned sheets: {tried}. Tip: the parser reads the header in any sheet (up to 50 rows deep) and can also work out the columns from their values — the sheet needs a Branch column and a Date column with real data."
             )
+        if col_info and col_info["overall"] == "low":
+            wb.close()
+            return {
+                "success": False,
+                "needs_confirmation": True,
+                "file_name": file.filename,
+                "message": "The file has no usable header row and some columns could not be identified with confidence — please confirm the column mapping before saving.",
+                "column_inference": ci.public_info(col_info),
+            }
 
         col_map = build_col_map(headers)
-        file_type = detect_file_type(headers)
+        file_type = (col_info or {}).get("file_type_hint") or detect_file_type(headers)
         batch_id = str(uuid.uuid4())[:8]
 
         # Collect all rows
@@ -1249,6 +1372,37 @@ async def upload_and_save(
                     logger.warning(f"[excel-upload] purchase resync skipped: {_e}")
             asyncio.create_task(_crm_resync())
 
+        # pt.282 — Fix Everything runs automatically after every upload so nobody
+        # has to press the button. Server-side candidate scan → ~2 s. Never blocks
+        # the upload: a failure is reported in `auto_fix.error` instead.
+        auto_fix = {"ran": False}
+        _fx_t0 = time.time()
+        try:
+            _fx = await fix_all_records(confirm="YES", scope="needed")
+            _fs = _fx.get("stats", {}) if isinstance(_fx, dict) else {}
+            auto_fix = {
+                "ran": True,
+                "seconds": round(time.time() - _fx_t0, 1),
+                "total_fixed": sum(int(_fs.get(k, 0) or 0) for k in ("article_type_fixed", "category_fixed", "purity_fixed", "missing_fields_backfilled", "fingerprint_backfilled")),
+                "candidates": _fs.get("candidates", 0),
+                "total_scanned": _fs.get("total_scanned", 0),
+                "article_type_fixed": _fs.get("article_type_fixed", 0),
+                "category_fixed": _fs.get("category_fixed", 0),
+                "purity_fixed": _fs.get("purity_fixed", 0),
+                "missing_fields_backfilled": _fs.get("missing_fields_backfilled", 0),
+                "fingerprint_backfilled": _fs.get("fingerprint_backfilled", 0),
+            }
+        except Exception as _fxe:
+            logger.warning(f"[excel-upload] auto Fix Everything failed (non-blocking): {_fxe}")
+            auto_fix = {"ran": False, "error": str(_fxe)[:200], "seconds": round(time.time() - _fx_t0, 1)}
+
+        # pt.282 — remember a confirmed / high-confidence inferred layout for next time.
+        if col_info and (mapping or col_info["overall"] in ("high", "confirmed")):
+            try:
+                await _remember_mapping(col_info, file_type, created_by)
+            except Exception as _me:
+                logger.warning(f"[excel-upload] could not remember column mapping: {_me}")
+
         # pt.37 — per-column health summary (blank%/numeric%) + drift warnings.
         column_health = []
         warnings = []
@@ -1338,6 +1492,9 @@ async def upload_and_save(
             "branches": sorted(branch_set),
             # pt.38 — persist the column-health snapshot for trend comparison.
             "column_health": column_health,
+            # pt.282 — auto Fix Everything result + inferred-column note
+            "auto_fix": auto_fix,
+            "column_inference": ({"mode": col_info["mode"], "overall": col_info["overall"], "summary": col_info["summary"]} if col_info else None),
             "created_by": created_by,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
@@ -1458,7 +1615,10 @@ async def upload_and_save(
             "upload_batch_id": batch_id,
             # pt.116 — "what changed vs the last upload" recap for finance.
             "diff_vs_last": diff_vs_last,
-            "detected_columns": list(col_map.keys())
+            "detected_columns": list(col_map.keys()),
+            # pt.282 — Fix Everything ran automatically; inferred columns (None when the sheet had a full header row)
+            "auto_fix": auto_fix,
+            "column_inference": ci.public_info(col_info),
         }
 
     except HTTPException:
@@ -1644,7 +1804,7 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
 
 
 @router.post("/validate")
-async def validate_excel(file: UploadFile = File(...)):
+async def validate_excel(file: UploadFile = File(...), mapping: Optional[str] = Form(None)):
     """v213.134 — Pre-flight data-quality report for a JewelStep Excel.
 
     Parses the file through the SAME `extract_sales_row` pipeline as /upload
@@ -1652,7 +1812,8 @@ async def validate_excel(file: UploadFile = File(...)):
     (missing branch), saved with caveats (missing/unreadable date, blank
     salesperson, synthetic invoice) or auto-sanitised (implausible profit) so
     the user can fix the source file before committing. Read-only — exempt
-    from preview Safety Mode.
+    from preview Safety Mode. pt.282 — returns `column_inference` when the
+    sheet has no usable header row (optionally re-checked with a `mapping`).
     """
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only .xlsx files are supported")
@@ -1662,16 +1823,16 @@ async def validate_excel(file: UploadFile = File(...)):
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 
-        ws, header_row_idx, headers = find_header_anywhere(wb)
+        ws, header_row_idx, headers, col_info = await resolve_sheet(wb, mapping)
         if not headers:
             tried = ", ".join(wb.sheetnames) or "(no sheets)"
             raise HTTPException(
                 status_code=400,
-                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}."
+                detail=f"Could not find a header row or recognisable data columns. Scanned sheets: {tried}."
             )
 
         col_map = build_col_map(headers)
-        file_type = detect_file_type(headers)
+        file_type = (col_info or {}).get("file_type_hint") or detect_file_type(headers)
 
         # pt.112 — tunable GP thresholds (Admin → Settings → GP Thresholds).
         _gp_cfg = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
@@ -1745,6 +1906,9 @@ async def validate_excel(file: UploadFile = File(...)):
             "has_blocking": has_blocking,
             "file_name": file.filename,
             "file_type": file_type,
+            # pt.282 — inferred columns (None when the sheet had a full header row)
+            "column_inference": ci.public_info(col_info),
+            "needs_confirmation": bool(col_info and col_info["overall"] == "low"),
             "summary": {
                 "total_data_rows": total_data_rows,
                 "valid_rows": valid_rows,
@@ -1770,7 +1934,7 @@ async def validate_excel(file: UploadFile = File(...)):
 
 
 @router.post("/rejected-rows-csv")
-async def rejected_rows_csv(file: UploadFile = File(...)):
+async def rejected_rows_csv(file: UploadFile = File(...), mapping: Optional[str] = Form(None)):
     """v213.135 — Download every flagged row from a pre-flight validation as a
     CSV so HR can fix the source sheet and re-upload, instead of hunting through
     it manually. Read-only (no DB writes); exempt from Safety Mode. Reuses the
@@ -1783,16 +1947,16 @@ async def rejected_rows_csv(file: UploadFile = File(...)):
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 
-        ws, header_row_idx, headers = find_header_anywhere(wb)
+        ws, header_row_idx, headers, col_info = await resolve_sheet(wb, mapping)
         if not headers:
             tried = ", ".join(wb.sheetnames) or "(no sheets)"
             raise HTTPException(
                 status_code=400,
-                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}."
+                detail=f"Could not find a header row or recognisable data columns. Scanned sheets: {tried}."
             )
 
         col_map = build_col_map(headers)
-        file_type = detect_file_type(headers)
+        file_type = (col_info or {}).get("file_type_hint") or detect_file_type(headers)
 
         _gp_cfg = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
         _warn_ratio = float((_gp_cfg or {}).get("warn_gp_pct", 60)) / 100.0
@@ -3497,16 +3661,16 @@ async def parse_excel(
         content = await file.read()
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
 
-        ws, header_row_idx, headers = find_header_anywhere(wb)
+        ws, header_row_idx, headers, col_info = await resolve_sheet(wb)
         if not headers:
             tried = ", ".join(wb.sheetnames) or "(no sheets)"
             raise HTTPException(
                 status_code=400,
-                detail=f"Could not find header row with 'Branch' + 'Date' columns. Scanned sheets: {tried}."
+                detail=f"Could not find a header row or recognisable data columns. Scanned sheets: {tried}."
             )
 
         col_map = build_col_map(headers)
-        file_type = detect_file_type(headers)
+        file_type = (col_info or {}).get("file_type_hint") or detect_file_type(headers)
 
         salespeople = {}
         all_invoices = set()
