@@ -1564,13 +1564,13 @@ async function renderPage(page) {
     case 'store-ranking': await renderStoreRanking(c); break;
     case 'employee-positions': await renderEmployeePositions(c); break;
     case 'hr-completed': await renderHRCompleted(c); break;
-    case 'settings': await renderSettings(c); break;
+    case 'settings': if (await _ensure('renderSettings', 'forms-settings.js')) await _safeCall('System Settings', () => renderSettings(c)); break;
     case 'incentive-settings': await renderIncentiveSettings(c); break;
     case 'incentive-pool': await renderPoolDistribution(c); break;
     case 'incentive-calculator': await renderIncentiveCalculator(c); break;
     case 'incentive-exemptions': await renderIncentiveExemptions(c); break;
     case 'erp-integration': await renderERPIntegration(c); break;
-    case 'sales-analysis': await renderSalesAnalysis(c); break;
+    case 'sales-analysis': if (await _ensure('renderSalesAnalysis', 'sales-analysis.js')) await _safeCall('Sales Analysis', () => renderSalesAnalysis(c)); break;
     case 'target-audit': await renderTargetAudit(c); break;
     case 'stock-turn': await renderStockTurn(c); break;
     case 'sales-dashboard': await renderSalesDashboard(c); break;

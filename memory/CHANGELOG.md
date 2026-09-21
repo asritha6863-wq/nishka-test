@@ -1,3 +1,9 @@
+## pt.282 — 2026-09-21
+- Auto Fix Everything after every sales Excel upload (`auto_fix` in /upload response + history) and quiet Daily-Sales send prompt
+- Region Check diagnostics (`GET /api/admin/region-check`, System Settings card) + `docs/REGION_MIGRATION.md` + `scripts/migrate_atlas_region.py`
+- Headerless / partial-heading Excel column inference (`helpers/column_inference.py`, `resolve_sheet`, remembered layouts in `excel_column_mappings`, portal mapping table)
+- Tests: `backend/tests/test_iter427_inference_autofix_region.py` (11/11), testing_agent iter427 (frontend 100%)
+
 # Nishka One - Changelog
 
 ## 2026-06-27 (fork, pt.3) — Role-based incentive visibility + branch totals (v213.240)
