@@ -788,16 +788,16 @@ function showCreateEmployeeForm() {
   
   // Personal Info
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Personal Information</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Employee ID *</label><div style="display:flex;gap:4px"><input id="emp-employee_id" required oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1"><button type="button" class="btn" style="background:#C04365;color:#fff;padding:6px 12px;font-size:12px;white-space:nowrap" onclick="autoGenerateEmpId()">Auto</button></div></div><div class="form-group"><label>Password</label><input id="emp-password" type="password" placeholder="Leave blank = Date of Birth (DDMMYYYY)"><div style="font-size:11px;color:#999;margin-top:4px">Leave blank to use the standard default — Date of Birth as DDMMYYYY (e.g. 25101986), or "1" if no DOB on record.</div></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Employee ID *</label><div style="display:flex;gap:4px"><input id="emp-employee_id" name="nishka_emp_code" required autocomplete="off" data-testid="create-employee-id" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1"><button type="button" class="btn" style="background:#C04365;color:#fff;padding:6px 12px;font-size:12px;white-space:nowrap" onclick="autoGenerateEmpId()">Auto</button></div><div style="font-size:11px;color:#999;margin-top:4px" data-testid="create-employee-id-hint">Next running number is filled in automatically (last code + 1). You can type a different free code.</div></div><div class="form-group"><label>Password</label><input id="emp-password" name="nishka_new_pwd" type="password" autocomplete="new-password" placeholder="Leave blank = Date of Birth (DDMMYYYY)"><div style="font-size:11px;color:#999;margin-top:4px">Leave blank to use the standard default — Date of Birth as DDMMYYYY (e.g. 25101986), or "1" if no DOB on record.</div></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="emp-first_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="emp-middle_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="emp-last_name" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Official Email *</label><input id="emp-work_email" type="email"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Official Email</label><input id="emp-work_email" type="email" autocomplete="off"></div><div class="form-group"><label>Personal Email</label><input id="emp-personal_email" autocomplete="off"></div></div>';
   const _ccListAdd = [{code:'+971',name:'UAE',digits:9},{code:'+91',name:'India',digits:10},{code:'+966',name:'Saudi',digits:9},{code:'+968',name:'Oman',digits:8},{code:'+973',name:'Bahrain',digits:8},{code:'+974',name:'Qatar',digits:8},{code:'+965',name:'Kuwait',digits:8},{code:'+44',name:'UK',digits:10},{code:'+1',name:'US/CA',digits:10},{code:'+63',name:'Philippines',digits:10},{code:'+92',name:'Pakistan',digits:10},{code:'+880',name:'Bangladesh',digits:10},{code:'+977',name:'Nepal',digits:10},{code:'+94',name:'Sri Lanka',digits:9},{code:'+62',name:'Indonesia',digits:12},{code:'+20',name:'Egypt',digits:10},{code:'+86',name:'China',digits:11}];
   const _natListAdd = nationalities.length > 0 ? nationalities : ['Afghan','Albanian','Algerian','American','Argentinian','Australian','Bahraini','Bangladeshi','Belgian','Brazilian','British','Canadian','Chinese','Colombian','Dutch','Egyptian','Emirati','Ethiopian','Filipino','French','German','Ghanaian','Greek','Indian','Indonesian','Iranian','Iraqi','Irish','Italian','Japanese','Jordanian','Kenyan','Korean','Kuwaiti','Lebanese','Malaysian','Mexican','Moroccan','Nepalese','New Zealander','Nigerian','Norwegian','Omani','Pakistani','Palestinian','Peruvian','Polish','Portuguese','Qatari','Romanian','Russian','Saudi','Singaporean','Somali','South African','Spanish','Sri Lankan','Sudanese','Swedish','Swiss','Syrian','Thai','Tunisian','Turkish','Ugandan','Ukrainian','Vietnamese','Yemeni','Zimbabwean'];
   const _relListAdd = ['Islam','Christianity','Hinduism','Buddhism','Sikhism','Judaism','Zoroastrianism','Jainism','Bahai','Other','Prefer not to say'];
   const _langListAdd = ['Arabic','Hindi','Malayalam','Tamil','Urdu','Tagalog','Bengali','Telugu','Kannada','Marathi','Gujarati','Punjabi','Nepali','Sinhala','English','French','Spanish','Portuguese','Chinese','Japanese','Korean','Thai','Vietnamese','Indonesian','Malay','Turkish','Persian','Swahili','Amharic','Other'];
-  html += '<div class="form-row"><div class="form-group"><label>Official Mobile (Company) *</label><div style="display:flex;gap:4px"><select id="emp-official_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-official_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Personal Mobile</label><div style="display:flex;gap:4px"><select id="emp-personal_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-personal_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
-  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px">WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
-  html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label>'+_dateField('emp-date_of_birth','')+'</div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option>'+_gAdd.map(g=>'<option>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Official Mobile (Company)</label><div style="display:flex;gap:4px"><select id="emp-official_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-official_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Personal Mobile</label><div style="display:flex;gap:4px"><select id="emp-personal_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-personal_mobile" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
+  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px" data-testid="create-mobile-hint"><strong>At least one mobile is required</strong> (Official or Personal, any country code). WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Birth *</label>'+_dateField('emp-date_of_birth','')+'</div><div class="form-group"><label>Gender</label><select id="emp-gender"><option value="">--</option>'+_gAdd.map(g=>'<option>'+g+'</option>').join('')+'</select></div><div class="form-group"><label>Nationality</label><select id="emp-nationality"><option value="">--</option>'+_natListAdd.map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Alternate Phone</label><div style="display:flex;gap:4px"><select id="emp-alt_phone_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccListAdd.map(c=>'<option value="'+c.code+'">'+c.code+' '+c.name+'</option>').join('')+'</select><input id="emp-alternate_phone" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Marital Status</label><select id="emp-marital_status"><option value="">--</option>'+_mStat.map(s=>'<option>'+s+'</option>').join('')+'</select></div></div>';
   
   // UAE Address
@@ -903,6 +903,7 @@ function showCreateEmployeeForm() {
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
   setTimeout(function(){ if (typeof _empTypeChanged === 'function') _empTypeChanged('emp-'); }, 0);  // pt.260
+  autoGenerateEmpId();  // pre-fill the next running code (last numeric code + 1)
 }
 
 window._docUploads = {};
@@ -919,7 +920,13 @@ async function autoGenerateEmpId() {
     const res = await fetch(API + '/employees/next-id');
     const data = await res.json();
     const el = document.getElementById('emp-employee_id');
-    if (el && data.next_id) el.value = data.next_id;
+    if (el && data.next_id) {
+      el.value = data.next_id;
+      // Browser credential autofill can overwrite this a moment later (the box sits next
+      // to a password field) — re-apply once so the running number always wins.
+      setTimeout(function(){ if (document.getElementById('emp-employee_id') === el && el.value !== data.next_id && !el.dataset.userTyped) el.value = data.next_id; }, 400);
+      el.addEventListener('input', function(){ el.dataset.userTyped = '1'; }, { once: true });
+    }
   } catch(e) { alert('Failed to generate ID: ' + e.message); }
 }
 
@@ -932,10 +939,10 @@ function _empCanChangeCode(){
 function _empCodeEditRow(eid, name, u){
   const canChange = _empCanChangeCode();
   const btn = canChange
-    ? '<button type="button" class="btn" data-testid="open-change-code-btn" style="background:#C04365;color:#fff;padding:8px 12px;font-size:12px;white-space:nowrap" onclick="changeEmpCodePrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-key" style="margin-right:5px"></i>Change code</button>' + _empMergeButton(eid, name)
+    ? '<button type="button" class="btn" data-testid="open-change-code-btn" style="background:#C04365;color:#fff;padding:10px 16px;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(192,67,101,.35)" onclick="changeEmpCodePrompt(\''+_empEsc(eid)+'\',\''+_empEsc((name||'').replace(/\'/g, ''))+'\')"><i class="fas fa-key" style="margin-right:6px"></i>Change code &amp; check impact</button>' + _empMergeButton(eid, name)
     : '';
   let note = canChange
-    ? '<div style="font-size:11px;color:#999;margin-top:4px">The code is the login ID &amp; links every record. Use \u201cChange code\u201d to move everything safely, or \u201cMerge duplicate\u201d to fold a second record into this one.</div>'
+    ? '<div style="font-size:11px;color:#7C2D12;background:#FFF7ED;border:1px solid #FED7AA;border-radius:6px;padding:6px 8px;margin-top:6px" data-testid="edit-code-note"><i class="fas fa-circle-info" style="margin-right:4px"></i>The code is the login ID &amp; links every record. Type a new code here and <strong>Save</strong> (you\u2019ll confirm once), or use <strong>Change code &amp; check impact</strong> to preview the linked records first. \u201cMerge duplicate\u201d folds a second record into this one.</div>'
     : '<div style="font-size:11px;color:#999;margin-top:4px">Employee code cannot be edited directly.</div>';
   // pt.272 — code history line (changes + merges), newest first.
   const hist = (u && Array.isArray(u.code_history)) ? u.code_history.slice().reverse() : [];
@@ -945,8 +952,11 @@ function _empCodeEditRow(eid, name, u){
       + hist.map(function(h){ return _empEsc(h.kind==='merge' ? (h.from+' merged in') : (h.from+' \u2192 '+h.to)) + ' <span style="color:#999">('+_empEsc(fmtDate(h.at))+')</span>'; }).join(' \u00b7 ')
       + '</div>';
   }
-  return '<div class="form-row"><div class="form-group"><label>Employee Code</label>'
-    + '<div style="display:flex;gap:8px;align-items:center"><input value="'+_empEsc(eid)+'" readonly style="flex:1;background:#F7F7F9;color:#555;font-weight:700" data-testid="edit-employee-code-display">'+btn+'</div>'
+  const input = canChange
+    ? '<input id="edit-employee_id" value="'+_empEsc(eid)+'" data-original-code="'+_empEsc(eid)+'" autocomplete="off" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1;font-weight:700;border-color:#C04365" data-testid="edit-employee-code-display">'
+    : '<input value="'+_empEsc(eid)+'" readonly style="flex:1;background:#F7F7F9;color:#555;font-weight:700" data-testid="edit-employee-code-display">';
+  return '<div class="form-row"><div class="form-group"><label>Employee Code *</label>'
+    + '<div style="display:flex;gap:8px;align-items:center">'+input+btn+'</div>'
     + note + '</div><div class="form-group"></div></div>';
 }
 function changeEmpCodePrompt(eid, name){
@@ -1143,8 +1153,14 @@ async function submitCreateEmployee() {
   
   // Legacy mobile_number kept as a hidden fallback (official → personal) for OTP/notifications.
   body.mobile_number = body.official_mobile || body.personal_mobile || null;
-  if(!body.employee_id || !body.first_name || !body.last_name || !body.work_email || !body.official_mobile) {
-    alert('Please fill required fields: Employee ID, First Name, Last Name, Official Email, Official Mobile'); return;
+  const _missingC = [];
+  if(!body.employee_id) _missingC.push('Employee ID');
+  if(!body.first_name) _missingC.push('First Name');
+  if(!body.last_name) _missingC.push('Last Name');
+  if(!body.date_of_birth) _missingC.push('Date of Birth');
+  if(!body.mobile_number) _missingC.push('Mobile (Official or Personal)');
+  if(_missingC.length) {
+    alert('Please fill required fields: ' + _missingC.join(', ')); return;
   }
   // Validate employee ID: 3-4 digits only
   if(!/^\d{3,4}$/.test(body.employee_id)) {
@@ -1270,7 +1286,7 @@ async function editEmployee(eid) {
   _mobNum = _mobNum.replace(/[^0-9]/g,'');
   
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Personal Details</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Date of Birth</label>'+_dateField('edit-date_of_birth', u.date_of_birth_iso)+'</div><div class="form-group"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Date of Birth *</label>'+_dateField('edit-date_of_birth', u.date_of_birth_iso)+'</div><div class="form-group"></div></div>';
   // Parse existing official & personal mobiles: detect country code
   let _offCC = '+971', _offNum = u.official_mobile || '';
   for(const cc of _ccList) { if(_offNum.startsWith(cc.code)) { _offCC = cc.code; _offNum = _offNum.slice(cc.code.length); break; } }
@@ -1279,7 +1295,7 @@ async function editEmployee(eid) {
   for(const cc of _ccList) { if(_perNum.startsWith(cc.code)) { _perCC = cc.code; _perNum = _perNum.slice(cc.code.length); break; } }
   _perNum = _perNum.replace(/[^0-9]/g,'');
   html += '<div class="form-row"><div class="form-group"><label>Official Mobile (Company)</label><div style="display:flex;gap:4px"><select id="edit-official_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_offCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-official_mobile" value="'+_offNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div><div class="form-group"><label>Personal Mobile</label><div style="display:flex;gap:4px"><select id="edit-personal_mobile_cc" style="width:120px;padding:8px;border:1px solid #F0D4DB;border-radius:6px;font-size:13px">'+_ccList.map(c=>'<option value="'+c.code+'"'+(c.code===_perCC?' selected':'')+'>'+c.code+' '+c.name+'</option>').join('')+'</select><input id="edit-personal_mobile" value="'+_perNum+'" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" style="flex:1"></div></div></div>';
-  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px">WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
+  html += '<div style="font-size:11px;color:#8a6d3b;margin:-4px 0 8px" data-testid="edit-mobile-hint"><strong>At least one mobile is required</strong> (Official or Personal, any country code). WhatsApp login codes go to the Official Mobile first, then Personal if no official number is set.</div>';
   // Parse existing alternate phone: detect country code
   let _altCC = '+971', _altNum = u.alternate_phone || '';
   for(const cc of _ccList) { if(_altNum.startsWith(cc.code)) { _altCC = cc.code; _altNum = _altNum.slice(cc.code.length); break; } }
@@ -1529,11 +1545,44 @@ async function submitEditEmployee(eid) {
   const _dateLogicE = _validateDateLogic('edit-');
   if(_dateLogicE.length){ alert('Please fix these date issues:\n• '+_dateLogicE.join('\n• ')); return; }
   const _visaErrE = _empVisaRuleError('edit-'); if(_visaErrE){ alert(_visaErrE); return; }
+  // Mandatory: names, DOB, at least one mobile (Official email is optional).
+  const _missingE = [];
+  if(!body.first_name) _missingE.push('First Name');
+  if(!body.last_name) _missingE.push('Last Name');
+  if(!body.date_of_birth) _missingE.push('Date of Birth');
+  if(!body.official_mobile && !body.personal_mobile && !body.mobile_number) _missingE.push('Mobile (Official or Personal)');
+  if(_missingE.length){ alert('Please fill required fields: ' + _missingE.join(', ')); return; }
+  // Employee code typed directly in the Edit form → re-key after the details are saved.
+  const _codeEl = document.getElementById('edit-employee_id');
+  const _newCode = _codeEl ? (_codeEl.value || '').trim() : '';
+  const _codeChanged = !!(_codeEl && _newCode && _newCode !== String(eid));
+  if(_codeChanged && !/^\d{3,4}$/.test(_newCode)){ alert('Employee code must be 3 to 4 digits (numbers only)'); return; }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    if(res.ok) { alert('Employee updated!'); closeEmployeeModal(); navigate('users'); }
-    else { const d=await res.json(); alert('Error: '+(d.detail||'Update failed')); }
+    if(!res.ok) { const d=await res.json(); alert('Error: '+(d.detail||'Update failed')); return; }
+    if(_codeChanged) { await _empRekeyAfterSave(eid, _newCode); return; }
+    alert('Employee updated!'); closeEmployeeModal(); navigate('users');
   } catch(e) { alert('Error: '+e.message); }
+}
+
+async function _empRekeyAfterSave(eid, nc){
+  try {
+    const pv = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/code-change-preview?new_code='+encodeURIComponent(nc)+'&requested_by='+encodeURIComponent(currentUser.employee_id));
+    const d = await pv.json();
+    if(!pv.ok){ alert('Details saved, but the code was NOT changed: '+(d.detail||'preview failed')); closeEmployeeModal(); navigate('users'); return; }
+    if(!d.available){ alert('Details saved, but code '+nc+' is already used by '+(d.conflict_name||'another employee')+'. The code stays '+eid+'.'); closeEmployeeModal(); navigate('users'); return; }
+    const ok = confirm('Details saved.\n\nChange employee code '+eid+' \u2192 '+nc+'?\n'+(d.total_records||0).toLocaleString()+' linked record(s) will move to the new code'+(d.reports_repointed?' and '+d.reports_repointed+' direct report(s) re-pointed':'')+'.\nThe employee must log in again with the new code (password unchanged).');
+    if(!ok){ closeEmployeeModal(); navigate('users'); return; }
+    const res = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/change-code', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ new_code: nc, requested_by: currentUser.employee_id })
+    });
+    const r = await res.json();
+    if(!res.ok){ alert('Details saved, but the code change failed: '+(r.detail||'error')); closeEmployeeModal(); navigate('users'); return; }
+    closeEmployeeModal();
+    alert('\u2713 Employee updated and code changed to '+r.new_code+'.\nMoved '+(r.records_moved||0).toLocaleString()+' linked record(s).\nThe employee must log in again (password unchanged).');
+    navigate('users');
+  } catch(e){ alert('Details saved, but the code change hit an error: '+e.message); closeEmployeeModal(); navigate('users'); }
 }
 
 async function toggleEmployee(eid, enable) {

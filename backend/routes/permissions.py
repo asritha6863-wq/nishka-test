@@ -10,6 +10,7 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS, get_canonical_rbac_modules, rbac_module_label, get_recommended_preset
+from helpers.walkin_access import walkin_disabled_for_user
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -135,7 +136,7 @@ class UserRbacOverride(BaseModel):
 @router.get("/user-rbac/{employee_id}")
 async def get_user_rbac(employee_id: str):
     """Get per-user RBAC permission overrides (action-level: view, add, update, delete, etc.)"""
-    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "name": 1, "is_admin": 1, "designation": 1})
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "role": 1, "name": 1, "is_admin": 1, "designation": 1, "branch_id": 1})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -184,6 +185,11 @@ async def get_user_rbac(employee_id: str):
             effective[mod] = override["permissions"][mod]
         else:
             effective[mod] = role_defaults.get(mod, [])
+
+    # Head Office staff have no Walk-In Tracker regardless of role/override.
+    walk_ins_ho_disabled = walkin_disabled_for_user(user)
+    if walk_ins_ho_disabled:
+        effective["walk_ins"] = []
     
     return {
         "employee_id": employee_id,
@@ -194,7 +200,8 @@ async def get_user_rbac(employee_id: str):
         "has_override": override is not None and "permissions" in (override or {}),
         "role_defaults": role_defaults,
         "effective_permissions": effective,
-        "override_permissions": override.get("permissions", {}) if override else {}
+        "override_permissions": override.get("permissions", {}) if override else {},
+        "walk_ins_ho_disabled": walk_ins_ho_disabled,
     }
 
 @router.put("/user-rbac/{employee_id}")
@@ -595,6 +602,10 @@ async def get_my_modules(employee_id: str):
     for _parent, _children in _PARENT_ROLLUP.items():
         if any(_granted(c) for c in _children):
             modules[_parent] = True
+
+    # Head Office staff have no Walk-In Tracker (only SuperAdmin / 007 keep it).
+    if walkin_disabled_for_user(user):
+        modules["walk_ins"] = False
 
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:

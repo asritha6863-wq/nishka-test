@@ -699,7 +699,10 @@ async function _upcLoadEmpPerms(eid) {
       const effective = data.effective_permissions[mod] || [];
       window._upcEmpPermState[mod] = [...effective];
       const bg = i % 2 === 0 ? '#fff' : '#FAFBFC';
-      html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+'</td>';
+      const hoNote = (mod === 'walk_ins' && data.walk_ins_ho_disabled)
+        ? '<div data-testid="emp-perm-walkins-ho-note" style="font-size:10.5px;color:#9A3412;font-weight:500;margin-top:3px"><i class="fas fa-ban" style="margin-right:4px"></i>Head Office staff: Walk-In Tracker is switched off (only SuperAdmin keeps it) — ticks here have no effect.</div>'
+        : '';
+      html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+hoNote+'</td>';
       allActions.forEach(act => {
         const checked = effective.includes(act);
         html += '<td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0"><input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:16px;height:16px;cursor:pointer;accent-color:#C04365"></td>';

@@ -252,7 +252,7 @@ class EmployeeCreateFull(BaseModel):
     middle_name: Optional[str] = None
     last_name: str
     personal_email: Optional[str] = None
-    work_email: str
+    work_email: Optional[str] = None
     mobile_number: Optional[str] = None
     official_mobile: Optional[str] = None
     personal_mobile: Optional[str] = None
@@ -721,6 +721,30 @@ def _apply_visa_status_rules(data: dict, existing: Optional[dict] = None) -> Non
         data["confirmed_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+_MOBILE_KEYS = ("official_mobile", "personal_mobile", "mobile_number")
+
+
+def _required_profile_gaps(data: dict, existing: Optional[dict] = None) -> list:
+    """Mandatory profile fields: First/Last Name, Date of Birth, at least one mobile.
+    On create every field is checked; on update only the keys sent are checked
+    (mobiles are merged with the stored record so blanking one of two is fine)."""
+    partial = existing is not None
+
+    def _val(src, k):
+        v = (src or {}).get(k)
+        return str(v).strip() if v is not None else ""
+
+    gaps = []
+    for key, label in (("first_name", "First Name"), ("last_name", "Last Name"), ("date_of_birth", "Date of Birth")):
+        if (not partial or key in data) and not _val(data, key):
+            gaps.append(label)
+    if not partial or any(k in data for k in _MOBILE_KEYS):
+        merged = {k: (_val(data, k) if k in data else _val(existing, k)) for k in _MOBILE_KEYS}
+        if not any(merged.values()):
+            gaps.append("Mobile (Official or Personal)")
+    return gaps
+
+
 @router.post("/employees/full")
 async def create_employee_full(employee_data: EmployeeCreateFull, request: Request, requested_by: Optional[str] = None):
     """Create an employee with full personal, employment, and salary details"""
@@ -749,6 +773,10 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     email_errors = validate_all_emails(employee_dict)
     if email_errors:
         raise HTTPException(status_code=400, detail="; ".join(email_errors))
+
+    _gaps = _required_profile_gaps(employee_dict)
+    if _gaps:
+        raise HTTPException(status_code=400, detail="Please fill required fields: " + ", ".join(_gaps))
     
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER_CREATE = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",
@@ -789,7 +817,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
         name_parts.append(employee_data.middle_name)
     name_parts.append(employee_data.last_name)
     employee_dict["name"] = " ".join(name_parts)
-    employee_dict["email"] = (employee_data.work_email or "").strip().lower()
+    employee_dict["email"] = (employee_data.work_email or "").strip().lower() or None
     # Legacy `mobile_number` is kept only as a hidden fallback for notifications/OTP
     # (official → personal). The UI now collects just Official + Personal.
     if not employee_dict.get("mobile_number"):
@@ -2441,6 +2469,10 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     email_errors = validate_all_emails(update_data)
     if email_errors:
         raise HTTPException(status_code=400, detail="; ".join(email_errors))
+
+    _gaps = _required_profile_gaps(update_data, existing)
+    if _gaps:
+        raise HTTPException(status_code=400, detail="Please fill required fields: " + ", ".join(_gaps))
     
     # Enforce UPPERCASE for all text fields except email (lowercase)
     TEXT_FIELDS_UPPER = {"name", "first_name", "middle_name", "last_name", "nationality", "religion",

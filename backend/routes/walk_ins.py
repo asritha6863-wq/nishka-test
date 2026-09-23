@@ -3,7 +3,7 @@ Walk-In Analytics Module
 Tracks retail store foot traffic with hourly granularity + real-time live counter.
 Supports daily/weekly/monthly/yearly analysis and branch comparison.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict
 from datetime import datetime, timezone, timedelta
@@ -12,13 +12,33 @@ from bson import ObjectId
 from helpers.date_format import fmt_range
 from helpers.branch_scope import normalize_branch
 from helpers.permissions import is_full_access
+from helpers.session_auth import current_actor
+from helpers.walkin_access import walkin_disabled_for, is_director_role, WALKIN_HO_NAMES
 import math
 import os
 import logging
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/walk-ins", tags=["Walk-Ins"])
+HO_BLOCKED_MSG = "Walk-In Tracker is not available for Head Office staff"
+DIRECTOR_ENTRY_MSG = "Directors have analytics-only access to Walk-Ins — entries are logged by store staff"
+
+
+async def _block_ho_staff(request: Request):
+    eid = str(current_actor(request).get("employee_id") or "")
+    if eid and await walkin_disabled_for(eid):
+        raise HTTPException(status_code=403, detail=HO_BLOCKED_MSG)
+
+
+async def _deny_director_entry(employee_id: str, role: Optional[str] = None):
+    if role is None:
+        u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "role": 1})
+        role = (u or {}).get("role")
+    if is_director_role(role):
+        raise HTTPException(status_code=403, detail=DIRECTOR_ENTRY_MSG)
+
+
+router = APIRouter(prefix="/api/walk-ins", tags=["Walk-Ins"], dependencies=[Depends(_block_ho_staff)])
 
 # ── Models ──────────────────────────────────────────────
 
@@ -403,8 +423,7 @@ def build_branch_filter(allowed_branches, requested_branch=None):
 
 
 # Head Office is never a retail walk-in store — it is excluded from every
-# walk-in store list, target and per-store breakdown.
-WALKIN_HO_NAMES = {"HO", "HEAD OFFICE"}
+# walk-in store list, target and per-store breakdown (WALKIN_HO_NAMES imported).
 
 
 async def list_retail_stores(allowed_branches=None):
@@ -565,6 +584,7 @@ async def get_branch_employees_for_assignment(
 @router.post("", status_code=201)
 async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
     """Create or update a walk-in entry for a specific branch/date/hour."""
+    await _deny_director_entry(entered_by)
     doc = entry.dict()
     doc["branch"] = doc["branch"].upper()
     now = datetime.now(timezone.utc).isoformat()
@@ -585,6 +605,7 @@ async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
 @router.post("/bulk", status_code=201)
 async def bulk_create_walk_ins(data: BulkWalkInEntry, entered_by: str = Query(...)):
     """Bulk upsert walk-in entries for a full day at a branch."""
+    await _deny_director_entry(entered_by)
     branch = data.branch.upper()
     now = datetime.now(timezone.utc).isoformat()
     ops = []
@@ -653,6 +674,7 @@ async def record_live_entry(entry: LiveWalkInEntry):
     )
     if not user:
         raise HTTPException(404, "Employee not found")
+    await _deny_director_entry(entry.employee_id, user.get("role"))
 
     branch = normalize_branch(entry.branch or user.get("branch_id", ""))
     if not branch:
@@ -2738,6 +2760,7 @@ async def create_walk_out(body: WalkOutCreate, employee_id: str = Query(...)):
     )
     if not user:
         raise HTTPException(404, "User not found")
+    await _deny_director_entry(employee_id, user.get("role"))
 
     role, allowed = await get_user_branches(employee_id)
     full = is_full_access(employee_id)

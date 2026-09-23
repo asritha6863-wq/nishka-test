@@ -268,10 +268,11 @@ export default function WalkInsScreen() {
 
   // ─── Tab Definitions ──────────────────────────────────
   // Permission-aware: "add" = Entry tab | "view" = analytics tabs | "update"/"export" = Settings
+  // Directors are analytics-only: no Entry and no Walk-Outs (store staff log those).
   const canSeeAnalytics = hasViewPermission;
-  const showEntry = hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isDirector || isOperational);
+  const showEntry = !isDirector && hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isOperational);
   const showSettings = isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission));
-  const showWalkouts = hasAddPermission || canSeeAnalytics;
+  const showWalkouts = !isDirector && (hasAddPermission || canSeeAnalytics);
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     ...(showWalkouts ? [{ key: 'walkouts' as ViewMode, label: 'Walk-Outs', icon: 'exit-outline' }] : []),
@@ -285,6 +286,11 @@ export default function WalkInsScreen() {
     ...(canSeeAnalytics && (isDirector || isOperational) ? [{ key: 'insights' as ViewMode, label: 'AI Insights', icon: 'sparkles-outline' }] : []),
     ...(showSettings ? [{ key: 'settings' as ViewMode, label: 'Settings', icon: 'settings-outline' }] : []),
   ];
+  const noAccess = tabs.length === 0;
+  const tabKeys = tabs.map(t => t.key).join(',');
+  useEffect(() => {
+    if (!loggerLoading && tabs.length && !tabs.some(t => t.key === view)) setView(tabs[0].key);
+  }, [loggerLoading, tabKeys, view]);
 
   // ─── Date Navigation ──────────────────────────────────
   const changeDate = (delta: number) => {
@@ -348,7 +354,13 @@ export default function WalkInsScreen() {
       )}
 
       <ScrollView style={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={doRefresh} />}>
-        {loading && view !== 'entry' && view !== 'billlink' ? (
+        {noAccess ? (
+          <View style={{ alignItems: 'center', padding: 32 }} data-testid="walk-ins-no-access">
+            <Ionicons name="footsteps-outline" size={40} color={WColors.textLight} />
+            <Text style={{ fontSize: 15, fontWeight: '800', color: WColors.text, marginTop: 12, textAlign: 'center' }}>Walk-In Tracker is not available for you</Text>
+            <Text style={{ fontSize: 12.5, color: WColors.textLight, marginTop: 6, textAlign: 'center', lineHeight: 18 }}>Walk-ins are tracked by retail store teams only. Head Office staff do not log or review footfall.</Text>
+          </View>
+        ) : loading && view !== 'entry' && view !== 'billlink' ? (
           <View style={styles.loader}><ActivityIndicator size="large" color={WColors.primary} /></View>
         ) : (
           <>
