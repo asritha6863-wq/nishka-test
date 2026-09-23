@@ -14,6 +14,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
+import { canViewFullProfiles } from '../../utils/privacy';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -312,7 +313,10 @@ export default function UserDetailPage() {
     loadUserDetails();
   }, [loadUserDetails]);
 
-  const canEditUser = user?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update');
+  // pt.288 — full record only for the profile allow-list (007, JIJI 110, SuperAdmin) or the person themself.
+  const fullAccess = canViewFullProfiles(user, employeeId);
+  const restricted = !fullAccess || !!(userDetails as any)?.restricted;
+  const canEditUser = fullAccess && (user?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update'));
   
   // Inline edit modal
   const [editVisible, setEditVisible] = useState(false);
@@ -529,8 +533,18 @@ export default function UserDetailPage() {
           </View>
         </View>
 
-        {/* Personal Information */}
-        {renderSection('Personal Information', 'person-outline', (
+        {/* Personal Information — private to HR / owner allow-list */}
+        {restricted ? (
+          <View style={styles.section} testID="profile-restricted-note" data-testid="profile-restricted-note">
+            <View style={styles.sectionHeader}>
+              <Ionicons name="lock-closed-outline" size={20} color={Colors.primary} />
+              <Text style={styles.sectionTitle}>Private details</Text>
+            </View>
+            <Text style={{ fontSize: 13, color: '#6B7280', lineHeight: 19 }}>
+              Contact numbers, e-mail, date of birth, blood group and documents are visible to HR only.
+            </Text>
+          </View>
+        ) : renderSection('Personal Information', 'person-outline', (
           <>
             {renderField('Full Name', userDetails.name)}
             {renderField('Official Email', userDetails.work_email || userDetails.email)}
@@ -557,8 +571,8 @@ export default function UserDetailPage() {
           </>
         ))}
 
-        {/* Document Information */}
-        {renderSection('Documents', 'document-outline', (
+        {/* Document Information — private */}
+        {!restricted && renderSection('Documents', 'document-outline', (
           <>
             {renderField('Passport Number', userDetails.passport_number)}
             {renderField('Passport Issue Date', formatDate(userDetails.passport_issue_date))}

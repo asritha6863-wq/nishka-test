@@ -126,12 +126,14 @@ export default function TasksPage() {
         setUsers((uRes.data || []).filter((u:any) => u.is_active !== false));
         setTemplates(tRes.data || []);
       } catch {}
-      // Check RBAC permissions for task creation
+      // Check RBAC permissions for task creation — honour the parent key OR any
+      // task sub-module (Assign Tasks / My Tasks) that carries "add".
       if (user?.employee_id) {
         try {
           const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
-          const perms = rbacRes.data?.effective_permissions?.task_management || [];
-          setCanCreate(perms.includes('add'));
+          const eff = rbacRes.data?.effective_permissions || {};
+          const canAdd = ['task_management', 'task_assign', 'task_my_tasks', 'task_all'].some(k => (eff[k] || []).includes('add'));
+          setCanCreate(canAdd);
         } catch { setCanCreate(true); } // fallback: allow if API fails
       }
     })();

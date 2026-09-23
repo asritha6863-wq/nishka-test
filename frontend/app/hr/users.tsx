@@ -23,6 +23,8 @@ import { SearchableDropdown } from '../../components/SearchableDropdown';
 import { personTag } from '../../constants/roles';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
+import { canViewFullProfiles } from '../../utils/privacy';
+import { QuickProfileCard } from '../../components/QuickProfileCard';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -54,11 +56,15 @@ export default function ManageUsers() {
   const [refreshing, setRefreshing] = useState(false);
 
   // RBAC permission helpers
+  // pt.288 — full records (edit / reset / deactivate) only for the profile allow-list (007, JIJI 110, SuperAdmin).
+  const fullAccess = canViewFullProfiles(currentUser);
   const canView = currentUser?.role === 'superadmin' || hasPermission('user_management', 'view') || hasPermission('employees', 'view');
-  const canEdit = currentUser?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update');
-  const canResetPassword = currentUser?.role === 'superadmin' || hasPermission('user_management', 'update');
-  const canDeactivate = currentUser?.role === 'superadmin' || hasPermission('user_management', 'delete');
-  const canAdd = currentUser?.role === 'superadmin' || hasPermission('user_management', 'add') || hasPermission('employees', 'add');
+  const canEdit = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update'));
+  const canResetPassword = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'update'));
+  const canDeactivate = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'delete'));
+  const canAdd = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'add') || hasPermission('employees', 'add'));
+  const [quickUser, setQuickUser] = useState<User | null>(null);
+  const onUserPress = (u: User) => { if (fullAccess) openEditModal(u); else setQuickUser(u); };
 
   // Safe back navigation
   const handleBack = () => {
@@ -648,8 +654,10 @@ export default function ManageUsers() {
           <TouchableOpacity
             key={user.employee_id || user.id}
             style={styles.userCard}
-            onPress={() => openEditModal(user)}
+            onPress={() => onUserPress(user)}
             activeOpacity={0.7}
+            testID={`user-card-${user.employee_id}`}
+            data-testid={`user-card-${user.employee_id}`}
           >
             {/* Profile Picture or Initials */}
             {user.profile_picture ? (
@@ -666,7 +674,8 @@ export default function ManageUsers() {
                 <Text style={styles.userName}>{user.name}</Text>
                 <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: '700' }}>#{user.employee_id}</Text>
               </View>
-              <Text style={styles.userEmail}>{user.email}</Text>
+              {fullAccess && !!user.email && <Text style={styles.userEmail}>{user.email}</Text>}
+              {!fullAccess && !!user.designation && <Text style={styles.userEmail}>{user.designation}</Text>}
               <View style={styles.userMeta}>
                 <View style={[styles.roleBadge, { backgroundColor: getRoleColor(user.role) }]}>
                   <Text style={styles.roleBadgeText}>{user.role.toUpperCase()}</Text>
@@ -678,7 +687,7 @@ export default function ManageUsers() {
               {/* Branch Quick Assign */}
               <TouchableOpacity 
                 style={styles.branchQuickAssign}
-                onPress={() => openBranchModal(user)}
+                onPress={() => canEdit ? openBranchModal(user) : onUserPress(user)}
               >
                 <Ionicons name="business-outline" size={14} color={user.branch_id ? Colors.primary : '#999'} />
                 <Text style={[
@@ -725,6 +734,8 @@ export default function ManageUsers() {
         
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      <QuickProfileCard user={quickUser} branchName={quickUser ? getBranchName(quickUser.branch_id) : ''} onClose={() => setQuickUser(null)} />
 
       {/* Edit Modal */}
       <Modal

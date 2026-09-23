@@ -19,6 +19,8 @@ import Colors from '../../constants/Colors';
 import { api, branchAPI } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { useAuthStore } from '../../store/authStore';
+import { canCompareBranches } from '../../utils/privacy';
 
 const MONTHS = [
   { label: 'All Year', value: 0 }, { label: 'Jan', value: 1 }, { label: 'Feb', value: 2 },
@@ -41,6 +43,9 @@ const emptyTotals: Totals = {
 export default function BranchComparePage() {
   const router = useRouter();
   const now = new Date();
+  // pt.288 — allow-list only (007, Tharique 107, Chairman, SuperAdmin).
+  const authUser = useAuthStore((s) => s.user);
+  const allowed = canCompareBranches(authUser);
 
   const [branches, setBranches] = useState<any[]>([]);
   const [leftBranch, setLeftBranch] = useState<string>('');
@@ -222,6 +227,13 @@ export default function BranchComparePage() {
         <View style={{ width: 36 }} />
       </View>
 
+      {!allowed ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }} testID="branch-compare-restricted" data-testid="branch-compare-restricted">
+          <Ionicons name="lock-closed-outline" size={40} color="#CBD5E1" />
+          <Text style={{ fontSize: 15, fontWeight: '800', color: Colors.textPrimary, marginTop: 12, textAlign: 'center' }}>Compare Branches is restricted</Text>
+          <Text style={{ fontSize: 12.5, color: '#6B7280', marginTop: 6, textAlign: 'center', lineHeight: 18 }}>Head-to-head store comparison is available to leadership only. Use Branch Performance for your own store(s).</Text>
+        </View>
+      ) : (
       <ScrollView
         style={{ flex: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
@@ -400,6 +412,7 @@ export default function BranchComparePage() {
           </Text>
         </View>
       </ScrollView>
+      )}
     </SafeAreaView>
   );
 }

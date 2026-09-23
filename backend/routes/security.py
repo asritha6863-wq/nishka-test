@@ -8,11 +8,13 @@ notification, and exposes an admin toggle to turn the protection on/off.
 """
 from fastapi import APIRouter, HTTPException, Query, Request, Body
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 import asyncio
 import re
 import uuid
 from database import db
 from helpers.notifications import create_notification
+from helpers.privacy import can_view_security_today, has_full_security_log, scoped_branches
 
 router = APIRouter(prefix="/api/security", tags=["Security"])
 
@@ -66,6 +68,38 @@ async def _can_view_security(employee_id: str) -> bool:
         "superadmin", "admin", "coo", "hr", "chairman", "md",
         "director", "cluster_director", "zonal_director",
     ))
+
+
+async def _scope_ids(employee_id: str) -> Optional[list]:
+    """pt.288 — None → whole company (SuperAdmin, 007, JIJI, Chairman, MD).
+    Otherwise the staff ids of the viewer's own store(s) — a store head only
+    reviews his own team. No store → only himself."""
+    u = await db["users"].find_one(
+        {"employee_id": str(employee_id)},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1},
+    )
+    if not u:
+        return []
+    if has_full_security_log(u):
+        return None
+    branches = scoped_branches(u)
+    if not branches:
+        return [str(employee_id)]
+    ids = {str(employee_id)}
+    async for x in db["users"].find(
+        {"$or": [{"branch_id": {"$in": branches}}, {"branch": {"$in": branches}}, {"store": {"$in": branches}}]},
+        {"_id": 0, "employee_id": 1},
+    ):
+        if x.get("employee_id"):
+            ids.add(x["employee_id"])
+    return sorted(ids)
+
+
+def _in_scope(rows: list, scope: Optional[list], key: str = "employee_id") -> list:
+    if scope is None:
+        return rows
+    allowed = set(scope)
+    return [r for r in rows if r.get(key) in allowed]
 
 
 def _cfg_out(doc: dict) -> dict:
@@ -208,13 +242,15 @@ async def repeat_offenders(employee_id: str = Query(...)):
     the window (drives the Security Log 'repeat offenders' banner)."""
     if not await _can_view_security(employee_id):
         raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    scope = await _scope_ids(employee_id)
     cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
     threshold = int(cfg.get("repeat_offender_threshold", 3))
     window_days = int(cfg.get("repeat_offender_window_days", 7))
     since = (datetime.now(timezone.utc) + timedelta(hours=4) - timedelta(days=window_days)).isoformat()
+    _eid_match = {"$nin": ["", None]} if scope is None else {"$in": scope}
     pipeline = [
         {"$match": {"type": "screenshot_attempt", "method": {"$ne": "possible-capture"},
-                    "at": {"$gte": since}, "employee_id": {"$nin": ["", None]}}},
+                    "at": {"$gte": since}, "employee_id": _eid_match}},
         {"$group": {"_id": "$employee_id", "name": {"$first": "$name"},
                     "count": {"$sum": 1}, "last_at": {"$max": "$at"}}},
         {"$match": {"count": {"$gte": threshold}}},
@@ -330,6 +366,13 @@ async def attempt_trends(employee_id: str = Query(...), weeks: int = Query(6)):
         raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
     weeks = max(1, min(12, int(weeks or 6)))
     labels, counts, week_totals = await _attempts_by_branch_week(weeks)
+    scope = await _scope_ids(employee_id)
+    if scope is not None:
+        # Store heads see their own store(s) only — totals re-summed from the kept stores.
+        _viewer = await db["users"].find_one({"employee_id": str(employee_id)}, {"_id": 0, "branch_id": 1, "assigned_branches": 1})
+        _mine = set(scoped_branches(_viewer))
+        counts = {b: v for b, v in counts.items() if b in _mine}
+        week_totals = [sum(v[i] for v in counts.values()) for i in range(weeks)]
     cfg = await db[SETTINGS_COL].find_one({"key": _CFG_KEY}, {"_id": 0}) or {}
     spikes = _spikes_from(counts, int(cfg.get("spike_min_attempts", 5)), float(cfg.get("spike_multiplier", 3)), weeks) if cfg.get("spike_alert_enabled", True) else []
     branches = [{"branch": b, "total": sum(v), "weekly": v} for b, v in counts.items()]
@@ -355,7 +398,10 @@ async def list_screenshot_attempts(
     the YYYY-MM-DD prefixes sort/compare correctly for the date-range filter."""
     if not await _can_view_security(employee_id):
         raise HTTPException(status_code=403, detail="Only admins and directors can view security events")
+    scope = await _scope_ids(employee_id)
     query = {"type": "screenshot_attempt"}
+    if scope is not None:
+        query["employee_id"] = {"$in": scope}
     if q:
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         query["$or"] = [{"employee_id": rx}, {"name": rx}, {"page": rx}]
@@ -366,13 +412,16 @@ async def list_screenshot_attempts(
     if branch:
         # Drill-down: events carry no branch, so map the store to its staff ids.
         if branch == "Unassigned":
-            query["employee_id"] = {"$in": ["", None]}
+            query["employee_id"] = {"$in": ["", None]} if scope is None else {"$in": ["__no_match__"]}
         else:
             us = await db["users"].find(
                 {"$or": [{"branch_id": branch}, {"branch": branch}, {"store": branch}]},
                 {"_id": 0, "employee_id": 1},
             ).to_list(5000)
-            query["employee_id"] = {"$in": [u["employee_id"] for u in us if u.get("employee_id")] or ["__no_match__"]}
+            _ids = [u["employee_id"] for u in us if u.get("employee_id")]
+            if scope is not None:
+                _ids = [i for i in _ids if i in set(scope)]
+            query["employee_id"] = {"$in": _ids or ["__no_match__"]}
     if date_from or date_to:
         rng = {}
         if date_from:
@@ -386,10 +435,12 @@ async def list_screenshot_attempts(
     # unseen count in the last 24h helps the admin badge
     day_ago = (datetime.now(timezone.utc) + timedelta(hours=4) - timedelta(days=1)).isoformat()
     recent = [r for r in rows if (r.get("at") or "") >= day_ago]
-    methods = await db[EVENTS_COL].distinct("method", {"type": "screenshot_attempt"})
-    platforms = await db[EVENTS_COL].distinct("platform", {"type": "screenshot_attempt"})
-    total_all = await db[EVENTS_COL].count_documents({"type": "screenshot_attempt"})
+    _base = {"type": "screenshot_attempt"} if scope is None else {"type": "screenshot_attempt", "employee_id": {"$in": scope}}
+    methods = await db[EVENTS_COL].distinct("method", _base)
+    platforms = await db[EVENTS_COL].distinct("platform", _base)
+    total_all = await db[EVENTS_COL].count_documents(_base)
     return {"attempts": rows, "total": len(rows), "total_all": total_all, "last_24h": len(recent),
+            "scoped": scope is not None,
             "methods": sorted([m for m in methods if m]),
             "platforms": sorted([p for p in platforms if p])}
 
@@ -407,8 +458,11 @@ async def list_blocked_attempts(
     actor = (getattr(request.state, "auth_user", None) or {})
     if not await _can_view_security(actor.get("employee_id", "")):
         raise HTTPException(status_code=403, detail="Not allowed to view the Security Log")
+    scope = await _scope_ids(actor.get("employee_id", ""))
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     query: dict = {"type": "identity_mismatch", "at": {"$gte": since}}
+    if scope is not None:
+        query["employee_id"] = {"$in": scope}
     if q.strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         query["$or"] = [{"name": rx}, {"employee_id": rx}, {"path": rx}, {"claimed_value": rx}]
@@ -430,10 +484,12 @@ async def list_blocked_attempts(
         o = offenders.setdefault(k, {"employee_id": k, "name": r.get("name") or "", "role": r.get("role") or "", "count": 0, "last_at": r.get("at")})
         o["count"] += 1
     day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    total_all = await db[EVENTS_COL].count_documents({"type": "identity_mismatch"})
-    last_24h = await db[EVENTS_COL].count_documents({"type": "identity_mismatch", "at": {"$gte": day_ago}})
+    _base = {"type": "identity_mismatch"} if scope is None else {"type": "identity_mismatch", "employee_id": {"$in": scope}}
+    total_all = await db[EVENTS_COL].count_documents(_base)
+    last_24h = await db[EVENTS_COL].count_documents({**_base, "at": {"$gte": day_ago}})
     return {
         "attempts": rows, "total": len(rows), "total_all": total_all, "last_24h": last_24h, "days": days,
+        "scoped": scope is not None,
         "offenders": sorted(offenders.values(), key=lambda o: -o["count"]),
     }
 
@@ -444,10 +500,12 @@ async def blocked_attempts_summary(request: Request):
     actor = (getattr(request.state, "auth_user", None) or {})
     if not await _can_view_security(actor.get("employee_id", "")):
         raise HTTPException(status_code=403, detail="Not allowed")
+    scope = await _scope_ids(actor.get("employee_id", ""))
+    _base = {"type": "identity_mismatch"} if scope is None else {"type": "identity_mismatch", "employee_id": {"$in": scope}}
     day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     return {
-        "last_24h": await db[EVENTS_COL].count_documents({"type": "identity_mismatch", "at": {"$gte": day_ago}}),
-        "total_all": await db[EVENTS_COL].count_documents({"type": "identity_mismatch"}),
+        "last_24h": await db[EVENTS_COL].count_documents({**_base, "at": {"$gte": day_ago}}),
+        "total_all": await db[EVENTS_COL].count_documents(_base),
     }
 
 
@@ -458,19 +516,21 @@ async def list_auto_locks(request: Request, days: int = Query(30, ge=1, le=365))
     actor = (getattr(request.state, "auth_user", None) or {})
     if not await _can_view_security(actor.get("employee_id", "")):
         raise HTTPException(status_code=403, detail="Not allowed to view the Security Log")
+    scope = await _scope_ids(actor.get("employee_id", ""))
     now = datetime.now(timezone.utc)
     since = (now - timedelta(days=days)).isoformat()
     current = []
-    async for u in db["users"].find({"locked_until": {"$gt": now}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "locked_until": 1, "locked_at": 1, "lock_attempt_count": 1}):
+    _lock_q = {"locked_until": {"$gt": now}} if scope is None else {"locked_until": {"$gt": now}, "employee_id": {"$in": scope}}
+    async for u in db["users"].find(_lock_q, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "locked_until": 1, "locked_at": 1, "lock_attempt_count": 1}):
         for k in ("locked_until", "locked_at"):
             if isinstance(u.get(k), datetime):
                 u[k] = (u[k] if u[k].tzinfo else u[k].replace(tzinfo=timezone.utc)).isoformat()
         current.append(u)
-    history = await db[EVENTS_COL].find({"type": "auto_lock", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(200)
-    new_devices = await db[EVENTS_COL].find({"type": "new_device_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300)
-    geo_flags = await db[EVENTS_COL].find({"type": "geo_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300)
+    history = _in_scope(await db[EVENTS_COL].find({"type": "auto_lock", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(200), scope)
+    new_devices = _in_scope(await db[EVENTS_COL].find({"type": "new_device_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300), scope)
+    geo_flags = _in_scope(await db[EVENTS_COL].find({"type": "geo_login", "at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(300), scope)
     from helpers.security_alerts import impersonation_settings
-    return {"current": current, "history": history, "new_devices": new_devices, "geo_flags": geo_flags, "settings": await impersonation_settings()}
+    return {"current": current, "history": history, "new_devices": new_devices, "geo_flags": geo_flags, "scoped": scope is not None, "settings": await impersonation_settings()}
 
 
 @router.get("/today")
@@ -479,7 +539,7 @@ async def security_today(request: Request):
     blocked impersonation attempts, new-device sign-ins, location flags,
     auto-locks, plus the latest few events for the expandable list."""
     actor = (getattr(request.state, "auth_user", None) or {})
-    if not await _can_view_security(actor.get("employee_id", "")):
+    if not can_view_security_today(actor):
         raise HTTPException(status_code=403, detail="Not allowed")
     now = datetime.now(timezone.utc)
     day_ago = (now - timedelta(days=1)).isoformat()
@@ -664,7 +724,7 @@ def _notify_meta(r: dict) -> str:
 @router.get("/events")
 async def security_events(request: Request, kind: str = Query("blocked"), days: int = Query(1, ge=1, le=90), limit: int = Query(200, ge=1, le=1000)):
     actor = (getattr(request.state, "auth_user", None) or {})
-    if not await _can_view_security(actor.get("employee_id", "")):
+    if not can_view_security_today(actor):
         raise HTTPException(status_code=403, detail="Not allowed")
     from helpers.session_auth import actor_rank
     now = datetime.now(timezone.utc)

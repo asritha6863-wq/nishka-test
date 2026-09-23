@@ -249,10 +249,11 @@ export default function CreateUser() {
   };
 
   const handleCreate = async () => {
-    if (!form.employee_id || !form.first_name || !form.last_name || !form.work_email) {
-      Alert.alert('Error', 'Fill required fields: Employee ID, First Name, Last Name, Work Email');
+    if (!form.employee_id || !form.first_name || !form.last_name) {
+      Alert.alert('Error', 'Fill required fields: Employee ID, First Name, Last Name');
       return;
     }
+    if (!form.date_of_birth) { Alert.alert('Error', 'Date of birth is required'); return; }
     if (!form.password) { Alert.alert('Error', 'Password is required'); return; }
     if (!form.mobile_number) { Alert.alert('Error', 'Mobile number is required'); return; }
 
@@ -266,7 +267,7 @@ export default function CreateUser() {
         middle_name: form.middle_name?.toUpperCase() || '',
         last_name: form.last_name.toUpperCase(),
         name: name.toUpperCase(),
-        work_email: form.work_email.toLowerCase(),
+        work_email: form.work_email ? form.work_email.toLowerCase() : undefined,
         personal_email: form.personal_email?.toLowerCase() || undefined,
         mobile_number: form.mobile_cc + form.mobile_number,
         alternate_phone: form.alternate_phone ? form.alt_cc + form.alternate_phone : undefined,

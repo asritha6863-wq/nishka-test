@@ -11,6 +11,7 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISSIONS, SYSTEM_ROLES, is_full_access, ALL_ACTIONS, get_canonical_rbac_modules, rbac_module_label, get_recommended_preset
 from helpers.walkin_access import walkin_disabled_for_user
+from helpers.privacy import can_compare_branches, can_view_full_profile, can_view_security_today, has_full_security_log
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
 logger = logging.getLogger(__name__)
@@ -481,7 +482,8 @@ async def get_my_modules(employee_id: str):
         return {
             "employee_id": employee_id,
             "role": role,
-            "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"]
+            "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"],
+            "privacy": _privacy_flags(user),
         }
     
     # v213.145 — db.module_permissions is now FULLY RETIRED as a source of
@@ -607,6 +609,11 @@ async def get_my_modules(employee_id: str):
     if walkin_disabled_for_user(user):
         modules["walk_ins"] = False
 
+    # pt.288 — Compare Branches is an allow-list (007, Tharique 107, Chairman, SuperAdmin).
+    if not can_compare_branches(user):
+        modules["branch-compare"] = False
+        modules["branch_compare"] = False
+
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:
         modules["form-scores"] = False
@@ -617,7 +624,18 @@ async def get_my_modules(employee_id: str):
         "employee_id": employee_id,
         "role": role,
         "modules": modules,
+        "privacy": _privacy_flags(user),
         "has_overrides": bool(user_rbac and user_rbac.get("permissions")) or bool(emp_override and emp_override.get("modules"))
+    }
+
+
+def _privacy_flags(user: dict) -> dict:
+    """pt.288 — allow-list flags the app uses to gate PII / security surfaces."""
+    return {
+        "full_profiles": can_view_full_profile(user),
+        "security_today": can_view_security_today(user),
+        "branch_compare": can_compare_branches(user),
+        "security_log_all": has_full_security_log(user),
     }
 
 @router.post("/module-permissions/reset/{role}")

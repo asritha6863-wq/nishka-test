@@ -65,7 +65,7 @@ export default function SecurityLogScreen() {
           <BackButton />
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Security Log</Text>
-            <Text style={styles.headerSub}>Blocked screenshot attempts</Text>
+            <Text style={styles.headerSub}>{data?.scoped ? 'Blocked screenshot attempts — your store(s) only' : 'Blocked screenshot attempts'}</Text>
           </View>
           <Ionicons name="shield-checkmark" size={22} color="#EF4444" />
         </View>

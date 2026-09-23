@@ -43,20 +43,25 @@ async def _gate_employee_write(request: Request, target_id: str, fields: dict) -
 
 
 async def _gate_employee_pii_view(request: Request, target_id: str) -> None:
+    """pt.288 — full records open only for the owner allow-list (007, JIJI 110),
+    SuperAdmin, or the employee themself. Everyone else gets the directory view."""
     actor = current_actor(request)
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    if actor["employee_id"] == target_id or actor_rank(actor) >= 1000:
-        return
-    if (actor.get("role") or "").lower() in _PII_VIEW_ROLES:
-        return
-    if await verify_permission(actor["employee_id"], "employees", "update"):
-        return
-    if actor_outranks(actor, await get_user_cached(target_id)):
-        return
-    raise HTTPException(status_code=403, detail="You do not have permission to view this employee's full record")
+    if not can_view_full_profile(actor, target_id):
+        raise HTTPException(status_code=403, detail="You do not have permission to view this employee's full record")
+
+
+def _directory_view(request: Request, users: list) -> list:
+    """Strip private fields for callers outside the profile allow-list (own record stays intact)."""
+    actor = current_actor(request)
+    if can_view_full_profile(actor):
+        return users
+    me = str(actor.get("employee_id") or "")
+    return [u if u.get("employee_id") == me else scrub_profile(u) for u in users]
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
+from helpers.privacy import can_view_full_profile, scrub_profile
 
 router = APIRouter(prefix="/api", tags=["Users"])
 
@@ -2688,12 +2693,12 @@ async def get_expiring_documents_list(days: int = None):
     }
 
 @router.get("/users")
-async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False, light: bool = False):
+async def get_all_users(request: Request, role: Optional[str] = None, branch_id: Optional[str] = None, department: Optional[str] = None, include_inactive: bool = False, light: bool = False):
     _ck = (role, branch_id, department, bool(include_inactive), bool(light))
     _now = _time.time()
     _hit = _USERS_CACHE.get(_ck)
     if _hit and (_now - _hit[0]) < _USERS_TTL:
-        return _hit[1]
+        return _directory_view(request, _hit[1])
     query = {}
     if not include_inactive:
         # Resigned / inactive employees are hidden everywhere by default.
@@ -2729,7 +2734,7 @@ async def get_all_users(role: Optional[str] = None, branch_id: Optional[str] = N
         if u.get("is_active") is None:
             u["is_active"] = True
     _USERS_CACHE[_ck] = (_now, users)
-    return users
+    return _directory_view(request, users)
 
 @router.get("/users/count")
 async def get_users_count():
@@ -2785,7 +2790,7 @@ async def get_oversized_user_records(threshold_kb: int = 200):
 
 
 @router.get("/users/{employee_id}")
-async def get_user(employee_id: str):
+async def get_user(employee_id: str, request: Request):
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2796,6 +2801,8 @@ async def get_user(employee_id: str):
     user["name"] = user.get("name") or user.get("first_name") or "Unknown"
     user["role"] = user.get("role") or "employee"
     user["employee_id"] = user.get("employee_id") or employee_id
+    if not can_view_full_profile(current_actor(request), employee_id):
+        return scrub_profile(user)
     return user
 
 class BulkAssignRequest(BaseModel):
