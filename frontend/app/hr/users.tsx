@@ -25,6 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { canViewFullProfiles } from '../../utils/privacy';
 import { QuickProfileCard } from '../../components/QuickProfileCard';
+import { MessageComposer } from '../../components/MessageComposer';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -64,6 +65,7 @@ export default function ManageUsers() {
   const canDeactivate = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'delete'));
   const canAdd = fullAccess && (currentUser?.role === 'superadmin' || hasPermission('user_management', 'add') || hasPermission('employees', 'add'));
   const [quickUser, setQuickUser] = useState<User | null>(null);
+  const [msgUser, setMsgUser] = useState<User | null>(null);
   const onUserPress = (u: User) => { if (fullAccess) openEditModal(u); else setQuickUser(u); };
 
   // Safe back navigation
@@ -735,7 +737,9 @@ export default function ManageUsers() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      <QuickProfileCard user={quickUser} branchName={quickUser ? getBranchName(quickUser.branch_id) : ''} onClose={() => setQuickUser(null)} />
+      <QuickProfileCard user={quickUser} branchName={quickUser ? getBranchName(quickUser.branch_id) : ''} onClose={() => setQuickUser(null)}
+        onMessage={quickUser && quickUser.employee_id !== currentUser?.employee_id ? (u) => { setQuickUser(null); setMsgUser(u as User); } : undefined} />
+      <MessageComposer to={msgUser} onClose={() => setMsgUser(null)} />
 
       {/* Edit Modal */}
       <Modal

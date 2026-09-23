@@ -2009,13 +2009,9 @@ async def export_employees(request: Request, fmt: str = "xlsx", requested_by: Op
         if not await _can_salary_sheet(actor):
             raise HTTPException(status_code=403, detail="Only the Finance HOD, HR, leadership or administrators can download the Salary Sheet")
     else:
-        allowed = (
-            actor_rank(actor) >= 1000
-            or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
-            or await verify_permission(actor["employee_id"], "employees", "export")
-        )
-        if not allowed:
-            raise HTTPException(status_code=403, detail="You do not have permission to export employees")
+        # pt.289 — the full export carries contacts/DOB/documents: profile allow-list only.
+        if not can_view_full_profile(actor):
+            raise HTTPException(status_code=403, detail="Employee exports with personal details are limited to HR (JIJI), 007 and SuperAdmin")
     # pt.260 — resigned/disabled staff are EXCLUDED by default; with
     # include_inactive=true they go on a separate "Resigned" sheet (xlsx) /
     # trailing section (pdf) instead of being mixed into the active list.
@@ -2074,11 +2070,7 @@ async def export_permissions(request: Request):
     actor = current_actor(request)
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    can_export = (
-        actor_rank(actor) >= 1000
-        or (actor.get("role") or "").lower() in _PII_VIEW_ROLES
-        or await verify_permission(actor["employee_id"], "employees", "export")
-    )
+    can_export = can_view_full_profile(actor)
     can_hr_write = (
         actor_rank(actor) >= 1000
         or (actor.get("role") or "").lower() in _PII_VIEW_ROLES

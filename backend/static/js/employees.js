@@ -286,8 +286,9 @@ async function renderUsers(c) {
     let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
-    if(currentUser.is_admin) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
-    if(currentUser.is_admin) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
+    const _full = _empCanViewFull();
+    if(currentUser.is_admin && _full) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
+    if(currentUser.is_admin && _full) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
     html += '<div id="emp-visa-missing-slot"></div>';
     html += _empExportBar(users);
@@ -296,6 +297,7 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:6px;margin-bottom:14px" id="status-filter-tabs">';
     html += '<button class="btn status-filter-btn" data-filter="all" onclick="filterByStatus(\'all\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#E5E7EB;color:#333;border:none;cursor:pointer">All ('+users.length+')</button>';
     html += '<button class="btn status-filter-btn active-filter" data-filter="active" onclick="filterByStatus(\'active\')" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#C04365;color:#fff;border:none;cursor:pointer">Active ('+activeCount+')</button>';
+    if(_full) {
     html += '<button class="btn status-filter-btn" data-filter="nomobile" data-restbg="#FEF3C7" data-restfg="#92400E" onclick="filterByStatus(\'nomobile\')" title="Show only staff with no Official Mobile — OTP login & WhatsApp alerts may not reach them" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;cursor:pointer"><i class="fas fa-mobile-screen-button" style="margin-right:4px"></i>No Mobile ('+noMobileCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="noemail" data-restbg="#FFEDD5" data-restfg="#9A3412" onclick="filterByStatus(\'noemail\')" title="Show only staff with no Official Email" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;cursor:pointer"><i class="fas fa-envelope" style="margin-right:4px"></i>No Email ('+noEmailCount+')</button>';
     html += '<button class="btn status-filter-btn" data-filter="nopassport" data-restbg="#DBEAFE" data-restfg="#1E40AF" onclick="filterByStatus(\'nopassport\')" title="Show only staff with no Passport Expiry date on file" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#DBEAFE;color:#1E40AF;border:1px solid #93C5FD;cursor:pointer"><i class="fas fa-passport" style="margin-right:4px"></i>No Passport Exp ('+noPassportCount+')</button>';
@@ -304,9 +306,11 @@ async function renderUsers(c) {
     html += '<button class="btn status-filter-btn" data-filter="visaexp" data-restbg="#FFE4E6" data-restfg="#9F1239" onclick="filterByStatus(\'visaexp\')" title="Show only staff whose Visa is expiring soon or expired (per configured thresholds)" style="padding:6px 16px;font-size:12px;font-weight:600;border-radius:20px;background:#FFE4E6;color:#9F1239;border:1px solid #FDA4AF;cursor:pointer"><i class="fas fa-id-card" style="margin-right:4px"></i>Visa Expiring ('+visaExpSoonCount+')</button>';
     html += '<button id="send-reminder-btn" data-testid="send-reminder-btn" onclick="openReminderModal()" style="display:none;margin-left:6px;padding:6px 16px;font-size:12px;font-weight:700;border-radius:20px;background:#0F766E;color:#fff;border:none;cursor:pointer"><i class="fas fa-paper-plane" style="margin-right:5px"></i>Send reminder</button>';
     html += '<button id="reminder-history-btn" data-testid="reminder-history-btn" onclick="openReminderHistory()" title="See who was nudged for what and when" style="margin-left:6px;padding:6px 14px;font-size:12px;font-weight:600;border-radius:20px;background:#fff;color:#0F766E;border:1px solid #99F6E4;cursor:pointer"><i class="fas fa-clock-rotate-left" style="margin-right:5px"></i>Reminder log</button>';
+    }
     html += '</div>';
     
-    html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th><th>Email</th><th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
+    html += '<div style="overflow-x:auto"><table id="users-table"><tr><th>SI No</th><th>Employee ID</th><th>Name</th>'+(_full?'<th>Email</th>':'')+'<th>Role</th><th>Designation</th><th>Department</th><th>Branch</th><th>Status</th><th>Actions</th></tr>';
+    if(!_full) html += '<tr><td colspan="9" data-testid="emp-list-privacy-note" style="background:#FFF7ED;color:#9A3412;font-size:12px;padding:8px 12px;border-bottom:1px solid #FED7AA"><i class="fas fa-lock" style="margin-right:6px"></i>Directory view — contact numbers, e-mail, date of birth, documents and salary are private to HR (JIJI), 007 and SuperAdmin.</td></tr>';
     users.forEach((u,i) => {
       // Defensive null guards for all fields used in rendering
       u.name = u.name || 'Unknown';
@@ -329,15 +333,15 @@ async function renderUsers(c) {
       const _emailBadge = _noEmail ? ' <span class="no-email-badge" data-testid="no-email-badge-'+u.employee_id+'" title="No Official Email on file" style="display:inline-block;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-envelope" style="margin-right:3px"></i>No Email</span>' : '';
       const _passBadge = _expBadgePill(_pExp, 'Passport', 'fa-passport', u.employee_id);
       const _visaBadge = _expBadgePill(_vExp, 'Visa', 'fa-id-card', u.employee_id);
-      html += '<tr class="user-row" data-eid="'+u.employee_id+'" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+_mobBadge+_emailBadge+_passBadge+_visaBadge+'</td><td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>';
+      html += '<tr class="user-row" data-eid="'+u.employee_id+'" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+(_full?_mobBadge+_emailBadge+_passBadge+_visaBadge:'')+'</td>'+(_full?'<td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>':'');
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
       html += '</td>';
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
       html += '<td style="white-space:nowrap">'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+_empStatusBadge(u)+'</td>';
-      html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
-      if(currentUser.is_admin) {
-        html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
+      html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" data-testid="emp-view-btn-'+u.employee_id+'" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
+      if(currentUser.is_admin && _full) {
+        html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" data-testid="emp-edit-btn-'+u.employee_id+'" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
         html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
       }
       if(_empCanManageSessions()) {
@@ -553,10 +557,46 @@ async function _confirmSendReminder(gap) {
   }
 }
 
-async function viewEmployee(eid) {
+// pt.289 — full employee records (contacts, DOB, documents, salary, edit/reset) open only for
+// the profile allow-list: 007, JIJI (110) and SuperAdmin. Everyone else gets the directory view.
+function _empCanViewFull(){
+  try {
+    const id = String((currentUser||{}).employee_id||'');
+    const r = String((currentUser||{}).role||'').toLowerCase();
+    return !!(currentUser && (r === 'superadmin' || id === 'superadmin' || id === '007' || id === '110'));
+  } catch(e){ return false; }
+}
+
+async function viewEmployeeQuick(eid) {
   try {
     const res = await fetch(API+'/users/'+eid);
     const u = await res.json();
+    const branches = window._portalBranches || [];
+    const brName = branches.find(b=>b.branch_id===u.branch_id)?.name || u.branch_id || '-';
+    const isActive = u.is_active !== false;
+    const row = function(l, v){ return '<div style="padding:8px 0"><div style="font-size:11px;color:#999;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:2px">'+l+'</div><div style="font-size:14px;color:#1F2937;font-weight:500">'+(v||'<span style=color:#CCC>—</span>')+'</div></div>'; };
+    let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
+    html += '<div style="max-width:560px;margin:40px auto;background:#fff;border-radius:12px;overflow:hidden" data-testid="emp-quick-card">';
+    html += '<div style="background:linear-gradient(135deg,#C04365,#8B1A3A);padding:24px 28px;color:#fff;display:flex;justify-content:space-between;align-items:flex-start">';
+    html += '<div style="display:flex;align-items:center;gap:14px"><div style="width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700">'+((u.name||'?').charAt(0).toUpperCase())+'</div>';
+    html += '<div><h2 style="margin:0;font-size:20px;font-weight:700">'+(u.name||'Unknown')+'</h2><div style="margin-top:3px;opacity:0.9;font-size:13px">#'+(u.employee_id||eid)+' · '+String(u.role||'employee').toUpperCase()+'</div></div></div>';
+    html += '<button style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:0 4px" onclick="closeEmployeeModal()">&times;</button></div>';
+    html += '<div style="padding:20px 28px"><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px 16px">';
+    html += row('Designation', u.designation) + row('Department', u.department) + row('Branch', brName) + row('Status', isActive ? '<span style="color:#10B981;font-weight:600">Active</span>' : '<span style="color:#EF4444;font-weight:600">Disabled</span>');
+    html += row('Joining Date', u.date_of_joining ? fmtDate(u.date_of_joining) : '') + row('Employment Type', u.employment_type);
+    html += '</div>';
+    html += '<div data-testid="emp-quick-privacy-note" style="margin-top:14px;font-size:12px;color:#9A3412;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:8px 10px"><i class="fas fa-lock" style="margin-right:6px"></i>Contact numbers, e-mail, date of birth, documents and salary are private to HR (JIJI), 007 and SuperAdmin.</div>';
+    html += '</div></div></div>';
+    document.getElementById('employee-modal-area').innerHTML = html;
+  } catch(e) { alert('Error loading profile: '+e.message); }
+}
+
+async function viewEmployee(eid) {
+  if(!_empCanViewFull()) return viewEmployeeQuick(eid);
+  try {
+    const res = await fetch(API+'/users/'+eid);
+    const u = await res.json();
+    if(u && u.restricted) return viewEmployeeQuick(eid);
     // Defensive null guards
     u.name = u.name || 'Unknown';
     u.role = u.role || 'employee';
@@ -1197,6 +1237,7 @@ async function submitCreateEmployee() {
 }
 
 async function editEmployee(eid) {
+  if(!_empCanViewFull()){ alert('Full employee records can be opened only by HR (JIJI), 007 or SuperAdmin.'); return; }
   const res = await fetch(API+'/employees/'+eid+'/full');
   const u = await res.json().catch(function () { return null; });
   // pt.266 — a 403/404 used to open a blank "Edit: undefined" form; say why instead.
@@ -2081,12 +2122,15 @@ function _empExportBar(users) {
   h += '<span style="flex:1"></span>';
   h += '<button class="btn" onclick="_empOpenReassign()" data-testid="emp-reassign-manager-btn" id="emp-reassign-manager-btn" title="Move a whole team (or the filtered list) under a new reporting manager in one action" style="font-size:12px;background:#fff;color:#7A1E38;border:1px solid #F0D4DB;display:none"><i class="fas fa-people-arrows" style="margin-right:5px"></i>Reassign manager</button>';
   h += '<button class="btn" onclick="_empOpenBulkGrant()" data-testid="emp-bulk-grant-btn" id="emp-bulk-grant-btn" title="Give a portal module (e.g. Procurement) to every store manager in one click" style="font-size:12px;background:#fff;color:#0F6E9E;border:1px solid #BAE6FD;display:none"><i class="fas fa-key" style="margin-right:5px"></i>Grant portal module</button>';
+  if(_empCanViewFull()) {
   h += '<button class="btn btn-success" onclick="exportEmployees(\'xlsx\')" data-testid="export-employees-excel-btn" style="font-size:12px">Export Excel</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\')" data-testid="export-employees-pdf-btn" style="font-size:12px;background:#7A1E38;color:#fff">Export PDF</button>';
   h += '<span id="emp-salary-btns" data-testid="export-salary-group" style="display:none;gap:6px;align-items:center;border-left:1px solid #F0D4DB;padding-left:8px;margin-left:2px" title="Payroll-only export: salary, allowances, bank & IBAN (Finance HOD / HR / leadership)">';
   h += '<button class="btn" onclick="exportEmployees(\'xlsx\', \'salary\')" data-testid="export-salary-excel-btn" style="font-size:12px;background:#0F766E;color:#fff"><i class="fas fa-file-invoice-dollar" style="margin-right:5px"></i>Salary Sheet (Excel)</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\', \'salary\')" data-testid="export-salary-pdf-btn" style="font-size:12px;background:#fff;color:#0F766E;border:1px solid #99F6E4">Salary PDF</button>';
-  h += '</span></div>';
+  h += '</span>';
+  }
+  h += '</div>';
   setTimeout(_empLoadExportPerms, 0);
   return h;
 }
@@ -2420,7 +2464,7 @@ async function executeImport() {
 function _empCanManageSessions(){
   try {
     const r = String((currentUser||{}).role||'').toLowerCase();
-    return !!(currentUser && (currentUser.is_admin || r === 'superadmin' || r === 'hr' || String(currentUser.employee_id) === 'superadmin'));
+    return _empCanViewFull() && !!(currentUser && (currentUser.is_admin || r === 'superadmin' || r === 'hr' || String(currentUser.employee_id) === 'superadmin'));
   } catch(e){ return false; }
 }
 function _empSessFmt(iso){

@@ -17,6 +17,7 @@ import Colors from '../constants/Colors';
 
 import { BackButton } from '../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
+import { MessageComposer } from '../components/MessageComposer';
 
 interface Notification {
   id: string;
@@ -37,6 +38,14 @@ export default function NotificationsScreen() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // pt.289 — tapping a "Message from …" notification opens the reply thread.
+  const [replyTo, setReplyTo] = useState<{ employee_id: string; name?: string } | null>(null);
+  const openNotification = (n: Notification) => {
+    markAsRead(n);
+    if (n.notification_type === 'direct_message' && n.reference_id) {
+      setReplyTo({ employee_id: n.reference_id, name: (n.title || '').replace(/^Message from\s+/i, '') });
+    }
+  };
 
   const loadNotifications = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -139,11 +148,14 @@ export default function NotificationsScreen() {
   const renderNotification = ({ item }: { item: Notification }) => (
     <TouchableOpacity
       style={[styles.notificationCard, !item.is_read && styles.unreadCard]}
-      onPress={() => markAsRead(item)}
+      onPress={() => openNotification(item)}
       activeOpacity={0.7}
+      testID={`notification-${item.notification_id}`}
     >
       <View style={[styles.iconContainer, { backgroundColor: getNotificationColor(item.notification_type) + '20' }]}>
-        <Text style={{ fontSize: 24, color: getNotificationColor(item.notification_type) }}>•</Text>
+        {item.notification_type === 'direct_message'
+          ? <Ionicons name="chatbubble-ellipses" size={20} color={getNotificationColor(item.notification_type)} />
+          : <Text style={{ fontSize: 24, color: getNotificationColor(item.notification_type) }}>•</Text>}
       </View>
       <View style={styles.contentContainer}>
         <View style={styles.headerRow}>
@@ -151,7 +163,7 @@ export default function NotificationsScreen() {
           {!item.is_read && <View style={styles.unreadDot} />}
         </View>
         <Text style={styles.message} numberOfLines={2}>{item.message}</Text>
-        <Text style={styles.time}>{formatTime(item.created_at)}</Text>
+        <Text style={styles.time}>{formatTime(item.created_at)}{item.notification_type === 'direct_message' ? '  ·  Tap to reply' : ''}</Text>
       </View>
     </TouchableOpacity>
   );
@@ -203,6 +215,7 @@ export default function NotificationsScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
+      <MessageComposer to={replyTo} onClose={() => setReplyTo(null)} />
     </SafeAreaView>
   );
 }

@@ -9,7 +9,7 @@ type QuickUser = {
 };
 
 /** Directory view of a colleague — name · designation · department · store. No private data. */
-export function QuickProfileCard({ user, branchName, onClose }: { user: QuickUser | null; branchName?: string; onClose: () => void }) {
+export function QuickProfileCard({ user, branchName, onClose, onMessage }: { user: QuickUser | null; branchName?: string; onClose: () => void; onMessage?: (u: QuickUser) => void }) {
   if (!user) return null;
   const initials = (user.name || '?').split(' ').filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('');
   const rows: [string, string, any][] = [
@@ -42,7 +42,15 @@ export function QuickProfileCard({ user, branchName, onClose }: { user: QuickUse
             <Ionicons name="lock-closed-outline" size={12} color="#9A3412" />
             <Text style={s.noteText} testID="quick-profile-privacy-note">Contact & personal details are private to HR.</Text>
           </View>
-          <TouchableOpacity style={s.closeBtn} onPress={onClose} testID="quick-profile-close"><Text style={s.closeText}>Close</Text></TouchableOpacity>
+          <View style={s.actions}>
+            {onMessage && (
+              <TouchableOpacity style={s.msgBtn} onPress={() => onMessage(user)} testID="quick-profile-message" data-testid="quick-profile-message">
+                <Ionicons name="chatbubble-ellipses-outline" size={15} color="#fff" />
+                <Text style={s.msgText}>Message on Nishka</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={s.closeBtn} onPress={onClose} testID="quick-profile-close"><Text style={s.closeText}>Close</Text></TouchableOpacity>
+          </View>
         </View>
       </TouchableOpacity>
     </Modal>
@@ -63,6 +71,9 @@ const s = StyleSheet.create({
   rowValue: { flex: 1, fontSize: 13.5, color: '#1A1A2E', fontWeight: '600' },
   note: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF7ED', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginTop: 16 },
   noteText: { fontSize: 11, color: '#9A3412', fontWeight: '600' },
-  closeBtn: { marginTop: 14, paddingHorizontal: 22, paddingVertical: 9, borderRadius: 999, backgroundColor: Colors.primary },
-  closeText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+  closeBtn: { paddingHorizontal: 22, paddingVertical: 9, borderRadius: 999, backgroundColor: '#F1F5F9' },
+  closeText: { color: '#1A1A2E', fontWeight: '700', fontSize: 13 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 14, alignItems: 'center' },
+  msgBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: Colors.primary },
+  msgText: { color: '#fff', fontWeight: '700', fontSize: 13 },
 });

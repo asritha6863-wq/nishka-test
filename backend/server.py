@@ -153,8 +153,10 @@ app.include_router(unassigned_sales.router)  # pt.251 — UNASSIGNED sales fix-u
 app.include_router(zero_cost_sales.router)  # pt.252 — zero-cost gold rows report + inline fix
 app.include_router(staff_reminders.router)  # pt.224 — Bulk "missing info" reminders
 from routes import walk_in_summary  # v213.114 — Walk-In Daily Summary (manager/director/COO)
+from routes import direct_messages  # pt.289 — "Message on Nishka" colleague DMs
 from routes import workflow_builder  # v213.178 — Custom Workflow Builder
 app.include_router(walk_in_summary.router)
+app.include_router(direct_messages.router)
 app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
 from routes import procurement  # pt.273 — ERP Procurement module
 app.include_router(procurement.router)

@@ -15,6 +15,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { canViewFullProfiles } from '../../utils/privacy';
+import { MessageComposer } from '../../components/MessageComposer';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -316,6 +317,7 @@ export default function UserDetailPage() {
   // pt.288 — full record only for the profile allow-list (007, JIJI 110, SuperAdmin) or the person themself.
   const fullAccess = canViewFullProfiles(user, employeeId);
   const restricted = !fullAccess || !!(userDetails as any)?.restricted;
+  const [msgTo, setMsgTo] = useState<{ employee_id: string; name?: string; designation?: string } | null>(null);
   const canEditUser = fullAccess && (user?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update'));
   
   // Inline edit modal
@@ -543,6 +545,14 @@ export default function UserDetailPage() {
             <Text style={{ fontSize: 13, color: '#6B7280', lineHeight: 19 }}>
               Contact numbers, e-mail, date of birth, blood group and documents are visible to HR only.
             </Text>
+            {user?.employee_id !== employeeId && (
+              <TouchableOpacity onPress={() => setMsgTo({ employee_id: String(employeeId), name: userDetails.name, designation: userDetails.designation })}
+                style={{ marginTop: 12, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.primary, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999 }}
+                testID="profile-message-btn" data-testid="profile-message-btn">
+                <Ionicons name="chatbubble-ellipses-outline" size={15} color="#fff" />
+                <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Message on Nishka</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : renderSection('Personal Information', 'person-outline', (
           <>
@@ -601,6 +611,8 @@ export default function UserDetailPage() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      <MessageComposer to={msgTo} onClose={() => setMsgTo(null)} />
 
       {/* Inline Edit Modal */}
       <Modal visible={editVisible} transparent animationType="slide">
