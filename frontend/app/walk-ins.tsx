@@ -271,7 +271,7 @@ export default function WalkInsScreen() {
   // Directors are analytics-only: no Entry and no Walk-Outs (store staff log those).
   const canSeeAnalytics = hasViewPermission;
   const showEntry = !isDirector && hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isOperational);
-  const showSettings = isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission));
+  const showSettings = walkInsPerms.length > 0 && (isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission)));
   const showWalkouts = !isDirector && (hasAddPermission || canSeeAnalytics);
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
@@ -326,7 +326,7 @@ export default function WalkInsScreen() {
         ))}
       </ScrollView>
 
-      {view !== 'entry' && view !== 'settings' && view !== 'walkouts' && (
+      {!noAccess && view !== 'entry' && view !== 'settings' && view !== 'walkouts' && (
         <View style={styles.dateNav}>
           <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
           <Text style={styles.dateNavText} data-testid="date-display">
