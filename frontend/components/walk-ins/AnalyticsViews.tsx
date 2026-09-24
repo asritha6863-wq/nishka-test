@@ -4,14 +4,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
 import { WColors } from './constants';
 import { styles, liveStyles } from './styles';
+import { BillsPendingBanner, BillRows, convText, convColor, fmtDMY } from './BillConversion';
 
-const renderKPI = (label: string, value: string | number, icon: string, color: string) => (
-  <View style={[styles.kpiCard, { borderLeftColor: color }]} key={label}>
+const renderKPI = (label: string, value: string | number, icon: string, color: string, sub?: string, testID?: string) => (
+  <View style={[styles.kpiCard, { borderLeftColor: color }]} key={label} testID={testID} data-testid={testID}>
     <Ionicons name={icon as any} size={18} color={color} />
     <Text style={styles.kpiValue}>{value}</Text>
     <Text style={styles.kpiLabel}>{label}</Text>
+    {sub ? <Text style={liveStyles2.kpiSub}>{sub}</Text> : null}
   </View>
 );
+
+// The two bill-backed KPIs shared by every period tab.
+const billKPIs = (data: any, pending: boolean, prefix: string) => [
+  renderKPI('Bills', pending && !data.total_bills ? '—' : (data.total_bills || 0), 'receipt-outline', WColors.success,
+    (data.untracked_bills || 0) > 0 ? `+${data.untracked_bills} untracked` : 'actual invoices', `${prefix}-kpi-bills`),
+  renderKPI('Conv. Rate', convText(data.bill_conv_rate, pending && data.bill_conv_rate == null), 'trending-up-outline', WColors.accent, 'Bills ÷ Walk-ins', `${prefix}-kpi-conv`),
+];
+
+const pendingLabel = (n: number, unit: string) => (n > 0 ? `${n} ${unit}${n === 1 ? '' : 's'} not yet uploaded` : undefined);
 
 const renderChart = (data: any[], valueKey: string, labelKey: string, color: string, title: string) => {
   if (!data?.length) return <Text style={styles.noData}>No data available</Text>;
@@ -41,6 +52,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
   if (!data) return <Text style={styles.noData}>No data for this date</Text>;
   const employees = data.employees || [];
   const hourlyGroups = data.hourly_groups || [];
+  const pending = !!data.bills_pending;
   // v213.164 — "Store of the Day": the store with the most walk-ins on this date.
   const storeOfDay = Array.isArray(data.store_breakdown)
     ? data.store_breakdown.filter((s: any) => (s.walk_ins || 0) > 0)
@@ -48,13 +60,14 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
     : null;
   return (
     <View>
+      <BillsPendingBanner show={pending} latestBillDate={data.latest_bill_date} testID="daily-bills-pending" />
       {storeOfDay && (
         <View style={liveStyles2.sotdBanner} data-testid="daily-store-of-day" testID="daily-store-of-day">
           <Ionicons name="trophy" size={16} color="#B45309" />
           <Text style={liveStyles2.sotdText} numberOfLines={1}>
             <Text style={liveStyles2.sotdLabel}>Store of the Day: </Text>
             <Text style={liveStyles2.sotdBranch}>{storeOfDay.branch}</Text>
-            <Text> · {storeOfDay.walk_ins} footfall · {storeOfDay.conversion_rate}% conv.</Text>
+            <Text> · {storeOfDay.walk_ins} footfall · {convText(storeOfDay.bill_conv_rate, storeOfDay.bills_pending)} conv.</Text>
           </Text>
           {(() => {
             const t = storeOfDay.trend_pct;
@@ -69,9 +82,8 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
         </View>
       )}
       <View style={styles.kpiRow}>
-        {renderKPI('Total Footfall (People)', data.total_walk_ins, 'people-outline', WColors.info)}
-        {renderKPI('Conversions', data.total_conversions, 'cart-outline', WColors.success)}
-        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.accent)}
+        {renderKPI('Total Footfall (People)', data.total_walk_ins, 'people-outline', WColors.info, `${data.total_groups || 0} walk-in groups`, 'daily-kpi-footfall')}
+        {billKPIs(data, pending, 'daily')}
         {renderKPI('Peak Hour', data.peak_hour, 'time-outline', WColors.warning)}
       </View>
 
@@ -81,14 +93,13 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
           {data.store_breakdown.map((st: any) => {
             const pct = Math.min(st.percentage, 100);
             const col = st.percentage >= 100 ? '#10B981' : st.percentage >= 70 ? WColors.accent : WColors.primary;
+            const hasBills = (st.groups || 0) > 0 || (st.bills || 0) > 0 || (st.bills_untracked || 0) > 0;
             return (
               <View key={st.branch} style={{ marginBottom: 10 }} data-testid={`store-row-${st.branch}`} testID={`store-row-${st.branch}`}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: WColors.text }}>{st.branch}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>
-                      {st.walk_ins} footfall{st.walk_ins > 0 ? ` · ${st.conversions} sales · ${st.conversion_rate}%` : ''}
-                    </Text>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: WColors.info }}>{st.walk_ins} footfall</Text>
                     {(() => {
                       const t = st.trend_pct;
                       if (t === null || t === undefined) {
@@ -102,6 +113,16 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
                     })()}
                   </View>
                 </View>
+                {hasBills ? (
+                  <Text style={{ fontSize: 11.5, color: WColors.textLight, marginBottom: 3 }} testID={`store-conv-${st.branch}`} data-testid={`store-conv-${st.branch}`}>
+                    <Text style={{ fontWeight: '700', color: WColors.primary }}>{st.groups || 0} groups</Text>
+                    {' → '}
+                    <Text style={{ fontWeight: '700', color: '#10B981' }}>{st.bills_pending ? '—' : (st.bills || 0)} bills</Text>
+                    {' · '}
+                    <Text style={{ fontWeight: '800', color: convColor(st.bill_conv_rate, st.bills_pending) }}>{convText(st.bill_conv_rate, st.bills_pending)}</Text>
+                    {(st.bills_untracked || 0) > 0 ? <Text style={{ color: '#3B82F6', fontWeight: '700' }}> · +{st.bills_untracked} untracked</Text> : null}
+                  </Text>
+                ) : null}
                 {data.is_today ? (
                   <>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
@@ -134,7 +155,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
 
       {employees.length > 0 && (
         <View style={liveStyles.leaderboard} data-testid="daily-employee-leaderboard">
-          <Text style={liveStyles.feedTitle}>Employee Stats</Text>
+          <Text style={liveStyles.feedTitle}>Logger Stats</Text>
           {employees.map((emp: any, i: number) => (
             <View style={liveStyles.leaderRow} key={emp.employee_id}>
               <View style={liveStyles.leaderRank}>
@@ -146,7 +167,7 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
                 </Text>
                 <Text style={liveStyles.leaderDetail}>
                   {emp.groups} groups, {emp.customers} people
-                  {emp.purchase_customers > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_customers} sales</Text>}
+                  {emp.purchase_groups > 0 && <Text style={{ color: '#10B981' }}>{' | '}{emp.purchase_groups} tagged purchase</Text>}
                   {emp.scheme_customers > 0 && <Text style={{ color: '#3B82F6' }}>{' | '}{emp.scheme_customers} scheme</Text>}
                 </Text>
               </View>
@@ -182,15 +203,17 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
 
 export const WeeklyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this week</Text>;
+  const pendingN = data.pending_periods || 0;
   return (
     <View>
-      <Text style={styles.dateRange}>{(() => { const p1 = (data.week_start||'').split('-'); const p2 = (data.week_end||'').split('-'); return p1.length===3 && p2.length===3 ? `${p1[2]}/${p1[1]}/${p1[0]} to ${p2[2]}/${p2[1]}/${p2[0]}` : `${data.week_start} to ${data.week_end}`; })()}</Text>
+      <Text style={styles.dateRange}>{fmtDMY(data.week_start)} to {fmtDMY(data.week_end)}</Text>
+      <BillsPendingBanner show={pendingN > 0} latestBillDate={data.latest_bill_date} label={pendingLabel(pendingN, 'day')} testID="weekly-bills-pending" />
       <View style={styles.kpiRow}>
-        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
-        {renderKPI('Avg/Day', data.avg_daily, 'analytics-outline', WColors.accent)}
-        {renderKPI('Peak Day', data.peak_day, 'star-outline', WColors.warning)}
-        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
+        {renderKPI('Total Footfall', data.total_walk_ins, 'people-outline', WColors.info, `avg ${data.avg_daily}/day · ${data.total_groups || 0} groups`, 'weekly-kpi-footfall')}
+        {billKPIs(data, pendingN > 0, 'weekly')}
+        {renderKPI('Peak Day', data.peak_day || '-', 'star-outline', WColors.warning)}
       </View>
+      <BillRows rows={data.daily} labelKey="day" title="Walk-ins → Bills by day" testID="weekly-bill-rows" />
       {renderChart(data.daily, 'walk_ins', 'day', '#10B981', 'Day-wise Footfall')}
     </View>
   );
@@ -199,15 +222,17 @@ export const WeeklyView: React.FC<{ data: any }> = ({ data }) => {
 export const MonthlyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this month</Text>;
   const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pendingN = data.pending_periods || 0;
   return (
     <View>
       <Text style={styles.dateRange}>{months[data.month]} {data.year}</Text>
+      <BillsPendingBanner show={pendingN > 0} latestBillDate={data.latest_bill_date} label={pendingLabel(pendingN, 'day')} testID="monthly-bills-pending" />
       <View style={styles.kpiRow}>
-        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
-        {renderKPI('Avg/Day', data.avg_daily, 'analytics-outline', WColors.accent)}
-        {renderKPI('Peak Date', data.peak_date?.split('-')[2] || '-', 'star-outline', WColors.warning)}
-        {renderKPI('Active Days', data.active_days, 'calendar-outline', WColors.success)}
+        {renderKPI('Total Footfall', data.total_walk_ins, 'people-outline', WColors.info, `avg ${data.avg_daily}/day · ${data.total_groups || 0} groups`, 'monthly-kpi-footfall')}
+        {billKPIs(data, pendingN > 0, 'monthly')}
+        {renderKPI('Peak Date', data.peak_date ? fmtDMY(data.peak_date).slice(0, 5) : '-', 'star-outline', WColors.warning, `${data.active_days} active days`)}
       </View>
+      <BillRows rows={data.weekly_summary} labelKey="label" title="Walk-ins → Bills by week" testID="monthly-bill-rows" />
       {renderChart(data.weekly_summary, 'walk_ins', 'label', '#F59E0B', 'Weekly Summary')}
       {renderChart(data.daily?.slice(0, 15), 'walk_ins', 'date', '#8B5CF6', 'Daily Breakdown (1-15)')}
       {data.daily?.length > 15 && renderChart(data.daily?.slice(15), 'walk_ins', 'date', '#8B5CF6', 'Daily Breakdown (16+)')}
@@ -217,15 +242,17 @@ export const MonthlyView: React.FC<{ data: any }> = ({ data }) => {
 
 export const YearlyView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No data for this year</Text>;
+  const pendingN = data.pending_periods || 0;
   return (
     <View>
       <Text style={styles.dateRange}>Year {data.year}</Text>
+      <BillsPendingBanner show={pendingN > 0} latestBillDate={data.latest_bill_date} label={pendingLabel(pendingN, 'month')} testID="yearly-bills-pending" />
       <View style={styles.kpiRow}>
-        {renderKPI('Total', data.total_walk_ins, 'people-outline', WColors.info)}
-        {renderKPI('Avg/Month', data.avg_monthly, 'analytics-outline', WColors.accent)}
-        {renderKPI('Peak Month', data.peak_month, 'star-outline', WColors.warning)}
-        {renderKPI('Conv. Rate', `${data.conversion_rate}%`, 'trending-up-outline', WColors.success)}
+        {renderKPI('Total Footfall', data.total_walk_ins, 'people-outline', WColors.info, `avg ${data.avg_monthly}/month · ${data.total_groups || 0} groups`, 'yearly-kpi-footfall')}
+        {billKPIs(data, pendingN > 0, 'yearly')}
+        {renderKPI('Peak Month', data.peak_month || '-', 'star-outline', WColors.warning)}
       </View>
+      <BillRows rows={data.monthly} labelKey="label" title="Walk-ins → Bills by month" testID="yearly-bill-rows" />
       {renderChart(data.monthly, 'walk_ins', 'label', '#EC4899', 'Monthly Footfall')}
     </View>
   );
@@ -233,11 +260,16 @@ export const YearlyView: React.FC<{ data: any }> = ({ data }) => {
 
 export const BranchView: React.FC<{ data: any }> = ({ data }) => {
   if (!data) return <Text style={styles.noData}>No branch data</Text>;
+  const pendingN = data.pending_periods || 0;
   return (
     <View>
-      <Text style={styles.dateRange}>Grand Total: {data.grand_total} walk-ins</Text>
+      <Text style={styles.dateRange} testID="branch-grand-total" data-testid="branch-grand-total">
+        Grand Total: {data.grand_total} walk-ins · {data.total_bills || 0} bills · {convText(data.bill_conv_rate)} conv.
+        {(data.untracked_bills || 0) > 0 ? ` · +${data.untracked_bills} untracked` : ''}
+      </Text>
+      <BillsPendingBanner show={pendingN > 0} latestBillDate={data.latest_bill_date} label={pendingLabel(pendingN, 'store')} testID="branch-bills-pending" />
       {data.branches?.map((b: any, i: number) => (
-        <View style={[styles.branchCard, i === 0 && { borderLeftColor: WColors.success }]} key={b.branch}>
+        <View style={[styles.branchCard, i === 0 && { borderLeftColor: WColors.success }]} key={b.branch} testID={`branch-card-${b.branch}`} data-testid={`branch-card-${b.branch}`}>
           <View style={styles.branchHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
               <Text style={styles.branchName}>{b.branch}</Text>
@@ -257,10 +289,21 @@ export const BranchView: React.FC<{ data: any }> = ({ data }) => {
           </View>
           <View style={styles.branchStats}>
             <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.walk_ins}</Text><Text style={styles.branchStatLabel}>Footfall</Text></View>
-            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversions}</Text><Text style={styles.branchStatLabel}>Conversions</Text></View>
-            <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.conversion_rate}%</Text><Text style={styles.branchStatLabel}>Conv. Rate</Text></View>
+            <View style={styles.branchStat}>
+              <Text style={styles.branchStatVal} testID={`branch-bills-${b.branch}`} data-testid={`branch-bills-${b.branch}`}>
+                {b.groups || 0} → <Text style={{ color: '#10B981' }}>{b.bills_pending ? '—' : (b.bills || 0)}</Text>
+              </Text>
+              <Text style={styles.branchStatLabel}>Groups → Bills</Text>
+            </View>
+            <View style={styles.branchStat}>
+              <Text style={[styles.branchStatVal, { color: convColor(b.bill_conv_rate, b.bills_pending) }]} testID={`branch-conv-${b.branch}`} data-testid={`branch-conv-${b.branch}`}>{convText(b.bill_conv_rate, b.bills_pending)}</Text>
+              <Text style={styles.branchStatLabel}>Conv. Rate</Text>
+            </View>
             <View style={styles.branchStat}><Text style={styles.branchStatVal}>{b.avg_daily}</Text><Text style={styles.branchStatLabel}>Avg/Day</Text></View>
           </View>
+          {(b.bills_untracked || 0) > 0 ? (
+            <Text style={liveStyles2.untracked}>+{b.bills_untracked} bills on days nobody logged walk-ins (not counted in conversion)</Text>
+          ) : null}
         </View>
       ))}
     </View>
@@ -280,4 +323,6 @@ const liveStyles2 = StyleSheet.create({
   sotdBranch: { fontWeight: '800', color: '#111827' },
   sotdTrend: { fontSize: 11.5, fontWeight: '800' },
   branchTrend: { fontSize: 11, fontWeight: '800' },
+  kpiSub: { fontSize: 9, color: WColors.accent, marginTop: 2, fontWeight: '700' },
+  untracked: { fontSize: 10, color: '#3B82F6', fontWeight: '600', marginTop: 8 },
 });

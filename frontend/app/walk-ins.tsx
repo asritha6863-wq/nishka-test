@@ -16,6 +16,7 @@ import { EscalationSettings } from '../components/walk-ins/EscalationSettings';
 import { DailySummarySettings } from '../components/walk-ins/DailySummarySettings';
 import { WalkOutsView } from '../components/walk-ins/WalkOutsView';
 import { shallow } from 'zustand/shallow';
+import { canViewFullProfiles } from '../utils/privacy';
 
 import { BackButton } from '../components/BackButton';
 
@@ -328,13 +329,13 @@ export default function WalkInsScreen() {
 
       {!noAccess && view !== 'entry' && view !== 'settings' && view !== 'walkouts' && (
         <View style={styles.dateNav}>
-          <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
-          <Text style={styles.dateNavText} data-testid="date-display">
+          <TouchableOpacity onPress={() => changeDate(-1)} style={styles.dateNavBtn} testID="date-prev" data-testid="date-prev"><Ionicons name="chevron-back" size={20} color={WColors.primary} /></TouchableOpacity>
+          <Text style={styles.dateNavText} testID="date-display" data-testid="date-display">
             {(view === 'daily' || view === 'billlink') ? (() => { const p = selectedDate.split('-'); return `${p[2]}/${p[1]}/${p[0]}`; })() : view === 'weekly' ? (() => { const p = selectedDate.split('-'); return `Week of ${p[2]}/${p[1]}/${p[0]}`; })() : view === 'yearly' ? `${selectedYear}` : `${['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][selectedMonth]} ${selectedYear}`}
           </Text>
-          <TouchableOpacity onPress={() => changeDate(1)} style={styles.dateNavBtn} data-testid="date-next"><Ionicons name="chevron-forward" size={20} color={WColors.primary} /></TouchableOpacity>
+          <TouchableOpacity onPress={() => changeDate(1)} style={styles.dateNavBtn} testID="date-next" data-testid="date-next"><Ionicons name="chevron-forward" size={20} color={WColors.primary} /></TouchableOpacity>
           {view !== 'branches' && (
-            <TouchableOpacity onPress={() => setShowFilterBranch(true)} style={styles.filterBtn} data-testid="branch-filter-btn">
+            <TouchableOpacity onPress={() => setShowFilterBranch(true)} style={styles.filterBtn} testID="branch-filter-btn" data-testid="branch-filter-btn">
               <Ionicons name="funnel-outline" size={16} color={filterBranch ? WColors.accent : WColors.textLight} />
               <Text style={[styles.filterText, filterBranch && { color: WColors.accent }]}>{filterBranch || 'All'}</Text>
             </TouchableOpacity>
@@ -372,7 +373,7 @@ export default function WalkInsScreen() {
             {view === 'yearly' && <YearlyView data={analyticsData} />}
             {view === 'branches' && <BranchView data={analyticsData} />}
             {view === 'billlink' && <BillLinkView data={billLinkData} loading={billLinkLoading} />}
-            {view === 'staffconv' && <StaffConversionView employeeId={user?.employee_id} branch={filterBranch} />}
+            {view === 'staffconv' && <StaffConversionView employeeId={user?.employee_id} branch={filterBranch} canMap={canViewFullProfiles(user)} />}
             {view === 'insights' && <InsightsView heatmapData={heatmapData} aiInsights={aiInsights} insightsLoading={insightsLoading} onRefresh={refreshInsights} />}
             {view === 'settings' && <EscalationSettings user={user} />}
             {view === 'settings' && <DailySummarySettings user={user} />}

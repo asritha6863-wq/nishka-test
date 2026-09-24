@@ -8,9 +8,11 @@ The mapping is consumed by `helpers.salesperson_match.resolve_salesperson_codes`
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Body, Query
+from fastapi import APIRouter, HTTPException, Body, Query, Request
 
 from database import db
+from helpers.privacy import can_view_full_profile
+from helpers.session_auth import current_actor
 from helpers.salesperson_match import (
     resolve_salesperson_codes,
     normalize_person_name,
@@ -330,12 +332,22 @@ async def auto_link_log(limit: int = Query(100, ge=1, le=500)):
     return {"events": rows, "count": len(rows)}
 
 
+ALIAS_EDIT_MSG = "Only 007, JIJI (110) and SuperAdmin can map salesperson names"
+
+
+def _gate_alias_edit(request: Request):
+    """pt.290 — alias mapping follows the profile-privacy allow-list."""
+    if not can_view_full_profile(current_actor(request)):
+        raise HTTPException(status_code=403, detail=ALIAS_EDIT_MSG)
+
+
 @router.post("/salesperson-aliases")
-async def set_salesperson_alias(payload: dict = Body(...)):
+async def set_salesperson_alias(request: Request, payload: dict = Body(...)):
     """Create/update a manual mapping: sales_name → employee_id."""
+    _gate_alias_edit(request)
     sales_name = (payload.get("sales_name") or "").strip()
     employee_id = (payload.get("employee_id") or "").strip()
-    requester_id = (payload.get("requester_id") or "").strip()
+    requester_id = (payload.get("requester_id") or "").strip() or str(current_actor(request).get("employee_id") or "")
     if not sales_name or not employee_id:
         raise HTTPException(status_code=400, detail="sales_name and employee_id are required")
 
@@ -355,17 +367,20 @@ async def set_salesperson_alias(payload: dict = Body(...)):
     await db[ALIAS_COL].update_one(
         {"sales_name_norm": key}, {"$set": doc}, upsert=True
     )
+    clear_salesperson_match_cache()
     await _log_alias_event("link", sales_name, employee_id, emp.get("name"),
                            requester_id, await _actor_name(requester_id))
     return {"success": True, "alias": doc}
 
 
 @router.delete("/salesperson-aliases")
-async def delete_salesperson_alias(sales_name: str, requester_id: str = Query(None)):
+async def delete_salesperson_alias(request: Request, sales_name: str, requester_id: str = Query(None)):
+    _gate_alias_edit(request)
     key = normalize_person_name(sales_name)
     existing = await db[ALIAS_COL].find_one({"sales_name_norm": key}, {"_id": 0, "sales_name": 1, "employee_id": 1, "employee_name": 1})
     res = await db[ALIAS_COL].delete_one({"sales_name_norm": key})
     if res.deleted_count:
+        clear_salesperson_match_cache()
         await _log_alias_event(
             "unlink", (existing or {}).get("sales_name", sales_name),
             (existing or {}).get("employee_id"), (existing or {}).get("employee_name"),

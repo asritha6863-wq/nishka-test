@@ -1482,48 +1482,24 @@ async def bill_linking_daily(
         now = datetime.now(timezone.utc) + timedelta(hours=4)
         date = now.strftime("%Y-%m-%d")
 
-    # ── Walk-in purchase entries by branch ──
+    # ── Walk-in groups by branch (ALL groups — the purchase tag is only an intent) ──
     wi_match = build_branch_filter(allowed, branch)
     wi_match["date"] = date
-    wi_match["category"] = "purchase"
-
-    wi_pipeline = [
+    wi_results = await db.walk_in_live_entries.aggregate([
         {"$match": wi_match},
         {"$group": {
-            "_id": {"branch": "$branch"},
+            "_id": "$branch",
             "groups": {"$sum": 1},
             "customers": {"$sum": "$group_size"},
+            "purchase_groups": {"$sum": {"$cond": [{"$eq": ["$category", "purchase"]}, 1, 0]}},
         }},
-    ]
-    wi_results = await db.walk_in_live_entries.aggregate(wi_pipeline).to_list(100)
-    wi_by_branch = {}
-    for r in wi_results:
-        br = r["_id"]["branch"]
-        wi_by_branch[br] = {"groups": r["groups"], "customers": r["customers"]}
+    ]).to_list(100)
+    wi_by_branch = {r["_id"]: r for r in wi_results if r.get("_id")}
 
-    # ── Sales invoices by branch ──
-    inv_match = build_branch_filter(allowed, branch)
-    inv_match["date"] = date
-    inv_match["is_return"] = {"$ne": True}
-
-    inv_pipeline = [
-        {"$match": inv_match},
-        {"$group": {
-            "_id": {"branch": "$branch"},
-            "total_bills": {"$sum": 1},
-            "unique_invoices": {"$addToSet": "$invoice_no"},
-            "total_amount": {"$sum": "$sales_amount"},
-        }},
-    ]
-    inv_results = await db.sales_invoices.aggregate(inv_pipeline).to_list(100)
-    inv_by_branch = {}
-    for r in inv_results:
-        br = r["_id"]["branch"]
-        inv_by_branch[br] = {
-            "total_bills": len(r["unique_invoices"]),
-            "total_line_items": r["total_bills"],
-            "total_amount": round(r["total_amount"], 2),
-        }
+    # ── Net bills by branch (unique invoices, returns excluded) ──
+    inv_by_branch = {b: {"bills": c["bills"], "amount": c["amount"]} for (d, b), c in (await _wi_bill_cells(date, allowed, branch)).items() if c["bills"]}
+    latest_bill = await _latest_invoice_date()
+    bills_pending = (latest_bill is None) or (date > latest_bill)
 
     # ── Combine by branch (exclude branches switched OFF in Branch Management) ──
     from routes.sales_dashboard.core import get_inactive_branch_aliases
@@ -1531,96 +1507,109 @@ async def bill_linking_daily(
     _inactive = {_nbr(b) for b in await get_inactive_branch_aliases()}
     all_branches = {
         b for b in (set(wi_by_branch.keys()) | set(inv_by_branch.keys()))
-        if _nbr(b) not in _inactive
+        if _nbr(b) not in _inactive and b not in WALKIN_HO_NAMES
     }
     branch_comparison = []
-    total_wi_groups = 0
-    total_wi_customers = 0
-    total_bills = 0
-    total_amount = 0
-
+    total_wi_groups = total_wi_customers = total_purchase = total_bills = total_untracked = 0
+    total_amount = 0.0
     for br in sorted(all_branches):
-        wi = wi_by_branch.get(br, {"groups": 0, "customers": 0})
-        inv = inv_by_branch.get(br, {"total_bills": 0, "total_line_items": 0, "total_amount": 0})
-        gap = wi["groups"] - inv["total_bills"]
-        match_rate = round((inv["total_bills"] / wi["groups"] * 100), 1) if wi["groups"] > 0 else 0
-        total_wi_groups += wi["groups"]
+        wi = wi_by_branch.get(br, {"groups": 0, "customers": 0, "purchase_groups": 0})
+        inv = inv_by_branch.get(br, {"bills": 0, "amount": 0.0})
+        g, b = wi["groups"], inv["bills"]
+        if g == 0:
+            total_untracked += b
+        total_wi_groups += g
         total_wi_customers += wi["customers"]
-        total_bills += inv["total_bills"]
-        total_amount += inv["total_amount"]
-
+        total_purchase += wi["purchase_groups"]
+        total_bills += b
+        total_amount += inv["amount"]
         branch_comparison.append({
             "branch": br,
-            "walk_in_groups": wi["groups"],
+            "walk_in_groups": g,
             "walk_in_customers": wi["customers"],
-            "bills": inv["total_bills"],
-            "bill_amount": round(inv["total_amount"], 2),
-            "gap": gap,
-            "match_rate": match_rate,
+            "purchase_groups": wi["purchase_groups"],
+            "bills": b,
+            "bill_amount": round(inv["amount"], 2),
+            "gap": g - b,
+            "match_rate": round(b / g * 100, 1) if g > 0 else 0,
+            "conversion_rate": None if bills_pending else _conv(b, g),
+            "no_bill_walk_ins": max(g - b, 0),
+            "bills_without_walk_in": max(b - g, 0),
         })
 
-    # ── Employee breakdown ──
-    emp_wi_pipeline = [
+    # ── Staff breakdown: walk-ins tagged to the attending salesperson vs their bills ──
+    att_rows = await db.walk_in_live_entries.aggregate([
         {"$match": wi_match},
         {"$group": {
-            "_id": {"emp_id": "$employee_id", "emp_name": "$employee_name"},
+            "_id": "$attended_by",
+            "name": {"$last": "$attended_by_name"},
             "groups": {"$sum": 1},
             "customers": {"$sum": "$group_size"},
         }},
-        {"$sort": {"customers": -1}},
-    ]
-    emp_wi_results = await db.walk_in_live_entries.aggregate(emp_wi_pipeline).to_list(100)
-
-    # Get sales person invoices
-    emp_inv_pipeline = [
+    ]).to_list(300)
+    inv_match = build_branch_filter(allowed, branch)
+    inv_match["date"] = date
+    inv_match["is_return"] = {"$ne": True}
+    inv_rows = await db.sales_invoices.aggregate([
         {"$match": inv_match},
-        {"$group": {
-            "_id": "$sales_person",
-            "unique_invoices": {"$addToSet": "$invoice_no"},
-            "total_amount": {"$sum": "$sales_amount"},
-        }},
-    ]
-    emp_inv_results = await db.sales_invoices.aggregate(emp_inv_pipeline).to_list(100)
-    sales_by_person = {}
-    for r in emp_inv_results:
-        name = (r["_id"] or "").upper().strip()
-        sales_by_person[name] = {
-            "bills": len(r["unique_invoices"]),
-            "amount": round(r["total_amount"], 2),
-        }
-
-    # Map employee names to sales
+        {"$group": {"_id": {"sp": "$sales_person", "inv": "$invoice_no"}, "amt": {"$sum": "$sales_amount"}}},
+        {"$group": {"_id": "$_id.sp", "bills": {"$sum": 1}, "amount": {"$sum": "$amt"}}},
+    ]).to_list(2000)
+    from helpers.salesperson_match import resolve_salesperson_codes
+    resolved = await resolve_salesperson_codes(db, [r["_id"] for r in inv_rows if r.get("_id")])
+    staff: Dict[str, dict] = {}
+    unmatched_names = []
+    untagged = None
+    for a in att_rows:
+        eid = a["_id"]
+        rec = {"employee_id": eid or "", "employee_name": a.get("name") or eid or "Not tagged to staff",
+               "walk_in_groups": a["groups"], "walk_in_customers": a["customers"], "bills": 0, "bill_amount": 0.0}
+        if eid:
+            staff[eid] = rec
+        else:
+            untagged = rec
+    for r in inv_rows:
+        sp = r.get("_id")
+        info = resolved.get(sp) if sp else None
+        if info and info.get("code"):
+            rec = staff.setdefault(info["code"], {"employee_id": info["code"], "employee_name": info.get("name") or info["code"],
+                                                   "walk_in_groups": 0, "walk_in_customers": 0, "bills": 0, "bill_amount": 0.0})
+            rec["bills"] += r["bills"]
+            rec["bill_amount"] = round(rec["bill_amount"] + (r.get("amount") or 0), 2)
+        else:
+            unmatched_names.append({"sales_name": sp or "(blank)", "bills": r["bills"], "amount": round(r.get("amount") or 0, 2)})
     employees = []
-    for e in emp_wi_results:
-        emp_name = (e["_id"]["emp_name"] or "").upper().strip()
-        # Try matching by name in sales data
-        sale = sales_by_person.get(emp_name, {"bills": 0, "amount": 0})
-        emp_gap = e["groups"] - sale["bills"]
-        employees.append({
-            "employee_id": e["_id"]["emp_id"],
-            "employee_name": e["_id"]["emp_name"],
-            "walk_in_groups": e["groups"],
-            "walk_in_customers": e["customers"],
-            "bills": sale["bills"],
-            "bill_amount": sale["amount"],
-            "gap": emp_gap,
-        })
-
-    overall_gap = total_wi_groups - total_bills
-    overall_match = round((total_bills / total_wi_groups * 100), 1) if total_wi_groups > 0 else 0
+    for rec in staff.values():
+        g, b = rec["walk_in_groups"], rec["bills"]
+        rec["gap"] = g - b
+        rec["conversion_rate"] = None if bills_pending else _conv(b, g)
+        employees.append(rec)
+    employees.sort(key=lambda x: (-x["walk_in_groups"], -x["bills"]))
+    if untagged:
+        untagged.update({"gap": untagged["walk_in_groups"], "conversion_rate": None})
+        employees.append(untagged)
+    unmatched_names.sort(key=lambda x: -x["bills"])
 
     return {
         "date": date,
         "summary": {
             "walk_in_groups": total_wi_groups,
             "walk_in_customers": total_wi_customers,
+            "purchase_groups": total_purchase,
             "total_bills": total_bills,
             "total_bill_amount": round(total_amount, 2),
-            "gap": overall_gap,
-            "match_rate": overall_match,
+            "gap": total_wi_groups - total_bills,
+            "match_rate": round(total_bills / total_wi_groups * 100, 1) if total_wi_groups > 0 else 0,
+            "conversion_rate": None if bills_pending else _conv(total_bills - total_untracked, total_wi_groups),
+            "no_bill_walk_ins": sum(x["no_bill_walk_ins"] for x in branch_comparison),
+            "bills_without_walk_in": sum(x["bills_without_walk_in"] for x in branch_comparison),
+            "bills_pending": bills_pending,
+            "latest_bill_date": latest_bill,
+            "unmatched_bills": sum(u["bills"] for u in unmatched_names),
         },
         "branches": branch_comparison,
         "employees": employees,
+        "unmatched_names": unmatched_names,
     }
 
 
@@ -1672,6 +1661,7 @@ async def staff_conversion(
     billed_by_emp: Dict[str, dict] = {}
     unmatched_bills = 0
     unmatched_amount = 0.0
+    unmatched_rows: List[dict] = []
     for r in inv_rows:
         sp = r.get("_id")
         info = resolved.get(sp) if sp else None
@@ -1683,6 +1673,9 @@ async def staff_conversion(
         else:
             unmatched_bills += r["bills"]
             unmatched_amount += r.get("amount") or 0
+            if sp:
+                unmatched_rows.append({"sales_name": sp, "bills": r["bills"], "amount": round(r.get("amount") or 0, 2)})
+    unmatched_names = await _alias_suggestions(unmatched_rows, allowed, branch)
 
     # ── Merge attended + billed per staff ──
     staff: Dict[str, dict] = {}
@@ -1748,7 +1741,43 @@ async def staff_conversion(
             "coaching_count": len(coaching),
         },
         "staff": rows,
+        "unmatched_names": unmatched_names,
     }
+
+
+async def _alias_suggestions(rows: List[dict], allowed, branch) -> List[dict]:
+    """pt.290 — for invoice salesperson names that resolve to nobody, suggest the
+    closest active staff (same store scope first) so HR/directors can map them in one tap."""
+    if not rows:
+        return []
+    import difflib
+    from helpers.salesperson_match import normalize_person_name
+    q = {"is_active": {"$ne": False}}
+    scope = build_branch_filter(allowed, branch)
+    if scope.get("branch"):
+        q["branch_id"] = scope["branch"]
+    emps = await db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1}).to_list(1000)
+    if len(emps) < 5:  # tiny scope → widen to every active retail employee
+        emps = await db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1}).to_list(1000)
+    index = [(e, normalize_person_name(e.get("name") or "")) for e in emps if e.get("name")]
+    out = []
+    for r in sorted(rows, key=lambda x: -x["bills"]):
+        key = normalize_person_name(r["sales_name"])
+        toks = set(key.split())
+        scored = []
+        for e, n in index:
+            ratio = difflib.SequenceMatcher(None, key, n).ratio()
+            overlap = len(toks & set(n.split()))
+            first = difflib.SequenceMatcher(None, key.split()[0] if key else "", n.split()[0] if n else "").ratio()
+            score = max(ratio, first * 0.9) + 0.15 * overlap
+            if score >= 0.55:
+                scored.append((score, e))
+        scored.sort(key=lambda x: -x[0])
+        out.append({**r, "suggestions": [
+            {"employee_id": e["employee_id"], "name": e["name"], "branch_id": e.get("branch_id"), "score": round(sc, 2)}
+            for sc, e in scored[:3]
+        ]})
+    return out
 
 
 @router.get("/analytics/my-conversion")
@@ -1887,6 +1916,91 @@ async def bill_linking_range(
             "match_rate": overall_match,
         },
         "daily": daily,
+    }
+
+
+# ── pt.290 — real conversion = bills ÷ walk-in groups (mirrors the WhatsApp report) ──
+# Cells are (date, branch). A cell is "tracked" when walk-ins were logged there that
+# day; bills on untracked cells (store/day nobody logged, or before tracking started)
+# are reported separately and never inflate the conversion %.
+
+async def _latest_invoice_date() -> Optional[str]:
+    doc = await db.sales_invoices.find_one({"is_return": {"$ne": True}}, {"_id": 0, "date": 1}, sort=[("date", -1)])
+    return (doc or {}).get("date")
+
+
+async def _wi_bill_cells(date_q, allowed, branch) -> Dict[tuple, dict]:
+    match = build_branch_filter(allowed, branch)
+    cells: Dict[tuple, dict] = {}
+    for r in await db.walk_in_live_entries.aggregate([
+        {"$match": {**match, "date": date_q}},
+        {"$group": {"_id": {"d": "$date", "b": "$branch"}, "groups": {"$sum": 1}}},
+    ]).to_list(20000):
+        k = (r["_id"]["d"], r["_id"]["b"])
+        if (k[1] or "").upper() in WALKIN_HO_NAMES:
+            continue
+        cells.setdefault(k, {"groups": 0, "bills": 0, "amount": 0.0})["groups"] += int(r["groups"])
+    for r in await db.sales_invoices.aggregate([
+        {"$match": {**match, "date": date_q, "is_return": {"$ne": True}}},
+        {"$group": {"_id": {"d": "$date", "b": "$branch", "inv": "$invoice_no"}, "amt": {"$sum": "$sales_amount"}}},
+        {"$group": {"_id": {"d": "$_id.d", "b": "$_id.b"}, "bills": {"$sum": 1}, "amount": {"$sum": "$amt"}}},
+    ]).to_list(20000):
+        k = (r["_id"]["d"], r["_id"]["b"])
+        if (k[1] or "").upper() in WALKIN_HO_NAMES:
+            continue
+        c = cells.setdefault(k, {"groups": 0, "bills": 0, "amount": 0.0})
+        c["bills"] += int(r["bills"])
+        c["amount"] += float(r.get("amount") or 0)
+    return cells
+
+
+def _conv(bills: int, groups: int) -> Optional[float]:
+    return round(bills / groups * 100, 1) if groups > 0 else None
+
+
+def _rollup(cells: Dict[tuple, dict], key_fn, pending_fn) -> Dict[str, dict]:
+    """Roll (date, branch) cells up by key_fn → walk-ins, bills, conversion."""
+    out: Dict[str, dict] = {}
+    for (d, b), c in cells.items():
+        k = key_fn(d, b)
+        if k is None:
+            continue
+        it = out.setdefault(k, {"groups": 0, "bills": 0, "bills_untracked": 0, "bill_amount": 0.0, "_settled_groups": 0, "_settled_bills": 0, "bills_pending": True})
+        pending = pending_fn(d)
+        it["groups"] += c["groups"]
+        it["bill_amount"] = round(it["bill_amount"] + c["amount"], 2)
+        if c["groups"] > 0:
+            it["bills"] += c["bills"]
+            if not pending:
+                it["bills_pending"] = False
+                it["_settled_groups"] += c["groups"]
+                it["_settled_bills"] += c["bills"]
+        else:
+            it["bills_untracked"] += c["bills"]
+    for it in out.values():
+        sg, sb = it.pop("_settled_groups"), it.pop("_settled_bills")
+        it["bill_conv_rate"] = None if it["bills_pending"] else _conv(sb, sg)
+    return out
+
+
+def _bill_fields(item: Optional[dict], pending: bool = False) -> dict:
+    if item:
+        return {k: item[k] for k in ("groups", "bills", "bills_untracked", "bill_amount", "bill_conv_rate", "bills_pending")}
+    return {"groups": 0, "bills": 0, "bills_untracked": 0, "bill_amount": 0.0, "bill_conv_rate": None, "bills_pending": pending}
+
+
+def _bill_totals(items: List[dict]) -> dict:
+    """Consolidated bills ÷ walk-ins over tracked, uploaded periods."""
+    settled = [i for i in items if not i.get("bills_pending") and i.get("groups", 0) > 0]
+    g = sum(i["groups"] for i in settled)
+    b = sum(i["bills"] for i in settled)
+    return {
+        "total_groups": sum(i.get("groups", 0) for i in items),
+        "total_bills": b,
+        "total_bill_amount": round(sum(i.get("bill_amount", 0) for i in items), 2),
+        "untracked_bills": sum(i.get("bills_untracked", 0) for i in items),
+        "bill_conv_rate": _conv(b, g),
+        "pending_periods": sum(1 for i in items if i.get("bills_pending") and i.get("groups", 0) > 0),
     }
 
 
@@ -2032,6 +2146,10 @@ async def daily_analytics(
     store_breakdown = []
     _op_roles_t = {"coo", "md", "chairman", "superadmin", "hr"}
     _mgmt_roles_t = {"manager", "hod", "director", "cluster_director", "zonal_director"}
+    latest_bill = await _latest_invoice_date()
+    bills_pending = (latest_bill is None) or (date > latest_bill)
+    _cells = await _wi_bill_cells(date, allowed, branch)
+    _by_store = _rollup(_cells, lambda d, b: b, lambda d: bills_pending)
     for bn in store_names:
         wrec = wbmap.get(bn, {})
         wi = wrec.get("walk_ins", 0)
@@ -2058,8 +2176,12 @@ async def daily_analytics(
             "prev_walk_ins": prev,
             "trend_pct": trend_pct,
             "can_set_target": can_set,
+            **_bill_fields(_by_store.get(bn), bills_pending),
         })
     store_breakdown.sort(key=lambda x: (-x["walk_ins"], x["branch"]))
+    _all_items = list(store_breakdown) + [
+        _bill_fields(v, bills_pending) for b, v in _by_store.items() if b not in store_names and b not in WALKIN_HO_NAMES
+    ]
 
     return {
         "date": date,
@@ -2073,6 +2195,9 @@ async def daily_analytics(
         "hourly_groups": hourly_groups,
         "store_breakdown": store_breakdown,
         "is_today": is_today,
+        "bills_pending": bills_pending,
+        "latest_bill_date": latest_bill,
+        **_bill_totals(_all_items),
     }
 
 
@@ -2114,6 +2239,9 @@ async def weekly_analytics(
     total_conversions = 0
     peak_day = ""
     peak_count = 0
+    latest_bill = await _latest_invoice_date()
+    _pending = lambda ds: (latest_bill is None) or (ds > latest_bill)  # noqa: E731
+    _by_day = _rollup(await _wi_bill_cells({"$gte": start_str, "$lte": end_str}, allowed, branch), lambda d, b: d, _pending)
 
     for i in range(7):
         d = week_start + timedelta(days=i)
@@ -2132,6 +2260,7 @@ async def weekly_analytics(
             "walk_ins": w,
             "conversions": c,
             "conversion_rate": round(c / w * 100, 1) if w > 0 else 0,
+            **_bill_fields(_by_day.get(ds), _pending(ds)),
         })
 
     return {
@@ -2144,6 +2273,8 @@ async def weekly_analytics(
         "peak_day": peak_day,
         "peak_count": peak_count,
         "avg_daily": round(total_walk_ins / 7, 1),
+        "latest_bill_date": latest_bill,
+        **_bill_totals(daily),
     }
 
 
@@ -2183,6 +2314,11 @@ async def monthly_analytics(
     total_conversions = sum(r["conversions"] for r in results)
     peak = max(results, key=lambda r: r["walk_ins"]) if results else {"_id": "", "walk_ins": 0}
     active_days = len([r for r in results if r["walk_ins"] > 0])
+    latest_bill = await _latest_invoice_date()
+    _pending = lambda ds: (latest_bill is None) or (ds > latest_bill)  # noqa: E731
+    _cells = await _wi_bill_cells({"$gte": start_str, "$lt": end_str}, allowed, branch)
+    _by_day = _rollup(_cells, lambda d, b: d, _pending)
+    _by_week = _rollup(_cells, lambda d, b: datetime.strptime(d, "%Y-%m-%d").isocalendar()[1], _pending)
 
     # Also compute week-wise summary
     weeks = {}
@@ -2190,16 +2326,19 @@ async def monthly_analytics(
         d = datetime.strptime(r["_id"], "%Y-%m-%d")
         week_num = d.isocalendar()[1]
         if week_num not in weeks:
-            weeks[week_num] = {"walk_ins": 0, "conversions": 0, "label": f"Week {len(weeks) + 1}"}
+            weeks[week_num] = {"walk_ins": 0, "conversions": 0, "label": f"Week {len(weeks) + 1}", **_bill_fields(_by_week.get(week_num), _pending(r["_id"]))}
         weeks[week_num]["walk_ins"] += r["walk_ins"]
         weeks[week_num]["conversions"] += r["conversions"]
+    weekly_summary = list(weeks.values())
+    daily = [{"date": r["_id"], "walk_ins": r["walk_ins"], "conversions": r["conversions"],
+              "conversion_rate": round(r["conversions"] / r["walk_ins"] * 100, 1) if r["walk_ins"] > 0 else 0,
+              **_bill_fields(_by_day.get(r["_id"]), _pending(r["_id"]))}
+             for r in results]
 
     return {
         "year": year, "month": month,
-        "daily": [{"date": r["_id"], "walk_ins": r["walk_ins"], "conversions": r["conversions"],
-                    "conversion_rate": round(r["conversions"] / r["walk_ins"] * 100, 1) if r["walk_ins"] > 0 else 0}
-                   for r in results],
-        "weekly_summary": list(weeks.values()),
+        "daily": daily,
+        "weekly_summary": weekly_summary,
         "total_walk_ins": total_walk_ins,
         "total_conversions": total_conversions,
         "conversion_rate": round(total_conversions / total_walk_ins * 100, 1) if total_walk_ins > 0 else 0,
@@ -2207,6 +2346,8 @@ async def monthly_analytics(
         "peak_count": peak["walk_ins"],
         "avg_daily": round(total_walk_ins / active_days, 1) if active_days > 0 else 0,
         "active_days": active_days,
+        "latest_bill_date": latest_bill,
+        **_bill_totals(daily),
     }
 
 
@@ -2246,6 +2387,9 @@ async def yearly_analytics(
     total_conversions = 0
     peak_month = ""
     peak_count = 0
+    latest_bill = await _latest_invoice_date()
+    _by_month = _rollup(await _wi_bill_cells({"$gte": start_str, "$lt": end_str}, allowed, branch),
+                        lambda d, b: int(d[5:7]), lambda d: (latest_bill is None) or (d > latest_bill))
 
     for m in range(1, 13):
         data = month_map.get(m, {})
@@ -2260,6 +2404,7 @@ async def yearly_analytics(
             "month": m, "label": month_names[m - 1],
             "walk_ins": w, "conversions": c,
             "conversion_rate": round(c / w * 100, 1) if w > 0 else 0,
+            **_bill_fields(_by_month.get(m), (latest_bill is None) or (f"{year}-{m:02d}" > latest_bill[:7])),
         })
 
     return {
@@ -2271,6 +2416,8 @@ async def yearly_analytics(
         "peak_month": peak_month,
         "peak_count": peak_count,
         "avg_monthly": round(total_walk_ins / 12, 1),
+        "latest_bill_date": latest_bill,
+        **_bill_totals(monthly),
     }
 
 
@@ -2330,6 +2477,10 @@ async def branch_comparison(
             prev_map[b] = r["walk_ins"]
 
     grand_total = sum(r["walk_ins"] for r in results)
+    latest_bill = await _latest_invoice_date()
+    _pending = (latest_bill is None) or (date_from > latest_bill)
+    _by_branch = _rollup(await _wi_bill_cells({"$gte": date_from, "$lte": date_to}, allowed, None),
+                         lambda d, b: b, lambda d: (latest_bill is None) or (d > latest_bill))
     branches = []
     for r in results:
         w = r["walk_ins"]
@@ -2348,13 +2499,20 @@ async def branch_comparison(
             "today_walk_ins": tw,
             "prev_walk_ins": pw,
             "trend_pct": trend_pct,
+            **_bill_fields(_by_branch.get(r["_id"]), _pending),
         })
+    _all_items = list(branches) + [
+        _bill_fields(v, _pending) for b, v in _by_branch.items()
+        if b not in {x["branch"] for x in branches} and _nbr(b) not in _inactive and b not in WALKIN_HO_NAMES
+    ]
 
     return {
         "date_from": date_from, "date_to": date_to,
         "latest_day": date_to, "prev_day": prev_day,
         "branches": branches,
         "grand_total": grand_total,
+        "latest_bill_date": latest_bill,
+        **_bill_totals(_all_items),
     }
 
 

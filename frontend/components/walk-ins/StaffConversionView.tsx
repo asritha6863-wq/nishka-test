@@ -4,10 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import { WColors, getUAEDate } from './constants';
 import { styles } from './styles';
+import { UnmatchedSalespersons } from './UnmatchedSalespersons';
 
 interface StaffConversionViewProps {
   employeeId?: string;
   branch?: string;
+  canMap?: boolean;
 }
 
 const convColor = (rate: number | null) => {
@@ -25,10 +27,11 @@ const rangeFor = (period: 'week' | 'month') => {
   return { from: d.toISOString().slice(0, 10), to };
 };
 
-export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employeeId, branch }) => {
+export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employeeId, branch, canMap = false }) => {
   const [period, setPeriod] = useState<'week' | 'month'>('week');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [mappedNote, setMappedNote] = useState<string | null>(null);
 
   const load = useCallback(() => {
     if (!employeeId) return;
@@ -170,11 +173,24 @@ export const StaffConversionView: React.FC<StaffConversionViewProps> = ({ employ
           ))
         )}
         {s.unmatched_bills > 0 && (
-          <Text style={{ fontSize: 10, color: WColors.textLight, textAlign: 'center', paddingVertical: 8 }}>
-            {s.unmatched_bills} bill{s.unmatched_bills === 1 ? '' : 's'} couldn't be matched to a staff member
+          <Text style={{ fontSize: 10, color: WColors.textLight, textAlign: 'center', paddingVertical: 8 }} testID="sc-unmatched-count">
+            {s.unmatched_bills} bill{s.unmatched_bills === 1 ? '' : 's'} under salesperson names not linked to any staff (see below)
           </Text>
         )}
       </View>
+
+      {mappedNote ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }} testID="sc-mapped-note" data-testid="sc-mapped-note">
+          <Ionicons name="checkmark-circle" size={16} color="#059669" />
+          <Text style={{ flex: 1, fontSize: 11.5, color: '#065F46' }}>{mappedNote}</Text>
+        </View>
+      ) : null}
+      <UnmatchedSalespersons
+        rows={data?.unmatched_names || []}
+        canMap={canMap}
+        requesterId={employeeId}
+        onMapped={(salesName, empName) => { setMappedNote(`“${salesName}” is now mapped to ${empName}. Bills re-counted.`); load(); }}
+      />
     </View>
   );
 };
