@@ -2032,11 +2032,11 @@ async function fixAllRecords() {
 }
 
 // pt.192 — Daily Sales report is human-gated (no more premature partial-data
-// sends). Only Tariq (107), Javeed (007) and Super Admin can trigger it.
+// sends). Only Tariq (107), Akhil (192, pt.292), Javeed (007) and Super Admin can trigger it.
 function canSendReport() {
   try {
     return !!(typeof currentUser !== 'undefined' && currentUser)
-      && ['107', '007', 'superadmin'].indexOf(String(currentUser.employee_id)) >= 0;
+      && ['107', '192', '007', 'superadmin'].indexOf(String(currentUser.employee_id)) >= 0;
   } catch (e) { return false; }
 }
 

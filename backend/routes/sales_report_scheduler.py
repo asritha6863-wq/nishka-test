@@ -46,7 +46,7 @@ from helpers.audit import log_audit
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
 PUBLISH_COL = "sales_report_publish"          # pt.192 — human-gated send requests
-PUBLISH_MANAGERS = {"107", "007", "superadmin"}  # Tariq, Javeed, Super Admin
+PUBLISH_MANAGERS = {"107", "192", "007", "superadmin"}  # Tariq, Akhil (pt.292), Javeed, Super Admin
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
 
 _task = None
@@ -653,7 +653,7 @@ async def _run_and_record(day_key: str):
 async def confirm_send_daily_report(body: ConfirmSendBody):
     rb = (body.requested_by or "").strip()
     if rb and rb not in PUBLISH_MANAGERS:
-        raise HTTPException(status_code=403, detail="Only Tariq, Javeed or Super Admin can send the Daily Sales report.")
+        raise HTTPException(status_code=403, detail="Only Tariq, Akhil, Javeed or Super Admin can send the Daily Sales report.")
     now = _now_uae()
     day_key = now.strftime("%Y-%m-%d")
 
@@ -735,7 +735,7 @@ async def cancel_send_daily_report(body: PublishActionBody):
     """Stop a scheduled (5-min grace) send before it fires."""
     rb = (body.requested_by or "").strip()
     if rb and rb not in PUBLISH_MANAGERS:
-        raise HTTPException(status_code=403, detail="Only Tariq, Javeed or Super Admin can stop the Daily Sales report.")
+        raise HTTPException(status_code=403, detail="Only Tariq, Akhil, Javeed or Super Admin can stop the Daily Sales report.")
     day_key = _now_uae().strftime("%Y-%m-%d")
     rec = await db[PUBLISH_COL].find_one({"day_key": day_key})
     if not rec or rec.get("status") != "pending":
@@ -1332,7 +1332,7 @@ async def nudge_escalation_now(request: Request, body: NudgeNowBody | None = Non
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
     if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
-        raise HTTPException(403, "Only Tariq, Javeed or Super Admin can run the escalation.")
+        raise HTTPException(403, "Only Tariq, Akhil, Javeed or Super Admin can run the escalation.")
     return await _run_nudge_escalation(force=True, dry_run=bool(body and body.dry_run), requested_by=actor.get("employee_id") or "")
 
 
@@ -1453,7 +1453,7 @@ async def nudge_now(request: Request, body: NudgeNowBody | None = None):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
     if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
-        raise HTTPException(403, "Only Tariq, Javeed or Super Admin can send the read nudge.")
+        raise HTTPException(403, "Only Tariq, Akhil, Javeed or Super Admin can send the read nudge.")
     dry = bool(body and body.dry_run)
     return await _run_read_nudge(force=True, dry_run=dry, resend=bool(body and body.resend),
                                  requested_by=actor.get("employee_id") or "")

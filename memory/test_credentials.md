@@ -137,3 +137,5 @@ touch /app/frontend/app/\(tabs\)/sales.tsx
 Then re-curl `http://localhost:3000/node_modules/expo-router/entry.bundle?platform=web&dev=true&hot=false&lazy=true&transform.engine=hermes&transform.routerRoot=app&unstable_transformProfile=hermes-stable`
 and grep for the new code string to confirm freshness.
 
+
+- Upload operator (Daily Sales publish allow-list, pt.292): `192` / `16091997` — AKHIL KUMAR (role employee, portal Sales Analysis access)
