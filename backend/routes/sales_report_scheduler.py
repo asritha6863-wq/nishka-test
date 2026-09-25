@@ -935,9 +935,10 @@ async def tick_board(request: Request):
     Report WhatsApp send (leadership only). Auto-refreshed by the portal card and
     the app's Home card; ticks upgrade as ConnectPanels posts receipts."""
     from helpers.session_auth import current_actor, actor_rank
+    from helpers.alert_routing import COMPANY_WIDE_IDS
     actor = current_actor(request)
-    role = (actor.get("role") or "").lower()
-    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+    # pt.291 — company-wide trio (001 · 002 · 007) + SuperAdmin/admins only.
+    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
         raise HTTPException(403, "Only leadership can view the delivery board.")
     from routes.whatsapp_engati import real_receipts_count
     cfg = await get_scheduler("sales_report")
@@ -1403,8 +1404,8 @@ async def read_scorecard(days: int = 7) -> dict:
 async def read_scorecard_endpoint(request: Request, days: int = 7):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    role = (actor.get("role") or "").lower()
-    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+    from helpers.alert_routing import COMPANY_WIDE_IDS
+    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
         raise HTTPException(403, "Only leadership can view the read scorecard.")
     return await read_scorecard(max(1, min(int(days or 7), 31)))
 
@@ -1462,8 +1463,8 @@ async def nudge_now(request: Request, body: NudgeNowBody | None = None):
 async def nudge_status(request: Request):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    role = (actor.get("role") or "").lower()
-    if not actor or (actor_rank(actor) < 1000 and role not in ("coo", "chairman", "md", "hr")):
+    from helpers.alert_routing import COMPANY_WIDE_IDS
+    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
         raise HTTPException(403, "Only leadership can view the nudge status.")
     cfg = await get_scheduler(NUDGE_KEY)
     day_key = _now_uae().strftime("%Y-%m-%d")

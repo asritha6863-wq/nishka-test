@@ -537,11 +537,12 @@ def _po_lines_brief(po: dict, n: int = 3) -> str:
 
 
 async def delivery_recipients(po: dict, settings: dict, heads: dict) -> list:
-    """Store manager of the PO's branch (its director when no manager is set), the requester and the procurement team."""
+    """Store manager of the PO's branch (its director when no manager is set), the requester and the
+    NAMED procurement team (pt.291 — no department / COO fallback: delivery reminders never fan out)."""
     h = heads.get(str(po.get("branch") or "").upper()) or {}
     ids = [x for x in (h.get("manager_id") or h.get("director_id"), str((po.get("requested_by") or {}).get("employee_id") or "")) if x]
-    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
-    people += await procurement_team(settings)
+    team_ids = [str(x) for x in (settings.get("procurement_ids") or []) if str(x)]
+    people = await _contacts({"employee_id": {"$in": ids + team_ids}}) if (ids or team_ids) else []
     seen, out = set(), []
     for p in people:
         if p["employee_id"] not in seen:

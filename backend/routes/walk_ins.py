@@ -134,26 +134,17 @@ async def get_branch_staff_count(branch: str):
     }
 
 async def _branch_role_recipients(branch: str, role: str) -> list:
-    """Employee IDs holding `role` whose ACTUAL posting (users.branch_id or
-    assigned_branches), normalized, matches this branch.
+    """pt.291 — ONLY the store's Director / Manager as set in Branch Management
+    (no more users.branch_id / assigned_branches scans, so a director who also
+    has other stores assigned never receives another store's alerts)."""
+    from helpers.alert_routing import store_team_ids
+    return sorted(await store_team_ids(branch, [role]))
 
-    Root-cause fix: walk-in entries are logged under inconsistent branch spellings
-    (e.g. 'AL KARAMA' vs 'KARAMA'). The previous exact regex match against
-    users.branch_id resolved 'AL KARAMA' entries to ZERO recipients, so the branch
-    manager/director silently missed Rush/SLA escalations. normalize_branch collapses
-    both forms to one canonical key before matching.
-    """
-    canon = normalize_branch(branch)
-    out: list = []
-    async for u in db.users.find(
-        {"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}},
-        {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},
-    ):
-        ubr = normalize_branch(u.get("branch_id"))
-        assigned = {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
-        if ubr == canon or canon in assigned:
-            out.append(u["employee_id"])
-    return out
+
+async def _tier_recipients(branch: str, roles: list) -> list:
+    """Rush / SLA / escalation tiers: store roles → Branch-Management team, global roles → 001 · 002 · 007."""
+    from helpers.alert_routing import resolve_alert_recipients
+    return sorted(await resolve_alert_recipients(branch, roles))
 
 
 async def _walkin_channels_meta(esc: dict) -> list:
@@ -175,18 +166,9 @@ async def _walkin_channels_meta(esc: dict) -> list:
 
 
 async def _resolve_channel_ids(canon: str, roles: list) -> set:
-    """Resolve employee IDs for a set of roles — global roles see all branches,
-    branch roles are normalized (so 'AL KARAMA' == 'KARAMA')."""
-    GLOBAL = {"coo", "md", "chairman", "superadmin", "hr"}
-    ids = set()
-    for role in roles or []:
-        if role in GLOBAL:
-            async for u in db.users.find({"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, {"_id": 0, "employee_id": 1}):
-                ids.add(u["employee_id"])
-        else:
-            for eid in await _branch_role_recipients(canon, role):
-                ids.add(eid)
-    return ids
+    """Resolve employee IDs for a set of roles — global roles → 001 · 002 · 007,
+    store roles → the store's Branch-Management Director / Manager."""
+    return set(await _tier_recipients(canon, roles))
 
 
 async def _detail_recipients(ids: set) -> list:
@@ -333,16 +315,8 @@ async def check_rush_and_alert(branch: str, employee_name: str):
             f"{tier['label']} at {branch} — {count} groups in last {tier['window_minutes']} min! "
             f"Staff present: {staff['checked_in']}/{staff['total_assigned']}. Time: {time_str}"
         )
-        # Find recipients by role for this branch
-        recipients = []
-        for role in tier["notify_roles"]:
-            if role in ["coo", "md", "chairman", "superadmin", "hr"]:
-                # These see all branches
-                role_users = await db.users.find({"role": role, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, {"_id": 0, "employee_id": 1}).to_list(50)
-                recipients.extend([u["employee_id"] for u in role_users])
-            else:
-                # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
-                recipients.extend(await _branch_role_recipients(branch, role))
+        # Find recipients by role for this branch (pt.291 — store team from Branch Management)
+        recipients = await _tier_recipients(branch, tier["notify_roles"])
         if recipients:
             await create_bulk_notifications(
                 employee_ids=list(set(recipients)),
@@ -1327,15 +1301,8 @@ async def check_unattended_sla(branch: str):
         if (now - last_time).total_seconds() < cooldown * 60:
             return
 
-    # Find recipients
-    recipients = []
-    for role in notify_roles:
-        if role in ["coo", "md", "chairman", "superadmin", "hr"]:
-            role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
-            recipients.extend([u["employee_id"] for u in role_users])
-        else:
-            # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
-            recipients.extend(await _branch_role_recipients(branch, role))
+    # Find recipients (pt.291 — store team from Branch Management)
+    recipients = await _tier_recipients(branch, notify_roles)
 
     if recipients:
         total_groups = len(old_entries)
@@ -1426,15 +1393,8 @@ async def check_auto_escalation(branch: str):
         if (now - auto_time).total_seconds() < next_tier["cooldown_minutes"] * 60:
             return
 
-    # Escalate: notify next tier's roles
-    recipients = []
-    for role in next_tier["notify_roles"]:
-        if role in ["coo", "md", "chairman", "superadmin", "hr"]:
-            role_users = await db.users.find({"role": role}, {"_id": 0, "employee_id": 1}).to_list(50)
-            recipients.extend([u["employee_id"] for u in role_users])
-        else:
-            # Branch-specific roles (normalized so 'AL KARAMA' == 'KARAMA')
-            recipients.extend(await _branch_role_recipients(branch, role))
+    # Escalate: notify next tier's roles (pt.291 — store team from Branch Management)
+    recipients = await _tier_recipients(branch, next_tier["notify_roles"])
 
     if recipients:
         staff = await get_branch_staff_count(branch)

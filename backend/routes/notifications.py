@@ -215,14 +215,13 @@ async def run_sla_check_job():
                 })
                 notifications_created += 1
         
-        # Check for escalation to COO
+        # Check for escalation to leadership (pt.291 — company-wide trio 001 · 002 · 007, not every COO)
         if days_open >= coo_days and notify_on_escalation:
-            # Notify COO and Chairman
-            coo_users = await db.users.find({"role": {"$in": ["coo", "chairman"]}, "is_active": {"$ne": False}}).to_list(10)
-            for coo in coo_users:
+            from helpers.alert_routing import company_wide_ids
+            for rid in sorted(await company_wide_ids()):
                 await db.notifications.insert_one({
                     "notification_id": str(uuid.uuid4()),
-                    "recipient_id": coo.get("employee_id"),
+                    "recipient_id": rid,
                     "title": "Critical Escalation - COO Review Required",
                     "message": f"Ticket #{ticket_id} is unresolved for {days_open} days. Immediate action required.",
                     "type": "escalation_coo",

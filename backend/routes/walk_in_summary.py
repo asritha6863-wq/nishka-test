@@ -164,37 +164,17 @@ async def _belongs_to_branch(emp_id: str, canonical: str) -> bool:
 async def _resolve_recipient_ids(canonical: str, roles: List[str], branch_doc: dict) -> Dict[str, set]:
     """Return {role_group: set(employee_ids)} for a canonical branch.
 
-    Recipients resolve from each employee's ACTUAL posting (users.branch_id /
-    assigned_branches), normalized. A branch-master manager_id/director_id is only
-    honored when that employee truly belongs to this branch — this prevents a stale
-    master entry from cross-posting one branch's summary to another branch's staff.
+    pt.291 — ONLY the store's Director + Manager as set in Branch Management
+    (`branch_doc.director_id` / `manager_id`, from the same branch master).
+    No users.branch_id / assigned_branches scans: a director who also carries
+    other stores never receives another store's summary.
     """
+    from helpers.alert_routing import active_ids
     out: Dict[str, set] = {"manager": set(), "director": set()}
-
     if "manager" in roles:
-        mid = branch_doc.get("manager_id")
-        if mid and await _belongs_to_branch(mid, canonical):
-            out["manager"].add(str(mid))
-        async for u in db.users.find(
-            {"role": "manager", "is_active": {"$ne": False}},
-            {"_id": 0, "employee_id": 1, "branch_id": 1},
-        ):
-            if normalize_branch(u.get("branch_id")) == canonical:
-                out["manager"].add(str(u["employee_id"]))
-
+        out["manager"] = await active_ids([branch_doc.get("manager_id")])
     if "director" in roles:
-        did = branch_doc.get("director_id")
-        if did and await _belongs_to_branch(did, canonical):
-            out["director"].add(str(did))
-        async for u in db.users.find(
-            {"role": {"$in": DIRECTOR_ROLES}, "is_active": {"$ne": False}},
-            {"_id": 0, "employee_id": 1, "branch_id": 1, "assigned_branches": 1},
-        ):
-            bid = normalize_branch(u.get("branch_id"))
-            assigned = {normalize_branch(b) for b in (u.get("assigned_branches") or [])}
-            if bid == canonical or canonical in assigned:
-                out["director"].add(str(u["employee_id"]))
-
+        out["director"] = await active_ids([branch_doc.get("director_id")])
     return out
 
 
@@ -210,15 +190,11 @@ async def _load_recipient_docs(employee_ids: List[str]) -> List[dict]:
 
 async def _resolve_coo_recipient_docs(coo_cfg: dict) -> List[dict]:
     """Recipients of the combined all-stores report. When `recipient_ids` is
-    set, send ONLY to those explicit employees (e.g. Chairman + a specific COO);
-    otherwise fall back to ALL coo-role users (legacy behaviour)."""
+    set, send ONLY to those explicit employees; otherwise (pt.291) the
+    company-wide trio — Chairman 001 · MD 002 · 007 — never every COO."""
+    from helpers.alert_routing import COMPANY_WIDE_IDS
     recipient_ids = [str(x) for x in (coo_cfg.get("recipient_ids") or []) if x]
-    if recipient_ids:
-        return await _load_recipient_docs(recipient_ids)
-    return await db.users.find(
-        {"role": {"$in": COO_ROLES}, "is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "mobile_number": 1, "work_phone": 1},
-    ).to_list(50)
+    return await _load_recipient_docs(recipient_ids or list(COMPANY_WIDE_IDS))
 
 
 # ── Summary computation ──────────────────────────────────────────
@@ -531,12 +507,10 @@ async def _alert_combined_store_drift(drift: dict, settings: dict):
         + "Update + re-approve the combined template on ConnectPanels, then set the store list "
         + "in Walk-In → Settings. (The in-app report already shows all active stores.)"
     )
+    ids: list = []
     try:
-        recips = await db.users.find(
-            {"role": {"$in": GLOBAL_EDIT_ROLES}, "is_active": {"$ne": False}},
-            {"_id": 0, "employee_id": 1},
-        ).to_list(200)
-        ids = [r["employee_id"] for r in recips if r.get("employee_id")]
+        from helpers.alert_routing import company_wide_ids
+        ids = sorted(await company_wide_ids())
         if ids:
             await create_bulk_notifications(
                 ids, title, message, "walk_in_template_drift",
@@ -545,7 +519,7 @@ async def _alert_combined_store_drift(drift: dict, settings: dict):
         logger.error(f"[walk-in-summary] drift in-app notify failed: {e}")
     try:
         docs = await db.users.find(
-            {"role": {"$in": GLOBAL_EDIT_ROLES}, "is_active": {"$ne": False}},
+            {"employee_id": {"$in": ids}, "is_active": {"$ne": False}},
             {"_id": 0, "email": 1, "work_email": 1, "official_email": 1},
         ).to_list(200)
         emails = []

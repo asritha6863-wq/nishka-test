@@ -188,14 +188,9 @@ async def fire_reminders(force: bool = False) -> dict:
                 reference_id=branch,
             )
 
-        # 2. Send to each existing director of that branch (so they can claim)
-        directors = await db.users.find(
-            {"role": {"$in": ["director", "cluster_director", "zonal_director"]},
-             "$or": [{"branch_id": branch_match_regex(branch)},
-                     {"branch": branch_match_regex(branch)}]},
-            {"_id": 0, "employee_id": 1},
-        ).to_list(20)
-        dir_ids = [d["employee_id"] for d in directors if d.get("employee_id")]
+        # 2. Send to the branch's Director as set in Branch Management (pt.291 — store team only)
+        from helpers.alert_routing import store_team_ids
+        dir_ids = sorted(await store_team_ids(branch, ["director"]))
         if dir_ids:
             await create_bulk_notifications(
                 employee_ids=dir_ids,

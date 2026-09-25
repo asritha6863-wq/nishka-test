@@ -31,7 +31,7 @@ async def create_notification(
         notification_dict["recipient_employee_id"] = recipient_employee_id
         await db.notifications.insert_one(notification_dict.copy())
     elif recipient_role:
-        users = await db.users.find({"role": recipient_role}).to_list(1000)
+        users = await db.users.find({"role": recipient_role, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000)
         for user in users:
             notif = notification_dict.copy()
             notif["notification_id"] = str(uuid.uuid4())

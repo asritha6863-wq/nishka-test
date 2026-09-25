@@ -458,8 +458,8 @@ export default function Home() {
           </View>
         )}
 
-        {/* pt.268 — Daily Sales WhatsApp delivery ticks (leadership; hides itself on 403 / channel off) */}
-        {deferReady && (user?.is_admin || ['superadmin', 'chairman', 'coo', 'md', 'hr'].includes(user?.role || '')) && (
+        {/* pt.268 — Daily Sales WhatsApp delivery ticks. pt.291: company-wide trio (001 · 002 · 007) + SuperAdmin/admins only; hides itself on 403 */}
+        {deferReady && (user?.is_admin || user?.role === 'superadmin' || ['001', '002', '007'].includes(user?.employee_id || '')) && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <DeliveryTickBoardCard />
           </View>

@@ -183,12 +183,15 @@ async def check_target_gaps() -> dict:
     target this month, or resigned accounts lingering in their roster. Creates a
     deduped in-app notification (also visible on the live app's bell)."""
     from routes.sales_dashboard.targets import _compute_target_reminder
+    from helpers.alert_routing import branch_leaders
     now = _now_uae()
     yr, mo = now.year, now.month
     checked = 0
     alerts_sent = 0
+    # pt.291 — only the store Directors named in Branch Management are nudged.
+    store_directors = {l["director"] for l in (await branch_leaders()).values() if l.get("director")}
     async for d in db.users.find(
-        {"role": "director", "is_active": {"$ne": False}},
+        {"employee_id": {"$in": sorted(store_directors)}, "is_active": {"$ne": False}},
         {"_id": 0, "employee_id": 1, "name": 1},
     ):
         did = d.get("employee_id")

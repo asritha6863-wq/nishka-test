@@ -1500,23 +1500,14 @@ async def upload_and_save(
         }
         await db[UPLOAD_HISTORY].insert_one(history_doc)
 
-        # Notify leadership that fresh data is available. Pings every
-        # user with one of the executive roles via the in-app
-        # Notification Center; quiet on failure so a notification glitch
-        # never blocks the upload itself.
+        # pt.291 — notify ONLY 007 + the uploader (no more chairman/COO/director/HR fan-out).
         try:
             uploader_doc = await db.users.find_one(
                 {"employee_id": created_by},
                 {"_id": 0, "name": 1, "role": 1},
             ) if created_by and created_by.upper() != "SUPERADMIN" else None
             uploader_name = (uploader_doc or {}).get("name") or created_by or "SuperAdmin"
-            target_roles = {"chairman", "md", "coo", "director", "hr", "superadmin"}
-            recipient_ids = [
-                u["employee_id"] async for u in db.users.find(
-                    {"role": {"$in": list(target_roles)}, "is_active": {"$ne": False}},
-                    {"_id": 0, "employee_id": 1},
-                ) if u.get("employee_id")
-            ]
+            recipient_ids = sorted({"007", *([created_by] if created_by else [])})
             notif_payload = []
             now_iso = datetime.now(timezone.utc).isoformat()
             file_label = "Gold" if file_type == "gold" else ("Diamond" if file_type == "diamond" else (file_type or "").title())

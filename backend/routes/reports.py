@@ -2601,8 +2601,9 @@ async def _maybe_send_target_digest() -> dict:
         except Exception as e:
             email_result = {"success": False, "error": str(e)}
 
-    # In-app notifications
-    notify_ids = list({*(s.get("employee_ids") or []), *[u.get("employee_id") async for u in db.users.find({"role": {"$in": ["superadmin", "coo"]}}, {"_id": 0, "employee_id": 1})]})
+    # In-app notifications — pt.291: configured ids + the company-wide trio (001 · 002 · 007), active only.
+    from helpers.alert_routing import active_ids, COMPANY_WIDE_IDS
+    notify_ids = sorted(await active_ids([*(s.get("employee_ids") or []), *COMPANY_WIDE_IDS]))
     for eid in notify_ids:
         if not eid:
             continue
@@ -3551,12 +3552,12 @@ async def _evaluate_gp_alerts(trigger: str = "manual") -> List[dict]:
         branch_summary: dict = {}
         for v in violations:
             branch_summary.setdefault(v["branch"], []).append(v)
-        notify_ids = set(s.get("notify_employee_ids") or [])
-        async for u in db.users.find({"role": {"$in": ["superadmin", "coo", "hr"]}}, {"_id": 0, "employee_id": 1}):
-            notify_ids.add(u.get("employee_id"))
-        notify_ids.discard(None)
-        for nid in notify_ids:
-            for b, vs in branch_summary.items():
+        # pt.291 — each store's GP alert → that store's Director + Manager (Branch Management)
+        # + the company-wide trio (001 · 002 · 007) + configured ids. No role fan-out.
+        from helpers.alert_routing import active_ids, store_team_ids, COMPANY_WIDE_IDS
+        global_ids = await active_ids([*(s.get("notify_employee_ids") or []), *COMPANY_WIDE_IDS])
+        for b, vs in branch_summary.items():
+            for nid in sorted(global_ids | await store_team_ids(b)):
                 worst = min(vs, key=lambda x: x["gp_percent"])
                 mom_suffix = f" — {worst.get('mom_note')}" if worst.get("mom_note") else ""
                 msg = (
@@ -3608,7 +3609,7 @@ async def list_gp_alerts(
 
     # Real Nishka branches — anything else is considered stale / test data and hidden.
     # Update this set if a new physical branch is added.
-    _KNOWN_BRANCHES = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH"}
+    _KNOWN_BRANCHES = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "SAFARI MALL"}
 
     q: dict = {"resolved": resolved}
     out = []
