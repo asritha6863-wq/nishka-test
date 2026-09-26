@@ -566,6 +566,39 @@ async def export_sales_report(
             name_to_code, targets_data, target_history,
         )
     else:
+        # pt.295 — Export parity with the WhatsApp Daily Sales report:
+        # (a) Studded Discount comes from kpi["studded_discount"] (fresh dashboard payload);
+        #     when an older frontend payload lacks it, rebuild it from the same dashboard call.
+        # (b) store-wise Walk-ins vs Bills block, scoped to the caller's branches + selection.
+        walkin_summary = None
+        if not lite:
+            _sel_wi = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+            if not (isinstance(_sel_wi, list) and _sel_wi):
+                _sel_wi = None
+            if isinstance(kpi, dict) and not isinstance(kpi.get("studded_discount"), dict) and period_info.get("date_from") and period_info.get("date_to"):
+                try:
+                    _fresh = await get_dashboard_v2(
+                        employee_id=employee_id, period="custom", year=None, month=None,
+                        from_date=period_info.get("date_from"), to_date=period_info.get("date_to"),
+                        branch=(",".join(_sel_wi) if _sel_wi else None), article_type=None)
+                    if isinstance(_fresh, dict) and isinstance((_fresh.get("kpi") or {}).get("studded_discount"), dict):
+                        kpi["studded_discount"] = _fresh["kpi"]["studded_discount"]
+                except Exception as _sde:
+                    logger.warning(f"export-report: studded discount rebuild failed (non-fatal): {_sde}")
+            try:
+                from routes.walk_ins import build_walkin_summary_for_pdf
+                from helpers.branch_scope import get_user_allowed_branches
+                from database import db as _db
+                _allowed = await get_user_allowed_branches(_db, employee_id)
+                _wi_branches = _sel_wi
+                if _allowed is not None:
+                    _allowed_up = {a.upper() for a in _allowed}
+                    _wi_branches = [b for b in (_sel_wi or list(_allowed)) if b.upper() in _allowed_up] or list(_allowed)
+                walkin_summary = await build_walkin_summary_for_pdf(
+                    period_info.get("date_from") or "", period_info.get("date_to") or "", _wi_branches)
+            except Exception as _wie:
+                logger.warning(f"export-report: walk-in block failed (non-fatal): {_wie}")
+
         # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT so the
         # on-demand PDF matches the mobile card / daily report. None on 403/empty.
         promo_summary = None
@@ -592,6 +625,7 @@ async def export_sales_report(
                 category_periodicity,    # v213.75: per-category DTD/MTD/YTD
                 slow_pace_bottom5,        # v213.79: bottom-5 slow-pace salespeople
                 promo_expense=promo_summary,  # pt.31: zero-making promo expense + gross wt
+                walkin_summary=walkin_summary,  # pt.295: store-wise Walk-ins vs Bills (export parity)
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
