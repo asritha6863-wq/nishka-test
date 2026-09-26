@@ -260,6 +260,17 @@ async def build_pdf_for_job(job: dict):
     except Exception as _trd:
         logger.warning(f"[sales-report] making-pct 4w trend failed (non-fatal): {_trd}")
 
+    # pt.294 — store-wise Walk-ins vs Bills block (same maths as the Walk-in Tracker),
+    # scoped to the report's period + branches; None → section omitted.
+    walkin_summary = None
+    try:
+        from routes.walk_ins import build_walkin_summary_for_pdf
+        walkin_summary = await build_walkin_summary_for_pdf(
+            period_info.get("date_from") or "", period_info.get("date_to") or "",
+            sorted(want_branches) if want_branches else None)
+    except Exception as _we:
+        logger.warning(f"[sales-report] walk-in block failed (non-fatal): {_we}")
+
     # Generate the PDF (reportlab render is CPU-bound → run off the event loop
     # so a report send never freezes other requests). pt.192
     resp = await asyncio.to_thread(
@@ -273,6 +284,7 @@ async def build_pdf_for_job(job: dict):
         name_to_code,
         monthly_trend,
         promo_expense=promo_summary,
+        walkin_summary=walkin_summary,
     )
     buf = io.BytesIO()
     async for chunk in resp.body_iterator:

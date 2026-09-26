@@ -100,7 +100,7 @@ def _cross_branch_note(sp: dict, size: int = 6) -> str:
 
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
     # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
@@ -1661,6 +1661,144 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     elements.append(KeepTogether(_gmd_block))
         except Exception as _gmd_err:
             logger.warning(f"Gold Making Discount section build failed, continuing: {_gmd_err}")
+
+        # pt.294 — Studded Discount (mirrors the Gold Making Discount table) —
+        # combined + per-article roll-up, then per-branch when 2+ stores are in scope.
+        try:
+            sd = {} if lite else ((kpi.get("studded_discount") or {}) if isinstance(kpi, dict) else {})
+            if sd.get("available"):
+                sd_head = ParagraphStyle("SdHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                         textColor=colors.white, alignment=1)
+                sd_label = ParagraphStyle("SdLabel", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                          textColor=colors.HexColor("#111827"))
+                sd_val = ParagraphStyle("SdVal", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold",
+                                        textColor=colors.HexColor("#1A1A2E"), alignment=2, leading=10)
+                sd_pct = ParagraphStyle("SdPct", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                        alignment=1, textColor=colors.HexColor("#5B21B6"))
+
+                def _p(v):
+                    return f"{v:.1f}%" if isinstance(v, (int, float)) else "—"
+
+                def _sd_row(scope_label, r):
+                    return [
+                        Paragraph(f"<b>{scope_label}</b>", sd_label),
+                        Paragraph(_fmt(r.get("net_amount") or 0), sd_val),
+                        Paragraph(_fmt(r.get("discount_aed") or 0), sd_val),
+                        Paragraph(_p(r.get("discount_pct")), sd_pct),
+                        Paragraph(_p(r.get("diamond_disc_pct")), sd_pct),
+                        Paragraph(_p(r.get("mc_disc_pct")), sd_pct),
+                        Paragraph(_p(r.get("gp_pct")), sd_pct),
+                    ]
+
+                _sd_block = [
+                    Paragraph("Studded Discount", section_style),
+                    Paragraph(
+                        "<i>Discount % = Discount / Net Sales &nbsp; · &nbsp; "
+                        "Diamond Disc % = (Diamond charge − collected) / Diamond charge (Diamond Jewellery) &nbsp; · &nbsp; "
+                        "MC Disc % = Discount / Collected making (Polki &amp; Uncut) &nbsp; · &nbsp; GP% = Profit / Net Sales</i>",
+                        ParagraphStyle("SdNote", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"),
+                                       spaceBefore=0, spaceAfter=4, leading=10)),
+                ]
+                hdr = [Paragraph(h, sd_head) for h in ("Scope", "Net Sales (AED)", "Discount (AED)", "Discount %", "Diamond Disc %", "MC Disc %", "GP%")]
+                roll = [hdr, _sd_row("Combined (Studded)", sd.get("combined") or {})]
+                for art_label, r in sorted((sd.get("by_article") or {}).items(), key=lambda kv: -(kv[1].get("net_amount") or 0)):
+                    roll.append(_sd_row(art_label, r))
+                sd_style = [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#5B21B6")),
+                    ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5F3FF")]),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+                t_sd = Table(roll, colWidths=[130, 80, 80, 60, 60, 50, 50])
+                t_sd.setStyle(TableStyle(sd_style))
+                _sd_block += [t_sd, Spacer(1, 6)]
+                by_branch_sd = sd.get("by_branch") or []
+                if len(by_branch_sd) >= 2:
+                    br_hdr = [Paragraph(h, sd_head) for h in ("Branch", "Net Sales (AED)", "Discount (AED)", "Discount %", "Diamond Disc %", "MC Disc %", "GP%")]
+                    br_rows = [br_hdr] + [_sd_row((b.get("branch") or "").upper(), b) for b in by_branch_sd]
+                    t_sdb = Table(br_rows, colWidths=[130, 80, 80, 60, 60, 50, 50])
+                    t_sdb.setStyle(TableStyle(sd_style))
+                    _sd_block += [t_sdb, Spacer(1, 10)]
+                elements.append(KeepTogether(_sd_block))
+        except Exception as _sd_err:
+            logger.warning(f"Studded Discount section build failed, continuing: {_sd_err}")
+
+        # pt.294 — Walk-ins vs Bills, store-wise (same maths as the Walk-in Tracker:
+        # conversion = actual bills ÷ walk-in groups logged). Right after the discount tables.
+        try:
+            ws = walkin_summary if (walkin_summary and not lite and walkin_summary.get("rows")) else None
+            if ws:
+                wi_head = ParagraphStyle("WiHead", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                         textColor=colors.white, alignment=1)
+                wi_label = ParagraphStyle("WiLabel", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                          textColor=colors.HexColor("#111827"))
+                wi_val = ParagraphStyle("WiVal", parent=styles["Normal"], fontSize=9, fontName="Helvetica-Bold",
+                                        textColor=colors.HexColor("#1A1A2E"), alignment=1)
+
+                def _wi_conv(r):
+                    v = r.get("bill_conv_rate")
+                    if r.get("bills_pending") or v is None:
+                        return Paragraph("—", wi_val)
+                    col = "#15803D" if v >= 60 else ("#B45309" if v >= 30 else "#B91C1C")
+                    return Paragraph(f"<font color=\"{col}\">{v:.1f}%</font>", wi_val)
+
+                single = bool(ws.get("single_day"))
+                cols = ["Store", "Footfall", "Walk-in groups", "Bills", "Conversion", "Without bill"] + (["Peak hour"] if single else [])
+                rows = [[Paragraph(c, wi_head) for c in cols]]
+                for r in ws["rows"]:
+                    line = [
+                        Paragraph(f"<b>{r['branch']}</b>", wi_label),
+                        Paragraph(str(r.get("footfall") or 0), wi_val),
+                        Paragraph(str(r.get("groups") or 0), wi_val),
+                        Paragraph("—" if r.get("bills_pending") else str(r.get("bills") or 0) + (f" <font color=\"#3B82F6\" size=\"7\">+{r['untracked']} untracked</font>" if r.get("untracked") else ""), wi_val),
+                        _wi_conv(r),
+                        Paragraph("—" if r.get("no_bill") is None else str(r["no_bill"]), wi_val),
+                    ]
+                    if single:
+                        line.append(Paragraph(r.get("peak_hour") or "—", wi_val))
+                    rows.append(line)
+                tot = ws.get("totals") or {}
+                tot_line = [
+                    Paragraph("<b>All stores</b>", wi_label),
+                    Paragraph(f"<b>{tot.get('footfall', 0)}</b>", wi_val),
+                    Paragraph(f"<b>{tot.get('total_groups', 0)}</b>", wi_val),
+                    Paragraph(f"<b>{tot.get('total_bills', 0)}</b>", wi_val),
+                    _wi_conv({"bill_conv_rate": tot.get("bill_conv_rate"), "bills_pending": bool(tot.get("pending_periods"))}),
+                    Paragraph(f"<b>{max((tot.get('total_groups', 0) or 0) - (tot.get('total_bills', 0) or 0), 0)}</b>", wi_val),
+                ]
+                if single:
+                    tot_line.append(Paragraph("", wi_val))
+                rows.append(tot_line)
+                widths = [110, 65, 85, 70, 70, 70] + ([60] if single else [])
+                t_wi = Table(rows, colWidths=widths, repeatRows=1)
+                t_wi.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F766E")),
+                    ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F0FDFA")]),
+                    ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#CCFBF1")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]))
+                _d1, _d2 = ws.get("date_from") or "", ws.get("date_to") or ""
+                _fmt_d = lambda d: f"{d[8:10]}/{d[5:7]}/{d[0:4]}" if len(d) >= 10 else d  # noqa: E731
+                span = _fmt_d(_d1) if single else f"{_fmt_d(_d1)} – {_fmt_d(_d2)}"
+                elements.append(KeepTogether([
+                    Paragraph("Walk-ins vs Bills — Store-wise", section_style),
+                    Paragraph(
+                        f"<i>{span} &nbsp; · &nbsp; Conversion = actual bills ÷ walk-in groups logged by the store &nbsp; · &nbsp; "
+                        "Footfall = people in those groups &nbsp; · &nbsp; Without bill = groups that left without buying &nbsp; · &nbsp; "
+                        "<font color=\"#15803D\">≥ 60%</font> strong, <font color=\"#B45309\">30–60%</font> watch, <font color=\"#B91C1C\">&lt; 30%</font> alert</i>",
+                        ParagraphStyle("WiNote", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#6B7280"),
+                                       spaceBefore=0, spaceAfter=4, leading=10)),
+                    t_wi, Spacer(1, 10),
+                ]))
+        except Exception as _wi_err:
+            logger.warning(f"Walk-in section build failed, continuing: {_wi_err}")
 
         # Top-5 Performers across all branches (by profit)
         # v213.3 (18/05/2026): skipped in lite mode — heavy table + lookups.

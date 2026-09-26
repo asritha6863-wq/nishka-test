@@ -3,7 +3,7 @@
 routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
-from .core import _build_gold_making_discount, _is_sales_target_eligible  # noqa: F401
+from .core import _build_gold_making_discount, _build_studded_discount, _is_sales_target_eligible  # noqa: F401
 from helpers.incentive_exempt import get_exempt_barcodes  # noqa: E402
 from helpers.gp_expr import build_incentive_gp_expr, _exempt_cost_expr  # noqa: E402
 
@@ -903,6 +903,20 @@ async def get_dashboard_v2(
                     "invoices": {"$addToSet": {"$cond": [{"$eq": ["$is_return", True]}, "$$REMOVE", "$invoice_no"]}},
                 }},
             ],
+            # pt.294 — per-branch Studded discount (Diamond charge / making based) for the
+            # "Studded Discount" PDF section that mirrors the Gold Making Discount table.
+            "studded_discount_by_branch": [
+                {"$match": {"article_type": {"$in": list(STUDDED_TYPES)}}},
+                {"$group": {
+                    "_id": {"branch": "$branch", "article_type": "$article_type"},
+                    "profit": {"$sum": GUARDED_RAW_GP_EXPR},
+                    "collected_making": {"$sum": "$collected_making"},
+                    "discount": {"$sum": {"$ifNull": ["$discount", 0]}},
+                    "diamond_charge": {"$sum": {"$ifNull": ["$diamond_charge", 0]}},
+                    "diamond_charge_collected": {"$sum": {"$ifNull": ["$diamond_charge_collected", 0]}},
+                    "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+                }},
+            ],
             "diamond_profit": [
                 {"$match": {"file_type": {"$ne": "gold"}}},
                 {"$group": {
@@ -1272,6 +1286,8 @@ async def get_dashboard_v2(
         ),
         "diamond_profit": diamond_profit,
         "studded_profit_breakdown": studded_profit_breakdown,
+        # pt.294 — Studded discount (combined + per-article + per-branch) for the PDF section.
+        "studded_discount": _build_studded_discount(facets.get("studded_discount_by_branch", [])),
         # pt.252 — silver on its own line (GP = Profit column; grams excluded from Gold Wt).
         "silver_profit": silver_profit,
         "silver_weight": silver_weight,

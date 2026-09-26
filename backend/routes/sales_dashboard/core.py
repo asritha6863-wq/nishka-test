@@ -502,6 +502,64 @@ def _build_gold_making_discount(making_amount: float,
     }
 
 
+def _build_studded_discount(by_branch_rows: list) -> dict:
+    """pt.294 — Studded (Diamond / Polki / Uncut / Platinum) discount payload:
+    combined + per-article + per-branch. Discount % = Discount / Net Sales.
+    Diamond Disc % = (Diamond charge − collected) / Diamond charge (DJW).
+    MC Disc % = Discount / Collected making (PRJW / UDJW)."""
+
+    def _acc():
+        return {"net_amount": 0.0, "discount": 0.0, "profit": 0.0, "collected_making": 0.0,
+                "diamond_charge": 0.0, "diamond_charge_collected": 0.0, "mc_discount": 0.0, "mc_collected": 0.0}
+
+    def _add(acc: dict, r: dict, art: str):
+        acc["net_amount"] += float(r.get("net_amount") or 0)
+        acc["discount"] += float(r.get("discount") or 0)
+        acc["profit"] += float(r.get("profit") or 0)
+        acc["collected_making"] += float(r.get("collected_making") or 0)
+        if art == "DJW":
+            acc["diamond_charge"] += float(r.get("diamond_charge") or 0)
+            acc["diamond_charge_collected"] += float(r.get("diamond_charge_collected") or 0)
+        elif art in ("PRJW", "UDJW"):
+            acc["mc_discount"] += float(r.get("discount") or 0)
+            acc["mc_collected"] += float(r.get("collected_making") or 0)
+
+    def _row(acc: dict) -> dict:
+        net, disc = round(acc["net_amount"], 2), round(acc["discount"], 2)
+        dc, dcc = acc["diamond_charge"], acc["diamond_charge_collected"]
+        return {
+            "net_amount": net,
+            "discount_aed": disc,
+            "discount_pct": round(disc / net * 100, 1) if net > 0 else None,
+            "gp_pct": round(acc["profit"] / net * 100, 1) if net > 0 else None,
+            "diamond_charge": round(dc, 2),
+            "diamond_discount_aed": round(dc - dcc, 2) if dc > 0 else 0.0,
+            "diamond_disc_pct": round((dc - dcc) / dc * 100, 1) if dc > 0 else None,
+            "mc_disc_pct": round(acc["mc_discount"] / acc["mc_collected"] * 100, 1) if acc["mc_collected"] > 0 else None,
+        }
+
+    branch_acc: dict = {}
+    article_acc: dict = {}
+    total = _acc()
+    for r in by_branch_rows or []:
+        key = (r.get("_id") or {})
+        br, art = key.get("branch"), (key.get("article_type") or "").upper()
+        if not br:
+            continue
+        _add(branch_acc.setdefault(br, _acc()), r, art)
+        _add(article_acc.setdefault(art, _acc()), r, art)
+        _add(total, r, art)
+    by_branch = []
+    for br, acc in branch_acc.items():
+        item = _row(acc)
+        item["branch"] = br
+        by_branch.append(item)
+    by_branch.sort(key=lambda x: (x.get("discount_pct") or 0), reverse=True)
+    by_article = {ARTICLE_LABELS.get(a, a): _row(acc) for a, acc in article_acc.items() if acc["net_amount"] > 0}
+    return {"available": total["net_amount"] > 0, "combined": _row(total), "by_article": by_article, "by_branch": by_branch}
+
+
+
 # Canonical branch names — all variants map to these
 
 

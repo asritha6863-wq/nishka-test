@@ -1964,6 +1964,51 @@ def _bill_totals(items: List[dict]) -> dict:
     }
 
 
+async def build_walkin_summary_for_pdf(date_from: str, date_to: str, branches: Optional[List[str]] = None) -> Optional[dict]:
+    """pt.294 — store-wise "Walk-ins vs Bills" block for the Daily/period Sales Report PDF.
+    Same maths as the Walk-in Tracker (bills ÷ walk-in groups). None when nothing was logged."""
+    if not date_from or not date_to:
+        return None
+    date_q = {"$gte": date_from, "$lte": date_to}
+    allowed = [b.upper() for b in branches] if branches else None
+    match = build_branch_filter(allowed, None)
+    cells = await _wi_bill_cells(date_q, allowed, None)
+    if not any(c["groups"] > 0 for c in cells.values()):
+        return None
+    latest = await _latest_invoice_date()
+    per_branch = _rollup(cells, lambda d, b: normalize_branch(b) or b, lambda d: (latest is None) or (d > latest))
+    people: Dict[str, int] = {}
+    peak: Dict[str, dict] = {}
+    for r in await db.walk_in_live_entries.aggregate([
+        {"$match": {**match, "date": date_q}},
+        {"$group": {"_id": {"b": "$branch", "h": "$hour_slot"}, "people": {"$sum": {"$ifNull": ["$group_size", 1]}}, "groups": {"$sum": 1}}},
+    ]).to_list(5000):
+        b = normalize_branch(r["_id"]["b"]) or r["_id"]["b"]
+        if (b or "").upper() in WALKIN_HO_NAMES:
+            continue
+        people[b] = people.get(b, 0) + int(r["people"])
+        if r["groups"] > peak.get(b, {}).get("groups", 0):
+            peak[b] = {"groups": r["groups"], "hour": r["_id"]["h"]}
+    rows = []
+    for b, it in per_branch.items():
+        if it["groups"] <= 0 and it["bills"] <= 0 and it["bills_untracked"] <= 0:
+            continue
+        h = peak.get(b, {}).get("hour")
+        rows.append({
+            "branch": b, "footfall": people.get(b, 0), "groups": it["groups"], "bills": it["bills"],
+            "bill_conv_rate": it["bill_conv_rate"], "bills_pending": it["bills_pending"],
+            "no_bill": max(it["groups"] - it["bills"], 0) if not it["bills_pending"] else None,
+            "untracked": it["bills_untracked"],
+            "peak_hour": (f"{int(h) % 12 or 12}{'AM' if int(h) < 12 else 'PM'}" if h is not None and date_from == date_to else None),
+        })
+    rows.sort(key=lambda r: -r["groups"])
+    tot = _bill_totals(list(per_branch.values()))
+    return {
+        "date_from": date_from, "date_to": date_to, "single_day": date_from == date_to, "rows": rows,
+        "totals": {"footfall": sum(people.values()), **tot}, "latest_bill_date": latest,
+    }
+
+
 @router.get("/analytics/daily")
 async def daily_analytics(
     employee_id: str = Query(...),

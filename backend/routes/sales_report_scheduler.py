@@ -57,6 +57,14 @@ HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
 _task = None
 
 
+DELIVERY_STATUS_IDS = {"007", "107"}   # pt.294 — who may see WhatsApp send/read status (+ superadmin role)
+
+
+def _can_see_delivery(actor) -> bool:
+    a = actor or {}
+    return str(a.get("employee_id") or "") in DELIVERY_STATUS_IDS or (a.get("role") or "").lower() == "superadmin"
+
+
 async def publish_manager_ids() -> list:
     cfg = await get_scheduler("sales_report")
     ids = [str(x).strip() for x in (cfg.get("publish_manager_ids") or []) if str(x).strip()]
@@ -1097,11 +1105,10 @@ async def tick_board(request: Request):
     Report WhatsApp send (leadership only). Auto-refreshed by the portal card and
     the app's Home card; ticks upgrade as ConnectPanels posts receipts."""
     from helpers.session_auth import current_actor, actor_rank
-    from helpers.alert_routing import COMPANY_WIDE_IDS
     actor = current_actor(request)
-    # pt.291 — company-wide trio (001 · 002 · 007) + SuperAdmin/admins only.
-    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
-        raise HTTPException(403, "Only leadership can view the delivery board.")
+    # pt.294 — WhatsApp send status is for 007, 107 (Tariq) and the SuperAdmin account ONLY.
+    if not _can_see_delivery(actor):
+        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the delivery board.")
     from routes.whatsapp_engati import real_receipts_count
     cfg = await get_scheduler("sales_report")
     do_whatsapp, rows, since = await _recipient_delivery_rows(cfg)
@@ -1566,9 +1573,8 @@ async def read_scorecard(days: int = 7) -> dict:
 async def read_scorecard_endpoint(request: Request, days: int = 7):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    from helpers.alert_routing import COMPANY_WIDE_IDS
-    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
-        raise HTTPException(403, "Only leadership can view the read scorecard.")
+    if not _can_see_delivery(actor):
+        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the read scorecard.")
     return await read_scorecard(max(1, min(int(days or 7), 31)))
 
 
@@ -1625,9 +1631,8 @@ async def nudge_now(request: Request, body: NudgeNowBody | None = None):
 async def nudge_status(request: Request):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    from helpers.alert_routing import COMPANY_WIDE_IDS
-    if not actor or (actor_rank(actor) < 1000 and str(actor.get("employee_id") or "") not in COMPANY_WIDE_IDS):
-        raise HTTPException(403, "Only leadership can view the nudge status.")
+    if not _can_see_delivery(actor):
+        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the nudge status.")
     cfg = await get_scheduler(NUDGE_KEY)
     day_key = _now_uae().strftime("%Y-%m-%d")
     log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
