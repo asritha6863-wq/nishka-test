@@ -16,8 +16,15 @@ DIRECTOR_KEYS = {"director", "cluster_director", "zonal_director", "store_direct
 MANAGER_KEYS = {"manager", "store_manager"}
 
 
+_LEADERS_TTL = 30.0
+_leaders_cache: dict = {"at": 0.0, "val": None}
+
+
 async def branch_leaders() -> Dict[str, dict]:
-    """{CANONICAL_BRANCH: {director, manager}} from Branch Management (active stores only)."""
+    """{CANONICAL_BRANCH: {director, manager}} from Branch Management (active stores only). 30 s cache."""
+    import time
+    if _leaders_cache["val"] is not None and time.monotonic() - _leaders_cache["at"] < _LEADERS_TTL:
+        return dict(_leaders_cache["val"])
     out: Dict[str, dict] = {}
     async for b in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
         meta = b.get("metadata") or {}
@@ -27,6 +34,7 @@ async def branch_leaders() -> Dict[str, dict]:
         if canon:
             out[canon] = {"director": str(meta.get("director_id") or "") or None,
                           "manager": str(meta.get("manager_id") or "") or None}
+    _leaders_cache.update(at=time.monotonic(), val=dict(out))
     return out
 
 
@@ -67,6 +75,7 @@ async def resolve_alert_recipients(branch: Optional[str], roles: Iterable[str]) 
 
 
 async def stores_led_by(employee_id: str) -> Set[str]:
-    """Canonical stores where this person is the Branch-Management Director or Manager."""
+    """Canonical STORES where this person is the Branch-Management Director or Manager (HO excluded)."""
     eid = str(employee_id or "")
-    return {b for b, l in (await branch_leaders()).items() if eid and eid in (l.get("director"), l.get("manager"))}
+    return {b for b, l in (await branch_leaders()).items()
+            if eid and b != "HO" and eid in (l.get("director"), l.get("manager"))}

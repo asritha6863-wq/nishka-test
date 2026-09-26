@@ -1,5 +1,5 @@
 """v213.77 — REST API for the Email Settings hub."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
@@ -90,6 +90,9 @@ class SchedulerPatch(BaseModel):
     coo_summary: Optional[bool] = None
     reminder_ids: Optional[List[str]] = None    # pt.271 — template reminder
     reminder_roles: Optional[List[str]] = None
+    publish_manager_ids: Optional[List[str]] = None   # pt.293 — who may press Send (sales_report)
+    upload_nudge_enabled: Optional[bool] = None       # pt.293 — "both files in — send?" reminder
+    upload_nudge_minutes: Optional[int] = None
 
 
 class SettingsPatch(BaseModel):
@@ -102,8 +105,16 @@ class SettingsPatch(BaseModel):
 
 
 @router.put("")
-async def update_settings(patch: SettingsPatch):
+async def update_settings(patch: SettingsPatch, request: Request):
     payload = patch.dict(exclude_unset=True, exclude_none=False)
+    # pt.293 — only SuperAdmin / admins may change who can send the Daily Sales report.
+    if any(s.get("publish_manager_ids") is not None for s in (payload.get("schedulers") or [])):
+        from helpers.session_auth import current_actor, actor_rank
+        if actor_rank(current_actor(request) or {}) < 1000:
+            raise HTTPException(status_code=403, detail="Only Super Admin can change who may send the Daily Sales report.")
+    for s in (payload.get("schedulers") or []):
+        if s.get("upload_nudge_minutes") is not None:
+            s["upload_nudge_minutes"] = max(5, min(240, int(s["upload_nudge_minutes"])))
     # Drop the masked password if the UI re-sent it as bullets — caller
     # only sends `password` when actually changing it.
     if "smtp" in payload and (payload["smtp"] or {}).get("password", "").startswith("•"):

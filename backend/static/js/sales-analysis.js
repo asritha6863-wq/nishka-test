@@ -19,6 +19,7 @@ let _gpSliderTimer = null;
 
 async function renderSalesAnalysis(c) {
   c.innerHTML = '<div class="card"><h3>Loading Sales Analysis...</h3></div>';
+  await _saLoadPublishManagers();
 
   // Fetch available date range and branches
   try {
@@ -2032,11 +2033,21 @@ async function fixAllRecords() {
 }
 
 // pt.192 — Daily Sales report is human-gated (no more premature partial-data
-// sends). Only Tariq (107), Akhil (192, pt.292), Javeed (007) and Super Admin can trigger it.
+// sends). pt.293 — the allow-list lives in Email Settings ("Who can send"),
+// loaded once per page render via /sales-report/publish-managers; Super Admin always.
+let _saPublishManagers = null;
+async function _saLoadPublishManagers() {
+  try {
+    const r = await fetch(API + '/sales-report/publish-managers');
+    if (r.ok) { const d = await r.json(); _saPublishManagers = (d.ids || []).map(String); }
+  } catch (e) { /* keep previous / fallback */ }
+}
 function canSendReport() {
   try {
-    return !!(typeof currentUser !== 'undefined' && currentUser)
-      && ['107', '192', '007', 'superadmin'].indexOf(String(currentUser.employee_id)) >= 0;
+    if (!(typeof currentUser !== 'undefined' && currentUser)) return false;
+    const me = String(currentUser.employee_id);
+    if (me === 'superadmin') return true;
+    return (_saPublishManagers || ['107', '192', '007']).indexOf(me) >= 0;
   } catch (e) { return false; }
 }
 

@@ -62,6 +62,7 @@ async function _esLoad() {
   try { _esHealth = await r4.json(); } catch (e) { _esHealth = {}; }
   try { _esDigest = await r5.json(); } catch (e) { _esDigest = {}; }
   try { _esGp = await r6.json(); } catch (e) { _esGp = {}; }
+  _esOrigPub = null;
   try { _esDomains = await r7.json(); } catch (e) { _esDomains = { core: [], custom: [], all: [] }; }
   _esRenderSmtp();
   _esRenderSchedulers();
@@ -125,6 +126,7 @@ function _esDgpCard(kind, s) {
       </div>
       <div style="font-size:10px;color:#9CA3AF;margin-top:6px">${m.note}</div>
       <div id="es-dgp-msg-${kind}" style="font-size:11px;margin-top:4px"></div>
+      <div id="es-who-${kind === 'digest' ? 'target_digest' : 'gp_alerts'}" data-testid="es-who-${kind === 'digest' ? 'target_digest' : 'gp_alerts'}" style="margin-top:10px;padding:8px 10px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:8px;font-size:11px;color:#475569"><i class="fas fa-users" style="margin-right:6px;color:#0F766E"></i>Who will receive this: <span style="color:#9CA3AF">resolving…</span></div>
     </div>`;
 }
 
@@ -632,6 +634,24 @@ function _esRenderSchedulers() {
 
           <span style="color:#6B7280;font-weight:600;padding-top:5px">Extra emails:</span>
           <input id="es-rcpt-${s.key}" data-testid="es-rcpt-${s.key}" value="${(s.recipients||[]).join(', ')}" placeholder="optional external email1@..., email2@..." style="${inp};width:100%;max-width:500px" />
+          ${s.key === 'sales_report' ? `
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Who can send:</span>
+          <div data-testid="es-publish-block">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+              <select id="es-pub-select-${s.key}" data-testid="es-pub-select" style="${inp};max-width:300px">${empOpts}</select>
+              <button onclick="_esAddPub()" data-testid="es-pub-add" style="padding:5px 12px;background:#0F766E;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:11px;font-weight:600">+ Sender</button>
+            </div>
+            <div id="es-pub-chips" data-testid="es-pub-chips"></div>
+            <div style="font-size:10px;color:#9CA3AF;margin-top:3px">These people see the <b>Send Daily Sales Report</b> button and the post-upload dialog. Super Admin is always allowed. Only Super Admin can change this list.</div>
+          </div>
+          <span style="color:#6B7280;font-weight:600;padding-top:5px">Upload reminder:</span>
+          <div style="font-size:11px;color:#374151;display:flex;gap:8px;align-items:center;flex-wrap:wrap" data-testid="es-upload-nudge-block">
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="es-upn-enabled-${s.key}" data-testid="es-upn-enabled" ${s.upload_nudge_enabled !== false ? 'checked' : ''} /> On</label>
+            WhatsApp + in-app the uploader if the report isn't sent within
+            <input id="es-upn-min-${s.key}" data-testid="es-upn-min" type="number" min="5" max="240" value="${s.upload_nudge_minutes || 30}" style="${inp};width:64px" /> min of the second file
+            <button onclick="_esUploadNudgePreview()" data-testid="es-upn-preview" style="padding:3px 10px;background:#0EA5E9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:10px;font-weight:600">Preview</button>
+            <span id="es-upn-status" data-testid="es-upn-status" style="color:#6B7280"></span>
+          </div>` : ''}
         </div>
         ${s.key === 'sales_report' ? '<div id="es-tick-board" data-testid="es-tick-board" style="margin-top:12px"></div>' : ''}
       `;
@@ -700,6 +720,7 @@ function _esRenderSchedulers() {
           ${_esHealthBadge(s.key)}
         </div>
         ${body}
+        <div id="es-who-${s.key}" data-testid="es-who-${s.key}" style="margin-top:10px;padding:8px 10px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:8px;font-size:11px;color:#475569"><i class="fas fa-users" style="margin-right:6px;color:#0F766E"></i>Who will receive this: <span style="color:#9CA3AF">resolving…</span></div>
       </div>
     `;
   });
@@ -713,7 +734,82 @@ function _esRenderSchedulers() {
   (_esState.schedulers || []).forEach((s) => {
     if (s.key === 'morning_brief' || s.key === 'weekly_radar' || s.key === 'sales_report') _esRenderChips(s.key);
   });
+  _esRenderPubChips();
   _esStartTickBoard();
+  _esLoadWho();
+}
+
+// ── pt.293 — "Who can send" allow-list (Daily Sales report) ──────────────────
+let _esOrigPub = null;
+function _esRenderPubChips() {
+  const host = document.getElementById('es-pub-chips');
+  const s = _esSched('sales_report');
+  if (!host || !s) return;
+  const ids = (s.publish_manager_ids && s.publish_manager_ids.length) ? s.publish_manager_ids : ['107', '192', '007'];
+  s.publish_manager_ids = ids.slice();
+  if (_esOrigPub === null) _esOrigPub = ids.slice();
+  host.innerHTML = ids.map(id =>
+    '<span style="display:inline-flex;align-items:center;gap:4px;background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px" data-testid="es-pub-chip-' + id + '">'
+    + _esEmpLabel(id)
+    + '<span data-testid="es-pub-remove-' + id + '" onclick="_esRemovePub(\'' + id + '\')" style="cursor:pointer;color:#059669;font-weight:700;font-size:14px;line-height:1;padding:0 2px">&times;</span></span>'
+  ).join('') + '<span style="display:inline-flex;align-items:center;background:#F3F4F6;color:#6B7280;border:1px solid #E5E7EB;border-radius:12px;padding:2px 8px;font-size:11px;margin:2px">superadmin · always</span>';
+}
+function _esAddPub() {
+  const sel = document.getElementById('es-pub-select-sales_report');
+  const s = _esSched('sales_report');
+  if (!sel || !sel.value || !s) return;
+  s.publish_manager_ids = s.publish_manager_ids || [];
+  if (!s.publish_manager_ids.includes(sel.value)) s.publish_manager_ids.push(sel.value);
+  _esRenderPubChips();
+}
+function _esRemovePub(id) {
+  const s = _esSched('sales_report');
+  if (!s) return;
+  s.publish_manager_ids = (s.publish_manager_ids || []).filter(x => String(x) !== String(id));
+  if (!s.publish_manager_ids.length) { alert('At least one sender is required (Super Admin is always allowed anyway).'); s.publish_manager_ids = [String(id)]; }
+  _esRenderPubChips();
+}
+async function _esUploadNudgePreview() {
+  const el = document.getElementById('es-upn-status');
+  if (el) el.textContent = 'checking…';
+  try {
+    const r = await fetch(API + '/sales-report/upload-nudge/preview');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const now = d.status_now || {};
+    const who = (d.would_nudge || []).map(p => _esShortName(p.name) + ' (' + p.employee_id + ')').join(', ') || '—';
+    const state = now.skipped ? ('Right now: not due — ' + (now.reason || '') + (now.due_at_uae ? (' (due ' + now.due_at_uae + ' UAE)') : '')) : 'Right now: DUE — would ping ' + who;
+    if (el) el.innerHTML = '<b>' + state + '</b> · uploader ' + (d.uploader || '—') + (d.second_file_at_uae ? (' · 2nd file ' + d.second_file_at_uae) : '') + ' · would nudge: ' + who + (d.today_log && d.today_log.done ? ' · <span style="color:#059669">nudged today at ' + String(d.today_log.ran_at || '').slice(11, 16) + '</span>' : '');
+  } catch (e) { if (el) el.textContent = 'Preview failed: ' + e.message; }
+}
+
+// ── pt.293 — "Who will receive this" (resolved by the same code that sends) ──
+function _esWhoLine(v) {
+  if (!v) return '<span style="color:#9CA3AF">unavailable</span>';
+  if (v.error) return '<span style="color:#DC2626">could not resolve: ' + escapeHtmlEs(v.error) + '</span>';
+  const ch = (v.channels || []).map(c => c === 'whatsapp' ? '<i class="fab fa-whatsapp" style="color:#25D366"></i> WhatsApp' : c === 'email' ? '<i class="fas fa-envelope" style="color:#6366F1"></i> Email' : '<i class="fas fa-bell" style="color:#F59E0B"></i> In-app').join(' · ');
+  const people = (v.people || []).map(p => '<span data-testid="es-who-person-' + p.employee_id + '" style="display:inline-block;background:#fff;border:1px solid #E2E8F0;border-radius:10px;padding:1px 7px;margin:2px 2px 0 0">'
+    + '<b>' + escapeHtmlEs(_esShortName(p.name)) + '</b> <span style="color:#94A3B8">' + p.employee_id + '</span>'
+    + (p.scope && p.scope !== 'all stores' ? ' <span style="color:#0F766E">· ' + escapeHtmlEs(p.scope) + '</span>' : '')
+    + (v.channels && v.channels.includes('whatsapp') && !p.has_phone ? ' <span style="color:#DC2626" title="no mobile number">· no #</span>' : '')
+    + '</span>').join('');
+  const extras = [].concat((v.extra_emails || []).map(e => '<span style="color:#64748B">' + escapeHtmlEs(e) + '</span>'), (v.extra_phones || []).map(p => '<span style="color:#64748B">' + escapeHtmlEs(p) + '</span>'));
+  const esc = (v.escalation || []).length ? '<div style="margin-top:3px;color:#7C3AED">Escalation → ' + v.escalation.map(p => escapeHtmlEs(_esShortName(p.name)) + ' (' + p.employee_id + ')').join(', ') + '</div>' : '';
+  const n = (v.people || []).length + extras.length;
+  return '<span style="font-weight:700;color:#0F172A">' + n + ' recipient' + (n === 1 ? '' : 's') + '</span>' + (ch ? ' · ' + ch : '') + '<div style="margin-top:4px">' + (people || '') + extras.join(' ') + (n ? '' : '<span style="color:#DC2626">⚠ nobody — this alert will not reach anyone</span>') + '</div>'
+    + (v.note ? '<div style="margin-top:3px;color:#94A3B8;font-size:10px">' + escapeHtmlEs(v.note) + '</div>' : '') + esc;
+}
+let _esWho = null;
+async function _esLoadWho() {
+  try {
+    const r = await fetch(API + '/alert-routing/preview');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _esWho = (await r.json()).items || {};
+  } catch (e) { _esWho = null; }
+  document.querySelectorAll('[id^="es-who-"]').forEach(el => {
+    const key = el.id.replace('es-who-', '');
+    el.innerHTML = '<i class="fas fa-users" style="margin-right:6px;color:#0F766E"></i>Who will receive this: ' + _esWhoLine(_esWho ? _esWho[key] : null);
+  });
 }
 
 // ── pt.268 — Delivery Tick Board (Daily Sales card) ─────────────────────────
@@ -967,6 +1063,16 @@ async function _esSaveSchedulers() {
     if (ovC) row.coo_summary = ovC.checked;
     const remIds = document.getElementById('es-reminder-ids-' + s.key);
     if (remIds) row.reminder_ids = remIds.value.split(',').map(x => x.trim()).filter(Boolean);
+    // pt.293 — Daily Sales report: who can send + upload reminder
+    if (s.key === 'sales_report') {
+      const cur = (s.publish_manager_ids || []).map(String);
+      const orig = (_esOrigPub || []).map(String);
+      if (cur.length && (cur.length !== orig.length || cur.some(x => !orig.includes(x)))) row.publish_manager_ids = cur;
+      const upnOn = document.getElementById('es-upn-enabled-' + s.key);
+      const upnMin = document.getElementById('es-upn-min-' + s.key);
+      if (upnOn) row.upload_nudge_enabled = upnOn.checked;
+      if (upnMin && upnMin.value) row.upload_nudge_minutes = Math.max(5, Math.min(240, parseInt(upnMin.value, 10) || 30));
+    }
 
     // Multi-channel report schedulers carry channels + recipient targeting
     const emailCh = document.getElementById('es-ch-email-' + s.key);

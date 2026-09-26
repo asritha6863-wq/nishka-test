@@ -334,7 +334,9 @@ async def save_settings(patch: dict, updated_by: str = "") -> dict:
                 merged["recipients"] = [r.strip() for r in (merged.get("recipients") or [])
                                           if isinstance(r, str) and r.strip()]
                 # Normalize the multi-channel recipient targeting fields.
-                for _lk in ("recipient_employee_ids", "recipient_roles", "whatsapp_recipients"):
+                for _lk in ("recipient_employee_ids", "recipient_roles", "whatsapp_recipients", "publish_manager_ids"):
+                    if _lk == "publish_manager_ids" and _lk not in merged:
+                        continue
                     val = merged.get(_lk)
                     if isinstance(val, str):
                         val = [val]

@@ -113,6 +113,8 @@ app.include_router(notification_center.router)
 app.include_router(hr_scheduler.router)
 app.include_router(employee_import.router)
 app.include_router(salesperson_aliases.router)
+from routes import alert_routing_preview
+app.include_router(alert_routing_preview.router)
 app.include_router(gp_distribution.router)
 app.include_router(crm.router)
 app.include_router(security.router)

@@ -46,10 +46,38 @@ from helpers.audit import log_audit
 FIRE_LOG_COLLECTION = "sales_report_fire_log"
 PDF_CACHE_COL = "sales_report_pdf_cache"
 PUBLISH_COL = "sales_report_publish"          # pt.192 — human-gated send requests
-PUBLISH_MANAGERS = {"107", "192", "007", "superadmin"}  # Tariq, Akhil (pt.292), Javeed, Super Admin
+# pt.293 — who may press "Send Daily Sales report" now lives in Email Settings
+# (scheduler 'sales_report'.publish_manager_ids). Seeded with Tariq, Akhil, Javeed;
+# the SuperAdmin account is always allowed.
+PUBLISH_MANAGERS_DEFAULT = ["107", "192", "007"]
+UPLOAD_NUDGE_LOG_COL = "sales_report_upload_nudge_log"   # pt.293 — "both files in, send?" reminder
+UPLOAD_NUDGE_DEFAULT_MIN = 30
 HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
 
 _task = None
+
+
+async def publish_manager_ids() -> list:
+    cfg = await get_scheduler("sales_report")
+    ids = [str(x).strip() for x in (cfg.get("publish_manager_ids") or []) if str(x).strip()]
+    return ids or list(PUBLISH_MANAGERS_DEFAULT)
+
+
+async def can_publish(employee_id) -> bool:
+    eid = str(employee_id or "").strip()
+    return bool(eid) and (eid.lower() == "superadmin" or eid in await publish_manager_ids())
+
+
+async def _publish_people(ids: list) -> list:
+    users = {u["employee_id"]: u async for u in db.users.find(
+        {"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_active": 1})}
+    return [{"employee_id": i, "name": (users.get(i) or {}).get("name") or i, "role": (users.get(i) or {}).get("role") or "",
+             "is_active": (users.get(i) or {}).get("is_active") is not False} for i in ids]
+
+
+async def _publish_denied(verb: str) -> str:
+    names = ", ".join(f"{(p['name'] or '').split()[0].title()} ({p['employee_id']})" for p in await _publish_people(await publish_manager_ids()))
+    return f"Only the Daily Sales report senders set in Email Settings — {names} — or Super Admin can {verb}."
 
 
 def _now_uae() -> datetime:
@@ -135,6 +163,9 @@ async def get_report_file(token: str):
 
 
 # ── Recipient resolution (with role + branch scope) ──────────────
+_GLOBAL_VIEW_ROLES = {"superadmin", "coo", "chairman", "hr", "md", "ceo"}
+
+
 async def _resolve_scoped_recipients(cfg: dict) -> list:
     """Resolve a scheduler config's targeting into concrete recipients, each
     tagged with the EXACT branches their report should cover.
@@ -152,6 +183,7 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
         silently widened to all branches).
     """
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch as _nbr
+    from helpers.alert_routing import stores_led_by
     from routes.sales_dashboard.core import get_inactive_branch_aliases
     inactive_norm = {_nbr(b) for b in await get_inactive_branch_aliases()}
     out: list = []
@@ -199,7 +231,19 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
             uname = u.get("name")
             if not email and not phone:
                 continue
-            allowed = await get_user_allowed_branches(db, eid)
+            # pt.293 — a store Director/Manager named in Branch Management gets ONLY
+            # the store(s) they lead there (043 → SAFARI MALL, 057 → MUSAFFAH), never
+            # the wider assigned_branches list. Leaders of no store keep today's logic.
+            led = await stores_led_by(eid)
+            allowed = None if (u.get("role") or "").lower() in _GLOBAL_VIEW_ROLES else (
+                ["_led_"] if led else await get_user_allowed_branches(db, eid))
+            if led and allowed is not None:
+                live = [b for b in sorted(led) if _nbr(b) not in inactive_norm]
+                if live:
+                    _add(email, phone, live, name=uname, employee_id=eid)
+                else:
+                    logger.warning(f"[sales-report] skipping {eid}: the store(s) they lead are switched OFF")
+                continue
             if allowed is None:
                 _add(email, phone, [], name=uname, employee_id=eid)           # global view → whole company
             elif allowed:
@@ -652,8 +696,8 @@ async def _run_and_record(day_key: str):
 @router.post("/confirm-send")
 async def confirm_send_daily_report(body: ConfirmSendBody):
     rb = (body.requested_by or "").strip()
-    if rb and rb not in PUBLISH_MANAGERS:
-        raise HTTPException(status_code=403, detail="Only Tariq, Akhil, Javeed or Super Admin can send the Daily Sales report.")
+    if rb and not await can_publish(rb):
+        raise HTTPException(status_code=403, detail=await _publish_denied("send the Daily Sales report"))
     now = _now_uae()
     day_key = now.strftime("%Y-%m-%d")
 
@@ -734,8 +778,8 @@ async def confirm_send_daily_report(body: ConfirmSendBody):
 async def cancel_send_daily_report(body: PublishActionBody):
     """Stop a scheduled (5-min grace) send before it fires."""
     rb = (body.requested_by or "").strip()
-    if rb and rb not in PUBLISH_MANAGERS:
-        raise HTTPException(status_code=403, detail="Only Tariq, Akhil, Javeed or Super Admin can stop the Daily Sales report.")
+    if rb and not await can_publish(rb):
+        raise HTTPException(status_code=403, detail=await _publish_denied("stop the Daily Sales report"))
     day_key = _now_uae().strftime("%Y-%m-%d")
     rec = await db[PUBLISH_COL].find_one({"day_key": day_key})
     if not rec or rec.get("status") != "pending":
@@ -755,6 +799,119 @@ async def publish_status():
     day_key = _now_uae().strftime("%Y-%m-%d")
     rec = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0})
     return {"day_key": day_key, "already_fired": await _already_fired(day_key), "publish": rec}
+
+
+@router.get("/publish-managers")
+async def get_publish_managers(request: Request):
+    """pt.293 — who may press Send (from Email Settings) + whether the caller may."""
+    from helpers.session_auth import current_actor
+    ids = await publish_manager_ids()
+    actor = current_actor(request) or {}
+    return {"ids": ids, "people": await _publish_people(ids),
+            "can_send": await can_publish(actor.get("employee_id")),
+            "default_ids": list(PUBLISH_MANAGERS_DEFAULT)}
+
+
+def _parse_dt(v):
+    if isinstance(v, datetime):
+        return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+async def _run_upload_nudge(force: bool = False, dry_run: bool = False) -> dict:
+    """pt.293 — once BOTH sales files for yesterday are in and nobody has pressed
+    Send within `upload_nudge_minutes` of the second file, WhatsApp + in-app the
+    uploader ("both files in — send the report?"). Falls back to the publish
+    allow-list when the uploader can't send. Once per day."""
+    cfg = await get_scheduler("sales_report")
+    if not force and cfg.get("upload_nudge_enabled", True) is False:
+        return {"skipped": True, "reason": "disabled"}
+    minutes = int(cfg.get("upload_nudge_minutes") or UPLOAD_NUDGE_DEFAULT_MIN)
+    now = _now_uae()
+    day_key = now.strftime("%Y-%m-%d")
+    log = await db[UPLOAD_NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0})
+    if log and log.get("done") and not force:
+        return {"skipped": True, "reason": "already nudged today", "log": log}
+    if await _already_fired(day_key):
+        return {"skipped": True, "reason": "report already sent today"}
+    pub = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0, "status": 1})
+    if pub and pub.get("status") in ("sending", "pending"):
+        return {"skipped": True, "reason": f"send already {pub['status']}"}
+    ready = await report_readiness()
+    if not ready["ready"]:
+        return {"skipped": True, "reason": "files incomplete", "missing": ready["missing"]}
+    yday = ready["day"]
+    latest: dict = {}
+    async for u in db["excel_uploads"].find(
+        {"file_type": {"$in": ["gold", "diamond_stone"]}, "date_range.from": {"$lte": yday}, "date_range.to": {"$gte": yday}},
+        {"_id": 0, "file_type": 1, "created_at": 1, "created_by": 1, "file_name": 1},
+    ).sort("created_at", -1):
+        latest.setdefault(u["file_type"], u)
+    if len(latest) < 2:
+        return {"skipped": True, "reason": "upload records not found for both files"}
+    second = max(latest.values(), key=lambda u: _parse_dt(u.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc))
+    at = _parse_dt(second.get("created_at"))
+    due_at = (at + timedelta(minutes=minutes)) if at else None
+    if not force and due_at and datetime.now(timezone.utc) < due_at:
+        return {"skipped": True, "reason": "within grace window", "due_at_uae": (due_at + UAE_OFFSET).strftime("%H:%M"),
+                "second_file": second.get("file_name"), "uploader": second.get("created_by")}
+    uploader = str(second.get("created_by") or "").strip()
+    managers = await publish_manager_ids()
+    targets = [uploader] if uploader and uploader in managers else list(managers)
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+    link = f"{base}/api/portal?page=sales-analysis"
+    text = (f"Nishka One: both sales files for {ready['day_display']} are in (Gold {ready['gold_rows']} rows · "
+            f"Diamond/Stone {ready['diamond_rows']} rows) but the Daily Sales report hasn't been sent yet. "
+            f"Open Sales Analysis and press Send Daily Sales Report: {link}")
+    people = await _publish_people(targets)
+    if dry_run:
+        return {"dry_run": True, "would_nudge": people, "uploader": uploader, "second_file": second.get("file_name"),
+                "second_file_at_uae": (at + UAE_OFFSET).strftime("%d/%m/%Y %H:%M") if at else None, "minutes": minutes, "message": text}
+    from helpers.notifications import create_notification
+    from routes.whatsapp_service import send_whatsapp_text
+    results = []
+    for p in people:
+        eid = p["employee_id"]
+        try:
+            await create_notification(title="Send the Daily Sales report?", message=text, notification_type="sales_report_upload_nudge",
+                                      recipient_employee_id=eid, reference_type="sales_report", reference_id=day_key)
+        except Exception as e:
+            logger.warning(f"[sales-report] upload nudge in-app failed for {eid}: {e}")
+        u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "mobile_number": 1})
+        phone = normalize_phone_intl((u or {}).get("mobile_number"))
+        wa = "no mobile"
+        if phone:
+            try:
+                res = await send_whatsapp_text(phone, text)
+                wa = "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:80])
+            except Exception as e:
+                wa = f"failed: {e}"[:80]
+        results.append({**p, "whatsapp": wa})
+    await db[UPLOAD_NUDGE_LOG_COL].update_one(
+        {"day_key": day_key},
+        {"$set": {"day_key": day_key, "done": True, "ran_at": now.isoformat(), "uploader": uploader, "second_file": second.get("file_name"),
+                  "minutes": minutes, "results": results, "manual": bool(force)}},
+        upsert=True,
+    )
+    logger.info(f"[sales-report] upload nudge → {[r['employee_id'] for r in results]}")
+    return {"nudged": results, "uploader": uploader, "second_file": second.get("file_name")}
+
+
+@router.get("/upload-nudge/preview")
+async def upload_nudge_preview(request: Request):
+    """Dry-run of the 'both files in — send?' reminder (who would be pinged right now, or why not)."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request) or {}
+    if not actor or not ((await can_publish(actor.get("employee_id"))) or actor_rank(actor) >= 1000):
+        raise HTTPException(403, await _publish_denied("preview the upload reminder"))
+    res = await _run_upload_nudge(force=True, dry_run=True)
+    res["status_now"] = await _run_upload_nudge(force=False, dry_run=True)
+    res["today_log"] = await db[UPLOAD_NUDGE_LOG_COL].find_one({"day_key": _now_uae().strftime("%Y-%m-%d")}, {"_id": 0})
+    return res
 
 
 async def _process_pending_publish():
@@ -795,6 +952,11 @@ async def _loop():
             # 'send_now' fires immediately; a cancel/'send_later' schedules a
             # 5-minute grace fire, processed here.
             await _process_pending_publish()
+            # pt.293 — "both files in, nobody pressed Send" reminder (once/day, self-guarded)
+            try:
+                await _run_upload_nudge(force=False)
+            except Exception as e:
+                logger.error(f"[sales-report] upload nudge error: {e}")
             # Delivery watch — pings alert recipients if a sent report didn't
             # arrive. Self-guarded + idempotent (once/day), so poll every minute.
             try:
@@ -1000,7 +1162,7 @@ async def tick_board(request: Request):
             "reason": nudge_log.get("reason"),
             "ran_at": nudge_log.get("ran_at"),
             "nudged_count": len(nudged_by_id),
-            "can_nudge": (actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000,
+            "can_nudge": (await can_publish(actor.get("employee_id"))) or actor_rank(actor) >= 1000,
             "escalation": {
                 "enabled": bool(ncfg.get("enabled", False)) and bool(ncfg.get("escalation_enabled", True)),
                 "time_uae": ncfg.get("escalation_time_uae") or "21:00",
@@ -1331,8 +1493,8 @@ async def nudge_escalation_now(request: Request, body: NudgeNowBody | None = Non
     """Run (or preview with dry_run) the 21:00 unread escalation right now."""
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
-        raise HTTPException(403, "Only Tariq, Akhil, Javeed or Super Admin can run the escalation.")
+    if not actor or not ((await can_publish(actor.get("employee_id"))) or actor_rank(actor) >= 1000):
+        raise HTTPException(403, await _publish_denied("run the escalation"))
     return await _run_nudge_escalation(force=True, dry_run=bool(body and body.dry_run), requested_by=actor.get("employee_id") or "")
 
 
@@ -1452,8 +1614,8 @@ async def nudge_now(request: Request, body: NudgeNowBody | None = None):
     Super Admin only. Leaders already nudged today are skipped unless `resend`."""
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    if not actor or not ((actor.get("employee_id") in PUBLISH_MANAGERS) or actor_rank(actor) >= 1000):
-        raise HTTPException(403, "Only Tariq, Akhil, Javeed or Super Admin can send the read nudge.")
+    if not actor or not ((await can_publish(actor.get("employee_id"))) or actor_rank(actor) >= 1000):
+        raise HTTPException(403, await _publish_denied("send the read nudge"))
     dry = bool(body and body.dry_run)
     return await _run_read_nudge(force=True, dry_run=dry, resend=bool(body and body.resend),
                                  requested_by=actor.get("employee_id") or "")

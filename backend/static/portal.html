@@ -1621,7 +1621,7 @@ async function renderPage(page) {
     case 'payslips': await renderPayslips(c); break;
     case 'payroll-analytics': await renderPayrollAnalytics(c); break;
     case 'notification-center': await renderNotificationCenter(c); break;
-    case 'email-settings': await renderEmailSettings(c); break;
+    case 'email-settings': if (await _ensure('renderEmailSettings', 'email-settings.js')) await _safeCall('Email Settings', () => renderEmailSettings(c)); break;
     case 'hr-scheduler': await renderHrScheduler(c); break;
     case 'performance-reports': await renderPerformanceReports(c); break;
     case 'analytics-dashboard': await renderAnalyticsDashboard(c); break;

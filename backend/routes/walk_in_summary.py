@@ -1002,7 +1002,9 @@ async def get_settings_endpoint(employee_id: str = Query(...)):
     branch_times = settings.get("branch_send_times") or {}
     branch_channels = settings.get("branch_channels") or {}
     branches = []
+    roles_cfg = settings.get("recipient_roles") or ["director"]
     for b in master:
+        rec = await _resolve_recipient_ids(b["canonical"], roles_cfg, b)
         branches.append({
             "canonical": b["canonical"],
             "name": b["name"],
@@ -1013,10 +1015,15 @@ async def get_settings_endpoint(employee_id: str = Query(...)):
             "director_id": b["director_id"],
             "manager_id": b["manager_id"],
             "can_edit": await _can_edit_branch(employee_id, role, b["canonical"], b),
+            # pt.293 — "who will receive this" (mirrors the live send path)
+            "recipients": [{"employee_id": d.get("employee_id"), "name": d.get("name"), "has_phone": bool(d.get("mobile_number") or d.get("work_phone"))}
+                           for d in await _load_recipient_docs(sorted(rec["manager"] | rec["director"]))],
         })
+    coo_recipients = await _resolve_coo_recipient_docs(settings.get("coo") or {})
     return {
         "settings": {k: v for k, v in settings.items() if k != "branch_send_times"},
         "branches": branches,
+        "coo_recipients": [{"employee_id": d.get("employee_id"), "name": d.get("name"), "has_phone": bool(d.get("mobile_number") or d.get("work_phone"))} for d in coo_recipients],
         "template_drift": await _detect_combined_store_drift(settings),
         "can_edit_global": role in GLOBAL_EDIT_ROLES,
         "your_role": role,

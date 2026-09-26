@@ -426,6 +426,9 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
               <View style={{ flex: 1 }}>
                 <Text style={s.branchName}>{b.name}</Text>
                 <Text style={s.branchMeta}>{b.is_custom ? 'custom time' : 'default time'} · mgr {b.manager_id || '—'} · dir {b.director_id || '—'}</Text>
+                <Text style={[s.branchMeta, { color: (b.recipients || []).length ? '#0F766E' : '#DC2626', fontWeight: '600' }]} testID={`ds-who-${b.canonical}`} data-testid={`ds-who-${b.canonical}`}>
+                  Who will receive: {(b.recipients || []).length ? (b.recipients || []).map((r: any) => `${(r.name || r.employee_id).split(' ')[0]} (${r.employee_id})${r.has_phone ? '' : ' · no #'}`).join(', ') : '⚠ nobody — set a manager/director in Branch Management'}
+                </Text>
               </View>
               <TextInput
                 style={[s.input, { width: 70, opacity: b.can_edit ? 1 : 0.5 }]} editable={!!b.can_edit}
@@ -518,7 +521,10 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
           </View>
 
           <Text style={[s.fieldLabel, { marginTop: 14, marginBottom: 2 }]}>Recipients — today&apos;s totals go to these people</Text>
-          <Text style={s.desc}>{(coo.recipient_ids || []).length ? `${(coo.recipient_ids || []).length} selected.` : 'None selected — defaults to all COO users.'} Tap to add or remove anyone.</Text>
+          <Text style={s.desc}>{(coo.recipient_ids || []).length ? `${(coo.recipient_ids || []).length} selected.` : 'None selected — defaults to Chairman 001 · MD 002 · 007.'} Tap to add or remove anyone.</Text>
+          <Text style={[s.desc, { color: '#0F766E', fontWeight: '600' }]} testID="ds-coo-who" data-testid="ds-coo-who">
+            Who will receive: {(data.coo_recipients || []).length ? (data.coo_recipients || []).map((r: any) => `${(r.name || r.employee_id).split(' ')[0]} (${r.employee_id})${r.has_phone ? '' : ' · no #'}`).join(', ') : '⚠ nobody'}
+          </Text>
           <View style={{ marginTop: 6 }} testID="ds-coo-recipients">
             {candidates.map((c: any) => {
               const sel = (coo.recipient_ids || []).includes(c.employee_id);

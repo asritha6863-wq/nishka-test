@@ -3,6 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, TextInput, Switch, Alert, Act
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import { WColors } from './constants';
+import { RoutingPreview } from './RoutingPreview';
 
 interface EscalationSettingsProps {
   user: any;
@@ -85,6 +86,8 @@ export const EscalationSettings: React.FC<EscalationSettingsProps> = ({ user }) 
           <Text style={{ fontSize: 12, color: '#B45309', marginLeft: 6 }}>View only — editable by {settings.editable_by_roles?.join(', ')}</Text>
         </View>
       )}
+
+      <RoutingPreview defaultBranch={user?.branch_id} refreshKey={settings} />
 
       {/* Rush Tiers */}
       <View style={s.section} data-testid="rush-tiers-section">
