@@ -726,7 +726,7 @@ function _esRenderSchedulers() {
   });
   h += `
       </div>
-      <div id="es-sched-toast" style="margin-top:8px;font-size:12px"></div>
+      <div id="es-sched-toast" data-testid="es-save-toast" style="margin-top:8px;font-size:12px"></div>
       <div id="es-recip-status" style="margin-top:8px"></div>
     </div>
   `;
