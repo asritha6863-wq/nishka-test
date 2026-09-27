@@ -19,7 +19,7 @@ import csv
 from fastapi.responses import Response
 
 from database import db
-from helpers.gp_expr import GUARDED_RAW_GP_EXPR, SAFE_GP_EXPR, get_gp_plausible_ratio, get_gp_whitelist
+from helpers.gp_expr import GUARDED_RAW_GP_EXPR, SAFE_GP_EXPR, SILVER_GUARD_EXEMPT, get_gp_plausible_ratio, get_gp_whitelist
 from routes.sales_dashboard.core import normalize_gold_article_type, GOLD_COINBAR_REGEX_STR, SILVER_TYPES
 from helpers import column_inference as ci
 
@@ -1758,7 +1758,8 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
     if not (f.get("article_raw") or "").strip():
         issue_keys.append("blank_article")
     _hg_net = f["net_amount"] or 0
-    if _hg_net > 0 and f["profit"] > warn_ratio * _hg_net:
+    # pt.296 — silver (SJW/SCSB) legitimately runs 80–95 % GP → never flagged.
+    if _hg_net > 0 and f["profit"] > warn_ratio * _hg_net and f.get("article_type") not in SILVER_GUARD_EXEMPT:
         issue_keys.append("high_gp")
     # pt.231 (Tharique's request) — "purchase cost is zero" for GOLD only.
     # Gold GP = (making collected − making cost) + (stone collected − stone
@@ -2396,6 +2397,7 @@ def _gp_exclusion_stages(match_filter, ratio, whitelist):
             {"$gt": ["$_net", 0]},
             {"$gt": ["$_primary", "$_ceil"]},
             {"$eq": ["$_wl", False]},
+            {"$not": [{"$in": ["$article_type", SILVER_GUARD_EXEMPT]}]},  # pt.296 — silver never capped
         ]}}},
         {"$addFields": {"_capped": {"$cond": [
             {"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]},

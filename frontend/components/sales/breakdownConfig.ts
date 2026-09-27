@@ -108,6 +108,8 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
               stone_profit: v.stone_profit || 0,
               total_profit: (v.total_profit != null ? v.total_profit : ((v.making_profit || 0) + (v.stone_profit || 0))),
               making_pct: v.making_profit_pct || 0,
+              gp_pct: (v.gp_pct != null ? v.gp_pct : (v.net_amount > 0 ? (((v.making_profit || 0) + (v.stone_profit || 0)) / v.net_amount) * 100 : 0)),
+              net_amount: v.net_amount || 0,
               discount: v.discount || 0,
               discount_pct: v.discount_pct || 0,
             }))
@@ -157,6 +159,8 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
               stone_profit: v.stone_profit || 0,
               total_profit: (v.total_profit != null ? v.total_profit : ((v.making_profit || 0) + (v.stone_profit || 0))),
               making_pct: v.making_profit_pct || 0,
+              gp_pct: (v.gp_pct != null ? v.gp_pct : (v.net_amount > 0 ? (((v.making_profit || 0) + (v.stone_profit || 0)) / v.net_amount) * 100 : 0)),
+              net_amount: v.net_amount || 0,
               discount: v.discount || 0,
               discount_pct: v.discount_pct || 0,
             }));

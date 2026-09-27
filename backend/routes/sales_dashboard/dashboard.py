@@ -1208,6 +1208,8 @@ async def get_dashboard_v2(
             "total_profit": round(gp_making + gp_stone, 2),
             "discount": gp_discount,
             "making_profit_pct": round(gp_making / gp_net * 100, 2) if gp_net > 0 else 0,
+            # pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales
+            "gp_pct": round((gp_making + gp_stone) / gp_net * 100, 2) if gp_net > 0 else 0,
             "discount_pct": round(gp_discount / gp_net * 100, 2) if gp_net > 0 else 0,
         }
 
@@ -1430,6 +1432,7 @@ async def get_dashboard_v2(
             "total_profit": round(_bmaking + _bstone, 2),
             "discount": _bdisc,
             "making_profit_pct": round(_bmaking / _bnet * 100, 2) if _bnet > 0 else 0,
+            "gp_pct": round((_bmaking + _bstone) / _bnet * 100, 2) if _bnet > 0 else 0,
             "discount_pct": round(_bdisc / _bnet * 100, 2) if _bnet > 0 else 0,
         }
 

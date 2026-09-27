@@ -73,6 +73,9 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   }), {});
   // Weighted average for making % and discount %
   const totalMakingPct = data.length > 0 ? data.reduce((s: number, r: any) => s + (r.making_pct || 0) * (isGold ? (r.making_profit || 0) : (r.profit || 0)), 0) / (totals.making_profit || 1) : 0;
+  // pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales; total = Σ GP / Σ Net
+  const totalNet = data.reduce((s: number, r: any) => s + (r.net_amount || 0), 0);
+  const totalGoldGpPct = totalNet > 0 ? ((totals.total_profit || 0) / totalNet) * 100 : 0;
   const totalDiscPct = data.length > 0 ? data.reduce((s: number, r: any) => s + (r.discount_pct || 0) * (r.discount || 0), 0) / (totals.discount || 1) : 0;
 
   return (
@@ -83,6 +86,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
         {isGold && <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Stone GP</Text>}
         {isGold && <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Total GP</Text>}
         <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>{pctHeader}</Text>
+        {isGold && <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:'#B7791F', textAlign:'right'}}>Gold GP %</Text>}
         <Text style={{flex:1.5, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Discount</Text>
         <Text style={{flex:1, fontSize:10, fontWeight:'700', color:headerColor, textAlign:'right'}}>Disc. %</Text>
       </View>
@@ -103,6 +107,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
             </View>
           )}
           <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{isGold ? `${(row.making_pct || 0).toFixed(1)}%` : ''}</Text>
+          {isGold && <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:'#B7791F', textAlign:'right'}} testID={`gold-gp-pct-${row.purity}`} data-testid={`gold-gp-pct-${row.purity}`}>{`${(row.gp_pct || 0).toFixed(1)}%`}</Text>}
           <DhValue value={`AED ${formatNum(row.discount)}`} style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}} />
           <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{(row.discount_pct || 0).toFixed(1)}%</Text>
         </View>
@@ -124,6 +129,7 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
             </View>
           )}
           <Text style={{flex:1.2, fontSize:10, fontWeight:'600', color:'#6B7280', textAlign:'right'}}>{isGold ? `${totalMakingPct.toFixed(1)}%` : ''}</Text>
+          {isGold && <Text style={{flex:1.2, fontSize:10, fontWeight:'800', color:'#B7791F', textAlign:'right'}} testID="gold-gp-pct-total" data-testid="gold-gp-pct-total">{`${totalGoldGpPct.toFixed(1)}%`}</Text>}
           <DhValue value={`AED ${formatNum(totals.discount)}`} style={{flex:1.5, fontSize:11, fontWeight:'700', color:'#DC2626', textAlign:'right'}} />
           <Text style={{flex:1, fontSize:10, fontWeight:'600', color:'#DC2626', textAlign:'right'}}>{totalDiscPct.toFixed(1)}%</Text>
         </View>

@@ -554,6 +554,39 @@ async def export_sales_report(
         except Exception as _trd:
             logger.warning(f"export-report: making-pct 4w trend failed (non-fatal): {_trd}")
 
+    # pt.295 / pt.296 — Export parity with the WhatsApp Daily Sales report (PDF AND Excel):
+    # (a) Studded Discount comes from kpi["studded_discount"] (fresh dashboard payload);
+    #     when an older frontend payload lacks it, rebuild it from the same dashboard call.
+    # (b) store-wise Walk-ins vs Bills block, scoped to the caller's branches + selection.
+    walkin_summary = None
+    if not lite:
+        _sel_wi = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+        if not (isinstance(_sel_wi, list) and _sel_wi):
+            _sel_wi = None
+        if isinstance(kpi, dict) and not isinstance(kpi.get("studded_discount"), dict) and period_info.get("date_from") and period_info.get("date_to"):
+            try:
+                _fresh = await get_dashboard_v2(
+                    employee_id=employee_id, period="custom", year=None, month=None,
+                    from_date=period_info.get("date_from"), to_date=period_info.get("date_to"),
+                    branch=(",".join(_sel_wi) if _sel_wi else None), article_type=None)
+                if isinstance(_fresh, dict) and isinstance((_fresh.get("kpi") or {}).get("studded_discount"), dict):
+                    kpi["studded_discount"] = _fresh["kpi"]["studded_discount"]
+            except Exception as _sde:
+                logger.warning(f"export-report: studded discount rebuild failed (non-fatal): {_sde}")
+        try:
+            from routes.walk_ins import build_walkin_summary_for_pdf
+            from helpers.branch_scope import get_user_allowed_branches
+            from database import db as _db
+            _allowed = await get_user_allowed_branches(_db, employee_id)
+            _wi_branches = _sel_wi
+            if _allowed is not None:
+                _allowed_up = {a.upper() for a in _allowed}
+                _wi_branches = [b for b in (_sel_wi or list(_allowed)) if b.upper() in _allowed_up] or list(_allowed)
+            walkin_summary = await build_walkin_summary_for_pdf(
+                period_info.get("date_from") or "", period_info.get("date_to") or "", _wi_branches)
+        except Exception as _wie:
+            logger.warning(f"export-report: walk-in block failed (non-fatal): {_wie}")
+
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
         # event loop keeps serving other requests while the workbook is
@@ -564,41 +597,9 @@ async def export_sales_report(
             kpi, period_info, branches, salespeople,
             branch_gold_purity, branch_studded_articles,
             name_to_code, targets_data, target_history,
+            walkin_summary,  # pt.296: Walk-ins vs Bills (export parity)
         )
     else:
-        # pt.295 — Export parity with the WhatsApp Daily Sales report:
-        # (a) Studded Discount comes from kpi["studded_discount"] (fresh dashboard payload);
-        #     when an older frontend payload lacks it, rebuild it from the same dashboard call.
-        # (b) store-wise Walk-ins vs Bills block, scoped to the caller's branches + selection.
-        walkin_summary = None
-        if not lite:
-            _sel_wi = period_info.get("branches_selected") if isinstance(period_info, dict) else None
-            if not (isinstance(_sel_wi, list) and _sel_wi):
-                _sel_wi = None
-            if isinstance(kpi, dict) and not isinstance(kpi.get("studded_discount"), dict) and period_info.get("date_from") and period_info.get("date_to"):
-                try:
-                    _fresh = await get_dashboard_v2(
-                        employee_id=employee_id, period="custom", year=None, month=None,
-                        from_date=period_info.get("date_from"), to_date=period_info.get("date_to"),
-                        branch=(",".join(_sel_wi) if _sel_wi else None), article_type=None)
-                    if isinstance(_fresh, dict) and isinstance((_fresh.get("kpi") or {}).get("studded_discount"), dict):
-                        kpi["studded_discount"] = _fresh["kpi"]["studded_discount"]
-                except Exception as _sde:
-                    logger.warning(f"export-report: studded discount rebuild failed (non-fatal): {_sde}")
-            try:
-                from routes.walk_ins import build_walkin_summary_for_pdf
-                from helpers.branch_scope import get_user_allowed_branches
-                from database import db as _db
-                _allowed = await get_user_allowed_branches(_db, employee_id)
-                _wi_branches = _sel_wi
-                if _allowed is not None:
-                    _allowed_up = {a.upper() for a in _allowed}
-                    _wi_branches = [b for b in (_sel_wi or list(_allowed)) if b.upper() in _allowed_up] or list(_allowed)
-                walkin_summary = await build_walkin_summary_for_pdf(
-                    period_info.get("date_from") or "", period_info.get("date_to") or "", _wi_branches)
-            except Exception as _wie:
-                logger.warning(f"export-report: walk-in block failed (non-fatal): {_wie}")
-
         # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT so the
         # on-demand PDF matches the mobile card / daily report. None on 403/empty.
         promo_summary = None
@@ -642,7 +643,19 @@ async def export_sales_report(
 # (notably `routes.scheduled_reports` which imports `_generate_pdf`).
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None):
+def _gold_gp_pct_xl(v: dict) -> str:
+    """pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales (Excel cell text)."""
+    p = v.get("gp_pct") if isinstance(v, dict) else None
+    if p is None:
+        net = (v or {}).get("net_amount") or 0
+        tp = (v or {}).get("total_profit")
+        if tp is None:
+            tp = ((v or {}).get("making_profit") or 0) + ((v or {}).get("stone_profit") or 0)
+        p = (tp / net * 100) if net > 0 else 0
+    return f"{p:.1f}%"
+
+
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None, walkin_summary: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -982,7 +995,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     if gpb:
         ws.cell(row=row, column=1, value="Gold Profit by Karat").font = Font(bold=True, size=12)
         row += 1
-        gold_headers = ["Purity", "Making GP", "Stone GP", "Total GP", "Making %", "Discount", "Discount %"]
+        gold_headers = ["Purity", "Making GP", "Stone GP", "Total GP", "Making %", "Gold GP %", "Discount", "Discount %"]
         for c, h in enumerate(gold_headers, 1):
             cell = ws.cell(row=row, column=c, value=h)
             cell.font = Font(bold=True, color="1A1A2E", size=10)
@@ -1008,14 +1021,18 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             c5 = ws.cell(row=row, column=5, value=f"{v.get('making_profit_pct', 0):.1f}%")
             c5.border = thin_border
             c5.alignment = right_align
-            c6 = ws.cell(row=row, column=6, value=f"AED {_fmt(v.get('discount', 0))}")
+            c5b = ws.cell(row=row, column=6, value=_gold_gp_pct_xl(v))
+            c5b.border = thin_border
+            c5b.alignment = right_align
+            c5b.font = Font(bold=True, color="B7791F", size=10)
+            c6 = ws.cell(row=row, column=7, value=f"AED {_fmt(v.get('discount', 0))}")
             c6.border = thin_border
             c6.alignment = right_align
-            c7 = ws.cell(row=row, column=7, value=f"{v.get('discount_pct', 0):.1f}%")
+            c7 = ws.cell(row=row, column=8, value=f"{v.get('discount_pct', 0):.1f}%")
             c7.border = thin_border
             c7.alignment = right_align
             if i % 2 == 1:
-                for col in range(1, 8):
+                for col in range(1, 9):
                     ws.cell(row=row, column=col).fill = alt_fill
             row += 1
         row += 1
@@ -1173,6 +1190,124 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                     row += 1
                 row += 1
 
+    # ── pt.296 — Export parity with the PDF / WhatsApp Daily Sales report ──
+    # Gold Making Discount → Studded Discount → Walk-ins vs Bills (same maths
+    # and the same section order as `_generate_pdf`).
+    def _xl_table(title: str, caption: str, headers: list, rows_: list, hdr_hex: str, alt_hex: str, total_row: list = None):
+        nonlocal row
+        ws.cell(row=row, column=1, value=title).font = Font(bold=True, size=12)
+        row += 1
+        if caption:
+            ws.cell(row=row, column=1, value=caption).font = Font(size=8, italic=True, color="6B7280")
+            row += 1
+        hdr_fill = PatternFill(start_color=hdr_hex, end_color=hdr_hex, fill_type="solid")
+        alt_fill_ = PatternFill(start_color=alt_hex, end_color=alt_hex, fill_type="solid")
+        for c, h in enumerate(headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = header_font
+            cell.fill = hdr_fill
+            cell.border = thin_border
+            cell.alignment = Alignment(horizontal="center")
+        row += 1
+        for i, vals in enumerate(rows_):
+            for c, v in enumerate(vals, 1):
+                cell = ws.cell(row=row, column=c, value=v)
+                cell.border = thin_border
+                if c == 1:
+                    cell.font = Font(bold=True, size=10)
+                else:
+                    cell.alignment = right_align
+                if i % 2 == 1:
+                    cell.fill = alt_fill_
+            row += 1
+        if total_row:
+            for c, v in enumerate(total_row, 1):
+                cell = ws.cell(row=row, column=c, value=v)
+                cell.border = thin_border
+                cell.font = Font(bold=True, size=10)
+                cell.fill = alt_fill_
+                if c > 1:
+                    cell.alignment = right_align
+            row += 1
+        row += 1
+
+    def _pct_txt(v):
+        return f"{v:.1f}%" if isinstance(v, (int, float)) else "—"
+
+    try:
+        gmd = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
+        if gmd.get("available"):
+            def _gmd_row(scope, r):
+                if not r or not r.get("making_amount"):
+                    return None
+                return [scope, f"AED {_fmt(r.get('making_amount') or 0)}", f"AED {_fmt(r.get('collected_making') or 0)}",
+                        f"AED {_fmt(r.get('discount_aed') or 0)}", _pct_txt(r.get("making_pct")), _pct_txt(r.get("discount_pct"))]
+            roll = [x for x in (
+                _gmd_row("Combined (GJW + GCGB)", gmd.get("combined") or {}),
+                _gmd_row("GJW - Gold Jewellery", (gmd.get("by_article") or {}).get("GJW") or {}),
+                _gmd_row("GCGB - Coins & Bars", (gmd.get("by_article") or {}).get("GCGB") or {}),
+            ) if x]
+            _xl_table("Gold Making Discount",
+                      "Discount = Making Amt. - Collected Making | Discount % = Discount / Making Amt. | GP% = Making Profit / Net Sales | <=30% healthy, 30-50% watch, >=50% alert",
+                      ["Scope", "Making Amt.", "Collected", "Discount", "GP%", "Discount %"], roll, "1A1A2E", "F9FAFB")
+            by_br = gmd.get("by_branch") or []
+            if len(by_br) >= 2:
+                br_rows = [[(b.get("branch") or "").upper(), _pct_txt(b.get("discount_pct")), _pct_txt((b.get("gjw") or {}).get("discount_pct")),
+                            _pct_txt((b.get("gcgb") or {}).get("discount_pct")), _pct_txt(b.get("making_pct")), f"AED {_fmt(b.get('discount_aed') or 0)}"]
+                           for b in by_br]
+                _xl_table("Gold Making Discount - by Branch", "", ["Branch", "Gold Disc %", "GJW Disc %", "GCGB Disc %", "GP%", "Discount"], br_rows, "1A1A2E", "F9FAFB")
+    except Exception as _xg:
+        logger.warning(f"export-report: excel gold making discount failed: {_xg}")
+
+    try:
+        sd = (kpi.get("studded_discount") or {}) if isinstance(kpi, dict) else {}
+        if sd.get("available"):
+            def _sd_row(scope, r):
+                return [scope, f"AED {_fmt(r.get('net_amount') or 0)}", f"AED {_fmt(r.get('discount_aed') or 0)}", _pct_txt(r.get("discount_pct")),
+                        _pct_txt(r.get("diamond_disc_pct")), _pct_txt(r.get("mc_disc_pct")), _pct_txt(r.get("gp_pct"))]
+            sd_hdr = ["Scope", "Net Sales", "Discount", "Discount %", "Diamond Disc %", "MC Disc %", "GP%"]
+            roll = [_sd_row("Combined (Studded)", sd.get("combined") or {})]
+            for art_label, r in sorted((sd.get("by_article") or {}).items(), key=lambda kv: -(kv[1].get("net_amount") or 0)):
+                roll.append(_sd_row(art_label, r))
+            _xl_table("Studded Discount",
+                      "Discount % = Discount / Net Sales | Diamond Disc % = (Diamond charge - collected) / Diamond charge | MC Disc % = Discount / Collected making (Polki & Uncut) | GP% = Profit / Net Sales",
+                      sd_hdr, roll, "5B21B6", "F5F3FF")
+            by_br = sd.get("by_branch") or []
+            if len(by_br) >= 2:
+                _xl_table("Studded Discount - by Branch", "", ["Branch"] + sd_hdr[1:],
+                          [_sd_row((b.get("branch") or "").upper(), b) for b in by_br], "5B21B6", "F5F3FF")
+    except Exception as _xs:
+        logger.warning(f"export-report: excel studded discount failed: {_xs}")
+
+    try:
+        wsum = walkin_summary if (walkin_summary and walkin_summary.get("rows")) else None
+        if wsum:
+            single = bool(wsum.get("single_day"))
+            def _conv(r):
+                v = r.get("bill_conv_rate")
+                return "—" if (r.get("bills_pending") or v is None) else f"{v:.1f}%"
+            wi_rows = []
+            for r in wsum["rows"]:
+                bills = "—" if r.get("bills_pending") else (str(r.get("bills") or 0) + (f" (+{r['untracked']} untracked)" if r.get("untracked") else ""))
+                line = [r["branch"], str(r.get("footfall") or 0), str(r.get("groups") or 0), bills, _conv(r),
+                        "—" if r.get("no_bill") is None else str(r["no_bill"])]
+                if single:
+                    line.append(r.get("peak_hour") or "—")
+                wi_rows.append(line)
+            tot = wsum.get("totals") or {}
+            tot_line = ["All stores", str(tot.get("footfall", 0)), str(tot.get("total_groups", 0)), str(tot.get("total_bills", 0)),
+                        _conv({"bill_conv_rate": tot.get("bill_conv_rate"), "bills_pending": bool(tot.get("pending_periods"))}),
+                        str(max((tot.get("total_groups", 0) or 0) - (tot.get("total_bills", 0) or 0), 0))] + ([""] if single else [])
+            _d1, _d2 = wsum.get("date_from") or "", wsum.get("date_to") or ""
+            _fd = lambda d: f"{d[8:10]}/{d[5:7]}/{d[0:4]}" if len(d) >= 10 else d  # noqa: E731
+            span = _fd(_d1) if single else f"{_fd(_d1)} - {_fd(_d2)}"
+            _xl_table("Walk-ins vs Bills - Store-wise",
+                      f"{span} | Conversion = actual bills / walk-in groups logged by the store | Footfall = people in those groups | Without bill = groups that left without buying | >=60% strong, 30-60% watch, <30% alert",
+                      ["Store", "Footfall", "Walk-in groups", "Bills", "Conversion", "Without bill"] + (["Peak hour"] if single else []),
+                      wi_rows, "0F766E", "F0FDFA", total_row=tot_line)
+    except Exception as _xw:
+        logger.warning(f"export-report: excel walk-in block failed: {_xw}")
+
     # Branch-wise Gold Purity Breakdown
     if branch_gold_purity:
         row += 1
@@ -1183,7 +1318,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
             ws.cell(row=row, column=1, value=branch_name).font = Font(bold=True, size=10, color="8B1A3A")
             row += 1
-            for c, h in enumerate(["Purity", "Net Amount", "Weight (gm)", "Bills", "%", "Making GP", "Stone GP", "Total GP"], 1):
+            for c, h in enumerate(["Purity", "Net Amount", "Weight (gm)", "Bills", "%", "Making GP", "Stone GP", "Total GP", "Gold GP %"], 1):
                 cell = ws.cell(row=row, column=c, value=h)
                 cell.font = Font(bold=True, color="FFFFFF", size=9)
                 cell.fill = gold_fill
@@ -1204,6 +1339,8 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 c6 = ws.cell(row=row, column=6, value=f"AED {_fmt(v.get('making_profit', 0))}"); c6.border = thin_border; c6.alignment = right_align
                 c7 = ws.cell(row=row, column=7, value=f"AED {_fmt(v.get('stone_profit', 0))}"); c7.border = thin_border; c7.alignment = right_align
                 c8 = ws.cell(row=row, column=8, value=f"AED {_fmt(_btp)}"); c8.border = thin_border; c8.alignment = right_align
+                c9 = ws.cell(row=row, column=9, value=_gold_gp_pct_xl(v)); c9.border = thin_border; c9.alignment = right_align
+                c9.font = Font(bold=True, color="B7791F", size=10)
                 row += 1
             row += 1
 

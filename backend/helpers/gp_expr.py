@@ -42,6 +42,11 @@ GP_PLAUSIBLE_RATIO = 0.85
 # build_incentive_gp_expr() which intentionally does NOT consult this list.
 _GP_WHITELIST = []
 
+# pt.296 — Silver (SJW / SCSB) legitimately runs 80–95 % GP on net (cheap metal,
+# making-driven price), so the implausible-GP guard must never rewrite it.
+SILVER_GUARD_EXEMPT = ["SJW", "SCSB"]
+_NOT_SILVER = {"$not": [{"$in": ["$article_type", SILVER_GUARD_EXEMPT]}]}
+
 SAFE_GP_EXPR = {
     "$let": {
         "vars": {
@@ -74,6 +79,7 @@ SAFE_GP_EXPR = {
                             {"$gt": ["$$netAmt", 0]},
                             {"$gt": ["$$primary", "$$ceil"]},
                             {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
+                            _NOT_SILVER,
                         ]},
                         {"$cond": [
                             # Alternate cost signal looks sane → auto-correct to it.
@@ -124,6 +130,7 @@ GUARDED_RAW_GP_EXPR = {
                             {"$gt": ["$$netAmt", 0]},
                             {"$gt": ["$$primary", "$$ceil"]},
                             {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
+                            _NOT_SILVER,
                         ]},
                         {"$cond": [
                             {"$and": [
@@ -239,6 +246,7 @@ def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None
                             {"$and": [
                                 {"$gt": ["$$netAmt", 0]},
                                 {"$gt": ["$$primary", "$$ceil"]},
+                                _NOT_SILVER,
                             ]},
                             {"$cond": [
                                 {"$and": [

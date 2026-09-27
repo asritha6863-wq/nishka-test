@@ -2180,16 +2180,10 @@ async def branch_targets_comprehensive(
     full_month_from = f"{year}-{month:02d}-01"
     full_month_to = f"{year}-{month:02d}-{last_day}"
 
-    # v213.243 — GP actuals use the salesman-incentive-adjusted expr so the
-    # Set-Targets store card reconciles with the (also-adjusted) grid. Sales
-    # actuals and the Sales Dashboard (/v2/dashboard) stay TRUE. Empty exempt
-    # list => byte-identical to SAFE_GP_EXPR.
-    from helpers.incentive_exempt import get_exempt_barcodes as _get_exempt_bc
-    from helpers.incentive_exempt import get_zero_making_threshold as _get_zm_thr
-    from helpers.incentive_exempt import get_returned_barcodes as _get_ret_bc_comp
-    from helpers.gp_expr import build_incentive_gp_expr as _build_inc_gp
-    _exempt_comp = await _get_exempt_bc()
-    _zm_threshold_comp = await _get_zm_thr()
+    # pt.296 — GP actuals now use the TRUE store GP (SAFE_GP_EXPR) — see
+    # `_aggregate_actuals`. The incentive-adjusted expression is no longer
+    # used here (it made this table differ from every other GP table by the
+    # zero-making promo cost).
 
     # Normalize day filter
     day_filter = (day_filter or "all").lower()
@@ -2289,11 +2283,13 @@ async def branch_targets_comprehensive(
         if metric == "sales":
             amount_expr = "$net_amount"
         else:
-            # GP actuals use the incentive-adjusted expr, with zero-making
-            # protection stripped for pieces RETURNED within THIS window (2026-06
-            # policy) so a returned promo piece nets to its true GP.
-            _ret_win = await _get_ret_bc_comp(date_from, date_to)
-            amount_expr = _build_inc_gp(_exempt_comp, _zm_threshold_comp, _ret_win)
+            # pt.296 (user decision) — store GP is the TRUE GP (SAFE_GP_EXPR:
+            # zero-making promo pieces keep their making/stone cost) so this
+            # table reconciles to the cent with Branch-wise Performance, the
+            # purity tables and the KPI Gross Profit. The promo cost is still
+            # shown separately under "Promotion Expense (Zero-Making)"; the
+            # salesman-incentive grid keeps its own adjusted expression.
+            amount_expr = _SAFE_GP_EXPR
         match_stage: Dict = {"date": {"$gte": date_from, "$lte": date_to}}
         pipeline: List[Dict] = [{"$match": match_stage}]
         pipeline += _branch_attr_stages  # rewrite $branch -> home branch

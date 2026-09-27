@@ -100,6 +100,20 @@ def _cross_branch_note(sp: dict, size: int = 6) -> str:
 
 
 
+def _gold_gp_pct(v: dict) -> str:
+    """pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales, as text."""
+    if not isinstance(v, dict):
+        return "—"
+    p = v.get("gp_pct")
+    if p is None:
+        net = v.get("net_amount") or 0
+        tp = v.get("total_profit")
+        if tp is None:
+            tp = (v.get("making_profit") or 0) + (v.get("stone_profit") or 0)
+        p = (tp / net * 100) if net > 0 else 0
+    return f"{p:.1f}%"
+
+
 def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
@@ -2112,7 +2126,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 purities = branch_gold_purity[branch_name]
                 total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
                 branch_heading = Paragraph(f"<b>{branch_name}</b>", ParagraphStyle("BranchNameTop", parent=styles["Normal"], fontSize=10, spaceBefore=6, spaceAfter=2, textColor=colors.HexColor("#8B1A3A")))
-                br_gold_data = [["Purity", _hdr("Net Amt (AED)", 8, 2), "Wt (gm)", "Bills", "%", _hdr("Making GP (AED)", 8, 2), _hdr("Stone GP (AED)", 8, 2), _hdr("Total GP (AED)", 8, 2)]]
+                br_gold_data = [["Purity", _hdr("Net Amt (AED)", 8, 2), "Wt (gm)", "Bills", "%", _hdr("Making GP (AED)", 8, 2), _hdr("Stone GP (AED)", 8, 2), _hdr("Total GP (AED)", 8, 2), _hdr("Gold GP %", 8, 2)]]
                 for purity, v in sorted(purities.items(), key=lambda x: -(x[1].get("net_amount", 0) if isinstance(x[1], dict) else 0)):
                     if purity == "OTHER" or not isinstance(v, dict):
                         continue
@@ -2124,9 +2138,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         purity, _dh_cell(v.get('net_amount', 0), size=7), f"{v.get('gross_wt', 0):,.3f}",
                         str(v.get("bills", 0)), f"{pct:.1f}%",
                         _dh_cell(v.get('making_profit', 0), size=7), _dh_cell(v.get('stone_profit', 0), size=7), _dh_cell(_btp, size=7),
+                        _gold_gp_pct(v),
                     ])
                 if len(br_gold_data) > 1:
-                    t_bgp_top = Table(br_gold_data, colWidths=[34, 62, 46, 26, 30, 58, 54, 58], repeatRows=1)
+                    t_bgp_top = Table(br_gold_data, colWidths=[34, 62, 46, 26, 30, 58, 54, 58, 44], repeatRows=1)
                     t_bgp_top.setStyle(TableStyle([
                         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
                         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -2253,7 +2268,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     gpb = kpi.get("gold_purity_breakdown", {})
     if gpb:
         elements.append(Paragraph("Gold Profit by Karat", section_style))
-        gold_table_data = [["Purity", "Making GP", "Stone GP", "Total GP", "GP%", "Discount", "Discount %"]]
+        gold_table_data = [["Purity", "Making GP", "Stone GP", "Total GP", "Making %", "Gold GP %", "Discount", "Discount %"]]
         for purity, v in sorted(gpb.items(), key=lambda x: -(x[1].get("net_amount", 0))):
             if purity == "OTHER":
                 continue
@@ -2266,10 +2281,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _dh_cell(v.get('stone_profit', 0)),
                 _dh_cell(_tp),
                 f"{v.get('making_profit_pct', 0):.1f}%",
+                _gold_gp_pct(v),
                 _dh_cell(v.get('discount', 0)),
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
-        t3 = Table(gold_table_data, colWidths=[42, 72, 68, 72, 48, 72, 50], repeatRows=1)
+        t3 = Table(gold_table_data, colWidths=[42, 70, 64, 70, 50, 54, 70, 50], repeatRows=1)
         t3.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#D4A017")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
