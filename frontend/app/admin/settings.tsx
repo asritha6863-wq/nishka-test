@@ -52,7 +52,21 @@ export default function AdminSettings() {
   const [savingGp, setSavingGp] = useState(false);
   const [gpChanged, setGpChanged] = useState(false);
   const [gpAudit, setGpAudit] = useState<any[]>([]);
+  // pt.297 — Gold GP % colour tiers per karat (green floor / amber floor)
+  type GoldTiers = Record<string, { green: number; amber: number }>;
+  const GOLD_TIER_DEFAULTS: GoldTiers = { '24K': { green: 1.5, amber: 0.75 }, '22K': { green: 5, amber: 3 }, '18K': { green: 10, amber: 7 }, '14K': { green: 15, amber: 10 } };
+  const [goldTiers, setGoldTiers] = useState<GoldTiers>(GOLD_TIER_DEFAULTS);
+  const [goldTierText, setGoldTierText] = useState<Record<string, { green: string; amber: string }>>({});
   const currentUser = useAuthStore((s) => s.user);
+
+  const karatOrder = (t: GoldTiers) => Object.keys(t).sort((a, b) => parseInt(b) - parseInt(a));
+  const applyGoldTiers = (t: GoldTiers | undefined) => {
+    const v = t && Object.keys(t).length ? t : GOLD_TIER_DEFAULTS;
+    setGoldTiers(v);
+    const txt: Record<string, { green: string; amber: string }> = {};
+    Object.entries(v).forEach(([k, r]) => { txt[k] = { green: String(r.green), amber: String(r.amber) }; });
+    setGoldTierText(txt);
+  };
 
   useEffect(() => {
     loadData();
@@ -74,6 +88,7 @@ export default function AdminSettings() {
       if (gpRes?.data) {
         setGpThresholds({ warn_gp_pct: gpRes.data.warn_gp_pct, auto_cap_gp_pct: gpRes.data.auto_cap_gp_pct });
         if (gpRes.data.defaults) setGpDefaults(gpRes.data.defaults);
+        applyGoldTiers(gpRes.data.gold_gp_tiers);
       }
       loadGpAudit();
     } catch (error) {
@@ -145,6 +160,13 @@ export default function AdminSettings() {
     setGpChanged(true);
   };
 
+  const updateGoldTier = (karat: string, key: 'green' | 'amber', value: string) => {
+    setGoldTierText(prev => ({ ...prev, [karat]: { ...(prev[karat] || { green: '', amber: '' }), [key]: value } }));
+    const n = parseFloat(value);
+    setGoldTiers(prev => ({ ...prev, [karat]: { ...prev[karat], [key]: isNaN(n) ? 0 : n } }));
+    setGpChanged(true);
+  };
+
   const handleSaveGp = async () => {
     const { warn_gp_pct, auto_cap_gp_pct } = gpThresholds;
     if (!(warn_gp_pct > 0 && warn_gp_pct <= 100) || !(auto_cap_gp_pct > 0 && auto_cap_gp_pct <= 100)) {
@@ -155,15 +177,21 @@ export default function AdminSettings() {
       alert('Warn % cannot be greater than Auto-cap %.');
       return;
     }
+    for (const [k, r] of Object.entries(goldTiers)) {
+      if (!(r.green >= 0 && r.green <= 100) || !(r.amber >= 0 && r.amber <= 100)) { alert(`${k}: Gold GP % floors must be between 0 and 100.`); return; }
+      if (r.amber > r.green) { alert(`${k}: the amber floor cannot be above the green floor.`); return; }
+    }
     setSavingGp(true);
     try {
-      await api.put('/settings/gp-thresholds', {
+      const res = await api.put('/settings/gp-thresholds', {
         warn_gp_pct,
         auto_cap_gp_pct,
+        gold_gp_tiers: goldTiers,
         changed_by: currentUser?.employee_id,
         changed_by_name: currentUser?.name,
       });
-      alert('GP thresholds saved. The auto-cap applies live to all reports.');
+      if (res?.data?.gold_gp_tiers) applyGoldTiers(res.data.gold_gp_tiers);
+      alert('GP thresholds saved. Auto-cap and Gold GP % colours apply live to all reports.');
       setGpChanged(false);
       loadGpAudit();
     } catch (error: any) {
@@ -180,6 +208,7 @@ export default function AdminSettings() {
         params: { changed_by: currentUser?.employee_id, changed_by_name: currentUser?.name },
       });
       setGpThresholds({ warn_gp_pct: res.data.warn_gp_pct, auto_cap_gp_pct: res.data.auto_cap_gp_pct });
+      applyGoldTiers(res.data.gold_gp_tiers);
       setGpChanged(false);
       alert('GP thresholds reset to defaults.');
       loadGpAudit();
@@ -533,6 +562,48 @@ export default function AdminSettings() {
               </View>
             </View>
 
+            {/* pt.297 — Gold GP % colour tiers per karat */}
+            <View style={styles.goldTierBox} data-testid="gold-gp-tiers" testID="gold-gp-tiers">
+              <Text style={styles.weightLabel}>Gold GP % colour tiers</Text>
+              <Text style={styles.gpHint}>
+                Purity tables (app · PDF · Excel) colour each karat's Gold GP % = (Making GP + Stone GP) ÷ Net Sales:
+                green at/above the green floor, amber at/above the amber floor, red below it.
+              </Text>
+              <View style={styles.goldTierHeader}>
+                <Text style={[styles.goldTierHead, { flex: 1 }]}>Karat</Text>
+                <Text style={[styles.goldTierHead, { width: 96, color: '#15803D' }]}>Green ≥ %</Text>
+                <Text style={[styles.goldTierHead, { width: 96, color: '#B45309' }]}>Amber ≥ %</Text>
+              </View>
+              {karatOrder(goldTiers).map((k) => (
+                <View key={k} style={styles.goldTierRow} data-testid={`gold-tier-row-${k}`} testID={`gold-tier-row-${k}`}>
+                  <Text style={styles.goldTierKarat}>{k}{k === '24K' ? '  (coins & bars)' : ''}</Text>
+                  <View style={[styles.goldTierInputWrap, { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' }]}>
+                    <TextInput
+                      style={styles.goldTierInput}
+                      value={goldTierText[k]?.green ?? String(goldTiers[k].green)}
+                      onChangeText={(v) => updateGoldTier(k, 'green', v)}
+                      keyboardType="decimal-pad"
+                      maxLength={5}
+                      data-testid={`gold-tier-green-${k}`}
+                      testID={`gold-tier-green-${k}`}
+                    />
+                  </View>
+                  <View style={[styles.goldTierInputWrap, { borderColor: '#FCD34D', backgroundColor: '#FFFBEB' }]}>
+                    <TextInput
+                      style={styles.goldTierInput}
+                      value={goldTierText[k]?.amber ?? String(goldTiers[k].amber)}
+                      onChangeText={(v) => updateGoldTier(k, 'amber', v)}
+                      keyboardType="decimal-pad"
+                      maxLength={5}
+                      data-testid={`gold-tier-amber-${k}`}
+                      testID={`gold-tier-amber-${k}`}
+                    />
+                  </View>
+                </View>
+              ))}
+              <Text style={[styles.gpHint, { marginTop: 6 }]}>Red = below the amber floor. Saved together with the thresholds above.</Text>
+            </View>
+
             <View style={styles.weightActions}>
               <TouchableOpacity style={styles.weightResetBtn} onPress={handleResetGp} data-testid="gp-reset-btn" testID="gp-reset-btn">
                 <Ionicons name="refresh" size={16} color={Colors.textSecondary} />
@@ -563,6 +634,12 @@ export default function AdminSettings() {
                   const parts: string[] = [];
                   if (e.warn_gp_pct && e.warn_gp_pct.old !== e.warn_gp_pct.new) parts.push(`Warn ${e.warn_gp_pct.old}%→${e.warn_gp_pct.new}%`);
                   if (e.auto_cap_gp_pct && e.auto_cap_gp_pct.old !== e.auto_cap_gp_pct.new) parts.push(`Auto-cap ${e.auto_cap_gp_pct.old}%→${e.auto_cap_gp_pct.new}%`);
+                  if (e.gold_gp_tiers && e.gold_gp_tiers.new && JSON.stringify(e.gold_gp_tiers.old) !== JSON.stringify(e.gold_gp_tiers.new)) {
+                    const o = e.gold_gp_tiers.old || {}; const n = e.gold_gp_tiers.new || {};
+                    Object.keys(n).forEach((k) => {
+                      if (!o[k] || o[k].green !== n[k].green || o[k].amber !== n[k].amber) parts.push(`${k} Gold GP ${o[k] ? `${o[k].green}/${o[k].amber}` : '—'}→${n[k].green}/${n[k].amber}%`);
+                    });
+                  }
                   const summary = parts.length ? parts.join('  ·  ') : 'No value change';
                   return (
                     <View key={i} style={styles.gpAuditRow} data-testid={`gp-audit-row-${i}`} testID={`gp-audit-row-${i}`}>
@@ -1084,6 +1161,53 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 2,
     lineHeight: 15,
+  },
+  goldTierBox: {
+    borderWidth: 1,
+    borderColor: '#F3E8C8',
+    backgroundColor: '#FFFDF7',
+    borderRadius: 10,
+    padding: 12,
+    gap: 6,
+  },
+  goldTierHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    paddingBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3E8C8',
+  },
+  goldTierHead: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+    textAlign: 'center',
+  },
+  goldTierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 3,
+  },
+  goldTierKarat: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  goldTierInputWrap: {
+    width: 88,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  goldTierInput: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    textAlign: 'right',
   },
   gpAuditBox: {
     marginTop: 8,

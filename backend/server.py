@@ -714,6 +714,15 @@ async def _load_gp_thresholds():
         if cap:
             if set_gp_plausible_ratio(float(cap) / 100.0):
                 logger.info(f"GP auto-cap ratio loaded from settings: {cap}%")
+        # pt.297 — per-karat Gold GP % colour tiers (purity tables: app / PDF / Excel)
+        tiers = (cfg or {}).get("gold_gp_tiers")
+        if tiers:
+            from helpers.gold_gp_tiers import set_gold_gp_tiers
+            try:
+                set_gold_gp_tiers(tiers)
+                logger.info(f"Gold GP % tiers loaded from settings: {sorted(tiers)}")
+            except ValueError as ve:
+                logger.warning(f"Ignoring invalid gold_gp_tiers in settings: {ve}")
         from helpers.gp_expr import set_gp_whitelist
         wl = await _db.settings.find_one({"setting_type": "gp_cap_whitelist"}, {"_id": 0})
         barcodes = (wl or {}).get("barcodes") or []

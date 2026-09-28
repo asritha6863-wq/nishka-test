@@ -655,13 +655,40 @@ def _gold_gp_pct_xl(v: dict) -> str:
     return f"{p:.1f}%"
 
 
+def _gold_gp_tier_legend_xl() -> str:
+    from helpers.gold_gp_tiers import get_gold_gp_tiers
+    tiers = get_gold_gp_tiers()
+    order = sorted(tiers, key=lambda k: -int(k[:-1]) if k[:-1].isdigit() else 0)
+    return "Gold GP % colour - green / amber floors (red below amber): " + " | ".join(
+        f"{k} >= {tiers[k]['green']:g}% / >= {tiers[k]['amber']:g}%" for k in order)
+
+
+def _style_gold_gp_cell(cell, v: dict, purity: str) -> None:
+    """pt.297 — colour a Gold GP % cell green / amber / red per karat tier."""
+    from openpyxl.styles import Font, PatternFill
+    from helpers.gold_gp_tiers import tier_for, tier_colors
+    p = (v or {}).get("gp_pct")
+    if p is None:
+        net = (v or {}).get("net_amount") or 0
+        tp = (v or {}).get("total_profit")
+        if tp is None:
+            tp = ((v or {}).get("making_profit") or 0) + ((v or {}).get("stone_profit") or 0)
+        p = (tp / net * 100) if net > 0 else None
+    tc = tier_colors((v or {}).get("gp_tier") or tier_for(purity, p))
+    if tc:
+        cell.font = Font(bold=True, color=tc["hex"], size=10)
+        cell.fill = PatternFill(start_color=tc["fill"], end_color=tc["fill"], fill_type="solid")
+    else:
+        cell.font = Font(bold=True, color="B7791F", size=10)
+
+
 def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None, walkin_summary: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Sales Report"
+    ws.title = "Summary"
 
     # Styles
     header_font = Font(bold=True, color="FFFFFF", size=10)
@@ -693,6 +720,22 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
         period_text += f" ({_to_ddmmyyyy_xl(period_info['date_from'])} to {_to_ddmmyyyy_xl(period_info['date_to'])})"
     ws.cell(row=row, column=1, value=period_text).font = Font(size=10, color="64748B")
     row += 2
+
+    # ── pt.297 — Sheet tabs: Summary · Discounts · Walk-ins · Branches ──────
+    # Each tab carries the same title/period header; `_use_sheet` switches the
+    # active sheet + row cursor so the table-building code below is unchanged.
+    _sheet_rows = {"Summary": row}
+    for _nm in ("Discounts", "Walk-ins", "Branches"):
+        _w = wb.create_sheet(_nm)
+        _w.cell(row=1, column=1, value=f"Nishka Jewellery - Sales Report - {_nm}").font = Font(bold=True, size=14, color="8B1A3A")
+        _w.cell(row=2, column=1, value=period_text).font = Font(size=10, color="64748B")
+        _sheet_rows[_nm] = 4
+
+    def _use_sheet(name: str):
+        nonlocal ws, row
+        _sheet_rows[ws.title] = row
+        ws = wb[name]
+        row = _sheet_rows[name]
 
     # KPI Summary
     ws.cell(row=row, column=1, value="KPI Summary").font = Font(bold=True, size=12)
@@ -1024,7 +1067,6 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             c5b = ws.cell(row=row, column=6, value=_gold_gp_pct_xl(v))
             c5b.border = thin_border
             c5b.alignment = right_align
-            c5b.font = Font(bold=True, color="B7791F", size=10)
             c6 = ws.cell(row=row, column=7, value=f"AED {_fmt(v.get('discount', 0))}")
             c6.border = thin_border
             c6.alignment = right_align
@@ -1034,8 +1076,10 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             if i % 2 == 1:
                 for col in range(1, 9):
                     ws.cell(row=row, column=col).fill = alt_fill
+            _style_gold_gp_cell(c5b, v, purity)  # after alt-fill so the tier colour wins
             row += 1
-        row += 1
+        ws.cell(row=row, column=1, value=_gold_gp_tier_legend_xl()).font = Font(size=8, italic=True, color="6B7280")
+        row += 2
 
     # Studded Article Breakdown (with Diamond Discount)
     spb_data = kpi.get("studded_profit_breakdown", {})
@@ -1104,6 +1148,12 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                     ws.cell(row=row, column=col).fill = alt_fill
             row += 1
         row += 1
+
+    # ── Branches tab ────────────────────────────────────────────────────────
+    _use_sheet("Branches")
+    if not branches:
+        ws.cell(row=row, column=1, value="No branch data for this period.").font = Font(size=10, italic=True, color="6B7280")
+        row += 2
 
     # Branch Breakdown
     if branches:
@@ -1234,6 +1284,14 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     def _pct_txt(v):
         return f"{v:.1f}%" if isinstance(v, (int, float)) else "—"
 
+    # ── Discounts tab ───────────────────────────────────────────────────────
+    _use_sheet("Discounts")
+    _gmd_ok = bool(((kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}).get("available"))
+    _sd_ok = bool(((kpi.get("studded_discount") or {}) if isinstance(kpi, dict) else {}).get("available"))
+    if not (_gmd_ok or _sd_ok):
+        ws.cell(row=row, column=1, value="No discount data for this period.").font = Font(size=10, italic=True, color="6B7280")
+        row += 2
+
     try:
         gmd = (kpi.get("gold_making_discount") or {}) if isinstance(kpi, dict) else {}
         if gmd.get("available"):
@@ -1279,8 +1337,13 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     except Exception as _xs:
         logger.warning(f"export-report: excel studded discount failed: {_xs}")
 
+    # ── Walk-ins tab ────────────────────────────────────────────────────────
+    _use_sheet("Walk-ins")
     try:
         wsum = walkin_summary if (walkin_summary and walkin_summary.get("rows")) else None
+        if not wsum:
+            ws.cell(row=row, column=1, value="No walk-in data for this period / your stores.").font = Font(size=10, italic=True, color="6B7280")
+            row += 2
         if wsum:
             single = bool(wsum.get("single_day"))
             def _conv(r):
@@ -1307,6 +1370,8 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                       wi_rows, "0F766E", "F0FDFA", total_row=tot_line)
     except Exception as _xw:
         logger.warning(f"export-report: excel walk-in block failed: {_xw}")
+
+    _use_sheet("Branches")
 
     # Branch-wise Gold Purity Breakdown
     if branch_gold_purity:
@@ -1340,7 +1405,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 c7 = ws.cell(row=row, column=7, value=f"AED {_fmt(v.get('stone_profit', 0))}"); c7.border = thin_border; c7.alignment = right_align
                 c8 = ws.cell(row=row, column=8, value=f"AED {_fmt(_btp)}"); c8.border = thin_border; c8.alignment = right_align
                 c9 = ws.cell(row=row, column=9, value=_gold_gp_pct_xl(v)); c9.border = thin_border; c9.alignment = right_align
-                c9.font = Font(bold=True, color="B7791F", size=10)
+                _style_gold_gp_cell(c9, v, purity)
                 row += 1
             row += 1
 
@@ -1376,7 +1441,10 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     # Footer — v213.8 (19/05/2026): Asia/Dubai (UTC+04:00) instead of UTC
     # so timestamps match the directors' local clock in UAE.
     _dubai_label = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime('%d/%m/%Y %H:%M GST')
-    ws.cell(row=row + 1, column=1, value=f"Generated on {_dubai_label} | Nishka One").font = Font(size=8, color="94A3B8")
+    _sheet_rows[ws.title] = row
+    for _w in wb.worksheets:
+        _w.cell(row=_sheet_rows.get(_w.title, _w.max_row) + 1, column=1,
+                value=f"Generated on {_dubai_label} | Nishka One").font = Font(size=8, color="94A3B8")
 
     # ── pt.112 — Finance-friendly NUMERIC cells ─────────────────────────────
     # Convert display strings ("AED 1,234.56", "5.000 gm", "63.5%", "1,234")
@@ -1389,7 +1457,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
     _re_wt = _re.compile(r'^(-?[\d,]+(?:\.\d+)?)\s*gm$')
     _re_pct = _re.compile(r'^(-?\d+(?:\.\d+)?)\s*%$')
     _re_plain = _re.compile(r'^-?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^-?\d+(?:\.\d+)?$')
-    for _r in ws.iter_rows():
+    for _r in (c for _w in wb.worksheets for c in _w.iter_rows()):
         for _cell in _r:
             _v = _cell.value
             if not isinstance(_v, str) or not _v:
@@ -1417,20 +1485,21 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 _cell.number_format = '#,##0.###'
                 continue
 
-    # Auto-width columns
-    for col_cells in ws.columns:
-        max_len = 0
-        col_letter = col_cells[0].column_letter
-        for cell in col_cells:
-            if cell.value:
-                max_len = max(max_len, len(str(cell.value)))
-        ws.column_dimensions[col_letter].width = min(max_len + 3, 30)
+    # Auto-width columns (every tab)
+    for _w in wb.worksheets:
+        for col_cells in _w.columns:
+            max_len = 0
+            col_letter = col_cells[0].column_letter
+            for cell in col_cells:
+                if cell.value:
+                    max_len = max(max_len, len(str(cell.value)))
+            _w.column_dimensions[col_letter].width = min(max_len + 3, 30)
 
     buf = io.BytesIO()
     # Apply Nishka branding to all sheets before save
     try:
         from helpers.excel_branding import brand_all_sheets
-        brand_all_sheets(wb, title=f"Sales Report — {period_info.get('label', '')}", subtitle="Nishka Jewellery · UAE", span_cols=max(ws.max_column, 10))
+        brand_all_sheets(wb, title=f"Sales Report — {period_info.get('label', '')}", subtitle="Nishka Jewellery · UAE", span_cols=max(max(_w.max_column for _w in wb.worksheets), 10))
     except Exception:
         pass
     wb.save(buf)

@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta, timezone
+from copy import deepcopy
 from bson import ObjectId
 import uuid
 import logging
@@ -460,18 +461,25 @@ DEFAULT_GP_THRESHOLDS = {"warn_gp_pct": 60, "auto_cap_gp_pct": 85}
 
 
 async def get_gp_thresholds():
+    from helpers.gold_gp_tiers import DEFAULT_GOLD_GP_TIERS, normalize_gold_gp_tiers
     rec = await db.settings.find_one({"setting_type": "gp_thresholds"}, {"_id": 0})
     if not rec:
-        return dict(DEFAULT_GP_THRESHOLDS)
+        return {**DEFAULT_GP_THRESHOLDS, "gold_gp_tiers": deepcopy(DEFAULT_GOLD_GP_TIERS)}
+    try:
+        tiers = normalize_gold_gp_tiers(rec.get("gold_gp_tiers")) if rec.get("gold_gp_tiers") else deepcopy(DEFAULT_GOLD_GP_TIERS)
+    except ValueError:
+        tiers = deepcopy(DEFAULT_GOLD_GP_TIERS)
     return {
         "warn_gp_pct": rec.get("warn_gp_pct", DEFAULT_GP_THRESHOLDS["warn_gp_pct"]),
         "auto_cap_gp_pct": rec.get("auto_cap_gp_pct", DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"]),
+        "gold_gp_tiers": tiers,  # pt.297 — per-karat Gold GP % colour floors
     }
 
 
 class GpThresholdsUpdate(BaseModel):
     warn_gp_pct: Optional[float] = None
     auto_cap_gp_pct: Optional[float] = None
+    gold_gp_tiers: Optional[Dict[str, Dict[str, float]]] = None  # pt.297
     changed_by: Optional[str] = None
     changed_by_name: Optional[str] = None
 
@@ -486,6 +494,7 @@ async def _record_gp_audit(action: str, old: dict, new: dict, changed_by: str, c
         "changed_by_name": changed_by_name or changed_by or "Unknown",
         "warn_gp_pct": {"old": old.get("warn_gp_pct"), "new": new.get("warn_gp_pct")},
         "auto_cap_gp_pct": {"old": old.get("auto_cap_gp_pct"), "new": new.get("auto_cap_gp_pct")},
+        "gold_gp_tiers": {"old": old.get("gold_gp_tiers"), "new": new.get("gold_gp_tiers")},
         "timestamp": now.isoformat(),
         "timestamp_display": uae.strftime("%d/%m/%Y %H:%M"),
     })
@@ -493,13 +502,15 @@ async def _record_gp_audit(action: str, old: dict, new: dict, changed_by: str, c
 
 @router.get("/settings/gp-thresholds")
 async def get_gp_thresholds_settings():
+    from helpers.gold_gp_tiers import DEFAULT_GOLD_GP_TIERS
     cfg = await get_gp_thresholds()
     return {
         **cfg,
-        "defaults": DEFAULT_GP_THRESHOLDS,
+        "defaults": {**DEFAULT_GP_THRESHOLDS, "gold_gp_tiers": deepcopy(DEFAULT_GOLD_GP_TIERS)},
         "description": {
             "warn_gp_pct": "Upload warning: flag any invoice whose Profit exceeds this % of its sale.",
             "auto_cap_gp_pct": "Auto-cap: invoices whose GP exceeds this % of sale are treated as corrupt and neutralised in all GP reports.",
+            "gold_gp_tiers": "Gold GP % colour per karat: green at/above the green floor, amber at/above the amber floor, red below it (purity tables in app, PDF and Excel).",
         },
     }
 
@@ -525,7 +536,12 @@ async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
             raise HTTPException(status_code=400, detail=f"{label} must be between 1 and 100.")
     if float(warn) > float(cap):
         raise HTTPException(status_code=400, detail="Warn % cannot be greater than Auto-cap %.")
-    new_vals = {"warn_gp_pct": float(warn), "auto_cap_gp_pct": float(cap)}
+    from helpers.gold_gp_tiers import normalize_gold_gp_tiers, set_gold_gp_tiers
+    try:
+        tiers = normalize_gold_gp_tiers(update.gold_gp_tiers) if update.gold_gp_tiers is not None else cur["gold_gp_tiers"]
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    new_vals = {"warn_gp_pct": float(warn), "auto_cap_gp_pct": float(cap), "gold_gp_tiers": tiers}
     await db.settings.update_one(
         {"setting_type": "gp_thresholds"},
         {"$set": {"setting_type": "gp_thresholds", **new_vals, "updated_at": datetime.utcnow().isoformat()}},
@@ -533,10 +549,11 @@ async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
     )
     from helpers.gp_expr import set_gp_plausible_ratio
     set_gp_plausible_ratio(float(cap) / 100.0)
+    set_gold_gp_tiers(tiers)
     # Only log when a value actually changed (avoid noise from no-op saves).
-    if new_vals["warn_gp_pct"] != cur["warn_gp_pct"] or new_vals["auto_cap_gp_pct"] != cur["auto_cap_gp_pct"]:
+    if new_vals["warn_gp_pct"] != cur["warn_gp_pct"] or new_vals["auto_cap_gp_pct"] != cur["auto_cap_gp_pct"] or tiers != cur["gold_gp_tiers"]:
         await _record_gp_audit("update", cur, new_vals, update.changed_by, update.changed_by_name)
-    return {**new_vals, "message": "GP thresholds updated. Auto-cap applied live to all reports."}
+    return {**new_vals, "message": "GP thresholds updated. Auto-cap and Gold GP % colours applied live to all reports."}
 
 
 @router.post("/settings/gp-thresholds/reset")
@@ -544,10 +561,13 @@ async def reset_gp_thresholds(changed_by: str = "", changed_by_name: str = ""):
     cur = await get_gp_thresholds()
     await db.settings.delete_one({"setting_type": "gp_thresholds"})
     from helpers.gp_expr import set_gp_plausible_ratio
+    from helpers.gold_gp_tiers import DEFAULT_GOLD_GP_TIERS, set_gold_gp_tiers
     set_gp_plausible_ratio(DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"] / 100.0)
-    if cur["warn_gp_pct"] != DEFAULT_GP_THRESHOLDS["warn_gp_pct"] or cur["auto_cap_gp_pct"] != DEFAULT_GP_THRESHOLDS["auto_cap_gp_pct"]:
-        await _record_gp_audit("reset", cur, dict(DEFAULT_GP_THRESHOLDS), changed_by, changed_by_name)
-    return {**DEFAULT_GP_THRESHOLDS, "message": "GP thresholds reset to defaults."}
+    set_gold_gp_tiers(None)
+    defaults = {**DEFAULT_GP_THRESHOLDS, "gold_gp_tiers": deepcopy(DEFAULT_GOLD_GP_TIERS)}
+    if cur != defaults:
+        await _record_gp_audit("reset", cur, defaults, changed_by, changed_by_name)
+    return {**defaults, "message": "GP thresholds reset to defaults."}
 
 
 

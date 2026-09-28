@@ -6,6 +6,7 @@ from .core import *  # noqa: F401,F403
 from .core import _build_gold_making_discount, _build_studded_discount, _is_sales_target_eligible  # noqa: F401
 from helpers.incentive_exempt import get_exempt_barcodes  # noqa: E402
 from helpers.gp_expr import build_incentive_gp_expr, _exempt_cost_expr  # noqa: E402
+from helpers.gold_gp_tiers import tier_for as _gp_tier_for  # noqa: E402
 
 # --- /v2/targets (Target vs Actual) TTL cache -----------------------------
 # The YTD (month=0) roll-up for a broad scope is a heavy CPU-bound aggregation
@@ -1212,6 +1213,8 @@ async def get_dashboard_v2(
             "gp_pct": round((gp_making + gp_stone) / gp_net * 100, 2) if gp_net > 0 else 0,
             "discount_pct": round(gp_discount / gp_net * 100, 2) if gp_net > 0 else 0,
         }
+        # pt.297 — per-karat colour tier (green / amber / red) from Settings → GP Thresholds
+        gold_purity_breakdown[purity_label]["gp_tier"] = _gp_tier_for(purity_label, gold_purity_breakdown[purity_label]["gp_pct"]) if gp_net > 0 else None
 
     # pt.43 — Coins/Bars (GCGB) purity split (24K vs 22K) for the "of which
     # 24K" sub-figure under the Coins & Bars line on the Sales Dashboard.
@@ -1435,6 +1438,7 @@ async def get_dashboard_v2(
             "gp_pct": round((_bmaking + _bstone) / _bnet * 100, 2) if _bnet > 0 else 0,
             "discount_pct": round(_bdisc / _bnet * 100, 2) if _bnet > 0 else 0,
         }
+        branch_gold_purity[br][purity]["gp_tier"] = _gp_tier_for(purity, branch_gold_purity[br][purity]["gp_pct"]) if _bnet > 0 else None
 
     # Branch-wise Studded Article Breakdown
     branch_studded_articles = {}

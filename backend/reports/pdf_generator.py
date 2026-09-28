@@ -100,10 +100,9 @@ def _cross_branch_note(sp: dict, size: int = 6) -> str:
 
 
 
-def _gold_gp_pct(v: dict) -> str:
-    """pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales, as text."""
+def _gold_gp_pct_value(v: dict):
     if not isinstance(v, dict):
-        return "—"
+        return None
     p = v.get("gp_pct")
     if p is None:
         net = v.get("net_amount") or 0
@@ -111,7 +110,37 @@ def _gold_gp_pct(v: dict) -> str:
         if tp is None:
             tp = (v.get("making_profit") or 0) + (v.get("stone_profit") or 0)
         p = (tp / net * 100) if net > 0 else 0
-    return f"{p:.1f}%"
+    return p
+
+
+def _gold_gp_tier_legend() -> str:
+    """One-line legend for the Gold GP % colours (per-karat floors from Settings)."""
+    from helpers.gold_gp_tiers import get_gold_gp_tiers
+    tiers = get_gold_gp_tiers()
+    order = sorted(tiers, key=lambda k: -int(k[:-1]) if k[:-1].isdigit() else 0)
+    parts = [f"{k} <font color='#15803D'>&gt;= {tiers[k]['green']:g}%</font> / <font color='#B45309'>&gt;= {tiers[k]['amber']:g}%</font>" for k in order]
+    return "Gold GP % colour (green / amber, red below amber): " + " · ".join(parts)
+
+
+def _gold_gp_pct(v: dict, purity: str = None, size: int = 8):
+    """pt.296/297 — Gold GP % = (Making GP + Stone GP) / Net Sales, coloured
+    green / amber / red per karat (Settings → GP Thresholds → Gold GP % tiers)."""
+    from reportlab.lib import colors
+    from reportlab.platypus import Paragraph
+    from reportlab.lib.styles import ParagraphStyle
+    from helpers.gold_gp_tiers import tier_for, tier_colors
+    p = _gold_gp_pct_value(v)
+    if p is None:
+        return "—"
+    tier = (v.get("gp_tier") if isinstance(v, dict) else None) or tier_for(purity, p)
+    tc = tier_colors(tier)
+    style = ParagraphStyle(
+        f"GoldGp{size}{tier or 'n'}", fontSize=size, leading=size + 2, alignment=2,
+        fontName="Helvetica-Bold" if tc else "Helvetica",
+        textColor=colors.HexColor("#" + tc["hex"]) if tc else colors.HexColor("#111827"),
+        backColor=colors.HexColor("#" + tc["fill"]) if tc else None,
+    )
+    return Paragraph(f"{p:.1f}%", style)
 
 
 def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None):
@@ -2138,7 +2167,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         purity, _dh_cell(v.get('net_amount', 0), size=7), f"{v.get('gross_wt', 0):,.3f}",
                         str(v.get("bills", 0)), f"{pct:.1f}%",
                         _dh_cell(v.get('making_profit', 0), size=7), _dh_cell(v.get('stone_profit', 0), size=7), _dh_cell(_btp, size=7),
-                        _gold_gp_pct(v),
+                        _gold_gp_pct(v, purity, size=7),
                     ])
                 if len(br_gold_data) > 1:
                     t_bgp_top = Table(br_gold_data, colWidths=[34, 62, 46, 26, 30, 58, 54, 58, 44], repeatRows=1)
@@ -2281,7 +2310,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _dh_cell(v.get('stone_profit', 0)),
                 _dh_cell(_tp),
                 f"{v.get('making_profit_pct', 0):.1f}%",
-                _gold_gp_pct(v),
+                _gold_gp_pct(v, purity, size=8),
                 _dh_cell(v.get('discount', 0)),
                 f"{v.get('discount_pct', 0):.1f}%",
             ])
@@ -2298,6 +2327,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
         elements.append(t3)
+        elements.append(Paragraph(_gold_gp_tier_legend(), ParagraphStyle(
+            "GoldGpLegend", parent=styles["Normal"], fontSize=6.5, leading=8, textColor=colors.HexColor("#6B7280"))))
         elements.append(Spacer(1, 10))
 
     # Studded Article Breakdown — v210 (15/05/2026) restructured columns

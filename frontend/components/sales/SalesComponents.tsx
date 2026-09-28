@@ -8,6 +8,13 @@ import { s } from './sales.styles';
 import { formatNum, DhValue } from './salesShared';
 
 // Purity Table Component — renders a clean table for karat-level or article-level profit/discount data
+// pt.297 — Gold GP % colour tiers (green / amber / red per karat, from Settings → GP Thresholds)
+export const GOLD_GP_TIER_COLORS: Record<string, { text: string; bg: string }> = {
+  green: { text: '#15803D', bg: '#DCFCE7' },
+  amber: { text: '#B45309', bg: '#FEF3C7' },
+  red:   { text: '#B91C1C', bg: '#FEE2E2' },
+};
+
 function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
   if (!data || data.length === 0) return null;
   const isGold = tableType === 'gold';
@@ -107,7 +114,17 @@ function PurityTable({tableType, data}: {tableType: string; data: any[]}) {
             </View>
           )}
           <Text style={{flex:1.2, fontSize:10, fontWeight:'500', color:'#6B7280', textAlign:'right'}}>{isGold ? `${(row.making_pct || 0).toFixed(1)}%` : ''}</Text>
-          {isGold && <Text style={{flex:1.2, fontSize:10, fontWeight:'700', color:'#B7791F', textAlign:'right'}} testID={`gold-gp-pct-${row.purity}`} data-testid={`gold-gp-pct-${row.purity}`}>{`${(row.gp_pct || 0).toFixed(1)}%`}</Text>}
+          {isGold && (
+            <View style={{flex:1.2, alignItems:'flex-end'}}>
+              <Text
+                style={{fontSize:10, fontWeight:'700', textAlign:'right', paddingHorizontal:5, paddingVertical:1, borderRadius:4,
+                  color: GOLD_GP_TIER_COLORS[row.gp_tier as string]?.text || '#B7791F',
+                  backgroundColor: GOLD_GP_TIER_COLORS[row.gp_tier as string]?.bg || 'transparent'}}
+                testID={`gold-gp-pct-${row.purity}`} data-testid={`gold-gp-pct-${row.purity}`}
+                {...({ dataSet: { tier: row.gp_tier || 'none' } } as any)}
+              >{`${(row.gp_pct || 0).toFixed(1)}%`}</Text>
+            </View>
+          )}
           <DhValue value={`AED ${formatNum(row.discount)}`} style={{flex:1.5, fontSize:11, fontWeight:'600', color:'#DC2626', textAlign:'right'}} />
           <Text style={{flex:1, fontSize:10, fontWeight:'500', color:'#DC2626', textAlign:'right'}}>{(row.discount_pct || 0).toFixed(1)}%</Text>
         </View>
