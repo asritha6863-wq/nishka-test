@@ -9,7 +9,6 @@ from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field
 import asyncio
-import io
 import uuid
 import logging
 
@@ -69,227 +68,67 @@ async def build_pdf_for_job(job: dict):
     """Build the Sales Report PDF for a job dict; returns (pdf_bytes, period_info).
 
     job keys: period ('custom'|'month'|'year'), year, month, from_date, to_date,
-    label, branches (post-fetch branch filter). Reused by the on-demand scheduled
-    reports AND the Email-Settings 'sales_report' daily job."""
+    label, branches (branch scope). Reused by the on-demand scheduled reports,
+    the Email-Settings 'sales_report' daily job AND the WhatsApp Daily Sales report.
+
+    pt.298 (user request) — the WhatsApp / e-mail Daily Sales PDF must be THE SAME
+    report the app produces from Sales & Turnover → Download PDF. Both now go
+    through `routes.sales_dashboard.exports.build_export_direct` (the exact code
+    path behind `/v2/export-report-direct`): same sections (Targets DTD/MTD/YTD,
+    Branch-wise Performance, Gold Making / Studded Discount, Walk-ins, salesperson
+    & category DTD/MTD/YTD, slow-pace bottom-5, purity tables, achievement
+    trend, Promotion Expense …), same maths, same layout. Only differences: the
+    cover label ("Daily Sales · <scope> · DD/MM/YYYY") and — for store-scoped
+    sends — no whole-company benchmark overlay on the cover trend."""
     # Resolve a sender identity — pick a superadmin for role-based data access
     sa = await db.users.find_one({"role": "superadmin"}, {"_id": 0, "employee_id": 1})
     sender_emp_id = (sa or {}).get("employee_id") or "superadmin"
 
-    # Call the dashboard function directly to get aggregated data
-    from routes.sales_dashboard import get_dashboard_v2, _generate_pdf
+    from routes.sales_dashboard.exports import build_export_direct
 
-    # Branch scope (from the job). When the job carries a branch filter we
-    # pass it STRAIGHT INTO the dashboard so the ENTIRE kpi payload — the
-    # headline KPIs AND the Gold Making Discount per-branch block — is
-    # scoped to those branches. Previously the dashboard was fetched with
-    # branch=None (whole company) and only a handful of top-level fields
-    # were post-filtered, so a store director's report leaked the
-    # company-wide KPI headline + a 5-branch Gold Making Discount table
-    # (bug: "store director sunand 152 seeing all branch sales in the pdf").
-    want_branches = set((b or "").upper() for b in (job.get("branches") or []) if b)
-    _branch_arg = ",".join(sorted(want_branches)) if want_branches else None
+    want_branches = sorted({(b or "").upper() for b in (job.get("branches") or []) if b})
+    period = job.get("period", "year")
+    from_date = job.get("from_date") if period == "custom" else None
+    to_date = job.get("to_date") if period == "custom" else None
+    if period == "custom" and from_date:
+        year = int(from_date[:4])
+        month = int(from_date[5:7])
+    elif period == "month":
+        year = int(job.get("year") or datetime.now(timezone.utc).year)
+        month = int(job.get("month") or 0)
+    else:
+        year = int(job.get("year") or datetime.now(timezone.utc).year)
+        month = 0
 
-    dash = await get_dashboard_v2(
+    pdf_bytes, _media, _filename = await build_export_direct(
         employee_id=sender_emp_id,
-        period=job.get("period", "year"),
-        year=job.get("year"),
-        month=job.get("month"),
-        from_date=job.get("from_date"),
-        to_date=job.get("to_date"),
-        branch=_branch_arg,
+        format="pdf",
+        year=year,
+        month=month,
+        branches=",".join(want_branches) if want_branches else None,
         article_type=None,
+        lite=False,
+        from_date=from_date,
+        to_date=to_date,
+        label_override=job.get("label"),
+        benchmark_overlay=False,
     )
 
-    # Post-fetch branch filter — now defensive/no-op (the dashboard is
-    # already DB-scoped above) but kept as a belt-and-braces guard.
-    branch_breakdown = dash.get("branch_breakdown", []) or []
-    salespeople = dash.get("salespeople", []) or []
-    branch_gold_purity = dash.get("branch_gold_purity", {}) or {}
-    branch_studded_articles = dash.get("branch_studded_articles", {}) or {}
-
-    if want_branches:
-        branch_breakdown = [b for b in branch_breakdown if (b.get("branch") or "").upper() in want_branches]
-        salespeople = [sp for sp in salespeople if (sp.get("branch") or "").upper() in want_branches]
-        branch_gold_purity = {k: v for k, v in branch_gold_purity.items() if (k or "").upper() in want_branches}
-        branch_studded_articles = {k: v for k, v in branch_studded_articles.items() if (k or "").upper() in want_branches}
-
-    # Build period_info for the PDF header (mirrors frontend payload)
-    period_label = job.get("label") or str(job.get("year") or dash.get("date_from", "")[:4])
-    # For "year" period, clamp date_to correctly:
-    #  - Past year (e.g. 2025 when current year is 2026): show up to 31/12 of that year
-    #  - Current year (YTD): show up to min(last_data_date, 31/12 of current year)
-    eff_date_to = dash.get("date_to")
-    if job.get("period", "year") == "year":
-        try:
-            sel_year = int(job.get("year") or (dash.get("date_from", "")[:4] or datetime.now(timezone.utc).year))
-            current_year = datetime.now(timezone.utc).year
-            year_end = f"{sel_year:04d}-12-31"
-            last_dd = dash.get("last_data_date") or ""
-            if sel_year < current_year:
-                # Past year — always show through 31/12 of that year
-                eff_date_to = year_end
-            else:
-                # Current/future year — cap at last data date, but no further than year-end
-                if last_dd and last_dd <= year_end:
-                    eff_date_to = last_dd
-                else:
-                    eff_date_to = year_end if not last_dd else min(last_dd, year_end)
-        except Exception:
-            pass
+    # period_info for the e-mail subject / body (mirrors the PDF cover)
+    if period == "custom":
+        d_from, d_to = from_date or "", to_date or ""
+    elif period == "month" and month:
+        import calendar as _cal
+        d_from, d_to = f"{year:04d}-{month:02d}-01", f"{year:04d}-{month:02d}-{_cal.monthrange(year, month)[1]:02d}"
+    else:
+        d_from, d_to = f"{year:04d}-01-01", f"{year:04d}-12-31"
     period_info = {
-        "period": job.get("period", "year"),
-        "label": period_label,
-        "date_from": dash.get("date_from"),
-        "date_to": eff_date_to,
-        "last_data_date": dash.get("last_data_date"),
-        "branches_selected": list(want_branches) if want_branches else [b.get("branch", "") for b in branch_breakdown],
+        "period": period,
+        "label": job.get("label") or (f"{year}" if period == "year" else ""),
+        "date_from": d_from,
+        "date_to": d_to,
+        "branches_selected": list(want_branches),
     }
-
-    # Build name -> emp_id map (same logic as export endpoint)
-    name_to_code = {}
-    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1}):
-        eid = u.get("employee_id", "")
-        if not eid:
-            continue
-        n = (u.get("name") or "").strip().upper()
-        if n:
-            name_to_code[n] = eid
-        fn = (u.get("first_name") or "").strip().upper()
-        ln = (u.get("last_name") or "").strip().upper()
-        if fn and ln:
-            name_to_code.setdefault(f"{fn} {ln}", eid)
-        if fn:
-            name_to_code.setdefault(fn, eid)
-
-    # Also map SALES-DATA names → employee code via the robust resolver
-    # (exact + admin alias + safe auto-match) so the daily report shows a code
-    # even when the POS sales name differs from the employee name (e.g.
-    # "BIBIN BABU" → "BIPIN BIPIN" / 168). Mirrors the manual export endpoint;
-    # without this the daily PDF showed "-" for auto-matchable salespeople.
-    try:
-        from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
-        _sales_names = await db.sales_invoices.distinct("sales_person")
-        _resolved = await resolve_salesperson_codes(db, [s for s in _sales_names if s and str(s).strip()])
-        for _sp, _info in _resolved.items():
-            if _info.get("code"):
-                name_to_code[normalize_person_name(_sp)] = _info["code"]
-                name_to_code[str(_sp).strip().upper()] = _info["code"]
-    except Exception as _e:
-        logger.warning(f"[sales-report] salesperson resolver failed: {_e}")
-
-    # Build monthly trend (last 6 months)
-    monthly_trend = []
-    try:
-        from datetime import date as _date
-        from routes.sales_dashboard import get_all_variants as _gav
-        end_s = period_info.get("date_to") or ""
-        if end_s and len(end_s) >= 7:
-            y, m = int(end_s[0:4]), int(end_s[5:7])
-        else:
-            t = _date.today()
-            y, m = t.year, t.month
-        months = []
-        yy, mm = y, m
-        for _ in range(6):
-            months.append((yy, mm))
-            mm -= 1
-            if mm == 0:
-                mm = 12
-                yy -= 1
-        months.reverse()
-        from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}-01"
-        to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}-31"
-        # v213.38 (20/05/2026): same trend-respects-branch-filter fix as
-        # the on-demand /v2/export-report endpoint. Without this the
-        # scheduled email report for a HAMDAN director still carried the
-        # whole-group sparkline.
-        trend_match: dict = {"date": {"$gte": from_prefix, "$lte": to_prefix}}
-        if want_branches:
-            expanded_b: set = set()
-            for bn in want_branches:
-                if not bn:
-                    continue
-                expanded_b.update(_gav(str(bn).strip().upper()))
-            if expanded_b:
-                trend_match["branch"] = {"$in": list(expanded_b)}
-        pipeline = [
-            {"$match": trend_match},
-            {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
-        ]
-        agg = {}
-        async for row in db["sales_invoices"].aggregate(pipeline):
-            agg[row["_id"]] = row.get("total", 0) or 0
-        for (yy, mm) in months:
-            key = f"{yy:04d}-{mm:02d}"
-            monthly_trend.append({"label": _date(yy, mm, 1).strftime("%b %y"), "value": float(agg.get(key, 0) or 0)})
-    except Exception as _te:
-        logger.warning(f"scheduled report monthly trend failed: {_te}")
-
-    # pt.31 — Promotion Expense (zero-making) summary incl. GROSS WEIGHT so the
-    # printed report shows the grams given away on promo offers. Scoped to the
-    # same period + branch filter as the report; None (section omitted) on error.
-    promo_summary = None
-    try:
-        from routes.incentive_exemptions import build_promo_summary_for_pdf
-        promo_summary = await build_promo_summary_for_pdf(
-            sender_emp_id,
-            year=job.get("year"),
-            month=job.get("month"),
-            date_from=job.get("from_date"),
-            date_to=job.get("to_date"),
-            branch=(",".join(want_branches) if want_branches else None),
-        )
-    except Exception as _pe:
-        logger.warning(f"[sales-report] promo-expense summary failed: {_pe}")
-
-    # 4-week Making % trend per branch — powers the sparkline in the Gold
-    # Making Discount per-branch table's "4-Wk Trend" column. Mirrors the
-    # on-demand export path (exports.py); without this the daily report's
-    # "4-Wk Trend" column rendered empty for every branch.
-    try:
-        from routes.sales_dashboard import _gmd_making_pct_4w_trend
-        _trend_branches = sorted(want_branches) if want_branches else None
-        _trend_map = await _gmd_making_pct_4w_trend(
-            end_date=(period_info.get("date_to") or ""),
-            allowed_branches=_trend_branches,
-        )
-        _gmd_block = (dash.get("kpi") or {}).get("gold_making_discount") or {}
-        for _br_row in (_gmd_block.get("by_branch") or []):
-            _bname = (_br_row.get("branch") or "").upper().strip()
-            _br_row["making_pct_4w"] = _trend_map.get(_bname, [])
-    except Exception as _trd:
-        logger.warning(f"[sales-report] making-pct 4w trend failed (non-fatal): {_trd}")
-
-    # pt.294 — store-wise Walk-ins vs Bills block (same maths as the Walk-in Tracker),
-    # scoped to the report's period + branches; None → section omitted.
-    walkin_summary = None
-    try:
-        from routes.walk_ins import build_walkin_summary_for_pdf
-        walkin_summary = await build_walkin_summary_for_pdf(
-            period_info.get("date_from") or "", period_info.get("date_to") or "",
-            sorted(want_branches) if want_branches else None)
-    except Exception as _we:
-        logger.warning(f"[sales-report] walk-in block failed (non-fatal): {_we}")
-
-    # Generate the PDF (reportlab render is CPU-bound → run off the event loop
-    # so a report send never freezes other requests). pt.192
-    resp = await asyncio.to_thread(
-        _generate_pdf,
-        dash.get("kpi", {}),
-        period_info,
-        branch_breakdown,
-        salespeople,
-        branch_gold_purity,
-        branch_studded_articles,
-        name_to_code,
-        monthly_trend,
-        promo_expense=promo_summary,
-        walkin_summary=walkin_summary,
-    )
-    buf = io.BytesIO()
-    async for chunk in resp.body_iterator:
-        buf.write(chunk if isinstance(chunk, bytes) else chunk.encode())
-    pdf_bytes = buf.getvalue()
     return pdf_bytes, period_info
 
 

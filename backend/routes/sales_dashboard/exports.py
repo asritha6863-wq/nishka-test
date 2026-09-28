@@ -1790,6 +1790,58 @@ async def export_sales_report_direct(
                 },
             )
 
+    content_bytes, media_type, filename = await build_export_direct(
+        employee_id=employee_id, format=format, year=year, month=month,
+        branches=branches, article_type=article_type, lite=lite,
+        from_date=from_date, to_date=to_date,
+    )
+    # Cache the produced bytes so the next click on the same URL within
+    # 5 min is instant (no aggregation, no PDF gen). Only cache reasonably-
+    # sized files (<5 MB) — guards against surprise giant PDFs eating the
+    # cache budget.
+    if len(content_bytes) <= 5 * 1024 * 1024:
+        cache_set(cache_key, (content_bytes, media_type, filename))
+    import io as _io_fresh
+    return StreamingResponse(
+        _io_fresh.BytesIO(content_bytes),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Cache": "MISS",
+        },
+    )
+
+
+async def build_export_direct(
+    employee_id: str,
+    format: str = "pdf",
+    year: int = None,
+    month: int = 0,
+    branches: Optional[str] = None,
+    article_type: Optional[str] = None,
+    lite: bool = False,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    label_override: Optional[str] = None,
+    benchmark_overlay: bool = True,
+) -> tuple:
+    """pt.298 — THE single Sales Report builder. Returns (bytes, media_type, filename).
+
+    Used by `/v2/export-report-direct` (the app's Download PDF / Excel in the
+    Sales & Turnover breakdown) AND by `scheduled_reports.build_pdf_for_job`
+    (WhatsApp / e-mail Daily Sales report) so both produce the SAME report —
+    same sections, same maths — for the same period + branch scope.
+
+    `label_override`  — cover label (scheduled jobs pass "Daily Sales · <scope> · DD/MM/YYYY").
+    `benchmark_overlay` — False for scheduled store-scoped sends so a store
+    director's PDF never carries the whole-company trend overlay."""
+    import gc as _gc
+    if year is None:
+        _anchor = (to_date or from_date or "")[:4]
+        from datetime import date as _d0
+        year = int(_anchor) if _anchor.isdigit() else _d0.today().year
+    month = month or 0
+
     # 1. Resolve the period — same chain the mobile uses.
     #    When the caller passes from_date+to_date we use period=custom so the
     #    underlying aggregation only loads invoices for that range. This
@@ -1914,7 +1966,7 @@ async def export_sales_report_direct(
             # PDF/Excel cover renders "<Label> (DD/MM/YYYY to DD/MM/YYYY)"
             # in every mode (custom/month/year). Current periods clamp to
             # last_data_date — historical periods use calendar end-dates.
-            "label": _period_label,
+            "label": label_override or _period_label,
             "date_from": _period_from,
             "date_to": _period_to,
             "last_data_date": _last_dd,
@@ -1927,7 +1979,7 @@ async def export_sales_report_direct(
             # We cannot just count `branches_selected` because Director 098
             # (role-scope = HAMDAN only) always has 1 branch in that list,
             # which would falsely flag every export as filtered.
-            "user_filter_active": bool(branch_list) or bool(article_list),
+            "user_filter_active": (bool(branch_list) or bool(article_list)) and benchmark_overlay,
             # v213.40 (20/05/2026): partial-month detection. True when the
             # selected range falls entirely WITHIN a single calendar month
             # AND doesn't start on the 1st (i.e., the user picked a
@@ -1949,7 +2001,6 @@ async def export_sales_report_direct(
     # Free the dashboard_resp reference before PDF gen — every byte counts
     # on the 512 MB Render instance.
     dashboard_resp = None
-    import gc as _gc
     _gc.collect()
 
     # 4. Delegate to the existing sync export. It runs CPU-bound work in a
@@ -1958,43 +2009,22 @@ async def export_sales_report_direct(
         resp = await export_sales_report(
             employee_id=employee_id, format=format, lite=lite, body=body,
         )
-        # Cache the produced bytes so the next click on the same URL within
-        # 5 min is instant (no aggregation, no PDF gen). We have to drain
-        # the StreamingResponse body before we can both cache and return it.
-        try:
-            chunks = []
-            async for chunk in resp.body_iterator:
-                chunks.append(
-                    chunk if isinstance(chunk, (bytes, bytearray)) else chunk.encode("utf-8")
-                )
-            content_bytes = b"".join(chunks)
-            chunks = None
-            media_type = resp.media_type or (
-                "application/pdf" if format == "pdf"
-                else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        chunks = []
+        async for chunk in resp.body_iterator:
+            chunks.append(
+                chunk if isinstance(chunk, (bytes, bytearray)) else chunk.encode("utf-8")
             )
-            # Pull the filename out of Content-Disposition for the cache+next-serve.
-            disp = resp.headers.get("content-disposition", "")
-            import re as _re
-            m = _re.search(r'filename="([^"]+)"', disp)
-            filename = m.group(1) if m else f"report.{format}"
-            # Only cache reasonably-sized files (<5 MB) — guards against
-            # surprise giant PDFs eating the cache budget.
-            if len(content_bytes) <= 5 * 1024 * 1024:
-                cache_set(cache_key, (content_bytes, media_type, filename))
-            import io as _io_fresh
-            return StreamingResponse(
-                _io_fresh.BytesIO(content_bytes),
-                media_type=media_type,
-                headers={
-                    "Content-Disposition": f'attachment; filename="{filename}"',
-                    "X-Cache": "MISS",
-                },
-            )
-        except Exception:
-            # If anything goes wrong during cache capture, fall back to the
-            # original response — never break the download path.
-            return resp
+        content_bytes = b"".join(chunks)
+        chunks = None
+        media_type = resp.media_type or (
+            "application/pdf" if format == "pdf"
+            else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        disp = resp.headers.get("content-disposition", "")
+        import re as _re
+        m = _re.search(r'filename="([^"]+)"', disp)
+        filename = m.group(1) if m else f"report.{format}"
+        return content_bytes, media_type, filename
     finally:
         # Drop large local refs ASAP so the next request doesn't OOM.
         body = None
