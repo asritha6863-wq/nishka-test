@@ -697,6 +697,15 @@ async def _deferred_boot():
         except Exception as _he:
             logger.warning(f"Data hygiene skipped: {_he}")
 
+        # pt.301 — strip category-label "group" lines from stored daily stock snapshots (idempotent)
+        try:
+            from routes.sales_dashboard.stock_turn import purge_group_rows_from_snapshots
+            _pg = await purge_group_rows_from_snapshots()
+            if _pg.get("snapshots_fixed"):
+                logger.info(f"[stock-hygiene] {_pg}")
+        except Exception as _pge:
+            logger.warning(f"Stock group-row purge skipped: {_pge}")
+
         logger.info("[boot] deferred startup chores complete")
     except Exception as e:
         logger.error(f"[boot] deferred startup failed: {e}")

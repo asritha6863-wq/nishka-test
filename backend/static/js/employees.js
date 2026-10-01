@@ -795,9 +795,44 @@ async function viewEmployee(eid) {
       ['Password Changed', u.password_changed_at ? fmtDateTimeGST(u.password_changed_at) : 'Never'],
     ]);
 
+    // pt.301 — Name History (Rename Guard log) — filled in asynchronously
+    html += '<div style="margin-bottom:24px" data-testid="emp-name-history"><h4 style="color:#C04365;margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.5px;border-bottom:2px solid #F8E8EC;padding-bottom:6px">Name History</h4>';
+    html += '<div id="emp-name-history-body" style="font-size:13px;color:#6B7280">Loading…</div></div>';
+
     html += '</div></div></div>';
     document.getElementById('employee-modal-area').innerHTML = html;
+    _loadNameHistory(u.employee_id, u.name);
   } catch(e) { alert('Error loading profile: '+e.message); }
+}
+
+async function _loadNameHistory(eid, currentName) {
+  const box = document.getElementById('emp-name-history-body');
+  if(!box) return;
+  try {
+    const r = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/rename-history');
+    if(!r.ok) { box.innerHTML = '<span style="color:#9CA3AF">Not available</span>'; return; }
+    const d = await r.json();
+    const hist = d.history || [];
+    if(!hist.length) {
+      box.innerHTML = '<div style="padding:8px 0;color:#6B7280">No name changes recorded — <b style="color:#1F2937">'+_empEsc(currentName)+'</b> since '+(d.created_at ? fmtDate(d.created_at) : 'creation')+'.</div>';
+      return;
+    }
+    let h = '<div style="display:flex;flex-direction:column;gap:8px">';
+    hist.forEach(function(x){
+      const when = x.at ? (window.fmtDateTimeGST ? fmtDateTimeGST(x.at) : x.at) : '—';
+      const who = x.source === 'inferred' ? '<span style="color:#9CA3AF">recorded from Salesperson Linking snapshot</span>' : ('by <b>'+_empEsc(x.by_name || x.by || 'system')+'</b>');
+      const bits = [];
+      if(x.alias_pinned) bits.push('old spelling kept as alias');
+      if(x.linked_bills) bits.push(x.linked_bills.toLocaleString()+' bills stayed linked');
+      if(x.target_months && x.target_months.length) bits.push('targets for '+x.target_months.length+' month(s) kept');
+      h += '<div data-testid="emp-name-history-row" style="display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid #F3F4F6;border-radius:8px;background:'+(x.source==='inferred'?'#FAFAFA':'#FFF7F9')+'">';
+      h += '<div style="min-width:150px;font-size:12px;color:#6B7280">'+when+'</div>';
+      h += '<div style="flex:1"><div style="font-size:14px;color:#1F2937"><span style="text-decoration:line-through;color:#9CA3AF">'+_empEsc(x.old_name)+'</span> &nbsp;→&nbsp; <b>'+_empEsc(x.new_name)+'</b></div>';
+      h += '<div style="font-size:12px;color:#6B7280;margin-top:3px">'+who+(bits.length?' · '+bits.join(' · '):'')+'</div></div></div>';
+    });
+    h += '</div>';
+    box.innerHTML = h;
+  } catch(e) { box.innerHTML = '<span style="color:#9CA3AF">Not available</span>'; }
 }
 
 function showCreateEmployeeForm() {

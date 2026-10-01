@@ -315,6 +315,51 @@ _OLD_MONGO_REGEX = r"\bOLD\b"            # PCRE word-boundary, used in $regexMat
 PLATINUM_LABEL = _cat_label("PTJW")     # "PLATINUM JEWELLERY"
 
 
+# pt.301 — a per-item stock report sometimes carries a GROUP / sub-total line whose
+# "product" is just the category label ("UNCUT JEWELLERY", "DIAMOND JEWELLERY" …).
+# It has no karat → it landed in the OTHER purity bucket and double-counted the
+# category's stock (user: "OTHER is simply adding up in the above category").
+_GROUP_ROW_RE = _re.compile(
+    r"^(UNCUT|DIAMOND|PRECIOUS(\s+STONE)?|PLATINUM|GOLD|SILVER|STUDDED|POLKI|KUNDAN)"
+    r"(\s+(DIAMOND|STONE))?(\s+(JEWELLERY|JEWELRY|JEWELS|ORNAMENTS|TOTAL))?$"
+)
+
+
+def _is_group_total_row(name) -> bool:
+    n = _re.sub(r"\s+", " ", (name or "").strip().upper())
+    return bool(n) and bool(_GROUP_ROW_RE.match(n))
+
+
+async def purge_group_rows_from_snapshots() -> dict:
+    """pt.301 — one-off / idempotent hygiene: strip category-label lines (see
+    `_is_group_total_row`) out of every stored daily stock snapshot and correct the
+    document totals they inflated. Safe to run on every boot (no-op once clean)."""
+    fixed = 0
+    removed = 0
+    async for d in db[DAILY_STOCK_COL].find({"products.0": {"$exists": True}},
+                                            {"_id": 1, "products": 1, "gross_wt": 1, "net_wt": 1, "qty": 1, "lines": 1, "purchase_amount": 1}):
+        prods = d.get("products") or []
+        bad = [p for p in prods if _is_group_total_row(p.get("product"))]
+        if not bad:
+            continue
+        keep = [p for p in prods if not _is_group_total_row(p.get("product"))]
+        upd = {
+            "products": keep,
+            "gross_wt": round(float(d.get("gross_wt") or 0) - sum(float(p.get("gross_wt") or 0) for p in bad), 3),
+            "net_wt": round(float(d.get("net_wt") or 0) - sum(float(p.get("net_wt") or 0) for p in bad), 3),
+            "qty": round(float(d.get("qty") or 0) - sum(float(p.get("qty") or 0) for p in bad), 2),
+            "purchase_amount": round(float(d.get("purchase_amount") or 0) - sum(float(p.get("purchase_amount") or 0) for p in bad), 3),
+            "lines": max(int(d.get("lines") or 0) - len(bad), len(keep)),
+            "group_rows_purged": [p.get("product") for p in bad],
+        }
+        await db[DAILY_STOCK_COL].update_one({"_id": d["_id"]}, {"$set": upd})
+        fixed += 1
+        removed += len(bad)
+    if fixed:
+        _snapshot_clear()
+    return {"snapshots_fixed": fixed, "group_rows_removed": removed}
+
+
 def _is_old_jewellery(name) -> bool:
     return bool(_OLD_WORD_RE.search((name or "").upper()))
 
@@ -858,6 +903,11 @@ async def get_stock_turn_report(
             if not pname:
                 continue
             if _is_old_jewellery(pname):        # pt.194 — old pieces kept OUT of velocity + totals
+                continue
+            if _is_group_total_row(pname):      # pt.301 — category label line: never a product, never in totals
+                ct["gwt"] -= float(p.get("gross_wt") or 0)
+                ct["qty"] -= float(p.get("qty") or 0)
+                ct["pur"] -= float(p.get("purchase_amount") or 0)
                 continue
             e = daily_prod.setdefault((b_, cat_, pname.upper()), {
                 "gwt": 0.0, "qty": 0.0, "carat": 0.0, "pur": 0.0,
@@ -2836,6 +2886,7 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
         target_codes = STUDDED_CODES
     acc: Dict[str, dict] = {}
     unmapped: Dict[str, int] = {}
+    group_rows: Dict[str, int] = {}
     rows_used = 0
     for row in data_rows:
         prod = str(row[i_prod]).strip() if (i_prod is not None and i_prod < len(row) and row[i_prod] not in (None, "")) else ""
@@ -2843,6 +2894,10 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
         pur, gwt, nwt, qty = _cell_float(row, i_pur), _cell_float(row, i_gwt), _cell_float(row, i_nwt), _cell_float(row, i_qty)
         if not code_raw and not prod:
             continue  # totals / blank row
+        if _is_group_total_row(prod):
+            # pt.301 — category label line (e.g. "UNCUT JEWELLERY"), not an item.
+            group_rows[prod.upper()] = group_rows.get(prod.upper(), 0) + 1
+            continue
         code = code_raw if code_raw in DAILY_STOCK_CODES else _infer_stock_code(prod)
         # Capture only the detected flavour's family. For a studded file this
         # skips any stray GJW/GCGB (gold arrives via the Stock Summary Report);
@@ -2860,6 +2915,9 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
         # per-product detail (Diamond carats come from the 'Diamond Ct' column)
         _add_product(a, prod, gwt, nwt, qty, pur, _cell_float(row, i_dct) if code == "DJW" else 0.0)
         rows_used += 1
+    for _lbl, _n in group_rows.items():
+        # surfaced to the uploader as a skipped "group line" (not an item row)
+        unmapped[f"GROUP LINE: {_lbl}"] = unmapped.get(f"GROUP LINE: {_lbl}", 0) + _n
     return acc, unmapped, rows_used
 
 
@@ -2933,6 +2991,8 @@ def _parse_gold_summary_rows(ws, header_idx: int, headers: List[str]):
             current = None
             continue
         # per-product row inside a Gold section — capture its Closing figures
+        if _is_group_total_row(cell):     # pt.301 — category label line, not an item
+            continue
         if current in GOLD_CODES:
             a = acc.setdefault(current, {"purchase_amount": 0.0, "gross_wt": 0.0, "net_wt": 0.0, "qty": 0.0, "lines": 0})
             _add_product(a, cell, _cell_float(row, i_cgwt), _cell_float(row, i_cnwt), _cell_float(row, i_cpcs), 0.0, 0.0)

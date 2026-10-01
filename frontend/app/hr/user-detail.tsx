@@ -317,6 +317,17 @@ export default function UserDetailPage() {
   // pt.288 — full record only for the profile allow-list (007, JIJI 110, SuperAdmin) or the person themself.
   const fullAccess = canViewFullProfiles(user, employeeId);
   const restricted = !fullAccess || !!(userDetails as any)?.restricted;
+
+  // pt.301 — Name History (Rename Guard log): past official names + when / who changed them
+  const [nameHistory, setNameHistory] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!employeeId || restricted) { setNameHistory(null); return; }
+    let alive = true;
+    api.get(`/employees/${employeeId}/rename-history`)
+      .then(r => { if (alive) setNameHistory(r.data?.history || []); })
+      .catch(() => { if (alive) setNameHistory([]); });
+    return () => { alive = false; };
+  }, [employeeId, restricted, userDetails?.name]);
   const [msgTo, setMsgTo] = useState<{ employee_id: string; name?: string; designation?: string } | null>(null);
   const canEditUser = fullAccess && (user?.role === 'superadmin' || hasPermission('user_management', 'update') || hasPermission('employees', 'update'));
   
@@ -597,6 +608,32 @@ export default function UserDetailPage() {
             {renderField('Visa Expiry', formatDate(userDetails.visa_expiry),
               getExpiryStatus(userDetails.visa_expiry) || undefined)}
           </>
+        ))}
+
+        {/* pt.301 — Name History (Rename Guard) */}
+        {!restricted && nameHistory !== null && renderSection('Name History', 'time-outline', (
+          <View testID="emp-name-history" {...({ dataSet: { testid: 'emp-name-history' } } as any)}>
+            {nameHistory.length === 0 ? (
+              <Text style={{ fontSize: 13, color: Colors.textSecondary, paddingVertical: 6 }}>
+                No name changes recorded — <Text style={{ fontWeight: '700', color: Colors.textPrimary }}>{userDetails.name}</Text> since {formatDate((userDetails as any).created_at) || 'creation'}.
+              </Text>
+            ) : nameHistory.map((h: any, i: number) => (
+              <View key={i} testID={`emp-name-history-row-${i}`} style={{ paddingVertical: 8, borderBottomWidth: i < nameHistory.length - 1 ? 1 : 0, borderBottomColor: '#F3F4F6' }}>
+                <Text style={{ fontSize: 14, color: Colors.textPrimary }}>
+                  <Text style={{ textDecorationLine: 'line-through', color: '#9CA3AF' }}>{h.old_name}</Text>
+                  {'  →  '}
+                  <Text style={{ fontWeight: '700' }}>{h.new_name}</Text>
+                </Text>
+                <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 2 }}>
+                  {h.at ? formatDate(String(h.at).slice(0, 10)) : '—'}
+                  {h.source === 'inferred' ? ' · recorded from Salesperson Linking snapshot' : ` · by ${h.by_name || h.by || 'system'}`}
+                  {h.alias_pinned ? ' · old spelling kept as alias' : ''}
+                  {h.linked_bills ? ` · ${Number(h.linked_bills).toLocaleString()} bills stayed linked` : ''}
+                  {h.target_months && h.target_months.length ? ` · targets for ${h.target_months.length} month(s) kept` : ''}
+                </Text>
+              </View>
+            ))}
+          </View>
         ))}
 
         {/* Salary Information - Only for HR */}

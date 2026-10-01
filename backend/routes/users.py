@@ -1548,6 +1548,48 @@ async def employee_rename_impact(employee_id: str, request: Request, new_name: O
     return impact
 
 
+@router.get("/employees/{employee_id}/rename-history")
+async def employee_rename_history(employee_id: str, request: Request):
+    """pt.301 — Name history for the employee profile: every official-name change
+    recorded by the Rename Guard (`employee_rename_log`) plus legacy renames inferred
+    from Salesperson-Linking snapshots (alias.employee_name ≠ current HR name)."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Login required")
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "created_at": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    cur = (u.get("name") or "").strip()
+    history = []
+    async for r in db.employee_rename_log.find({"employee_id": employee_id}, {"_id": 0}).sort("at", -1):
+        by_name = None
+        if r.get("by"):
+            _b = await db.users.find_one({"employee_id": str(r["by"])}, {"_id": 0, "name": 1})
+            by_name = (_b or {}).get("name")
+        history.append({
+            "old_name": r.get("old_name"), "new_name": r.get("new_name"), "at": r.get("at"),
+            "by": r.get("by"), "by_name": by_name or (r.get("by") or None),
+            "alias_pinned": bool(r.get("alias_pinned")), "linked_bills": r.get("total_bills") or 0,
+            "target_months": r.get("target_months") or [], "source": "rename",
+        })
+    logged_old = {(h["old_name"] or "").strip().upper() for h in history}
+    from helpers.salesperson_match import normalize_person_name
+    seen = set()
+    async for a in db.salesperson_aliases.find({"employee_id": employee_id}, {"_id": 0, "employee_name": 1, "updated_at": 1, "auto_linked_at": 1}):
+        old = (a.get("employee_name") or "").strip()
+        key = normalize_person_name(old)
+        if not old or key == normalize_person_name(cur) or key in seen or old.upper() in logged_old:
+            continue
+        seen.add(key)
+        history.append({
+            "old_name": old, "new_name": cur, "at": a.get("updated_at") or a.get("auto_linked_at"),
+            "by": None, "by_name": None, "alias_pinned": True, "linked_bills": None, "target_months": [],
+            "source": "inferred",   # recorded from the Salesperson Linking snapshot — date = when the link was made
+        })
+    history.sort(key=lambda h: str(h.get("at") or ""), reverse=True)
+    return {"employee_id": employee_id, "current_name": cur, "created_at": u.get("created_at"), "history": history}
+
+
 @router.get("/employees/{employee_id}/code-change-preview")
 async def preview_employee_code_change(employee_id: str, new_code: str, requested_by: Optional[str] = None):
     """Dry-run for the 'Change code' confirm dialog: validate + count what will move."""
