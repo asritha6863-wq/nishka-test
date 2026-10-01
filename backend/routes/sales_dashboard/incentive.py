@@ -553,7 +553,7 @@ async def incentive_audit(
     from helpers.salesperson_match import resolve_salesperson_codes
     _tgt_rows = await db[EMP_TARGETS_COL].find(
         {"year": year, "month": month},
-        {"_id": 0, "employee_name": 1, "target_amount": 1, "gp_target_amount": 1, "updated_at": 1},
+        {"_id": 0, "employee_name": 1, "employee_id": 1, "target_amount": 1, "gp_target_amount": 1, "updated_at": 1},
     ).to_list(None)
 
     def _ua_cmp(t):
@@ -571,7 +571,8 @@ async def incentive_audit(
         if _nm not in _target_by_name or _ua_cmp(_t) >= _ua_cmp(_target_by_name[_nm]):
             _target_by_name[_nm] = _t
         _info = _tgt_name_codes.get(_nm)
-        _code = _info.get("code") if _info else None
+        # pt.299 — the stored employee_id is the identity; name resolution is the fallback.
+        _code = str(_t.get("employee_id") or "").strip() or (_info.get("code") if _info else None)
         if _code and (_code not in _target_by_code or _ua_cmp(_t) >= _ua_cmp(_target_by_code[_code])):
             _target_by_code[_code] = _t
     # Resolve salesperson → employee code via the shared resolver (manual alias

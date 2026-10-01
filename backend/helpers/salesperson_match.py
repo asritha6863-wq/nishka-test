@@ -7,9 +7,14 @@ Resolution order (most reliable first):
   2. Exact match     — sales name == employee name (whitespace-normalized).
   3. Safe auto-match — sales name tokens (>=2) are a unique subset of exactly
                        one employee's name tokens AND share the same first
-                       token. Conservative on purpose: never guesses on a
-                       single token or an ambiguous match, so it can't attach
-                       the wrong person's code.
+                       token. Conservative on purpose: never guesses on an
+                       ambiguous match, so it can't attach the wrong person.
+  4. First-name only — pt.299: a SINGLE-token POS name (e.g. 'VASIL', 'SANNA')
+                       that is the first name of exactly ONE active employee.
+                       Ambiguous first names (two AJNAS's) are NOT resolved
+                       here — the upload-time auto-linker disambiguates those
+                       by the branch the bills were rung at and persists an
+                       alias, which rule 1 then honours.
 
 Returns {original_sales_name: {"code": employee_id, "name": employee_name,
 "branch_id": branch_id}} for every name it could confidently resolve.
@@ -35,9 +40,10 @@ async def _load_match_index(db):
     if hit and hit[0] > time.monotonic():
         return hit[1]
     employees = []
+    first_tok_active: Dict[str, list] = {}  # pt.299 — first name -> [eid] (ACTIVE staff only)
     async for u in db["users"].find(
         {"name": {"$ne": None}},
-        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1},
+        {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "is_active": 1},
     ):
         eid = u.get("employee_id")
         nm = u.get("name")
@@ -45,6 +51,8 @@ async def _load_match_index(db):
             continue
         n = normalize_person_name(nm)
         employees.append((eid, nm, n, frozenset(n.split()), u.get("branch_id")))
+        if u.get("is_active") is not False and n.split():
+            first_tok_active.setdefault(n.split()[0], []).append(eid)
 
     exact_map: Dict[str, tuple] = {}
     for eid, raw, n, toks, br in employees:
@@ -58,7 +66,7 @@ async def _load_match_index(db):
             alias_to_eid[normalize_person_name(sn)] = eid
     eid_to_emp = {eid: (eid, raw, br) for eid, raw, n, toks, br in employees}
 
-    idx = (employees, exact_map, alias_to_eid, eid_to_emp)
+    idx = (employees, exact_map, alias_to_eid, eid_to_emp, first_tok_active)
     _match_idx_cache["idx"] = (time.monotonic() + _MATCH_IDX_TTL, idx)
     return idx
 
@@ -82,22 +90,25 @@ async def resolve_salesperson_codes(db, sales_names: Iterable[str]) -> Dict[str,
         return {}
 
     # Load the prebuilt employee/alias match index (cached 60s — see above).
-    employees, exact_map, alias_to_eid, eid_to_emp = await _load_match_index(db)
+    employees, exact_map, alias_to_eid, eid_to_emp, first_tok_active = await _load_match_index(db)
 
     result: Dict[str, dict] = {}
     for sp in names:
         key = normalize_person_name(sp)
         hit = None
+        rule = None
         # 1. manual alias
         if key in alias_to_eid and alias_to_eid[key] in eid_to_emp:
             hit = eid_to_emp[alias_to_eid[key]]
+            rule = "alias"
         # 2. exact name
         elif key in exact_map:
             hit = exact_map[key]
+            rule = "exact"
         else:
-            # 3. safe unique token-subset auto-match
             sp_toks = set(key.split())
             if len(sp_toks) >= 2:
+                # 3. safe unique token-subset auto-match
                 first = key.split()[0]
                 cands = {
                     eid
@@ -106,8 +117,15 @@ async def resolve_salesperson_codes(db, sales_names: Iterable[str]) -> Dict[str,
                 }
                 if len(cands) == 1:
                     hit = eid_to_emp[next(iter(cands))]
+                    rule = "token_subset"
+            elif len(sp_toks) == 1:
+                # 4. pt.299 — first-name-only POS spelling, unique among ACTIVE staff
+                cands = first_tok_active.get(key, [])
+                if len(cands) == 1 and cands[0] in eid_to_emp:
+                    hit = eid_to_emp[cands[0]]
+                    rule = "first_name"
         if hit:
-            result[sp] = {"code": hit[0], "name": hit[1], "branch_id": hit[2]}
+            result[sp] = {"code": hit[0], "name": hit[1], "branch_id": hit[2], "rule": rule}
     return result
 
 
@@ -128,12 +146,22 @@ async def build_target_maps(db, target_rows):
     names = list({(t.get("employee_name") or "").strip()
                   for t in target_rows if (t.get("employee_name") or "").strip()})
     codes = await resolve_salesperson_codes(db, names)
+    # pt.299 — IDENTITY BY employee_id. Every target row saved since v213.152
+    # carries the person's stable `employee_id`; key the map by that employee's
+    # CURRENT HR name so an HR rename (SANNA -> SANNA HUSSAIN) or a target stored
+    # under a POS spelling (AJNAS / VASIL) can never detach the target again.
+    # Falls back to name resolution only for legacy rows without an id.
+    _, _, _, eid_to_emp, _ = await _load_match_index(db)
 
-    def _canon_key(nm):
-        info = codes.get((nm or "").strip())
+    def _canon_key(t):
+        eid = str(t.get("employee_id") or "").strip()
+        if eid and eid in eid_to_emp:
+            return normalize_person_name(eid_to_emp[eid][1])
+        nm = (t.get("employee_name") or "").strip()
+        info = codes.get(nm)
         if info and info.get("name"):
             return info["name"].strip().upper()
-        return (nm or "").strip().upper()
+        return nm.upper()
 
     def _ua(t):
         return str(t.get("updated_at") or "").replace(" ", "T")[:26]
@@ -141,9 +169,9 @@ async def build_target_maps(db, target_rows):
     best = {}
     for t in target_rows:
         raw = (t.get("employee_name") or "").strip()
-        if not raw:
+        if not raw and not t.get("employee_id"):
             continue
-        k = _canon_key(raw)
+        k = _canon_key(t)
         if k not in best or _ua(t) >= _ua(best[k]):
             best[k] = t
 

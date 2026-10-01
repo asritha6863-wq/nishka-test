@@ -295,11 +295,20 @@ async def set_employee_targets_bulk(
             skipped_locked.append(f"{emp_name} ({branch})")
             continue
 
-        # Read existing for diff
-        existing = await db[EMP_TARGETS_COL].find_one(
-            {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
-            {"_id": 0, "target_amount": 1, "gp_target_amount": 1}
-        ) or {}
+        # Read existing for diff — pt.299: by stable employee_id first (so a row
+        # stored under an older spelling still counts as "existing" and the audit
+        # shows the TRUE old value), else by the exact name key.
+        existing = None
+        if resolved_id:
+            existing = await db[EMP_TARGETS_COL].find_one(
+                {"employee_id": resolved_id, "month": month, "year": year},
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1}, sort=[("updated_at", -1)]
+            )
+        if not existing:
+            existing = await db[EMP_TARGETS_COL].find_one(
+                {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1}
+            ) or {}
         old_sales = float(existing.get("target_amount") or 0)
         old_gp = float(existing.get("gp_target_amount") or 0)
 

@@ -138,6 +138,25 @@ def _typo_suggestion(sp_name: str, sp_branches: set, emp_dir: list):
     return None, "none"
 
 
+def _first_name_suggestion(sp_name: str, sp_branches: set, emp_dir: list):
+    """pt.299 — SINGLE-token POS spelling (e.g. 'AJNAS', 'VASIL', 'SANNA'): the
+    sales name IS the first name of an active employee. Safe when it is the first
+    name of exactly ONE active employee company-wide, OR — when two people share
+    the first name (AJNAS @ KARAMA vs AJNAS PATTYSSERY @ MUSAFFAH) — of exactly
+    one active employee posted at a branch where that sales name rang bills."""
+    sp_norm = normalize_person_name(sp_name)
+    if not sp_norm or len(sp_norm.split()) != 1:
+        return None, "none"
+    cands = [e for e in emp_dir if _first_token(e["name"]) == sp_norm]
+    if len(cands) == 1:
+        return {"employee_id": cands[0]["employee_id"], "name": cands[0]["name"]}, "high"
+    if len(cands) > 1 and sp_branches:
+        same_br = [e for e in cands if _norm_branch(e.get("branch_id")) in sp_branches]
+        if len(same_br) == 1:
+            return {"employee_id": same_br[0]["employee_id"], "name": same_br[0]["name"]}, "high"
+    return None, "none"
+
+
 def _best_suggestion(sp_name: str, emp_tokens: list):
     """Return (suggestion, confidence) for an unmatched sales name.
     HIGH confidence = a UNIQUE best match sharing the first name AND ≥2 name
@@ -234,10 +253,20 @@ async def list_salesperson_aliases():
     # a confidence flag so the UI can offer one-click auto-linking of the safe ones.
     unmatched = []
     high_conf = 0
+    _sales_br = await _sales_name_branches()
     for sp in sales_names:
         if sp in resolved and resolved[sp].get("code"):
             continue
         best, conf = _best_suggestion(sp, emp_tokens)
+        if conf != "high":
+            _spb = _sales_br.get(normalize_person_name(sp), set())
+            tb, tconf = _typo_suggestion(sp, _spb, employees)
+            if tconf == "high" and tb:
+                best, conf = tb, tconf
+            else:
+                fb, fconf = _first_name_suggestion(sp, _spb, employees)  # pt.299
+                if fconf == "high" and fb:
+                    best, conf = fb, fconf
         if conf == "high":
             high_conf += 1
         unmatched.append({"sales_name": sp, "suggestion": best, "confidence": conf})
@@ -279,11 +308,17 @@ async def run_auto_link(requester_id: str = None, actor_name: str = None):
         match_kind = "token"
         if conf != "high" or not best:
             # pt.176 — same-branch single-character typo fallback (unique-only, safe).
-            tb, tconf = _typo_suggestion(sp, sales_branches.get(normalize_person_name(sp), set()), emp_dir)
+            _spb = sales_branches.get(normalize_person_name(sp), set())
+            tb, tconf = _typo_suggestion(sp, _spb, emp_dir)
             if tconf == "high" and tb:
                 best, conf, match_kind = tb, tconf, "typo"
             else:
-                continue
+                # pt.299 — first-name-only POS spelling, disambiguated by branch.
+                fb, fconf = _first_name_suggestion(sp, _spb, emp_dir)
+                if fconf == "high" and fb:
+                    best, conf, match_kind = fb, fconf, "first-name"
+                else:
+                    continue
         key = normalize_person_name(sp)
         emp = next((e for e in emp_dir if str(e["employee_id"]) == str(best["employee_id"])), None)
         doc = {
