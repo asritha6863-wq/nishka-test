@@ -73,9 +73,9 @@ export function KaratTrend({ filterParams }: { filterParams: any }) {
     return () => { alive = false; };
   }, [eid, year, month, toDate, branch, articleType]);
 
-  if (loading) return <View style={{ marginLeft: 16, marginVertical: 8 }} data-testid="karat-trend-loading"><ActivityIndicator size="small" color="#B7791F" /></View>;
+  if (loading) return <View style={{ marginLeft: 16, marginVertical: 8 }} testID="karat-trend-loading" data-testid="karat-trend-loading"><ActivityIndicator size="small" color="#B7791F" /></View>;
   if (error || !data || data.access === 'none' || !data.karats?.length) {
-    return <Text style={{ marginLeft: 16, marginVertical: 6, fontSize: 10, color: '#9CA3AF' }} data-testid="karat-trend-empty">{error || 'No karat trend for this scope'}</Text>;
+    return <Text style={{ marginLeft: 16, marginVertical: 6, fontSize: 10, color: '#9CA3AF' }} testID="karat-trend-empty" data-testid="karat-trend-empty">{error || 'No karat trend for this scope'}</Text>;
   }
   const months = data.months;
   const scope = data.branches ? Array.from(new Set(data.branches.map(b => b.replace(/^AL[ -]/, '')))).sort().join(', ') : 'all stores';
@@ -83,15 +83,15 @@ export function KaratTrend({ filterParams }: { filterParams: any }) {
   return (
     <View style={{ marginLeft: 16, marginVertical: 6 }} testID="karat-trend" data-testid="karat-trend">
       <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 4 }}>
-        <Text style={{ fontSize: 11, fontWeight: '800', color: '#B7791F' }}>Gold GP % Trend by Karat · last {months.length} months</Text>
-        <Text style={{ fontSize: 9, color: '#9CA3AF' }} data-testid="karat-trend-scope">{scope}</Text>
+        <Text style={{ fontSize: 11, fontWeight: '800', color: '#B7791F' }} testID="karat-trend-title">Gold GP % Trend by Karat · last {months.length} months</Text>
+        <Text style={{ fontSize: 9, color: '#9CA3AF' }} testID="karat-trend-scope" data-testid="karat-trend-scope">{scope}</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={{ borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', backgroundColor: '#F8F9FB', paddingVertical: 6, paddingHorizontal: 6 }}>
             <Text style={{ width: KARAT_COL, fontSize: 10, fontWeight: '700', color: '#64748B' }}>Karat</Text>
             {months.map(m => (
-              <Text key={m.key} style={{ width: MONTH_COL, fontSize: 10, fontWeight: '700', color: '#64748B', textAlign: 'right' }} data-testid={`karat-trend-month-${m.key}`}>
+              <Text key={m.key} style={{ width: MONTH_COL, fontSize: 10, fontWeight: '700', color: '#64748B', textAlign: 'right' }} testID={`karat-trend-month-${m.key}`} data-testid={`karat-trend-month-${m.key}`}>
                 {m.label}{m.partial ? '*' : ''}
               </Text>
             ))}

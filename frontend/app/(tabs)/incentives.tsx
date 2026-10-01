@@ -648,7 +648,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
   };
 
   return (
-    <View style={personalStyles.card} data-testid="my-bills-timeline">
+    <View style={personalStyles.card} testID="my-bills-timeline" data-testid="my-bills-timeline">
       <View style={personalStyles.billsHeader}>
         <View style={{flex:1}}>
           <Text style={personalStyles.cardTitle}>My Bills · {MONTH_NAMES[data.month]}</Text>
@@ -656,7 +656,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
             {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {Number(data.avg_gp_pct || 0).toFixed(1)}%
           </Text>
           {Number(data.promo_bill_count || 0) > 0 && (
-            <View style={personalStyles.promoSummary} data-testid="my-bills-promo-summary">
+            <View style={personalStyles.promoSummary} testID="my-bills-promo-summary" data-testid="my-bills-promo-summary">
               <Ionicons name="pricetag-outline" size={11} color="#B45309" />
               <Text style={personalStyles.promoSummaryText}>
                 {data.promo_bill_count} promo-piece {data.promo_bill_count === 1 ? 'bill' : 'bills'}
@@ -679,7 +679,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
             highlight cards. Hides the per-invoice rows so individual
             customer references stay private. */}
         {compactMode && (
-          <View style={personalStyles.gpBuckets} data-testid="gp-buckets">
+          <View style={personalStyles.gpBuckets} testID="gp-buckets" data-testid="gp-buckets">
             <View style={[personalStyles.gpBucket, personalStyles.gpBucketHealthy]}>
               <View style={personalStyles.gpBucketHeader}>
                 <View style={[personalStyles.gpDot, {backgroundColor:'#16A34A'}]} />
@@ -730,6 +730,15 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
                   </View>
                 )}
               </View>
+              {losing.filter(b => b.promo_piece).length > 0 && (
+                <View style={personalStyles.promoTagRow} testID="gp-bucket-losing-promo" data-testid="gp-bucket-losing-promo">
+                  <View style={personalStyles.promoTag}>
+                    <Ionicons name="pricetag" size={9} color="#B45309" />
+                    <Text style={personalStyles.promoTagText}>{losing.filter(b => b.promo_piece).length} promo piece</Text>
+                  </View>
+                  <Text style={personalStyles.promoTagHint} numberOfLines={2}>true GP low because of zero-making offer pieces — forgiven in your incentive GP</Text>
+                </View>
+              )}
             </View>
             {returnsBills.length > 0 && (
               <Text style={personalStyles.gpBucketReturns}>
@@ -739,7 +748,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
           </View>
         )}
         {showHighlights && (
-          <View style={personalStyles.highlightRow} data-testid="my-bills-highlights">
+          <View style={personalStyles.highlightRow} testID="my-bills-highlights" data-testid="my-bills-highlights">
             <View style={[personalStyles.highlightCard, personalStyles.highlightBest]}>
               <View style={personalStyles.highlightHeader}>
                 <Ionicons name="trophy" size={13} color="#166534" />
@@ -778,7 +787,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
         {!compactMode && bills.map((b: any, idx: number) => {
           const dotColor = b.is_return ? '#6B7280' : (b.above_avg_gp ? '#16A34A' : '#DC2626');
           return (
-            <View key={`${b.invoice_no}-${idx}`} style={personalStyles.billRow} data-testid={`my-bill-row-${idx}`}>
+            <View key={`${b.invoice_no}-${idx}`} style={personalStyles.billRow} testID={`my-bill-row-${idx}`} data-testid={`my-bill-row-${idx}`}>
               <View style={[personalStyles.billDot, {backgroundColor: dotColor}]} />
               <View style={{width: 46}}>
                 <Text style={personalStyles.billDate}>{fmtDate(b.date)}</Text>
@@ -790,7 +799,7 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
                   {b.article_count} {b.article_count === 1 ? 'item' : 'items'}{b.is_return ? ' · RETURN' : ''}
                 </Text>
                 {b.promo_piece && (
-                  <View style={personalStyles.promoTagRow} data-testid={`my-bill-promo-${idx}`}>
+                  <View style={personalStyles.promoTagRow} testID={`my-bill-promo-${idx}`} data-testid={`my-bill-promo-${idx}`}>
                     <View style={personalStyles.promoTag}>
                       <Ionicons name="pricetag" size={9} color="#B45309" />
                       <Text style={personalStyles.promoTagText}>promo piece{Number(b.promo_pieces || 0) > 1 ? ` ×${b.promo_pieces}` : ''}</Text>
