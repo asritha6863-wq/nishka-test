@@ -180,6 +180,8 @@ export function getBreakdownConfig(type: string, kpi: any, branchGoldPurity?: an
           {name:'Gold Gross Profit', display:`AED ${formatNum(kpi.gold_gross_profit||kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_gross_profit||kpi.gold_making_profit||0, kpi.gross_profit||0)},
           {name:'  Making Profit', display:`AED ${formatNum(kpi.gold_making_profit||0)}`, pct: pct(kpi.gold_making_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true},
           ...(goldPurityTable.length > 0 ? [{type: 'purity_table', tableType: 'gold', data: goldPurityTable, name: '_gold_table_'}] : []),
+          // pt.304 — month-over-month Gold GP % per karat (fetched by the KaratTrend component)
+          ...(goldPurityTable.length > 0 ? [{type: 'karat_trend', name: '_karat_trend_'}] : []),
           ...(kpi.gold_stone_profit ? [{name:'  Stone Profit', display:`AED ${formatNum(kpi.gold_stone_profit||0)}`, pct: pct(kpi.gold_stone_profit||0, kpi.gold_gross_profit||kpi.gold_making_profit||0), indent: true}] : []),
           {name:'Studded Profit', display:`AED ${formatNum(kpi.diamond_profit||0)}`, pct: pct(kpi.diamond_profit||0, kpi.gross_profit||0)},
           ...(studdedArticleTable.length > 0 ? [{type: 'purity_table', tableType: 'studded_article', data: studdedArticleTable, name: '_studded_article_table_'}] : []),

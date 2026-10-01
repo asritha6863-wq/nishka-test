@@ -7,6 +7,7 @@ import { api } from '../../services/api';
 import { s } from './sales.styles';
 import { formatNum, DhValue, SummaryCard, DrillModalHeader } from './salesShared';
 import { PurityTable, MultiPicker } from './SalesComponents';
+import { KaratTrend } from './KaratTrend';
 import { getBreakdownConfig } from './breakdownConfig';
 import { StockDrillModal, CategoryDrillModal, ProductDrillModal, PurityDrillModal } from './BreakdownDrills';
 
@@ -1552,6 +1553,9 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
               // Render purity table for gold or studded
               if (item.type === 'purity_table') {
                 return <PurityTable key={item.name} tableType={item.tableType} data={item.data} />;
+              }
+              if (item.type === 'karat_trend') {
+                return <KaratTrend key={item.name} filterParams={filterParams} />;
               }
               // Regular row
               return (

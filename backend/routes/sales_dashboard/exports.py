@@ -587,6 +587,23 @@ async def export_sales_report(
         except Exception as _wie:
             logger.warning(f"export-report: walk-in block failed (non-fatal): {_wie}")
 
+    # pt.304 — Karat Trend (Gold GP % per karat, last 6 months) for PDF + Excel; same scope as the report.
+    karat_trend = None
+    if not lite:
+        try:
+            from .dashboard import build_karat_trend
+            _sel_kt = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+            _art_kt = period_info.get("articles_selected") if isinstance(period_info, dict) else None
+            karat_trend = await build_karat_trend(
+                employee_id, to_date=period_info.get("date_to") or period_info.get("date_from"),
+                branch=(",".join(_sel_kt) if isinstance(_sel_kt, list) and _sel_kt else None),
+                article_type=(",".join(_art_kt) if isinstance(_art_kt, list) and _art_kt else None))
+            if karat_trend.get("access") == "none":
+                karat_trend = None
+        except Exception as _kte:
+            logger.warning(f"export-report: karat trend failed (non-fatal): {_kte}")
+            karat_trend = None
+
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
         # event loop keeps serving other requests while the workbook is
@@ -598,6 +615,7 @@ async def export_sales_report(
             branch_gold_purity, branch_studded_articles,
             name_to_code, targets_data, target_history,
             walkin_summary,  # pt.296: Walk-ins vs Bills (export parity)
+            karat_trend,  # pt.304: Gold GP % trend by karat
         )
     else:
         # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT so the
@@ -627,6 +645,7 @@ async def export_sales_report(
                 slow_pace_bottom5,        # v213.79: bottom-5 slow-pace salespeople
                 promo_expense=promo_summary,  # pt.31: zero-making promo expense + gross wt
                 walkin_summary=walkin_summary,  # pt.295: store-wise Walk-ins vs Bills (export parity)
+                karat_trend=karat_trend,  # pt.304: Gold GP % trend by karat
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend
@@ -682,7 +701,7 @@ def _style_gold_gp_cell(cell, v: dict, purity: str) -> None:
         cell.font = Font(bold=True, color="B7791F", size=10)
 
 
-def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None, walkin_summary: dict = None):
+def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, targets_data: dict = None, target_history: list = None, walkin_summary: dict = None, karat_trend: dict = None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -1079,6 +1098,60 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
             _style_gold_gp_cell(c5b, v, purity)  # after alt-fill so the tier colour wins
             row += 1
         ws.cell(row=row, column=1, value=_gold_gp_tier_legend_xl()).font = Font(size=8, italic=True, color="6B7280")
+        row += 2
+
+    # pt.304 — Karat Trend (Gold GP % + Net sales per karat, last N months)
+    if isinstance(karat_trend, dict) and karat_trend.get("karats") and karat_trend.get("months"):
+        from helpers.gold_gp_tiers import tier_colors as _tier_colors
+        _kt_months = karat_trend["months"]
+        ws.cell(row=row, column=1, value=f"Gold GP % Trend by Karat - last {len(_kt_months)} months").font = Font(bold=True, size=12)
+        row += 1
+        kt_headers = ["Karat", "Metric"] + [m["label"] + (" (MTD)" if m.get("partial") else "") for m in _kt_months] + ["vs prev month"]
+        for c, h in enumerate(kt_headers, 1):
+            cell = ws.cell(row=row, column=c, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", size=10)
+            cell.fill = PatternFill(start_color="B7791F", end_color="B7791F", fill_type="solid")
+            cell.border = thin_border
+            cell.alignment = Alignment(horizontal="center")
+        row += 1
+        for i, k in enumerate(karat_trend["karats"]):
+            # row 1 — Gold GP % (tier coloured)
+            ws.cell(row=row, column=1, value=k["purity"]).font = Font(bold=True, size=10)
+            ws.cell(row=row, column=2, value="Gold GP %").font = Font(size=9, color="6B7280")
+            for j, p in enumerate(k["points"]):
+                c = ws.cell(row=row, column=3 + j, value=(f"{p['gp_pct']:.1f}%" if p.get("gp_pct") is not None else "-"))
+                c.border = thin_border
+                c.alignment = right_align
+                tc = _tier_colors(p.get("tier")) if p.get("gp_pct") is not None else None
+                if tc:
+                    c.font = Font(bold=True, color=tc["hex"], size=10)
+                    c.fill = PatternFill(start_color=tc["fill"], end_color=tc["fill"], fill_type="solid")
+            d = k.get("delta_pct")
+            dc = ws.cell(row=row, column=3 + len(_kt_months),
+                         value=("-" if d is None else f"{'▲' if d > 0.005 else '▼' if d < -0.005 else '▬'} {abs(d):.1f} pt"))
+            dc.border = thin_border
+            dc.alignment = right_align
+            dc.font = Font(bold=True, size=10, color=("15803D" if (d or 0) > 0.005 else "B91C1C" if (d or 0) < -0.005 else "6B7280"))
+            for col in (1, 2):
+                ws.cell(row=row, column=col).border = thin_border
+            row += 1
+            # row 2 — Net sales
+            ws.cell(row=row, column=1, value="").border = thin_border
+            ws.cell(row=row, column=2, value="Net sales (AED)").font = Font(size=9, color="6B7280")
+            ws.cell(row=row, column=2).border = thin_border
+            for j, p in enumerate(k["points"]):
+                c = ws.cell(row=row, column=3 + j, value=(f"AED {_fmt(p['net'])}" if p.get("net", 0) > 0 else "-"))
+                c.border = thin_border
+                c.alignment = right_align
+                c.font = Font(size=9)
+            ws.cell(row=row, column=3 + len(_kt_months), value="").border = thin_border
+            if i % 2 == 1:
+                for col in range(1, 4 + len(_kt_months)):
+                    if ws.cell(row=row - 1, column=col).fill.fill_type != "solid":
+                        ws.cell(row=row - 1, column=col).fill = alt_fill
+                    ws.cell(row=row, column=col).fill = alt_fill
+            row += 1
+        ws.cell(row=row, column=1, value="Gold GP % = (Making GP + Stone GP) / Net sales per calendar month; colours follow the per-karat tiers above; up/down = change in percentage points vs the previous month.").font = Font(size=8, italic=True, color="6B7280")
         row += 2
 
     # Studded Article Breakdown (with Diamond Discount)

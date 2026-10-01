@@ -143,7 +143,72 @@ def _gold_gp_pct(v: dict, purity: str = None, size: int = 8):
     return Paragraph(f"{p:.1f}%", style)
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None):
+def _karat_trend_section(kt: dict, section_style, styles) -> list:
+    """pt.304 — 'Gold GP % Trend by Karat' table: per karat a tiered GP % row and a
+    Net-sales row across the last N months, plus the change vs the previous month."""
+    from reportlab.lib import colors
+    from reportlab.platypus import Paragraph, Table, TableStyle
+    from reportlab.lib.styles import ParagraphStyle
+    from helpers.gold_gp_tiers import tier_colors
+    months = kt.get("months") or []
+    karats = kt.get("karats") or []
+    n = len(months)
+    hdr = ParagraphStyle("KtHdr", parent=styles["Normal"], fontSize=7.5, leading=9, fontName="Helvetica-Bold", textColor=colors.white, alignment=1)
+    lbl = ParagraphStyle("KtLbl", parent=styles["Normal"], fontSize=8, leading=10, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"))
+    sub = ParagraphStyle("KtSub", parent=styles["Normal"], fontSize=6.5, leading=8, textColor=colors.HexColor("#6B7280"))
+    num = ParagraphStyle("KtNum", parent=styles["Normal"], fontSize=7, leading=9, alignment=2, textColor=colors.HexColor("#374151"))
+    dash = ParagraphStyle("KtDash", parent=styles["Normal"], fontSize=7.5, leading=9, alignment=2, textColor=colors.HexColor("#9CA3AF"))
+
+    def _pct_cell(p):
+        if p.get("gp_pct") is None:
+            return Paragraph("—", dash)
+        tc = tier_colors(p.get("tier"))
+        st = ParagraphStyle(f"KtPct{p.get('tier') or 'n'}", parent=styles["Normal"], fontSize=7.5, leading=9, alignment=2,
+                            fontName="Helvetica-Bold" if tc else "Helvetica",
+                            textColor=colors.HexColor("#" + tc["hex"]) if tc else colors.HexColor("#111827"),
+                            backColor=colors.HexColor("#" + tc["fill"]) if tc else None)
+        return Paragraph(f"{p['gp_pct']:.1f}%", st)
+
+    def _delta_cell(k):
+        d = k.get("delta_pct")
+        if d is None:
+            return Paragraph("—", dash)
+        glyph, col = ("&#9650;", "#15803D") if d > 0.005 else ("&#9660;", "#B91C1C") if d < -0.005 else ("&#9644;", "#6B7280")
+        return Paragraph(f"<font color='{col}'><b>{glyph} {abs(d):.1f} pt</b></font>", ParagraphStyle("KtDelta", parent=styles["Normal"], fontSize=7.5, leading=9, alignment=2))
+
+    data = [[Paragraph("Karat", hdr)] + [Paragraph(m["label"] + ("<br/>(MTD)" if m.get("partial") else ""), hdr) for m in months] + [Paragraph("vs prev<br/>month", hdr)]]
+    style_cmds = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#B7791F")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]
+    for i, k in enumerate(karats):
+        r = len(data)
+        data.append([Paragraph(f"{k['purity']}<br/><font size=6 color='#6B7280'>Gold GP %</font>", lbl)]
+                    + [_pct_cell(p) for p in k["points"]] + [_delta_cell(k)])
+        data.append([Paragraph("Net sales (AED)", sub)]
+                    + [Paragraph(_fmt(p["net"]) if p["net"] > 0 else "—", num if p["net"] > 0 else dash) for p in k["points"]] + [""])
+        bg = colors.white if i % 2 == 0 else colors.HexColor("#FFFBEB")
+        style_cmds += [("BACKGROUND", (0, r), (-1, r + 1), bg),
+                       ("LINEBELOW", (0, r), (-1, r), 0.25, colors.HexColor("#F3F4F6")),
+                       ("LINEBELOW", (0, r + 1), (-1, r + 1), 0.75, colors.HexColor("#CBD5E1"))]
+    avail = 180 * 2.83  # ≈ A4 text width (mm → pt)
+    month_w = (avail - 62 - 52) / max(n, 1)
+    t = Table(data, colWidths=[62] + [month_w] * n + [52], repeatRows=1)
+    t.setStyle(TableStyle(style_cmds))
+    scope = kt.get("branches")
+    scope_txt = f" · {', '.join(sorted({b.split(' ')[-1] if b.startswith('AL ') else b for b in scope}))}" if scope else " · all stores"
+    cap = Paragraph(
+        f"Gold GP % = (Making GP + Stone GP) ÷ Net sales, per calendar month{scope_txt}. "
+        f"Colours follow the per-karat tiers above; &#9650;/&#9660; = change in percentage points vs the previous month.",
+        ParagraphStyle("KtCap", parent=styles["Normal"], fontSize=6.5, leading=8, textColor=colors.HexColor("#6B7280")))
+    from reportlab.platypus import KeepTogether
+    return [KeepTogether([Paragraph(f"Gold GP % Trend by Karat — last {n} months", section_style), t, cap])]
+
+
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None, karat_trend: dict = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
     # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
@@ -2331,6 +2396,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         elements.append(t3)
         elements.append(Paragraph(_gold_gp_tier_legend(), ParagraphStyle(
             "GoldGpLegend", parent=styles["Normal"], fontSize=6.5, leading=8, textColor=colors.HexColor("#6B7280"))))
+        elements.append(Spacer(1, 10))
+
+    # pt.304 — Karat Trend: Gold GP % + Net sales per karat, last 6 months (store-scoped).
+    if isinstance(karat_trend, dict) and karat_trend.get("karats") and karat_trend.get("months"):
+        elements.extend(_karat_trend_section(karat_trend, section_style, styles))
         elements.append(Spacer(1, 10))
 
     # Studded Article Breakdown — v210 (15/05/2026) restructured columns

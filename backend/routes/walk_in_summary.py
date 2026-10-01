@@ -166,15 +166,17 @@ async def _resolve_recipient_ids(canonical: str, roles: List[str], branch_doc: d
 
     pt.291 — ONLY the store's Director + Manager as set in Branch Management
     (`branch_doc.director_id` / `manager_id`, from the same branch master).
-    No users.branch_id / assigned_branches scans: a director who also carries
-    other stores never receives another store's summary.
+    No users.branch_id scans: a store director never receives another store's
+    summary. pt.303 — EXCEPTION: zonal / cluster directors get every store on their
+    `assigned_branches` (user decision).
     """
-    from helpers.alert_routing import active_ids
+    from helpers.alert_routing import active_ids, zonal_director_ids
     out: Dict[str, set] = {"manager": set(), "director": set()}
     if "manager" in roles:
         out["manager"] = await active_ids([branch_doc.get("manager_id")])
     if "director" in roles:
-        out["director"] = await active_ids([branch_doc.get("director_id")])
+        # pt.303 — Zonal / Cluster Directors also receive every store on their assigned list
+        out["director"] = await active_ids([branch_doc.get("director_id")]) | await zonal_director_ids(canonical)
     return out
 
 
@@ -722,7 +724,7 @@ async def _dispatch(recipient_docs: List[dict], title: str, message: str,
                         wa_failed += 1
         except Exception as e:
             logger.warning(f"[walk-in-summary] WhatsApp dispatch failed: {e}")
-    return {"recipients": len(emp_ids), "in_app_sent": in_app_sent,
+    return {"recipients": len(emp_ids), "recipient_ids": emp_ids, "in_app_sent": in_app_sent,
             "whatsapp_sent": wa_sent, "whatsapp_failed": wa_failed}
 
 
@@ -803,6 +805,39 @@ async def _claim_fire(scope: str, key: str, fire_date: str) -> bool:
         return False
 
 
+async def _release_claim(scope: str, key: str, fire_date: str) -> None:
+    try:
+        await db[FIRE_CLAIM_COLLECTION].delete_one({"scope": scope, "key": key, "fire_date": fire_date})
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[walk-in-summary] claim release error ({scope}/{key}): {e}")
+
+
+LATE_CATCHUP_MINUTES = 60  # pt.303 — keep trying for an hour after the send time
+
+
+def _within_catchup(now: datetime, hhmm: str, minutes: int = LATE_CATCHUP_MINUTES) -> bool:
+    """True from the send time until `minutes` later (same day)."""
+    parsed = _parse_hhmm(hhmm)
+    if not parsed:
+        return False
+    hh, mm = parsed
+    start = hh * 60 + mm
+    cur = now.hour * 60 + now.minute
+    return start <= cur < start + minutes
+
+
+async def _today_walkin_counts(date_str: str) -> Dict[str, int]:
+    """{CANONICAL_STORE: live walk-in groups logged today} — one cheap group query per tick."""
+    out: Dict[str, int] = {}
+    async for r in db.walk_in_live_entries.aggregate([
+        {"$match": {"date": date_str}}, {"$group": {"_id": "$branch", "n": {"$sum": 1}}},
+    ]):
+        c = normalize_branch(r.get("_id") or "")
+        if c:
+            out[c] = out.get(c, 0) + int(r.get("n") or 0)
+    return out
+
+
 async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
     """Send one store's daily summary to its manager(s) + director(s)."""
     settings = await get_summary_settings()
@@ -829,6 +864,10 @@ async def fire_branch_summary(canonical: str, force: bool = False) -> dict:
     # today — avoids spamming the store's director with an empty digest.
     # Manual/test sends (force=True) still go through.
     if not force and summ["walk_ins"] == 0:
+        # pt.303 — release the claim so the 60-min catch-up window (see _loop) can
+        # send as soon as a late-logging store enters its walk-ins (Barsha 30/09
+        # logged everything at 23:32, after the 23:15 send → nobody got it).
+        await _release_claim("branch", canonical, fire_date)
         return {"branch": canonical, "label": label, "skipped": True, "reason": "no walk-ins recorded today"}
     title = f"Daily Walk-Ins — {label}"
 
@@ -931,10 +970,19 @@ async def _loop():
                 now = _now_uae()
                 default_time = settings.get("default_send_time", "21:30")
                 branch_times = settings.get("branch_send_times") or {}
+                _counts = None
                 for b in await _branch_master():
                     t = branch_times.get(b["canonical"]) or default_time
                     if _time_matches(now, t):
                         await fire_branch_summary(b["canonical"], force=False)
+                    elif _within_catchup(now, t):
+                        # pt.303 — late-logging catch-up: a store that had no walk-ins
+                        # at its send time is retried every minute for an hour and
+                        # fires as soon as entries appear (claim guards double-sends).
+                        if _counts is None:
+                            _counts = await _today_walkin_counts(now.strftime("%Y-%m-%d"))
+                        if _counts.get(b["canonical"], 0) > 0:
+                            await fire_branch_summary(b["canonical"], force=False)
                 coo_cfg = settings.get("coo") or {}
                 if coo_cfg.get("enabled", True) and _time_matches(now, coo_cfg.get("send_time", "22:00")):
                     await fire_coo_summary(force=False)

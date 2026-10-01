@@ -14,6 +14,9 @@ COMPANY_WIDE_IDS = ("001", "002", "007")
 GLOBAL_ALERT_ROLES = {"coo", "md", "chairman", "superadmin", "hr", "ceo"}
 DIRECTOR_KEYS = {"director", "cluster_director", "zonal_director", "store_director"}
 MANAGER_KEYS = {"manager", "store_manager"}
+# pt.303 — a Zonal / Cluster Director receives every store on their `assigned_branches`
+# list (user decision: "given access to Musaffah, so he should receive Musaffah too").
+ZONAL_ROLES = {"zonal_director", "cluster_director"}
 
 
 _LEADERS_TTL = 30.0
@@ -47,6 +50,31 @@ async def active_ids(ids: Iterable[Optional[str]]) -> Set[str]:
         {"_id": 0, "employee_id": 1})}
 
 
+_zonal_cache: dict = {"at": 0.0, "val": None}
+
+
+async def zonal_directors_by_store() -> Dict[str, Set[str]]:
+    """{CANONICAL_STORE: {zonal/cluster director ids}} from users.assigned_branches (active only, HO excluded). 30 s cache."""
+    import time
+    if _zonal_cache["val"] is not None and time.monotonic() - _zonal_cache["at"] < _LEADERS_TTL:
+        return {k: set(v) for k, v in _zonal_cache["val"].items()}
+    out: Dict[str, Set[str]] = {}
+    async for u in db.users.find(
+        {"role": {"$in": list(ZONAL_ROLES)}, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}},
+        {"_id": 0, "employee_id": 1, "assigned_branches": 1},
+    ):
+        for b in u.get("assigned_branches") or []:
+            canon = normalize_branch(b)
+            if canon and canon != "HO":
+                out.setdefault(canon, set()).add(str(u["employee_id"]))
+    _zonal_cache.update(at=time.monotonic(), val={k: set(v) for k, v in out.items()})
+    return out
+
+
+async def zonal_director_ids(branch: str) -> Set[str]:
+    return set((await zonal_directors_by_store()).get(normalize_branch(branch)) or set())
+
+
 async def store_team_ids(branch: str, roles: Iterable[str] = ("manager", "director")) -> Set[str]:
     lead = (await branch_leaders()).get(normalize_branch(branch)) or {}
     want = set()
@@ -56,6 +84,7 @@ async def store_team_ids(branch: str, roles: Iterable[str] = ("manager", "direct
             want.add(lead.get("manager"))
         elif r in DIRECTOR_KEYS:
             want.add(lead.get("director"))
+            want |= await zonal_director_ids(branch)
     return await active_ids(want)
 
 
@@ -75,7 +104,12 @@ async def resolve_alert_recipients(branch: Optional[str], roles: Iterable[str]) 
 
 
 async def stores_led_by(employee_id: str) -> Set[str]:
-    """Canonical STORES where this person is the Branch-Management Director or Manager (HO excluded)."""
+    """Canonical STORES where this person is the Branch-Management Director or Manager
+    (HO excluded) — plus, for Zonal / Cluster Directors, every store on their assigned list."""
     eid = str(employee_id or "")
-    return {b for b, l in (await branch_leaders()).items()
-            if eid and b != "HO" and eid in (l.get("director"), l.get("manager"))}
+    if not eid:
+        return set()
+    led = {b for b, l in (await branch_leaders()).items()
+           if b != "HO" and eid in (l.get("director"), l.get("manager"))}
+    led |= {b for b, ids in (await zonal_directors_by_store()).items() if eid in ids}
+    return led

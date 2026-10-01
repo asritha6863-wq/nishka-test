@@ -291,6 +291,7 @@ async function renderUsers(c) {
     if(currentUser.is_admin && _full) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
     html += '</div></div>';
     html += '<div id="emp-visa-missing-slot"></div>';
+    if(_full) html += '<div id="emp-hierarchy-slot" data-testid="emp-hierarchy-slot"></div>';
     html += _empExportBar(users);
 
     // Status filter tabs
@@ -373,7 +374,74 @@ async function renderUsers(c) {
     c.innerHTML = html;
     // Default to Active tab on load
     filterByStatus('active');
+    if(_full) _loadHierarchyCheck();
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
+}
+
+// pt.303 — Reporting hierarchy check (HR allow-list): staff whose Director is not their
+// store's Branch-Management Director / a global role / inactive, with one-tap fix.
+const _HIER_ISSUE = {
+  global_role: ['Reports to a global role (COO / MD / Chairman / HR) instead of the store director', '#B45309', '#FEF3C7'],
+  mismatch:    ['Director differs from Branch Management', '#9F1239', '#FFE4E6'],
+  inactive:    ['Director is inactive / resigned', '#6B7280', '#F3F4F6'],
+  unknown:     ['Director ID not found', '#6B7280', '#F3F4F6'],
+  missing:     ['No director set', '#1E40AF', '#DBEAFE'],
+};
+async function _loadHierarchyCheck() {
+  const slot = document.getElementById('emp-hierarchy-slot');
+  if (!slot) return;
+  try {
+    const r = await fetch(API + '/employees/hierarchy-audit?_t=' + Date.now(), {cache: 'no-store'});
+    if (!r.ok) { slot.innerHTML = ''; return; }
+    const d = await r.json();
+    window._hierAudit = d;
+    const rows = d.rows || [];
+    if (!rows.length) {
+      slot.innerHTML = '<div data-testid="emp-hierarchy-ok" style="display:flex;align-items:center;gap:8px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:12px"><i class="fas fa-sitemap"></i><b>Reporting hierarchy check:</b> every store employee reports to their Branch-Management Director.</div>';
+      return;
+    }
+    const open = !!window._hierOpen;
+    let h = '<div class="card" data-testid="emp-hierarchy-panel" style="border:1px solid #FCD34D;background:#FFFBEB;margin-bottom:12px;padding:10px 14px">';
+    h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">';
+    h += '<button data-testid="emp-hierarchy-toggle" onclick="window._hierOpen=!window._hierOpen;_renderHierarchyPanel()" style="background:none;border:none;cursor:pointer;color:#92400E;font-weight:700;font-size:13px;padding:0;display:flex;align-items:center;gap:8px"><i class="fas fa-sitemap"></i>Reporting hierarchy check — ' + rows.length + ' to review<i class="fas fa-chevron-' + (open ? 'up' : 'down') + '" style="font-size:11px"></i></button>';
+    h += '<span style="font-size:12px;color:#92400E;flex:1">Director ≠ the store\'s Branch-Management Director. Fix sets the store director (used for Set Targets / Performance Review scope).</span>';
+    if (d.fixable) h += '<button data-testid="emp-hierarchy-fix-all" class="btn" onclick="_fixHierarchy(null)" style="font-size:12px;background:#0F766E;color:#fff;padding:6px 12px;border-radius:20px"><i class="fas fa-wand-magic-sparkles" style="margin-right:5px"></i>Fix all (' + d.fixable + ')</button>';
+    h += '</div>';
+    if (open) {
+      h += '<table style="width:100%;margin-top:10px;font-size:12px;background:#fff;border-radius:6px"><tr><th style="text-align:left">Employee</th><th style="text-align:left">Store</th><th style="text-align:left">Role</th><th style="text-align:left">Current director</th><th style="text-align:left">Issue</th><th style="text-align:left">Should be</th><th></th></tr>';
+      rows.forEach(r => {
+        const meta = _HIER_ISSUE[r.issue] || [r.issue, '#374151', '#F3F4F6'];
+        h += '<tr data-testid="emp-hierarchy-row-' + _empEsc(r.employee_id) + '">';
+        h += '<td><b>' + _empEsc(r.name) + '</b> <span style="color:#6B7280">(' + _empEsc(r.employee_id) + ')</span></td>';
+        h += '<td>' + _empEsc(r.branch || '-') + '</td>';
+        h += '<td>' + _empEsc(r.role || '') + (r.designation ? '<div style="color:#6B7280;font-size:11px">' + _empEsc(r.designation) + '</div>' : '') + '</td>';
+        h += '<td>' + (r.director_id ? _empEsc(r.director_name || r.director_id) + ' <span style="color:#6B7280">(' + _empEsc(r.director_id) + (r.director_role ? ' · ' + _empEsc(r.director_role) : '') + ')</span>' : '<span style="color:#9CA3AF">—</span>') + '</td>';
+        h += '<td><span style="background:' + meta[2] + ';color:' + meta[1] + ';border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600">' + _empEsc(meta[0]) + '</span></td>';
+        h += '<td>' + (r.expected_director_id ? _empEsc(r.expected_director_name || '') + ' <span style="color:#6B7280">(' + _empEsc(r.expected_director_id) + ')</span>' : '<span style="color:#9CA3AF">no store director set in Branch Management</span>') + '</td>';
+        h += '<td>' + (r.fix_available ? '<button data-testid="emp-hierarchy-fix-' + _empEsc(r.employee_id) + '" class="btn" onclick="_fixHierarchy(\'' + _empEsc(r.employee_id) + '\')" style="font-size:11px;background:#0F766E;color:#fff;padding:4px 10px;border-radius:14px">Fix</button>' : '') + '</td>';
+        h += '</tr>';
+      });
+      h += '</table>';
+    }
+    h += '</div>';
+    slot.innerHTML = h;
+  } catch (e) { slot.innerHTML = ''; }
+}
+function _renderHierarchyPanel() { _loadHierarchyCheck(); }
+async function _fixHierarchy(eid) {
+  const d = window._hierAudit || {rows: []};
+  const rows = eid ? d.rows.filter(r => r.employee_id === eid) : d.rows.filter(r => r.fix_available);
+  if (!rows.length) return;
+  const lines = rows.slice(0, 12).map(r => '• ' + r.name + ' (' + r.employee_id + ', ' + r.branch + '): ' + (r.director_name || r.director_id || '—') + ' → ' + (r.expected_director_name || r.expected_director_id)).join('\n');
+  if (!confirm('Set the Branch-Management store director for ' + rows.length + ' employee' + (rows.length === 1 ? '' : 's') + '?\n\n' + lines + (rows.length > 12 ? '\n…' : ''))) return;
+  try {
+    const r = await fetch(API + '/employees/hierarchy-audit/fix', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(eid ? {employee_ids: [eid]} : {all: true})});
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.detail || 'Fix failed');
+    window._hierOpen = true;
+    await _loadHierarchyCheck();
+    if (typeof showToast === 'function') showToast('Reporting hierarchy fixed for ' + res.fixed + ' employee' + (res.fixed === 1 ? '' : 's'));
+  } catch (e) { alert(e.message); }
 }
 
 function filterUsers() {

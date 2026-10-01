@@ -1059,6 +1059,11 @@ export default function PerformanceReview() {
                       {pc.making_discount_pct != null ? ` · ${pc.making_discount_pct}% making disc` : ''}
                       {pc.source === 'auto' ? ' · auto ≥90%' : ' · manual'}
                     </Text>
+                    {pc.true_gp != null && (
+                      <Text style={[styles.retMeta, { color: Number(pc.true_gp) < 0 ? '#B91C1C' : '#64748B' }]} testID={`pr-promo-piece-gp-${i}`} data-testid={`pr-promo-piece-gp-${i}`}>
+                        true GP {Number(pc.true_gp) < 0 ? '−' : ''}{fmt(Math.abs(Number(pc.true_gp)))} · incentive GP {fmt(pc.incentive_gp)}{pc.invoice_no ? ` · ${pc.invoice_no}` : ''}
+                      </Text>
+                    )}
                   </View>
                 ))}
                 {(!promoDrillData?.pieces || promoDrillData.pieces.length === 0) && (

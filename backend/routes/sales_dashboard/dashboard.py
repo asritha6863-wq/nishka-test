@@ -41,6 +41,7 @@ def invalidate_dashboard_cache() -> int:
     n = len(_V2_CACHE)
     _V2_CACHE.clear()
     _V2_WARM_KEYS.clear()
+    _KT_CACHE.clear()
     return n
 
 
@@ -602,70 +603,13 @@ async def update_visibility_settings(roles: Dict[str, Dict[str, bool]]):
 
 
 
-@router.get("/v2/dashboard")
-async def get_dashboard_v2(
-    employee_id: str = Query(...),
-    period: str = Query("year", description="year, month, or custom"),
-    year: int = Query(None),
-    month: Optional[int] = Query(None),
-    from_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
-    to_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
-    branch: Optional[str] = Query(None),
-    article_type: Optional[str] = Query(None, description="GJW,GCGB,DJW,PRJW,UDJW"),
-    purity: Optional[str] = Query(None, description="14K,18K,22K,24K — multi CSV"),
-):
-    """
-    Enhanced sales dashboard with flexible date filtering and KPI summary.
-    Supports year, month, or custom date range.
-    """
-    import calendar
-
-    # v.pt230 — serve a recent identical response instantly (see _V2_CACHE).
-    _v2_key = v2_cache_key(employee_id, period, year, month, from_date, to_date,
-                           branch, article_type, purity)
-    _v2_hit = _V2_CACHE.get(_v2_key)
-    if _v2_hit and (_tva_time.time() - _v2_hit[0]) < (_V2_WARM_TTL if _v2_key in _V2_WARM_KEYS else _V2_TTL):
-        return _v2_hit[1]
-
-    # Lookup user
-    user = await db["users"].find_one(
-        {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
-    )
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    role = (user.get("role") or "employee").lower()
-    user_name = (user.get("name") or "").upper()
-    branch_id = (user.get("branch_id") or "").upper()
-    assigned_branches = user.get("assigned_branches") or []
-    # Portal-access branch scope — if the user has a non-empty
-    # `portal_branches` list (set via the Portal Access modal), tighten
-    # the visible branches to that list. Designed for per-branch
-    # accountants: they see only their assigned branch(es) in the Sales
-    # Dashboard. Loaded lazily here to keep the main projection clean.
-    pb_doc = await db["users"].find_one(
-        {"employee_id": employee_id}, {"_id": 0, "portal_branches": 1}
-    )
-    portal_branches = [(b or "").upper() for b in ((pb_doc or {}).get("portal_branches") or []) if b]
-
-    # Determine date range
-    now = datetime.now(timezone.utc)
-    if not year:
-        year = now.year
-
-    if period == "custom" and from_date and to_date:
-        date_from = from_date
-        date_to = to_date
-    elif period == "month" and month:
-        last_day = calendar.monthrange(year, month)[1]
-        date_from = f"{year}-{month:02d}-01"
-        date_to = f"{year}-{month:02d}-{last_day}"
-    else:
-        # Default: full year
-        date_from = f"{year}-01-01"
-        date_to = f"{year}-12-31"
-
+async def resolve_effective_branches(role: str, employee_id: str, branch_id: str,
+                                     assigned_branches: list, portal_branches: list,
+                                     branch: Optional[str]):
+    """-> (allowed_branches, effective_branches). allowed = role scope ∩ portal-branch
+    override (None = every store); effective = allowed ∩ user-selected branches, expanded
+    to every DB spelling ([] = no access). (pt.303 — shared by /v2/dashboard and
+    /v2/karat-trend so both scope identically.)"""
     # Role-based branch visibility
     allowed_branches = None
     if role in MANAGEMENT_ROLES:
@@ -733,27 +677,100 @@ async def get_dashboard_v2(
             if not effective_branches:
                 effective_branches = []
 
+    return allowed_branches, effective_branches
+
+
+async def branch_match_clause(effective_branches: Optional[list]) -> Optional[dict]:
+    """`branch` match for `effective_branches` (None → every store except HO / inactive);
+    None when the caller has no access to the selection."""
+    if effective_branches is not None:
+        if len(effective_branches) == 0:
+            return None
+        if len(effective_branches) == 1:
+            return {"branch": effective_branches[0]}
+        return {"branch": {"$in": effective_branches}}
+    # v213.51 — sales aggregations must NOT include the HO branch (head-office is
+    # not a retail store); v213.70 — inactive branches are likewise excluded.
+    excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
+    excluded_branches.update(await get_inactive_branch_aliases())
+    return {"branch": {"$nin": list(excluded_branches)}}
+
+
+@router.get("/v2/dashboard")
+async def get_dashboard_v2(
+    employee_id: str = Query(...),
+    period: str = Query("year", description="year, month, or custom"),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    from_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD for custom range"),
+    branch: Optional[str] = Query(None),
+    article_type: Optional[str] = Query(None, description="GJW,GCGB,DJW,PRJW,UDJW"),
+    purity: Optional[str] = Query(None, description="14K,18K,22K,24K — multi CSV"),
+):
+    """
+    Enhanced sales dashboard with flexible date filtering and KPI summary.
+    Supports year, month, or custom date range.
+    """
+    import calendar
+
+    # v.pt230 — serve a recent identical response instantly (see _V2_CACHE).
+    _v2_key = v2_cache_key(employee_id, period, year, month, from_date, to_date,
+                           branch, article_type, purity)
+    _v2_hit = _V2_CACHE.get(_v2_key)
+    if _v2_hit and (_tva_time.time() - _v2_hit[0]) < (_V2_WARM_TTL if _v2_key in _V2_WARM_KEYS else _V2_TTL):
+        return _v2_hit[1]
+
+    # Lookup user
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role = (user.get("role") or "employee").lower()
+    user_name = (user.get("name") or "").upper()
+    branch_id = (user.get("branch_id") or "").upper()
+    assigned_branches = user.get("assigned_branches") or []
+    # Portal-access branch scope — if the user has a non-empty
+    # `portal_branches` list (set via the Portal Access modal), tighten
+    # the visible branches to that list. Designed for per-branch
+    # accountants: they see only their assigned branch(es) in the Sales
+    # Dashboard. Loaded lazily here to keep the main projection clean.
+    pb_doc = await db["users"].find_one(
+        {"employee_id": employee_id}, {"_id": 0, "portal_branches": 1}
+    )
+    portal_branches = [(b or "").upper() for b in ((pb_doc or {}).get("portal_branches") or []) if b]
+
+    # Determine date range
+    now = datetime.now(timezone.utc)
+    if not year:
+        year = now.year
+
+    if period == "custom" and from_date and to_date:
+        date_from = from_date
+        date_to = to_date
+    elif period == "month" and month:
+        last_day = calendar.monthrange(year, month)[1]
+        date_from = f"{year}-{month:02d}-01"
+        date_to = f"{year}-{month:02d}-{last_day}"
+    else:
+        # Default: full year
+        date_from = f"{year}-01-01"
+        date_to = f"{year}-12-31"
+
+    allowed_branches, effective_branches = await resolve_effective_branches(
+        role, employee_id, branch_id, assigned_branches, portal_branches, branch)
+
     # Build match filter
     match_filter = {
         "date": {"$gte": date_from, "$lte": date_to}
     }
-    if effective_branches is not None:
-        if len(effective_branches) == 0:
-            return {"access": "none", "reason": "No access to selected branch"}
-        elif len(effective_branches) == 1:
-            match_filter["branch"] = effective_branches[0]
-        else:
-            match_filter["branch"] = {"$in": effective_branches}
-    else:
-        # v213.51 — User instruction: sales aggregations must NOT include
-        # the HO branch (head-office is not a retail store). Incentive
-        # calculations DO include HO and live in a separate code path
-        # (see routes/incentives.py).
-        # v213.70 — Inactive branches (closed / discontinued via Branches
-        # admin) are likewise excluded from every aggregation.
-        excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
-        excluded_branches.update(await get_inactive_branch_aliases())
-        match_filter["branch"] = {"$nin": list(excluded_branches)}
+    _bm = await branch_match_clause(effective_branches)
+    if _bm is None:
+        return {"access": "none", "reason": "No access to selected branch"}
+    match_filter.update(_bm)
 
     if article_type:
         types = [t.strip().upper() for t in article_type.split(",") if t.strip()]
@@ -1934,6 +1951,156 @@ async def get_sales_trend(
     daily = [{"date": r["_id"], "amount": round(r["amount"], 2)} for r in rows if r["_id"]]
 
     return {"daily": daily}
+
+
+# ============ KARAT TREND (Gold GP % month-over-month) ============
+# pt.304 — 6-month Gold GP % per karat (24K/22K/18K/14K) with colour tiers,
+# store-scoped exactly like /v2/dashboard. Shared by the app block under
+# "Gold Profit by Karat" and the PDF / Excel Sales Report.
+_KT_CACHE: Dict[str, tuple] = {}
+_KT_TTL = 120.0
+
+
+def _karat_sort_key(purity: str):
+    p = (purity or "").upper()
+    return (-int(p[:-1]) if p.endswith("K") and p[:-1].isdigit() else 0, p)
+
+
+def _month_window(anchor_y: int, anchor_m: int, n: int) -> list:
+    months = []
+    yy, mm = anchor_y, anchor_m
+    for _ in range(n):
+        months.append((yy, mm))
+        mm -= 1
+        if mm == 0:
+            mm, yy = 12, yy - 1
+    months.reverse()
+    return months
+
+
+async def build_karat_trend(employee_id: str, year: Optional[int] = None, month: Optional[int] = None,
+                            to_date: Optional[str] = None, branch: Optional[str] = None,
+                            article_type: Optional[str] = None, months: int = 6) -> dict:
+    """Gold GP % (= (Making GP + Stone GP) / Net) per karat for the last `months`
+    calendar months ending at the anchor month (to_date → year/month → latest data)."""
+    import calendar
+    from helpers.gold_gp_tiers import get_gold_gp_tiers
+    months = max(2, min(int(months or 6), 12))
+    key = repr((employee_id, year, month, to_date, branch, article_type, months))
+    hit = _KT_CACHE.get(key)
+    if hit and (_tva_time.time() - hit[0]) < _KT_TTL:
+        return hit[1]
+
+    user = await db["users"].find_one(
+        {"employee_id": employee_id},
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "portal_branches": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    role = (user.get("role") or "employee").lower()
+    portal_branches = [(b or "").upper() for b in (user.get("portal_branches") or []) if b]
+    _allowed, effective = await resolve_effective_branches(
+        role, employee_id, (user.get("branch_id") or "").upper(),
+        user.get("assigned_branches") or [], portal_branches, branch)
+    bm = await branch_match_clause(effective)
+    if bm is None:
+        return {"access": "none", "reason": "No access to selected branch", "months": [], "karats": []}
+
+    last_dd_doc = await db[SALES_COL].find_one({"date": {"$ne": None}}, {"_id": 0, "date": 1}, sort=[("date", -1)])
+    last_dd = (last_dd_doc or {}).get("date") or ""
+    if to_date and len(to_date) >= 7:
+        ay, am = int(to_date[:4]), int(to_date[5:7])
+    elif month and year:
+        ay, am = int(year), int(month)
+    else:
+        yr = int(year) if year else (int(last_dd[:4]) if last_dd else datetime.now(timezone.utc).year)
+        in_year = await db[SALES_COL].find_one(
+            {"date": {"$gte": f"{yr}-01-01", "$lte": f"{yr}-12-31"}}, {"_id": 0, "date": 1}, sort=[("date", -1)])
+        ay, am = (yr, int(in_year["date"][5:7])) if in_year else (yr, 12)
+    window = _month_window(ay, am, months)
+
+    types = set(GOLD_WEIGHT_TYPES)
+    if article_type:
+        sel = {t.strip().upper() for t in article_type.split(",") if t.strip()}
+        if sel & types:
+            types = sel & types
+    first_y, first_m = window[0]
+    match = {
+        "date": {"$gte": f"{first_y:04d}-{first_m:02d}-01",
+                 "$lte": f"{ay:04d}-{am:02d}-{calendar.monthrange(ay, am)[1]:02d}"},
+        "article_type": {"$in": sorted(types)},
+        **bm,
+    }
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": {"m": {"$substr": ["$date", 0, 7]}, "p": {"$ifNull": ["$purity", ""]}},
+            "net_amount": {"$sum": {"$ifNull": ["$net_amount", 0]}},
+            "collected_making": {"$sum": {"$ifNull": ["$collected_making", 0]}},
+            "making_cost": {"$sum": {"$ifNull": ["$making_cost", 0]}},
+            "stone_collected": {"$sum": {"$ifNull": ["$stone_collected", 0]}},
+            "stone_cost": {"$sum": {"$ifNull": ["$stone_cost", 0]}},
+        }},
+    ]
+    rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
+
+    by_karat: Dict[str, Dict[str, dict]] = {}
+    for r in rows:
+        purity = (r["_id"].get("p") or "").strip().upper()
+        if not purity or purity == "OTHER":
+            continue
+        gp = (r.get("collected_making", 0) - r.get("making_cost", 0)) + (r.get("stone_collected", 0) - r.get("stone_cost", 0))
+        by_karat.setdefault(purity, {})[r["_id"]["m"]] = {"net": r.get("net_amount", 0) or 0, "gp": gp}
+
+    month_keys = [f"{yy:04d}-{mm:02d}" for yy, mm in window]
+    anchor_key = month_keys[-1]
+    anchor_partial = bool(last_dd) and last_dd[:7] == anchor_key and last_dd[:10] < f"{ay:04d}-{am:02d}-{calendar.monthrange(ay, am)[1]:02d}"
+    months_out = []
+    for (yy, mm), mk in zip(window, month_keys):
+        label = f"{calendar.month_abbr[mm]} {str(yy)[2:]}"
+        months_out.append({"key": mk, "label": label, "partial": mk == anchor_key and anchor_partial})
+
+    karats = []
+    for purity in sorted(by_karat, key=_karat_sort_key):
+        pts = []
+        for mk in month_keys:
+            cell = by_karat[purity].get(mk)
+            net = round((cell or {}).get("net", 0), 2)
+            gp = round((cell or {}).get("gp", 0), 2)
+            pct = round(gp / net * 100, 2) if net > 0 else None
+            pts.append({"month": mk, "net": net, "gp": gp, "gp_pct": pct,
+                        "tier": _gp_tier_for(purity, pct) if pct is not None else None})
+        if not any(p["net"] > 0 for p in pts):
+            continue
+        latest, prev = pts[-1], pts[-2]
+        delta = round(latest["gp_pct"] - prev["gp_pct"], 2) if latest["gp_pct"] is not None and prev["gp_pct"] is not None else None
+        karats.append({"purity": purity, "points": pts, "latest_pct": latest["gp_pct"], "prev_pct": prev["gp_pct"], "delta_pct": delta})
+
+    out = {
+        "anchor": anchor_key,
+        "anchor_partial": anchor_partial,
+        "last_data_date": last_dd[:10] if last_dd else None,
+        "months": months_out,
+        "karats": karats,
+        "tiers": get_gold_gp_tiers(),
+        "article_types": sorted(types),
+        "branches": sorted(set(effective)) if effective is not None else None,
+    }
+    _KT_CACHE[key] = (_tva_time.time(), out)
+    return out
+
+
+@router.get("/v2/karat-trend")
+async def get_karat_trend(
+    employee_id: str = Query(...),
+    year: int = Query(None),
+    month: Optional[int] = Query(None),
+    to_date: Optional[str] = Query(None, description="YYYY-MM-DD — anchor month (custom range end)"),
+    branch: Optional[str] = Query(None),
+    article_type: Optional[str] = Query(None),
+    months: int = Query(6, ge=2, le=12),
+):
+    """pt.304 — month-over-month Gold GP % per karat (last N months ending at the selected month)."""
+    return await build_karat_trend(employee_id, year, month, to_date, branch, article_type, months)
 
 
 # ============ TARGETS VS ACTUALS ============

@@ -655,6 +655,15 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
           <Text style={personalStyles.cardSubtitle}>
             {data.bill_count} {data.bill_count === 1 ? 'invoice' : 'invoices'} · avg GP {Number(data.avg_gp_pct || 0).toFixed(1)}%
           </Text>
+          {Number(data.promo_bill_count || 0) > 0 && (
+            <View style={personalStyles.promoSummary} data-testid="my-bills-promo-summary">
+              <Ionicons name="pricetag-outline" size={11} color="#B45309" />
+              <Text style={personalStyles.promoSummaryText}>
+                {data.promo_bill_count} promo-piece {data.promo_bill_count === 1 ? 'bill' : 'bills'}
+                {Number(data.promo_loss_bills || 0) > 0 ? ` (${data.promo_loss_bills} with negative true GP)` : ''} · AED {formatNum(data.promo_added_back || 0)} making/stone cost forgiven in your incentive GP
+              </Text>
+            </View>
+          )}
         </View>
         {!compactMode && (
           <View style={personalStyles.legendRow}>
@@ -780,6 +789,17 @@ function MyBillsTimeline({data, compactMode}:{data:any; compactMode?:boolean}) {
                 <Text style={personalStyles.billArticle}>
                   {b.article_count} {b.article_count === 1 ? 'item' : 'items'}{b.is_return ? ' · RETURN' : ''}
                 </Text>
+                {b.promo_piece && (
+                  <View style={personalStyles.promoTagRow} data-testid={`my-bill-promo-${idx}`}>
+                    <View style={personalStyles.promoTag}>
+                      <Ionicons name="pricetag" size={9} color="#B45309" />
+                      <Text style={personalStyles.promoTagText}>promo piece{Number(b.promo_pieces || 0) > 1 ? ` ×${b.promo_pieces}` : ''}</Text>
+                    </View>
+                    <Text style={personalStyles.promoTagHint} numberOfLines={1}>
+                      true GP {Number(b.total_gp || 0) < 0 ? '−' : '+'}{formatNum(Math.abs(Number(b.total_gp || 0)))} · incentive GP {Number(b.incentive_gp || 0) < 0 ? '−' : '+'}{formatNum(Math.abs(Number(b.incentive_gp || 0)))}
+                    </Text>
+                  </View>
+                )}
               </View>
               <View style={{alignItems:'flex-end'}}>
                 <Aed amount={b.total_sales} size={13} bold color={Colors.textPrimary} />
@@ -899,6 +919,12 @@ const personalStyles = StyleSheet.create({
   billArticle: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
   billAmount: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
   billGp: { fontSize: 10, fontWeight: '700', marginTop: 1 },
+  promoSummary: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  promoSummaryText: { flex: 1, fontSize: 10, color: '#92400E', lineHeight: 14 },
+  promoTagRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' },
+  promoTag: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF3C7', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1 },
+  promoTagText: { fontSize: 9, fontWeight: '700', color: '#B45309' },
+  promoTagHint: { fontSize: 9, color: '#92400E', flexShrink: 1 },
   // Best & Worst highlight cards (top of My Bills timeline)
   highlightRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   highlightCard: {

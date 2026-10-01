@@ -3024,12 +3024,13 @@ async def get_promo_pieces(
     inc_expr = build_incentive_gp_expr(exempt, thr, ret_bc)
     pipeline = [
         {"$match": {"date": {"$gte": from_date, "$lte": to_date}, "branch": branch}},
-        {"$addFields": {"_promo": {"$subtract": [inc_expr, SAFE_GP_EXPR]}}},
+        {"$addFields": {"_promo": {"$subtract": [inc_expr, SAFE_GP_EXPR]}, "_true_gp": SAFE_GP_EXPR, "_inc_gp": inc_expr}},
         {"$match": {"_promo": {"$gt": 0.01}}},
         {"$project": {
-            "_id": 0, "barcode": 1, "product": 1, "article_type": 1, "sales_person": 1,
+            "_id": 0, "barcode": 1, "product": 1, "article_type": 1, "sales_person": 1, "invoice_no": 1,
             "date": 1, "net_amount": 1, "making_cost": 1, "stone_cost": 1,
             "making_amount": 1, "collected_making": 1, "pcs": 1, "promo": "$_promo",
+            "true_gp": {"$round": ["$_true_gp", 2]}, "incentive_gp": {"$round": ["$_inc_gp", 2]},
         }},
         {"$sort": {"promo": -1}},
     ]

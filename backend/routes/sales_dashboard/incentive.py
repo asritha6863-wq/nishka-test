@@ -31,18 +31,32 @@ async def get_my_bills(
     start = date(year, month, 1).isoformat()
     end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1).isoformat()
 
+    # pt.303 — every POS spelling that resolves to THIS employee (alias / exact /
+    # first-name rule), not just the HR name — 'AJNAS' bills belong to 045.
+    from helpers.salesperson_match import resolve_salesperson_codes
+    _month_names = await db[SALES_COL].distinct("sales_person", {"date": {"$gte": start, "$lt": end}})
+    _codes = await resolve_salesperson_codes(db, [n for n in _month_names if n])
+    my_names = {user_name} | {n for n, info in _codes.items() if str(info.get("code")) == str(employee_id)}
+
+    # Salesman-incentive GP (zero-making / exempt pieces: making & stone cost
+    # forgiven) alongside the TRUE store GP, so a bill can be tagged "promo piece".
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
+    _inc_gp = build_incentive_gp_expr(await get_exempt_barcodes(), await get_zero_making_threshold(),
+                                      await get_returned_barcodes(start, end))
     pipeline = [
         {"$match": {
-            "sales_person": user_name,
+            "sales_person": {"$in": sorted(my_names)},
             "date": {"$gte": start, "$lt": end},
         }},
-        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$addFields": {"_row_gp": SAFE_GP_EXPR, "_row_inc_gp": _inc_gp}},
         {"$group": {
             "_id": "$invoice_no",
             "date": {"$first": "$date"},
             "branch": {"$first": "$branch"},
             "total_sales": {"$sum": "$net_amount"},
             "total_gp": {"$sum": "$_row_gp"},
+            "incentive_gp": {"$sum": "$_row_inc_gp"},
+            "promo_pieces": {"$sum": {"$cond": [{"$gt": [{"$subtract": ["$_row_inc_gp", "$_row_gp"]}, 0.01]}, 1, 0]}},
             "article_count": {"$sum": 1},
             "is_return": {"$max": "$is_return"},
         }},
@@ -55,6 +69,9 @@ async def get_my_bills(
             "branch": 1,
             "total_sales": {"$round": ["$total_sales", 2]},
             "total_gp": {"$round": ["$total_gp", 2]},
+            "incentive_gp": {"$round": ["$incentive_gp", 2]},
+            "promo_adjustment": {"$round": [{"$subtract": ["$incentive_gp", "$total_gp"]}, 2]},
+            "promo_pieces": 1,
             "gp_pct": {
                 "$cond": [
                     {"$gt": ["$total_sales", 0]},
@@ -77,16 +94,26 @@ async def get_my_bills(
     # UI can render green / red dots without re-computing.
     for b in bills:
         b["above_avg_gp"] = (b.get("gp_pct", 0) >= avg_gp_pct) if avg_gp_pct > 0 else True
+        # pt.303 — "promo piece" tag: the bill holds a zero-making / exempt piece whose
+        # making or stone cost is forgiven for the incentive (true GP < incentive GP).
+        b["promo_piece"] = (b.get("promo_adjustment") or 0) > 0.01
+        b["true_gp_negative"] = (b.get("total_gp") or 0) < 0
+    promo_bills = [b for b in bills if b.get("promo_piece")]
 
     return {
         "employee_id": employee_id,
         "user_name": user_name,
+        "sales_names": sorted(my_names),
         "year": year,
         "month": month,
         "avg_gp_pct": avg_gp_pct,
         "bill_count": len(bills),
         "total_sales": round(total_sales_sum, 2),
         "total_gp": round(total_gp_sum, 2),
+        "total_incentive_gp": round(sum(b.get("incentive_gp", 0) or 0 for b in bills), 2),
+        "promo_bill_count": len(promo_bills),
+        "promo_added_back": round(sum(b.get("promo_adjustment", 0) or 0 for b in promo_bills), 2),
+        "promo_loss_bills": sum(1 for b in promo_bills if b.get("true_gp_negative")),
         "bills": bills,
     }
 

@@ -233,10 +233,9 @@ export const EntryView: React.FC<EntryViewProps> = ({
             </View>
           ))}
         </View>
-        {/* Bulk hourly upload is HO/COO-only (isOperational). Store managers
-            & directors enter live via the counter — they must not bulk-edit
-            history (RBAC: prevents after-the-fact walk-in manipulation). */}
-        {isOperational && (
+        {/* Bulk hourly upload: HO/COO (isOperational) and — pt.303, user request —
+            store managers (isManagerLevel). Directors stay analytics-only. */}
+        {(isOperational || isManagerLevel) && (
           <TouchableOpacity style={[liveStyles.bulkBtn, { marginLeft: 6 }]} onPress={() => { initHourEntries(); setShowBulkEntry(true); }} data-testid="btn-bulk-entry">
             <Ionicons name="grid-outline" size={14} color={WColors.primary} />
             <Text style={[liveStyles.bulkBtnText, { fontSize: 10 }]}>Bulk</Text>

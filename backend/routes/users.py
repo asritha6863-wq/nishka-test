@@ -1548,6 +1548,101 @@ async def employee_rename_impact(employee_id: str, request: Request, new_name: O
     return impact
 
 
+@router.get("/employees/hierarchy-audit")
+async def employee_hierarchy_audit(request: Request):
+    """pt.303 — Reporting-hierarchy check for HR (007 / 110 / SuperAdmin): active staff
+    whose Director (users.director_id) is not their store's Branch-Management Director,
+    points to an inactive / unknown person, or is a global role (COO/MD/Chairman/HR)
+    while they work at a store. HO staff → the HO Branch-Management director is correct."""
+    actor = current_actor(request)
+    if not actor or not can_view_full_profile(actor):
+        raise HTTPException(status_code=403, detail="Only 007, JIJI (110) and SuperAdmin can run the hierarchy check")
+    from helpers.alert_routing import branch_leaders, GLOBAL_ALERT_ROLES
+    leaders = await branch_leaders()
+    users = await db.users.find(
+        {}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1,
+             "director_id": 1, "is_active": 1, "status": 1},
+    ).to_list(None)
+    by_id = {str(u.get("employee_id") or ""): u for u in users}
+
+    def _active(u):
+        return u is not None and u.get("is_active") is not False and (u.get("status") or "") != "inactive"
+
+    rows = []
+    for u in users:
+        if not _active(u):
+            continue
+        role = (u.get("role") or "").lower()
+        if role in _NON_INHERIT_DIRECTOR_ROLES:
+            continue
+        branch = normalize_branch(u.get("branch_id") or "")
+        expected = (leaders.get(branch) or {}).get("director") or None
+        if expected == u.get("employee_id"):
+            expected = None
+        did = str(u.get("director_id") or "").strip()
+        d = by_id.get(did) if did else None
+        issue = None
+        if not did:
+            if expected and branch != "HO":  # HO staff need no director for sales targets
+                issue = "missing"
+        elif d is None:
+            issue = "unknown"
+        elif not _active(d):
+            issue = "inactive"
+        elif expected and did != expected:
+            if (d.get("role") or "").lower() in GLOBAL_ALERT_ROLES and branch and branch != "HO":
+                issue = "global_role"
+            else:
+                issue = "mismatch"
+        if not issue:
+            continue
+        rows.append({
+            "employee_id": u.get("employee_id"), "name": u.get("name"), "role": u.get("role"),
+            "designation": u.get("designation") or "", "branch": branch,
+            "director_id": did or None, "director_name": (d or {}).get("name"),
+            "director_role": (d or {}).get("role"), "issue": issue,
+            "expected_director_id": expected,
+            "expected_director_name": (by_id.get(expected) or {}).get("name") if expected else None,
+            "fix_available": bool(expected),
+        })
+    order = {"global_role": 0, "mismatch": 1, "inactive": 2, "unknown": 3, "missing": 4}
+    rows.sort(key=lambda r: (order.get(r["issue"], 9), r["branch"], r["name"] or ""))
+    return {"count": len(rows), "fixable": sum(1 for r in rows if r["fix_available"]), "rows": rows,
+            "leaders": {b: l for b, l in leaders.items()}}
+
+
+@router.post("/employees/hierarchy-audit/fix")
+async def employee_hierarchy_audit_fix(request: Request, body: dict = Body(default={})):
+    """pt.303 — set director_id = the store's Branch-Management Director for the given
+    employees (`employee_ids`) or for every fixable row (`all: true`). Audited."""
+    actor = current_actor(request)
+    if not actor or not can_view_full_profile(actor):
+        raise HTTPException(status_code=403, detail="Only 007, JIJI (110) and SuperAdmin can fix the hierarchy")
+    audit = await employee_hierarchy_audit(request)
+    want = {str(x) for x in (body.get("employee_ids") or [])}
+    rows = [r for r in audit["rows"] if r["fix_available"] and (body.get("all") or r["employee_id"] in want)]
+    fixed = []
+    now = datetime.now(timezone.utc).isoformat()
+    for r in rows:
+        res = await db.users.update_one(
+            {"employee_id": r["employee_id"]},
+            {"$set": {"director_id": r["expected_director_id"], "director_updated_at": now}},
+        )
+        if res.matched_count:
+            fixed.append({"employee_id": r["employee_id"], "name": r["name"], "from": r["director_id"],
+                          "to": r["expected_director_id"], "to_name": r["expected_director_name"]})
+    if fixed:
+        await log_audit(employee_id=str(actor.get("employee_id") or ""), action="hierarchy_fix",
+                        details="Reporting hierarchy fixed: " + "; ".join(
+                            f"{f['name']} ({f['employee_id']}) {f['from'] or '—'} → {f['to']}" for f in fixed))
+        try:
+            from routes.sales_dashboard.targets import _PR_CACHE
+            _PR_CACHE.clear()
+        except Exception:  # noqa: BLE001
+            pass
+    return {"fixed": len(fixed), "changes": fixed}
+
+
 @router.get("/employees/{employee_id}/rename-history")
 async def employee_rename_history(employee_id: str, request: Request):
     """pt.301 — Name history for the employee profile: every official-name change
