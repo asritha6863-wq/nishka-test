@@ -1067,8 +1067,10 @@ export default function IncentivesTab() {
   const canGoPrev = monthOffset > -(MAX_MONTHS_BACK - 1);
   const canGoNext = monthOffset < 0;
 
+  const loadSeq = React.useRef(0);
   const loadData = useCallback(async () => {
     if (!user?.employee_id) return;
+    const seq = ++loadSeq.current;  // ignore a slower, older month's response arriving after a newer one
 
     // Month-specific data only — refetched on every month change. Kept small
     // so navigating months stays fast (heavy month-independent trends live in
@@ -1081,6 +1083,7 @@ export default function IncentivesTab() {
         api.get(`/incentive-pool/my-pool-payout/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/incentive-pool/leaderboard/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
       ]);
+      if (seq !== loadSeq.current) return;
       setMyPerf(dashboardRes.data?.my_data || null);
       setMyBills(billsRes.data || null);
       setSpecialDuty(specialDutyRes.data || null);
