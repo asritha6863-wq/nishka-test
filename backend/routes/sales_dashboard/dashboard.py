@@ -2198,7 +2198,7 @@ async def get_targets_vs_actuals(
         {},
         {"_id": 0, "name": 1, "role": 1, "branch_id": 1, "branch": 1,
          "designation": 1, "department": 1, "section": 1, "is_active": 1,
-         "always_include_in_targets": 1},
+         "always_include_in_targets": 1, "exclude_from_targets": 1},
     ):
         nm = (u.get("name") or "").strip().upper()
         if nm and not _is_sales_target_eligible(u):

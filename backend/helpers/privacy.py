@@ -25,7 +25,7 @@ DIRECTORY_FIELDS = {
     "is_active", "status", "is_admin", "portal_access", "profile_picture",
     "date_of_joining", "confirmed_date", "probation_end_date", "probation_months", "years_of_service", "years_service",
     "employment_type", "employment_category", "gender", "nationality", "languages", "skills", "certifications",
-    "always_include_in_targets", "allow_mobile_checkin", "created_at", "updated_at", "deactivated_at",
+    "always_include_in_targets", "exclude_from_targets", "allow_mobile_checkin", "created_at", "updated_at", "deactivated_at",
 }
 
 

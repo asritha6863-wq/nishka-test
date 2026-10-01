@@ -21,7 +21,7 @@ from helpers.session_auth import current_actor, actor_id, actor_rank, actor_outr
 _PRIVILEGED_EMPLOYEE_FIELDS = {
     "is_admin", "role", "portal_access", "portal_branches", "crm_view_all", "crm_branches",
     "password", "employee_id", "must_change_password", "is_active", "salesperson_codes",
-    "assigned_branches", "always_include_in_targets",
+    "assigned_branches", "always_include_in_targets", "exclude_from_targets",
 }
 _PII_VIEW_ROLES = {"hr", "coo", "chairman", "md"}
 
@@ -2616,6 +2616,14 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         update_data["always_include_in_targets"] = (
             _v is True or str(_v).strip().lower() in ("true", "1", "yes", "on")
         )
+    # pt.302 — "Exclude from Sales Targets" (inverse override; wins over include).
+    if "exclude_from_targets" in update_data:
+        _v = update_data["exclude_from_targets"]
+        update_data["exclude_from_targets"] = (
+            _v is True or str(_v).strip().lower() in ("true", "1", "yes", "on")
+        )
+        if update_data["exclude_from_targets"]:
+            update_data["always_include_in_targets"] = False
     
     # Validate phone numbers
     phone_errors = validate_all_phones(update_data)
@@ -2788,6 +2796,11 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
             if _stale_ids:
                 _res = await db.employee_sales_targets.delete_many({"_id": {"$in": _stale_ids}})
                 stale_cleared = _res.deleted_count
+
+    if "exclude_from_targets" in update_data and bool(existing.get("exclude_from_targets")) != update_data["exclude_from_targets"]:
+        _actor_x = current_actor(request) or {}
+        await log_audit(employee_id=str(_actor_x.get("employee_id") or ""), action="exclude_from_targets_changed",
+                        details=f"{existing.get('name')} ({employee_id}): Exclude from Sales Targets → {'ON' if update_data['exclude_from_targets'] else 'OFF'}")
 
     # pt.300 — Rename Guard: pin the old spelling as an alias + audit.
     rename_guard = None

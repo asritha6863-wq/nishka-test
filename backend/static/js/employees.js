@@ -1349,8 +1349,8 @@ async function editEmployee(eid) {
   const _mn = u.middle_name || (_nameParts.length > 2 ? _nameParts.slice(1,-1).join(' ') : '');
   const _ln = u.last_name || (_nameParts.length > 1 ? _nameParts[_nameParts.length-1] : '');
   html += '<div class="form-row"><div class="form-group"><label>First Name *</label><input id="edit-first_name" value="'+_fn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Middle Name</label><input id="edit-middle_name" value="'+_mn+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div><div class="form-group"><label>Last Name *</label><input id="edit-last_name" value="'+_ln+'" oninput="this.value=this.value.replace(/[0-9]/g,\'\').toUpperCase()"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Official Email</label><input id="edit-work_email" type="email" value="'+(u.work_email||u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'').toLowerCase()===(d||'').toLowerCase()?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(((u.department||'').toLowerCase()===(d.name||'').toLowerCase())?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+((u.role||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Official Email</label><input id="edit-work_email" type="email" value="'+(u.work_email||u.email||'')+'"></div><div class="form-group"><label>Designation</label><select id="edit-designation" onchange="_rosterOverrideWarn()"><option value="">--</option>'+_desList.map(d=>'<option value="'+d+'"'+((u.designation||'').toLowerCase()===(d||'').toLowerCase()?' selected':'')+'>'+d+'</option>').join('')+'</select></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Department</label><select id="edit-department" onchange="_rosterOverrideWarn()"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'"'+(((u.department||'').toLowerCase()===(d.name||'').toLowerCase())?' selected':'')+'>'+d.name+'</option>').join('')+'</select></div><div class="form-group"><label>Role</label><select id="edit-role" onchange="_rosterOverrideWarn()"><option value="">--</option>'+(_roleList.length>0?_roleList:['employee','manager','director','cluster_director','zonal_director','hod','hr','coo','chairman','superadmin']).map(r=>'<option value="'+r+'"'+((u.role||'').toLowerCase()===r.toLowerCase()?' selected':'')+'>'+r.toUpperCase().replace(/_/g,' ')+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Branch</label><select id="edit-branch_id"><option value="">--</option>'+branches.map(b=>{var _bv=(window.normalizeBranch?normalizeBranch(b.branch_id||b.name):(b.branch_id||''));return '<option value="'+_bv+'"'+(((window.normalizeBranch?normalizeBranch(u.branch_id):(u.branch_id||''))===_bv)?' selected':'')+'>'+b.name+'</option>';}).join('')+'</select></div><div class="form-group"></div></div>';
   
   // Personal Details
@@ -1407,7 +1407,9 @@ async function editEmployee(eid) {
   // Sales Target Eligibility (v213.148 — HR self-serve override)
   _editingEmployee = u;
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Sales Target</h4>';
-  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-always_include_in_targets" data-testid="edit-always-include-targets"'+(u.always_include_in_targets?' checked':'')+' onchange="_rosterOverrideWarn()" style="width:18px;height:18px;cursor:pointer"> Always include in Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Forces this employee onto the Set-Targets &amp; Performance grids even if their Department / Section / Designation does not contain &quot;SALES&quot;. Use for sellers the automatic rules miss. (Resigned / deactivated staff are still excluded.)</div><div id="edit-roster-warning" data-testid="edit-roster-warning" style="display:none;margin-top:8px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400E"></div></div></div>';
+  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-always_include_in_targets" data-testid="edit-always-include-targets"'+(u.always_include_in_targets?' checked':'')+' onchange="_rosterOverrideWarn()" style="width:18px;height:18px;cursor:pointer"> Always include in Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Forces this employee onto the Set-Targets &amp; Performance grids even if their Department / Section / Designation does not contain &quot;SALES&quot;. Use for sellers the automatic rules miss. (Resigned / deactivated staff are still excluded.)</div><div id="edit-roster-warning" data-testid="edit-roster-warning" style="display:none;margin-top:8px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400E"></div></div>';
+  // pt.302 — inverse override: title says SALES but the person doesn't sell (e.g. a trainee working as Guest Relations)
+  html += '<div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-exclude_from_targets" data-testid="edit-exclude-from-targets"'+(u.exclude_from_targets?' checked':'')+' onchange="_rosterOverrideWarn()" style="width:18px;height:18px;cursor:pointer"> Exclude from Sales Targets</label><div style="font-size:11px;color:#999;margin-top:6px;line-height:1.5">Keeps this employee OFF the Set-Targets &amp; Performance Review rosters even though their Department / Designation says SALES (e.g. a trainee working as Guest Relations). Any bills they ring still count for the store&#39;s totals. Wins over &quot;Always include&quot;.</div><div id="edit-roster-status" data-testid="edit-roster-status" style="margin-top:8px;font-size:12px;color:#6B7280"></div></div></div>';
 
   // Documents
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Identity Documents</h4>';
@@ -1488,6 +1490,7 @@ async function editEmployee(eid) {
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
   setTimeout(function(){ if (typeof _empTypeChanged === 'function') _empTypeChanged('edit-'); }, 0);  // pt.260
+  setTimeout(_rosterOverrideWarn, 0);  // pt.302 — roster status line
   // Initialize dependent dropdowns after modal renders
   setTimeout(() => {
     const stateEl = document.getElementById('edit-home_state');
@@ -1501,22 +1504,39 @@ async function editEmployee(eid) {
 // pt.279 — roster sanity (mirrors backend roster_override_reason): why the override would be
 // the ONLY reason this person lands on a Set-Targets roster; '' when they are a seller anyway.
 let _editingEmployee = null;
+// pt.302 — mirrors backend MANAGEMENT_ROLES + _NON_SELLING_DESIG_RE
+const _MGMT_ROLES = ['director', 'zonal_director', 'chairman', 'coo', 'md', 'hr', 'superadmin'];
+const _NON_SELLING_DESIG_RE = /\b(DIRECTOR|GUEST\s*RELATIONS?\w*|GRE|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?|IT|BARCOD\w*|SECURITY|DRIVER|HOUSEKEEP\w*|OFFICE\s*BOY|STORE\s*KEEPER|PURCHASE\w*|PROCUREMENT)\b/;
 function _rosterOverrideReason(e) {
   const val = id => { const el = document.getElementById('edit-' + id); return el ? String(el.value || '') : String((e && e[id]) || ''); };
   const role = val('role').toLowerCase(), desig = val('designation').toUpperCase(), dept = val('department').toUpperCase(), section = val('section').toUpperCase();
   const branch = val('branch_id').toUpperCase();
-  if ((dept.includes('SALES') || section.includes('SALES') || desig.includes('SALES')) && role !== 'director' && !desig.includes('DIRECTOR') && !['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return '';
+  const isMgmt = _MGMT_ROLES.includes(role) || role.includes('director') || desig.includes('DIRECTOR');
+  const nonSelling = (desig.match(_NON_SELLING_DESIG_RE) || [])[1];
+  if ((dept.includes('SALES') || section.includes('SALES') || desig.includes('SALES')) && !isMgmt && !nonSelling && !['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return '';
   const what = desig || dept || 'no sales role';
-  if (role === 'director' || desig.includes('DIRECTOR')) return 'Store Director (' + what + ') — directors don\'t carry a target';
+  if (isMgmt) return 'Store Director / management (' + (what || role) + ') — directors don\'t carry a target';
+  if (nonSelling) return 'Not a selling role (' + what + ') — ' + nonSelling + ' staff don\'t carry a target';
   if (['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return 'Head-Office staff (' + what + ') — not posted in a store';
   return 'Not a sales role (' + what + ') — no SALES in department / section / designation';
 }
 function _rosterOverrideWarn() {
   const cb = document.getElementById('edit-always_include_in_targets'), box = document.getElementById('edit-roster-warning');
+  const ex = document.getElementById('edit-exclude_from_targets'), st = document.getElementById('edit-roster-status');
   if (!cb || !box) return;
+  if (ex && ex.checked && cb.checked) { cb.checked = false; }   // exclude wins — mutually exclusive
   const why = cb.checked ? _rosterOverrideReason(_editingEmployee) : '';
   box.style.display = why ? 'block' : 'none';
   box.innerHTML = why ? '<i class="fas fa-triangle-exclamation" style="margin-right:6px"></i><b>Roster check:</b> ' + why + '. Saving will alert HR by WhatsApp + in-app and the person will appear on every Set Sales Targets roster.' : '';
+  if (st) {
+    const baseWhy = _rosterOverrideReason(_editingEmployee);
+    let txt;
+    if (ex && ex.checked) txt = '<i class="fas fa-user-slash" style="margin-right:6px;color:#B91C1C"></i>Off every Sales-Targets roster (HR exclusion).';
+    else if (cb.checked) txt = '<i class="fas fa-user-check" style="margin-right:6px;color:#15803D"></i>On every Sales-Targets roster (HR override).';
+    else if (baseWhy) txt = '<i class="fas fa-circle-info" style="margin-right:6px"></i>Not on the Sales-Targets roster by rule: ' + baseWhy + '.';
+    else txt = '<i class="fas fa-user-check" style="margin-right:6px;color:#15803D"></i>On the Sales-Targets roster by rule (SALES in department / section / designation).';
+    st.innerHTML = '<b>Roster status:</b> ' + txt;
+  }
 }
 
 async function submitEditEmployee(eid) {
@@ -1577,6 +1597,8 @@ async function submitEditEmployee(eid) {
   // v213.148 — "Always include in targets" override checkbox
   const _aiEl = document.getElementById('edit-always_include_in_targets');
   if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
+  const _exEl = document.getElementById('edit-exclude_from_targets');   // pt.302
+  if(_exEl) { body.exclude_from_targets = !!_exEl.checked; if(_exEl.checked) body.always_include_in_targets = false; }
   // pt.279 — roster sanity: ticking the override for an HO / non-sales person needs an explicit OK
   if(_aiEl && _aiEl.checked && !(_editingEmployee && _editingEmployee.always_include_in_targets)) {
     const why = _rosterOverrideReason(body);

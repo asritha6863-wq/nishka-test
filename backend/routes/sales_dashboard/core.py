@@ -52,6 +52,23 @@ DEFAULT_TARGET_SLABS = [
 ]
 
 
+# pt.302 — roles that manage / administer, never sell (any role containing "director" too).
+MANAGEMENT_ROLES = {"director", "zonal_director", "chairman", "coo", "md", "hr", "superadmin"}
+# pt.302 — designations that are NOT selling roles even when the department is RETAIL SALES
+# (Guest Relations, Store Director, cashier / back-office …). Word-bounded so "IT" / "HR" /
+# "GRE" never match inside another word.
+_NON_SELLING_DESIG_RE = re.compile(
+    r"\b(DIRECTOR|GUEST\s*RELATIONS?\w*|GRE|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?"
+    r"|IT|BARCOD\w*|SECURITY|DRIVER|HOUSEKEEP\w*|OFFICE\s*BOY|STORE\s*KEEPER|PURCHASE\w*|PROCUREMENT)\b"
+)
+
+
+def non_selling_designation(desig: str) -> Optional[str]:
+    """The matched non-selling keyword in a designation (e.g. 'GUEST RELATIONS'), else None."""
+    m = _NON_SELLING_DESIG_RE.search((desig or "").upper())
+    return m.group(1) if m else None
+
+
 def _is_sales_target_eligible(u: Dict) -> bool:
     """Whether an employee should carry an individual sales target.
 
@@ -60,12 +77,20 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     with Designation kept as a fallback signal. Store Directors never carry a
     target (they manage, they don't sell), and Head-Office staff (IT,
     Barcoding, Marketing…) are excluded since they're not in a store.
+
+    pt.302 (per user) — directors of ANY role (director / zonal_director / …)
+    and non-selling designations (Guest Relations, cashier, back-office …) are
+    OFF the roster unless HR ticks "Always include in Sales Targets". HR can
+    also tick "Exclude from Sales Targets" for someone whose title says SALES
+    but who doesn't sell. Exclude wins over include.
     """
     role = (u.get("role") or "").lower()
     desig = (u.get("designation") or "").upper()
     # Resigned / deactivated staff never carry a target (hides them from the
     # performance-review grid and the unassigned-salespeople list).
     if u.get("is_active") is False:
+        return False
+    if u.get("exclude_from_targets") is True:
         return False
     # v213.148 — HR self-serve override. "Always include in targets" forces an
     # employee onto the Set-Targets / performance / unassigned grids regardless
@@ -74,7 +99,9 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     # changes. Resigned/deactivated staff are still excluded (checked above).
     if u.get("always_include_in_targets") is True:
         return True
-    if role == "director" or "DIRECTOR" in desig:
+    if role in MANAGEMENT_ROLES or "director" in role or "DIRECTOR" in desig:
+        return False
+    if non_selling_designation(desig):
         return False
     branch = (u.get("branch") or u.get("branch_id") or "").upper()
     if branch in {"HO", "HEAD OFFICE", "HEADOFFICE"}:
@@ -96,8 +123,11 @@ def roster_override_reason(u: Dict) -> Optional[str]:
     desig = (u.get("designation") or "").upper()
     dept = (u.get("department") or "").upper()
     what = desig or dept or "no sales role"
-    if role == "director" or "DIRECTOR" in desig:
-        return f"Store Director ({what}) — directors don't carry a target"
+    if role in MANAGEMENT_ROLES or "director" in role or "DIRECTOR" in desig:
+        return f"Store Director / management ({what or role}) — directors don't carry a target"
+    _ns = non_selling_designation(desig)
+    if _ns:
+        return f"Not a selling role ({what}) — {_ns.title()} staff don't carry a target"
     branch = (u.get("branch") or u.get("branch_id") or "").upper()
     if branch in {"HO", "HEAD OFFICE", "HEADOFFICE"}:
         return f"Head-Office staff ({what}) — not posted in a store"
@@ -1158,20 +1188,37 @@ async def aggregate_salespeople_performance(
     eligible_branch: dict = {}   # UPPER name -> HR posting branch (users.branch_id)
     forced_reason: dict = {}     # pt.279 — UPPER name -> why only the 'always include' override put them here
     blocked_names: set = set()
+    # pt.302 — a person a director deliberately gave a target THIS month stays on the
+    # roster even if the job-title rule says "not a seller" (e.g. a Guest-Relations
+    # trainee with a small GP target). Inactive / HR-excluded people are still out.
+    _target_eids: set = set()
+    try:
+        async for _t in db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0, "employee_id": 1}):
+            if _t.get("employee_id"):
+                _target_eids.add(str(_t["employee_id"]).strip())
+    except Exception:  # noqa: BLE001
+        pass
     async for _u in db["users"].find(
         {}, {"_id": 0, "name": 1, "designation": 1, "department": 1,
              "section": 1, "branch": 1, "branch_id": 1, "role": 1, "is_active": 1,
-             "always_include_in_targets": 1, "employee_id": 1}
+             "always_include_in_targets": 1, "exclude_from_targets": 1, "employee_id": 1}
     ):
         _nm = (_u.get("name") or "").strip().upper()
         if not _nm:
             continue
+        _has_target = str(_u.get("employee_id") or "").strip() in _target_eids
         if _is_sales_target_eligible(_u):
             eligible_branch[_nm] = (_u.get("branch_id") or _u.get("branch") or "")
             _why = roster_override_reason(_u)
             if _why:
                 forced_reason[_nm] = {"employee_id": str(_u.get("employee_id") or ""), "reason": _why,
                                       "designation": _u.get("designation") or "", "department": _u.get("department") or ""}
+        elif _has_target and _u.get("is_active") is not False and _u.get("exclude_from_targets") is not True:
+            eligible_branch[_nm] = (_u.get("branch_id") or _u.get("branch") or "")
+            _why = roster_override_reason({**_u, "always_include_in_targets": True}) or "not a selling role"
+            forced_reason[_nm] = {"employee_id": str(_u.get("employee_id") or ""),
+                                  "reason": f"Target set for this month although {_why[0].lower() + _why[1:]}",
+                                  "designation": _u.get("designation") or "", "department": _u.get("department") or ""}
         else:
             blocked_names.add(_nm)
 

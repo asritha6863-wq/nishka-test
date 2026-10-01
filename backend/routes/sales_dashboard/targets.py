@@ -996,7 +996,7 @@ async def get_unassigned_salespeople(
         user_query,
         {"_id": 0, "name": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1,
          "employee_id": 1, "designation": 1, "department": 1, "section": 1, "role": 1,
-         "is_active": 1, "always_include_in_targets": 1},
+         "is_active": 1, "always_include_in_targets": 1, "exclude_from_targets": 1},
     ):
         unassigned.append(u)
 
@@ -1156,8 +1156,8 @@ async def _build_team_members(target_id: str, yr: int, mo: int):
     members = []
     async for u in db.users.find(
         {"director_id": target_id, "is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1,
-         "branch_id": 1, "branch": 1},
+        {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1, "department": 1, "section": 1,
+         "branch_id": 1, "branch": 1, "is_active": 1, "always_include_in_targets": 1, "exclude_from_targets": 1},
     ):
         members.append({
             "employee_id": u.get("employee_id") or "",
@@ -1764,7 +1764,7 @@ async def get_unassigned_report(
          "$or": [{"director_id": {"$exists": False}}, {"director_id": None}, {"director_id": ""}]},
         {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1,
          "branch_id": 1, "branch": 1, "assigned_branches": 1, "department": 1,
-         "section": 1, "is_active": 1, "always_include_in_targets": 1},
+         "section": 1, "is_active": 1, "always_include_in_targets": 1, "exclude_from_targets": 1},
     ):
         if not _is_sales_target_eligible(u):
             continue
