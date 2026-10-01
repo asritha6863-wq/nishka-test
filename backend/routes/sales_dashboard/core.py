@@ -919,8 +919,13 @@ async def aggregate_salespeople_performance(
         if allowed is not None:
             allowed_branches = set(allowed)
 
+    # pt.303 — directee precedence (Option A) is a STORE-DIRECTOR scope only. A
+    # global viewer (COO / Chairman / MD / HR / SuperAdmin → allowed None) who
+    # happens to be the Reporting-Hierarchy director of a few HO people must
+    # still see the whole roster — otherwise 007's Performance Review collapsed
+    # to his 4 directees and every other target showed as "unmatched".
     directees: set = set()
-    if employee_id:
+    if employee_id and allowed_branches is not None:
         directees = await get_directee_names(db, employee_id)
 
     # Branches an admin switched OFF (Branch Management → Active toggle,

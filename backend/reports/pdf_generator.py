@@ -1935,7 +1935,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     slow_data.append([
                         f"#{i}",
                         Paragraph(nm, _name_cell_slow),
-                        _lookup_code_cov(nm),
+                        r.get("code") or _lookup_code_cov(nm),
                         r.get("branch", ""),
                         Paragraph(_fmt(r.get('mtd_gp', 0)), _name_cell_slow),
                         Paragraph(_fmt(r.get('gp_target', 0)), _name_cell_slow),

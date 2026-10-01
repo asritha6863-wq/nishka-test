@@ -130,6 +130,32 @@ async def resolve_salesperson_codes(db, sales_names: Iterable[str]) -> Dict[str,
 
 
 
+async def target_canon_keys(db, target_rows) -> list:
+    """Canonical UPPER-name key for every target row (aligned with `target_rows`).
+
+    pt.299 — IDENTITY BY employee_id. Every target row saved since v213.152
+    carries the person's stable `employee_id`; key the row by that employee's
+    CURRENT HR name so an HR rename (SANNA -> SANNA HUSSAIN) or a target stored
+    under a POS spelling (AJNAS / VASIL) can never detach the target again.
+    Falls back to name resolution only for legacy rows without an id."""
+    names = list({(t.get("employee_name") or "").strip()
+                  for t in target_rows if (t.get("employee_name") or "").strip()})
+    codes = await resolve_salesperson_codes(db, names)
+    _, _, _, eid_to_emp, _ = await _load_match_index(db)
+
+    def _canon_key(t):
+        eid = str(t.get("employee_id") or "").strip()
+        if eid and eid in eid_to_emp:
+            return normalize_person_name(eid_to_emp[eid][1])
+        nm = (t.get("employee_name") or "").strip()
+        info = codes.get(nm)
+        if info and info.get("name"):
+            return info["name"].strip().upper()
+        return nm.upper()
+
+    return [_canon_key(t) for t in target_rows]
+
+
 async def build_target_maps(db, target_rows):
     """Build (sales_target, gp_target) dicts keyed by the employee's CANONICAL
     name — resolved via manual alias → exact → safe token-subset (the same
@@ -143,35 +169,16 @@ async def build_target_maps(db, target_rows):
     roster keys are canonical employee names (i.e. anything using
     aggregate_salespeople_performance) look targets up directly by that key.
     """
-    names = list({(t.get("employee_name") or "").strip()
-                  for t in target_rows if (t.get("employee_name") or "").strip()})
-    codes = await resolve_salesperson_codes(db, names)
-    # pt.299 — IDENTITY BY employee_id. Every target row saved since v213.152
-    # carries the person's stable `employee_id`; key the map by that employee's
-    # CURRENT HR name so an HR rename (SANNA -> SANNA HUSSAIN) or a target stored
-    # under a POS spelling (AJNAS / VASIL) can never detach the target again.
-    # Falls back to name resolution only for legacy rows without an id.
-    _, _, _, eid_to_emp, _ = await _load_match_index(db)
-
-    def _canon_key(t):
-        eid = str(t.get("employee_id") or "").strip()
-        if eid and eid in eid_to_emp:
-            return normalize_person_name(eid_to_emp[eid][1])
-        nm = (t.get("employee_name") or "").strip()
-        info = codes.get(nm)
-        if info and info.get("name"):
-            return info["name"].strip().upper()
-        return nm.upper()
+    keys = await target_canon_keys(db, target_rows)
 
     def _ua(t):
         return str(t.get("updated_at") or "").replace(" ", "T")[:26]
 
     best = {}
-    for t in target_rows:
+    for t, k in zip(target_rows, keys):
         raw = (t.get("employee_name") or "").strip()
         if not raw and not t.get("employee_id"):
             continue
-        k = _canon_key(t)
         if k not in best or _ua(t) >= _ua(best[k]):
             best[k] = t
 

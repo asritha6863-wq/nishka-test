@@ -3,15 +3,131 @@
 routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
+import time as _ptime
 
 
+
+
+# pt.303 — PER-PERSON salesperson tables for the Sales Report PDF.
+# Both the "Salespeople — DTD / MTD / YTD Achievement" table and the "Bottom 5
+# by GP Target % (Slow-Pace)" table used to be built per (POS spelling, till
+# branch) with targets matched by raw employee_name. A seller who rang bills
+# at a second till (AJNAS 045: 9 bills at SAFARI MALL on 12–13 Sep, true GP
+# −202.65) therefore appeared as a SEPARATE "salesperson" carrying his full
+# monthly target (−0.3 % → slow-pace #1) while his KARAMA till (GP 22,872) was
+# another row. Performance Review merges every till per person and attaches
+# the target by employee_id. These helpers now do the same: one row per
+# person (POS spellings → employee via the shared resolver), GP on the SAME
+# salesman-incentive basis as Performance Review / Top-5, targets via
+# build_target_maps (employee_id → current HR name), display branch = home
+# (Employee-Management) branch, report scope applied on that home branch.
+
+
+_PERSON_TARGET_CACHE: dict = {}  # (year, month) -> (expires_at, maps) — 60 s, shared by both tables
+
+
+async def _incentive_gp_expr_for(date_from: str, date_to: str):
+    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
+    return build_incentive_gp_expr(
+        await get_exempt_barcodes(), await get_zero_making_threshold(),
+        await get_returned_barcodes(date_from, date_to),
+    )
+
+
+async def _person_target_maps(year: int, month: int) -> dict:
+    """{canonical UPPER name: {mtd_sales, mtd_gp, ytd_sales, ytd_gp}} — every
+    target row keyed by employee_id → CURRENT HR name (target_canon_keys, the
+    same rule as build_target_maps; most-recent row wins per person per month);
+    YTD = Σ Jan..month. One projected fetch (the Atlas link streams ~80 KB/s per
+    connection, so payload size — not server time — is the cost here)."""
+    from helpers.salesperson_match import target_canon_keys
+    _ck = (int(year), int(month))
+    _hit = _PERSON_TARGET_CACHE.get(_ck)
+    if _hit and _hit[0] > _ptime.time():
+        return _hit[1]
+    rows = await db[EMP_TARGETS_COL].find(
+        {"year": int(year), "month": {"$gte": 1, "$lte": int(month)}},
+        {"_id": 0, "employee_id": 1, "employee_name": 1, "month": 1,
+         "target_amount": 1, "gp_target_amount": 1, "updated_at": 1},
+    ).to_list(None)
+    keys = await target_canon_keys(db, rows)
+    best: dict = {}  # (month, key) -> row
+    for r, k in zip(rows, keys):
+        if not k:
+            continue
+        mk = (int(r.get("month") or 0), k)
+        if mk not in best or str(r.get("updated_at") or "") >= str(best[mk].get("updated_at") or ""):
+            best[mk] = r
+    out: dict = {}
+    for (m, k), r in best.items():
+        b = out.setdefault(k, {"mtd_sales": 0.0, "mtd_gp": 0.0, "ytd_sales": 0.0, "ytd_gp": 0.0})
+        st = float(r.get("target_amount") or 0)
+        gt = float(r.get("gp_target_amount") or 0)
+        b["ytd_sales"] += st
+        b["ytd_gp"] += gt
+        if m == int(month):
+            b["mtd_sales"] = st
+            b["mtd_gp"] = gt
+    _PERSON_TARGET_CACHE[_ck] = (_ptime.time() + 60.0, out)
+    return out
+
+
+async def _merge_tills_by_person(raw_rows: list, sum_fields: list, allowed_branches: Optional[list]) -> list:
+    """raw_rows = [(pos_name, till_branch, row)] → one dict per PERSON:
+    {key, sales_person (HR name), code, branch (home), pos_names, <sum_fields>}.
+    Scope = the person's HOME branch ∈ allowed_branches (sales-only names with
+    no employee record fall back to their primary till)."""
+    from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
+    from helpers.branch_scope import normalize_branch as _nb
+    names = list({sp for sp, _, _ in raw_rows})
+    codes = await resolve_salesperson_codes(db, names)
+    home_map = await build_branch_override_map(db)
+    home_norm = {" ".join(k.split()): v for k, v in home_map.items()}
+    allowed_norm = {_nb(b) for b in allowed_branches} if allowed_branches is not None else None
+
+    persons: dict = {}
+    for sp, br, row in raw_rows:
+        info = codes.get(sp) or {}
+        key = normalize_person_name(info.get("name") or sp)
+        p = persons.get(key)
+        if p is None:
+            p = persons[key] = {
+                "key": key,
+                "sales_person": (info.get("name") or sp).strip().upper(),
+                "code": info.get("code") or "",
+                "pos_names": set(),
+                "_tills": {},
+                **{f: 0.0 for f in sum_fields},
+            }
+        p["pos_names"].add(sp)
+        for f in sum_fields:
+            p[f] += float(row.get(f) or 0)
+        t = p["_tills"].setdefault(_nb(br), 0.0)
+        p["_tills"][_nb(br)] = t + float(row.get(sum_fields[0]) or 0)
+
+    out: list = []
+    for p in persons.values():
+        hb = home_map.get(p["key"]) or home_norm.get(" ".join(p["key"].split()))
+        if not hb:
+            for pn in p["pos_names"]:
+                hb = home_map.get(pn.strip().upper()) or home_norm.get(" ".join(pn.upper().split()))
+                if hb:
+                    break
+        tills = p.pop("_tills")
+        primary = max(tills.items(), key=lambda kv: kv[1])[0] if tills else ""
+        p["branch"] = _nb(hb) if hb else primary
+        if allowed_norm is not None and _nb(p["branch"]) not in allowed_norm:
+            continue
+        p["pos_names"] = sorted(p["pos_names"])
+        out.append(p)
+    return out
 
 
 # v213.74 — Salesperson DTD/MTD/YTD breakdown for the PDF export. Runs a
 # single aggregation that buckets each invoice into one of the three time
 # windows so the PDF can render every salesperson's day-vs-month-vs-year
 # numbers in one glance. Limited to top 25 by YTD GP to keep the PDF
-# compact.
+# compact. pt.303 — one row per PERSON (see module note above).
 async def _salesperson_periodicity_breakdown(
     year: int, month: int,
     date_from: Optional[str], date_to: Optional[str],
@@ -27,35 +143,22 @@ async def _salesperson_periodicity_breakdown(
 
     excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
     excluded_branches.update(await get_inactive_branch_aliases())
+    if allowed_branches is not None and len(allowed_branches) == 0:
+        allowed_branches = None
     match_filter: dict = {
         "date": {"$gte": ytd_start, "$lte": ytd_end},
-        "branch": {"$nin": list(excluded_branches)},
+        "branch": {"$nin": list(excluded_branches)},  # every till; scope applied on HOME branch below
     }
-    if allowed_branches is not None:
-        # v213.78 — expand each selected branch through known aliases so
-        # "KARAMA" / "AL KARAMA" / "KARAMA BRANCH" rows are all matched
-        # (consistent with how the rest of the dashboard treats branches).
-        try:
-            from helpers.branch_aliases import get_all_variants
-            expanded: set = set()
-            for b in allowed_branches:
-                expanded.update([v.upper() for v in get_all_variants(b)])
-            if expanded:
-                allowed_branches = list(expanded)
-        except Exception:
-            pass
-        match_filter["branch"] = {"$in": allowed_branches, "$nin": list(excluded_branches)}
-
+    _gp = await _incentive_gp_expr_for(ytd_start, ytd_end)
     pipeline = [
         {"$match": match_filter},
         {"$group": {
             "_id": {"sp": "$sales_person", "br": "$branch"},
             "ytd_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
-            "ytd_gp":    {"$sum": SAFE_GP_EXPR},
+            "ytd_gp":    {"$sum": _gp},
             "mtd_sales": {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
                                               {"$ifNull": ["$sales_amount", 0]}, 0]}},
-            "mtd_gp":    {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]},
-                                              SAFE_GP_EXPR, 0]}},
+            "mtd_gp":    {"$sum": {"$cond": [{"$gte": ["$date", mtd_start]}, _gp, 0]}},
             "dtd_sales": {"$sum": {"$cond": [{"$and": [
                                                 {"$gte": ["$date", date_from]},
                                                 {"$lte": ["$date", date_to]}]},
@@ -63,93 +166,46 @@ async def _salesperson_periodicity_breakdown(
             "dtd_gp":    {"$sum": {"$cond": [{"$and": [
                                                 {"$gte": ["$date", date_from]},
                                                 {"$lte": ["$date", date_to]}]},
-                                              SAFE_GP_EXPR, 0]}},
+                                              _gp, 0]}},
         }},
-        {"$sort": {"ytd_gp": -1}},
-        {"$limit": 25},
     ]
+    agg_rows, targets = await asyncio.gather(
+        db[SALES_COL].aggregate(pipeline).to_list(None), _person_target_maps(year, month),
+    )
+    raw_rows = [((row.get("_id") or {}).get("sp") or "", (row.get("_id") or {}).get("br") or "", row)
+                for row in agg_rows if (row.get("_id") or {}).get("sp")]
+    if not raw_rows:
+        return []
+
+    persons = await _merge_tills_by_person(
+        raw_rows, ["ytd_gp", "ytd_sales", "mtd_gp", "mtd_sales", "dtd_gp", "dtd_sales"], allowed_branches,
+    )
+    persons.sort(key=lambda p: -p["ytd_gp"])
     out: list = []
-    raw_rows: list = []
-    async for row in db[SALES_COL].aggregate(pipeline):
-        sp = (row.get("_id") or {}).get("sp") or ""
-        br = (row.get("_id") or {}).get("br") or ""
-        if not sp:
-            continue
-        raw_rows.append((sp, br, row))
-
-    # v213.78 — Per-salesperson targets so the PDF can render achievement %
-    # alongside the raw sales/GP figures. Pulls MTD target from the current
-    # month's `employee_sales_targets` row, YTD target = sum(Jan..current)
-    # of the SAME employee_name+branch.
-    sp_keys = {(sp, br) for sp, br, _ in raw_rows}
-    targets_by_key: dict = {}
-    if sp_keys:
-        # Match by employee_name only (no need for branch since name is
-        # unique enough across the dataset, and branch tags drift).
-        names = list({sp for sp, br, _ in raw_rows if sp})
-        cursor = db["employee_sales_targets"].find(
-            {
-                "year": int(year),
-                "month": {"$lte": int(month), "$gte": 1},
-                "employee_name": {"$in": names},
-            },
-            {"_id": 0, "employee_name": 1, "branch": 1, "month": 1,
-             "target_amount": 1, "gp_target_amount": 1},
-        )
-        async for t in cursor:
-            nm = (t.get("employee_name") or "").strip()
-            br_t = (t.get("branch") or "").strip().upper()
-            m_t = int(t.get("month") or 0)
-            sales_t = float(t.get("target_amount") or 0)
-            gp_t = float(t.get("gp_target_amount") or 0)
-            bucket = targets_by_key.setdefault((nm, br_t), {"mtd_sales": 0.0,
-                                                              "mtd_gp": 0.0,
-                                                              "ytd_sales": 0.0,
-                                                              "ytd_gp": 0.0})
-            bucket["ytd_sales"] += sales_t
-            bucket["ytd_gp"]    += gp_t
-            if m_t == int(month):
-                bucket["mtd_sales"] = sales_t
-                bucket["mtd_gp"]    = gp_t
-
-    for sp, br, row in raw_rows:
-        # Lookup target by exact (name, branch) then by (name, any) fallback.
-        br_u = (br or "").strip().upper()
-        tgt = targets_by_key.get((sp, br_u))
-        if not tgt:
-            # Fallback: same name, any branch (handles canonicalisation gaps)
-            for (nm_t, br_t), v in targets_by_key.items():
-                if nm_t == sp:
-                    tgt = v
-                    break
-        tgt = tgt or {"mtd_sales": 0.0, "mtd_gp": 0.0,
-                       "ytd_sales": 0.0, "ytd_gp": 0.0}
+    for p in persons[:25]:
+        tgt = targets.get(p["key"]) or {"mtd_sales": 0.0, "mtd_gp": 0.0, "ytd_sales": 0.0, "ytd_gp": 0.0}
         out.append({
-            "sales_person": sp,
-            "branch": br,
-            "dtd": {"sales": float(row.get("dtd_sales") or 0),
-                     "gp":    float(row.get("dtd_gp") or 0)},
-            "mtd": {"sales": float(row.get("mtd_sales") or 0),
-                     "gp":    float(row.get("mtd_gp") or 0),
-                     "sales_target": tgt["mtd_sales"],
-                     "gp_target": tgt["mtd_gp"]},
-            "ytd": {"sales": float(row.get("ytd_sales") or 0),
-                     "gp":    float(row.get("ytd_gp") or 0),
-                     "sales_target": tgt["ytd_sales"],
-                     "gp_target": tgt["ytd_gp"]},
+            "sales_person": p["sales_person"],
+            "code": p["code"],
+            "branch": p["branch"],
+            "pos_names": p["pos_names"],
+            "dtd": {"sales": float(p["dtd_sales"]), "gp": float(p["dtd_gp"])},
+            "mtd": {"sales": float(p["mtd_sales"]), "gp": float(p["mtd_gp"]),
+                    "sales_target": tgt["mtd_sales"], "gp_target": tgt["mtd_gp"]},
+            "ytd": {"sales": float(p["ytd_sales"]), "gp": float(p["ytd_gp"]),
+                    "sales_target": tgt["ytd_sales"], "gp_target": tgt["ytd_gp"]},
         })
     return out
 
 
-# v213.79 — Bottom-5 slow-pace salespeople (lowest MTD Sales %).
+# v213.79 — Bottom-5 slow-pace salespeople (lowest MTD GP %).
 # Surfaced on Page 2 of the PDF right under the Top 5 Performers callout
 # so leadership sees both ends of the distribution in one glance.
-# Logic: aggregate MTD sales per salesperson, join with the month's
-# `employee_sales_targets` row, compute pct = mtd_sales / sales_target,
-# return the 5 LOWEST that have BOTH a non-zero target AND at least one
-# sale this month. Pure target-misses (no sale, no target) are filtered
-# out because they're not a leadership signal — they need HR follow-up
-# instead.
+# Logic: aggregate MTD per PERSON (all tills merged), join with the month's
+# target (employee_id-keyed, same as Performance Review), pct = mtd_gp /
+# gp_target, return the 5 LOWEST that have BOTH a non-zero target AND at
+# least one sale this month. Pure target-misses (no sale) are filtered out
+# because they're not a leadership signal — they need HR follow-up instead.
 async def _salesperson_slow_pace_bottom5(
     year: int, month: int,
     allowed_branches: Optional[list] = None,
@@ -160,170 +216,104 @@ async def _salesperson_slow_pace_bottom5(
 
     excluded_branches = {"HO", "HEAD OFFICE", "HEADOFFICE"}
     excluded_branches.update(await get_inactive_branch_aliases())
+    if allowed_branches is not None and len(allowed_branches) == 0:
+        allowed_branches = None
     match_filter: dict = {
         "date": {"$gte": mtd_start, "$lte": mtd_end},
-        "branch": {"$nin": list(excluded_branches)},
+        "branch": {"$nin": list(excluded_branches)},  # every till; scope applied on HOME branch below
     }
-    if allowed_branches is not None:
-        try:
-            from helpers.branch_aliases import get_all_variants
-            expanded: set = set()
-            for b in allowed_branches:
-                expanded.update([v.upper() for v in get_all_variants(b)])
-            if expanded:
-                allowed_branches = list(expanded)
-        except Exception:
-            pass
-        match_filter["branch"] = {"$in": allowed_branches, "$nin": list(excluded_branches)}
-
+    _gp = await _incentive_gp_expr_for(mtd_start, mtd_end)
     pipeline = [
         {"$match": match_filter},
         {"$group": {
             "_id": {"sp": "$sales_person", "br": "$branch"},
             "mtd_sales": {"$sum": {"$ifNull": ["$sales_amount", 0]}},
-            "mtd_gp":    {"$sum": SAFE_GP_EXPR},
+            "mtd_gp":    {"$sum": _gp},
         }},
     ]
-    actuals: list = []
-    async for row in db[SALES_COL].aggregate(pipeline):
-        sp = (row.get("_id") or {}).get("sp") or ""
-        br = (row.get("_id") or {}).get("br") or ""
-        if not sp:
-            continue
-        actuals.append({
-            "sales_person": sp,
-            "branch": br,
-            "mtd_sales": float(row.get("mtd_sales") or 0),
-            "mtd_gp":    float(row.get("mtd_gp") or 0),
-        })
-    if not actuals:
+    agg_rows, targets = await asyncio.gather(
+        db[SALES_COL].aggregate(pipeline).to_list(None), _person_target_maps(year, month),
+    )
+    raw_rows = [((row.get("_id") or {}).get("sp") or "", (row.get("_id") or {}).get("br") or "", row)
+                for row in agg_rows if (row.get("_id") or {}).get("sp")]
+    if not raw_rows:
         return []
 
-    # Pull targets for the current month for all candidate names.
-    names = list({a["sales_person"] for a in actuals})
-    tgt_cursor = db["employee_sales_targets"].find(
-        {"year": int(year), "month": int(month),
-          "employee_name": {"$in": names}},
-        {"_id": 0, "employee_name": 1, "branch": 1,
-         "target_amount": 1, "gp_target_amount": 1},
-    )
-    targets_map: dict = {}
-    async for t in tgt_cursor:
-        nm = (t.get("employee_name") or "").strip()
-        br_t = (t.get("branch") or "").strip().upper()
-        targets_map[(nm, br_t)] = {
-            "sales_target": float(t.get("target_amount") or 0),
-            "gp_target":    float(t.get("gp_target_amount") or 0),
-        }
+    persons = await _merge_tills_by_person(raw_rows, ["mtd_gp", "mtd_sales"], allowed_branches)
 
     scored: list = []
-    for a in actuals:
-        nm = a["sales_person"]
-        br_u = (a["branch"] or "").strip().upper()
-        tgt = targets_map.get((nm, br_u))
-        if not tgt:
-            # Fallback: same name, any branch (canonicalisation gap)
-            for (tn, _tb), v in targets_map.items():
-                if tn == nm:
-                    tgt = v
-                    break
-        # v213.79.1 — Nishka primarily tracks GP targets (sales targets are
-        # typically uploaded as 0). Treat GP as the primary denominator;
-        # fall back to sales-target only if GP target is missing entirely.
-        gp_t = (tgt or {}).get("gp_target", 0)
-        sales_t = (tgt or {}).get("sales_target", 0)
+    for p in persons:
+        tgt = targets.get(p["key"])
+        gp_t = (tgt or {}).get("mtd_gp", 0) or 0
+        sales_t = (tgt or {}).get("mtd_sales", 0) or 0
         if not tgt or (gp_t <= 0 and sales_t <= 0):
             continue  # no meaningful denominator — skip
-        if a["mtd_sales"] <= 0 and a["mtd_gp"] <= 0:
+        if p["mtd_sales"] <= 0 and p["mtd_gp"] <= 0:
             continue  # zero activity — HR follow-up, not pace coaching
-        gp_pct = (a["mtd_gp"] / gp_t * 100.0) if gp_t > 0 else 0.0
-        sales_pct = (a["mtd_sales"] / sales_t * 100.0) if sales_t > 0 else 0.0
-        # Rank by GP % when GP target exists, otherwise by sales %.
+        gp_pct = (p["mtd_gp"] / gp_t * 100.0) if gp_t > 0 else 0.0
+        sales_pct = (p["mtd_sales"] / sales_t * 100.0) if sales_t > 0 else 0.0
         primary_pct = gp_pct if gp_t > 0 else sales_pct
         scored.append({
-            "sales_person": nm,
-            "branch": a["branch"],
-            "mtd_sales": a["mtd_sales"],
-            "mtd_gp":    a["mtd_gp"],
+            "sales_person": p["sales_person"],
+            "code": p["code"],
+            "branch": p["branch"],
+            "pos_names": p["pos_names"],
+            "mtd_sales": p["mtd_sales"],
+            "mtd_gp":    p["mtd_gp"],
             "sales_target": sales_t,
             "gp_target":    gp_t,
             "sales_pct": sales_pct,
             "gp_pct":    gp_pct,
             "primary_pct": primary_pct,
         })
-    # Lowest primary pct first → bottom 5
     scored.sort(key=lambda x: x["primary_pct"])
     bottom5 = scored[:5]
 
-    # v213.84 — Compute the 4-week GP % trend for these 5 salespeople so
-    # the PDF can render the same mini-spark next to each Slow-Pace row.
-    # One aggregation over the past 28 days, bucketed into 4 windows.
+    # v213.84 — 4-week GP % trend for these 5 people (every POS spelling of a
+    # person summed together). One aggregation over the past 28 days, 4 windows.
     if bottom5:
         try:
             from datetime import datetime, timedelta
-            # Anchor at MTD-end of the report month (so trends end on the
-            # same period the report is for, not "today").
-            from calendar import monthrange as _mr_b
-            _anchor = datetime(int(year), int(month), _mr_b(int(year), int(month))[1]).date()
+            _anchor = datetime(int(year), int(month), monthrange(int(year), int(month))[1]).date()
             _windows = []
             for w in range(3, -1, -1):
                 w_end = _anchor - timedelta(days=7 * w)
                 w_start = w_end - timedelta(days=6)
                 _windows.append((w_start.isoformat(), w_end.isoformat()))
+            _trend_gp = await _incentive_gp_expr_for(_windows[0][0], _windows[-1][1])
             _grp: dict = {"_id": "$sales_person"}
             for i, (s, e) in enumerate(_windows):
                 _grp[f"gp_w{i}"] = {"$sum": {
-                    "$cond": [
-                        {"$and": [{"$gte": ["$date", s]}, {"$lte": ["$date", e]}]},
-                        SAFE_GP_EXPR, 0,
-                    ]
+                    "$cond": [{"$and": [{"$gte": ["$date", s]}, {"$lte": ["$date", e]}]}, _trend_gp, 0]
                 }}
-            target_names = [r["sales_person"] for r in bottom5]
+            pos_to_row: dict = {}
+            for r in bottom5:
+                for pn in r["pos_names"]:
+                    pos_to_row[pn] = r
             _pipe = [
                 {"$match": {
                     "date": {"$gte": _windows[0][0], "$lte": _windows[-1][1]},
-                    "sales_person": {"$in": target_names},
+                    "sales_person": {"$in": list(pos_to_row)},
                     "branch": {"$nin": list(excluded_branches)},
                 }},
                 {"$group": _grp},
             ]
-            _trend_by_name: dict = {}
+            weekly: dict = {id(r): [0.0] * len(_windows) for r in bottom5}
             async for r in db[SALES_COL].aggregate(_pipe):
-                nm = (r.get("_id") or "")
-                if not nm:
+                row = pos_to_row.get(r.get("_id") or "")
+                if row is None:
                     continue
-                _trend_by_name[nm] = [float(r.get(f"gp_w{i}") or 0) for i in range(len(_windows))]
-            # Each salesperson's gp_target_mtd is monthly — divide by 4.33
-            # to get a ~weekly target. Then % per week.
+                for i in range(len(_windows)):
+                    weekly[id(row)][i] += float(r.get(f"gp_w{i}") or 0)
             for row in bottom5:
-                weekly_gp = _trend_by_name.get(row["sales_person"], [0, 0, 0, 0])
                 weekly_target = (row.get("gp_target") or 0) / 4.345
                 row["gp_pct_4w"] = [
                     round((g / weekly_target * 100), 2) if weekly_target > 0 else None
-                    for g in weekly_gp
+                    for g in weekly[id(row)]
                 ]
         except Exception:
             for row in bottom5:
                 row["gp_pct_4w"] = []
-
-    # v213.232 — show each slow-pace seller under their CURRENT home branch
-    # (users.branch_id) so this section matches the rest of the PDF (Employee
-    # Rankings, Top Salespeople, Incentive Audit) and Performance Review. The
-    # GP-target match above still uses the per-branch target row; only the
-    # DISPLAY branch is re-attributed. Falls back to the till branch for
-    # sales-only names with no employee record.
-    try:
-        from helpers.branch_attribution import build_branch_override_map
-        from helpers.branch_scope import normalize_branch as _nb_sp
-        _hm = await build_branch_override_map(db)
-        _hm_norm = {" ".join(k.split()): v for k, v in _hm.items()}
-        for row in bottom5:
-            _k = (row.get("sales_person") or "").strip().upper()
-            _hb = _hm.get(_k) or _hm_norm.get(" ".join(_k.split()))
-            if _hb:
-                row["branch"] = _nb_sp(_hb)
-    except Exception:
-        pass
     return bottom5
 
 

@@ -2366,21 +2366,20 @@ async def get_target_suggestions(
     suggestions.sort(key=lambda x: x["avg_sales"], reverse=True)
 
     # Apply scoping (directors limited to either their assigned salespeople OR
-    # branches; admins bypass).
+    # branches; global roles bypass — pt.303: directee precedence only for scoped users).
     scope_mode = "global"
     if employee_id:
         from helpers.branch_scope import get_user_allowed_branches, normalize_branch, get_directee_names
-        directees = await get_directee_names(db, employee_id)
+        allowed = await get_user_allowed_branches(db, employee_id)
+        directees = await get_directee_names(db, employee_id) if allowed is not None else set()
         if directees:
             # OPTION A — director_id mapping is set up. Only show those salespeople.
             suggestions = [s for s in suggestions if (s.get("salesperson") or "").upper().strip() in directees]
             scope_mode = "director_id"
-        else:
-            allowed = await get_user_allowed_branches(db, employee_id)
-            if allowed is not None:
-                allowed_set = set(allowed)
-                suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
-                scope_mode = "branch_fallback"
+        elif allowed is not None:
+            allowed_set = set(allowed)
+            suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
+            scope_mode = "branch_fallback"
 
     return {
         "year": year,
