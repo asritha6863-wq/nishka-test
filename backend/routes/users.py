@@ -8,6 +8,8 @@ import uuid
 import logging
 import re
 
+logger = logging.getLogger(__name__)
+
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
@@ -1429,6 +1431,122 @@ async def _cascade_code_field(coll_name: str, field: str, old_code: str, new_cod
     except Exception:
         return 0
 
+# ── pt.300 — Rename Guard ───────────────────────────────────────────────────────
+# Sales rows are keyed by POS spelling, targets by employee_id (pt.299). An HR
+# rename is therefore safe for targets — but a POS spelling that equalled the OLD
+# HR name resolved by *exact match*; after the rename it would fall to the
+# heuristics. `_rename_impact` tells HR what is linked; `_on_employee_renamed`
+# pins the old spelling as an alias so every past and future bill keeps resolving.
+async def _rename_impact(employee_id: str, current_name: str) -> dict:
+    from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
+    from routes.sales_dashboard.core import EMP_TARGETS_COL
+    sales_names = []
+    try:
+        _names = [n for n in await db.sales_invoices.distinct("sales_person") if n]
+        _res = await resolve_salesperson_codes(db, _names)
+        _mine = [n for n in _names if (_res.get(n) or {}).get("code") == employee_id]
+        if _mine:
+            _agg = await db.sales_invoices.aggregate([
+                {"$match": {"sales_person": {"$in": _mine}}},
+                {"$group": {"_id": "$sales_person", "bills": {"$sum": 1}, "last_date": {"$max": "$date"}, "first_date": {"$min": "$date"}}},
+                {"$sort": {"bills": -1}},
+            ]).to_list(None)
+            sales_names = [{"sales_name": a["_id"], "bills": a["bills"], "first_date": a.get("first_date"), "last_date": a.get("last_date"),
+                            "rule": (_res.get(a["_id"]) or {}).get("rule")} for a in _agg]
+    except Exception as _e:  # noqa: BLE001
+        logger.warning(f"rename-impact: sales scan failed for {employee_id}: {_e}")
+    aliases = await db.salesperson_aliases.find({"employee_id": employee_id}, {"_id": 0, "sales_name": 1, "match_type": 1, "auto_linked": 1}).to_list(None)
+    t_rows = await db[EMP_TARGETS_COL].find({"employee_id": employee_id}, {"_id": 0, "year": 1, "month": 1}).to_list(None)
+    t_months = sorted({(int(t.get("year") or 0), int(t.get("month") or 0)) for t in t_rows if t.get("year")}, reverse=True)
+    norm_cur = normalize_person_name(current_name or "")
+    exact_dependent = [x["sales_name"] for x in sales_names if normalize_person_name(x["sales_name"]) == norm_cur]
+    return {
+        "employee_id": employee_id,
+        "current_name": current_name,
+        "sales_names": sales_names,
+        "total_bills": sum(x["bills"] for x in sales_names),
+        "aliases": aliases,
+        "target_months": [f"{m:02d}/{y}" for (y, m) in t_months],
+        "target_month_count": len(t_months),
+        "exact_dependent_sales_names": exact_dependent,
+        "has_links": bool(sales_names or aliases or t_months),
+    }
+
+
+async def _on_employee_renamed(employee_id: str, old_name: str, new_name: str, actor: str = None) -> dict:
+    """Pin the OLD official name as a salesperson alias + audit the rename. Idempotent."""
+    from helpers.salesperson_match import normalize_person_name, clear_salesperson_match_cache
+    old_norm = normalize_person_name(old_name or "")
+    new_norm = normalize_person_name(new_name or "")
+    out = {"renamed": False}
+    if not old_norm or old_norm == new_norm:
+        return out
+    now = datetime.now(timezone.utc).isoformat()
+    pinned = False
+    # Pin when the OLD spelling appears in sales data — checked directly (the user doc
+    # already carries the NEW name, so exact-match resolution of the old spelling is gone).
+    _old_pat = r"^\s*" + r"\s+".join(re.escape(t) for t in old_norm.split()) + r"\s*$"
+    _old_in_sales = await db.sales_invoices.count_documents(
+        {"sales_person": {"$regex": _old_pat, "$options": "i"}}, limit=1) > 0
+    if _old_in_sales:
+        _exists = await db.salesperson_aliases.find_one({"sales_name_norm": old_norm}, {"_id": 0, "employee_id": 1})
+        if not _exists:
+            await db.salesperson_aliases.insert_one({
+                "sales_name": (old_name or "").strip().upper(), "sales_name_norm": old_norm,
+                "employee_id": employee_id, "employee_name": (new_name or "").strip().upper(),
+                "match_type": "rename", "auto_linked": True, "auto_linked_at": now,
+                "auto_linked_by": actor or "system", "auto_linked_by_name": "Rename Guard",
+                "note": f"HR renamed {old_name} -> {new_name} on {now[:10]}", "updated_at": now,
+            })
+            pinned = True
+    clear_salesperson_match_cache()
+    try:
+        from routes.sales_dashboard.targets import _PR_CACHE
+        _PR_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    impact = await _rename_impact(employee_id, new_name)  # after the pin → counts include the old spelling
+    await db.employee_rename_log.insert_one({
+        "employee_id": employee_id, "old_name": old_name, "new_name": new_name,
+        "by": actor, "at": now, "alias_pinned": pinned,
+        "sales_names": [x["sales_name"] for x in impact["sales_names"]],
+        "total_bills": impact["total_bills"], "target_months": impact["target_months"],
+    })
+    out.update({"renamed": True, "old_name": old_name, "new_name": new_name, "alias_pinned": pinned,
+                "linked_sales_names": len(impact["sales_names"]), "linked_bills": impact["total_bills"],
+                "target_month_count": impact["target_month_count"]})
+    logger.info(f"[rename-guard] {employee_id}: '{old_name}' -> '{new_name}' alias_pinned={pinned} "
+                f"sales_names={len(impact['sales_names'])} target_months={impact['target_month_count']}")
+    return out
+
+
+@router.get("/employees/{employee_id}/rename-impact")
+async def employee_rename_impact(employee_id: str, request: Request, new_name: Optional[str] = None):
+    """pt.300 — what is linked to this employee's name (sales spellings, aliases, target months)
+    so HR gets a clear warning before renaming. Read-only."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Login required")
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    impact = await _rename_impact(employee_id, u.get("name") or "")
+    from helpers.salesperson_match import normalize_person_name
+    impact["new_name"] = new_name
+    impact["name_changes"] = bool(new_name) and normalize_person_name(new_name) != normalize_person_name(u.get("name") or "")
+    msgs = []
+    if impact["sales_names"]:
+        msgs.append(f"{len(impact['sales_names'])} sales spelling(s) / {impact['total_bills']:,} bill(s) are linked to this employee: "
+                    + ", ".join(x["sales_name"] for x in impact["sales_names"][:6]) + (" …" if len(impact["sales_names"]) > 6 else ""))
+    if impact["target_month_count"]:
+        msgs.append(f"Sales targets exist for {impact['target_month_count']} month(s) (latest {impact['target_months'][0]}).")
+    if impact["exact_dependent_sales_names"]:
+        msgs.append("The current name is itself used as a sales spelling — it will be pinned as an alias so those bills keep resolving.")
+    if msgs:
+        msgs.append("Links are kept by employee code, so targets, incentives and Performance Review history stay intact after the rename.")
+    impact["messages"] = msgs
+    return impact
+
 
 @router.get("/employees/{employee_id}/code-change-preview")
 async def preview_employee_code_change(employee_id: str, new_code: str, requested_by: Optional[str] = None):
@@ -2518,6 +2636,8 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     else:
         # Never allow direct name override without changing name parts
         update_data.pop("name", None)
+    _rename_old = existing.get("name") or ""
+    _rename_new = update_data.get("name")
     
     # Recalculate gross salary if any salary component changes
     salary_fields = ["basic_salary", "housing_allowance", "transport_allowance", 
@@ -2627,7 +2747,17 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
                 _res = await db.employee_sales_targets.delete_many({"_id": {"$in": _stale_ids}})
                 stale_cleared = _res.deleted_count
 
-    return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared, "roster_warning": roster_warning}
+    # pt.300 — Rename Guard: pin the old spelling as an alias + audit.
+    rename_guard = None
+    if _rename_new and (_rename_new or "").strip().upper() != (_rename_old or "").strip().upper():
+        try:
+            _ra = current_actor(request)
+            rename_guard = await _on_employee_renamed(employee_id, _rename_old, _rename_new, actor=str((_ra or {}).get("employee_id") or ""))
+        except Exception as _rge:  # noqa: BLE001
+            logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
+
+    return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared,
+            "roster_warning": roster_warning, "rename_guard": rename_guard}
 
 @router.get("/employees/expiring-documents")
 async def get_expiring_documents_list(days: int = None):
@@ -3115,6 +3245,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
         # If name is sent directly, treat it as display_name intent - ignore for official name
         update_dict.pop("name", None)
     # Auto-compute official name if any name part changes
+    _rename_old_u = existing.get("name") or ""
     if any(k in update_dict for k in ("first_name", "middle_name", "last_name")):
         first = update_dict.get("first_name", existing.get("first_name", ""))
         middle = update_dict.get("middle_name", existing.get("middle_name", ""))
@@ -3165,6 +3296,14 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
         raise HTTPException(status_code=404, detail="User not found")
 
     _bump_users_cache()
+    # pt.300 — Rename Guard (official name changed via name parts)
+    _rename_new_u = update_dict.get("name")
+    if _rename_new_u and (_rename_new_u or "").strip().upper() != (_rename_old_u or "").strip().upper():
+        try:
+            _ra = current_actor(request)
+            await _on_employee_renamed(employee_id, _rename_old_u, _rename_new_u, actor=str((_ra or {}).get("employee_id") or requested_by or ""))
+        except Exception as _rge:  # noqa: BLE001
+            logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
     updated = await db.users.find_one({"employee_id": employee_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")

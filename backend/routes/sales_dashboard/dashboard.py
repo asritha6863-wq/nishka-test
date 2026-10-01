@@ -2159,9 +2159,9 @@ async def get_targets_vs_actuals(
     # endpoint so numbers reconcile across dashboards.
     # v213.168 — attribute actuals by the salesperson's HOME (Employee-Management)
     # branch, the single source of truth, so transfers re-attribute instantly.
+    # pt.300 — every bill rung at the store counts (no excluded-seller drop).
     _home_override = await build_branch_override_map(db)
-    _home_excluded = await build_excluded_seller_names(db)
-    _home_stages = branch_attr_stages(_home_override, exclude_upper=_home_excluded)
+    _home_stages = branch_attr_stages(_home_override, exclude_upper=None)
     branch_actuals_pipeline = [
         {"$match": match_filter},
         *_home_stages,

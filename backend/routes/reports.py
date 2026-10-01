@@ -1878,7 +1878,7 @@ _ARTICLE_TO_PRODUCT = {
 # Diamond/Studded keep the raw profit column (more reliable for those types).
 # GP expression — single source of truth, see helpers/gp_expr.py
 from helpers.gp_expr import SAFE_GP_EXPR as _SAFE_GP_EXPR
-from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names
+from helpers.branch_attribution import build_branch_override_map, branch_attr_stages
 
 
 def _classify_tier(pct: float) -> str:
@@ -2331,9 +2331,12 @@ async def branch_targets_comprehensive(
 
     # v213.168 — home-branch override stages (Employee-Management is master) so
     # store actuals attribute a salesperson's sales to their current branch.
+    # pt.300 (user decision) — store Targets actuals count EVERY bill rung at the
+    # store, including bills by non-sales staff / directors (previously dropped via
+    # `build_excluded_seller_names`, which made the Targets table differ from
+    # Branch-wise Performance — e.g. Karama 26/09: 20,246 vs 20,990).
     _branch_override = await build_branch_override_map(db)
-    _branch_excluded = await build_excluded_seller_names(db)
-    _branch_attr_stages = branch_attr_stages(_branch_override, exclude_upper=_branch_excluded)
+    _branch_attr_stages = branch_attr_stages(_branch_override, exclude_upper=None)
 
     # MTD targets + actuals for both metrics
     sales_t_mtd, sales_tcat = await _aggregate_targets("sales", month)

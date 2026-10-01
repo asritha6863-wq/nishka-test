@@ -1598,11 +1598,37 @@ async function submitEditEmployee(eid) {
   const _newCode = _codeEl ? (_codeEl.value || '').trim() : '';
   const _codeChanged = !!(_codeEl && _newCode && _newCode !== String(eid));
   if(_codeChanged && !/^\d{3,4}$/.test(_newCode)){ alert('Employee code must be 3 to 4 digits (numbers only)'); return; }
+  // pt.300 — Rename Guard: warn HR when the official name changes and sales spellings / targets are linked.
+  const _oldName = ((_editingEmployee && _editingEmployee.name) || '').trim().toUpperCase();
+  if(_oldName && body.name && body.name.toUpperCase() !== _oldName) {
+    try {
+      const ir = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/rename-impact?new_name='+encodeURIComponent(body.name));
+      if(ir.ok) {
+        const imp = await ir.json();
+        if(imp.has_links) {
+          const lines = ['⚠ Rename check', '', _oldName+'  →  '+body.name.toUpperCase(), ''];
+          (imp.messages || []).forEach(m => lines.push('• '+m));
+          lines.push('', 'Continue with the rename?');
+          if(!window.confirm(lines.join('\n'))) return;
+        }
+      }
+    } catch(_e) { /* non-blocking */ }
+  }
   try {
     const res = await fetch(API+'/employees/'+eid+'/full?requested_by='+currentUser.employee_id, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!res.ok) { const d=await res.json(); alert('Error: '+(d.detail||'Update failed')); return; }
+    const _saved = await res.json().catch(() => ({}));
     if(_codeChanged) { await _empRekeyAfterSave(eid, _newCode); return; }
-    alert('Employee updated!'); closeEmployeeModal(); navigate('users');
+    const _rg = _saved && _saved.rename_guard;
+    if(_rg && _rg.renamed) {
+      alert('Employee updated!\n\nName changed: '+_rg.old_name+' → '+_rg.new_name+'\n'
+        + (_rg.linked_sales_names ? '• '+_rg.linked_sales_names+' sales spelling(s) / '+(_rg.linked_bills||0).toLocaleString()+' bill(s) stay linked\n' : '')
+        + (_rg.target_month_count ? '• Targets for '+_rg.target_month_count+' month(s) stay attached\n' : '')
+        + (_rg.alias_pinned ? '• Old spelling kept as an alias in Salesperson Linking\n' : ''));
+    } else {
+      alert('Employee updated!');
+    }
+    closeEmployeeModal(); navigate('users');
   } catch(e) { alert('Error: '+e.message); }
 }
 

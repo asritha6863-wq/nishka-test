@@ -1865,7 +1865,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             if top5:
                 elements.append(Paragraph("Top 5 Performers (Overall)", section_style))
                 name_cell_cover = ParagraphStyle("EmpNameCellCover", parent=styles["Normal"], fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#111827"))
-                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit (AED)", "Sales (AED)"]]
+                # pt.300 — "Bills" column (user request) so leadership sees volume next to value.
+                top_data = [["Rank", "Employee", "Code", "Branch", "Gross Profit (AED)", "Sales (AED)", "Bills"]]
                 for i, sp in enumerate(top5, 1):
                     nm = sp.get('sales_person', '')
                     top_data.append([
@@ -1875,6 +1876,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         sp.get('branch', ''),
                         Paragraph(_fmt(sp.get('total_profit', 0)), name_cell_cover),
                         Paragraph(_fmt(sp.get('total_sales', 0)), name_cell_cover),
+                        str(int(sp.get('total_bills') or sp.get('bill_count') or 0)),
                     ])
                 # v213.81 — Match dimensions to the Bottom 5 Slow-Pace
                 # table below so the two leaderboards read as a single
@@ -1884,7 +1886,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 # width = 510pt + same maroon banner = visual parity.
                 top_table = Table(
                     top_data,
-                    colWidths=[30, 145, 35, 70, 110, 120],
+                    colWidths=[30, 140, 35, 70, 100, 100, 35],
                     repeatRows=1,
                 )
                 top_table.setStyle(TableStyle([
