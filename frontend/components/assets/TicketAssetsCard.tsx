@@ -18,7 +18,7 @@ export function TicketAssetsCard({ ticketId, meId, isITSide, onChanged }: { tick
 
   const act = async (a: Asset, path: string, body: any, ok: string) => {
     setBusy(a.asset_id);
-    try { await api.post(`/it-assets/${a.asset_id}/${path}`, body); notify('Done', ok); await load(); onChanged(); }
+    try { await api.post(`/assets/${a.asset_id}/${path}`, body); notify('Done', ok); await load(); onChanged(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed'); } finally { setBusy(null); }
   };
 

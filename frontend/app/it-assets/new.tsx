@@ -32,7 +32,7 @@ export default function AssetForm() {
       try {
         const m = await api.get('/assets/me'); setMe(m.data);
         if (id) {
-          const r = await api.get(`/it-assets/${id}`); const a = r.data; const p = a.purchase || {};
+          const r = await api.get(`/assets/${id}`); const a = r.data; const p = a.purchase || {};
           setF({ tag: a.tag, type: a.type, brand: a.brand || '', model: a.model || '', serial: a.serial || '', imei: a.imei || '', sim_number: a.sim_number || '', phone_number: a.phone_number || '', specs: a.specs || '', condition: a.condition || 'good',
             branch: a.branch || '', location: a.location || '', notes: a.notes || '', purchase: { date: p.date ? ddmmyyyy(p.date) : '', cost: p.cost ? String(p.cost) : '', supplier: p.supplier || '', invoice_no: p.invoice_no || '', po_number: p.po_number || '', pr_number: p.pr_number || '', warranty_until: p.warranty_until ? ddmmyyyy(p.warranty_until) : '' } });
         } else if (m.data?.branches?.length) set('branch', m.data.branches.includes('HO') ? 'HO' : m.data.branches[0]);
@@ -46,7 +46,7 @@ export default function AssetForm() {
     setSaving(true);
     try {
       const body = { ...f, purchase: { ...f.purchase, date: toIso(f.purchase.date), warranty_until: toIso(f.purchase.warranty_until), cost: Number(f.purchase.cost || 0) }, assigned_to: owner?.employee_id || null };
-      const r = id ? await api.put(`/it-assets/${id}`, body) : await api.post('/assets', body);
+      const r = id ? await api.put(`/assets/${id}`, body) : await api.post('/assets', body);
       notify('Saved', `${r.data.tag} ${id ? 'updated' : 'added to the register'}${owner ? ` — registered to ${owner.name}` : ''}.`);
       router.replace(`/it-assets/${r.data.asset_id}` as any);
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not save'); } finally { setSaving(false); }

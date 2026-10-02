@@ -20,7 +20,7 @@ export function MyAssetsCard() {
   const confirm = async (a: Asset) => {
     setBusy(a.asset_id);
     try {
-      await api.post(`/it-assets/${a.asset_id}/confirm-receipt`, { note: '' });
+      await api.post(`/assets/${a.asset_id}/confirm-receipt`, { note: '' });
       notify('Received', `${a.type_label} ${a.tag} is now registered to you.`);
       load();
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not confirm'); } finally { setBusy(null); }

@@ -30,12 +30,12 @@ export default function AssetDetail() {
   const [pick, setPick] = useState(false);
   const [act, setAct] = useState<Act>(null);
   const [note, setNote] = useState('');
-  const load = useCallback(async () => { try { const r = await api.get(`/it-assets/${asset_id}`); setA(r.data); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Not found'); } }, [asset_id]);
+  const load = useCallback(async () => { try { const r = await api.get(`/assets/${asset_id}`); setA(r.data); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Not found'); } }, [asset_id]);
   useEffect(() => { load(); }, [load]);
 
   const post = async (path: string, body: any, ok: string) => {
     setBusy(true);
-    try { const r = await api.post(`/it-assets/${asset_id}/${path}`, body); setA(r.data); notify('Done', ok); setAct(null); setNote(''); }
+    try { const r = await api.post(`/assets/${asset_id}/${path}`, body); setA(r.data); notify('Done', ok); setAct(null); setNote(''); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed'); } finally { setBusy(false); }
   };
   const handOver = (p: Person) => { setPick(false); post('assign', { to_employee_id: p.employee_id }, `${a?.tag} handed to ${p.name} — they confirm receipt in My Assets.`); };
