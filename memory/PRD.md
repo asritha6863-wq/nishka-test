@@ -290,8 +290,17 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Transfer: `POST /api/assets/{id}/transfer {to_employee_id, note}` for assigned assets → pending_receipt for the new holder (previous holder notified); detail button `asset-transfer-btn` opens the people picker titled 'Transfer <tag> to'.
 - Needs Save-to-GitHub → Render redeploy + Expo web build.
 
+## IT Assets pt.310 (2026-10-02) — import update-mode · photos & invoice · portal module · Scan-to-Act — DONE & VERIFIED
+- testing_agent iter455: backend 14/14, frontend 100 % (portal 113/107/007 matrix, app scan + files); main agent re-ran the full portal management flow (add → hand over → return → repair → repair done → edit → retire) — all pass. QA assets/files/notifications removed; register EMPTY again (user imports his Excel later).
+- Import: `POST /api/assets/import?dry_run=&mode=skip|update` — update mode overwrites an existing asset matched by Asset Tag (keeps PO/PR/GRN refs, history, holder unless the sheet names one); response `to_insert/to_update/inserted/updated`, row `action`. App toggle `asset-import-update-toggle`; portal checkbox `ita-import-update`.
+- Files (Emergent object storage `nishka-one/assets/<asset_id>/<file_id>.<ext>`, collection `it_asset_files`, max 5 / asset, 10 MB): `POST /api/assets/{id}/files?kind=photo|invoice` (manage → both; current holder → photo), `GET /api/assets/files/{file_id}` (asset visibility, `?_tk=`), `DELETE …/files/{file_id}` (manage or uploader). `GET /assets/{id}` now returns `files[]`, `can_add_photo`, `can_add_invoice`. App `AssetFilesCard` (camera / gallery / invoice PDF), portal file tiles.
+- Portal module key `it-assets` (sidebar 'IT Assets', `static/js/it-assets-admin.js`, `window.ITA`): tabs Register / Valuation (year-end bars, by type, by person) / Monday digest (send now) / Settings (depreciation %, method, digest) + full management modal (edit, hand over, transfer, return, repair, retire, delete-admin, labels, files, history), add form, import (dry-run → commit), export, print labels. Granted `portal_access: it-assets` to 113 (IT Head) and 107 (Finance); admins see it automatically; others via Employee Management → Portal Access.
+- Scan-to-Act: `GET /api/assets/lookup?code=` resolves asset URL / asset_id / tag / serial / IMEI / SIM (case-insensitive) → `{found, …asset}` or `{found:false, suggest_tag, can_add}`. App `/it-assets/scan` (expo-camera `CameraView`, web + native, manual entry fallback) → `/it-assets/<id>?scan=1` auto-opens Hand over (stock) or Transfer (assigned); unknown tag → 'Add this asset' → `/it-assets/new?tag=`. Dashboard button `assets-scan-btn`.
+- Preview note: SAFETY_MODE blocks every DELETE (file remove / asset delete show the Safety-Mode error) — works in production.
+- Needs Save-to-GitHub → Render redeploy + Expo web build (new dependency `expo-camera`).
+
 ## Backlog (P2)
-- Assets: photo attachment, portal (web) view, import of the real register (user's Excel, via template).
+- Assets: import of the real register (user's Excel, via template — dry-run first); asset photo compression / thumbnails; portal bulk hand-over.
 - Procurement: approval-aging nudge to Line Managers (WhatsApp) after 2 working days; IT 'repair vs buy' decision captured on the ticket when handing back.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
