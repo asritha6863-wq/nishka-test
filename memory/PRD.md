@@ -271,10 +271,11 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Separate modules. Plain staff raise hardware/software NEEDS through Helpdesk; IT (assignee / IT dept / admin) presses **Send to Procurement** on the ticket → PR on behalf of the requester (`POST /api/tickets/{id}/send-to-procurement`). Ticket → `pending_procurement` ("With Procurement"), mirrors PR status in `ticket.linked_pr`, auto-closes on delivery, returns to IT on reject/cancel.
 - Procurement tile (`/procurement`) only for management roles, procurement/finance/budget/operations/issue teams, Category Heads, Store Heads (`has_module_access`). `can_raise` for manager / procurement / store head / category owner.
 - Chain: [Line Manager/HOD (plain staff; manager_id→hod_id→director_id→Department Head)] → Store Head → [Category Head] → Budget (172 Shamnas) → Operations (007) → Finance (107). One approver holding consecutive stages clears them all in one approval. IT Head 113 quotes / raises POs for IT & Electronics.
-- Live: Bimal TKT-2026-00004 ⇒ PR-2026-0087 awaiting Tharique (107).
+- Live: Bimal TKT-2026-00004 ⇒ PR-2026-0087 awaiting Tharique (107); estimate still AED 0 — Shanbacker (113) fills it via portal Edit.
+- pt.307: IT must give an estimate (> 0) when sending; Category Heads edit estimates in-chain and see Edit / Record quotation / Create PO / Hand back to IT in the portal (`pr.can_source`); SuperAdmin `stage_order` setting (Budget→Operations→Finance default | Budget→Finance→Operations) for NEW submissions; `POST /requisitions/{id}/hand-back` returns a ticket-born PR to IT (PR cancelled + handed_back, ticket → assigned with a comment, re-send allowed).
 
 ## Backlog (P2)
-- Procurement: optional per-ticket "Hand back to IT" from the PR side; stage-order setting (Budget→Finance→Operations) if the user confirms; IT estimate prompt before send.
+- Procurement: approval-aging nudge to Line Managers (WhatsApp) after 2 working days; IT 'repair vs buy' decision captured on the ticket when handing back.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
 - Clear-log filters on web portal; tap-to-expand mobile trend chart.
