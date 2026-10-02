@@ -267,7 +267,14 @@ Multi-level employee performance & inventory management. Strict role-based priva
 ## Credentials
 See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17021992; 181/22022002).
 
+## Procurement ↔ Helpdesk (pt.306, 2026-10-02)
+- Separate modules. Plain staff raise hardware/software NEEDS through Helpdesk; IT (assignee / IT dept / admin) presses **Send to Procurement** on the ticket → PR on behalf of the requester (`POST /api/tickets/{id}/send-to-procurement`). Ticket → `pending_procurement` ("With Procurement"), mirrors PR status in `ticket.linked_pr`, auto-closes on delivery, returns to IT on reject/cancel.
+- Procurement tile (`/procurement`) only for management roles, procurement/finance/budget/operations/issue teams, Category Heads, Store Heads (`has_module_access`). `can_raise` for manager / procurement / store head / category owner.
+- Chain: [Line Manager/HOD (plain staff; manager_id→hod_id→director_id→Department Head)] → Store Head → [Category Head] → Budget (172 Shamnas) → Operations (007) → Finance (107). One approver holding consecutive stages clears them all in one approval. IT Head 113 quotes / raises POs for IT & Electronics.
+- Live: Bimal TKT-2026-00004 ⇒ PR-2026-0087 awaiting Tharique (107).
+
 ## Backlog (P2)
+- Procurement: optional per-ticket "Hand back to IT" from the PR side; stage-order setting (Budget→Finance→Operations) if the user confirms; IT estimate prompt before send.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
 - Clear-log filters on web portal; tap-to-expand mobile trend chart.
