@@ -2,6 +2,7 @@
 confirmation, return / repair / retire, depreciation + warranty, per-type / per-person summaries, Excel import/export,
 and the link from Procurement (GRN → asset in stock) to the Helpdesk ticket (collect → confirm → closed)."""
 import io
+import os
 import re
 import uuid
 import logging
@@ -32,11 +33,16 @@ ASSET_TYPES = {
     "printer": {"label": "Printer / Scanner", "prefix": "PRN", "life": 5},
     "pos": {"label": "POS terminal", "prefix": "POS", "life": 4},
     "network": {"label": "Network device", "prefix": "NET", "life": 5},
+    "license": {"label": "Software licence / subscription", "prefix": "LIC", "life": 1},  # Microsoft 365, antivirus… renewal date = warranty_until
     "other": {"label": "Other", "prefix": "AST", "life": 3},
 }
+# pt.309 — depreciation % per year by type (straight-line default; reducing-balance optional). Admin-editable in Settings.
+DEFAULT_DEP_RATES = {"laptop": 33.33, "desktop": 25.0, "monitor": 20.0, "mobile": 50.0, "sim": 0.0, "tablet": 33.33, "camera": 25.0, "printer": 20.0, "pos": 25.0, "network": 20.0, "license": 100.0, "other": 33.33}
+DEP_METHODS = ("straight_line", "reducing_balance")
 TYPE_ALIASES = {"notebook": "laptop", "macbook": "laptop", "pc": "desktop", "computer": "desktop", "cpu": "desktop", "screen": "monitor", "display": "monitor",
                 "phone": "mobile", "smartphone": "mobile", "iphone": "mobile", "ipad": "tablet", "cctv": "camera", "scanner": "printer", "router": "network",
-                "switch": "network", "access point": "network", "sim card": "sim", "simcard": "sim", "pos terminal": "pos", "till": "pos"}
+                "switch": "network", "access point": "network", "sim card": "sim", "simcard": "sim", "pos terminal": "pos", "till": "pos",
+                "licence": "license", "subscription": "license", "software": "license", "antivirus": "license", "microsoft 365": "license", "office 365": "license"}
 STATUSES = {"in_stock": "In stock", "pending_receipt": "Awaiting receipt confirmation", "assigned": "Assigned", "in_repair": "In repair", "retired": "Retired", "lost": "Lost / stolen"}
 CONDITIONS = ("new", "good", "fair", "poor")
 TAG_RX = re.compile(r"^[A-Z0-9][A-Z0-9\-_/]{1,29}$")
@@ -126,30 +132,67 @@ def _norm_type(v) -> str:
     return TYPE_ALIASES.get(s) or detect_type(s)
 
 
-def enrich(a: dict) -> dict:
-    """Age, straight-line book value, warranty state — computed on read so they are always current."""
+async def get_settings() -> dict:
+    s = await db.it_asset_settings.find_one({"key": "main"}, {"_id": 0}) or {}
+    rates = {**DEFAULT_DEP_RATES, **{k: float(v) for k, v in (s.get("rates") or {}).items() if k in ASSET_TYPES}}
+    return {"method": s.get("method") if s.get("method") in DEP_METHODS else "straight_line", "rates": rates, "digest_ids": [str(x) for x in (s.get("digest_ids") or [])],
+            "digest_enabled": s.get("digest_enabled", True), "digest_hour_uae": int(s.get("digest_hour_uae") or 9), "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by"),
+            "digest_last_sent": s.get("digest_last_sent")}
+
+
+def _pdate(a: dict) -> Optional[date]:
+    d = (a.get("purchase") or {}).get("date")
+    if not d:
+        return None
+    try:
+        return datetime.strptime(d[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def value_at(a: dict, on: date, settings: dict) -> Optional[float]:
+    """Book value on a date: cost less depreciation at the type's % per year (asset-level override wins), pro-rata by days."""
+    d0 = _pdate(a)
+    cost = _r2((a.get("purchase") or {}).get("cost"))
+    if d0 is None or not cost:
+        return cost if cost else 0.0
+    if on < d0:
+        return None  # not yet owned
+    rate = a.get("depreciation_pct")
+    rate = float(rate) if rate is not None else settings["rates"].get(a.get("type") or "other", DEFAULT_DEP_RATES["other"])
+    years = (on - d0).days / 365.25
+    if rate <= 0:
+        return cost
+    if settings["method"] == "reducing_balance":
+        return _r2(cost * (1 - rate / 100.0) ** years)
+    return _r2(max(0.0, cost * (1 - rate / 100.0 * years)))
+
+
+def enrich(a: dict, settings: Optional[dict] = None) -> dict:
+    """Age, book value (per Settings depreciation), year-end schedule, warranty / renewal state — computed on read."""
+    settings = settings or {"method": "straight_line", "rates": DEFAULT_DEP_RATES}
     a = dict(a)
     meta = ASSET_TYPES.get(a.get("type") or "other", ASSET_TYPES["other"])
     a["type_label"] = meta["label"]
     a["status_label"] = STATUSES.get(a.get("status") or "", a.get("status") or "")
+    a["is_license"] = a.get("type") == "license"
     p = a.get("purchase") or {}
     cost = _r2(p.get("cost"))
     today = date.today()
-    age = None
-    if p.get("date"):
-        try:
-            d0 = datetime.strptime(p["date"][:10], "%Y-%m-%d").date()
-            age = round((today - d0).days / 365.25, 2)
-        except ValueError:
-            age = None
-    life = a.get("useful_life_years") if a.get("useful_life_years") is not None else meta["life"]
-    if cost and age is not None and life:
-        book = _r2(cost * max(0.0, 1 - age / float(life)))
-    else:
-        book = cost
-    a["age_years"] = age
-    a["useful_life_years"] = life
-    a["book_value"] = book if a.get("status") not in ("retired", "lost") else 0.0
+    d0 = _pdate(a)
+    a["age_years"] = round((today - d0).days / 365.25, 2) if d0 else None
+    rate = a.get("depreciation_pct")
+    a["depreciation_rate"] = float(rate) if rate is not None else settings["rates"].get(a.get("type") or "other", DEFAULT_DEP_RATES["other"])
+    a["depreciation_method"] = settings["method"]
+    dead = a.get("status") in ("retired", "lost")
+    a["book_value"] = 0.0 if dead else (value_at(a, today, settings) if d0 else cost)
+    sched = []
+    if d0 and cost and not dead:
+        for y in range(d0.year, today.year + 2):
+            v = value_at(a, date(y, 12, 31), settings)
+            if v is not None:
+                sched.append({"year": y, "value": v, "projected": y >= today.year})
+    a["schedule"] = sched
     w = p.get("warranty_until")
     if w:
         try:
@@ -232,6 +275,8 @@ class AssetIn(BaseModel):
     location: Optional[str] = ""
     purchase: Optional[PurchaseIn] = None
     useful_life_years: Optional[float] = None
+    depreciation_pct: Optional[float] = None  # pt.309 — per-asset override of the type's % per year
+    seats: Optional[int] = None  # licences / subscriptions
     notes: Optional[str] = ""
     assigned_to: Optional[str] = None  # employee_id — legacy / already-in-use asset (no confirmation round-trip)
 
@@ -307,14 +352,23 @@ async def list_assets(request: Request, type: Optional[str] = None, status: Opti
         filt["$and"] = [{"$or": [{"tag": rx}, {"brand": rx}, {"model": rx}, {"serial": rx}, {"imei": rx}, {"sim_number": rx}, {"phone_number": rx}, {"assigned_to.name": rx}, {"notes": rx}]}]
     order = {"tag": [("tag", 1)], "newest": [("created_at", -1)], "cost": [("purchase.cost", -1)], "person": [("assigned_to.name", 1), ("tag", 1)], "type": [("type", 1), ("tag", 1)]}.get(sort, [("tag", 1)])
     rows = await db.it_assets.find(filt, {"_id": 0, "history": 0}).sort(order).to_list(max(1, min(limit, 2000)))
-    return {"assets": [enrich(a) for a in rows], "count": len(rows)}
+    st = await get_settings()
+    return {"assets": [enrich(a, st) for a in rows], "count": len(rows)}
 
 
 @router.get("/summary")
 async def summary(request: Request):
     actor, caps = await _ctx(request)
-    rows = [enrich(a) for a in await db.it_assets.find(_scope(actor, caps), {"_id": 0, "history": 0}).to_list(5000)]
+    st = await get_settings()
+    rows = [enrich(a, st) for a in await db.it_assets.find(_scope(actor, caps), {"_id": 0, "history": 0}).to_list(5000)]
     live = [a for a in rows if a["status"] not in ("retired", "lost")]
+    # pt.309 — valuation by year-end (whole register, per Settings depreciation) + today
+    today = date.today()
+    years = sorted({_pdate(a).year for a in live if _pdate(a)} | {today.year})
+    valuation = []
+    for y in range(min(years), today.year + 2):
+        vals = [value_at(a, date(y, 12, 31), st) for a in live]
+        valuation.append({"year": y, "value": _r2(sum(v for v in vals if v)), "assets": sum(1 for v in vals if v is not None), "projected": y >= today.year})
     by_type = {}
     for a in rows:
         t = by_type.setdefault(a["type"], {"type": a["type"], "label": a["type_label"], "count": 0, "in_stock": 0, "assigned": 0, "pending_receipt": 0, "in_repair": 0, "retired": 0, "cost": 0.0, "book_value": 0.0})
@@ -350,6 +404,8 @@ async def summary(request: Request):
         "by_type": sorted(by_type.values(), key=lambda x: -x["count"]), "by_status": [{"status": k, "label": STATUSES.get(k, k), "count": v} for k, v in by_status.items()],
         "by_branch": sorted([{"branch": k, "count": v} for k, v in by_branch.items()], key=lambda x: -x["count"]),
         "by_person": sorted(people.values(), key=lambda x: (-x["count"], x["name"])),
+        "valuation": valuation, "depreciation": {"method": st["method"], "rates": st["rates"]},
+        "renewals_due": sum(1 for a in live if a["is_license"] and a["warranty_status"] in ("expiring", "expired")),
     }
 
 
@@ -358,7 +414,8 @@ async def my_assets(request: Request):
     actor, caps = await _ctx(request)
     eid = str(actor.get("employee_id"))
     rows = await db.it_assets.find({"$or": [{"assigned_to.employee_id": eid}, {"pending_handover.to.employee_id": eid}], "status": {"$nin": ["retired", "lost"]}}, {"_id": 0, "history": 0}).sort("type", 1).to_list(200)
-    rows = [enrich(a) for a in rows]
+    st = await get_settings()
+    rows = [enrich(a, st) for a in rows]
     return {"assets": rows, "pending": [a for a in rows if a["status"] == "pending_receipt"], "count": len([a for a in rows if a["status"] == "assigned"])}
 
 
@@ -373,7 +430,8 @@ async def assets_for_ticket(ticket_id: str, request: Request):
     if not (caps["manage"] or t.get("created_by") == eid or t.get("assigned_to") == eid):
         raise HTTPException(status_code=403, detail="Not your ticket")
     rows = await db.it_assets.find({"ticket_id": ticket_id}, {"_id": 0, "history": 0}).sort("tag", 1).to_list(50)
-    return {"assets": [enrich(a) for a in rows], "creator": {"employee_id": t.get("created_by"), "name": t.get("created_by_name")}}
+    st = await get_settings()
+    return {"assets": [enrich(a, st) for a in rows], "creator": {"employee_id": t.get("created_by"), "name": t.get("created_by_name")}}
 
 
 @router.get("/export.xlsx")
@@ -383,12 +441,13 @@ async def export_xlsx(request: Request):
         raise HTTPException(status_code=403, detail="Only IT / management can export the register")
     import openpyxl
     from openpyxl.styles import Font, PatternFill
-    rows = [enrich(a) for a in await db.it_assets.find({}, {"_id": 0, "history": 0}).sort([("type", 1), ("tag", 1)]).to_list(5000)]
+    st = await get_settings()
+    rows = [enrich(a, st) for a in await db.it_assets.find({}, {"_id": 0, "history": 0}).sort([("type", 1), ("tag", 1)]).to_list(5000)]
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Assets"
     heads = ["Asset Tag", "Type", "Brand", "Model", "Serial No", "IMEI", "SIM Number", "Phone Number", "Branch", "Location", "Status", "Condition", "Assigned To (ID)", "Assigned To (Name)", "Department",
-             "Purchase Date", "Cost (AED)", "Book Value (AED)", "Age (years)", "Supplier", "Invoice No", "PO Number", "PR Number", "Warranty Until", "Warranty", "Notes"]
+             "Purchase Date", "Cost (AED)", "Depreciation %/yr", "Book Value (AED)", "Age (years)", "Seats", "Supplier", "Invoice No", "PO Number", "PR Number", "Warranty / Renewal Until", "Warranty", "Notes"]
     ws.append(heads)
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -397,7 +456,7 @@ async def export_xlsx(request: Request):
         p = a.get("purchase") or {}
         who = a.get("assigned_to") or {}
         ws.append([a.get("tag"), a["type_label"], a.get("brand"), a.get("model"), a.get("serial"), a.get("imei"), a.get("sim_number"), a.get("phone_number"), a.get("branch"), a.get("location"), a["status_label"], a.get("condition"),
-                   who.get("employee_id"), who.get("name"), who.get("department"), _ddmmyyyy(p.get("date")), p.get("cost"), a["book_value"], a.get("age_years"), p.get("supplier"), p.get("invoice_no"), p.get("po_number"), p.get("pr_number"),
+                   who.get("employee_id"), who.get("name"), who.get("department"), _ddmmyyyy(p.get("date")), p.get("cost"), a["depreciation_rate"], a["book_value"], a.get("age_years"), a.get("seats"), p.get("supplier"), p.get("invoice_no"), p.get("po_number"), p.get("pr_number"),
                    _ddmmyyyy(p.get("warranty_until")), a["warranty_status"], a.get("notes")])
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = min(40, max(12, max(len(str(c.value or "")) for c in col) + 2))
@@ -408,6 +467,10 @@ async def export_xlsx(request: Request):
         ws2.append([t["label"], t["count"], t["in_stock"], t["assigned"], t["pending_receipt"], t["in_repair"], t["retired"], t["cost"], t["book_value"]])
     ws2.append([])
     ws2.append(["Total live assets", s["total"], "", "", "", "", "", s["total_cost"], s["total_book_value"]])
+    ws2.append([])
+    ws2.append(["Valuation by year-end", "Value (AED)", "Assets", "Method", st["method"]])
+    for v in s["valuation"]:
+        ws2.append([f"31/12/{v['year']}" + (" (projected)" if v["projected"] else ""), v["value"], v["assets"]])
     ws3 = wb.create_sheet("By person")
     ws3.append(["Employee ID", "Name", "Department", "Assets", "Breakdown", "Cost (AED)", "Book value (AED)"])
     for p in s["by_person"]:
@@ -420,7 +483,7 @@ async def export_xlsx(request: Request):
 
 
 IMPORT_COLS = ["Asset Tag", "Type", "Brand", "Model", "Serial No", "IMEI", "SIM Number", "Phone Number", "Branch", "Location", "Condition", "Assigned To (Employee ID)",
-               "Purchase Date (DD/MM/YYYY)", "Cost (AED)", "Supplier", "Invoice No", "Warranty Until (DD/MM/YYYY)", "Notes"]
+               "Purchase Date (DD/MM/YYYY)", "Cost (AED)", "Supplier", "Invoice No", "Warranty / Renewal Until (DD/MM/YYYY)", "Seats", "Depreciation % per year (optional)", "Notes"]
 
 
 @router.get("/import-template.xlsx")
@@ -436,14 +499,29 @@ async def import_template(request: Request):
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="0F766E")
-    ws.append(["", "Laptop", "Dell", "Latitude 5440", "ABC123", "", "", "", "HO", "Accounts", "good", "081", "15/03/2024", 3500, "Jumbo Electronics", "INV-1001", "15/03/2027", "Leave Asset Tag blank to auto-number"])
-    ws.append(["NJ-SIM-0001", "SIM", "du", "Business 5G", "", "", "8997100000000000001", "0501234567", "HO", "", "good", "107", "01/01/2024", 0, "du", "", "", ""])
-    for i, w in enumerate([14, 12, 14, 18, 16, 18, 22, 14, 10, 14, 10, 14, 20, 11, 20, 12, 22, 34], start=1):
+    samples = [
+        ["", "Laptop", "Dell", "Latitude 5440", "ABC123", "", "", "", "HO", "Accounts", "good", "081", "15/03/2024", 3500, "Jumbo Electronics", "INV-1001", "15/03/2027", "", "", "Leave Asset Tag blank to auto-number"],
+        ["IT-023", "Desktop", "HP", "ProDesk 400 G7", "5CD1234", "", "", "", "HO", "Finance", "good", "107", "10/01/2023", 2400, "Sharaf DG", "INV-0877", "10/01/2026", "", "", "Existing sticker tag kept as-is"],
+        ["", "Mobile", "Samsung", "Galaxy A54", "", "356789012345678", "", "", "HO", "", "good", "019", "05/06/2024", 1300, "du", "", "05/06/2026", "", "", ""],
+        ["NJ-SIM-0001", "SIM", "du", "Business 5G", "", "", "8997100000000000001", "0501234567", "HO", "", "good", "107", "01/01/2024", 0, "du", "", "", "", "", "SIM: brand = telco, model = plan"],
+        ["", "Camera", "Hikvision", "DS-2CD2143", "HK998877", "", "", "", "DEIRA", "Showroom", "good", "", "20/08/2023", 650, "", "", "20/08/2025", "", "", "No employee = company asset at the branch"],
+        ["", "Licence", "Microsoft", "Microsoft 365 Business Standard", "", "", "", "", "HO", "", "good", "", "01/11/2025", 5400, "Microsoft", "", "01/11/2026", 12, 100, "Licence / subscription: 'Warranty / Renewal Until' = renewal date; Seats = users"],
+        ["", "Licence", "Kaspersky", "Endpoint Security Cloud", "", "", "", "", "HO", "", "good", "", "15/02/2026", 1800, "Kaspersky", "", "15/02/2027", 25, 100, "Antivirus renewal shows in the Monday digest"],
+    ]
+    for r in samples:
+        ws.append(r)
+    for i, w in enumerate([14, 12, 14, 30, 16, 18, 22, 14, 10, 14, 10, 14, 20, 11, 20, 12, 30, 8, 14, 50], start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
-    ws2 = wb.create_sheet("Types")
-    ws2.append(["Type (use any of these)"])
-    for k, v in ASSET_TYPES.items():
-        ws2.append([f"{v['label']}  ({k})"])
+    ws2 = wb.create_sheet("How to fill")
+    for line in ["One row per asset. Delete the sample rows before importing (or keep the ones you want).",
+                 "Asset Tag: blank → auto (NJ-LAP-0001…); or type the sticker tag already on the device.",
+                 "Type: " + ", ".join(v["label"] for v in ASSET_TYPES.values()) + " (aliases like PC, Notebook, Phone, Antivirus also work).",
+                 "Assigned To: the employee ID (e.g. 081) if someone already uses it — it is registered to them directly. Leave blank for stock / company assets.",
+                 "Purchase Date / Cost: older dates are fine — book value is computed from Settings → depreciation % per year.",
+                 "Warranty / Renewal Until: hardware warranty end, or the renewal date for licences & subscriptions (Microsoft 365, antivirus…).",
+                 "Seats: licences only. Depreciation % per year: optional per-asset override.", "Dates: DD/MM/YYYY."]:
+        ws2.append([line])
+    ws2.column_dimensions["A"].width = 120
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -475,7 +553,8 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
     heads = [_col(str(h or "")) for h in rows[0]]
     want = {"assettag": "tag", "type": "type", "brand": "brand", "model": "model", "serialno": "serial", "serial": "serial", "imei": "imei", "simnumber": "sim_number", "phonenumber": "phone_number", "branch": "branch",
             "location": "location", "condition": "condition", "assignedto": "assigned_to", "assignedtoemployeeid": "assigned_to", "employeeid": "assigned_to", "purchasedate": "purchase_date", "cost": "cost", "costaed": "cost",
-            "supplier": "supplier", "invoiceno": "invoice_no", "warrantyuntil": "warranty_until", "notes": "notes", "status": "status"}
+            "supplier": "supplier", "invoiceno": "invoice_no", "warrantyuntil": "warranty_until", "warrantyrenewaluntil": "warranty_until", "renewaluntil": "warranty_until", "renewaldate": "warranty_until",
+            "notes": "notes", "status": "status", "seats": "seats", "depreciationperyear": "depreciation_pct", "depreciation": "depreciation_pct", "depreciationyr": "depreciation_pct"}
     idx = {want[h]: i for i, h in enumerate(heads) if h in want}
     if "type" not in idx:
         raise HTTPException(status_code=400, detail="The header row needs at least a 'Type' column (download the template)")
@@ -531,10 +610,19 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
             cond = "good"
         st_raw = str(cell(r, "status") or "").lower().replace(" ", "_")
         status = "assigned" if who else (st_raw if st_raw in ("in_stock", "in_repair", "retired", "lost") else "in_stock")
+        seats_raw, dep_raw = cell(r, "seats"), cell(r, "depreciation_pct")
+        try:
+            seats = int(float(seats_raw)) if seats_raw not in ("", None) else None
+            dep = float(dep_raw) if dep_raw not in ("", None) else None
+            if dep is not None and not (0 <= dep <= 100):
+                errs.append("Depreciation % must be 0–100")
+        except (TypeError, ValueError):
+            errs.append("Seats / Depreciation must be numbers")
+            seats = dep = None
         doc = {"tag": tag, "type": t, "brand": str(cell(r, "brand") or ""), "model": str(cell(r, "model") or ""), "serial": serial, "imei": str(cell(r, "imei") or "").split(".")[0], "sim_number": str(cell(r, "sim_number") or "").split(".")[0],
                "phone_number": str(cell(r, "phone_number") or "").split(".")[0], "branch": branch, "location": str(cell(r, "location") or ""), "condition": cond, "status": status, "assigned_to": who,
                "purchase": {"date": pdate, "cost": _r2(cell(r, "cost")), "supplier": str(cell(r, "supplier") or ""), "invoice_no": str(cell(r, "invoice_no") or ""), "po_number": "", "pr_number": "", "warranty_until": wdate},
-               "notes": str(cell(r, "notes") or "")}
+               "seats": seats, "depreciation_pct": dep, "notes": str(cell(r, "notes") or "")}
         out.append({"row": n, "tag": tag or "(auto)", "type": ASSET_TYPES[t]["label"], "brand_model": f"{doc['brand']} {doc['model']}".strip(), "serial": serial, "assigned_to": (who or {}).get("name") or "", "cost": doc["purchase"]["cost"], "errors": errs})
         if not errs:
             ok_docs.append(doc)
@@ -552,11 +640,259 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
     return result
 
 
+# ─────────────────────────────── pt.309 — settings (depreciation / digest) ───────────────────────────────
+class SettingsIn(BaseModel):
+    method: Optional[str] = None
+    rates: Optional[dict] = None
+    digest_ids: Optional[List[str]] = None
+    digest_enabled: Optional[bool] = None
+    digest_hour_uae: Optional[int] = None
+
+
+@router.get("/settings")
+async def read_settings(request: Request):
+    actor, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only IT / management can see asset settings")
+    s = await get_settings()
+    s["types"] = [{"key": k, "label": v["label"], "default_rate": DEFAULT_DEP_RATES[k]} for k, v in ASSET_TYPES.items()]
+    s["can_edit"] = caps["manage"]
+    return s
+
+
+@router.put("/settings")
+async def write_settings(body: SettingsIn, request: Request):
+    actor, caps = await _ctx(request)
+    _manage_only(caps)
+    upd = {"updated_at": _now(), "updated_by": _who(actor)}
+    if body.method is not None:
+        if body.method not in DEP_METHODS:
+            raise HTTPException(status_code=400, detail="method must be straight_line or reducing_balance")
+        upd["method"] = body.method
+    if body.rates is not None:
+        clean = {}
+        for k, v in body.rates.items():
+            if k not in ASSET_TYPES:
+                continue
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"Depreciation for {ASSET_TYPES[k]['label']} must be a number")
+            if not 0 <= f <= 100:
+                raise HTTPException(status_code=400, detail=f"Depreciation for {ASSET_TYPES[k]['label']} must be between 0 and 100 %")
+            clean[k] = round(f, 2)
+        upd["rates"] = {**((await db.it_asset_settings.find_one({"key": "main"}, {"_id": 0, "rates": 1}) or {}).get("rates") or {}), **clean}
+    if body.digest_ids is not None:
+        upd["digest_ids"] = [str(x).strip() for x in body.digest_ids if str(x).strip()]
+    if body.digest_enabled is not None:
+        upd["digest_enabled"] = bool(body.digest_enabled)
+    if body.digest_hour_uae is not None:
+        if not 6 <= int(body.digest_hour_uae) <= 20:
+            raise HTTPException(status_code=400, detail="Digest hour must be between 06 and 20 (UAE)")
+        upd["digest_hour_uae"] = int(body.digest_hour_uae)
+    await db.it_asset_settings.update_one({"key": "main"}, {"$set": upd}, upsert=True)
+    return await read_settings(request)
+
+
+# ─────────────────────────────── pt.309 — QR labels ───────────────────────────────
+def _asset_url(base: str, asset_id: str) -> str:
+    return f"{(base or '').rstrip('/')}/it-assets/{asset_id}"
+
+
+def _qr_png(data: str, box: int = 6) -> bytes:
+    import qrcode
+    img = qrcode.make(data, box_size=box, border=1)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _label_base(request: Request, base: Optional[str]) -> str:
+    if base:
+        return base
+    ref = request.headers.get("origin") or request.headers.get("referer") or ""
+    if ref:
+        from urllib.parse import urlsplit
+        u = urlsplit(ref)
+        return f"{u.scheme}://{u.netloc}"
+    return (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+
+
+@router.get("/{asset_id}/qr.png")
+async def asset_qr(asset_id: str, request: Request, base: Optional[str] = None):
+    actor, caps = await _ctx(request)
+    await _get(asset_id, actor, caps)
+    from fastapi.responses import Response
+    return Response(content=_qr_png(_asset_url(_label_base(request, base), asset_id), box=8), media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+def _draw_label(c, x, y, w, h, a: dict, url: str):
+    """One sticker: QR on the left, tag / type / model / serial on the right, brand line at the bottom."""
+    from reportlab.lib.units import mm
+    from reportlab.lib.utils import ImageReader
+    pad = 1.6 * mm
+    q = min(h - 2 * pad, 24 * mm)
+    c.drawImage(ImageReader(io.BytesIO(_qr_png(url, box=4))), x + pad, y + (h - q) / 2, q, q, mask="auto")
+    tx = x + pad + q + 1.5 * mm
+    tw = w - (tx - x) - pad
+    c.setFont("Helvetica-Bold", 11 if w > 55 * mm else 9.5)
+    c.drawString(tx, y + h - pad - 3.6 * mm, (a.get("tag") or "")[:18])
+    c.setFont("Helvetica", 7)
+    line2 = " · ".join(s for s in [ASSET_TYPES.get(a.get("type") or "other", ASSET_TYPES["other"])["label"], a.get("brand") or ""] if s)[:40]
+    c.drawString(tx, y + h - pad - 7.4 * mm, line2)
+    c.drawString(tx, y + h - pad - 10.6 * mm, (a.get("model") or "")[:40])
+    c.setFont("Helvetica", 6)
+    ser = a.get("serial") or a.get("imei") or a.get("sim_number") or ""
+    if ser:
+        c.drawString(tx, y + h - pad - 13.6 * mm, f"SN {ser}"[:38])
+    c.setFont("Helvetica-Oblique", 6)
+    c.setFillColorRGB(0.06, 0.46, 0.43)
+    c.drawString(tx, y + pad + 0.6 * mm, "Nishka Jewellery · IT Assets")
+    c.setFillColorRGB(0, 0, 0)
+    c.setStrokeColorRGB(0.85, 0.85, 0.85)
+    c.setLineWidth(0.3)
+    c.roundRect(x + 0.4 * mm, y + 0.4 * mm, w - 0.8 * mm, h - 0.8 * mm, 1.5 * mm, stroke=1, fill=0)
+    _ = tw
+
+
+@router.get("/labels.pdf")
+async def labels_pdf(request: Request, ids: Optional[str] = None, layout: str = "a4", base: Optional[str] = None, type: Optional[str] = None,
+                     status: Optional[str] = None, branch: Optional[str] = None, holder: Optional[str] = None, q: Optional[str] = None):
+    """QR sticker sheet. layout=a4 → 24 labels (3×8, 63.5×33.9 mm, Avery L7159/J8159); layout=roll → one 62×29 mm label per page (label printers)."""
+    actor, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only IT / management can print labels")
+    if ids:
+        rows = await db.it_assets.find({"asset_id": {"$in": [i for i in ids.split(",") if i]}}, {"_id": 0, "history": 0}).sort("tag", 1).to_list(500)
+    else:
+        lst = await list_assets(request, type=type, status=status, branch=branch, holder=holder, q=q, sort="tag", limit=500)
+        rows = lst["assets"]
+    if not rows:
+        raise HTTPException(status_code=404, detail="No assets to print")
+    from reportlab.pdfgen import canvas
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    url_base = _label_base(request, base)
+    buf = io.BytesIO()
+    if layout == "roll":
+        W, H = 62 * mm, 29 * mm
+        c = canvas.Canvas(buf, pagesize=(W, H))
+        for a in rows:
+            _draw_label(c, 0, 0, W, H, a, _asset_url(url_base, a["asset_id"]))
+            c.showPage()
+    else:
+        c = canvas.Canvas(buf, pagesize=A4)
+        lw, lh, cols, rws = 63.5 * mm, 33.9 * mm, 3, 8
+        gx, left, top = 2.5 * mm, 7.25 * mm, 12.9 * mm
+        for i, a in enumerate(rows):
+            k = i % (cols * rws)
+            if i and k == 0:
+                c.showPage()
+            col, row = k % cols, k // cols
+            x = left + col * (lw + gx)
+            y = A4[1] - top - (row + 1) * lh
+            _draw_label(c, x, y, lw, lh, a, _asset_url(url_base, a["asset_id"]))
+        c.showPage()
+    c.save()
+    buf.seek(0)
+    fn = f"Nishka_Asset_Labels_{'roll' if layout == 'roll' else 'A4'}_{datetime.now().strftime('%d-%m-%Y')}.pdf"
+    return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{fn}"'})
+
+
+# ─────────────────────────────── pt.309 — Monday warranty & renewal digest ───────────────────────────────
+DIGEST_LOG = "it_asset_digest_log"
+
+
+async def digest_rows(settings: Optional[dict] = None, horizon_days: int = 60) -> dict:
+    st = settings or await get_settings()
+    rows = [enrich(a, st) for a in await db.it_assets.find({"status": {"$nin": ["retired", "lost"]}, "purchase.warranty_until": {"$ne": None}}, {"_id": 0, "history": 0}).to_list(5000)]
+    due = [a for a in rows if a["warranty_status"] in ("expiring", "expired") and (a.get("warranty_days_left") or 0) >= -365]
+    due.sort(key=lambda a: a.get("warranty_days_left") or 0)
+    return {"warranties": [a for a in due if not a["is_license"]], "renewals": [a for a in due if a["is_license"]], "horizon_days": horizon_days}
+
+
+def _digest_text(data: dict, first: str) -> tuple:
+    def line(a):
+        d = a.get("warranty_days_left") or 0
+        when = f"overdue {-d}d" if d < 0 else ("today" if d == 0 else f"in {d}d")
+        who = (a.get("assigned_to") or {}).get("name")
+        return f"{a['tag']} {a.get('brand') or ''} {a.get('model') or ''}".strip() + f" — {_ddmmyyyy((a.get('purchase') or {}).get('warranty_until'))} ({when})" + (f" · {who}" if who else "") + (f" · {a.get('seats')} seats" if a.get("seats") else "")
+    w, r = data["warranties"], data["renewals"]
+    head = f"🛡️ Monday IT digest · {len(w)} warrant{'y' if len(w) == 1 else 'ies'} · {len(r)} renewal{'' if len(r) == 1 else 's'}"
+    if not w and not r:
+        lead = f"Good morning {first} — no hardware warranty or licence renewal falls due in the next 60 days. Nothing to action."
+        return f"{head} | {lead}", f"[Nishka One] {head}", lead, []
+    lead = f"Good morning {first} — hardware warranties ending within 60 days (or already expired) and licence / subscription renewals due. Open IT Assets to act."
+    parts, table = [], []
+    if w:
+        parts.append("WARRANTIES: " + " | ".join(line(a) for a in w[:15]))
+        table += [(f"Warranty · {a['type_label']}", line(a)) for a in w[:30]]
+    if r:
+        parts.append("RENEWALS (Microsoft / antivirus / subscriptions): " + " | ".join(line(a) for a in r[:15]))
+        table += [("Renewal · licence", line(a)) for a in r[:30]]
+    return f"{head} | {lead} | " + " | ".join(parts), f"[Nishka One] {head}", lead, table
+
+
+async def run_asset_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Monday 09:00 UAE (Settings) once per ISO week → IT department (or Settings digest_ids): in-app + WhatsApp + e-mail."""
+    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url, UAE
+    st = await get_settings()
+    now_uae = datetime.now(timezone.utc) + UAE
+    week = f"{now_uae.isocalendar()[0]}-W{now_uae.isocalendar()[1]:02d}"
+    if not force:
+        if not st.get("digest_enabled", True):
+            return {"skipped": True, "reason": "disabled"}
+        if now_uae.weekday() != 0 or now_uae.hour < int(st.get("digest_hour_uae") or 9):
+            return {"skipped": True, "reason": "not Monday digest hour"}
+        if (st.get("digest_last_sent") or {}).get("week") == week:
+            return {"skipped": True, "reason": "already sent this week"}
+    ids = st.get("digest_ids") or []
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if not people:
+        people = await _contacts({"department": {"$regex": "^IT$", "$options": "i"}, "is_active": {"$ne": False}})
+    data = await digest_rows(st)
+    if dry_run:
+        wa, _s, lead, table = _digest_text(data, "there")
+        return {"dry_run": True, "week": week, "warranties": len(data["warranties"]), "renewals": len(data["renewals"]), "would_notify": [{"employee_id": p["employee_id"], "name": p["name"]} for p in people], "preview": [wa], "items": [t[1] for t in table]}
+    rows = []
+    proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
+    for p in people:
+        wa, subject, lead, table = _digest_text(data, (p.get("name") or "").split()[0].title() or "there")
+        html = _html("Monday IT asset digest", lead, table, "Open IT Assets", f"{_base_url()}/it-assets", "#0F766E")
+        rows += await _dispatch(kind="asset_digest", pr={"pr_id": None, "number": week, "branch": ""}, people=[p], wa_text=wa, subject=subject, html=html, settings=proc_settings,
+                                notif_title=f"Monday IT digest · {len(data['warranties'])} warranties · {len(data['renewals'])} renewals", notif_type="it_asset_digest", ref=("asset_digest", week))
+    await db[DIGEST_LOG].insert_one({"log_id": str(uuid.uuid4()), "week": week, "at": _now(), "by": requested_by or "scheduler", "warranties": [a["tag"] for a in data["warranties"]], "renewals": [a["tag"] for a in data["renewals"]], "recipients": rows})
+    await db.it_asset_settings.update_one({"key": "main"}, {"$set": {"digest_last_sent": {"week": week, "at": _now(), "by": requested_by or "scheduler", "sent": len(rows)}}}, upsert=True)
+    return {"sent": len(rows), "week": week, "warranties": len(data["warranties"]), "renewals": len(data["renewals"]), "recipients": rows}
+
+
+class DigestRunIn(BaseModel):
+    dry_run: Optional[bool] = False
+
+
+@router.get("/digest/status")
+async def digest_status(request: Request):
+    actor, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only IT / management")
+    st = await get_settings()
+    data = await digest_rows(st)
+    last = await db[DIGEST_LOG].find_one({}, {"_id": 0}, sort=[("at", -1)])
+    return {"warranties": data["warranties"], "renewals": data["renewals"], "last_sent": st.get("digest_last_sent"), "last_log": last, "enabled": st.get("digest_enabled", True), "hour_uae": st.get("digest_hour_uae")}
+
+
+@router.post("/digest/run")
+async def digest_run(body: DigestRunIn, request: Request):
+    actor, caps = await _ctx(request)
+    _manage_only(caps)
+    return await run_asset_digest(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id")))
+
+
 @router.get("/{asset_id}")
 async def get_asset(asset_id: str, request: Request):
     actor, caps = await _ctx(request)
     a = await _get(asset_id, actor, caps)
-    a = enrich(a)
+    a = enrich(a, await get_settings())
     a["can_manage"] = caps["manage"]
     a["can_confirm"] = a["status"] == "pending_receipt" and ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == str(actor.get("employee_id"))
     return a
@@ -577,10 +913,11 @@ async def create_asset(body: AssetIn, request: Request):
            "sim_number": (body.sim_number or "").strip(), "phone_number": (body.phone_number or "").strip(), "specs": (body.specs or "").strip(), "condition": body.condition if body.condition in CONDITIONS else "good",
            "branch": (body.branch or (who or {}).get("branch_id") or str(actor.get("branch_id") or "")).upper(), "location": (body.location or "").strip(), "status": "assigned" if who else "in_stock",
            "assigned_to": who, "assigned_at": ts if who else None, "acknowledged_at": ts if who else None, "pending_handover": None, "purchase": _clean_purchase(body.purchase),
-           "useful_life_years": body.useful_life_years, "notes": (body.notes or "").strip(), "ticket_id": None, "pr_id": None, "created_at": ts, "updated_at": ts, "created_by": _who(actor),
+           "useful_life_years": body.useful_life_years, "depreciation_pct": body.depreciation_pct, "seats": body.seats, "notes": (body.notes or "").strip(), "ticket_id": None, "pr_id": None,
+           "created_at": ts, "updated_at": ts, "created_by": _who(actor),
            "history": [_hist(actor, "created", f"Added to the register" + (f" — already in use by {who['name']}" if who else ""))]}
     await db.it_assets.insert_one(doc)
-    return enrich({k: v for k, v in doc.items() if k != "_id"})
+    return enrich({k: v for k, v in doc.items() if k != "_id"}, await get_settings())
 
 
 @router.put("/{asset_id}")
@@ -593,7 +930,7 @@ async def update_asset(asset_id: str, body: AssetIn, request: Request):
     upd = {"tag": tag, "type": t, "brand": (body.brand or "").strip(), "model": (body.model or "").strip(), "serial": (body.serial or "").strip(), "imei": (body.imei or "").strip(),
            "sim_number": (body.sim_number or "").strip(), "phone_number": (body.phone_number or "").strip(), "specs": (body.specs or "").strip(), "condition": body.condition if body.condition in CONDITIONS else a.get("condition"),
            "branch": (body.branch or a.get("branch") or "").upper(), "location": (body.location or "").strip(), "purchase": _clean_purchase(body.purchase), "useful_life_years": body.useful_life_years,
-           "notes": (body.notes or "").strip(), "updated_at": _now()}
+           "depreciation_pct": body.depreciation_pct, "seats": body.seats, "notes": (body.notes or "").strip(), "updated_at": _now()}
     changed = [k for k in upd if k not in ("updated_at",) and upd[k] != a.get(k)]
     await db.it_assets.update_one({"asset_id": asset_id}, {"$set": upd, "$push": {"history": _hist(actor, "edited", ", ".join(changed) or "no changes")}})
     return await get_asset(asset_id, request)
@@ -623,6 +960,29 @@ async def assign_asset(asset_id: str, body: AssignIn, request: Request):
     if a.get("ticket_id"):
         await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": a["ticket_id"], "action": "asset_handed_over", "old_value": "", "new_value": a["tag"], "performed_by": str(actor.get("employee_id")),
                                              "performed_by_name": actor.get("name") or "", "details": f"{ASSET_TYPES[a['type']]['label']} {a['tag']} handed over to {who['name']} — awaiting their confirmation", "created_at": datetime.now(timezone.utc)})
+    return await get_asset(asset_id, request)
+
+
+@router.post("/{asset_id}/transfer")
+async def transfer_asset(asset_id: str, body: AssignIn, request: Request):
+    """pt.309 — one step: move an assigned asset from its holder to someone else; only the new holder confirms."""
+    actor, caps = await _ctx(request)
+    _manage_only(caps)
+    a = await _get(asset_id, actor, caps)
+    if a["status"] not in ("assigned", "pending_receipt"):
+        raise HTTPException(status_code=400, detail="Only an assigned asset can be transferred (use Hand over for stock)")
+    prev = a.get("assigned_to") or (a.get("pending_handover") or {}).get("to") or {}
+    who = await _employee(body.to_employee_id)
+    if who["employee_id"] == prev.get("employee_id"):
+        raise HTTPException(status_code=400, detail=f"{who['name']} already holds this asset")
+    ts = _now()
+    label = ASSET_TYPES[a["type"]]["label"]
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": "pending_receipt", "assigned_to": None, "assigned_at": None, "acknowledged_at": None, "updated_at": ts,
+                                                                     "pending_handover": {"to": who, "by": _who(actor), "at": ts, "note": (body.note or "").strip(), "from": prev or None}},
+                                                             "$push": {"history": _hist(actor, "transferred", f"From {prev.get('name') or 'stock'} to {who['name']} — awaiting receipt confirmation" + (f": {body.note.strip()}" if (body.note or '').strip() else ""))}})
+    await _notify(who["employee_id"], f"{label} {a['tag']} transferred to you", f"{actor.get('name') or 'IT'} is moving {a.get('brand', '')} {a.get('model', '')} ({a['tag']}) from {prev.get('name') or 'stock'} to you. Please confirm receipt in Nishka One → My Assets.", asset_id)
+    if prev.get("employee_id"):
+        await _notify(prev["employee_id"], f"{label} {a['tag']} reassigned", f"{a['tag']} is being transferred to {who['name']} by {actor.get('name') or 'IT'}. It no longer counts against you once they confirm.", asset_id)
     return await get_asset(asset_id, request)
 
 
@@ -692,7 +1052,7 @@ async def repair_asset(asset_id: str, body: NoteIn, request: Request):
 async def retire_asset(asset_id: str, body: NoteIn, request: Request):
     actor, caps = await _ctx(request)
     _manage_only(caps)
-    a = await _get(asset_id, actor, caps)
+    await _get(asset_id, actor, caps)
     if not (body.note or "").strip():
         raise HTTPException(status_code=400, detail="A reason is required (e.g. beyond repair, sold, lost)")
     lost = "lost" in body.note.lower() or "stolen" in body.note.lower()

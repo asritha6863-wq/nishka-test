@@ -1,13 +1,13 @@
 /** pt.308 — asset detail: facts, value, warranty, history + IT actions (hand over / return / repair / retire / edit) */
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { api } from '../../services/api';
-import { Asset, ASSET_TEAL, STATUS_COLORS, TYPE_ICONS, fmtAED, ddmmyyyy, notify } from '../../components/assets/shared';
+import { api, authedUrl, refreshDownloadToken } from '../../services/api';
+import { Asset, ASSET_TEAL, STATUS_COLORS, TYPE_ICONS, fmtAED, ddmmyyyy, notify, openPdf, apiBase, appOrigin } from '../../components/assets/shared';
 import { PeoplePicker, Person } from '../../components/assets/PeoplePicker';
 
 type Act = 'return' | 'repair' | 'retire' | null;
@@ -27,22 +27,34 @@ export default function AssetDetail() {
   const { asset_id } = useLocalSearchParams<{ asset_id: string }>();
   const [a, setA] = useState<Asset | null>(null);
   const [busy, setBusy] = useState(false);
-  const [pick, setPick] = useState(false);
+  const [pick, setPick] = useState<'handover' | 'transfer' | null>(null);
   const [act, setAct] = useState<Act>(null);
   const [note, setNote] = useState('');
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
   const load = useCallback(async () => { try { const r = await api.get(`/assets/${asset_id}`); setA(r.data); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Not found'); } }, [asset_id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!a) return;
+    let alive = true;
+    refreshDownloadToken().then(() => { if (alive) setQrUrl(authedUrl(`${apiBase()}/assets/${a.asset_id}/qr.png?base=${encodeURIComponent(appOrigin())}`)); });
+    return () => { alive = false; };
+  }, [a?.asset_id]);
 
   const post = async (path: string, body: any, ok: string) => {
     setBusy(true);
     try { const r = await api.post(`/assets/${asset_id}/${path}`, body); setA(r.data); notify('Done', ok); setAct(null); setNote(''); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Failed'); } finally { setBusy(false); }
   };
-  const handOver = (p: Person) => { setPick(false); post('assign', { to_employee_id: p.employee_id }, `${a?.tag} handed to ${p.name} — they confirm receipt in My Assets.`); };
+  const handOver = (p: Person) => {
+    const mode = pick; setPick(null);
+    if (mode === 'transfer') post('transfer', { to_employee_id: p.employee_id }, `${a?.tag} transferred to ${p.name} — they confirm receipt in My Assets.`);
+    else post('assign', { to_employee_id: p.employee_id }, `${a?.tag} handed to ${p.name} — they confirm receipt in My Assets.`);
+  };
 
   if (!a) return <SafeAreaView style={styles.container}><ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 60 }} /></SafeAreaView>;
   const p = a.purchase || {};
   const canHand = a.can_manage && (a.status === 'in_stock' || a.status === 'pending_receipt');
+  const canTransfer = a.can_manage && a.status === 'assigned';
   const canReturn = a.can_manage && ['assigned', 'pending_receipt', 'in_repair'].includes(a.status);
   const canRepair = a.can_manage && !['retired', 'lost'].includes(a.status);
   const canRetire = a.can_manage && !['retired', 'lost'].includes(a.status);
@@ -76,13 +88,29 @@ export default function AssetDetail() {
 
         {a.can_manage && (
           <View style={styles.actions}>
-            {canHand && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ASSET_TEAL }]} onPress={() => setPick(true)} disabled={busy} testID="asset-handover-btn"><Ionicons name="hand-right-outline" size={16} color="#fff" /><Text style={styles.actTxt}>{a.status === 'pending_receipt' ? 'Re-assign' : 'Hand over'}</Text></TouchableOpacity>}
+            {canHand && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ASSET_TEAL }]} onPress={() => setPick('handover')} disabled={busy} testID="asset-handover-btn"><Ionicons name="hand-right-outline" size={16} color="#fff" /><Text style={styles.actTxt}>{a.status === 'pending_receipt' ? 'Re-assign' : 'Hand over'}</Text></TouchableOpacity>}
+            {canTransfer && <TouchableOpacity style={[styles.actBtn, { backgroundColor: '#0E7490' }]} onPress={() => setPick('transfer')} disabled={busy} testID="asset-transfer-btn"><Ionicons name="swap-horizontal-outline" size={16} color="#fff" /><Text style={styles.actTxt}>Transfer</Text></TouchableOpacity>}
             {canReturn && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ACT_META.return.color }]} onPress={() => setAct('return')} disabled={busy} testID="asset-return-btn"><Ionicons name="arrow-undo-outline" size={16} color="#fff" /><Text style={styles.actTxt}>Return</Text></TouchableOpacity>}
             {canRepair && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ACT_META.repair.color }]} onPress={() => setAct('repair')} disabled={busy} testID="asset-repair-btn"><Ionicons name="construct-outline" size={16} color="#fff" /><Text style={styles.actTxt}>{a.status === 'in_repair' ? 'Repair done' : 'Send to repair'}</Text></TouchableOpacity>}
             {canRetire && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ACT_META.retire.color }]} onPress={() => setAct('retire')} disabled={busy} testID="asset-retire-btn"><Ionicons name="archive-outline" size={16} color="#fff" /><Text style={styles.actTxt}>Retire</Text></TouchableOpacity>}
           </View>
         )}
 
+        <View style={styles.card} testID="asset-qr-card">
+          <Text style={styles.cardTitle}>QR sticker</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            {qrUrl ? <Image source={{ uri: qrUrl }} style={styles.qr} resizeMode="contain" testID="asset-qr-image" /> : <View style={[styles.qr, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator color={ASSET_TEAL} /></View>}
+            <View style={{ flex: 1, gap: 8 }}>
+              <Text style={styles.qrHint}>Scanning the sticker opens this page — {a.tag}. Print on a 62×29 mm roll label or on an A4 sheet (Avery L7159, 24 per page).</Text>
+              {a.can_manage && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <TouchableOpacity style={styles.qrBtn} onPress={() => openPdf(`/assets/labels.pdf?layout=roll&ids=${a.asset_id}`)} testID="asset-print-label-roll"><Ionicons name="print-outline" size={14} color={ASSET_TEAL} /><Text style={styles.qrBtnTxt}>Roll label</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.qrBtn} onPress={() => openPdf(`/assets/labels.pdf?layout=a4&ids=${a.asset_id}`)} testID="asset-print-label-a4"><Ionicons name="document-outline" size={14} color={ASSET_TEAL} /><Text style={styles.qrBtnTxt}>A4 sheet</Text></TouchableOpacity>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Identity</Text>
           <Fact k="Type" v={a.type_label} /><Fact k="Brand" v={a.brand} /><Fact k="Model" v={a.model} /><Fact k="Serial no" v={a.serial} testID="asset-serial" /><Fact k="IMEI" v={a.imei} />
@@ -92,7 +120,8 @@ export default function AssetDetail() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Value & warranty</Text>
           <Fact k="Purchased" v={p.date ? ddmmyyyy(p.date) : '—'} /><Fact k="Cost" v={fmtAED(p.cost)} testID="asset-cost" />
-          <Fact k="Age" v={a.age_years != null ? `${a.age_years} yrs (useful life ${a.useful_life_years || '—'} yrs)` : '—'} />
+          <Fact k="Age" v={a.age_years != null ? `${a.age_years} yrs` : '—'} />
+          <Fact k="Depreciation" v={a.depreciation_rate != null ? `${a.depreciation_rate} % / yr · ${a.depreciation_method === 'reducing_balance' ? 'reducing balance' : 'straight-line'}${a.depreciation_pct != null ? ' (asset override)' : ''}` : undefined} testID="asset-depreciation" />
           <Fact k="Book value today" v={fmtAED(a.book_value)} testID="asset-book-value" />
           <Fact k="Supplier" v={p.supplier} /><Fact k="Invoice" v={p.invoice_no} /><Fact k="PO / PR" v={[p.po_number, p.pr_number].filter(Boolean).join(' / ')} />
           <Fact k="Warranty until" v={p.warranty_until ? `${ddmmyyyy(p.warranty_until)} · ${a.warranty_status}${a.warranty_days_left != null && a.warranty_days_left >= 0 ? ` (${a.warranty_days_left} days left)` : ''}` : 'Not recorded'} />
@@ -108,7 +137,7 @@ export default function AssetDetail() {
         </View>
       </ScrollView>
 
-      <PeoplePicker visible={pick} onClose={() => setPick(false)} onPick={handOver} />
+      <PeoplePicker visible={!!pick} onClose={() => setPick(null)} onPick={handOver} title={pick === 'transfer' ? `Transfer ${a.tag} to` : 'Hand over to'} />
       <Modal visible={!!act} transparent animationType="fade" onRequestClose={() => setAct(null)}>
         <View style={styles.overlay}>
           <View style={styles.modal} testID="asset-action-modal">
@@ -147,6 +176,10 @@ const styles = StyleSheet.create({
   fact: { flexDirection: 'row', gap: 10 },
   factK: { width: 110, fontSize: 12.5, color: Colors.textSecondary },
   factV: { flex: 1, fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
+  qr: { width: 96, height: 96, borderRadius: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border },
+  qrHint: { fontSize: 11.5, color: Colors.textSecondary, lineHeight: 16 },
+  qrBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: ASSET_TEAL + '66', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  qrBtnTxt: { color: ASSET_TEAL, fontWeight: '700', fontSize: 12 },
   hist: { paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.border },
   histAction: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, textTransform: 'capitalize' },
   histBy: { fontSize: 12, fontWeight: '500', color: Colors.textSecondary, textTransform: 'none' },

@@ -8,10 +8,37 @@ import { fmtAED, TYPE_ICONS, ASSET_TEAL } from './shared';
 
 export interface Summary {
   total: number; retired: number; in_stock: number; assigned: number; pending_receipt: number; in_repair: number; total_cost: number; total_book_value: number;
-  warranty_expiring: number; warranty_expired: number;
+  warranty_expiring: number; warranty_expired: number; renewals_due?: number;
+  valuation?: Array<{ year: number; value: number; assets: number; projected: boolean }>; depreciation?: { method: string; rates: Record<string, number> };
   by_type: Array<{ type: string; label: string; count: number; in_stock: number; assigned: number; pending_receipt: number; in_repair: number; retired: number; cost: number; book_value: number }>;
   by_branch: Array<{ branch: string; count: number }>;
   by_person: Array<{ employee_id: string; name: string; department: string; count: number; cost: number; book_value: number; by_type: Record<string, number>; pending: number }>;
+}
+
+/** pt.309 — value of the whole register at each year-end (per Settings depreciation) and today */
+export function ValuationCard({ s, onSettings }: { s: Summary; onSettings?: () => void }) {
+  const rows = s.valuation || [];
+  if (!rows.length || !s.total_cost) return null;
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return (
+    <View style={styles.card} testID="asset-valuation">
+      <View style={styles.cardHead}>
+        <Text style={styles.cardTitle}>Asset value by year-end</Text>
+        {onSettings && <TouchableOpacity onPress={onSettings} testID="asset-valuation-settings"><Text style={{ color: ASSET_TEAL, fontWeight: '700', fontSize: 12 }}>{s.depreciation?.method === 'reducing_balance' ? 'Reducing balance' : 'Straight-line'} · edit %</Text></TouchableOpacity>}
+      </View>
+      <View style={{ paddingHorizontal: 12, paddingBottom: 12, gap: 6 }}>
+        <Text style={styles.valNow} testID="asset-valuation-now">Today: {fmtAED(s.total_book_value)} <Text style={styles.valSub}>of {fmtAED(s.total_cost)} purchased</Text></Text>
+        {rows.map((r) => (
+          <View key={r.year} style={styles.valRow} testID={`asset-valuation-${r.year}`}>
+            <Text style={styles.valYear}>31/12/{r.year}{r.projected ? '*' : ''}</Text>
+            <View style={styles.valBarBg}><View style={[styles.valBar, { width: `${Math.max(2, (r.value / max) * 100)}%` as any }]} /></View>
+            <Text style={styles.valAmt}>{fmtAED(r.value)}</Text>
+          </View>
+        ))}
+        <Text style={styles.valSub}>* projected at the current depreciation settings</Text>
+      </View>
+    </View>
+  );
 }
 
 export function Totals({ s }: { s: Summary }) {
@@ -19,7 +46,7 @@ export function Totals({ s }: { s: Summary }) {
     { k: 'total', label: 'Assets in use / stock', v: String(s.total), sub: `${s.retired} retired` },
     { k: 'stock', label: 'Available in stock', v: String(s.in_stock), sub: `${s.pending_receipt} awaiting receipt` },
     { k: 'cost', label: 'Purchase value', v: fmtAED(s.total_cost), sub: `book value ${fmtAED(s.total_book_value)}` },
-    { k: 'warranty', label: 'Warranty ending ≤ 60 days', v: String(s.warranty_expiring), sub: `${s.warranty_expired} already expired` },
+    { k: 'warranty', label: 'Warranty ending ≤ 60 days', v: String(s.warranty_expiring), sub: `${s.warranty_expired} already expired${s.renewals_due ? ` · ${s.renewals_due} renewal${s.renewals_due === 1 ? '' : 's'} due` : ''}` },
   ];
   return (
     <View style={styles.tiles} testID="asset-totals">
@@ -114,4 +141,11 @@ const styles = StyleSheet.create({
   personMeta: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 1 },
   personCount: { fontSize: 16, fontWeight: '800', color: ASSET_TEAL, minWidth: 24, textAlign: 'right' },
   personCost: { fontSize: 11, color: Colors.textSecondary, minWidth: 70, textAlign: 'right' },
+  valNow: { fontSize: 15, fontWeight: '800', color: Colors.textPrimary },
+  valSub: { fontSize: 11, fontWeight: '500', color: Colors.textSecondary },
+  valRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  valYear: { width: 86, fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
+  valBarBg: { flex: 1, height: 8, borderRadius: 4, backgroundColor: ASSET_TEAL + '15', overflow: 'hidden' },
+  valBar: { height: 8, borderRadius: 4, backgroundColor: ASSET_TEAL },
+  valAmt: { width: 96, fontSize: 12, fontWeight: '700', color: Colors.textPrimary, textAlign: 'right' },
 });

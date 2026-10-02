@@ -7,9 +7,10 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { Asset, ASSET_TEAL, STATUS_COLORS, downloadXlsx, notify } from '../../components/assets/shared';
+import { Asset, ASSET_TEAL, STATUS_COLORS, downloadFile, openPdf, notify } from '../../components/assets/shared';
 import { AssetRow } from '../../components/assets/AssetRow';
-import { Totals, TypeGrid, PeopleList, Summary } from '../../components/assets/AssetSummary';
+import { Totals, TypeGrid, PeopleList, ValuationCard, Summary } from '../../components/assets/AssetSummary';
+import { DigestCard } from '../../components/assets/DigestCard';
 
 const STATUS_CHIPS = [
   { key: null, label: 'All' }, { key: 'in_stock', label: 'In stock' }, { key: 'assigned', label: 'Assigned' }, { key: 'pending_receipt', label: 'Awaiting receipt' },
@@ -45,7 +46,7 @@ export default function AssetsHome() {
   const manage = !!me?.caps?.manage;
   const exportXlsx = async () => {
     setExporting(true);
-    try { await downloadXlsx('/assets/export.xlsx', 'Nishka_IT_Assets.xlsx'); } catch (e: any) { notify('Error', e?.message || 'Export failed'); } finally { setExporting(false); }
+    try { await downloadFile('/assets/export.xlsx', 'Nishka_IT_Assets.xlsx'); } catch (e: any) { notify('Error', e?.message || 'Export failed'); } finally { setExporting(false); }
   };
   const personName = employee ? (rows[0]?.assigned_to?.name || summary?.by_person.find((p) => p.employee_id === employee)?.name || employee) : null;
 
@@ -57,6 +58,11 @@ export default function AssetsHome() {
           <Text style={styles.headerTitle}>IT Assets</Text>
           <Text style={styles.headerSub}>Laptops, desktops, mobiles, SIMs, cameras — who has what, what it's worth</Text>
         </View>
+        {(manage || me?.caps?.view_all) && (
+          <TouchableOpacity style={styles.gear} onPress={() => router.push('/it-assets/settings' as any)} testID="assets-settings-btn">
+            <Ionicons name="settings-outline" size={18} color={ASSET_TEAL} />
+          </TouchableOpacity>
+        )}
         {manage && (
           <TouchableOpacity style={styles.newBtn} onPress={() => router.push('/it-assets/new' as any)} testID="assets-new-btn">
             <Ionicons name="add" size={18} color="#fff" /><Text style={styles.newTxt}>Add</Text>
@@ -68,7 +74,9 @@ export default function AssetsHome() {
           <>
             <Totals s={summary} />
             <TypeGrid s={summary} active={type} onPick={(t) => { setType(t); setEmployee(null); }} />
+            {!employee && <ValuationCard s={summary} onSettings={manage || me?.caps?.view_all ? () => router.push('/it-assets/settings' as any) : undefined} />}
             {!employee && <PeopleList s={summary} />}
+            {(manage || me?.caps?.view_all) && !employee && <DigestCard manage={manage} />}
             {(manage || me?.caps?.view_all) && (
               <View style={styles.tools}>
                 {manage && <TouchableOpacity style={styles.tool} onPress={() => router.push('/it-assets/import' as any)} testID="assets-import-btn"><Ionicons name="cloud-upload-outline" size={16} color={ASSET_TEAL} /><Text style={styles.toolTxt}>Import Excel</Text></TouchableOpacity>}
@@ -82,7 +90,14 @@ export default function AssetsHome() {
         <View style={styles.list} testID="assets-list">
           <View style={styles.listHead}>
             <Text style={styles.listTitle}>{employee ? `${personName}'s assets` : 'Register'} <Text style={styles.listCount}>({rows.length})</Text></Text>
-            {employee && <TouchableOpacity onPress={() => setEmployee(null)} testID="assets-clear-person"><Text style={{ color: ASSET_TEAL, fontWeight: '700', fontSize: 12 }}>Everyone</Text></TouchableOpacity>}
+            <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+              {employee && <TouchableOpacity onPress={() => setEmployee(null)} testID="assets-clear-person"><Text style={{ color: ASSET_TEAL, fontWeight: '700', fontSize: 12 }}>Everyone</Text></TouchableOpacity>}
+              {me?.caps?.view_all && rows.length > 0 && (
+                <TouchableOpacity onPress={() => openPdf(`/assets/labels.pdf?layout=a4&ids=${rows.map((a) => a.asset_id).join(',')}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }} testID="assets-print-labels">
+                  <Ionicons name="qr-code-outline" size={14} color={ASSET_TEAL} /><Text style={{ color: ASSET_TEAL, fontWeight: '700', fontSize: 12 }}>Print {rows.length} label{rows.length === 1 ? '' : 's'}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
           <View style={styles.search}>
             <Ionicons name="search" size={16} color={Colors.textSecondary} />
@@ -111,6 +126,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
   headerSub: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 3 },
   newBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: ASSET_TEAL, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  gear: { padding: 8, borderRadius: 999, backgroundColor: ASSET_TEAL + '12' },
   newTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
   tools: { flexDirection: 'row', gap: 8 },
   tool: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: Colors.cardBackground, borderRadius: 12, paddingVertical: 11, borderWidth: 1, borderColor: ASSET_TEAL + '55' },
