@@ -282,8 +282,16 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Repair-or-Buy: IT records Repair / Replace (buy) / Reuse spare on `it_hardware` tickets; only 'Replace (buy)' unlocks Send to Procurement.
 - Data hygiene: preview shares the PRODUCTION DB — never leave test records; counters reset after tests.
 
+## IT Assets pt.309 (2026-10-02) — depreciation · Monday digest · QR labels · one-step Transfer — DONE & VERIFIED
+- testing_agent iter454 frontend ~98 % (0 functional bugs) — `/app/test_reports/iteration_454.json`; role matrix 113 / 107 / 007 / superadmin / 081 / 019; QA asset + notifications + digest log removed, settings restored; production register still EMPTY (user will import his Excel via the template later).
+- Settings `/it-assets/settings` (`GET/PUT /api/assets/settings`, view_all reads, manage edits): method straight-line | reducing balance, % per year per type (defaults laptop/tablet/other 33.33 · desktop/camera/pos 25 · monitor/printer/network 20 · mobile 50 · sim 0 · licence 100; 0–100 validated), Monday digest enabled + hour (06–20 UAE). Book value pro-rated by days; dashboard `ValuationCard` shows value at each 31/12 (actual + projected) and today; asset detail shows `Depreciation` fact (rate · method · override).
+- Monday digest (`run_asset_digest`, hourly loop, once per ISO week at Settings hour): warranties ending ≤ 60 days / expired + licence renewals → IT dept (or Settings `digest_ids`) in-app + WhatsApp + e-mail; `DigestCard` on `/it-assets` previews it with 'Send digest now' (manage) → `POST /api/assets/digest/run`; `GET /digest/status`.
+- QR labels: `GET /api/assets/{id}/qr.png` (preview on the detail page, `asset-qr-image`), `GET /api/assets/labels.pdf?layout=roll|a4&ids=` (62×29 mm roll · A4 Avery L7159 3×8) — detail buttons `asset-print-label-roll/-a4` (manage), register link `assets-print-labels` (view_all). QR encodes `<app origin>/it-assets/<asset_id>`.
+- Transfer: `POST /api/assets/{id}/transfer {to_employee_id, note}` for assigned assets → pending_receipt for the new holder (previous holder notified); detail button `asset-transfer-btn` opens the people picker titled 'Transfer <tag> to'.
+- Needs Save-to-GitHub → Render redeploy + Expo web build.
+
 ## Backlog (P2)
-- Assets: asset labels/QR print, scheduled warranty-expiry digest to IT, per-type useful-life setting, transfer between employees in one step, photo attachment, portal (web) view.
+- Assets: photo attachment, portal (web) view, import of the real register (user's Excel, via template).
 - Procurement: approval-aging nudge to Line Managers (WhatsApp) after 2 working days; IT 'repair vs buy' decision captured on the ticket when handing back.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
