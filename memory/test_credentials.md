@@ -47,6 +47,8 @@
 | Employee (Stock Upload Monitor) | 081 | 19061999 | HO | BIMAL KALARICKAL CHANDY — role=employee, portal_access=['stock-turn']. DOB 19/06/1999. pt.127: sees the Stock Turn **Upload History for ALL branches** (cross-branch monitor allowlist `STOCK_UPLOAD_HISTORY_ALL_IDS`) but **CANNOT delete** a snapshot (delete restricted to `STOCK_UPLOAD_DELETE_IDS={107}` + admins). Delete button hidden in the portal for him (`can_delete:false`). |
 | Employee (Budget Controller, pt.306) | 172 | 19101996 | HO | SHAMNAS AYYAR — role=employee, dept R&D. **Procurement `budget_ids=['172']`** (Budget Controller stage) since 2026-10-02. Sees the Procurement tile (team member). DOB 19/10/1996 |
 | Employee (IT engineer) | 019 | 22021993 | HO | AHAMMED MANZOOR — role=employee, dept IT. Assignee of Bimal's TKT-2026-00004 (now `pending_procurement`, linked PR-2026-0087). Can "Send to Procurement" on IT tickets (IT team / assignee). DOB 22/02/1993 |
+| (pt.308) IT Assets module | 113 / 019 (manage) · 081 (own only) · 107 (view all) | see above | — | Route `/it-assets` (API `/api/assets`). Assign body uses `to_employee_id`, list filter `holder` (session guard treats `employee_id` as identity). Register is EMPTY in production — do not leave test assets (shared DB); `it_asset_counters` reset to start at NJ-XXX-0001. |
+
 
 | Director (KARAMA) | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, leads KARAMA. Target Audit Log scopes to KARAMA only. DOB 08/12/1981 |
 | Director (HAMDAN) | 152 | 28011991 | HAMDAN | SUNAND THUNDIKANDY PEETAKANDY — role=director, leads HAMDAN (assigned_branches=[HAMDAN]). Used to verify Sales-Dashboard drill-down branch scoping (24K products, gold-weight breakdown). DOB 28/01/1991 |

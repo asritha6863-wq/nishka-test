@@ -274,7 +274,16 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Live: Bimal TKT-2026-00004 ⇒ PR-2026-0087 awaiting Tharique (107); estimate still AED 0 — Shanbacker (113) fills it via portal Edit.
 - pt.307: IT must give an estimate (> 0) when sending; Category Heads edit estimates in-chain and see Edit / Record quotation / Create PO / Hand back to IT in the portal (`pr.can_source`); SuperAdmin `stage_order` setting (Budget→Operations→Finance default | Budget→Finance→Operations) for NEW submissions; `POST /requisitions/{id}/hand-back` returns a ticket-born PR to IT (PR cancelled + handed_back, ticket → assigned with a comment, re-send allowed).
 
+## IT Asset Management (pt.308, 2026-10-02)
+- Module `/it-assets` (API `/api/assets`): register of laptops/desktops/monitors/mobiles/SIMs/tablets/cameras/printers/POS/network/other; manual or auto tags; purchase date/cost/supplier/invoice/PO/PR/warranty; age, straight-line book value, warranty state; statuses in stock / awaiting receipt / assigned / in repair / retired / lost; full history.
+- Who: IT dept + admins + COO manage; directors/HOD/HR view all; store managers their branch; every employee sees "My assets" on Home and must **Confirm received** before an asset counts as theirs (legacy/import rows with an owner are assigned directly).
+- Dashboard: totals (live count, in stock, purchase value, book value, warranty ending), per type (tap to filter), per employee (sortable: most assets / A–Z / value), per branch; Excel export (Assets / Summary / By person) and Excel import (template, dry-run preview, skip bad rows).
+- Procurement link: GRN for an IT & Electronics request → asset(s) in stock with PR/PO/GRN/supplier/cost; ticket-born → ticket `ready_for_collection` ("Your laptop has arrived — collect it from IT (HO)"), IT hands over from the ticket, requester confirms → ticket closed with `linked_asset`.
+- Repair-or-Buy: IT records Repair / Replace (buy) / Reuse spare on `it_hardware` tickets; only 'Replace (buy)' unlocks Send to Procurement.
+- Data hygiene: preview shares the PRODUCTION DB — never leave test records; counters reset after tests.
+
 ## Backlog (P2)
+- Assets: asset labels/QR print, scheduled warranty-expiry digest to IT, per-type useful-life setting, transfer between employees in one step, photo attachment, portal (web) view.
 - Procurement: approval-aging nudge to Line Managers (WhatsApp) after 2 working days; IT 'repair vs buy' decision captured on the ticket when handing back.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
