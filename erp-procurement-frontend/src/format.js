@@ -18,6 +18,7 @@ export const todayISO = () => new Date().toISOString().slice(0, 10);
 
 export const STATUS = {
   draft: { label: 'Draft', cls: 'bg-ink/5 text-ink/60' },
+  pending_line_manager: { label: 'Line Manager / HOD', cls: 'bg-sky-soft text-sky' },
   pending_store_head: { label: 'Store Head approval', cls: 'bg-sky-soft text-sky' },
   pending_category_head: { label: 'Category Head', cls: 'bg-sky-soft text-sky' },
   pending_budget: { label: 'Budget Controller', cls: 'bg-amber-soft text-amber' },
@@ -39,7 +40,7 @@ export const STATUS = {
 };
 export const statusOf = (s) => STATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 
-export const OPEN_STAGES = ['pending_store_head', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_issue', 'pending_procurement', 'pending_coo'];
+export const OPEN_STAGES = ['pending_line_manager', 'pending_store_head', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_issue', 'pending_procurement', 'pending_coo'];
 export const PRIORITY = { low: 'text-ink/50', normal: 'text-ink/70', high: 'text-amber', urgent: 'text-rust font-bold' };
 // pt.283 — request types
 export const TYPES = {
@@ -51,7 +52,7 @@ export const typeOf = (t) => TYPES[t] || TYPES.purchase;
 
 export const ACTION_LABEL = {
   pr_created: 'Requisition created', pr_submitted: 'Requisition submitted', pr_edited: 'Requisition edited', pr_approved: 'Requisition approved',
-  pr_rejected: 'Requisition rejected', pr_returned: 'Requisition returned', pr_cancelled: 'Requisition cancelled',
+  pr_rejected: 'Requisition rejected', pr_returned: 'Requisition returned', pr_cancelled: 'Requisition cancelled', pr_handed_back: 'Handed back to IT',
   quotation_added: 'Quotation recorded', quotation_selected: 'Quotation selected', po_created: 'PO created', po_issued: 'PO issued',
   po_cancelled: 'PO cancelled', po_closed: 'PO closed', grn_posted: 'Goods received', invoice_recorded: 'Invoice recorded',
   invoice_approved: 'Invoice approved', invoice_rejected: 'Invoice rejected', invoice_paid: 'Invoice paid', supplier_created: 'Supplier added',
