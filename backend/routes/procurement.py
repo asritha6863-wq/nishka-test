@@ -19,6 +19,9 @@ import uuid
 
 from database import db
 from helpers.session_auth import current_actor, actor_rank
+from helpers.org import ACTIVE_FILTER  # pt.305 — line-manager lookup
+import logging
+logger = logging.getLogger(__name__)
 from helpers.pdf_table import generate_table_pdf
 from routes import procurement_alerts as alerts  # pt.276 — approval notifications + aging
 from routes import procurement_catalog as catalog  # pt.283 — categories, catalogue chips, attachments
@@ -64,12 +67,14 @@ COO_ROLES = {"coo", "chairman", "md"}
 #   purchase : Store Head → [Category Head] → Budget → Operations → Finance → approved → PO
 #   bill     : Store Head → [Category Head] → Budget → [Operations] → Finance → approved → invoice_created (lands in Invoices)
 #   issue    : Store Head → [Category Head] → HO store issues (pending_issue) → issued
-PR_STAGES = ("pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
+# pt.305 — "pending_line_manager": the requester's own manager / HOD approves the NEED first (plain employees only;
+#   skipped when the requester is management or when that manager IS the Store Head of the request's store).
+PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
 DEFAULT_PURCHASE_STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
 REQUEST_TYPES = ("purchase", "issue", "bill")
 TYPE_LABELS = {"purchase": "Purchase", "issue": "Issue from HO store", "bill": "Bill / expense approval"}
 LEGACY_STAGE_MAP = {"pending_procurement": "pending_store_head", "pending_coo": "pending_operations"}
-STAGE_LABELS = {"pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
+STAGE_LABELS = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
                 "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
                 "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 PR_OPEN = ("draft", *PR_STAGES, "approved", "po_created", "invoice_created", "issued")
@@ -108,9 +113,9 @@ async def next_number(prefix: str) -> str:
     return f"{prefix}-{year}-{int(doc['seq']):04d}"
 
 
-def _type_stages(request_type: str, settings: dict, with_category: bool) -> list:
+def _type_stages(request_type: str, settings: dict, with_category: bool, with_line_manager: bool = False) -> list:
     """Nominal stage list for a request type (Store Head presence is decided per branch at submit)."""
-    st = ["pending_store_head"]
+    st = (["pending_line_manager"] if with_line_manager else []) + ["pending_store_head"]
     if with_category:
         st.append("pending_category_head")
     if request_type == "issue":
@@ -170,6 +175,8 @@ def _can_act(pr: dict, caps: dict, actor: dict, heads: dict) -> bool:
         return False
     if caps["admin"]:
         return True
+    if st == "pending_line_manager":
+        return str(actor.get("employee_id")) in [str(x) for x in (pr.get("line_manager_ids") or [])]
     if st == "pending_store_head":
         return str(actor.get("employee_id")) in alerts.store_head_ids(pr, heads)
     if st == "pending_category_head":
@@ -190,9 +197,70 @@ def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
         ors.append({"status": {"$in": stages}})
     if actor.get("headed_branches"):
         ors.append({"status": "pending_store_head", "branch": {"$in": list(actor["headed_branches"])}})
+    ors.append({"status": "pending_line_manager", "line_manager_ids": eid})
     ors.append({"status": "pending_category_head", "category_owner_ids": eid})
     ors.append({"status": "pending_issue", "issuer_ids": eid})
     return {"$or": ors} if ors else None
+
+
+def _can_source(pr: dict, caps: dict, actor: dict) -> bool:
+    """pt.305 — who may record quotations / raise the PO for a request: the procurement team, or the
+    request's Category Head(s) for their own category (e.g. the IT head for IT & Electronics)."""
+    return bool(caps["procurement"] or str(actor.get("employee_id")) in [str(x) for x in (pr.get("category_owner_ids") or [])])
+
+
+async def _line_manager_ids(requester_id: str) -> list:
+    """pt.305 — the requester's Line Manager / HOD (manager_id → hod_id → director_id; active, not the requester).
+    [] for management (manager / director / HOD / HR / COO) — they don't approve their own need."""
+    u = await db.users.find_one({"employee_id": str(requester_id)}, {"_id": 0, "role": 1, "manager_id": 1, "hod_id": 1, "director_id": 1, "department": 1})
+    if not u:
+        return []
+    role = (u.get("role") or "employee").lower()
+    if role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr", "superadmin") or role in COO_ROLES:
+        return []
+    for key in ("manager_id", "hod_id", "director_id"):
+        mid = str(u.get(key) or "").strip()
+        if mid and mid != str(requester_id) and await db.users.find_one({"employee_id": mid, **ACTIVE_FILTER}, {"_id": 1}):
+            return [mid]
+    # pt.306 — no manager on the record → the Department Head rule (e.g. Marketing staff → Nithin Das)
+    from helpers.org import get_department_head
+    head = await get_department_head(u.get("department") or "")
+    return [str(head)] if head and str(head) != str(requester_id) else []
+
+
+async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "") -> None:
+    """pt.305 — mirror the request's progress onto the Helpdesk ticket it was raised from
+    (ticket.linked_pr + activity row; delivered → ticket closed; rejected/cancelled → back to IT)."""
+    tid = pr.get("ticket_id")
+    if not tid:
+        return
+    now = datetime.now(timezone.utc)
+    label = _pr_status_label(pr)
+    if event == "delivered":
+        label = f"Delivered — {pr.get('po_number') or 'PO'} received"
+    upd = {"linked_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "status": pr["status"], "status_label": label, "est_total": _r2(pr.get("est_total")),
+                         "po_number": pr.get("po_number"), "updated_at": _now()}, "updated_at": now}
+    if event == "delivered":
+        upd.update({"status": "closed", "closed_at": now, "resolved_at": now, "resolved_by": str(actor.get("employee_id") or ""),
+                    "resolution_notes": f"Purchased via {pr['number']} / {pr.get('po_number') or 'PO'} — delivered"})
+    elif event in ("rejected", "cancelled"):
+        upd["status"] = "assigned"
+    elif event == "created":
+        upd["status"] = "pending_procurement"
+    await db.tickets.update_one({"ticket_id": tid}, {"$set": upd})
+    await db.ticket_activity.insert_one({
+        "log_id": str(uuid.uuid4()), "ticket_id": tid, "action": f"procurement_{event}", "old_value": "", "new_value": pr.get("status"),
+        "performed_by": str(actor.get("employee_id") or ""), "performed_by_name": actor.get("name") or actor.get("display_name") or "",
+        "details": f"{pr['number']}: {label}" + (f' — "{note.strip()}"' if (note or "").strip() else ""), "created_at": now})
+    t = await db.tickets.find_one({"ticket_id": tid}, {"_id": 0, "created_by": 1, "ticket_number": 1})
+    if t and t.get("created_by") and event != "created":
+        from helpers.notifications import create_notification
+        try:
+            await create_notification(
+                title=f"{t.get('ticket_number') or 'Your request'} · {label}", message=f"{pr['number']} ({pr.get('category_name') or 'purchase'}) — {label}" + (f': "{note.strip()}"' if (note or "").strip() else ""),
+                notification_type="ticket_procurement", recipient_employee_id=t["created_by"], reference_type="ticket", reference_id=tid)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning(f"[procurement] ticket notification failed: {_e}")
 
 
 def _branch_filter(actor: dict, caps: dict, extra: Optional[dict] = None) -> dict:
@@ -410,9 +478,16 @@ async def me(request: Request):
         "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in DEFAULT_PURCHASE_STAGES],
         # pt.283 — chain preview per request type (Category Head shown as optional — it appears only when the category has an owner)
-        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s == "pending_category_head"} for s in _type_stages(t, settings, with_category=True)] for t in REQUEST_TYPES},
+        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True)] for t in REQUEST_TYPES},
         "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
+        # pt.305 — who approves MY need first (empty for management)
+        "line_manager": await _line_manager_people(str(actor.get("employee_id") or "")),
     }
+
+
+async def _line_manager_people(eid: str) -> list:
+    ids = await _line_manager_ids(eid)
+    return await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1}).to_list(5) if ids else []
 
 
 @router.get("/settings")
@@ -736,7 +811,14 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
     owners = [str(x) for x in (pr.get("category_owner_ids") or []) if str(x) and str(x) != requester]
     stages, skipped, notes = [], [], []
-    if alerts.store_head_ids(pr, heads):
+    store_heads = alerts.store_head_ids(pr, heads)
+    lm = [str(x) for x in (pr.get("line_manager_ids") or []) if str(x) and str(x) != requester]
+    if lm and not (store_heads and set(lm) & set(store_heads)):
+        stages.append("pending_line_manager")
+    elif lm:
+        skipped.append("pending_line_manager")
+        notes.append("Line Manager is also the Store Head — one approval covers both")
+    if store_heads:
         stages.append("pending_store_head")
     else:
         skipped.append("pending_store_head")
@@ -786,19 +868,27 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     # pt.283 — Category Head owners are read fresh from the category at submit time
     cat = await catalog.get_category(pr.get("category_id")) if pr.get("category_id") else None
     owners = [str(x) for x in ((cat or {}).get("owner_ids") or [])]
+    # pt.305 — Line Manager / HOD approves the requester's NEED first (plain employees only)
+    requester_id = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    lm_ids = await _line_manager_ids(requester_id)
     # pt.284 — Department Head rule: a request tagged "for department X" is also approved by X's HOD
     dept_head = None
+    extra_notes = []
     if pr.get("for_department"):
         from helpers.org import get_department_head
         dept_head = await get_department_head(pr["for_department"])
-        if dept_head and str(dept_head) != str((pr.get("requested_by") or {}).get("employee_id")) and str(dept_head) not in owners:
+        if dept_head and str(dept_head) in lm_ids:
+            extra_notes.append(f"{pr['for_department'].title()} Dept Head is the requester's Line Manager — approves once, at the Line Manager step")
+            dept_head = None
+        if dept_head and str(dept_head) != requester_id and str(dept_head) not in owners:
             owners.append(str(dept_head))
     head_label = "Category Head" if not dept_head else (f"{pr['for_department'].title()} Dept Head" if not (cat or {}).get("owner_ids") else "Category & Dept Heads")
-    pr = {**pr, "category_owner_ids": owners}
+    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids}
     stages, skipped, notes = _build_stages(pr, settings, heads)
+    notes = extra_notes + notes
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
-           "category_owner_ids": owners, "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
+           "category_owner_ids": owners, "line_manager_ids": lm_ids, "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
            "budget": await budget.snapshot(pr, settings),  # pt.285 — over-budget flag travels with the request
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
@@ -1132,17 +1222,30 @@ async def _issue_stock(pr: dict, actor: dict, settings: dict) -> list:
     return _clean(docs)
 
 
-async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings: dict, note: str, post_stock: bool = True) -> None:
+async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings: dict, note: str, post_stock: bool = True, caps: Optional[dict] = None) -> None:
     """Shared by approve/issue: advance the chain, finalise by request type, notify."""
-    nxt = _next_stage(pr, settings, stage)
-    approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "issued" if stage == "pending_issue" else "approved", "by": _who(actor), "at": _now(), "note": note or ""}
-    upd = {"status": nxt, "updated_at": _now(), "stage_entered_at": _now()}
-    hist = [_hist(actor, ("issued" if stage == "pending_issue" else f"approved:{stage}"), note or "")]
-    # pt.285 — refresh the budget flag as the request moves; Finance approving over budget records the override
     snap = await budget.snapshot(pr, settings)
+    nxt = _next_stage(pr, settings, stage)
+    # pt.306 — one person holding CONSECUTIVE stages (e.g. Line Manager + Budget + Finance) approves once
+    cleared = [stage]
+    if caps and not caps.get("admin") and stage != "pending_issue":
+        heads = await alerts.branch_heads()
+        while nxt in PR_STAGES and nxt != "pending_issue" and _can_act({**pr, "status": nxt}, caps, actor, heads):
+            if nxt == "pending_finance" and snap and snap.get("over") and not (note or "").strip():
+                break  # over budget: Finance must write the override note explicitly
+            cleared.append(nxt)
+            nxt = _next_stage(pr, settings, nxt)
+    ts = _now()
+    approvals = [{"stage": s, "stage_label": _stage_label(s), "action": "issued" if s == "pending_issue" else "approved", "by": _who(actor), "at": ts,
+                  "note": (note or "") if i == 0 else f"Also holds this stage — cleared with the {_stage_label(stage)}"} for i, s in enumerate(cleared)]
+    upd = {"status": nxt, "updated_at": ts, "stage_entered_at": ts}
+    hist = [_hist(actor, ("issued" if stage == "pending_issue" else f"approved:{stage}"), note or "")]
+    for s in cleared[1:]:
+        hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_auto_cleared", "note": f"{_who(actor)['name'] or 'Approver'} also holds {_stage_label(s)} — cleared with the same approval"})
+    # pt.285 — refresh the budget flag as the request moves; Finance approving over budget records the override
     upd["budget"] = snap
-    if snap and snap.get("over") and stage == "pending_finance":
-        upd["budget_override"] = {"note": note or "", "by": _who(actor), "at": _now(), "headline": snap["headline"], "over_by": max(l["over_by"] for l in snap["lines"])}
+    if snap and snap.get("over") and "pending_finance" in cleared:
+        upd["budget_override"] = {"note": note or "", "by": _who(actor), "at": ts, "headline": snap["headline"], "over_by": max(l["over_by"] for l in snap["lines"])}
         hist.append(_hist(actor, "budget_override", f"{snap['headline']} — override: {note}"))
     if nxt == "approved":
         upd["approved_at"] = _now()
@@ -1158,9 +1261,10 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
         upd["stock_movements"] = [m["mv_id"] for m in moves]
         if moves:
             hist.append(_hist({"employee_id": "system", "name": "Nishka One"}, "stock_transferred", f"{len(moves) // 2} catalogue item(s) moved {settings.get('ho_branch') or 'HO'} → {pr['branch']}"))
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"approvals": approval, "history": {"$each": hist}}})
-    await _audit(actor, "pr_issued" if stage == "pending_issue" else "pr_approved", "requisition", pr_id, pr["number"], f"{_stage_label(stage)} → {nxt.replace('_', ' ')}", pr["branch"])
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"approvals": {"$each": approvals}, "history": {"$each": hist}}})
+    await _audit(actor, "pr_issued" if stage == "pending_issue" else "pr_approved", "requisition", pr_id, pr["number"], " → ".join([_stage_label(s) for s in cleared] + [nxt.replace('_', ' ')]), pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    await _sync_linked_ticket(fresh, "stage", actor, note or "")
     if nxt in PR_STAGES:
         alerts.kick(alerts.notify_stage(fresh, nxt, actor, settings, reason="forwarded"))
         alerts.kick(alerts.notify_requester(fresh, "approved_stage", actor, settings, note or ""))
@@ -1186,7 +1290,7 @@ async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
         snap = await budget.snapshot(pr, settings)
         if snap and snap.get("over"):
             raise HTTPException(status_code=400, detail=f"{snap['headline']}. Finance must add an override note to approve over budget.")
-    await _finish_stage(pr_id, pr, stage, actor, settings, body.note or "")
+    await _finish_stage(pr_id, pr, stage, actor, settings, body.note or "", caps=caps)
     return await get_requisition(pr_id, request)
 
 
@@ -1217,7 +1321,9 @@ async def reject_requisition(pr_id: str, body: ActionIn, request: Request):
     approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "rejected", "by": _who(actor), "at": _now(), "note": body.note}
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "rejected", "rejected_at": _now(), "updated_at": _now()}, "$push": {"approvals": approval, "history": _hist(actor, f"rejected:{stage}", body.note)}})
     await _audit(actor, "pr_rejected", "requisition", pr_id, pr["number"], body.note, pr["branch"])
-    alerts.kick(alerts.notify_requester(await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0}), "rejected", actor, settings, body.note))
+    _fr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    await _sync_linked_ticket(_fr, "rejected", actor, body.note)
+    alerts.kick(alerts.notify_requester(_fr, "rejected", actor, settings, body.note))
     return await get_requisition(pr_id, request)
 
 
@@ -1248,6 +1354,7 @@ async def cancel_requisition(pr_id: str, body: ActionIn, request: Request):
         raise HTTPException(status_code=403, detail="Only the requester or procurement can cancel")
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "cancelled", "updated_at": _now()}, "$push": {"history": _hist(actor, "cancelled", body.note or "")}})
     await _audit(actor, "pr_cancelled", "requisition", pr_id, pr["number"], body.note or "", pr["branch"])
+    await _sync_linked_ticket({**pr, "status": "cancelled"}, "cancelled", actor, body.note or "")
     return await get_requisition(pr_id, request)
 
 
@@ -1255,9 +1362,9 @@ async def cancel_requisition(pr_id: str, body: ActionIn, request: Request):
 @router.post("/requisitions/{pr_id}/quotations")
 async def add_quotation(pr_id: str, body: QuotationIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can record quotations")
     pr = await _get_pr(pr_id, actor, caps)
+    if not _can_source(pr, caps, actor):
+        raise HTTPException(status_code=403, detail="Only procurement or this request's Category Head can record quotations")
     if pr["status"] not in ("pending_procurement", "pending_finance", "pending_coo", "approved"):
         raise HTTPException(status_code=400, detail="Quotations can only be added to a submitted, open requisition")
     sup = await db.proc_suppliers.find_one({"supplier_id": body.supplier_id}, {"_id": 0})
@@ -1381,9 +1488,9 @@ def _receive_pct(po: dict) -> float:
 @router.post("/requisitions/{pr_id}/convert-to-po")
 async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can create purchase orders")
     pr = await _get_pr(pr_id, actor, caps)
+    if not _can_source(pr, caps, actor):
+        raise HTTPException(status_code=403, detail="Only procurement or this request's Category Head can create purchase orders")
     if pr["status"] != "approved":
         raise HTTPException(status_code=400, detail="Only an approved requisition can become a purchase order")
     if pr.get("po_id"):
@@ -1425,6 +1532,7 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
+    await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
     return _clean(po)
 
 
@@ -1457,9 +1565,9 @@ async def get_po(po_id: str, request: Request):
 @router.post("/purchase-orders/{po_id}/issue")
 async def issue_po(po_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can issue purchase orders")
     po = await _get_po(po_id, actor, caps)
+    if not (caps["procurement"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
+        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can issue it")
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}, "$push": {"history": _hist(actor, "issued", body.note or "")}})
@@ -1497,6 +1605,10 @@ async def close_po(po_id: str, body: ActionIn, request: Request):
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "closed", "closed_at": _now(), "updated_at": _now()}, "$push": {"history": _hist(actor, "closed", body.note or "")}})
     await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "closed", "updated_at": _now()}, "$push": {"history": _hist(actor, "closed", po["number"])}})
     await _audit(actor, "po_closed", "purchase_order", po_id, po["number"], body.note or "", po["branch"])
+    _pr_c = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
+    if _pr_c and _pr_c.get("ticket_id") and not _pr_c.get("ticket_closed_at"):
+        await _sync_linked_ticket(_pr_c, "delivered", actor, body.note or "")
+        await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     return await get_po(po_id, request)
 
 
@@ -1591,6 +1703,11 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
     new_status = _po_status_from_lines(po)
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · {sum(l['received_qty'] for l in grn_lines):g} units")}})
     await _audit(actor, "grn_posted", "grn", grn["grn_id"], grn["number"], f"{po['number']} · {po['supplier']['name']}", po["branch"])
+    if new_status == "received":  # pt.305 — fully delivered → the Helpdesk ticket this request came from is done
+        _pr_g = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
+        if _pr_g and _pr_g.get("ticket_id") and not _pr_g.get("ticket_closed_at"):
+            await _sync_linked_ticket(_pr_g, "delivered", actor, grn["number"])
+            await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     return _clean(grn)
 
 
@@ -1852,8 +1969,72 @@ async def add_movement(body: MovementIn, request: Request):
     return {"movements": _clean(docs)}
 
 
+# ─────────────────────────────── pt.306 — Helpdesk → Procurement bridge + module gate ───────────────────────────────
+TICKET_PRIORITY_MAP = {"critical": "urgent", "high": "high", "low": "low"}
+
+
+async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str = "", qty: float = 1, est_unit_price: float = 0,
+                                justification: str = "", category_id: Optional[str] = None, needed_by: Optional[str] = None) -> dict:
+    """A Helpdesk hardware/software ticket becomes a SUBMITTED Purchase Request on behalf of the ticket's creator
+    (their Line Manager approves the need first); the ticket and the PR link both ways."""
+    settings = await get_settings()
+    requester = await db.users.find_one({"employee_id": str(ticket.get("created_by") or "")}, {"_id": 0, "employee_id": 1, "name": 1, "department": 1, "branch_id": 1})
+    if not requester:
+        raise HTTPException(status_code=404, detail="The ticket's creator was not found")
+    branch = str(ticket.get("store_id") or requester.get("branch_id") or settings.get("ho_branch") or "HO").upper()
+    cats = await catalog.list_categories()
+    cid = (category_id or "").strip().lower() or ("it" if str(ticket.get("category") or "").startswith("it_") else "")
+    if not cid or not any(c["category_id"] == cid for c in cats):
+        cid = catalog.suggest_category(" ".join(str(ticket.get(k) or "") for k in ("title", "description", "device_name")), cats) or "other"
+    cat = next((c for c in cats if c["category_id"] == cid), None) or {}
+    q = float(qty or 1)
+    if q <= 0:
+        raise HTTPException(status_code=400, detail="Quantity must be greater than zero")
+    desc = (description or "").strip() or str(ticket.get("device_name") or ticket.get("type_name") or ticket.get("title") or "Hardware").strip().title()
+    line = {"line_id": str(uuid.uuid4())[:8], "item_id": None, "description": desc[:200], "qty": q, "unit": "pcs", "est_unit_price": _r2(est_unit_price), "est_total": _r2(q * _r2(est_unit_price))}
+    ts = _now()
+    doc = {
+        "pr_id": str(uuid.uuid4()), "number": await next_number("PR"), "branch": branch, "department": str(requester.get("department") or "").upper(),
+        "requested_by": {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"]},
+        "needed_by": needed_by or None, "priority": TICKET_PRIORITY_MAP.get(str(ticket.get("priority") or "").lower(), "normal"),
+        "justification": ((justification or "").strip() or f"Helpdesk {ticket.get('ticket_number')}: {str(ticket.get('description') or ticket.get('title') or '').strip()}")[:1000],
+        "lines": [line], "est_total": line["est_total"], "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
+        "created_at": ts, "updated_at": ts, "history": [_hist(actor, "created", f"From Helpdesk ticket {ticket.get('ticket_number')} on behalf of {requester.get('name')}")],
+        "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cid, "category_name": cat.get("name") or "Other",
+        "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (category_id or "").strip(), "for_department": "", "bill": None, "recurring": None,
+        "attachments": [], "reorder_hold_warnings": [], "ticket_id": ticket["ticket_id"], "ticket_number": ticket.get("ticket_number"), "source": "helpdesk",
+    }
+    upd, hist = await _submit_fields(doc, actor, settings)
+    doc.update(upd)
+    doc["history"].extend(hist)
+    await db.proc_requisitions.insert_one(doc)
+    await _audit(actor, "pr_submitted", "requisition", doc["pr_id"], doc["number"], f"From Helpdesk {ticket.get('ticket_number')} · {branch} · AED {doc['est_total']:,.2f}", branch)
+    doc = _clean(doc)
+    await _sync_linked_ticket(doc, "created", actor)
+    alerts.kick(alerts.notify_stage(doc, doc["status"], actor, settings))
+    return doc
+
+
+async def has_module_access(user: dict) -> bool:
+    """Who sees the Procurement tile in the app: management roles, the procurement / finance / budget / operations / issue
+    teams, Category Heads and Store Heads — not every employee (their needs come through Helpdesk)."""
+    eid = str(user.get("employee_id") or "")
+    role = (user.get("role") or "employee").lower()
+    if role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr", "superadmin") or role in COO_ROLES:
+        return True
+    dept = (user.get("department") or "").upper()
+    if "PROCUREMENT" in dept or "PURCHAS" in dept:
+        return True
+    s = await get_settings()
+    if eid in {str(x) for k in ("procurement_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])}:
+        return True
+    if await db.proc_categories.find_one({"owner_ids": eid}, {"_id": 1}):
+        return True
+    return bool(await db.branches.find_one({"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 1}))
+
+
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
-_STEP_LABELS = {"draft": "Submitted", "pending_store_head": "Store Head", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_operations": "Operations",
+_STEP_LABELS = {"draft": "Submitted", "pending_line_manager": "Line Manager", "pending_store_head": "Store Head", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_operations": "Operations",
                 "pending_finance": "Finance", "pending_issue": "HO store", "approved": "Approved", "po_created": "PO issued", "invoice_created": "Bill approved", "issued": "Issued",
                 "pending_procurement": "Procurement", "pending_coo": "COO"}
 _TERMINAL = {"purchase": ["approved", "po_created"], "bill": ["invoice_created"], "issue": ["issued"]}
@@ -1926,8 +2107,9 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
                 "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
                 "last_note": last.get("note") if last.get("action") in ("returned", "rejected") else "",
                 "steps": _pr_steps(pr, settings), "is_aging": ag["is_aging"], "aging_days": ag["aging_days"]}
-    # pt.276 — store managers (and anyone who runs a store / leadership) can raise a PR from the app
-    can_raise = bool(caps["manager"] or caps["procurement"])
+    # pt.276 — store managers & procurement … pt.306 — plus store heads and Category Heads (e.g. the IT head). Plain staff
+    # don't raise requests here: their hardware/software needs come through Helpdesk and IT hands them over.
+    can_raise = bool(caps["manager"] or caps["procurement"] or caps["store_head"] or await db.proc_categories.find_one({"owner_ids": eid}, {"_id": 1}))
     branches = sorted({str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b})
     # pt.277 — approver quick actions: what is waiting on ME (lines brief + justification for the card)
     inbox = [{**_row(p), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
@@ -1968,7 +2150,9 @@ async def approvals_inbox(request: Request):
     prs = await _inbox_rows(actor, caps, await alerts.branch_heads(), settings)
     invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
     pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
-    to_convert = await db.proc_requisitions.find({"status": "approved"}, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200) if caps["procurement"] else []
+    # pt.306 — Category Heads (e.g. the IT head) see THEIR approved requests ready for a PO
+    conv_q = {"status": "approved"} if caps["procurement"] else {"status": "approved", "category_owner_ids": str(actor.get("employee_id") or "")}
+    to_convert = await db.proc_requisitions.find(conv_q, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200)
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert,
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert)}
 

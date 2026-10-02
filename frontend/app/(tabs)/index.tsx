@@ -139,6 +139,13 @@ const PLATFORM_MODULES = [
     roles: ['director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'superadmin', 'hr'], priority: 6.75
   },
   {
+    // pt.306 — Procurement is its own module (not for every employee): requests, approvals, POs & spend
+    key: 'procurement', icon: 'cart-outline', title: 'Procurement',
+    description: 'Purchase requests, approvals, POs & spend',
+    color: '#0F766E', route: '/procurement',
+    roles: ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.76
+  },
+  {
     key: 'security-log', icon: 'shield-checkmark-outline', title: 'Security Log',
     description: 'Blocked screenshot attempts — who, when & where',
     color: '#EF4444', route: '/security-log',
@@ -345,6 +352,7 @@ export default function Home() {
       'performance-review': 'performance-review',
       'incentive-audit':    'incentive-audit',
       'stock-turn':         'stock-turn',
+      'procurement':        'procurement',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];

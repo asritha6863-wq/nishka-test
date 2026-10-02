@@ -36,8 +36,8 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
-STAGE_LABEL = {"pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
+STAGES = ("pending_line_manager", "pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
+STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
                "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
@@ -164,6 +164,9 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
     Branch Management (director → manager, never the requester); the other stages use the
     explicit Settings lists first, then department/HOD inference, then COOs as the fallback."""
     coos = {"role": {"$in": list(COO_ROLES)}}
+    if stage == "pending_line_manager":  # pt.305 — the requester's own manager / HOD
+        ids = [str(x) for x in ((pr or {}).get("line_manager_ids") or []) if str(x)]
+        return await _contacts({"employee_id": {"$in": ids}}) if ids else []
     if stage == "pending_store_head":
         ids = store_head_ids(pr or {}, await branch_heads())
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []

@@ -273,6 +273,7 @@ TICKET_STATUSES = {
     "in_progress": {"label": "In Progress", "color": "#8B5CF6"},
     "waiting_user": {"label": "Waiting on User", "color": "#F59E0B"},
     "pending_confirmation": {"label": "Awaiting Store Confirmation", "color": "#F97316"},
+    "pending_procurement": {"label": "With Procurement", "color": "#0F766E"},  # pt.305 — hardware request turned into a Purchase Request
     "resolved": {"label": "Resolved", "color": "#22C55E"},
     "closed": {"label": "Closed", "color": "#6B7280"},
     "escalated": {"label": "Escalated", "color": "#EF4444"}
@@ -1165,6 +1166,55 @@ async def get_ticket(ticket_id: str):
     activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     
     return {"ticket": ticket, "comments": comments, "activity": activity}
+
+
+class SendToProcurementIn(BaseModel):
+    """pt.306 — IT hands a hardware / software need over to Procurement as a Purchase Request."""
+    description: Optional[str] = ""
+    qty: Optional[float] = 1
+    est_unit_price: Optional[float] = 0
+    justification: Optional[str] = ""
+    category_id: Optional[str] = None
+    needed_by: Optional[str] = None
+
+
+@router.post("/tickets/{ticket_id}/send-to-procurement")
+async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, request: Request):
+    """IT (assignee / IT queue / IT department / admin) converts the ticket into a submitted Purchase Request
+    on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
+    from helpers.session_auth import current_actor, actor_rank
+    from routes import procurement as proc
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    eid = str(actor.get("employee_id") or "")
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if ticket.get("linked_pr") or ticket.get("status") == "pending_procurement":
+        raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({(ticket.get('linked_pr') or {}).get('number') or 'PR'})")
+    if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation"):
+        raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
+    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1, "name": 1}) or {}
+    # the team the ticket is routed to (e.g. "IT Department" ⇐ HR dept "IT"), the assignee, or an admin — never the requester
+    routed = str(ticket.get("routed_to_department") or ticket.get("department") or "")
+    allowed = actor_rank(actor) >= 1000 or ticket.get("assigned_to") == eid or (bool(routed) and routed in ticket_departments_for(me.get("department") or ""))
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket (or an admin) can send it to Procurement")
+    actor["name"] = actor.get("name") or me.get("name") or eid
+    pr = await proc.create_pr_from_ticket(ticket, actor, description=body.description or "", qty=body.qty or 1, est_unit_price=body.est_unit_price or 0,
+                                          justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by)
+    if ticket.get("created_by") and ticket["created_by"] != eid:
+        try:
+            await create_notification(
+                title=f"{ticket.get('ticket_number')} · sent to Procurement",
+                message=f"IT raised Purchase Request {pr['number']} ({pr.get('category_name')}) for your request — awaiting {proc.STAGE_LABELS.get(pr['status'], pr['status'])}.",
+                notification_type="ticket_procurement", recipient_employee_id=ticket["created_by"], reference_type="ticket", reference_id=ticket_id)
+        except Exception as _e:  # noqa: BLE001
+            logging.getLogger(__name__).warning(f"[tickets] procurement notification failed: {_e}")
+    fresh = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    return {"success": True, "message": f"Purchase Request {pr['number']} raised — awaiting {proc.STAGE_LABELS.get(pr['status'], pr['status'])}",
+            "pr": {k: pr.get(k) for k in ("pr_id", "number", "status", "est_total", "category_name", "branch")}, "linked_pr": (fresh or {}).get("linked_pr"), "ticket_status": (fresh or {}).get("status")}
 
 @router.get("/tickets/tab-counts/{employee_id}")
 async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):

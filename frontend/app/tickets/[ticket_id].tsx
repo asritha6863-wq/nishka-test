@@ -38,6 +38,7 @@ const STATUS_COLORS: Record<string, string> = {
   in_progress: '#8B5CF6',
   waiting_user: '#F59E0B',
   pending_confirmation: '#F97316',
+  pending_procurement: '#0F766E',
   resolved: '#22C55E',
   closed: '#6B7280',
   escalated: '#EF4444',
@@ -52,10 +53,16 @@ const STATUS_LABELS: Record<string, string> = {
   in_progress: 'In Progress',
   waiting_user: 'Waiting on User',
   pending_confirmation: 'Awaiting Store Confirmation',
+  pending_procurement: 'With Procurement',
   resolved: 'Resolved',
   closed: 'Closed',
   escalated: 'Escalated',
 };
+
+// pt.306 — the Purchase Request this ticket was handed over to (mirrored by the backend as it moves)
+interface LinkedPR {
+  pr_id: string; number: string; status: string; status_label: string; est_total?: number; po_number?: string | null; updated_at?: string;
+}
 
 interface Ticket {
   ticket_id: string;
@@ -68,6 +75,8 @@ interface Ticket {
   status: string;
   store_id: string;
   store_name: string;
+  routed_to_department?: string;
+  department?: string;
   device_name?: string;
   created_by: string;
   created_by_name: string;
@@ -88,6 +97,7 @@ interface Ticket {
   sla_breached: boolean;
   store_feedback?: string;
   store_rating?: number;
+  linked_pr?: LinkedPR | null;
   attachments?: Array<{
     attachment_id: string;
     filename: string;
@@ -154,6 +164,12 @@ export default function TicketDetailPage() {
   const [engineers, setEngineers] = useState<any[]>([]);
   const [selectedEngineer, setSelectedEngineer] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  // pt.306 — hand a hardware / software need over to Procurement
+  const [showProcModal, setShowProcModal] = useState(false);
+  const [procDesc, setProcDesc] = useState('');
+  const [procQty, setProcQty] = useState('1');
+  const [procPrice, setProcPrice] = useState('');
+  const [procNote, setProcNote] = useState('');
 
   // Redirect to login if not authenticated
   useEffect(() => {
@@ -203,6 +219,37 @@ export default function TicketDetailPage() {
   const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
   const canComment = true; // Everyone can comment
+  // pt.306 — the team the ticket is routed to (assignee / IT dept / admin — never the requester) can hand it over to Procurement while open
+  const myDept = (user?.department || '').toUpperCase().split(/[^A-Z]/)[0];
+  const routedDept = (ticket?.routed_to_department || ticket?.department || '').toUpperCase();
+  const isITSide = ticket?.created_by !== user?.employee_id && (
+    ticket?.assigned_to === user?.employee_id || ['superadmin', 'coo'].includes(user?.role || '') || user?.is_admin || (!!myDept && routedDept.startsWith(myDept)));
+  const canSendToProcurement = !!ticket && isITSide && !ticket.linked_pr && (ticket.category || '').startsWith('it_')
+    && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
+
+  const notify = (title: string, msg: string) => {
+    if (Platform.OS === 'web') window.alert(msg);
+    else Alert.alert(title, msg);
+  };
+
+  const handleSendToProcurement = async () => {
+    const qty = Number(procQty || 1);
+    if (!(qty > 0)) { notify('Error', 'Quantity must be greater than zero'); return; }
+    setActionLoading(true);
+    try {
+      const r = await api.post(`/tickets/${ticket_id}/send-to-procurement`, {
+        description: procDesc.trim(), qty, est_unit_price: Number(procPrice || 0), justification: procNote.trim(),
+      });
+      notify('Sent to Procurement', r.data?.message || 'Purchase Request raised');
+      setShowProcModal(false);
+      setProcDesc(''); setProcQty('1'); setProcPrice(''); setProcNote('');
+      loadTicket();
+    } catch (error: any) {
+      notify('Error', error.response?.data?.detail || 'Failed to send to Procurement');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   // Action handlers
   const handleApprove = async () => {
@@ -468,6 +515,23 @@ export default function TicketDetailPage() {
         </TouchableOpacity>
       );
     }
+
+    // pt.306 — IT hands a hardware / software need over to Procurement (becomes a Purchase Request)
+    if (canSendToProcurement) {
+      buttons.push(
+        <TouchableOpacity
+          key="send-to-procurement"
+          style={[styles.actionButton, styles.procButton]}
+          onPress={() => { setProcDesc(ticket.device_name || ticket.type_name || ''); setShowProcModal(true); }}
+          disabled={actionLoading}
+          data-testid="send-to-procurement-btn"
+          testID="send-to-procurement-btn"
+        >
+          <Ionicons name="cart" size={20} color="#fff" />
+          <Text style={styles.actionButtonText}>Send to Procurement</Text>
+        </TouchableOpacity>
+      );
+    }
     
     // Confirm button for creator when resolved
     if (ticket.status === 'resolved' && canConfirm) {
@@ -637,6 +701,25 @@ export default function TicketDetailPage() {
                 )}
               </View>
             </View>
+
+            {/* pt.306 — Linked Purchase Request (read-only mirror; Procurement acts in its own module) */}
+            {ticket.linked_pr && (
+              <View style={styles.section} testID="ticket-linked-pr">
+                <Text style={styles.sectionTitle}>Purchase Request</Text>
+                <View style={styles.linkedPrCard}>
+                  <View style={styles.linkedPrTop}>
+                    <Ionicons name="cart-outline" size={18} color="#0F766E" />
+                    <Text style={styles.linkedPrNumber} testID="ticket-linked-pr-number">{ticket.linked_pr.number}</Text>
+                    {!!ticket.linked_pr.est_total && <Text style={styles.linkedPrAmt}>AED {Number(ticket.linked_pr.est_total).toLocaleString('en-AE', { maximumFractionDigits: 0 })}</Text>}
+                  </View>
+                  <Text style={styles.linkedPrStatus} testID="ticket-linked-pr-status">{ticket.linked_pr.status_label}</Text>
+                  {!!ticket.linked_pr.po_number && <Text style={styles.linkedPrMeta}>PO {ticket.linked_pr.po_number}</Text>}
+                  <Text style={styles.linkedPrMeta}>
+                    {ticket.status === 'closed' ? 'Delivered — this ticket is closed.' : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
+                  </Text>
+                </View>
+              </View>
+            )}
 
             {/* Resolution Section (if resolved/closed) */}
             {(ticket.status === 'resolved' || ticket.status === 'closed') && ticket.resolution_notes && (
@@ -920,6 +1003,65 @@ export default function TicketDetailPage() {
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
                 <Text style={styles.modalButtonText}>Mark as Resolved</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* pt.306 — Send to Procurement Modal */}
+      <Modal visible={showProcModal} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent} testID="send-to-procurement-modal">
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Send to Procurement</Text>
+              <TouchableOpacity onPress={() => setShowProcModal(false)} testID="send-to-procurement-close">
+                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.procHint}>
+              Raises a Purchase Request on behalf of {ticket.created_by_name}. Their Line Manager approves the need first, then the normal approval chain runs. This ticket moves to “With Procurement”.
+            </Text>
+            <Text style={styles.modalLabel}>Item *</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={procDesc}
+              onChangeText={setProcDesc}
+              placeholder="e.g. Laptop — Dell Latitude 14”"
+              placeholderTextColor={Colors.textDisabled}
+              testID="send-to-procurement-desc"
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalLabel}>Qty</Text>
+                <TextInput style={styles.modalInput} value={procQty} onChangeText={setProcQty} keyboardType="numeric" placeholder="1" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-qty" />
+              </View>
+              <View style={{ flex: 2 }}>
+                <Text style={styles.modalLabel}>Est. unit price (AED, optional)</Text>
+                <TextInput style={styles.modalInput} value={procPrice} onChangeText={setProcPrice} keyboardType="numeric" placeholder="0" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-price" />
+              </View>
+            </View>
+            <Text style={styles.modalLabel}>Note for approvers (optional)</Text>
+            <TextInput
+              style={styles.modalTextArea}
+              value={procNote}
+              onChangeText={setProcNote}
+              placeholder="Why a purchase is needed instead of a repair…"
+              placeholderTextColor={Colors.textDisabled}
+              multiline
+              numberOfLines={3}
+              testID="send-to-procurement-note"
+            />
+            <TouchableOpacity
+              style={[styles.modalButton, { backgroundColor: '#0F766E' }]}
+              onPress={handleSendToProcurement}
+              disabled={actionLoading}
+              testID="send-to-procurement-submit"
+            >
+              {actionLoading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalButtonText}>Raise Purchase Request</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -1457,6 +1599,49 @@ const styles = StyleSheet.create({
   },
   resolveButton: {
     backgroundColor: '#22C55E',
+  },
+  procButton: {
+    backgroundColor: '#0F766E',
+  },
+  procHint: {
+    fontSize: 12.5,
+    color: Colors.textSecondary,
+    lineHeight: 18,
+    marginBottom: 6,
+  },
+  linkedPrCard: {
+    backgroundColor: '#0F766E0D',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#0F766E40',
+    gap: 4,
+  },
+  linkedPrTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  linkedPrNumber: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F766E',
+  },
+  linkedPrAmt: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  linkedPrStatus: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  linkedPrMeta: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    lineHeight: 17,
   },
   confirmButton: {
     backgroundColor: Colors.primary,

@@ -614,6 +614,13 @@ async def get_my_modules(employee_id: str):
         modules["branch-compare"] = False
         modules["branch_compare"] = False
 
+    # pt.306 — Procurement tile is data-driven: management, procurement/finance/budget/operations teams, Category & Store Heads.
+    try:
+        from routes.procurement import has_module_access as _proc_access
+        modules["procurement"] = await _proc_access(user)
+    except Exception:  # noqa: BLE001
+        modules["procurement"] = False
+
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:
         modules["form-scores"] = False
