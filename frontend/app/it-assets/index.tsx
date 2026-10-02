@@ -59,6 +59,11 @@ export default function AssetsHome() {
           <Text style={styles.headerSub}>Laptops, desktops, mobiles, SIMs, cameras — who has what, what it's worth</Text>
         </View>
         {(manage || me?.caps?.view_all) && (
+          <TouchableOpacity style={styles.gear} onPress={() => router.push('/it-assets/scan' as any)} testID="assets-scan-btn">
+            <Ionicons name="scan-outline" size={18} color={ASSET_TEAL} />
+          </TouchableOpacity>
+        )}
+        {(manage || me?.caps?.view_all) && (
           <TouchableOpacity style={styles.gear} onPress={() => router.push('/it-assets/settings' as any)} testID="assets-settings-btn">
             <Ionicons name="settings-outline" size={18} color={ASSET_TEAL} />
           </TouchableOpacity>

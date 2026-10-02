@@ -730,6 +730,7 @@ function renderSidebar() {
       {key: 'erp-integration', label: 'JewelStep ERP'},
     ]);
     html += _procGroupHtml();
+    _add('it-assets', 'IT Assets', {style: 'font-weight:600;color:#0F766E'});
     _add('settings', 'System Settings');
     _add('incentive-settings', 'Incentive Settings');
     _add('incentive-pool', 'Pool Distribution <span id="pool-outstanding-badge" data-testid="pool-outstanding-badge" style="display:none;background:#DC2626;color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-left:6px"></span>', {style: 'font-weight:600;color:#2d6a4f'});
@@ -972,6 +973,7 @@ const CMD_MODULES = [
   {key:'audit-signoffs',label:'Audit Sign-Offs',cat:'Permissions',icon:'A'},
   {key:'erp-integration',label:'JewelStep ERP Integration',cat:'Sales',icon:'J'},
   {key:'procurement',label:'Procurement',cat:'Procurement',icon:'P'},
+  {key:'it-assets',label:'IT Assets',cat:'Helpdesk',icon:'A'},
   {key:'ticket-categories-mgmt',label:'Ticket Categories',cat:'Helpdesk',icon:'T'},
   {key:'ticket-dashboard',label:'Ticketing Dashboard',cat:'Helpdesk',icon:'T'},
   {key:'ticket-routing',label:'Ticket Routing Settings',cat:'Helpdesk',icon:'R'},
@@ -1470,7 +1472,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets'};
   return titles[page] || page;
 }
 
@@ -1585,6 +1587,7 @@ async function renderPage(page) {
     case 'ticket-visibility': await renderTicketVisibilitySettings(c); break;
     case 'ticket-categories-mgmt': await renderTicketCategoriesMgmt(c); break;
     case 'ticket-dashboard': await renderTicketDashboard(c); break;
+    case 'it-assets': if (await _ensure('renderITAssets', 'it-assets-admin.js')) await _safeCall('IT Assets', () => renderITAssets(c)); break;
     case 'ticket-routing': await renderTicketRouting(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
     case 'task-compliance': await renderTaskCompliance(c); break;
@@ -2166,6 +2169,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/bulk-branch-assign.js"></script>
 <script src="/api/portal-assets/branches-admin.js"></script>
 <script src="/api/portal-assets/admin-tickets.js"></script>
+<script src="/api/portal-assets/it-assets-admin.js"></script>
 <script src="/api/portal-assets/admin-incentives.js"></script>
 <script src="/api/portal-assets/pool-distribution.js"></script>
 <script src="/api/portal-assets/incentive-exemptions.js"></script>

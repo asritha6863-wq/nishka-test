@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api, authedUrl, refreshDownloadToken } from '../../services/api';
 import { Asset, ASSET_TEAL, STATUS_COLORS, TYPE_ICONS, fmtAED, ddmmyyyy, notify, openPdf, apiBase, appOrigin } from '../../components/assets/shared';
 import { PeoplePicker, Person } from '../../components/assets/PeoplePicker';
+import { AssetFilesCard } from '../../components/assets/AssetFilesCard';
 
 type Act = 'return' | 'repair' | 'retire' | null;
 const ACT_META: Record<string, { title: string; label: string; color: string; needNote: boolean; hint: string }> = {
@@ -24,13 +25,14 @@ function Fact({ k, v, testID }: { k: string; v?: string | number | null; testID?
 
 export default function AssetDetail() {
   const router = useRouter();
-  const { asset_id } = useLocalSearchParams<{ asset_id: string }>();
+  const { asset_id, scan } = useLocalSearchParams<{ asset_id: string; scan?: string }>();
   const [a, setA] = useState<Asset | null>(null);
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<'handover' | 'transfer' | null>(null);
   const [act, setAct] = useState<Act>(null);
   const [note, setNote] = useState('');
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [scanned, setScanned] = useState(false);
   const load = useCallback(async () => { try { const r = await api.get(`/assets/${asset_id}`); setA(r.data); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Not found'); } }, [asset_id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -39,6 +41,14 @@ export default function AssetDetail() {
     refreshDownloadToken().then(() => { if (alive) setQrUrl(authedUrl(`${apiBase()}/assets/${a.asset_id}/qr.png?base=${encodeURIComponent(appOrigin())}`)); });
     return () => { alive = false; };
   }, [a?.asset_id]);
+  // Scan-to-Act: arriving from the scanner opens the right picker straight away
+  useEffect(() => {
+    if (!a || scan !== '1' || scanned) return;
+    setScanned(true);
+    if (!a.can_manage) return;
+    if (a.status === 'in_stock' || a.status === 'pending_receipt') setPick('handover');
+    else if (a.status === 'assigned') setPick('transfer');
+  }, [a?.asset_id, scan]);
 
   const post = async (path: string, body: any, ok: string) => {
     setBusy(true);
@@ -111,6 +121,7 @@ export default function AssetDetail() {
             </View>
           </View>
         </View>
+        <AssetFilesCard assetId={a.asset_id} files={(a as any).files || []} canPhoto={!!(a as any).can_add_photo} canInvoice={!!(a as any).can_add_invoice} onChange={load} />
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Identity</Text>
           <Fact k="Type" v={a.type_label} /><Fact k="Brand" v={a.brand} /><Fact k="Model" v={a.model} /><Fact k="Serial no" v={a.serial} testID="asset-serial" /><Fact k="IMEI" v={a.imei} />

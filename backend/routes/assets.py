@@ -533,11 +533,13 @@ def _col(h: str) -> str:
 
 
 @router.post("/import")
-async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: bool = True):
+async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: bool = True, mode: str = "skip"):
     """Bulk-load the existing register. Rows with an Assigned-To are marked assigned immediately (already in use — no
-    confirmation round-trip). dry_run=true previews and validates without writing."""
+    confirmation round-trip). dry_run=true previews and validates without writing. mode=update → a row whose Asset Tag
+    already exists overwrites that asset's details (re-import corrections) instead of being rejected."""
     actor, caps = await _ctx(request)
     _manage_only(caps)
+    update_mode = mode == "update"
     import openpyxl
     raw = await file.read()
     if not raw:
@@ -570,6 +572,7 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
         if not any(v not in (None, "") for v in r):
             continue
         errs = []
+        existing = None
         t = _norm_type(cell(r, "type"))
         if not cell(r, "type"):
             errs.append("Type missing")
@@ -577,12 +580,19 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
         if tag:
             if not TAG_RX.match(tag):
                 errs.append(f"Bad tag '{tag}'")
-            elif tag in seen_tags or await db.it_assets.find_one({"tag": tag}, {"_id": 1}):
-                errs.append(f"Tag {tag} already exists")
+            elif tag in seen_tags:
+                errs.append(f"Tag {tag} repeated in the sheet")
+            else:
+                existing = await db.it_assets.find_one({"tag": tag}, {"_id": 0, "history": 0})
+                if existing and not update_mode:
+                    errs.append(f"Tag {tag} already exists")
             seen_tags.add(tag)
         serial = str(cell(r, "serial") or "")
         if serial:
-            if serial.upper() in seen_serials or await db.it_assets.find_one({"serial": {"$regex": f"^{re.escape(serial)}$", "$options": "i"}}, {"_id": 1}):
+            dup_q = {"serial": {"$regex": f"^{re.escape(serial)}$", "$options": "i"}}
+            if existing:
+                dup_q["asset_id"] = {"$ne": existing["asset_id"]}
+            if serial.upper() in seen_serials or await db.it_assets.find_one(dup_q, {"_id": 1}):
                 errs.append(f"Serial {serial} already exists")
             seen_serials.add(serial.upper())
         branch = str(cell(r, "branch") or "").upper()
@@ -623,20 +633,37 @@ async def import_xlsx(request: Request, file: UploadFile = File(...), dry_run: b
                "phone_number": str(cell(r, "phone_number") or "").split(".")[0], "branch": branch, "location": str(cell(r, "location") or ""), "condition": cond, "status": status, "assigned_to": who,
                "purchase": {"date": pdate, "cost": _r2(cell(r, "cost")), "supplier": str(cell(r, "supplier") or ""), "invoice_no": str(cell(r, "invoice_no") or ""), "po_number": "", "pr_number": "", "warranty_until": wdate},
                "seats": seats, "depreciation_pct": dep, "notes": str(cell(r, "notes") or "")}
-        out.append({"row": n, "tag": tag or "(auto)", "type": ASSET_TYPES[t]["label"], "brand_model": f"{doc['brand']} {doc['model']}".strip(), "serial": serial, "assigned_to": (who or {}).get("name") or "", "cost": doc["purchase"]["cost"], "errors": errs})
+        if existing:
+            doc["_update_of"] = existing
+        out.append({"row": n, "tag": tag or "(auto)", "type": ASSET_TYPES[t]["label"], "brand_model": f"{doc['brand']} {doc['model']}".strip(), "serial": serial, "assigned_to": (who or {}).get("name") or "", "cost": doc["purchase"]["cost"], "errors": errs,
+                    "action": "update" if existing else "insert"})
         if not errs:
             ok_docs.append(doc)
-    result = {"rows": out, "valid": len(ok_docs), "invalid": sum(1 for o in out if o["errors"]), "dry_run": dry_run, "inserted": 0}
+    updates = [d for d in ok_docs if d.get("_update_of")]
+    inserts = [d for d in ok_docs if not d.get("_update_of")]
+    result = {"rows": out, "valid": len(ok_docs), "invalid": sum(1 for o in out if o["errors"]), "dry_run": dry_run, "inserted": 0, "updated": 0, "to_insert": len(inserts), "to_update": len(updates), "mode": "update" if update_mode else "skip"}
     if dry_run or not ok_docs:
         return result
     ts = _now()
-    for d in ok_docs:
+    for d in updates:
+        old = d.pop("_update_of")
+        upd = {k: d[k] for k in ("type", "brand", "model", "serial", "imei", "sim_number", "phone_number", "branch", "location", "condition", "purchase", "seats", "depreciation_pct", "notes")}
+        if d["assigned_to"] and (old.get("assigned_to") or {}).get("employee_id") != d["assigned_to"]["employee_id"]:
+            upd.update({"assigned_to": d["assigned_to"], "status": "assigned", "pending_handover": None, "assigned_at": ts, "acknowledged_at": ts})
+        # keep PO / PR / GRN references that the sheet does not carry
+        upd["purchase"] = {**(old.get("purchase") or {}), **{k: v for k, v in d["purchase"].items() if k not in ("po_number", "pr_number")}}
+        changed = [k for k in upd if upd[k] != old.get(k)]
+        upd["updated_at"] = ts
+        await db.it_assets.update_one({"asset_id": old["asset_id"]}, {"$set": upd, "$push": {"history": _hist(actor, "imported", f"Updated from {file.filename}: " + (", ".join(changed) or "no changes"))}})
+    for d in inserts:
         d["tag"] = d["tag"] or await next_tag(d["type"])
         d.update({"asset_id": str(uuid.uuid4()), "specs": "", "useful_life_years": None, "pending_handover": None, "ticket_id": None, "pr_id": None,
                   "assigned_at": ts if d["assigned_to"] else None, "acknowledged_at": ts if d["assigned_to"] else None, "created_at": ts, "updated_at": ts, "created_by": _who(actor),
                   "history": [_hist(actor, "imported", f"Bulk import from {file.filename}" + (f" — already in use by {d['assigned_to']['name']}" if d["assigned_to"] else ""))]})
-    await db.it_assets.insert_many(ok_docs)
-    result["inserted"] = len(ok_docs)
+    if inserts:
+        await db.it_assets.insert_many(inserts)
+    result["inserted"] = len(inserts)
+    result["updated"] = len(updates)
     return result
 
 
@@ -888,13 +915,35 @@ async def digest_run(body: DigestRunIn, request: Request):
     return await run_asset_digest(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id")))
 
 
+@router.get("/lookup")
+async def lookup_asset(request: Request, code: str = ""):
+    """pt.310 Scan-to-Act — resolve a scanned QR / sticker text: asset URL, asset_id, tag, serial, IMEI or SIM number."""
+    actor, caps = await _ctx(request)
+    s = (code or "").strip()
+    if not s:
+        raise HTTPException(status_code=400, detail="Nothing to look up")
+    m = re.search(r"/it-assets/([0-9a-fA-F-]{36})", s)
+    key = m.group(1) if m else s
+    rx = {"$regex": f"^{re.escape(key)}$", "$options": "i"}
+    a = await db.it_assets.find_one({"$or": [{"asset_id": key}, {"tag": rx}, {"serial": rx}, {"imei": rx}, {"sim_number": rx}]}, {"_id": 0, "asset_id": 1})
+    if not a:
+        tag = key.upper()
+        return {"found": False, "code": key, "suggest_tag": tag if TAG_RX.match(tag) else "", "can_add": caps["manage"]}
+    return {"found": True, **(await get_asset(a["asset_id"], request))}
+
+
 @router.get("/{asset_id}")
 async def get_asset(asset_id: str, request: Request):
     actor, caps = await _ctx(request)
     a = await _get(asset_id, actor, caps)
     a = enrich(a, await get_settings())
+    eid = str(actor.get("employee_id"))
+    holder = (a.get("assigned_to") or {}).get("employee_id") == eid
     a["can_manage"] = caps["manage"]
-    a["can_confirm"] = a["status"] == "pending_receipt" and ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == str(actor.get("employee_id"))
+    a["can_confirm"] = a["status"] == "pending_receipt" and ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == eid
+    a["can_add_photo"] = caps["manage"] or holder
+    a["can_add_invoice"] = caps["manage"]
+    a["files"] = [_public_file(f, eid, caps) for f in await db[ASSET_FILES].find({"asset_id": asset_id, "deleted": {"$ne": True}}, {"_id": 0}).sort("at", 1).to_list(MAX_ASSET_FILES * 2)]
     return a
 
 
@@ -1069,7 +1118,92 @@ async def delete_asset(asset_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Only an admin can delete an asset record (retire it instead)")
     await _get(asset_id, actor, caps)
     await db.it_assets.delete_one({"asset_id": asset_id})
+    await db[ASSET_FILES].update_many({"asset_id": asset_id}, {"$set": {"deleted": True, "deleted_at": _now()}})
     return {"success": True}
+
+
+# ─────────────────────────────── pt.310 — photos & invoice (Emergent object storage) ───────────────────────────────
+ASSET_FILES = "it_asset_files"
+MAX_ASSET_FILES = 5
+FILE_MAX_MB = 10
+FILE_EXT = {"photo": {"jpg", "jpeg", "png", "webp", "heic", "heif"}, "invoice": {"pdf", "jpg", "jpeg", "png", "webp", "heic", "heif"}}
+
+
+def _public_file(f: dict, eid: str, caps: dict) -> dict:
+    return {"file_id": f["file_id"], "kind": f.get("kind") or "photo", "name": f.get("name"), "size": f.get("size"), "content_type": f.get("content_type"), "at": f.get("at"),
+            "uploaded_by": f.get("uploaded_by"), "is_image": str(f.get("content_type") or "").startswith("image/"),
+            "can_delete": caps["manage"] or (f.get("uploaded_by") or {}).get("employee_id") == eid}
+
+
+@router.post("/{asset_id}/files")
+async def upload_asset_file(asset_id: str, request: Request, file: UploadFile = File(...), kind: str = "photo"):
+    """Device photo (IT or the current holder, e.g. to report damage) or the purchase invoice (IT only). Max 5 files per asset."""
+    import mimetypes
+    from fastapi.concurrency import run_in_threadpool
+    from helpers import object_storage
+    actor, caps = await _ctx(request)
+    a = await _get(asset_id, actor, caps)
+    eid = str(actor.get("employee_id"))
+    kind = kind if kind in FILE_EXT else "photo"
+    holder = (a.get("assigned_to") or {}).get("employee_id") == eid
+    if kind == "invoice" and not caps["manage"]:
+        raise HTTPException(status_code=403, detail="Only the IT team can attach the invoice")
+    if not (caps["manage"] or holder):
+        raise HTTPException(status_code=403, detail="Only IT or the person holding this asset can add photos")
+    if await db[ASSET_FILES].count_documents({"asset_id": asset_id, "deleted": {"$ne": True}}) >= MAX_ASSET_FILES:
+        raise HTTPException(status_code=400, detail=f"Maximum {MAX_ASSET_FILES} files per asset — remove one first")
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
+    if ext not in FILE_EXT[kind]:
+        raise HTTPException(status_code=400, detail=("Photos: jpg, png, webp or heic" if kind == "photo" else "Invoice: PDF or a photo (jpg, png, webp, heic)"))
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > FILE_MAX_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File is larger than {FILE_MAX_MB} MB")
+    file_id = str(uuid.uuid4())
+    ctype = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    path = f"{object_storage.APP_NAME}/assets/{asset_id}/{file_id}.{ext}"
+    stored = await run_in_threadpool(object_storage.put_object, path, data, ctype)
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
+    doc = {"file_id": file_id, "asset_id": asset_id, "kind": kind, "name": (file.filename or f"{kind}.{ext}")[:140], "size": len(data), "content_type": ctype,
+           "storage_path": stored.get("path") or path, "uploaded_by": _who(actor), "at": _now(), "deleted": False}
+    await db[ASSET_FILES].insert_one(doc)
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"updated_at": _now()}, "$push": {"history": _hist(actor, "invoice_added" if kind == "invoice" else "photo_added", doc["name"])}})
+    return _public_file(doc, eid, caps)
+
+
+@router.get("/files/{file_id}")
+async def asset_file(file_id: str, request: Request, download: int = 0):
+    """Streams a photo / invoice — same visibility as the asset; works with the `?_tk=` download token for <img> / new-tab."""
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import Response
+    from helpers import object_storage
+    actor, caps = await _ctx(request)
+    f = await db[ASSET_FILES].find_one({"file_id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    await _get(f["asset_id"], actor, caps)
+    res = await run_in_threadpool(object_storage.get_object, f["storage_path"])
+    if not res:
+        raise HTTPException(status_code=404, detail="File is not available in storage")
+    content, ctype = res
+    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", f.get("name") or "file")
+    return Response(content=content, media_type=f.get("content_type") or ctype, headers={"Content-Disposition": f'{"attachment" if download else "inline"}; filename="{safe}"', "Cache-Control": "private, max-age=600"})
+
+
+@router.delete("/{asset_id}/files/{file_id}")
+async def delete_asset_file(asset_id: str, file_id: str, request: Request):
+    actor, caps = await _ctx(request)
+    await _get(asset_id, actor, caps)
+    f = await db[ASSET_FILES].find_one({"file_id": file_id, "asset_id": asset_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    if not (caps["manage"] or (f.get("uploaded_by") or {}).get("employee_id") == str(actor.get("employee_id"))):
+        raise HTTPException(status_code=403, detail="Only IT or the person who added this file can remove it")
+    await db[ASSET_FILES].update_one({"file_id": file_id}, {"$set": {"deleted": True, "deleted_at": _now()}})
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$push": {"history": _hist(actor, "file_removed", f.get("name") or "")}})
+    return {"ok": True}
 
 
 # ─────────────────────────────── Procurement hook ───────────────────────────────

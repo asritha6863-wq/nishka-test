@@ -10,7 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { ASSET_TEAL, downloadXlsx, notify } from '../../components/assets/shared';
 
-interface Preview { rows: Array<{ row: number; tag: string; type: string; brand_model: string; serial: string; assigned_to: string; cost: number; errors: string[] }>; valid: number; invalid: number; inserted: number; dry_run: boolean }
+interface Preview { rows: Array<{ row: number; tag: string; type: string; brand_model: string; serial: string; assigned_to: string; cost: number; errors: string[]; action?: 'insert' | 'update' }>; valid: number; invalid: number; inserted: number; updated?: number; to_insert?: number; to_update?: number; dry_run: boolean }
 
 export default function AssetImport() {
   const router = useRouter();
@@ -18,6 +18,7 @@ export default function AssetImport() {
   const [file, setFile] = useState<{ name: string; blob?: any; uri?: string } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState<'template' | 'preview' | 'import' | null>(null);
+  const [updateMode, setUpdateMode] = useState(false);
 
   const pick = async () => {
     if (Platform.OS === 'web') { fileRef.current?.click(); return; }
@@ -33,9 +34,12 @@ export default function AssetImport() {
       const fd = new FormData();
       if (file.blob) fd.append('file', file.blob, file.name);
       else fd.append('file', { uri: file.uri, name: file.name, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as any);
-      const r = await api.post(`/assets/import?dry_run=${dryRun}`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 });
+      const r = await api.post(`/assets/import?dry_run=${dryRun}&mode=${updateMode ? 'update' : 'skip'}`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 });
       setPreview(r.data);
-      if (!dryRun) { notify('Imported', `${r.data.inserted} asset${r.data.inserted === 1 ? '' : 's'} added to the register.`); router.replace('/it-assets' as any); }
+      if (!dryRun) {
+        const parts = [`${r.data.inserted} asset${r.data.inserted === 1 ? '' : 's'} added`]; if (r.data.updated) parts.push(`${r.data.updated} updated`);
+        notify('Imported', `${parts.join(' · ')}.`); router.replace('/it-assets' as any);
+      }
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Import failed'); } finally { setBusy(null); }
   };
 
@@ -66,6 +70,13 @@ export default function AssetImport() {
           <View style={{ flex: 1 }}>
             <Text style={styles.stepT}>Preview, then import</Text>
             <Text style={styles.stepS}>Rows with problems are listed and skipped; everything else is added. Assets with an employee are registered to them straight away.</Text>
+            <TouchableOpacity style={styles.toggle} onPress={() => { setUpdateMode((v) => !v); setPreview(null); }} testID="asset-import-update-toggle">
+              <Ionicons name={updateMode ? 'checkbox' : 'square-outline'} size={20} color={ASSET_TEAL} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.toggleT}>Update existing assets by Asset Tag</Text>
+                <Text style={styles.stepS}>{updateMode ? 'A row whose tag is already in the register overwrites that asset\'s details (re-import corrections). PO / PR links and history are kept.' : 'Off: a row whose tag already exists is reported as a problem and skipped.'}</Text>
+              </View>
+            </TouchableOpacity>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
               <TouchableOpacity style={[styles.btn, { backgroundColor: '#2563EB', opacity: file ? 1 : 0.5 }]} disabled={!file || !!busy} onPress={() => send(true)} testID="asset-import-preview">
                 {busy === 'preview' ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.btnTxt}>Preview</Text>}
@@ -78,12 +89,12 @@ export default function AssetImport() {
         </View>
         {preview && (
           <View style={styles.card} testID="asset-import-result">
-            <Text style={styles.cardTitle}>{preview.valid} ready · {preview.invalid} with problems</Text>
+            <Text style={styles.cardTitle}>{preview.valid} ready{preview.to_update ? ` (${preview.to_insert} new · ${preview.to_update} to update)` : ''} · {preview.invalid} with problems</Text>
             {preview.rows.map((r) => (
               <View key={r.row} style={[styles.prow, r.errors.length ? styles.prowBad : null]} testID={`asset-import-row-${r.row}`}>
                 <Text style={styles.prowN}>Row {r.row}</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.prowT}>{r.tag} · {r.type} · {r.brand_model || '—'}{r.serial ? ` · SN ${r.serial}` : ''}</Text>
+                  <Text style={styles.prowT}>{r.action === 'update' && !r.errors.length && <Text style={styles.updBadge}>UPDATE </Text>}{r.tag} · {r.type} · {r.brand_model || '—'}{r.serial ? ` · SN ${r.serial}` : ''}</Text>
                   <Text style={styles.prowS}>{r.assigned_to ? `In use by ${r.assigned_to} · ` : 'In stock · '}AED {Number(r.cost || 0).toLocaleString('en-AE')}</Text>
                   {r.errors.map((e, i) => <Text key={i} style={styles.err}>• {e}</Text>)}
                 </View>
@@ -98,6 +109,9 @@ export default function AssetImport() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
+  toggle: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginTop: 10, backgroundColor: '#F0FDFA', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: ASSET_TEAL + '33' },
+  toggleT: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  updBadge: { color: '#B45309', fontWeight: '800', fontSize: 10.5 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
   headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
   step: { flexDirection: 'row', gap: 12, backgroundColor: Colors.cardBackground, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: Colors.border },

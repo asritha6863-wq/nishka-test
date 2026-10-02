@@ -17,7 +17,7 @@ const toIso = (ddmmyyyyStr: string) => { const m = ddmmyyyyStr.trim().match(/^(\
 
 export default function AssetForm() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, tag: tagParam } = useLocalSearchParams<{ id?: string; tag?: string }>();
   const [me, setMe] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [pick, setPick] = useState(false);
@@ -36,6 +36,7 @@ export default function AssetForm() {
           setF({ tag: a.tag, type: a.type, brand: a.brand || '', model: a.model || '', serial: a.serial || '', imei: a.imei || '', sim_number: a.sim_number || '', phone_number: a.phone_number || '', specs: a.specs || '', condition: a.condition || 'good',
             branch: a.branch || '', location: a.location || '', notes: a.notes || '', purchase: { date: p.date ? ddmmyyyy(p.date) : '', cost: p.cost ? String(p.cost) : '', supplier: p.supplier || '', invoice_no: p.invoice_no || '', po_number: p.po_number || '', pr_number: p.pr_number || '', warranty_until: p.warranty_until ? ddmmyyyy(p.warranty_until) : '' } });
         } else if (m.data?.branches?.length) set('branch', m.data.branches.includes('HO') ? 'HO' : m.data.branches[0]);
+        if (!id && tagParam) set('tag', String(tagParam).toUpperCase());
       } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not load'); }
     })();
   }, [id]);

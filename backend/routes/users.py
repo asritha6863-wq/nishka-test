@@ -3672,6 +3672,8 @@ VALID_PORTAL_MODULES: set[str] = {
     "task-management", "task-compliance",
     # Procurement ERP (pt.274 — embedded React app, one key gates the whole group)
     "procurement",
+    # IT Assets (pt.310 — register, valuation, digest, settings, management)
+    "it-assets",
     # Settings / Admin
     "settings", "admin-management", "team-assignment", "login-audit", "audit-log", "trusted-devices-admin",
     "notification-center", "notification-report", "email-settings", "hr-scheduler", "performance-reports",
