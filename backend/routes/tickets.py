@@ -1191,8 +1191,9 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    if ticket.get("linked_pr") or ticket.get("status") == "pending_procurement":
-        raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({(ticket.get('linked_pr') or {}).get('number') or 'PR'})")
+    lp = ticket.get("linked_pr") or {}
+    if ticket.get("status") == "pending_procurement" or (lp and lp.get("status") not in ("cancelled", "rejected")):
+        raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({lp.get('number') or 'PR'})")
     if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation"):
         raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
     me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1, "name": 1}) or {}
@@ -1201,6 +1202,8 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     allowed = actor_rank(actor) >= 1000 or ticket.get("assigned_to") == eid or (bool(routed) and routed in ticket_departments_for(me.get("department") or ""))
     if not allowed:
         raise HTTPException(status_code=403, detail="Only the IT team handling this ticket (or an admin) can send it to Procurement")
+    if not body.est_unit_price or float(body.est_unit_price) <= 0:
+        raise HTTPException(status_code=400, detail="An estimated unit price (AED) is required so the Budget Controller can check it")
     actor["name"] = actor.get("name") or me.get("name") or eid
     pr = await proc.create_pr_from_ticket(ticket, actor, description=body.description or "", qty=body.qty or 1, est_unit_price=body.est_unit_price or 0,
                                           justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by)

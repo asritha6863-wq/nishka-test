@@ -26,7 +26,7 @@ function Chain({ pr }) {
           <li className={`pill ${cls[s.state] || cls.todo}`} data-testid={`chain-${s.key}`}>{s.key === 'draft' ? 'Requester' : s.label}{s.state === 'failed' ? ' ✕' : ''}</li>
         </React.Fragment>
       ))}
-      {pr.status === 'cancelled' && <><ArrowRight size={14} className="text-ink/30" /><li className="pill bg-rust-soft text-rust">cancelled</li></>}
+      {pr.status === 'cancelled' && <><ArrowRight size={14} className="text-ink/30" /><li className={`pill ${pr.handed_back ? 'bg-paper-2 text-ink/70' : 'bg-rust-soft text-rust'}`} data-testid="pr-chain-cancelled">{pr.handed_back ? 'handed back to IT' : 'cancelled'}</li></>}
     </ol>
   );
 }
@@ -69,11 +69,14 @@ export default function RequisitionDetail() {
   const rtype = pr.request_type || 'purchase';
   const isBill = rtype === 'bill';
   const isIssue = rtype === 'issue';
-  const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (caps.procurement || caps.admin));
-  const canQuote = !isBill && !isIssue && caps.procurement && [...OPEN_STAGES, 'approved'].includes(pr.status);
-  const canConvert = !isBill && !isIssue && caps.procurement && pr.status === 'approved';
+  const sourcing = !!(pr.can_source || caps.procurement);  // pt.307 — procurement team or this category's head (e.g. IT head for IT & Electronics)
+  const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (sourcing || caps.admin));
+  const canQuote = !isBill && !isIssue && sourcing && [...OPEN_STAGES, 'approved'].includes(pr.status);
+  const canConvert = !isBill && !isIssue && sourcing && pr.status === 'approved';
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
   const canAttach = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance);
+  // pt.307 — raised from a Helpdesk ticket → may go back to IT (repair / reuse) by procurement, the Category Head or the current approver
+  const canHandBack = !!pr.ticket_id && ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (sourcing || pr.can_act || caps.admin);
   const atIssue = pr.status === 'pending_issue' && pr.can_act;
   const overBudget = !!pr.budget?.over;
   const overrideNeeded = overBudget && pr.status === 'pending_finance' && modal === 'approve';
@@ -96,7 +99,13 @@ export default function RequisitionDetail() {
           {pr.inv_id && <button className="btn-dark" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-open-invoice-btn"><Receipt size={15} /> Open {pr.inv_number}</button>}
           {canAttach && <><input ref={fileRef} type="file" className="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => attach(e.target.files)} data-testid="pr-attach-input" /><button className="btn-ghost" onClick={() => fileRef.current?.click()} data-testid="pr-attach-btn"><Paperclip size={15} /> Attach</button></>}
           {canCancel && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="pr-cancel-btn"><Ban size={15} /> Cancel</button>}
+          {canHandBack && <button className="btn-ghost" style={{ color: '#0F766E' }} onClick={() => setModal('hand-back')} data-testid="pr-hand-back-btn"><Undo2 size={15} /> Hand back to IT</button>}
         </>} />
+
+      {pr.ticket_number && <div className="mb-4"><Notice tone={pr.handed_back ? 'warn' : 'info'} testId="pr-ticket-note">
+        Raised from Helpdesk ticket <b className="num">{pr.ticket_number}</b> on behalf of {pr.requested_by?.name}.
+        {pr.handed_back ? <> <b>Handed back to IT</b> by {pr.handed_back.by?.name}: “{pr.handed_back.note}”.</> : <> The ticket shows this request's progress and closes automatically once the goods are delivered.</>}
+      </Notice></div>}
 
       {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">{atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
       {pr.budget && ['draft', ...OPEN_STAGES].includes(pr.status) && (
@@ -215,13 +224,14 @@ export default function RequisitionDetail() {
         </div>
       </div>
 
-      <Modal open={['approve', 'reject', 'return', 'cancel'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition' }[modal] || ''} testId="pr-action-modal">
+      <Modal open={['approve', 'reject', 'return', 'cancel', 'hand-back'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition', 'hand-back': `Hand ${pr.number} back to IT` }[modal] || ''} testId="pr-action-modal">
         {overrideNeeded && <div className="mb-3"><Notice tone="error" testId="pr-override-required">{pr.budget.headline}. Add an override note explaining why Finance approves this over budget.</Notice></div>}
-        <Field label={modal === 'approve' ? (overrideNeeded ? 'Override note (required — over budget)' : 'Note (optional)') : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus /></Field>
+        {modal === 'hand-back' && <div className="mb-3"><Notice tone="info" testId="pr-hand-back-note">The request closes as <b>handed back</b>; ticket <b className="num">{pr.ticket_number}</b> returns to its IT assignee with your note as a comment. IT can send it to Procurement again later if a purchase is still needed.</Notice></div>}
+        <Field label={modal === 'approve' ? (overrideNeeded ? 'Override note (required — over budget)' : 'Note (optional)') : modal === 'hand-back' ? 'Why does this go back to IT? (required)' : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus placeholder={modal === 'hand-back' ? 'e.g. Existing laptop can be repaired / a spare unit is available' : undefined} /></Field>
         <div className="flex justify-end gap-2 mt-4">
           <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className={modal === 'approve' ? 'btn-success' : 'btn-danger'} disabled={busy || ((modal !== 'approve' || overrideNeeded) && !note.trim())} data-testid="pr-action-confirm"
-            onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled' }[modal])}>Confirm</button>
+          <button className={modal === 'approve' ? 'btn-success' : modal === 'hand-back' ? 'btn-dark' : 'btn-danger'} disabled={busy || ((modal !== 'approve' || overrideNeeded) && !note.trim())} data-testid="pr-action-confirm"
+            onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled', 'hand-back': 'Handed back to IT' }[modal])}>Confirm</button>
         </div>
       </Modal>
 

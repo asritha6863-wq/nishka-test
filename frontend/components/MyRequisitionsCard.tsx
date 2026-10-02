@@ -12,7 +12,7 @@ interface Row {
   request_type?: string; type_label?: string; category_name?: string; attachments_count?: number; over_budget?: boolean;
   is_aging?: boolean; aging_days?: number;
 }
-interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string }
+interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string; ticket_number?: string | null; ticket_id?: string | null }
 interface Summary {
   has_data: boolean; can_raise?: boolean; open: Row[]; recent: Row[]; inbox_count: number; inbox?: InboxRow[]; can_approve: boolean; scope: 'stores' | 'mine';
   counts: { draft: number; pending: number; approved: number; po_created: number; rejected: number; total_open: number };
@@ -54,19 +54,23 @@ function Chain({ steps, id }: { steps: Step[]; id: string }) {
   );
 }
 
-type Action = 'approve' | 'return' | 'reject';
+type Action = 'approve' | 'return' | 'reject' | 'hand-back';
 const ACTION_META: Record<Action, { label: string; color: string; icon: any; needsNote: boolean; title: string }> = {
   approve: { label: 'Approve', color: '#16A34A', icon: 'checkmark-circle', needsNote: false, title: 'Approve requisition' },
   return: { label: 'Return', color: '#B45309', icon: 'arrow-undo', needsNote: true, title: 'Return for changes' },
   reject: { label: 'Reject', color: '#DC2626', icon: 'close-circle', needsNote: true, title: 'Reject requisition' },
+  // pt.307 — only for requests raised from a Helpdesk ticket: back to IT (repair / reuse instead of purchase)
+  'hand-back': { label: 'Hand back to IT', color: '#0F766E', icon: 'return-down-back', needsNote: true, title: 'Hand back to IT' },
 };
 
 /** pt.277 — one requisition waiting on ME, with Approve / Return / Reject quick actions */
 function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: (a: Action) => void }) {
+  const actions = (Object.keys(ACTION_META) as Action[]).filter((a) => a !== 'hand-back' || !!row.ticket_id);
   return (
     <View style={styles.inboxItem} testID={`my-pr-inbox-row-${row.number}`}>
       <View style={styles.rowTop}>
         <Text style={styles.num}>{row.number}</Text>
+        {!!row.ticket_number && <Text style={[styles.typeTag, { backgroundColor: '#0F766E15', color: '#0F766E' }]} testID={`my-pr-ticket-${row.number}`}>{row.ticket_number}</Text>}
         {!!row.request_type && row.request_type !== 'purchase' && <Text style={[styles.typeTag, row.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${row.number}`}>{row.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
         {!!row.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${row.number}`}>⚠ over budget</Text>}
         <Text style={styles.branch}>{row.branch}</Text>
@@ -81,7 +85,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
         {!!row.priority && row.priority !== 'normal' && <Text style={[styles.meta, row.priority === 'urgent' && { color: '#DC2626', fontWeight: '800' }]}>{row.priority}</Text>}
       </View>
       <View style={styles.actions}>
-        {(Object.keys(ACTION_META) as Action[]).map((a) => (
+        {actions.map((a) => (
           <TouchableOpacity key={a} style={[styles.actBtn, { borderColor: ACTION_META[a].color }, a === 'approve' && { backgroundColor: ACTION_META[a].color }, busy && { opacity: 0.5 }]} disabled={busy} onPress={() => onAct(a)} testID={`my-pr-${a}-${row.number}`}>
             {busy && a === 'approve' ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name={ACTION_META[a].icon} size={13} color={a === 'approve' ? '#fff' : ACTION_META[a].color} />}
             <Text style={[styles.actTxt, { color: a === 'approve' ? '#fff' : ACTION_META[a].color }]}>{a === 'approve' && row.status === 'pending_issue' ? 'Mark issued' : ACTION_META[a].label}</Text>
@@ -119,14 +123,17 @@ export function MyRequisitionsCard() {
     if (!pending) return;
     const { row, action } = pending;
     const overrideNeeded = action === 'approve' && !!row.over_budget && row.status === 'pending_finance';
-    if ((ACTION_META[action].needsNote || overrideNeeded) && !note.trim()) { setActErr(overrideNeeded ? 'This request is over budget — Finance must add an override note to approve.' : action === 'reject' ? 'A reason is required to reject.' : 'Tell the requester what to change.'); return; }
+    if ((ACTION_META[action].needsNote || overrideNeeded) && !note.trim()) { setActErr(overrideNeeded ? 'This request is over budget — Finance must add an override note to approve.' : action === 'reject' ? 'A reason is required to reject.' : action === 'hand-back' ? 'Tell IT why this goes back (e.g. repair instead of purchase).' : 'Tell the requester what to change.'); return; }
     setBusy(row.pr_id); setActErr('');
     try {
       const r = await api.post(`/procurement/requisitions/${row.pr_id}/${action}`, { note: note.trim() }, { timeout: 30000 });
       setPending(null);
       const st = r.data?.status_label || r.data?.stage_label || r.data?.status || '';
       const fin: Record<string, string> = { approved: 'fully approved, Procurement will raise the PO', invoice_created: `bill approved — ${r.data?.inv_number || 'invoice'} is ready for payment`, issued: 'issued to the store' };
-      const msg = action === 'approve' ? `${row.number} ${r.data?.status === 'issued' ? 'issued' : 'approved'}${st && !/^approved$/i.test(st) ? ` — now ${fin[r.data?.status] || 'waiting for ' + r.data?.stage_label}` : ''}.` : action === 'return' ? `${row.number} returned to ${row.requested_by}.` : `${row.number} rejected.`;
+      const msg = action === 'approve' ? `${row.number} ${r.data?.status === 'issued' ? 'issued' : 'approved'}${st && !/^approved$/i.test(st) ? ` — now ${fin[r.data?.status] || 'waiting for ' + r.data?.stage_label}` : ''}.`
+        : action === 'return' ? `${row.number} returned to ${row.requested_by}.`
+        : action === 'hand-back' ? `${row.number} handed back to IT — ${row.ticket_number || 'the ticket'} is with the IT team again.`
+        : `${row.number} rejected.`;
       if (Platform.OS === 'web') window.alert(msg); else Alert.alert(ACTION_META[action].title, msg);
       await load();
     } catch (e: any) {
@@ -225,8 +232,8 @@ export function MyRequisitionsCard() {
                 <Text style={styles.modalSub}>{pending.row.number} · {pending.row.branch} · {money(pending.row.est_total)} · by {pending.row.requested_by}</Text>
                 <Text style={styles.modalLines} numberOfLines={3}>{pending.row.lines_brief}</Text>
                 {pending.action === 'approve' && !!pending.row.over_budget && <Text style={styles.overWarn} testID="my-pr-over-budget-warn">⚠ Over budget this month{pending.row.status === 'pending_finance' ? ' — an override note is required to approve.' : ' — Finance will need an override note at the final step.'}</Text>}
-                <Text style={styles.modalLabel}>{ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
-                <TextInput style={styles.modalInput} multiline value={note} onChangeText={setNote} placeholder={pending.action === 'approve' ? 'e.g. Approved within budget' : pending.action === 'return' ? 'e.g. Reduce quantity to 50' : 'e.g. Not needed this quarter'} placeholderTextColor="#9CA3AF" testID="my-pr-action-note" />
+                <Text style={styles.modalLabel}>{ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : pending.action === 'hand-back' ? 'Why does this go back to IT? (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
+                <TextInput style={styles.modalInput} multiline value={note} onChangeText={setNote} placeholder={pending.action === 'approve' ? 'e.g. Approved within budget' : pending.action === 'return' ? 'e.g. Reduce quantity to 50' : pending.action === 'hand-back' ? 'e.g. Existing laptop can be repaired / spare unit available' : 'e.g. Not needed this quarter'} placeholderTextColor="#9CA3AF" testID="my-pr-action-note" />
                 {!!actErr && <Text style={styles.modalErr} testID="my-pr-action-error">{actErr}</Text>}
                 <View style={styles.modalBtns}>
                   <TouchableOpacity style={styles.modalCancel} onPress={() => setPending(null)} testID="my-pr-action-cancel"><Text style={styles.modalCancelTxt}>Back</Text></TouchableOpacity>

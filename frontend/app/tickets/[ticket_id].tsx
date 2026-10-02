@@ -61,7 +61,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 // pt.306 — the Purchase Request this ticket was handed over to (mirrored by the backend as it moves)
 interface LinkedPR {
-  pr_id: string; number: string; status: string; status_label: string; est_total?: number; po_number?: string | null; updated_at?: string;
+  pr_id: string; number: string; status: string; status_label: string; est_total?: number; po_number?: string | null; note?: string; updated_at?: string;
 }
 
 interface Ticket {
@@ -224,7 +224,9 @@ export default function TicketDetailPage() {
   const routedDept = (ticket?.routed_to_department || ticket?.department || '').toUpperCase();
   const isITSide = ticket?.created_by !== user?.employee_id && (
     ticket?.assigned_to === user?.employee_id || ['superadmin', 'coo'].includes(user?.role || '') || user?.is_admin || (!!myDept && routedDept.startsWith(myDept)));
-  const canSendToProcurement = !!ticket && isITSide && !ticket.linked_pr && (ticket.category || '').startsWith('it_')
+  // pt.307 — a handed-back / rejected PR frees the ticket for a fresh hand-over
+  const prOpen = !!ticket?.linked_pr && !['cancelled', 'rejected'].includes(ticket.linked_pr.status);
+  const canSendToProcurement = !!ticket && isITSide && !prOpen && (ticket.category || '').startsWith('it_')
     && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
 
   const notify = (title: string, msg: string) => {
@@ -234,11 +236,14 @@ export default function TicketDetailPage() {
 
   const handleSendToProcurement = async () => {
     const qty = Number(procQty || 1);
+    const price = Number(procPrice || 0);
+    if (!procDesc.trim()) { notify('Error', 'Tell Procurement what to buy'); return; }
     if (!(qty > 0)) { notify('Error', 'Quantity must be greater than zero'); return; }
+    if (!(price > 0)) { notify('Error', 'An estimated unit price (AED) is required so Budget can check it'); return; }
     setActionLoading(true);
     try {
       const r = await api.post(`/tickets/${ticket_id}/send-to-procurement`, {
-        description: procDesc.trim(), qty, est_unit_price: Number(procPrice || 0), justification: procNote.trim(),
+        description: procDesc.trim(), qty, est_unit_price: price, justification: procNote.trim(),
       });
       notify('Sent to Procurement', r.data?.message || 'Purchase Request raised');
       setShowProcModal(false);
@@ -714,8 +719,11 @@ export default function TicketDetailPage() {
                   </View>
                   <Text style={styles.linkedPrStatus} testID="ticket-linked-pr-status">{ticket.linked_pr.status_label}</Text>
                   {!!ticket.linked_pr.po_number && <Text style={styles.linkedPrMeta}>PO {ticket.linked_pr.po_number}</Text>}
+                  {!!ticket.linked_pr.note && <Text style={styles.linkedPrNote} testID="ticket-linked-pr-note">“{ticket.linked_pr.note}”</Text>}
                   <Text style={styles.linkedPrMeta}>
-                    {ticket.status === 'closed' ? 'Delivered — this ticket is closed.' : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
+                    {ticket.status === 'closed' ? 'Delivered — this ticket is closed.'
+                      : ['cancelled', 'rejected'].includes(ticket.linked_pr.status) ? 'Back with IT — resolve it here, or send to Procurement again if a purchase is still needed.'
+                      : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
                   </Text>
                 </View>
               </View>
@@ -1037,8 +1045,8 @@ export default function TicketDetailPage() {
                 <TextInput style={styles.modalInput} value={procQty} onChangeText={setProcQty} keyboardType="numeric" placeholder="1" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-qty" />
               </View>
               <View style={{ flex: 2 }}>
-                <Text style={styles.modalLabel}>Est. unit price (AED, optional)</Text>
-                <TextInput style={styles.modalInput} value={procPrice} onChangeText={setProcPrice} keyboardType="numeric" placeholder="0" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-price" />
+                <Text style={styles.modalLabel}>Est. unit price (AED) *</Text>
+                <TextInput style={styles.modalInput} value={procPrice} onChangeText={setProcPrice} keyboardType="numeric" placeholder="e.g. 3500" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-price" />
               </View>
             </View>
             <Text style={styles.modalLabel}>Note for approvers (optional)</Text>
@@ -1642,6 +1650,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.textSecondary,
     lineHeight: 17,
+  },
+  linkedPrNote: {
+    fontSize: 13,
+    fontStyle: 'italic',
+    color: Colors.textPrimary,
+    lineHeight: 18,
   },
   confirmButton: {
     backgroundColor: Colors.primary,

@@ -84,7 +84,7 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { get('/api/procurement/lookups').then((l) => { setUsers(l.users); setBranches(l.branches || []); }); }, []);
-  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
+  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, stage_order: data.stage_order || 'budget_operations_finance', vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
   const ro = !caps.admin;
   const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
   const [aging, setAging] = useState(null);
@@ -108,15 +108,27 @@ export default function Settings() {
       <div className="grid lg:grid-cols-2 gap-4 items-start">
         <Card title="Approval chain" className="rise" testId="settings-chain">
           <ol className="text-[13px] space-y-1 mb-3 text-ink/70">
-            <li><b className="text-ink">1. Requester</b> (store manager or anyone) raises the request for their store — a <b>Purchase</b>, an <b>Issue from the HO store</b>, or a <b>Bill approval</b>.</li>
+            <li><b className="text-ink">1. Requester</b> (store manager, Store Head, Category Head or the procurement team) raises the request for their store — a <b>Purchase</b>, an <b>Issue from the HO store</b>, or a <b>Bill approval</b>. Staff hardware / software needs come through <b>Helpdesk</b>; IT hands them over as a Purchase Request and the requester's <b>Line Manager / HOD</b> approves the need first.</li>
             <li><b className="text-ink">2. Store Head</b> approves — the store's Director from Branch Management (its Manager when no director is set; never the requester).</li>
             <li><b className="text-ink">2b. Category Head / Dept Head</b> — the category's head (see the card below) and, when the request is tagged <i>for department X</i>, X's HOD from the Departments master (or its senior-most member) approve.</li>
             <li><b className="text-ink">3. Budget Controller</b> approves the spend against budget.</li>
-            <li><b className="text-ink">4. Operations Head</b> approves.</li>
-            <li><b className="text-ink">5. Finance</b> gives the final approval.</li>
-            <li><b className="text-ink">6. Purchase →</b> Procurement records quotations, picks the supplier and raises / issues the PO. <b>Bill →</b> lands in Invoices as approved, Finance marks it paid. <b>Issue →</b> skips 3–5: the HO store team hands the items over and marks it issued.</li>
+            {form.stage_order === 'budget_finance_operations' ? <>
+              <li><b className="text-ink">4. Finance</b> approves.</li>
+              <li><b className="text-ink">5. Operations Head</b> gives the final approval.</li>
+            </> : <>
+              <li><b className="text-ink">4. Operations Head</b> approves.</li>
+              <li><b className="text-ink">5. Finance</b> gives the final approval.</li>
+            </>}
+            <li><b className="text-ink">6. Purchase →</b> Procurement (or the Category Head for their own category) records quotations, picks the supplier and raises / issues the PO. <b>Bill →</b> lands in Invoices as approved, Finance marks it paid. <b>Issue →</b> skips 3–5: the HO store team hands the items over and marks it issued.</li>
+            <li className="text-ink/60">One person holding consecutive steps (e.g. Line Manager + Budget + Finance) approves once — the later steps clear with the same approval.</li>
           </ol>
           <div className="space-y-5">
+            <Field label="Order after Budget" hint="Applies to requests submitted after you save; requests already in the chain keep their stored order.">
+              <Select value={form.stage_order} onChange={(e) => setForm({ ...form, stage_order: e.target.value })} disabled={ro} data-testid="settings-stage-order">
+                <option value="budget_operations_finance">Budget → Operations Head → Finance (default)</option>
+                <option value="budget_finance_operations">Budget → Finance → Operations Head</option>
+              </Select>
+            </Field>
             <People label="Budget Controller(s)" ids={form.budget_ids} onChange={(v) => setForm({ ...form, budget_ids: v })} users={users} disabled={ro} testId="settings-budget" hint="Until someone is named here, people with BUDGET in their designation/department act — else COO / Chairman / MD." />
             <People label="Operations Head(s)" ids={form.operations_ids} onChange={(v) => setForm({ ...form, operations_ids: v })} users={users} disabled={ro} testId="settings-operations" hint="Defaults to the COO role when empty." />
             <People label="Finance approvers" ids={form.finance_ids} onChange={(v) => setForm({ ...form, finance_ids: v })} users={users} disabled={ro} testId="settings-finance" hint="HODs of a FINANCE / ACCOUNTS department are also finance approvers." />
