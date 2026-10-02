@@ -21,6 +21,7 @@ import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
 import { ticketAPI, api, authedUrl } from '../../services/api';
+import { TicketAssetsCard } from '../../components/assets/TicketAssetsCard';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -39,6 +40,7 @@ const STATUS_COLORS: Record<string, string> = {
   waiting_user: '#F59E0B',
   pending_confirmation: '#F97316',
   pending_procurement: '#0F766E',
+  ready_for_collection: '#0EA5E9',
   resolved: '#22C55E',
   closed: '#6B7280',
   escalated: '#EF4444',
@@ -54,10 +56,18 @@ const STATUS_LABELS: Record<string, string> = {
   waiting_user: 'Waiting on User',
   pending_confirmation: 'Awaiting Store Confirmation',
   pending_procurement: 'With Procurement',
+  ready_for_collection: 'Ready for collection',
   resolved: 'Resolved',
   closed: 'Closed',
   escalated: 'Escalated',
 };
+
+// pt.308 — IT's Repair-or-Buy call on a hardware ticket
+const HW_DECISIONS: Array<{ key: string; label: string; icon: any; color: string }> = [
+  { key: 'repair', label: 'Repair', icon: 'construct-outline', color: '#9333EA' },
+  { key: 'buy', label: 'Replace (buy)', icon: 'cart-outline', color: '#0F766E' },
+  { key: 'reuse', label: 'Reuse spare', icon: 'swap-horizontal-outline', color: '#2563EB' },
+];
 
 // pt.306 — the Purchase Request this ticket was handed over to (mirrored by the backend as it moves)
 interface LinkedPR {
@@ -98,6 +108,8 @@ interface Ticket {
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
+  hardware_decision?: { decision: string; label: string; note?: string; by_name?: string; at?: string } | null;
+  linked_asset?: { asset_id: string; tag: string; type_label: string } | null;
   attachments?: Array<{
     attachment_id: string;
     filename: string;
@@ -226,12 +238,30 @@ export default function TicketDetailPage() {
     ticket?.assigned_to === user?.employee_id || ['superadmin', 'coo'].includes(user?.role || '') || user?.is_admin || (!!myDept && routedDept.startsWith(myDept)));
   // pt.307 — a handed-back / rejected PR frees the ticket for a fresh hand-over
   const prOpen = !!ticket?.linked_pr && !['cancelled', 'rejected'].includes(ticket.linked_pr.status);
-  const canSendToProcurement = !!ticket && isITSide && !prOpen && (ticket.category || '').startsWith('it_')
+  // pt.308 — hardware tickets need IT's Repair-or-Buy call; only "Replace (buy)" goes to Procurement
+  const isHardware = ticket?.category === 'it_hardware';
+  const decision = ticket?.hardware_decision?.decision;
+  const decisionOpen = !!ticket && isITSide && isHardware && !prOpen && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
+  const canSendToProcurement = !!ticket && isITSide && !prOpen && (ticket.category || '').startsWith('it_') && (!isHardware || decision === 'buy')
     && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
 
   const notify = (title: string, msg: string) => {
     if (Platform.OS === 'web') window.alert(msg);
     else Alert.alert(title, msg);
+  };
+
+  const [decisionNote, setDecisionNote] = useState('');
+  const setDecision = async (d: string) => {
+    setActionLoading(true);
+    try {
+      await api.post(`/tickets/${ticket_id}/hardware-decision`, { decision: d, note: decisionNote.trim() });
+      setDecisionNote('');
+      loadTicket();
+    } catch (error: any) {
+      notify('Error', error.response?.data?.detail || 'Could not save the decision');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleSendToProcurement = async () => {
@@ -706,6 +736,49 @@ export default function TicketDetailPage() {
                 )}
               </View>
             </View>
+
+            {/* pt.308 — collect-from-IT banner + the asset(s) bought for this ticket */}
+            {ticket.status === 'ready_for_collection' && (
+              <View style={styles.collectBanner} testID="ticket-collect-banner">
+                <Ionicons name="gift-outline" size={22} color="#0369A1" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.collectTitle}>{ticket.created_by === user.employee_id ? `Your ${(ticket.device_name || 'item').toLowerCase()} has arrived — collect it from IT (${ticket.store_id || 'HO'})` : `${ticket.created_by_name}'s ${(ticket.device_name || 'item').toLowerCase()} is in IT stock — hand it over`}</Text>
+                  <Text style={styles.collectSub}>{ticket.created_by === user.employee_id ? 'Once it is in your hands, confirm receipt below (or under My Assets on Home) — the ticket closes automatically.' : 'Hand it over below; the ticket closes once they confirm receipt.'}</Text>
+                </View>
+              </View>
+            )}
+            {(ticket.status === 'ready_for_collection' || ticket.linked_asset) && (
+              <View style={styles.section}>
+                <TicketAssetsCard ticketId={ticket.ticket_id} meId={user.employee_id} isITSide={!!isITSide} onChanged={loadTicket} />
+              </View>
+            )}
+
+            {/* pt.308 — Repair-or-Buy (IT's call on hardware tickets; "Replace (buy)" unlocks Send to Procurement) */}
+            {isHardware && (decisionOpen || ticket.hardware_decision) && (
+              <View style={styles.section} testID="ticket-hw-decision">
+                <Text style={styles.sectionTitle}>Repair or Buy — IT decision</Text>
+                {ticket.hardware_decision && (
+                  <Text style={styles.decisionCurrent} testID="ticket-hw-decision-current">
+                    <Text style={{ fontWeight: '800', color: HW_DECISIONS.find((d) => d.key === decision)?.color || Colors.textPrimary }}>{ticket.hardware_decision.label}</Text>
+                    {' '}· {ticket.hardware_decision.by_name}{ticket.hardware_decision.note ? ` — “${ticket.hardware_decision.note}”` : ''}
+                  </Text>
+                )}
+                {decisionOpen && (
+                  <>
+                    <View style={styles.decisionRow}>
+                      {HW_DECISIONS.map((d) => (
+                        <TouchableOpacity key={d.key} style={[styles.decisionChip, decision === d.key && { backgroundColor: d.color, borderColor: d.color }]} onPress={() => setDecision(d.key)} disabled={actionLoading} testID={`ticket-hw-decision-${d.key}`}>
+                          <Ionicons name={d.icon} size={15} color={decision === d.key ? '#fff' : d.color} />
+                          <Text style={[styles.decisionTxt, { color: decision === d.key ? '#fff' : d.color }]}>{d.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <TextInput style={styles.decisionNote} value={decisionNote} onChangeText={setDecisionNote} placeholder="Short note (optional) — e.g. motherboard failed, 5 years old" placeholderTextColor={Colors.textDisabled} testID="ticket-hw-decision-note" />
+                    {!decision && <Text style={styles.decisionHint}>Pick one before sending anything to Procurement.</Text>}
+                  </>
+                )}
+              </View>
+            )}
 
             {/* pt.306 — Linked Purchase Request (read-only mirror; Procurement acts in its own module) */}
             {ticket.linked_pr && (
@@ -1656,6 +1729,70 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     color: Colors.textPrimary,
     lineHeight: 18,
+  },
+  collectBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#E0F2FE',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#7DD3FC',
+    marginBottom: 12,
+  },
+  collectTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  collectSub: {
+    fontSize: 12,
+    color: '#075985',
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  decisionCurrent: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginBottom: 8,
+    lineHeight: 18,
+  },
+  decisionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  decisionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.cardBackground,
+  },
+  decisionTxt: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  decisionNote: {
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: Colors.textPrimary,
+    backgroundColor: Colors.cardBackground,
+  },
+  decisionHint: {
+    fontSize: 11.5,
+    color: Colors.textSecondary,
+    marginTop: 6,
   },
   confirmButton: {
     backgroundColor: Colors.primary,

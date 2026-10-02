@@ -248,6 +248,8 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
     label = _pr_status_label(pr)
     if event == "delivered":
         label = f"Delivered — {pr.get('po_number') or 'PO'} received"
+    elif event == "ready":
+        label = "Delivered — collect it from IT"
     elif event == "handed_back":
         label = "Handed back to IT"
     upd = {"linked_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "status": pr["status"], "status_label": label, "est_total": _r2(pr.get("est_total")),
@@ -255,6 +257,8 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
     if event == "delivered":
         upd.update({"status": "closed", "closed_at": now, "resolved_at": now, "resolved_by": str(actor.get("employee_id") or ""),
                     "resolution_notes": f"Purchased via {pr['number']} / {pr.get('po_number') or 'PO'} — delivered"})
+    elif event == "ready":  # pt.308 — asset in IT stock: requester collects, confirms receipt in My Assets, then the ticket closes
+        upd.update({"status": "ready_for_collection", "ready_at": now})
     elif event in ("rejected", "cancelled", "handed_back"):
         upd["status"] = "assigned" if t.get("assigned_to") else "approved"  # back to IT (assignable when nobody holds it)
     elif event == "created":
@@ -275,8 +279,11 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
         recipients.append(t["assigned_to"])
     for rid in dict.fromkeys(r for r in recipients if r):
         try:
+            item = ((pr.get("lines") or [{}])[0].get("description") or "item").split("—")[0].strip()
+            msg = (f"Your {item} has arrived — collect it from IT ({pr.get('branch') or 'HO'}) and confirm receipt under My Assets." if event == "ready"
+                   else f"{pr['number']} ({pr.get('category_name') or 'purchase'}) — {label}" + (f': "{note.strip()}"' if (note or "").strip() else ""))
             await create_notification(
-                title=f"{t.get('ticket_number') or 'Your request'} · {label}", message=f"{pr['number']} ({pr.get('category_name') or 'purchase'}) — {label}" + (f': "{note.strip()}"' if (note or "").strip() else ""),
+                title=f"{t.get('ticket_number') or 'Your request'} · {label}", message=msg,
                 notification_type="ticket_procurement", recipient_employee_id=rid, reference_type="ticket", reference_id=tid)
         except Exception as _e:  # noqa: BLE001
             logger.warning(f"[procurement] ticket notification failed: {_e}")
@@ -1656,7 +1663,8 @@ async def close_po(po_id: str, body: ActionIn, request: Request):
     await _audit(actor, "po_closed", "purchase_order", po_id, po["number"], body.note or "", po["branch"])
     _pr_c = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
     if _pr_c and _pr_c.get("ticket_id") and not _pr_c.get("ticket_closed_at"):
-        await _sync_linked_ticket(_pr_c, "delivered", actor, body.note or "")
+        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_c["ticket_id"], "status": "in_stock"}) > 0
+        await _sync_linked_ticket(_pr_c, "ready" if has_assets else "delivered", actor, body.note or "")
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     return await get_po(po_id, request)
 
@@ -1752,11 +1760,18 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
     new_status = _po_status_from_lines(po)
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · {sum(l['received_qty'] for l in grn_lines):g} units")}})
     await _audit(actor, "grn_posted", "grn", grn["grn_id"], grn["number"], f"{po['number']} · {po['supplier']['name']}", po["branch"])
-    if new_status == "received":  # pt.305 — fully delivered → the Helpdesk ticket this request came from is done
-        _pr_g = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
-        if _pr_g and _pr_g.get("ticket_id") and not _pr_g.get("ticket_closed_at"):
-            await _sync_linked_ticket(_pr_g, "delivered", actor, grn["number"])
-            await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
+    _pr_g = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
+    # pt.308 — IT & Electronics goods become assets in stock (one per unit) carrying PR / PO / supplier / cost
+    if _pr_g and (_pr_g.get("category_id") == "it" or "IT" in str(_pr_g.get("category_name") or "").upper().split("&")[0]):
+        from routes.assets import create_assets_from_grn
+        made = await create_assets_from_grn(_pr_g, po, grn, actor)
+        if made:
+            await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$push": {"history": _hist(actor, "assets_created", ", ".join(m["tag"] for m in made)), "assets": {"$each": made}}})
+    if new_status == "received" and _pr_g and _pr_g.get("ticket_id") and not _pr_g.get("ticket_closed_at"):
+        # pt.305/308 — fully delivered → asset-backed tickets wait for collection + receipt confirmation; others close
+        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_g["ticket_id"], "status": "in_stock"}) > 0
+        await _sync_linked_ticket(_pr_g, "ready" if has_assets else "delivered", actor, grn["number"])
+        await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     return _clean(grn)
 
 

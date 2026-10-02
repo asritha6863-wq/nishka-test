@@ -174,6 +174,8 @@ app.include_router(procurement_statements.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts
 app.include_router(procurement_alerts.router)
 app.include_router(procurement_alerts.deliveries_router)  # pt.277 — PO delivery reminders
+from routes import assets  # pt.308 — IT asset register (hand-over, receipt confirmation, import/export)
+app.include_router(assets.router)
 app.include_router(procurement_alerts.links_router)  # pt.280 — short links for WhatsApp deep links
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)

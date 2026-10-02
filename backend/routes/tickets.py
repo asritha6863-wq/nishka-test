@@ -274,10 +274,14 @@ TICKET_STATUSES = {
     "waiting_user": {"label": "Waiting on User", "color": "#F59E0B"},
     "pending_confirmation": {"label": "Awaiting Store Confirmation", "color": "#F97316"},
     "pending_procurement": {"label": "With Procurement", "color": "#0F766E"},  # pt.305 — hardware request turned into a Purchase Request
+    "ready_for_collection": {"label": "Ready for collection", "color": "#0EA5E9"},  # pt.308 — asset received by IT, requester collects + confirms
     "resolved": {"label": "Resolved", "color": "#22C55E"},
     "closed": {"label": "Closed", "color": "#6B7280"},
     "escalated": {"label": "Escalated", "color": "#EF4444"}
 }
+
+# pt.308 — Repair-or-Buy: IT's call on a hardware ticket before anything reaches Procurement
+HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reuse spare"}
 
 # Pydantic models for tickets
 class TicketCreate(BaseModel):
@@ -1178,33 +1182,75 @@ class SendToProcurementIn(BaseModel):
     needed_by: Optional[str] = None
 
 
-@router.post("/tickets/{ticket_id}/send-to-procurement")
-async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, request: Request):
-    """IT (assignee / IT queue / IT department / admin) converts the ticket into a submitted Purchase Request
-    on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
+class HardwareDecisionIn(BaseModel):
+    decision: str
+    note: Optional[str] = ""
+
+
+async def _it_side(ticket: dict, request: Request) -> dict:
+    """The team the ticket is routed to (e.g. 'IT Department' ⇐ HR dept 'IT'), the assignee, or an admin — never the requester."""
     from helpers.session_auth import current_actor, actor_rank
-    from routes import procurement as proc
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     eid = str(actor.get("employee_id") or "")
+    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1, "name": 1}) or {}
+    routed = str(ticket.get("routed_to_department") or ticket.get("department") or "")
+    allowed = actor_rank(actor) >= 1000 or ticket.get("assigned_to") == eid or (bool(routed) and routed in ticket_departments_for(me.get("department") or ""))
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket (or an admin) can do this")
+    actor["name"] = actor.get("name") or me.get("name") or eid
+    return actor
+
+
+@router.post("/tickets/{ticket_id}/hardware-decision")
+async def set_hardware_decision(ticket_id: str, body: HardwareDecisionIn, request: Request):
+    """pt.308 — IT records Repair / Replace (buy) / Reuse spare on a hardware ticket. 'Replace (buy)' unlocks Send to Procurement."""
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if ticket.get("status") in ("closed", "resolved", "pending_confirmation", "pending_procurement", "ready_for_collection"):
+        raise HTTPException(status_code=400, detail=f"The decision cannot change while the ticket is '{ticket.get('status')}'")
+    d = (body.decision or "").strip().lower()
+    if d not in HARDWARE_DECISIONS:
+        raise HTTPException(status_code=400, detail="decision must be repair, buy or reuse")
+    actor = await _it_side(ticket, request)
+    now = datetime.now(timezone.utc)
+    dec = {"decision": d, "label": HARDWARE_DECISIONS[d], "note": (body.note or "").strip(), "by": str(actor.get("employee_id")), "by_name": actor.get("name") or "", "at": now}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"hardware_decision": dec, "updated_at": now}})
+    prev = (ticket.get("hardware_decision") or {}).get("label") or ""
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "hardware_decision", "old_value": prev, "new_value": dec["label"], "performed_by": dec["by"],
+                                         "performed_by_name": dec["by_name"], "details": f"IT decision: {dec['label']}" + (f" — {dec['note']}" if dec["note"] else ""), "created_at": now})
+    if ticket.get("created_by") and ticket["created_by"] != dec["by"]:
+        try:
+            await create_notification(title=f"{ticket.get('ticket_number')} · IT decision: {dec['label']}",
+                                      message={"repair": "IT will repair your device.", "buy": "IT will raise a purchase for a replacement.", "reuse": "IT will issue a spare unit."}[d] + (f" Note: {dec['note']}" if dec["note"] else ""),
+                                      notification_type="ticket_update", recipient_employee_id=ticket["created_by"], reference_type="ticket", reference_id=ticket_id)
+        except Exception as _e:  # noqa: BLE001
+            logging.getLogger(__name__).warning(f"[tickets] decision notification failed: {_e}")
+    return {"success": True, "hardware_decision": dec}
+
+
+@router.post("/tickets/{ticket_id}/send-to-procurement")
+async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, request: Request):
+    """IT (assignee / IT queue / IT department / admin) converts the ticket into a submitted Purchase Request
+    on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
+    from routes import procurement as proc
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     lp = ticket.get("linked_pr") or {}
     if ticket.get("status") == "pending_procurement" or (lp and lp.get("status") not in ("cancelled", "rejected")):
         raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({lp.get('number') or 'PR'})")
-    if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation"):
+    if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation", "ready_for_collection"):
         raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
-    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1, "name": 1}) or {}
-    # the team the ticket is routed to (e.g. "IT Department" ⇐ HR dept "IT"), the assignee, or an admin — never the requester
-    routed = str(ticket.get("routed_to_department") or ticket.get("department") or "")
-    allowed = actor_rank(actor) >= 1000 or ticket.get("assigned_to") == eid or (bool(routed) and routed in ticket_departments_for(me.get("department") or ""))
-    if not allowed:
-        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket (or an admin) can send it to Procurement")
+    actor = await _it_side(ticket, request)
+    eid = str(actor.get("employee_id") or "")
+    # pt.308 — hardware tickets need IT's Repair-or-Buy call first; only 'Replace (buy)' goes to Procurement
+    if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
+        raise HTTPException(status_code=400, detail="Record the Repair-or-Buy decision as 'Replace (buy)' before sending this to Procurement")
     if not body.est_unit_price or float(body.est_unit_price) <= 0:
         raise HTTPException(status_code=400, detail="An estimated unit price (AED) is required so the Budget Controller can check it")
-    actor["name"] = actor.get("name") or me.get("name") or eid
     pr = await proc.create_pr_from_ticket(ticket, actor, description=body.description or "", qty=body.qty or 1, est_unit_price=body.est_unit_price or 0,
                                           justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by)
     if ticket.get("created_by") and ticket["created_by"] != eid:

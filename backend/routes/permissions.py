@@ -620,6 +620,12 @@ async def get_my_modules(employee_id: str):
         modules["procurement"] = await _proc_access(user)
     except Exception:  # noqa: BLE001
         modules["procurement"] = False
+    # pt.308 — Assets tile: IT team, admins, management (every employee still sees "My Assets" on Home).
+    try:
+        from routes.assets import _caps as _asset_caps
+        modules["assets"] = bool(_asset_caps(user)["view_all"])
+    except Exception:  # noqa: BLE001
+        modules["assets"] = False
 
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:

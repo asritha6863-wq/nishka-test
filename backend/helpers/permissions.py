@@ -679,6 +679,7 @@ for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
 # pt.306 — Procurement tile default by role (/my-modules re-derives it per user from the procurement teams/heads).
 for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
     _mods.setdefault("procurement", _role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr", "coo", "md", "chairman", "superadmin"))
+    _mods.setdefault("assets", _role in ("director", "cluster_director", "zonal_director", "hod", "hr", "coo", "md", "chairman", "superadmin"))  # pt.308
 
 
 def get_role_default_permissions(role: str) -> Dict[str, bool]:

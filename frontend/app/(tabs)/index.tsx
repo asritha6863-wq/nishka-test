@@ -26,6 +26,7 @@ import { SecurityTodayCard } from '../../components/SecurityTodayCard';
 import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
+import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
 import { SpendCard } from '../../components/SpendCard';
 
 // Module definitions for the Nishka One platform dashboard
@@ -144,6 +145,13 @@ const PLATFORM_MODULES = [
     description: 'Purchase requests, approvals, POs & spend',
     color: '#0F766E', route: '/procurement',
     roles: ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.76
+  },
+  {
+    // pt.308 — IT asset register: laptops, desktops, mobiles, SIMs, cameras — who has what, what it's worth
+    key: 'assets', icon: 'laptop-outline', title: 'IT Assets',
+    description: 'Register, hand-over, warranty & value',
+    color: '#0E7490', route: '/it-assets',
+    roles: ['director', 'cluster_director', 'zonal_director', 'hod', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.77
   },
   {
     key: 'security-log', icon: 'shield-checkmark-outline', title: 'Security Log',
@@ -353,6 +361,7 @@ export default function Home() {
       'incentive-audit':    'incentive-audit',
       'stock-turn':         'stock-turn',
       'procurement':        'procurement',
+      'assets':             'assets',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
@@ -442,6 +451,13 @@ export default function Home() {
         {deferReady && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <MyRequisitionsCard />
+          </View>
+        )}
+
+        {/* pt.308 — My assets (what IT registered to me + hand-overs I must confirm; hides itself when empty) */}
+        {deferReady && (
+          <View style={{ paddingHorizontal: 4, marginTop: 4 }}>
+            <MyAssetsCard />
           </View>
         )}
 
