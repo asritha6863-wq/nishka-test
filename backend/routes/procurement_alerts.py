@@ -492,10 +492,13 @@ async def _loop():
                 rres = await run_recurring_reminders()
                 if rres.get("sent"):
                     logger.info("[proc-recurring] %s monthly bill reminder(s) sent", rres["sent"])
-                from routes.assets import run_asset_digest  # pt.309 — Monday warranty & licence-renewal digest to IT
+                from routes.assets import run_asset_digest, run_receipt_reminders  # pt.309 Monday digest · pt.311 receipt reminders
                 ares = await run_asset_digest()
                 if ares.get("sent"):
                     logger.info("[asset-digest] Monday IT digest sent to %s", ares["sent"])
+                rres2 = await run_receipt_reminders()
+                if rres2.get("nudged") or rres2.get("it_alerts"):
+                    logger.info("[asset-reminders] nudged %s · IT alerts %s", rres2.get("nudged"), rres2.get("it_alerts"))
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

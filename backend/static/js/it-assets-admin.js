@@ -4,7 +4,7 @@
 (function () {
   const T = '#0F766E';
   const STATUS_COLORS = { in_stock: '#2563EB', pending_receipt: '#D97706', assigned: '#16A34A', in_repair: '#9333EA', retired: '#6B7280', lost: '#DC2626' };
-  const S = { me: null, summary: null, rows: [], f: { q: '', type: '', status: '', branch: '', holder: '' }, tab: 'register', settings: null, digest: null, root: null, loading: false };
+  const S = { me: null, summary: null, rows: [], f: { q: '', type: '', status: '', branch: '', holder: '' }, tab: 'register', settings: null, digest: null, root: null, loading: false, sel: new Set() };
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const aed = (n) => 'AED ' + Number(n || 0).toLocaleString('en-AE', { maximumFractionDigits: 0 });
@@ -70,13 +70,22 @@
     h += '<select data-testid="ita-holder" onchange="ITA.filter(\'holder\',this.value)" style="padding:9px;border:1px solid #CBD5E1;border-radius:8px;font-size:13px;max-width:220px"><option value="">Everyone</option>' + (s.by_person || []).map((p) => '<option value="' + esc(p.employee_id) + '"' + (f.holder === p.employee_id ? ' selected' : '') + '>' + esc(p.name) + ' (' + p.count + ')</option>').join('') + '</select>';
     if (f.q || f.type || f.status || f.branch || f.holder) h += gbtn('Clear', 'data-testid="ita-clear" onclick="ITA.clearFilters()"');
     h += '</div>';
-    h += '<div style="font-size:12px;color:#666;margin-bottom:6px" data-testid="ita-count">' + S.rows.length + ' asset' + (S.rows.length === 1 ? '' : 's') + '</div>';
-    h += '<div style="overflow:auto;max-height:60vh"><table data-testid="ita-table"><thead><tr><th>Tag</th><th>Type</th><th>Brand / model</th><th>Serial</th><th>Branch</th><th>Holder</th><th>Status</th><th style="text-align:right">Cost</th><th style="text-align:right">Book value</th><th>Warranty</th></tr></thead><tbody>';
-    if (!S.rows.length) h += '<tr><td colspan="10" style="text-align:center;color:#999;padding:28px" data-testid="ita-empty">' + (manage() ? 'No assets match. Add one or import the register from Excel.' : 'No assets to show.') + '</td></tr>';
+    const selectable = manage() ? S.rows.filter((a) => a.status === 'in_stock' || a.status === 'pending_receipt') : [];
+    for (const id of Array.from(S.sel)) if (!selectable.some((a) => a.asset_id === id)) S.sel.delete(id);
+    const pendingN = S.rows.filter((a) => a.status === 'pending_receipt').length;
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><div style="font-size:12px;color:#666" data-testid="ita-count">' + S.rows.length + ' asset' + (S.rows.length === 1 ? '' : 's') + (S.sel.size ? ' · <b style="color:' + T + '">' + S.sel.size + ' selected</b>' : '') + '</div>';
+    if (manage()) h += '<div style="display:flex;gap:8px;flex-wrap:wrap" data-testid="ita-bulk-bar">' + (S.sel.size ? btn('Hand over selected (' + S.sel.size + ')', 'data-testid="ita-bulk-handover" onclick="ITA.pickPerson(\'bulk\')"') + gbtn('Labels for selected', 'data-testid="ita-bulk-labels" onclick="ITA.labels(\'a4\', Array.from(ITA.sel()).join(\',\'))"') + gbtn('Clear selection', 'data-testid="ita-bulk-clear" onclick="ITA.clearSel()"') : (selectable.length ? '<span style="font-size:12px;color:#94A3B8">Tick in-stock rows to hand several items to one person</span>' : '')) + (pendingN ? gbtn('Send receipt reminders now', 'data-testid="ita-reminders-run" onclick="ITA.runReminders()"') : '') + '</div>';
+    h += '</div>';
+    h += '<div style="overflow:auto;max-height:60vh"><table data-testid="ita-table"><thead><tr>' + (manage() ? '<th style="width:28px"><input type="checkbox" data-testid="ita-sel-all" onclick="ITA.selAll(this.checked)"' + (selectable.length && S.sel.size === selectable.length ? ' checked' : '') + (selectable.length ? '' : ' disabled') + '></th>' : '') + '<th>Tag</th><th>Type</th><th>Brand / model</th><th>Serial</th><th>Branch</th><th>Holder</th><th>Status</th><th style="text-align:right">Cost</th><th style="text-align:right">Book value</th><th>Warranty</th></tr></thead><tbody>';
+    if (!S.rows.length) h += '<tr><td colspan="11" style="text-align:center;color:#999;padding:28px" data-testid="ita-empty">' + (manage() ? 'No assets match. Add one or import the register from Excel.' : 'No assets to show.') + '</td></tr>';
     for (const a of S.rows) {
       const who = a.assigned_to || (a.pending_handover && a.pending_handover.to) || null;
       const w = a.warranty_status === 'expired' ? '<span style="color:#DC2626;font-weight:700">Expired ' + dmy(a.purchase && a.purchase.warranty_until) + '</span>' : a.warranty_status === 'expiring' ? '<span style="color:#D97706;font-weight:700">' + a.warranty_days_left + 'd left</span>' : a.warranty_status === 'active' ? dmy(a.purchase.warranty_until) : '—';
-      h += '<tr style="cursor:pointer" onclick="ITA.open(\'' + a.asset_id + '\')" data-testid="ita-row-' + esc(a.tag) + '"><td style="font-weight:700;color:' + T + '">' + esc(a.tag) + '</td><td>' + esc(a.type_label) + '</td><td>' + esc([a.brand, a.model].filter(Boolean).join(' ') || '—') + '</td><td style="font-family:monospace;font-size:12px">' + esc(a.serial || a.imei || a.sim_number || '—') + '</td><td>' + esc(a.branch || '—') + '</td><td>' + esc(who ? who.name : '—') + '</td><td>' + chip(a.status, a.status_label) + '</td><td style="text-align:right">' + aed(a.purchase && a.purchase.cost) + '</td><td style="text-align:right">' + aed(a.book_value) + '</td><td>' + w + '</td></tr>';
+      const canSel = manage() && (a.status === 'in_stock' || a.status === 'pending_receipt');
+      const rem = a.reminders || {};
+      const pend = a.status === 'pending_receipt' && a.pending_hours != null ? '<div style="font-size:10.5px;color:' + (a.pending_hours >= 120 ? '#DC2626' : a.pending_hours >= 48 ? '#D97706' : '#64748B') + ';margin-top:2px" data-testid="ita-pending-' + esc(a.tag) + '">waiting ' + (a.pending_hours < 48 ? Math.round(a.pending_hours) + ' h' : Math.floor(a.pending_hours / 24) + ' days') + (rem.employee_count ? ' · reminded ' + rem.employee_count + '×' : '') + (rem.it_count ? ' · IT alerted' : '') + '</div>' : '';
+      const dmg = a.status === 'in_repair' && a.damage_ticket ? '<div style="font-size:10.5px;color:#B45309;margin-top:2px">damage · ' + esc(a.damage_ticket.ticket_number) + '</div>' : '';
+      h += '<tr style="cursor:pointer" onclick="ITA.open(\'' + a.asset_id + '\')" data-testid="ita-row-' + esc(a.tag) + '">' + (manage() ? '<td onclick="event.stopPropagation()">' + (canSel ? '<input type="checkbox" data-testid="ita-sel-' + esc(a.tag) + '"' + (S.sel.has(a.asset_id) ? ' checked' : '') + ' onclick="ITA.toggleSel(\'' + a.asset_id + '\', this.checked)">' : '') + '</td>' : '') + '<td style="font-weight:700;color:' + T + '">' + esc(a.tag) + '</td><td>' + esc(a.type_label) + '</td><td>' + esc([a.brand, a.model].filter(Boolean).join(' ') || '—') + '</td><td style="font-family:monospace;font-size:12px">' + esc(a.serial || a.imei || a.sim_number || '—') + '</td><td>' + esc(a.branch || '—') + '</td><td>' + esc(who ? who.name : '—') + '</td><td>' + chip(a.status, a.status_label) + pend + dmg + '</td><td style="text-align:right">' + aed(a.purchase && a.purchase.cost) + '</td><td style="text-align:right">' + aed(a.book_value) + '</td><td>' + w + '</td></tr>';
     }
     h += '</tbody></table></div></div>';
     return h;
@@ -143,6 +152,8 @@
     const fact = (k, v, tid) => '<div style="display:flex;gap:10px;font-size:13px;padding:4px 0;border-bottom:1px dashed #F1F5F9"><span style="width:150px;color:#64748B">' + k + '</span><span style="flex:1;font-weight:600;color:#1E293B"' + (tid ? ' data-testid="' + tid + '"' : '') + '>' + (v == null || v === '' ? '—' : v) + '</span></div>';
     let h = '<div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;padding-right:30px"><div style="flex:1;min-width:260px"><div style="font-size:22px;font-weight:800;color:' + T + '" data-testid="ita-detail-tag">' + esc(a.tag) + '</div><div style="font-size:13px;color:#64748B">' + esc([a.type_label, a.brand, a.model].filter(Boolean).join(' · ')) + '</div><div style="margin-top:8px">' + chip(a.status, a.status_label) + (who ? ' <span style="font-size:13px">with <b>' + esc(who.name) + '</b></span>' : '') + (ph ? ' <span style="font-size:12.5px;color:#92400E">handed to <b>' + esc(ph.to.name) + '</b>' + (ph.from ? ' (from ' + esc(ph.from.name) + ')' : '') + ' — awaiting confirmation</span>' : '') + '</div></div>';
     h += '<img data-testid="ita-detail-qr" src="' + authUrl(API + '/assets/' + a.asset_id + '/qr.png?base=' + encodeURIComponent(appOrigin())) + '" style="width:92px;height:92px;border:1px solid #E2E8F0;border-radius:8px" alt="QR"></div>';
+    if (a.status === 'in_repair' && a.damage_ticket) h += '<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:12.5px;color:#92400E" data-testid="ita-detail-damage"><b>Damage reported</b> by ' + esc(a.damage_ticket.by && a.damage_ticket.by.name) + ' on ' + dmy(a.damage_ticket.at) + ' — ticket <a href="#" onclick="ITA.close(\'ita-detail\');navigate(\'ticket-dashboard\');return false" style="color:' + T + ';font-weight:700">' + esc(a.damage_ticket.ticket_number) + '</a>: ' + esc(a.damage_ticket.description) + '. Mark <b>Repair done</b> when it is back.</div>';
+    if (a.status === 'pending_receipt' && a.pending_hours != null) { const r = a.reminders || {}; h += '<div style="font-size:12.5px;color:' + (a.pending_hours >= 120 ? '#DC2626' : '#92400E') + ';margin-top:10px" data-testid="ita-detail-pending">Waiting for confirmation ' + (a.pending_hours < 48 ? Math.round(a.pending_hours) + ' h' : Math.floor(a.pending_hours / 24) + ' days') + (r.employee_count ? ' · employee reminded ' + r.employee_count + '× (last ' + dmy(r.employee_at) + ')' : ' · reminder goes out after 48 h') + (r.it_count ? ' · IT alerted ' + r.it_count + '×' : '') + '</div>'; }
     if (a.can_manage) {
       const st = a.status; const acts = [];
       acts.push(gbtn('Edit', 'data-testid="ita-edit-btn" onclick="ITA.openForm(\'' + a.asset_id + '\')"'));
@@ -176,7 +187,7 @@
 
   // ───────── people picker + note actions ─────────
   function pickPerson(action) {
-    const title = action === 'transfer' ? 'Transfer ' + cur.tag + ' to' : 'Hand over ' + cur.tag + ' to';
+    const title = action === 'bulk' ? 'Hand over ' + S.sel.size + ' selected item' + (S.sel.size === 1 ? '' : 's') + ' to' : action === 'transfer' ? 'Transfer ' + cur.tag + ' to' : 'Hand over ' + cur.tag + ' to';
     modal('ita-pick', '<h3 style="color:' + T + ';margin:0 0 10px">' + esc(title) + '</h3><input data-testid="ita-pick-search" placeholder="Search name or employee ID…" oninput="ITA.searchPeople(this.value)" style="width:100%;padding:10px;border:1px solid #CBD5E1;border-radius:8px;font-size:13px;margin-bottom:8px" autofocus><input data-testid="ita-pick-note" id="ita-pick-note" placeholder="Note (optional)" style="width:100%;padding:9px;border:1px solid #CBD5E1;border-radius:8px;font-size:13px;margin-bottom:8px"><div id="ita-pick-list" style="max-height:320px;overflow:auto"></div>', 520);
     S.pickAction = action; searchPeople('');
   }
@@ -193,6 +204,14 @@
   }
   async function pick(eid, name) {
     const note = (document.getElementById('ita-pick-note') || {}).value || '';
+    if (S.pickAction === 'bulk') {
+      try {
+        const r = await post('/assets/bulk-assign', { asset_ids: Array.from(S.sel), to_employee_id: eid, note });
+        toast(r.count + ' item' + (r.count === 1 ? '' : 's') + ' handed to ' + name + ' — one message sent; they tap "Confirm all" in the app.');
+        S.sel.clear(); close('ita-pick'); await refreshAfter(null);
+      } catch (e) { toast(e.message, true); }
+      return;
+    }
     try {
       await post('/assets/' + cur.asset_id + '/' + S.pickAction, { to_employee_id: eid, note });
       toast(cur.tag + (S.pickAction === 'transfer' ? ' transferred to ' : ' handed to ') + name + ' — they confirm receipt in the app.');
@@ -300,6 +319,11 @@
     clearFilters: async () => { S.f = { q: '', type: '', status: '', branch: '', holder: '' }; await loadAll(); draw(); },
     search: (v) => { S.f.q = v; clearTimeout(searchTimer); searchTimer = setTimeout(async () => { await loadAll(); const el = document.getElementById('ita-tab'); if (el) { el.innerHTML = registerHtml(); const i = document.querySelector('[data-testid="ita-search"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } } }, 300); },
     open: openDetail, close, openForm, saveForm, pickPerson, searchPeople, pick, noteAction, doNote, del, upload, delFile, openImport, doImport, saveSettings, sendDigest,
+    sel: () => S.sel,
+    toggleSel: (id, on) => { if (on) S.sel.add(id); else S.sel.delete(id); const el = document.getElementById('ita-tab'); if (el && S.tab === 'register') el.innerHTML = registerHtml(); },
+    selAll: (on) => { S.sel.clear(); if (on) S.rows.filter((a) => a.status === 'in_stock' || a.status === 'pending_receipt').forEach((a) => S.sel.add(a.asset_id)); const el = document.getElementById('ita-tab'); if (el) el.innerHTML = registerHtml(); },
+    clearSel: () => { S.sel.clear(); const el = document.getElementById('ita-tab'); if (el) el.innerHTML = registerHtml(); },
+    runReminders: async () => { if (!window.confirm('Send receipt reminders now to everyone with unconfirmed items (and alert IT for anything pending 5+ days)?')) return; try { const r = await post('/assets/reminders/run', {}); toast('Checked ' + r.checked + ' pending · nudged ' + r.nudged + ' · IT alerts ' + r.it_alerts); await refreshAfter(null); } catch (e) { toast(e.message, true); } },
     labels: (layout, id) => labels(layout, id),
     printLabels: () => { if (!S.rows.length) { toast('No assets to print', true); return; } labels('a4'); },
     exportXlsx: () => window.open(authUrl(API + '/assets/export.xlsx'), '_blank', 'noopener'),

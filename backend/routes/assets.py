@@ -9,7 +9,7 @@ import logging
 from datetime import datetime, timezone, date, timedelta
 from typing import Optional, List
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -204,6 +204,14 @@ def enrich(a: dict, settings: Optional[dict] = None) -> dict:
     else:
         a["warranty_status"] = "none"
     a["purchase_date_display"] = _ddmmyyyy(p.get("date"))
+    ph = a.get("pending_handover") or {}
+    if a.get("status") == "pending_receipt" and ph.get("at"):
+        try:
+            a["pending_hours"] = round((datetime.now(timezone.utc) - datetime.fromisoformat(ph["at"])).total_seconds() / 3600, 1)
+        except ValueError:
+            a["pending_hours"] = None
+    else:
+        a["pending_hours"] = None
     return a
 
 
@@ -943,6 +951,7 @@ async def get_asset(asset_id: str, request: Request):
     a["can_confirm"] = a["status"] == "pending_receipt" and ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == eid
     a["can_add_photo"] = caps["manage"] or holder
     a["can_add_invoice"] = caps["manage"]
+    a["can_report_damage"] = (caps["manage"] or holder) and a["status"] == "assigned"
     a["files"] = [_public_file(f, eid, caps) for f in await db[ASSET_FILES].find({"asset_id": asset_id, "deleted": {"$ne": True}}, {"_id": 0}).sort("at", 1).to_list(MAX_ASSET_FILES * 2)]
     return a
 
@@ -990,6 +999,148 @@ async def _notify(eid: str, title: str, message: str, asset_id: str):
         await create_notification(title=title, message=message, notification_type="it_asset", recipient_employee_id=eid, reference_type="asset", reference_id=asset_id)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[assets] notification failed: {e}")
+
+
+class BulkAssignIn(BaseModel):
+    asset_ids: List[str]
+    to_employee_id: str
+    note: Optional[str] = ""
+
+
+@router.post("/bulk-assign")
+async def bulk_assign(body: BulkAssignIn, request: Request):
+    """pt.311 — hand several in-stock assets to one employee in one step: ONE message listing all items; they 'Confirm all'."""
+    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    actor, caps = await _ctx(request)
+    _manage_only(caps)
+    ids = list(dict.fromkeys([str(x) for x in body.asset_ids if str(x).strip()]))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Select at least one asset")
+    if len(ids) > 50:
+        raise HTTPException(status_code=400, detail="Up to 50 assets per hand-over")
+    rows = await db.it_assets.find({"asset_id": {"$in": ids}}, {"_id": 0, "history": 0}).to_list(60)
+    if len(rows) != len(ids):
+        raise HTTPException(status_code=404, detail="Some assets were not found")
+    bad = [a["tag"] for a in rows if a["status"] not in ("in_stock", "pending_receipt")]
+    if bad:
+        raise HTTPException(status_code=400, detail="Only in-stock assets can be handed over — not " + ", ".join(bad[:5]))
+    who = await _employee(body.to_employee_id)
+    ts = _now()
+    note = (body.note or "").strip()
+    batch = str(uuid.uuid4())
+    for a in rows:
+        await db.it_assets.update_one({"asset_id": a["asset_id"]}, {"$set": {"status": "pending_receipt", "pending_handover": {"to": who, "by": _who(actor), "at": ts, "note": note, "batch": batch}, "updated_at": ts},
+                                                                   "$push": {"history": _hist(actor, "handed_over", f"To {who['name']} (batch of {len(rows)}) — awaiting receipt confirmation" + (f": {note}" if note else ""))}})
+    items = [f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" + (f" ({' '.join(x for x in (a.get('brand'), a.get('model')) if x)})" if a.get("brand") or a.get("model") else "") for a in rows]
+    first = (who.get("name") or "").split()[0].title() or "there"
+    wa = f"📦 {len(rows)} IT items handed to you | Hi {first}, {actor.get('name') or 'IT'} handed over: " + "; ".join(items) + (f" | Note: {note}" if note else "") + " | Please open Nishka One → My Assets and tap 'Confirm all' once they are in your hands."
+    html = _html(f"{len(rows)} IT items handed to you", f"{actor.get('name') or 'IT'} handed over the items below. Please confirm receipt in Nishka One → My Assets ('Confirm all').", [(a["tag"], i) for a, i in zip(rows, items)], "Open My Assets", f"{_base_url()}/it-assets", "#0F766E")
+    people = await _contacts({"employee_id": who["employee_id"]}, active_only=False)
+    proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
+    sent = await _dispatch(kind="asset_bulk_handover", pr={"pr_id": None, "number": batch[:8], "branch": ""}, people=people, wa_text=wa, subject=f"[Nishka One] {len(rows)} IT items handed to you", html=html, settings=proc_settings,
+                           notif_title=f"{len(rows)} IT items handed to you — please confirm", notif_type="it_asset", ref=("asset_batch", batch))
+    return {"ok": True, "count": len(rows), "batch": batch, "to": who, "tags": [a["tag"] for a in rows], "notified": sent}
+
+
+@router.post("/confirm-all")
+async def confirm_all(body: NoteIn, request: Request):
+    """pt.311 — the employee confirms every asset waiting for them in one tap."""
+    actor, caps = await _ctx(request)
+    eid = str(actor.get("employee_id"))
+    rows = await db.it_assets.find({"status": "pending_receipt", "pending_handover.to.employee_id": eid}, {"_id": 0, "history": 0}).to_list(100)
+    if not rows:
+        raise HTTPException(status_code=400, detail="Nothing is waiting for your confirmation")
+    ts = _now()
+    by_handler: dict = {}
+    for a in rows:
+        ph = a.get("pending_handover") or {}
+        await db.it_assets.update_one({"asset_id": a["asset_id"]}, {"$set": {"status": "assigned", "assigned_to": ph["to"], "assigned_at": ph.get("at") or ts, "acknowledged_at": ts, "pending_handover": None, "updated_at": ts,
+                                                                             **({"condition": body.condition} if body.condition in CONDITIONS else {})},
+                                                                   "$push": {"history": _hist(actor, "receipt_confirmed", (body.note or "").strip() or "Confirmed all pending items")}})
+        hb = (ph.get("by") or {}).get("employee_id")
+        if hb:
+            by_handler.setdefault(hb, []).append(a["tag"])
+        if a.get("ticket_id"):
+            await db.tickets.update_one({"ticket_id": a["ticket_id"], "status": {"$ne": "closed"}}, {"$set": {"status": "closed", "closed_at": datetime.now(timezone.utc), "resolved_at": datetime.now(timezone.utc), "store_confirmed": True, "store_confirmed_by": eid,
+                                                                                                             "resolution_notes": f"{ASSET_TYPES[a['type']]['label']} {a['tag']} handed over by IT and received by {actor.get('name') or eid}", "updated_at": datetime.now(timezone.utc)}})
+    for hb, tags in by_handler.items():
+        await _notify(hb, f"{len(tags)} item{'s' if len(tags) != 1 else ''} received by {actor.get('name') or eid}", ", ".join(tags) + f" — now assigned to {actor.get('name') or eid}.", rows[0]["asset_id"])
+    return {"ok": True, "confirmed": len(rows), "tags": [a["tag"] for a in rows]}
+
+
+REMIND_EMPLOYEE_HOURS = 48       # first nudge after 48 h, then every 48 h
+REMIND_IT_HOURS = 120            # alert IT after 5 days, then every 5 days
+
+
+async def run_receipt_reminders(force: bool = False) -> dict:
+    """pt.311 — hourly: unconfirmed hand-overs → nudge the employee (in-app + WhatsApp) every 48 h; after 5 days alert the IT
+    person who handed it over + IT HOD. State lives on the asset: reminders.{employee_at, employee_count, it_at, it_count}."""
+    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    now = datetime.now(timezone.utc)
+    rows = await db.it_assets.find({"status": "pending_receipt", "pending_handover.at": {"$exists": True}}, {"_id": 0, "history": 0}).to_list(500)
+    proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
+    nudged, it_alerts, by_emp, by_it = 0, 0, {}, {}
+
+    def _hours(iso):
+        try:
+            return (now - datetime.fromisoformat(iso)).total_seconds() / 3600
+        except (TypeError, ValueError):
+            return 0
+    for a in rows:
+        ph = a.get("pending_handover") or {}
+        rem = a.get("reminders") or {}
+        age = _hours(ph.get("at"))
+        to = (ph.get("to") or {}).get("employee_id")
+        if not to:
+            continue
+        due_emp = age >= REMIND_EMPLOYEE_HOURS and (not rem.get("employee_at") or _hours(rem["employee_at"]) >= REMIND_EMPLOYEE_HOURS)
+        due_it = age >= REMIND_IT_HOURS and (not rem.get("it_at") or _hours(rem["it_at"]) >= REMIND_IT_HOURS)
+        if force and not rem.get("employee_at"):
+            due_emp = True
+        if due_emp:
+            by_emp.setdefault(to, []).append(a)
+        if due_it:
+            by_it.setdefault(((ph.get("by") or {}).get("employee_id") or "", to), []).append(a)
+    for to, items in by_emp.items():
+        people = await _contacts({"employee_id": to}, active_only=False)
+        first = ((people[0]["name"] if people else "") or "").split()[0].title() or "there"
+        tags = "; ".join(f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" for a in items)
+        days = max(int(_hours((a.get("pending_handover") or {}).get("at")) // 24) for a in items)
+        wa = f"⏳ Please confirm receipt · {len(items)} IT item{'s' if len(items) != 1 else ''} | Hi {first}, {tags} {'were' if len(items) != 1 else 'was'} handed to you {days} day{'s' if days != 1 else ''} ago and still shows as unconfirmed. Open Nishka One → My Assets and tap Confirm (or tell IT if you never received it)."
+        html = _html("Please confirm receipt", f"The item{'s' if len(items) != 1 else ''} below {'were' if len(items) != 1 else 'was'} handed to you {days} day{'s' if days != 1 else ''} ago and still await{'s' if len(items) == 1 else ''} your confirmation.", [(a["tag"], f"{ASSET_TYPES[a['type']]['label']} · handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open My Assets", f"{_base_url()}/it-assets", "#D97706")
+        sent = await _dispatch(kind="asset_receipt_nudge", pr={"pr_id": None, "number": items[0]["tag"], "branch": ""}, people=people, wa_text=wa, subject="[Nishka One] Please confirm receipt of your IT items", html=html, settings={**proc_settings, "notify_email": False},
+                               notif_title=f"Please confirm receipt · {len(items)} IT item{'s' if len(items) != 1 else ''}", notif_type="it_asset", ref=("asset", items[0]["asset_id"]))
+        ts = _now()
+        for a in items:
+            await db.it_assets.update_one({"asset_id": a["asset_id"]}, {"$set": {"reminders.employee_at": ts}, "$inc": {"reminders.employee_count": 1}, "$push": {"history": {"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "reminder_sent", "note": f"Receipt reminder to {to}" + (f" ({sent[0]['whatsapp']})" if sent else "")}}})
+        nudged += len(items)
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_2": 1, "level_1": 1}) or {}
+    hod_ids = [x for x in [((routing.get("level_2") or {}).get("employee_id"))] if x]  # IT Head = helpdesk escalation level 2
+    for (handler, to), items in by_it.items():
+        ids = [x for x in {handler, *hod_ids} if x]
+        people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+        if not people:
+            people = await _contacts({"department": {"$regex": "^IT$", "$options": "i"}})
+        who = ((items[0].get("pending_handover") or {}).get("to") or {}).get("name") or to
+        days = max(int(_hours((a.get("pending_handover") or {}).get("at")) // 24) for a in items)
+        tags = "; ".join(f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" for a in items)
+        wa = f"🚩 Hand-over unconfirmed {days} days · {who} | {tags} handed to {who} still not confirmed after {days} days despite reminders. Please check with them — re-assign or return to stock in IT Assets if it never reached them."
+        html = _html(f"Hand-over unconfirmed — {who}", f"{tags} handed to {who} {days} days ago still await confirmation despite reminders.", [(a["tag"], f"handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open IT Assets", f"{_base_url()}/it-assets", "#DC2626")
+        await _dispatch(kind="asset_receipt_escalation", pr={"pr_id": None, "number": items[0]["tag"], "branch": ""}, people=people, wa_text=wa, subject=f"[Nishka One] Hand-over unconfirmed {days} days — {who}", html=html, settings=proc_settings,
+                        notif_title=f"Hand-over unconfirmed {days} days · {who}", notif_type="it_asset", ref=("asset", items[0]["asset_id"]))
+        ts = _now()
+        for a in items:
+            await db.it_assets.update_one({"asset_id": a["asset_id"]}, {"$set": {"reminders.it_at": ts}, "$inc": {"reminders.it_count": 1}, "$push": {"history": {"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "it_alerted", "note": f"IT alerted — unconfirmed {days} days"}}})
+        it_alerts += len(items)
+    return {"checked": len(rows), "nudged": nudged, "it_alerts": it_alerts}
+
+
+@router.post("/reminders/run")
+async def reminders_run(request: Request):
+    """Manual trigger (IT): sends any due receipt reminders / IT alerts now; first nudge is forced for anything pending."""
+    actor, caps = await _ctx(request)
+    _manage_only(caps)
+    return await run_receipt_reminders(force=True)
 
 
 @router.post("/{asset_id}/assign")
@@ -1091,7 +1242,7 @@ async def repair_asset(asset_id: str, body: NoteIn, request: Request):
     ts = _now()
     if a["status"] == "in_repair":
         back = "assigned" if a.get("assigned_to") else "in_stock"
-        await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": back, "updated_at": ts}, "$push": {"history": _hist(actor, "repair_done", (body.note or "").strip())}})
+        await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": back, "damage_ticket": None, "updated_at": ts}, "$push": {"history": _hist(actor, "repair_done", (body.note or "").strip())}})
     else:
         await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": "in_repair", "updated_at": ts}, "$push": {"history": _hist(actor, "sent_for_repair", (body.note or "").strip())}})
     return await get_asset(asset_id, request)
@@ -1135,22 +1286,20 @@ def _public_file(f: dict, eid: str, caps: dict) -> dict:
             "can_delete": caps["manage"] or (f.get("uploaded_by") or {}).get("employee_id") == eid}
 
 
-@router.post("/{asset_id}/files")
-async def upload_asset_file(asset_id: str, request: Request, file: UploadFile = File(...), kind: str = "photo"):
-    """Device photo (IT or the current holder, e.g. to report damage) or the purchase invoice (IT only). Max 5 files per asset."""
+async def _store_file(a: dict, actor: dict, caps: dict, file: UploadFile, kind: str, enforce_limit: bool = True) -> tuple:
+    """Validate + push one photo / invoice to object storage; returns (file doc, raw bytes)."""
     import mimetypes
     from fastapi.concurrency import run_in_threadpool
     from helpers import object_storage
-    actor, caps = await _ctx(request)
-    a = await _get(asset_id, actor, caps)
+    asset_id = a["asset_id"]
     eid = str(actor.get("employee_id"))
     kind = kind if kind in FILE_EXT else "photo"
-    holder = (a.get("assigned_to") or {}).get("employee_id") == eid
+    holder = (a.get("assigned_to") or {}).get("employee_id") == eid or ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == eid
     if kind == "invoice" and not caps["manage"]:
         raise HTTPException(status_code=403, detail="Only the IT team can attach the invoice")
     if not (caps["manage"] or holder):
         raise HTTPException(status_code=403, detail="Only IT or the person holding this asset can add photos")
-    if await db[ASSET_FILES].count_documents({"asset_id": asset_id, "deleted": {"$ne": True}}) >= MAX_ASSET_FILES:
+    if enforce_limit and await db[ASSET_FILES].count_documents({"asset_id": asset_id, "deleted": {"$ne": True}}) >= MAX_ASSET_FILES:
         raise HTTPException(status_code=400, detail=f"Maximum {MAX_ASSET_FILES} files per asset — remove one first")
     ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
     if ext not in FILE_EXT[kind]:
@@ -1169,8 +1318,81 @@ async def upload_asset_file(asset_id: str, request: Request, file: UploadFile = 
     doc = {"file_id": file_id, "asset_id": asset_id, "kind": kind, "name": (file.filename or f"{kind}.{ext}")[:140], "size": len(data), "content_type": ctype,
            "storage_path": stored.get("path") or path, "uploaded_by": _who(actor), "at": _now(), "deleted": False}
     await db[ASSET_FILES].insert_one(doc)
-    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"updated_at": _now()}, "$push": {"history": _hist(actor, "invoice_added" if kind == "invoice" else "photo_added", doc["name"])}})
-    return _public_file(doc, eid, caps)
+    return doc, data
+
+
+@router.post("/{asset_id}/files")
+async def upload_asset_file(asset_id: str, request: Request, file: UploadFile = File(...), kind: str = "photo"):
+    """Device photo (IT or the current holder, e.g. to report damage) or the purchase invoice (IT only). Max 5 files per asset."""
+    actor, caps = await _ctx(request)
+    a = await _get(asset_id, actor, caps)
+    doc, _data = await _store_file(a, actor, caps, file, kind)
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"updated_at": _now()}, "$push": {"history": _hist(actor, "invoice_added" if doc["kind"] == "invoice" else "photo_added", doc["name"])}})
+    return _public_file(doc, str(actor.get("employee_id")), caps)
+
+
+@router.post("/{asset_id}/damage")
+async def report_damage(asset_id: str, request: Request, file: UploadFile = File(...), description: str = Form("")):
+    """pt.311 — the holder (or IT) flags damage with a photo → Helpdesk ticket (IT Hardware, photo attached, asset linked),
+    asset goes to 'In repair', IT is notified."""
+    import base64
+    from routes.tickets import create_ticket, TicketCreate
+    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    actor, caps = await _ctx(request)
+    a = await _get(asset_id, actor, caps)
+    eid = str(actor.get("employee_id"))
+    holder = (a.get("assigned_to") or {}).get("employee_id") == eid or ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == eid
+    if not (holder or caps["manage"]):
+        raise HTTPException(status_code=403, detail="Only the person holding this asset (or IT) can report damage")
+    if a["status"] in ("retired", "lost"):
+        raise HTTPException(status_code=400, detail="This asset is already retired")
+    if a["status"] == "in_repair" and (a.get("damage_ticket") or {}).get("ticket_number"):
+        raise HTTPException(status_code=400, detail=f"Damage already reported — ticket {a['damage_ticket']['ticket_number']} is with IT")
+    desc = (description or "").strip()
+    if len(desc) < 5:
+        raise HTTPException(status_code=400, detail="Please describe the damage (a few words)")
+    doc, data = await _store_file(a, actor, caps, file, "photo", enforce_limit=False)
+    label = ASSET_TYPES[a["type"]]["label"]
+    item = " ".join(x for x in (a.get("brand"), a.get("model")) if x) or label
+    type_code = "ITH009" if a["type"] in ("laptop", "desktop", "monitor", "tablet") else "ITH006" if a["type"] == "printer" else "ITH008" if a["type"] == "network" else "ITH999"
+    store_id = actor.get("branch_id") or a.get("branch") or "HO"
+    if not await db.branches.find_one({"branch_id": store_id}, {"_id": 1}):
+        store_id = a.get("branch") if await db.branches.find_one({"branch_id": a.get("branch")}, {"_id": 1}) else "HO"
+    body = TicketCreate(title=f"Damage reported — {label} {a['tag']}", category="it_hardware", type_code=type_code, store_id=store_id, device_id=a["tag"], device_name=f"{label} {item}",
+                        description=f"{desc}\n\nAsset: {a['tag']} · {item}" + (f" · SN {a['serial']}" if a.get("serial") else "") + f"\nHolder: {actor.get('name') or eid} ({eid})\nReported from IT Assets — photo attached. Asset is now marked 'In repair'.",
+                        attachments=[{"name": doc["name"], "type": doc["content_type"], "base64": f"data:{doc['content_type']};base64," + base64.b64encode(data).decode()}])
+    res = await create_ticket(body, created_by=eid)
+    t = res["ticket"]
+    ts = _now()
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
+    l1, l2 = routing.get("level_1") or {}, routing.get("level_2") or {}
+    if t.get("status") == "pending_approval":
+        # damage to company equipment goes straight to IT — no store / HOD approval round-trip
+        upd = {"status": "assigned" if l1.get("employee_id") else "open", "pending_approval_by": None, "pending_approval_by_name": None, "approved_at": datetime.now(timezone.utc), "approved_by": "system", "updated_at": datetime.now(timezone.utc)}
+        if l1.get("employee_id"):
+            upd.update({"assigned_to": l1["employee_id"], "assigned_to_name": l1.get("employee_name") or "", "assigned_at": datetime.now(timezone.utc)})
+        await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": upd})
+        t.update(upd)
+        await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "auto_approved", "old_value": "pending_approval", "new_value": upd["status"], "performed_by": "system",
+                                             "performed_by_name": "Nishka One", "details": "Damage report from IT Assets — sent straight to IT" + (f" ({l1.get('employee_name')})" if l1.get("employee_name") else ""), "created_at": datetime.now(timezone.utc)})
+    ref = {"ticket_id": t["ticket_id"], "ticket_number": t["ticket_number"], "at": ts, "by": _who(actor), "description": desc[:300], "file_id": doc["file_id"]}
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": "in_repair", "damage_ticket": ref, "updated_at": ts},
+                                                             "$push": {"history": _hist(actor, "damage_reported", f"{desc[:200]} — ticket {t['ticket_number']}")}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "asset_linked", "old_value": "", "new_value": a["tag"], "performed_by": eid,
+                                         "performed_by_name": actor.get("name") or "", "details": f"{label} {a['tag']} marked 'In repair' in IT Assets", "created_at": datetime.now(timezone.utc)})
+    it_ids = [x for x in {t.get("assigned_to"), l1.get("employee_id"), l2.get("employee_id")} if x and x != eid]
+    people = await _contacts({"employee_id": {"$in": it_ids}}) if it_ids else []
+    if not people:
+        people = await _contacts({"department": {"$regex": "^IT$", "$options": "i"}})
+    if people:
+        wa = f"🔧 Damage reported · {a['tag']} | {actor.get('name') or eid} reported: {desc[:160]} | {label} {item} — ticket {t['ticket_number']} raised with the photo attached; the asset is now 'In repair'. Open Helpdesk to act."
+        html = _html(f"Damage reported — {a['tag']}", f"{actor.get('name') or eid} reported damage on {label} {item} ({a['tag']}). Ticket {t['ticket_number']} has the photo attached.", [("Damage", desc[:300]), ("Asset", f"{a['tag']} · {item}"), ("Ticket", t["ticket_number"])], "Open ticket", f"{_base_url()}/tickets/{t['ticket_id']}", "#0F766E")
+        proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
+        await _dispatch(kind="asset_damage", pr={"pr_id": None, "number": a["tag"], "branch": a.get("branch") or ""}, people=people, wa_text=wa, subject=f"[Nishka One] Damage reported — {a['tag']} · {t['ticket_number']}", html=html, settings=proc_settings,
+                        notif_title=f"Damage reported · {a['tag']}", notif_type="ticket", ref=("ticket", t["ticket_id"]))
+    out = await get_asset(asset_id, request)
+    out["ticket"] = {"ticket_id": t["ticket_id"], "ticket_number": t["ticket_number"], "assigned_to_name": t.get("assigned_to_name")}
+    return out
 
 
 @router.get("/files/{file_id}")

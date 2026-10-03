@@ -10,6 +10,7 @@ import { api, authedUrl, refreshDownloadToken } from '../../services/api';
 import { Asset, ASSET_TEAL, STATUS_COLORS, TYPE_ICONS, fmtAED, ddmmyyyy, notify, openPdf, apiBase, appOrigin } from '../../components/assets/shared';
 import { PeoplePicker, Person } from '../../components/assets/PeoplePicker';
 import { AssetFilesCard } from '../../components/assets/AssetFilesCard';
+import { DamageReportModal } from '../../components/assets/DamageReportModal';
 
 type Act = 'return' | 'repair' | 'retire' | null;
 const ACT_META: Record<string, { title: string; label: string; color: string; needNote: boolean; hint: string }> = {
@@ -33,6 +34,7 @@ export default function AssetDetail() {
   const [note, setNote] = useState('');
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [scanned, setScanned] = useState(false);
+  const [damage, setDamage] = useState(false);
   const load = useCallback(async () => { try { const r = await api.get(`/assets/${asset_id}`); setA(r.data); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Not found'); } }, [asset_id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -96,6 +98,22 @@ export default function AssetDetail() {
           </TouchableOpacity>
         )}
 
+        {(a as any).damage_ticket && a.status === 'in_repair' && (
+          <TouchableOpacity style={styles.damageBanner} onPress={() => router.push(`/tickets/${(a as any).damage_ticket.ticket_id}` as any)} testID="asset-damage-banner">
+            <Ionicons name="warning" size={18} color="#B45309" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.damageT}>Damage reported — ticket {(a as any).damage_ticket.ticket_number}</Text>
+              <Text style={styles.damageS} numberOfLines={2}>{(a as any).damage_ticket.description} · {ddmmyyyy((a as any).damage_ticket.at)} · IT is on it</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color="#B45309" />
+          </TouchableOpacity>
+        )}
+        {(a as any).can_report_damage && (
+          <TouchableOpacity style={[styles.bigBtn, { backgroundColor: '#B45309' }]} onPress={() => setDamage(true)} disabled={busy} testID="asset-report-damage-btn">
+            <Ionicons name="warning-outline" size={20} color="#fff" /><Text style={styles.bigBtnTxt}>Report damage</Text>
+          </TouchableOpacity>
+        )}
+
         {a.can_manage && (
           <View style={styles.actions}>
             {canHand && <TouchableOpacity style={[styles.actBtn, { backgroundColor: ASSET_TEAL }]} onPress={() => setPick('handover')} disabled={busy} testID="asset-handover-btn"><Ionicons name="hand-right-outline" size={16} color="#fff" /><Text style={styles.actTxt}>{a.status === 'pending_receipt' ? 'Re-assign' : 'Hand over'}</Text></TouchableOpacity>}
@@ -149,6 +167,7 @@ export default function AssetDetail() {
       </ScrollView>
 
       <PeoplePicker visible={!!pick} onClose={() => setPick(null)} onPick={handOver} title={pick === 'transfer' ? `Transfer ${a.tag} to` : 'Hand over to'} />
+      <DamageReportModal asset={a} visible={damage} onClose={() => setDamage(false)} onDone={(n) => { setDamage(false); notify('Reported to IT', `Ticket ${n} raised with your photo — ${a.tag} is now marked In repair.`); load(); }} />
       <Modal visible={!!act} transparent animationType="fade" onRequestClose={() => setAct(null)}>
         <View style={styles.overlay}>
           <View style={styles.modal} testID="asset-action-modal">
@@ -191,6 +210,9 @@ const styles = StyleSheet.create({
   qrHint: { fontSize: 11.5, color: Colors.textSecondary, lineHeight: 16 },
   qrBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: ASSET_TEAL + '66', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   qrBtnTxt: { color: ASSET_TEAL, fontWeight: '700', fontSize: 12 },
+  damageBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12 },
+  damageT: { fontSize: 13, fontWeight: '800', color: '#92400E' },
+  damageS: { fontSize: 11.5, color: '#B45309', marginTop: 2 },
   hist: { paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.border },
   histAction: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, textTransform: 'capitalize' },
   histBy: { fontSize: 12, fontWeight: '500', color: Colors.textSecondary, textTransform: 'none' },
