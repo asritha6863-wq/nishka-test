@@ -1332,7 +1332,7 @@ async def upload_asset_file(asset_id: str, request: Request, file: UploadFile = 
 
 
 @router.post("/{asset_id}/damage")
-async def report_damage(asset_id: str, request: Request, file: UploadFile = File(...), description: str = Form("")):
+async def report_damage(asset_id: str, request: Request, file: Optional[UploadFile] = File(None), description: str = Form("")):
     """pt.311 — the holder (or IT) flags damage with a photo → Helpdesk ticket (IT Hardware, photo attached, asset linked),
     asset goes to 'In repair', IT is notified."""
     import base64
@@ -1340,6 +1340,8 @@ async def report_damage(asset_id: str, request: Request, file: UploadFile = File
     from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
     actor, caps = await _ctx(request)
     a = await _get(asset_id, actor, caps)
+    if file is None or not file.filename:
+        raise HTTPException(status_code=400, detail="Please add a photo of the damage")
     eid = str(actor.get("employee_id"))
     holder = (a.get("assigned_to") or {}).get("employee_id") == eid or ((a.get("pending_handover") or {}).get("to") or {}).get("employee_id") == eid
     if not (holder or caps["manage"]):
