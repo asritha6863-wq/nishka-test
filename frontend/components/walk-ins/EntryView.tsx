@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { WColors, formatTimestamp } from './constants';
 import { liveStyles } from './styles';
@@ -59,6 +59,31 @@ export const EntryView: React.FC<EntryViewProps> = ({
           <Text style={liveStyles.flashText}>{lastEntryFlash} recorded</Text>
         </View>
       ) : null}
+
+      {/* pt.312 — management tools up top (user request): Bulk hourly upload, Assign today's logger, Set target.
+          Managers, store/zonal directors and HO/COO roles; plain staff see nothing here. */}
+      {(isOperational || isManagerLevel || isDirector || isBranchMgmt) && (
+        <View style={toolStyles.row} testID="entry-tools" data-testid="entry-tools">
+          {(isOperational || isManagerLevel || isDirector) && (
+            <TouchableOpacity style={[toolStyles.btn, { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }]} onPress={() => { initHourEntries(); setShowBulkEntry(true); }} testID="btn-bulk-entry" data-testid="btn-bulk-entry">
+              <Ionicons name="grid-outline" size={18} color={WColors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[toolStyles.title, { color: WColors.primary }]}>Bulk entry</Text>
+                <Text style={toolStyles.sub}>Hour-by-hour counts for a full day</Text>
+              </View>
+            </TouchableOpacity>
+          )}
+          {(isBranchMgmt || isOperational) && (
+            <TouchableOpacity style={[toolStyles.btn, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]} onPress={() => { loadTodayLoggers(); setShowAssignLogger(true); }} testID="btn-assign-logger" data-testid="btn-assign-logger">
+              <Ionicons name="person-add-outline" size={18} color="#B45309" />
+              <View style={{ flex: 1 }}>
+                <Text style={[toolStyles.title, { color: '#B45309' }]}>Assign logger</Text>
+                <Text style={toolStyles.sub}>Who logs walk-ins today{todayLoggers?.length ? ` · ${todayLoggers.length} assigned` : ''}</Text>
+              </View>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       <View style={liveStyles.summaryBanner} testID="shift-summary-banner" data-testid="shift-summary-banner">
         <View style={liveStyles.summaryRow}>
@@ -233,20 +258,6 @@ export const EntryView: React.FC<EntryViewProps> = ({
             </View>
           ))}
         </View>
-        {/* Bulk hourly upload: HO/COO (isOperational) and — pt.303, user request —
-            store managers (isManagerLevel). Directors stay analytics-only. */}
-        {(isOperational || isManagerLevel) && (
-          <TouchableOpacity style={[liveStyles.bulkBtn, { marginLeft: 6 }]} onPress={() => { initHourEntries(); setShowBulkEntry(true); }} data-testid="btn-bulk-entry">
-            <Ionicons name="grid-outline" size={14} color={WColors.primary} />
-            <Text style={[liveStyles.bulkBtnText, { fontSize: 10 }]}>Bulk</Text>
-          </TouchableOpacity>
-        )}
-        {isBranchMgmt && (
-          <TouchableOpacity style={[liveStyles.bulkBtn, { backgroundColor: '#FEF3C7', marginLeft: 4 }]} onPress={() => { loadTodayLoggers(); setShowAssignLogger(true); }} data-testid="btn-assign-logger">
-            <Ionicons name="person-add-outline" size={14} color="#B45309" />
-            <Text style={[liveStyles.bulkBtnText, { color: '#B45309', fontSize: 10 }]}>Assign</Text>
-          </TouchableOpacity>
-        )}
       </View>
 
       {!isBasicEmployee && todayLoggers.length > 0 && (
@@ -260,3 +271,10 @@ export const EntryView: React.FC<EntryViewProps> = ({
     </View>
   );
 };
+
+const toolStyles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  btn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
+  title: { fontSize: 13, fontWeight: '800' },
+  sub: { fontSize: 10.5, color: '#64748B', marginTop: 1 },
+});

@@ -307,11 +307,18 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Receipt reminders: `run_receipt_reminders()` in the hourly procurement loop — employee nudge (in-app + WA, no e-mail) at ≥ 48 h then every 48 h; IT alert (hander + helpdesk `it_hardware.level_2` = IT Head, fallback IT dept) at ≥ 5 days then every 5 days; state in `asset.reminders{employee_at, employee_count, it_at, it_count}`, history `reminder_sent` / `it_alerted`. `enrich()` adds `pending_hours`. Manual `POST /api/assets/reminders/run` (manage; forces first nudge) — portal `ita-reminders-run`; rows show 'waiting N days · reminded N× · IT alerted'.
 - Needs Save-to-GitHub → Render redeploy + Expo web build.
 
-## Backlog (P2)
-- Assets: import of the real register (user's Excel, via template — dry-run first); photo compression / thumbnails; damage-ticket → auto "Repair done" when the helpdesk ticket closes.
+## Walk-Ins pt.312 (2026-10-03) — store/zonal directors can log entries · prominent Bulk / Assign buttons — DONE & VERIFIED
+- User question "why don't store director & manager have walk-in entry / bulk options": managers DID have them (tiny chips bottom-right, pt.303 — only visible after an Expo web redeploy); directors were analytics-only by the pt.287 choice. User now chose: directors get full entry rights like managers, scoped to their own store(s); Bulk/Assign moved to a clear button row; COO/superadmin keep any-branch Bulk.
+- Backend `routes/walk_ins.py`: `_deny_director_entry` removed → `_check_entry_scope(employee_id, branch)` on `POST ''`, `/bulk`, `/live-entry` (403 "You can only log walk-ins for your own store(s): …" for branch-restricted roles; full-access/global roles unrestricted); `/walk-outs` already scoped. `GET /branches` `all_branches` now scoped to the user's stores for branch-restricted roles (entry form auto-selects when one store).
+- App `app/walk-ins.tsx`: `showEntry` / `showWalkouts` no longer exclude `isDirector`. `components/walk-ins/EntryView.tsx`: new top row `entry-tools` with **Bulk entry** (`btn-bulk-entry`, operational/manager/director) and **Assign logger** (`btn-assign-logger`, branch mgmt/operational) cards; old bottom chips removed.
+- Verified: pytest `test_iter432…::test_director_entry_scoped_to_own_store` (rewritten for pt.312) PASS; curl 012 → branches [KARAMA], bulk BARSHA 403, bulk KARAMA 201; Expo screenshot as 012: Entry + Walk-Outs tabs, Bulk/Assign row, Bulk modal pre-filled KARAMA. Needs Save-to-GitHub → Render redeploy + Expo web build (managers' Bulk also only reaches production with the web build).
+
 - Procurement: approval-aging nudge to Line Managers (WhatsApp) after 2 working days; IT 'repair vs buy' decision captured on the ticket when handing back.
 - Excel import: finalise employee_id generation for future new joiners; optional one-time migration to backfill official/personal mobile for staff not in this file.
 - Contact-completeness badge on Employee Management list (amber when no Official Mobile).
 - Clear-log filters on web portal; tap-to-expand mobile trend chart.
 - Manual: "most-read this week" strip; callouts on remaining modules.
 - Deploy: pt.217/218/219 need a Render backend redeploy + frontend build to go live.
+
+## Backlog (P2)
+- Assets: import of the real register (user's Excel, via template — dry-run first); photo compression / thumbnails; damage-ticket → auto "Repair done" when the helpdesk ticket closes.

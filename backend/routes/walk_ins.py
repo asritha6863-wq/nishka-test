@@ -13,7 +13,7 @@ from helpers.date_format import fmt_range
 from helpers.branch_scope import normalize_branch
 from helpers.permissions import is_full_access
 from helpers.session_auth import current_actor
-from helpers.walkin_access import walkin_disabled_for, is_director_role, WALKIN_HO_NAMES
+from helpers.walkin_access import walkin_disabled_for, WALKIN_HO_NAMES
 import math
 import os
 import logging
@@ -21,7 +21,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 HO_BLOCKED_MSG = "Walk-In Tracker is not available for Head Office staff"
-DIRECTOR_ENTRY_MSG = "Directors have analytics-only access to Walk-Ins — entries are logged by store staff"
 
 
 async def _block_ho_staff(request: Request):
@@ -30,12 +29,16 @@ async def _block_ho_staff(request: Request):
         raise HTTPException(status_code=403, detail=HO_BLOCKED_MSG)
 
 
-async def _deny_director_entry(employee_id: str, role: Optional[str] = None):
+async def _check_entry_scope(employee_id: str, branch: Optional[str]):
+    """pt.312 — store directors / zonal directors may log entries like managers (user choice, replaces the
+    pt.287 analytics-only rule), but every branch-restricted role is limited to the store(s) they lead."""
+    role, allowed = await get_user_branches(str(employee_id))
     if role is None:
-        u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "role": 1})
-        role = (u or {}).get("role")
-    if is_director_role(role):
-        raise HTTPException(status_code=403, detail=DIRECTOR_ENTRY_MSG)
+        raise HTTPException(404, "User not found")
+    if allowed is None or is_full_access(str(employee_id), role):
+        return
+    if branch and normalize_branch(branch) not in {normalize_branch(b) for b in allowed}:
+        raise HTTPException(status_code=403, detail=f"You can only log walk-ins for your own store(s): {', '.join(sorted(allowed))}")
 
 
 router = APIRouter(prefix="/api/walk-ins", tags=["Walk-Ins"], dependencies=[Depends(_block_ho_staff)])
@@ -558,7 +561,7 @@ async def get_branch_employees_for_assignment(
 @router.post("", status_code=201)
 async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
     """Create or update a walk-in entry for a specific branch/date/hour."""
-    await _deny_director_entry(entered_by)
+    await _check_entry_scope(entered_by, entry.branch)
     doc = entry.dict()
     doc["branch"] = doc["branch"].upper()
     now = datetime.now(timezone.utc).isoformat()
@@ -579,7 +582,7 @@ async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
 @router.post("/bulk", status_code=201)
 async def bulk_create_walk_ins(data: BulkWalkInEntry, entered_by: str = Query(...)):
     """Bulk upsert walk-in entries for a full day at a branch."""
-    await _deny_director_entry(entered_by)
+    await _check_entry_scope(entered_by, data.branch)
     branch = data.branch.upper()
     now = datetime.now(timezone.utc).isoformat()
     ops = []
@@ -648,11 +651,11 @@ async def record_live_entry(entry: LiveWalkInEntry):
     )
     if not user:
         raise HTTPException(404, "Employee not found")
-    await _deny_director_entry(entry.employee_id, user.get("role"))
 
     branch = normalize_branch(entry.branch or user.get("branch_id", ""))
     if not branch:
         raise HTTPException(400, "Branch not determined")
+    await _check_entry_scope(entry.employee_id, branch)
 
     now = datetime.now(timezone.utc)
     # UAE time for date/hour
@@ -2592,6 +2595,9 @@ async def get_walk_in_branches(employee_id: str = Query(...)):
         b["name"].upper() for b in all_branches
         if b.get("name") and b["name"].strip().upper() not in ("HO", "HEAD OFFICE", "HEADOFFICE")
     })
+    if allowed is not None and not is_full_access(employee_id, role):
+        scoped = {normalize_branch(b) for b in allowed}
+        all_branch_names = [b for b in all_branch_names if normalize_branch(b) in scoped] or all_branch_names
 
     return {"data_branches": sorted(branches), "all_branches": all_branch_names}
 
@@ -2923,7 +2929,6 @@ async def create_walk_out(body: WalkOutCreate, employee_id: str = Query(...)):
     )
     if not user:
         raise HTTPException(404, "User not found")
-    await _deny_director_entry(employee_id, user.get("role"))
 
     role, allowed = await get_user_branches(employee_id)
     full = is_full_access(employee_id)

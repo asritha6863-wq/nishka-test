@@ -269,11 +269,11 @@ export default function WalkInsScreen() {
 
   // ─── Tab Definitions ──────────────────────────────────
   // Permission-aware: "add" = Entry tab | "view" = analytics tabs | "update"/"export" = Settings
-  // Directors are analytics-only: no Entry and no Walk-Outs (store staff log those).
   const canSeeAnalytics = hasViewPermission;
-  const showEntry = !isDirector && hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isOperational);
+  // pt.312 — store / zonal directors log entries like managers (user choice; replaces the pt.287 analytics-only rule)
+  const showEntry = hasAddPermission && (isLogger || isBasicEmployee || isManagerLevel || isOperational || isDirector);
   const showSettings = walkInsPerms.length > 0 && (isOperational || ((isDirector || isManagerLevel) && (hasUpdatePermission || hasExportPermission)));
-  const showWalkouts = !isDirector && (hasAddPermission || canSeeAnalytics);
+  const showWalkouts = hasAddPermission || canSeeAnalytics;
   const tabs: {key: ViewMode; label: string; icon: string}[] = [
     ...(showEntry ? [{ key: 'entry' as ViewMode, label: 'Entry', icon: 'keypad-outline' }] : []),
     ...(showWalkouts ? [{ key: 'walkouts' as ViewMode, label: 'Walk-Outs', icon: 'exit-outline' }] : []),
