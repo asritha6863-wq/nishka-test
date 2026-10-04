@@ -152,7 +152,9 @@ async def tick_item(ticket_id: str, item_id: str, body: TickIn, request: Request
     now = _now()
     hit.update({"done": bool(body.done), "done_by": str(actor.get("employee_id")) if body.done else None, "done_by_name": (actor.get("name") or "") if body.done else None,
                 "done_at": now.isoformat() if body.done else None})
-    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"setup_checklist": items, "updated_at": now}})
+    # positional update — two quick ticks must not overwrite each other's work (lost update)
+    await db.tickets.update_one({"ticket_id": ticket_id, "setup_checklist.item_id": item_id}, {"$set": {"setup_checklist.$": hit, "updated_at": now}})
+    items = (await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "setup_checklist": 1}) or {}).get("setup_checklist") or items
     p = progress(items)
     await db.ticket_activity.insert_one(_activity(ticket_id, "checklist_ticked" if body.done else "checklist_unticked", actor,
                                                   f"{'✓' if body.done else '↺'} {hit['label']} — {p['done']}/{p['total']} done"))
