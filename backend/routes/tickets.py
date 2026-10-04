@@ -311,10 +311,24 @@ class TicketComment(BaseModel):
 
 # Generate unique ticket number
 async def generate_ticket_number():
+    """pt.316 — monotonic counter per year (`ticket_counters`), seeded from the highest existing number, never from a
+    document count: deleted tickets must not free their numbers (a re-issued number once collided with a live ticket)."""
     year = datetime.now(timezone.utc).year
-    # Get count of tickets this year
-    count = await db.tickets.count_documents({"ticket_id": {"$regex": f"^TKT-{year}"}})
-    return f"TKT-{year}-{str(count + 1).zfill(5)}"
+    key = f"TKT-{year}"
+    if not await db.ticket_counters.find_one({"key": key}, {"_id": 1}):
+        top = 0
+        async for t in db.tickets.find({"ticket_id": {"$regex": f"^{key}-\\d+$"}}, {"_id": 0, "ticket_id": 1}):
+            try:
+                top = max(top, int(t["ticket_id"].rsplit("-", 1)[1]))
+            except ValueError:
+                pass
+        await db.ticket_counters.update_one({"key": key}, {"$setOnInsert": {"key": key, "seq": top}}, upsert=True)
+    for _ in range(50):
+        doc = await db.ticket_counters.find_one_and_update({"key": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=True)
+        number = f"{key}-{str(int(doc['seq'])).zfill(5)}"
+        if not await db.tickets.find_one({"ticket_id": number}, {"_id": 1}):
+            return number
+    raise HTTPException(status_code=500, detail="Could not allocate a ticket number")
 
 @router.get("/ticket-categories")
 async def get_ticket_categories():
@@ -1576,6 +1590,9 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
             "is_read": False,
             "created_at": now
         })
+    else:
+        from routes.assets import close_repair_for_ticket  # pt.315 — damage-reported asset goes back to Assigned
+        await close_repair_for_ticket(ticket_id, resolved_by, engineer.get("name", resolved_by) if engineer else resolved_by, "resolved")
     
     return {"success": True, "message": "Ticket sent for store confirmation" if require_confirmation else "Ticket resolved"}
 
@@ -1637,6 +1654,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "is_read": False,
             "created_at": now
         })
+    from routes.assets import close_repair_for_ticket  # pt.315 — damage-reported asset goes back to Assigned
+    await close_repair_for_ticket(ticket_id, confirmed_by, confirmer.get("name", confirmed_by) if confirmer else confirmed_by, "closed")
     
     return {"success": True, "message": "Issue confirmed as resolved. Ticket closed."}
 

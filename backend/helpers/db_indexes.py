@@ -121,6 +121,12 @@ async def ensure_ticket_indexes(db) -> None:
             await coll.create_index(keys)
         except Exception as exc:
             logger.warning("[ensure-index] tickets %s failed: %s", keys, exc)
+    # pt.316 — ticket numbers must be unique: a count-based generator once re-issued an existing number and a QA
+    # cleanup deleted the real ticket with it. The unique index makes any duplicate insert fail loudly.
+    try:
+        await coll.create_index([("ticket_id", 1)], unique=True, name="uniq_ticket_id")
+    except Exception as exc:
+        logger.warning("[ensure-index] tickets uniq_ticket_id failed (duplicates present?): %s", exc)
 
 
 async def ensure_all_indexes(db) -> None:

@@ -256,14 +256,40 @@ export default function WalkInsScreen() {
 
   const initHourEntries = () => { const h: {hour: number; walkIns: string; conversions: string}[] = []; for (let i = 9; i <= 22; i++) h.push({ hour: i, walkIns: '', conversions: '' }); setHourEntries(h); };
 
+  // pt.315 — Bulk Entry Guard: what already exists for this store/day (live keypad hours are protected)
+  const [bulkPreview, setBulkPreview] = useState<any>(null);
+  useEffect(() => {
+    if (!showBulkEntry || !entryBranch || !entryDate) { setBulkPreview(null); return; }
+    let on = true;
+    api.get(`/walk-ins/bulk/preview?branch=${encodeURIComponent(entryBranch)}&date=${entryDate}&entered_by=${user?.employee_id}`).then((r) => { if (on) setBulkPreview(r.data); }).catch(() => { if (on) setBulkPreview(null); });
+    return () => { on = false; };
+  }, [showBulkEntry, entryBranch, entryDate, user?.employee_id]);
+
+  const confirmAsync = (title: string, msg: string, okLabel = 'Overwrite') => new Promise<boolean>((res) => {
+    if (Platform.OS === 'web') { res(window.confirm(`${title}\n\n${msg}`)); return; }
+    Alert.alert(title, msg, [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: okLabel, style: 'destructive', onPress: () => res(true) }]);
+  });
+
   const saveBulkEntries = async () => {
     if (!entryBranch) { Alert.alert('Error', 'Select a branch'); return; } setSaving(true);
     try {
       const entries = hourEntries.filter(e => e.walkIns && parseInt(e.walkIns) > 0).map(e => ({ hour_slot: e.hour, walk_in_count: parseInt(e.walkIns) || 0, conversion_count: parseInt(e.conversions) || 0 }));
       if (!entries.length) { Alert.alert('Error', 'Enter at least one walk-in count'); setSaving(false); return; }
-      await api.post(`/walk-ins/bulk?entered_by=${user?.employee_id}`, { branch: entryBranch, date: entryDate, entries });
-      Alert.alert('Saved', `${entries.length} entries recorded for ${entryBranch}`); initHourEntries(); setShowBulkEntry(false);
-    } catch (e: any) { Alert.alert('Error', e.message || 'Failed to save'); }
+      const post = (force: boolean) => api.post(`/walk-ins/bulk?entered_by=${user?.employee_id}`, { branch: entryBranch, date: entryDate, entries, force });
+      let r;
+      try { r = await post(false); }
+      catch (e: any) {
+        const d = e?.response?.data?.detail;
+        if (e?.response?.status === 409 && d?.code === 'live_counts_exist') {
+          const lines = (d.clashes || []).map((c: any) => `• ${c.label}: live ${c.live_customers} people in ${c.live_groups} group(s)${c.loggers?.length ? ` by ${c.loggers.join(', ')}` : ''} → will become ${c.new_count}`).join('\n');
+          const ok = await confirmAsync('Live counts already logged', `${d.message}\n\n${lines}\n\nThe keypad entries stay in the log, but the hourly totals will be replaced by your bulk numbers.`);
+          if (!ok) { setSaving(false); return; }
+          r = await post(true);
+        } else { throw e; }
+      }
+      const ow = r?.data?.overwritten_live_hours || [];
+      Alert.alert('Saved', `${entries.length} entries recorded for ${entryBranch}${ow.length ? ` · ${ow.length} live hour(s) overwritten` : ''}`); initHourEntries(); setShowBulkEntry(false);
+    } catch (e: any) { const d = e?.response?.data?.detail; Alert.alert('Error', (typeof d === 'string' ? d : d?.message) || e.message || 'Failed to save'); }
     setSaving(false);
   };
 
@@ -382,7 +408,7 @@ export default function WalkInsScreen() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      <BulkEntryModal visible={showBulkEntry} onClose={() => setShowBulkEntry(false)} entryBranch={entryBranch} entryDate={entryDate} setEntryDate={setEntryDate} hourEntries={hourEntries} setHourEntries={setHourEntries} onSave={saveBulkEntries} saving={saving} onBranchPick={() => setShowBranchPicker(true)} />
+      <BulkEntryModal visible={showBulkEntry} onClose={() => setShowBulkEntry(false)} entryBranch={entryBranch} entryDate={entryDate} setEntryDate={setEntryDate} hourEntries={hourEntries} setHourEntries={setHourEntries} onSave={saveBulkEntries} saving={saving} onBranchPick={() => setShowBranchPicker(true)} preview={bulkPreview} />
       <BranchPickerModal visible={showBranchPicker} onClose={() => setShowBranchPicker(false)} branches={branches} onSelect={(b) => { setEntryBranch(b); setShowBranchPicker(false); }} />
       <BranchPickerModal visible={showFilterBranch} onClose={() => setShowFilterBranch(false)} branches={branches} onSelect={(b) => { setFilterBranch(b); setShowFilterBranch(false); }} showAllOption />
       <AssignLoggerModal visible={showAssignLogger} onClose={() => setShowAssignLogger(false)} todayLoggers={todayLoggers} branchEmployees={branchEmployees} selectedLoggers={selectedLoggers} setSelectedLoggers={setSelectedLoggers} onAssign={assignLoggers} />

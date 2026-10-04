@@ -26,6 +26,7 @@ from helpers.pdf_table import generate_table_pdf
 from routes import procurement_alerts as alerts  # pt.276 — approval notifications + aging
 from routes import procurement_catalog as catalog  # pt.283 — categories, catalogue chips, attachments
 from routes import procurement_budget as budget  # pt.285 — monthly budgets per category + over-budget check
+from routes import procurement_setup as setup  # pt.316 — IT setup tickets raised from approved IT purchases
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -70,6 +71,8 @@ DEFAULT_SETTINGS = {
     "purchase_finance_stage": False,
     "skip_store_head_ho": True,
     "admin_inbox_own_only": True,
+    # pt.316 — an approved IT & Electronics purchase opens a Helpdesk setup ticket for IT (user IDs / device setup)
+    "auto_setup_tickets": True,
 }
 STAGE_ORDERS = ("budget_operations_finance", "budget_finance_operations")
 COO_ROLES = {"coo", "chairman", "md"}
@@ -278,6 +281,7 @@ async def _line_manager_ids(requester_id: str) -> list:
 async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "") -> None:
     """pt.305 — mirror the request's progress onto the Helpdesk ticket it was raised from
     (ticket.linked_pr + activity row; delivered → ticket closed; rejected/cancelled → back to IT)."""
+    await setup.mirror(pr, event, actor, note)  # pt.316 — setup tickets raised FROM this request follow it too
     tid = pr.get("ticket_id")
     if not tid:
         return
@@ -394,6 +398,7 @@ class SettingsUpdate(BaseModel):
     purchase_finance_stage: Optional[bool] = None
     skip_store_head_ho: Optional[bool] = None
     admin_inbox_own_only: Optional[bool] = None
+    auto_setup_tickets: Optional[bool] = None  # pt.316
 
 
 class SupplierIn(BaseModel):
@@ -553,7 +558,7 @@ async def me(request: Request):
         "employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"),
         "branch_id": actor.get("branch_id"), "department": actor.get("department"),
         "assigned_branches": actor.get("assigned_branches") or [], "headed_branches": actor.get("headed_branches") or [], "caps": caps,
-        "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only")},
+        "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in _type_stages("purchase", settings, with_category=False)],
         # pt.283/313 — chain preview per request type (optional steps appear only when the category has a validator / owner, the total is above the MD threshold…)
         "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager", "pending_tech_validation", "pending_md", "pending_store_head")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True, with_validation=True, est_total=(_r2(settings.get("md_threshold")) or 0) + 1)] for t in REQUEST_TYPES},
@@ -1220,6 +1225,7 @@ async def get_requisition(pr_id: str, request: Request):
     pr["tech_validators"] = await db.users.find({"employee_id": {"$in": pr.get("tech_validator_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("tech_validator_ids") else []
     # pt.314 — who the current step is waiting on (shown on the request; admins see it next to 'Approve on behalf')
     pr["waiting_on"] = [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in await alerts.stage_approvers(pr["status"], settings, pr)][:6] if pr["status"] in PR_STAGES else []
+    await setup.enrich(pr, actor, caps)  # pt.316 — setup tickets (live status) + can_raise
     pr.update(alerts.aging_info(pr, settings))
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     if pr.get("po_id"):
@@ -1374,6 +1380,7 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     elif nxt == "issued":
         alerts.kick(alerts.notify_requester(fresh, "issued", actor, settings, note or ""))
     else:
+        await setup.auto_on_approved(fresh, actor, settings)  # pt.316 — IT purchase approved → Helpdesk setup ticket for IT
         alerts.kick(alerts.notify_requester(fresh, "approved_final", actor, settings, note or ""))
         alerts.kick(alerts.notify_ready_for_po(fresh, actor, settings))
 
@@ -2400,6 +2407,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
                 "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
                 "last_note": last.get("note") if last.get("action") in ("returned", "rejected") else "",
                 "ticket_number": pr.get("ticket_number"), "ticket_id": pr.get("ticket_id"),  # pt.307 — raised from Helpdesk → "Hand back to IT"
+                "setup_tickets": [{k: r.get(k) for k in ("ticket_id", "ticket_number", "kind_label")} for r in (pr.get("setup_tickets") or [])],  # pt.316
                 "steps": _pr_steps(pr, settings), "is_aging": ag["is_aging"], "aging_days": ag["aging_days"]}
     # pt.276 — store managers & procurement … pt.306 — plus store heads and Category Heads (e.g. the IT head). Plain staff
     # don't raise requests here: their hardware/software needs come through Helpdesk and IT hands them over.

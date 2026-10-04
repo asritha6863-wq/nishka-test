@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
 import { Lifecycle } from '../components/Lifecycle';
+import { SetupTickets } from '../components/SetupTickets';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -14,6 +15,7 @@ const NOTIF_LABEL = {
   requester_goods_received: 'Requester told: goods received', requester_bill_cleared: 'Requester told: bill cleared', goods_received_finance: 'Accounts told: goods received',
   invoice_for_accounts: 'Accounts told: invoice submitted', bill_cleared_procurement: 'Procurement told: bill cleared',
   aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
+  setup_ticket: 'IT told: setup ticket raised',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
 
@@ -156,6 +158,7 @@ export default function RequisitionDetail() {
           </Card>
 
           {showLifecycle && <Lifecycle pr={pr} onDone={reload} onOpenPo={(poId) => nav(`/purchase-orders/${poId}`)} />}
+          <SetupTickets pr={pr} onDone={reload} />
 
           <Card title={`Attachments · ${(pr.attachments || []).length}`} className="rise rise-1" testId="pr-attachments">
             {!(pr.attachments || []).length ? <div className="text-[13px] text-ink/50">{isBill ? 'No bill attached yet — use Attach to add the PDF or photo.' : 'No files attached.'}</div> : (

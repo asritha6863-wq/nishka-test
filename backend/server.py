@@ -169,6 +169,8 @@ app.include_router(procurement_billscan.router)
 from routes import procurement_budget, procurement_recurring  # pt.285 — category budgets, recurring bills
 app.include_router(procurement_budget.router)
 app.include_router(procurement_recurring.router)
+from routes import procurement_setup  # pt.316 — IT setup tickets from approved IT purchases
+app.include_router(procurement_setup.router)
 from routes import procurement_statements  # pt.286 — supplier statements PDF
 app.include_router(procurement_statements.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts

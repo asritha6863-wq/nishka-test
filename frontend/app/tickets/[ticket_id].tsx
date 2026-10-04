@@ -108,6 +108,7 @@ interface Ticket {
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
+  setup_for_pr?: { pr_id: string; number: string; kind: string; kind_label: string; auto: boolean } | null;
   hardware_decision?: { decision: string; label: string; note?: string; by_name?: string; at?: string } | null;
   linked_asset?: { asset_id: string; tag: string; type_label: string } | null;
   attachments?: Array<{
@@ -780,21 +781,26 @@ export default function TicketDetailPage() {
               </View>
             )}
 
-            {/* pt.306 — Linked Purchase Request (read-only mirror; Procurement acts in its own module) */}
+            {/* pt.306 — Linked Purchase Request (read-only mirror; Procurement acts in its own module) · pt.316 — setup tickets raised FROM a purchase */}
             {ticket.linked_pr && (
               <View style={styles.section} testID="ticket-linked-pr">
-                <Text style={styles.sectionTitle}>Purchase Request</Text>
+                <Text style={styles.sectionTitle}>{ticket.setup_for_pr ? 'IT setup for purchase' : 'Purchase Request'}</Text>
                 <View style={styles.linkedPrCard}>
                   <View style={styles.linkedPrTop}>
-                    <Ionicons name="cart-outline" size={18} color="#0F766E" />
+                    <Ionicons name={ticket.setup_for_pr ? 'construct-outline' : 'cart-outline'} size={18} color="#0F766E" />
                     <Text style={styles.linkedPrNumber} testID="ticket-linked-pr-number">{ticket.linked_pr.number}</Text>
                     {!!ticket.linked_pr.est_total && <Text style={styles.linkedPrAmt}>AED {Number(ticket.linked_pr.est_total).toLocaleString('en-AE', { maximumFractionDigits: 0 })}</Text>}
                   </View>
+                  {!!ticket.setup_for_pr && <Text style={styles.linkedPrStatus} testID="ticket-setup-kind">{ticket.setup_for_pr.kind_label}{ticket.setup_for_pr.auto ? ' · raised automatically on approval' : ''}</Text>}
                   <Text style={styles.linkedPrStatus} testID="ticket-linked-pr-status">{ticket.linked_pr.status_label}</Text>
                   {!!ticket.linked_pr.po_number && <Text style={styles.linkedPrMeta}>PO {ticket.linked_pr.po_number}</Text>}
                   {!!ticket.linked_pr.note && <Text style={styles.linkedPrNote} testID="ticket-linked-pr-note">“{ticket.linked_pr.note}”</Text>}
-                  <Text style={styles.linkedPrMeta}>
-                    {ticket.status === 'closed' ? 'Delivered — this ticket is closed.'
+                  <Text style={styles.linkedPrMeta} testID="ticket-linked-pr-hint">
+                    {ticket.setup_for_pr
+                      ? (['resolved', 'closed'].includes(ticket.status) ? 'Setup done — this ticket is closed.'
+                        : ticket.linked_pr.status === 'approved' || ticket.linked_pr.status === 'po_created' ? 'The purchase is approved — software access can be prepared now; devices are set up once they arrive (you will be told here).'
+                        : 'The item is in — complete the setup / hand-over and resolve this ticket.')
+                      : ticket.status === 'closed' ? 'Delivered — this ticket is closed.'
                       : ['cancelled', 'rejected'].includes(ticket.linked_pr.status) ? 'Back with IT — resolve it here, or send to Procurement again if a purchase is still needed.'
                       : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
                   </Text>

@@ -11,6 +11,7 @@ interface Row {
   priority?: string; needed_by?: string | null; updated_at?: string; requested_by?: string; is_mine: boolean; last_note?: string; steps: Step[];
   request_type?: string; type_label?: string; category_name?: string; attachments_count?: number; over_budget?: boolean;
   is_aging?: boolean; aging_days?: number;
+  setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
 }
 interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string; ticket_number?: string | null; ticket_id?: string | null }
 interface Summary {
@@ -199,6 +200,16 @@ export function MyRequisitionsCard() {
             {!!r.is_aging && <View style={styles.agingPill} testID={`my-pr-aging-${r.number}`}><Ionicons name="hourglass-outline" size={10} color="#92400E" /><Text style={styles.agingTxt}>{r.aging_days} working days</Text></View>}
             {!!r.needed_by && <Text style={styles.meta}>needed by {ddmmyyyy(r.needed_by)}</Text>}
           </View>
+          {!!r.setup_tickets?.length && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }} testID={`my-pr-setup-${r.number}`}>
+              {r.setup_tickets.map((t) => (
+                <TouchableOpacity key={t.ticket_id} onPress={() => router.push(`/tickets/${t.ticket_id}` as any)} style={{ backgroundColor: '#0F766E15', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexDirection: 'row', alignItems: 'center', gap: 4 }} testID={`my-pr-setup-ticket-${t.ticket_number}`}>
+                  <Ionicons name="construct-outline" size={10} color="#0F766E" />
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#0F766E' }}>IT setup · {t.ticket_number}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
           <Chain steps={r.steps} id={r.number} />
           {!!r.last_note && <Text style={styles.note} numberOfLines={2}>“{r.last_note}”</Text>}
         </TouchableOpacity>

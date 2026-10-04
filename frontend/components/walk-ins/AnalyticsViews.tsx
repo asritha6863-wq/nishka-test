@@ -123,6 +123,20 @@ export const DailyView: React.FC<{ data: any; onSetStoreTarget?: (branch: string
                     {(st.bills_untracked || 0) > 0 ? <Text style={{ color: '#3B82F6', fontWeight: '700' }}> · +{st.bills_untracked} untracked</Text> : null}
                   </Text>
                 ) : null}
+                {Array.isArray(st.loggers) && st.loggers.length > 0 ? (
+                  <Text style={{ fontSize: 11, color: WColors.textLight, marginBottom: 3 }} numberOfLines={2} testID={`store-loggers-${st.branch}`} data-testid={`store-loggers-${st.branch}`}>
+                    <Text style={{ fontWeight: '700' }}>Logged by </Text>
+                    {st.loggers.map((l: any, i: number) => (
+                      <Text key={`${l.employee_id}-${l.source}`}>
+                        {i > 0 ? ', ' : ''}
+                        <Text style={{ fontWeight: '600', color: WColors.text }}>{String(l.name || l.employee_id).split(' ').slice(0, 2).join(' ')}</Text>
+                        <Text style={{ color: l.source === 'bulk' ? '#B45309' : '#2563EB' }}>{l.source === 'bulk' ? ` (bulk · ${l.hours} hr${l.hours === 1 ? '' : 's'} · ${l.customers}${l.overwrote_live ? ' · overwrote live' : ''})` : ` (keypad · ${l.groups} grp · ${l.customers})`}</Text>
+                      </Text>
+                    ))}
+                  </Text>
+                ) : (st.walk_ins || 0) > 0 ? (
+                  <Text style={{ fontSize: 11, color: WColors.textLight, marginBottom: 3 }} testID={`store-loggers-${st.branch}`} data-testid={`store-loggers-${st.branch}`}>Logged by — (no logger recorded)</Text>
+                ) : null}
                 {data.is_today ? (
                   <>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>

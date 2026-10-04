@@ -56,6 +56,7 @@ class BulkWalkInEntry(BaseModel):
     branch: str
     date: str  # YYYY-MM-DD
     entries: List[dict]  # [{hour_slot, walk_in_count, conversion_count}]
+    force: bool = False  # pt.315 — overwrite hours that already carry live keypad counts
 
 class LiveWalkInEntry(BaseModel):
     employee_id: str
@@ -572,11 +573,49 @@ async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
             "walk_in_count": doc["walk_in_count"],
             "conversion_count": doc["conversion_count"],
             "entered_by": entered_by,
+            "source": "manual",
             "updated_at": now,
         }, "$setOnInsert": {"created_at": now}},
         upsert=True
     )
     return {"message": "Walk-in recorded", "upserted": result.upserted_id is not None}
+
+
+async def _live_hours(branch: str, date: str) -> dict:
+    """pt.315 — hours of this branch/date that already carry live keypad counts: {hour: {groups, customers, loggers[]}}."""
+    rows = await db.walk_in_live_entries.aggregate([
+        {"$match": {"branch": branch, "date": date}},
+        {"$group": {"_id": {"h": "$hour_slot", "e": "$employee_id", "n": "$employee_name"}, "groups": {"$sum": 1}, "customers": {"$sum": "$group_size"}}},
+    ]).to_list(500)
+    out: dict = {}
+    for r in rows:
+        h = int(r["_id"]["h"])
+        slot = out.setdefault(h, {"hour_slot": h, "groups": 0, "customers": 0, "loggers": []})
+        slot["groups"] += r["groups"]
+        slot["customers"] += r["customers"]
+        slot["loggers"].append({"employee_id": r["_id"]["e"], "name": r["_id"]["n"], "groups": r["groups"], "customers": r["customers"]})
+    return out
+
+
+@router.get("/bulk/preview")
+async def bulk_preview(branch: str = Query(...), date: str = Query(...), entered_by: str = Query(...)):
+    """pt.315 — Bulk Entry Guard: what already exists for this store/day, hour by hour, so the app can warn
+    before a Bulk entry overwrites hours that carry live keypad counts."""
+    br = branch.upper()
+    await _check_entry_scope(entered_by, br)
+    live = await _live_hours(br, date)
+    existing = {int(r["hour_slot"]): r for r in await db.walk_ins.find({"branch": br, "date": date}, {"_id": 0}).to_list(48)}
+    ids = {str(r.get("entered_by")) for r in existing.values() if r.get("entered_by")}
+    names = {u["employee_id"]: u.get("name") async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1})} if ids else {}
+    hours = []
+    for h in sorted(set(existing) | set(live)):
+        e = existing.get(h) or {}
+        lv = live.get(h)
+        hours.append({"hour_slot": h, "label": f"{h:02d}:00", "walk_in_count": int(e.get("walk_in_count") or 0), "conversion_count": int(e.get("conversion_count") or 0),
+                      "entered_by": e.get("entered_by"), "entered_by_name": names.get(str(e.get("entered_by") or "")), "updated_at": e.get("updated_at"),
+                      "source": "keypad" if lv else (e.get("source") or "bulk"), "live_groups": (lv or {}).get("groups", 0), "live_customers": (lv or {}).get("customers", 0), "live_loggers": (lv or {}).get("loggers", [])})
+    return {"branch": br, "date": date, "hours": hours, "live_hours": sorted(live), "has_live": bool(live),
+            "live_total_groups": sum(v["groups"] for v in live.values()), "live_total_customers": sum(v["customers"] for v in live.values())}
 
 
 @router.post("/bulk", status_code=201)
@@ -585,6 +624,17 @@ async def bulk_create_walk_ins(data: BulkWalkInEntry, entered_by: str = Query(..
     await _check_entry_scope(entered_by, data.branch)
     branch = data.branch.upper()
     now = datetime.now(timezone.utc).isoformat()
+    # pt.315 — Bulk Entry Guard: refuse to overwrite hours that already carry live keypad counts unless force=true
+    live = await _live_hours(branch, data.date)
+    clashes = []
+    for e in data.entries:
+        h = int(e.get("hour_slot", 0))
+        lv = live.get(h)
+        if lv and int(e.get("walk_in_count", 0)) != lv["customers"]:
+            clashes.append({"hour_slot": h, "label": f"{h:02d}:00", "live_groups": lv["groups"], "live_customers": lv["customers"], "new_count": int(e.get("walk_in_count", 0)),
+                            "loggers": sorted({x["name"] or x["employee_id"] for x in lv["loggers"]})})
+    if clashes and not data.force:
+        raise HTTPException(status_code=409, detail={"code": "live_counts_exist", "message": f"{len(clashes)} hour(s) already have live keypad counts for {branch} on {data.date}. Confirm to overwrite them.", "clashes": clashes})
     ops = []
     from pymongo import UpdateOne
     for e in data.entries:
@@ -595,13 +645,15 @@ async def bulk_create_walk_ins(data: BulkWalkInEntry, entered_by: str = Query(..
                 "walk_in_count": int(e.get("walk_in_count", 0)),
                 "conversion_count": int(e.get("conversion_count", 0)),
                 "entered_by": entered_by,
+                "source": "bulk",
                 "updated_at": now,
+                **({"overwrote_live": {"at": now, "by": entered_by, "live_groups": live[hour]["groups"], "live_customers": live[hour]["customers"]}} if hour in live and any(c["hour_slot"] == hour for c in clashes) else {}),
             }, "$setOnInsert": {"created_at": now}},
             upsert=True
         ))
     if ops:
         result = await db.walk_ins.bulk_write(ops)
-        return {"message": f"Saved {len(ops)} entries", "modified": result.modified_count, "upserted": result.upserted_count}
+        return {"message": f"Saved {len(ops)} entries", "modified": result.modified_count, "upserted": result.upserted_count, "overwritten_live_hours": [c["hour_slot"] for c in clashes]}
     return {"message": "No entries provided"}
 
 
@@ -696,7 +748,7 @@ async def record_live_entry(entry: LiveWalkInEntry):
                 "conversion_count": conversion_inc,
             },
             "$set": {"updated_at": now.isoformat()},
-            "$setOnInsert": {"created_at": now.isoformat(), "entered_by": entry.employee_id},
+            "$setOnInsert": {"created_at": now.isoformat(), "entered_by": entry.employee_id, "source": "keypad"},
         },
         upsert=True,
     )
@@ -2151,6 +2203,37 @@ async def daily_analytics(
     tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in tdocs
             if t["branch"].upper() not in WALKIN_HO_NAMES}
 
+    # pt.315 — Director Entry Log: who logged each store's walk-ins that day (keypad loggers from the live
+    # entries + bulk / manual entries from the hourly rows that carry no live counts)
+    kp = await db.walk_in_live_entries.aggregate([
+        {"$match": {**({"branch": sb_match["branch"]} if "branch" in sb_match else {}), "date": date}},
+        {"$group": {"_id": {"b": "$branch", "e": "$employee_id", "n": "$employee_name"}, "groups": {"$sum": 1}, "customers": {"$sum": "$group_size"}, "hours": {"$addToSet": "$hour_slot"}}},
+        {"$sort": {"customers": -1}},
+    ]).to_list(500)
+    live_hours_by_store: dict = {}
+    loggers_by_store: dict = {}
+    for r in kp:
+        b = r["_id"]["b"]
+        live_hours_by_store.setdefault(b, set()).update(int(h) for h in r["hours"])
+        loggers_by_store.setdefault(b, []).append({"employee_id": r["_id"]["e"], "name": r["_id"]["n"], "source": "keypad", "groups": r["groups"], "customers": r["customers"], "hours": len(r["hours"])})
+    bulk_rows = await db.walk_ins.find({**sb_match, "entered_by": {"$nin": [None, ""]}}, {"_id": 0, "branch": 1, "hour_slot": 1, "walk_in_count": 1, "entered_by": 1, "source": 1, "updated_at": 1, "overwrote_live": 1}).to_list(2000)
+    bulk_ids = {str(r["entered_by"]) for r in bulk_rows}
+    bulk_names = {u["employee_id"]: u.get("name") async for u in db.users.find({"employee_id": {"$in": list(bulk_ids)}}, {"_id": 0, "employee_id": 1, "name": 1})} if bulk_ids else {}
+    bulk_agg: dict = {}
+    for r in bulk_rows:
+        b = r["branch"]
+        is_bulk = r.get("source") in ("bulk", "manual") or (r.get("source") is None and int(r.get("hour_slot", -1)) not in live_hours_by_store.get(b, set()))
+        if not is_bulk:
+            continue
+        k = (b, str(r["entered_by"]))
+        slot = bulk_agg.setdefault(k, {"employee_id": str(r["entered_by"]), "name": bulk_names.get(str(r["entered_by"])) or str(r["entered_by"]), "source": "bulk", "groups": 0, "customers": 0, "hours": 0, "overwrote_live": 0, "last_at": None})
+        slot["hours"] += 1
+        slot["customers"] += int(r.get("walk_in_count") or 0)
+        slot["overwrote_live"] += 1 if r.get("overwrote_live") else 0
+        slot["last_at"] = max(slot["last_at"] or "", str(r.get("updated_at") or ""))
+    for (b, _), v in bulk_agg.items():
+        loggers_by_store.setdefault(b, []).append(v)
+
     store_breakdown = []
     _op_roles_t = {"coo", "md", "chairman", "superadmin", "hr"}
     _mgmt_roles_t = {"manager", "hod", "director", "cluster_director", "zonal_director"}
@@ -2184,6 +2267,8 @@ async def daily_analytics(
             "prev_walk_ins": prev,
             "trend_pct": trend_pct,
             "can_set_target": can_set,
+            "loggers": loggers_by_store.get(bn, []),  # pt.315 — who logged this store's walk-ins (keypad / bulk)
+            "entry_sources": {"keypad": sum(1 for x in loggers_by_store.get(bn, []) if x["source"] == "keypad"), "bulk": sum(1 for x in loggers_by_store.get(bn, []) if x["source"] == "bulk")},
             **_bill_fields(_by_store.get(bn), bills_pending),
         })
     store_breakdown.sort(key=lambda x: (-x["walk_ins"], x["branch"]))

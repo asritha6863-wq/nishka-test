@@ -1232,6 +1232,26 @@ async def return_asset(asset_id: str, body: NoteIn, request: Request):
     return await get_asset(asset_id, request)
 
 
+async def close_repair_for_ticket(ticket_id: str, actor_id: str, actor_name: str, how: str) -> Optional[dict]:
+    """pt.315 — Repair auto-close: when the Helpdesk ticket raised by a damage report is resolved / closed,
+    the asset goes back to Assigned (or In stock) by itself and the holder is told."""
+    a = await db.it_assets.find_one({"status": "in_repair", "damage_ticket.ticket_id": ticket_id}, {"_id": 0})
+    if not a:
+        return None
+    back = "assigned" if a.get("assigned_to") else "in_stock"
+    ts = _now()
+    tn = (a.get("damage_ticket") or {}).get("ticket_number") or ticket_id
+    actor = {"employee_id": actor_id or "system", "name": actor_name or "Nishka One"}
+    await db.it_assets.update_one({"asset_id": a["asset_id"]}, {"$set": {"status": back, "damage_ticket": None, "last_repair": {"ticket_id": ticket_id, "ticket_number": tn, "closed_at": ts, "by": _who(actor)}, "updated_at": ts},
+                                                                 "$push": {"history": _hist(actor, "repair_done", f"Ticket {tn} {how} — back to {'assigned' if back == 'assigned' else 'stock'} automatically")}})
+    holder = (a.get("assigned_to") or {}).get("employee_id") if isinstance(a.get("assigned_to"), dict) else a.get("assigned_to")
+    if holder:
+        await _notify(str(holder), f"Repair done · {a['tag']}", f"Ticket {tn} is {how}. {a.get('item') or a.get('type') or 'Your asset'} {a['tag']} is back on your name as Assigned.", a["asset_id"])
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "asset_repair_closed", "old_value": "in_repair", "new_value": back, "performed_by": "system",
+                                         "performed_by_name": "Nishka One", "details": f"IT Assets: {a['tag']} back to '{back.replace('_', ' ')}' automatically", "created_at": datetime.now(timezone.utc)})
+    return {"asset_id": a["asset_id"], "tag": a["tag"], "status": back}
+
+
 @router.post("/{asset_id}/repair")
 async def repair_asset(asset_id: str, body: NoteIn, request: Request):
     actor, caps = await _ctx(request)
