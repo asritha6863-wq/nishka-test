@@ -22,6 +22,9 @@ import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
 import { ticketAPI, api, authedUrl } from '../../services/api';
 import { TicketAssetsCard } from '../../components/assets/TicketAssetsCard';
+import { SetupChecklist } from '../../components/tickets/SetupChecklist';
+import { SetupHandover } from '../../components/tickets/SetupHandover';
+import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -109,6 +112,8 @@ interface Ticket {
   store_rating?: number;
   linked_pr?: LinkedPR | null;
   setup_for_pr?: { pr_id: string; number: string; kind: string; kind_label: string; auto: boolean } | null;
+  setup_checklist?: { item_id: string; label: string; done: boolean; done_by?: string | null; done_by_name?: string | null; done_at?: string | null }[];
+  handover_meta?: any;
   hardware_decision?: { decision: string; label: string; note?: string; by_name?: string; at?: string } | null;
   linked_asset?: { asset_id: string; tag: string; type_label: string } | null;
   attachments?: Array<{
@@ -536,8 +541,8 @@ export default function TicketDetailPage() {
       );
     }
     
-    // Resolve button for engineer working on ticket
-    if (['in_progress', 'waiting_user', 'assigned'].includes(ticket.status) && canResolve) {
+    // Resolve button for engineer working on ticket (pt.317 — setup tickets resolve through the sealed hand-over panel instead)
+    if (['in_progress', 'waiting_user', 'assigned'].includes(ticket.status) && canResolve && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
           key="resolve"
@@ -569,8 +574,8 @@ export default function TicketDetailPage() {
       );
     }
     
-    // Confirm button for creator when resolved
-    if (ticket.status === 'resolved' && canConfirm) {
+    // Confirm button for creator when resolved (setup tickets: Confirm receipt lives in the hand-over card)
+    if (ticket.status === 'resolved' && canConfirm && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
           key="confirm"
@@ -585,8 +590,8 @@ export default function TicketDetailPage() {
       );
     }
     
-    // Store Confirmation buttons when pending_confirmation
-    if (ticket.status === 'pending_confirmation' && ticket.created_by === user.employee_id) {
+    // Store Confirmation buttons when pending_confirmation (setup tickets: Confirm receipt lives in the hand-over card)
+    if (ticket.status === 'pending_confirmation' && ticket.created_by === user.employee_id && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
           key="confirm-fixed"
@@ -809,6 +814,15 @@ export default function TicketDetailPage() {
             )}
 
             {/* Resolution Section (if resolved/closed) */}
+            {/* pt.317 — setup tickets: tick-list · sealed hand-over · WhatsApp alert ticks */}
+            {ticket.setup_for_pr && (
+              <View style={[styles.section, { gap: 10 }]} testID="ticket-setup-panel">
+                <SetupChecklist ticketId={ticket.ticket_id} items={ticket.setup_checklist || []} isITSide={!!isITSide} frozen={['pending_confirmation', 'resolved', 'closed', 'rejected'].includes(ticket.status)} onChanged={loadTicket} />
+                <SetupHandover ticket={ticket} meId={user.employee_id} isITSide={!!isITSide} checklistDone={(ticket.setup_checklist || []).every((i) => i.done)} onChanged={loadTicket} />
+              </View>
+            )}
+            <TicketAlerts ticketId={ticket.ticket_id} showEmpty={!!ticket.setup_for_pr} />
+
             {(ticket.status === 'resolved' || ticket.status === 'closed') && ticket.resolution_notes && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>Resolution</Text>

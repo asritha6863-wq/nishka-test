@@ -24,6 +24,31 @@ async def get_whatsapp_config() -> Optional[Dict[str, Any]]:
 async def send_whatsapp_text(
     recipient_phone: str,
     message_text: str,
+    config: Optional[Dict[str, Any]] = None,
+    *,
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Single WhatsApp chokepoint. pt.317 — every attempt is written to `whatsapp_send_log`
+    (who / what / when / outcome + optional context {pr_id, ticket_id, employee_id, kind}) so the
+    IT delivery board can pair sends with the provider's delivery / read receipts."""
+    import inspect
+    caller = ""
+    try:
+        caller = inspect.stack()[1].frame.f_globals.get("__name__", "")
+    except Exception:  # noqa: BLE001
+        pass
+    res = await _send_whatsapp_text(recipient_phone, message_text, config)
+    try:
+        from routes.whatsapp_delivery import log_send
+        await log_send(recipient_phone, message_text, res, caller, context or {})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-log] could not record send: %s", e)
+    return res
+
+
+async def _send_whatsapp_text(
+    recipient_phone: str,
+    message_text: str,
     config: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """

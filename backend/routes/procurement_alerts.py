@@ -360,7 +360,8 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
         if use_wa:
             if p.get("mobile"):
                 try:
-                    r = await send_whatsapp_text(p["mobile"], wa_text)
+                    r = await send_whatsapp_text(p["mobile"], wa_text, context={"module": "routes.procurement_alerts", "kind": kind, "employee_id": eid, "pr_id": pr.get("pr_id"),
+                                                                                  "ticket_id": ref[1] if ref and ref[0] == "ticket" else pr.get("ticket_id")})
                 except Exception as e:  # noqa: BLE001
                     r = {"success": False, "error": str(e)}
                 row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"

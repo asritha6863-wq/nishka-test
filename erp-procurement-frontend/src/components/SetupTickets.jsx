@@ -45,6 +45,13 @@ export function SetupTickets({ pr, onDone }) {
                   {t.auto && <span className="pill bg-amber-soft text-amber" data-testid={`pr-setup-auto-${t.ticket_number}`}>auto on approval</span>}
                 </div>
                 <div className="text-ink/80 mt-0.5 truncate" title={t.title}>{t.title}</div>
+                {t.checklist?.total > 0 && (
+                  <div className="flex items-center gap-2 mt-1" data-testid={`pr-setup-checklist-${t.ticket_number}`}>
+                    <div className="h-1.5 w-28 rounded-full bg-ink/10 overflow-hidden"><div className={`h-full ${t.checklist.done === t.checklist.total ? 'bg-moss' : 'bg-[#0F766E]'}`} style={{ width: `${Math.round((t.checklist.done / t.checklist.total) * 100)}%` }} /></div>
+                    <span className="text-[11.5px] text-ink/60 num">{t.checklist.done}/{t.checklist.total} setup steps</span>
+                    {t.handover && <span className={`pill ${t.handover.received_at ? 'bg-moss-soft text-moss' : 'bg-amber-soft text-amber'}`} data-testid={`pr-setup-handover-${t.ticket_number}`}>{t.handover.received_at ? 'hand-over received' : t.handover.sealed ? `logins sealed · awaiting receipt` : 'handed over · awaiting receipt'}</span>}
+                  </div>
+                )}
                 <div className="text-[11.5px] text-ink/50">{t.assigned_to_name ? <>with <b className="text-ink/70">{t.assigned_to_name}</b> · </> : null}raised {fmtDateTime(t.at)}{t.by?.name && !t.auto ? ` by ${t.by.name}` : ''}{t.resolved_at ? ` · done ${fmtDateTime(t.resolved_at)}` : ''}</div>
                 {t.resolution_notes && <div className="text-[12px] text-ink/65 mt-0.5">“{t.resolution_notes}”</div>}
               </div>

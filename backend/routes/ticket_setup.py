@@ -1,0 +1,283 @@
+# ruff: noqa: E501
+"""pt.317 — IT setup tickets: tick-list + sealed hand-over.
+
+* Checklist: every setup ticket (pt.316) carries `setup_checklist[]` seeded by kind; IT ticks / edits items, the requester watches
+  progress. A setup ticket cannot be resolved while an item is unticked (strict — user choice).
+* Hand-over: IT resolves through `POST /setup-handover` — resolution note + login details (system, username, password/link) that are
+  encrypted and stored apart from the ticket (`ticket_handovers`). Only the requester can open them (`GET /setup-handover`); IT sees
+  only the meta (what systems, when, received or not). The requester taps Confirm receipt → ticket closes; details stay visible for
+  7 days, then are hidden. IT can re-send a correction while the ticket awaits confirmation.
+"""
+import base64
+import hashlib
+import json
+import logging
+import os
+import uuid
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from database import db
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/tickets", tags=["ticket-setup"])
+
+HANDOVERS = "ticket_handovers"
+VISIBLE_DAYS = 7
+DEFAULT_CHECKLIST = {
+    "software": ["User ID / account created", "Licence or seat assigned", "Login details shared with the user", "Access tested together with the user"],
+    "hardware": ["Device received & physically checked", "OS updated, antivirus & security set", "Company apps & e-mail configured", "Printer, Wi-Fi & network set up",
+                 "Teams / WhatsApp signed in", "Registered in IT Assets (tag on the device)", "Handed over to the user"],
+}
+DEFAULT_CHECKLIST["mixed"] = DEFAULT_CHECKLIST["hardware"][:-1] + DEFAULT_CHECKLIST["software"][:2] + ["Handed over to the user (device + logins)"]
+RESOLVABLE = ("in_progress", "waiting_user", "assigned", "approved", "open", "escalated")
+
+
+class ChecklistItemIn(BaseModel):
+    item_id: Optional[str] = None
+    label: str
+
+
+class ChecklistIn(BaseModel):
+    items: List[ChecklistItemIn]
+
+
+class TickIn(BaseModel):
+    done: bool = True
+
+
+class CredentialIn(BaseModel):
+    system: str
+    username: Optional[str] = None
+    secret: Optional[str] = None     # temporary password / licence key
+    link: Optional[str] = None
+    note: Optional[str] = None
+
+
+class HandoverIn(BaseModel):
+    resolution_notes: str
+    credentials: List[CredentialIn] = []
+    note: Optional[str] = None       # shown to the requester next to the details (e.g. "change the password at first login")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_checklist(kind: str) -> list:
+    return [{"item_id": uuid.uuid4().hex[:8], "label": lbl, "done": False, "done_by": None, "done_by_name": None, "done_at": None}
+            for lbl in DEFAULT_CHECKLIST.get(kind, DEFAULT_CHECKLIST["hardware"])]
+
+
+def progress(items: list) -> dict:
+    items = items or []
+    return {"done": sum(1 for i in items if i.get("done")), "total": len(items)}
+
+
+def unticked(ticket: dict) -> int:
+    return sum(1 for i in (ticket.get("setup_checklist") or []) if not i.get("done"))
+
+
+def _fernet() -> Fernet:
+    secret = os.environ.get("JWT_SECRET")
+    if not secret:
+        raise HTTPException(status_code=500, detail="Server secret missing — hand-over cannot be sealed")
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(f"handover:{secret}".encode()).digest()))
+
+
+async def _ticket(ticket_id: str) -> dict:
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return t
+
+
+def _activity(ticket_id: str, action: str, actor: dict, details: str, old: str = "", new: str = "") -> dict:
+    return {"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": action, "old_value": old, "new_value": new, "performed_by": str(actor.get("employee_id") or "system"),
+            "performed_by_name": actor.get("name") or "Nishka One", "details": details, "created_at": _now()}
+
+
+async def _requester(ticket: dict, request: Request) -> dict:
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if str(actor.get("employee_id") or "") != str(ticket.get("created_by") or ""):
+        raise HTTPException(status_code=403, detail="Only the person this setup is for can open the hand-over")
+    return actor
+
+
+# ───────────────────────────── checklist ─────────────────────────────
+@router.put("/{ticket_id}/setup-checklist")
+async def edit_checklist(ticket_id: str, body: ChecklistIn, request: Request):
+    """IT re-shapes the tick-list (add / rename / remove). Ticks already made survive by item_id."""
+    from routes.tickets import _it_side
+    t = await _ticket(ticket_id)
+    actor = await _it_side(t, request)
+    if t.get("status") in ("closed", "resolved", "pending_confirmation", "rejected"):
+        raise HTTPException(status_code=400, detail=f"The checklist is frozen while the ticket is '{t.get('status')}'")
+    old = {i["item_id"]: i for i in (t.get("setup_checklist") or [])}
+    items = []
+    for it in body.items:
+        lbl = (it.label or "").strip()
+        if not lbl:
+            continue
+        prev = old.get(it.item_id or "")
+        items.append({**prev, "label": lbl[:120]} if prev else {"item_id": uuid.uuid4().hex[:8], "label": lbl[:120], "done": False, "done_by": None, "done_by_name": None, "done_at": None})
+    if not items:
+        raise HTTPException(status_code=400, detail="Keep at least one item on the list")
+    if len(items) > 25:
+        raise HTTPException(status_code=400, detail="25 items at most")
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"setup_checklist": items, "updated_at": _now()}})
+    p = progress(items)
+    await db.ticket_activity.insert_one(_activity(ticket_id, "checklist_edited", actor, f"Setup checklist updated — {len(items)} item(s), {p['done']} done"))
+    return {"success": True, "setup_checklist": items, "progress": p}
+
+
+@router.post("/{ticket_id}/setup-checklist/{item_id}")
+async def tick_item(ticket_id: str, item_id: str, body: TickIn, request: Request):
+    from routes.tickets import _it_side
+    t = await _ticket(ticket_id)
+    actor = await _it_side(t, request)
+    if t.get("status") in ("closed", "rejected"):
+        raise HTTPException(status_code=400, detail="This ticket is closed")
+    items = t.get("setup_checklist") or []
+    hit = next((i for i in items if i.get("item_id") == item_id), None)
+    if not hit:
+        raise HTTPException(status_code=404, detail="Checklist item not found")
+    now = _now()
+    hit.update({"done": bool(body.done), "done_by": str(actor.get("employee_id")) if body.done else None, "done_by_name": (actor.get("name") or "") if body.done else None,
+                "done_at": now.isoformat() if body.done else None})
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"setup_checklist": items, "updated_at": now}})
+    p = progress(items)
+    await db.ticket_activity.insert_one(_activity(ticket_id, "checklist_ticked" if body.done else "checklist_unticked", actor,
+                                                  f"{'✓' if body.done else '↺'} {hit['label']} — {p['done']}/{p['total']} done"))
+    if p["done"] == p["total"] and body.done and t.get("created_by"):
+        try:
+            from helpers.notifications import create_notification
+            await create_notification(title=f"{ticket_id} · setup checklist complete", message=f"IT has completed every setup step for {t.get('title') or ticket_id}. The hand-over is next.",
+                                      notification_type="ticket", recipient_employee_id=t["created_by"], reference_type="ticket", reference_id=ticket_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[ticket-setup] checklist-complete note failed: %s", e)
+    return {"success": True, "setup_checklist": items, "progress": p}
+
+
+# ───────────────────────────── hand-over ─────────────────────────────
+@router.post("/{ticket_id}/setup-handover")
+async def send_handover(ticket_id: str, body: HandoverIn, request: Request):
+    """IT resolves the setup ticket: resolution note + sealed login details for the requester. Requires every checklist item ticked."""
+    from routes.tickets import _it_side
+    t = await _ticket(ticket_id)
+    actor = await _it_side(t, request)
+    if not t.get("setup_for_pr"):
+        raise HTTPException(status_code=400, detail="Hand-over is for IT setup tickets")
+    correction = t.get("status") in ("pending_confirmation", "resolved")
+    if t.get("status") not in RESOLVABLE and not correction:
+        raise HTTPException(status_code=400, detail=f"The ticket cannot be handed over while '{t.get('status')}'")
+    left = unticked(t)
+    if left:
+        raise HTTPException(status_code=400, detail=f"{left} checklist item{'s are' if left != 1 else ' is'} still unticked — finish the setup first")
+    notes = (body.resolution_notes or "").strip()
+    if len(notes) < 3:
+        raise HTTPException(status_code=400, detail="Add a short resolution note")
+    creds = [{"system": (c.system or "").strip()[:80], "username": (c.username or "").strip()[:120] or None, "secret": (c.secret or "").strip()[:200] or None,
+              "link": (c.link or "").strip()[:300] or None, "note": (c.note or "").strip()[:200] or None} for c in body.credentials if (c.system or "").strip()]
+    now = _now()
+    requester_id = str(t.get("created_by") or "")
+    version = int((t.get("handover_meta") or {}).get("version") or 0) + 1
+    sealed = bool(creds)
+    if sealed:
+        token = _fernet().encrypt(json.dumps({"credentials": creds, "note": (body.note or "").strip()[:400]}).encode()).decode()
+        await db[HANDOVERS].update_one({"ticket_id": ticket_id}, {"$set": {"ticket_id": ticket_id, "for_employee_id": requester_id, "ciphertext": token, "version": version,
+                                                                           "sealed_at": now.isoformat(), "sealed_by": str(actor.get("employee_id"))}}, upsert=True)
+    else:
+        await db[HANDOVERS].delete_one({"ticket_id": ticket_id})
+    meta = {"version": version, "sealed": sealed, "systems": [c["system"] for c in creds], "count": len(creds), "sent_at": now.isoformat(), "by": str(actor.get("employee_id")),
+            "by_name": actor.get("name") or "", "for_employee_id": requester_id, "received_at": None, "visible_until": None, "viewed_at": None, "note_public": (body.note or "").strip()[:400] if not sealed else None}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"status": "pending_confirmation", "resolution_notes": notes, "resolved_at": now, "resolved_by": str(actor.get("employee_id")),
+                                                                      "handover_meta": meta, "updated_at": now}})
+    what = f"{len(creds)} login detail{'s' if len(creds) != 1 else ''} sealed for {t.get('created_by_name') or requester_id}" if sealed else "no login details (nothing to seal)"
+    await db.ticket_activity.insert_one(_activity(ticket_id, "handover_sent" if not correction else "handover_corrected", actor,
+                                                  f"{'Hand-over re-sent' if correction else 'Hand-over sent'} — {what}. Resolution: {notes[:100]}", t.get("status"), "pending_confirmation"))
+    # requester: in-app + WhatsApp nudge (never the secrets)
+    try:
+        from helpers.notifications import create_notification
+        await create_notification(title=f"{ticket_id} · {'updated ' if correction else ''}login details ready — tap to view & confirm" if sealed else f"{ticket_id} · setup done — please confirm receipt",
+                                  message=(f"IT has finished the setup for {t.get('title') or ticket_id}. Open the ticket to see your login details ({', '.join(meta['systems'])}) and confirm you received them."
+                                           if sealed else f"IT has finished the setup for {t.get('title') or ticket_id}. Open the ticket and confirm receipt."),
+                                  notification_type="ticket", recipient_employee_id=requester_id, reference_type="ticket", reference_id=ticket_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ticket-setup] requester notification failed: %s", e)
+    try:
+        from routes import procurement_alerts as alerts
+        u = (await alerts._contacts({"employee_id": requester_id}, active_only=False) or [{}])[0]
+        if u.get("mobile"):
+            from routes.whatsapp_service import send_whatsapp_text
+            link = f"{alerts._base_url()}/tickets/{ticket_id}"
+            txt = (f"🔐 Nishka One · {ticket_id} — your IT setup is done. {'Your login details (' + ', '.join(meta['systems']) + ') are waiting in the app — ' if sealed else ''}"
+                   f"open the ticket and tap Confirm receipt: {link}")
+            await send_whatsapp_text(u["mobile"], txt, context={"module": "routes.ticket_setup", "kind": "handover", "ticket_id": ticket_id, "employee_id": requester_id,
+                                                                "pr_id": (t.get("setup_for_pr") or {}).get("pr_id")})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ticket-setup] WhatsApp nudge failed: %s", e)
+    return {"success": True, "status": "pending_confirmation", "handover_meta": meta}
+
+
+@router.get("/{ticket_id}/setup-handover")
+async def open_handover(ticket_id: str, request: Request):
+    """The requester opens the sealed details (first view is logged). Hidden 7 days after they confirm receipt."""
+    t = await _ticket(ticket_id)
+    actor = await _requester(t, request)
+    meta = t.get("handover_meta") or {}
+    if not meta.get("sealed"):
+        raise HTTPException(status_code=404, detail="No login details were sealed for this ticket")
+    vu = meta.get("visible_until")
+    if vu and vu < _now().isoformat():
+        raise HTTPException(status_code=410, detail=f"These details were hidden on {datetime.fromisoformat(vu).strftime('%d/%m/%Y')} — ask IT to re-send them if you still need them")
+    doc = await db[HANDOVERS].find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="No login details were sealed for this ticket")
+    try:
+        data = json.loads(_fernet().decrypt(doc["ciphertext"].encode()).decode())
+    except InvalidToken:
+        raise HTTPException(status_code=500, detail="The sealed details could not be opened — ask IT to re-send them")
+    if not meta.get("viewed_at"):
+        now = _now()
+        await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"handover_meta.viewed_at": now.isoformat()}})
+        await db.ticket_activity.insert_one(_activity(ticket_id, "handover_viewed", actor, f"{actor.get('name') or actor.get('employee_id')} opened the login details"))
+    return {"credentials": data.get("credentials") or [], "note": data.get("note") or "", "sent_at": meta.get("sent_at"), "by_name": meta.get("by_name"),
+            "received_at": meta.get("received_at"), "visible_until": vu, "version": meta.get("version")}
+
+
+@router.post("/{ticket_id}/setup-handover/confirm")
+async def confirm_handover(ticket_id: str, request: Request):
+    """One tap: the requester confirms receipt → ticket closes; sealed details stay readable for 7 days."""
+    from routes.tickets import confirm_ticket
+    t = await _ticket(ticket_id)
+    actor = await _requester(t, request)
+    if t.get("status") not in ("pending_confirmation", "resolved"):
+        raise HTTPException(status_code=400, detail="Nothing to confirm yet — IT has not handed this over")
+    now = _now()
+    meta = t.get("handover_meta") or {}
+    sealed = bool(meta.get("sealed"))
+    await confirm_ticket(ticket_id, confirmed_by=str(actor.get("employee_id")), feedback="Setup received — confirmed in one tap", rating=5)
+    upd = {"handover_meta.received_at": now.isoformat(), "handover_meta.visible_until": (now + timedelta(days=VISIBLE_DAYS)).isoformat() if sealed else None, "updated_at": now}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": upd})
+    await db.ticket_activity.insert_one(_activity(ticket_id, "handover_received", actor,
+                                                  f"Receipt confirmed by {actor.get('name') or actor.get('employee_id')}" + (f" — login details stay visible until {(now + timedelta(days=VISIBLE_DAYS)).strftime('%d/%m/%Y')}" if sealed else ""),
+                                                  t.get("status"), "closed"))
+    return {"success": True, "status": "closed", "visible_until": upd["handover_meta.visible_until"]}
+
+
+async def purge_expired_handovers() -> int:
+    """Housekeeping: drop ciphertext once the 7-day window is over (the ticket keeps only the meta)."""
+    now_iso = _now().isoformat()
+    ids = [t["ticket_id"] async for t in db.tickets.find({"handover_meta.visible_until": {"$ne": None, "$lt": now_iso}}, {"_id": 0, "ticket_id": 1})]
+    if not ids:
+        return 0
+    r = await db[HANDOVERS].delete_many({"ticket_id": {"$in": ids}})
+    return r.deleted_count

@@ -154,6 +154,13 @@ const PLATFORM_MODULES = [
     roles: ['director', 'cluster_director', 'zonal_director', 'hod', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.77
   },
   {
+    // pt.317 — WhatsApp delivery board: IT team (dept IT) + 007 / 107 + SuperAdmin (see getVisibleModules special-case)
+    key: 'whatsapp-delivery', icon: 'logo-whatsapp', title: 'WhatsApp Delivery',
+    description: 'Sent · delivered · read — flagged numbers',
+    color: '#128C7E', route: '/whatsapp-delivery',
+    roles: ['superadmin', 'coo'], priority: 6.775
+  },
+  {
     key: 'security-log', icon: 'shield-checkmark-outline', title: 'Security Log',
     description: 'Blocked screenshot attempts — who, when & where',
     color: '#EF4444', route: '/security-log',
@@ -365,10 +372,15 @@ export default function Home() {
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
+    // pt.317 — the WhatsApp delivery board is for the IT department + 007 / 107 + SuperAdmin, whatever the role
+    const waBoard = (m: typeof PLATFORM_MODULES[number]) => m.key === 'whatsapp-delivery'
+      ? (user?.role === 'superadmin' || ['007', '107'].includes(user?.employee_id || '') || (user?.department || '').toUpperCase().startsWith('IT')) : null;
     if (Object.keys(modulePermissions).length === 0) {
-      return PLATFORM_MODULES.filter(m => m.roles.includes('all') || m.roles.includes(user?.role || ''));
+      return PLATFORM_MODULES.filter(m => waBoard(m) ?? (m.roles.includes('all') || m.roles.includes(user?.role || '')));
     }
     return PLATFORM_MODULES.filter(m => {
+      const wb = waBoard(m);
+      if (wb !== null) return wb;
       const permKey = moduleKeyMap[m.key] || m.key;
       if (modulePermissions.hasOwnProperty(permKey)) return modulePermissions[permKey];
       return m.roles.includes('all') || m.roles.includes(user?.role || '');

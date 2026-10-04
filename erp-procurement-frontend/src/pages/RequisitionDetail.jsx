@@ -18,6 +18,12 @@ const NOTIF_LABEL = {
   setup_ticket: 'IT told: setup ticket raised',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
+// pt.317 — WhatsApp delivery ticks (send log paired with provider receipts)
+const WA_TICK = {
+  read: { glyph: '✓✓', cls: 'text-sky', label: 'Read' }, delivered: { glyph: '✓✓', cls: 'text-ink/60', label: 'Delivered' }, sent: { glyph: '✓', cls: 'text-moss', label: 'Sent' },
+  awaiting: { glyph: '⏳', cls: 'text-amber', label: 'No receipt yet' }, failed: { glyph: '✗', cls: 'text-rust', label: 'Failed' }, undelivered: { glyph: '✗', cls: 'text-rust', label: 'Undelivered' },
+  rejected: { glyph: '✗', cls: 'text-rust', label: 'Rejected' }, suppressed: { glyph: '◌', cls: 'text-ink/40', label: 'Preview — not sent' },
+};
 
 function Chain({ pr }) {
   // pt.277 — steps come from the backend (Requester → Store Head → Budget → Operations → Finance → Approved → PO)
@@ -226,15 +232,17 @@ export default function RequisitionDetail() {
               <ul className="space-y-2.5 text-[12.5px]">{pr.notifications.map((n) => (
                 <li key={n.log_id} data-testid={`pr-notif-${n.kind}`}>
                   <div className="flex justify-between gap-2"><b>{NOTIF_LABEL[n.kind] || n.kind.replace(/_/g, ' ')}</b><span className="text-ink/45 whitespace-nowrap">{fmtDateTime(n.at)}</span></div>
-                  <div className="flex flex-wrap gap-1 mt-1">{n.recipients.map((r) => (
-                    <span key={r.employee_id} className="pill bg-paper-2 text-ink/70" title={`WhatsApp: ${r.whatsapp || 'off'} · E-mail: ${r.email || 'off'}`}>
+                  <div className="flex flex-wrap gap-1 mt-1">{n.recipients.map((r) => { const d = r.wa_delivery; const tk = d ? (WA_TICK[d.tick] || WA_TICK.sent) : null; return (
+                    <span key={r.employee_id} className="pill bg-paper-2 text-ink/70" title={`WhatsApp: ${r.whatsapp || 'off'}${tk ? ` → ${tk.label}${d.tick_at ? ' ' + fmtDateTime(d.tick_at) : ''}${d.error ? ' — ' + d.error : ''}` : ''} · E-mail: ${r.email || 'off'}`} data-testid={`pr-notif-rcpt-${r.employee_id}`}>
                       {r.name?.split(' ').slice(0, 2).join(' ')} <span className="opacity-60 num">{r.employee_id}</span>
-                      <span className={`ml-1 ${/sent|suppressed/.test(r.whatsapp || '') ? 'text-moss' : 'text-ink/35'}`}>WA</span>
+                      {tk ? <span className={`ml-1 font-black ${tk.cls}`} data-testid={`pr-wa-tick-${r.employee_id}`}>{tk.glyph}</span>
+                        : <span className={`ml-1 ${/sent|suppressed/.test(r.whatsapp || '') ? 'text-moss' : 'text-ink/35'}`}>WA</span>}
                       <span className={`ml-1 ${/sent|suppressed/.test(r.email || '') ? 'text-moss' : 'text-ink/35'}`}>✉</span>
-                    </span>))}
+                    </span>); })}
                     {!n.recipients.length && <span className="text-ink/45 italic">nobody to notify</span>}</div>
                 </li>))}</ul>
             )}
+            {!!(pr.notifications || []).length && pr.wa_receipts_connected === false && <div className="text-[11px] text-amber mt-2" data-testid="pr-wa-hint">✓ = accepted by WhatsApp. Delivered / read ticks (✓✓) appear once ConnectPanels posts status callbacks to Nishka One.</div>}
           </Card>
         </div>
       </div>

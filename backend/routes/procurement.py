@@ -1228,6 +1228,19 @@ async def get_requisition(pr_id: str, request: Request):
     await setup.enrich(pr, actor, caps)  # pt.316 — setup tickets (live status) + can_raise
     pr.update(alerts.aging_info(pr, settings))
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
+    # pt.317 — WhatsApp delivery ticks per recipient (send log paired with provider receipts), matched to the alert by time
+    try:
+        from routes.whatsapp_delivery import ticks_by_employee, receipts_connected
+        ticks = await ticks_by_employee(pr_id)
+        if ticks:
+            for n in pr["notifications"]:
+                for rc in n.get("recipients") or []:
+                    cands = [x for x in ticks.get(rc.get("employee_id"), []) if abs((datetime.fromisoformat(x["sent_at"]) - datetime.fromisoformat(n["at"])).total_seconds()) < 180]
+                    if cands:
+                        rc["wa_delivery"] = cands[0]
+        pr["wa_receipts_connected"] = (await receipts_connected())["connected"]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[proc] wa ticks failed: %s", e)
     if pr.get("po_id"):
         pr["po"] = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
     if pr.get("inv_id"):

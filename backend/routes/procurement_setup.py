@@ -121,6 +121,8 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     label = _pr_status_label(pr)
     upd = {"linked_pr": _linked_pr(pr, label), "setup_for_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "kind": kind, "kind_label": KIND_LABEL[kind], "auto": auto, "by": _who(actor), "at": _now()},
            "tags": ["setup", kind], "updated_at": now}
+    from routes.ticket_setup import new_checklist  # pt.317 — tick-list IT works through before the hand-over
+    upd["setup_checklist"] = new_checklist(kind)
     # setup work goes straight to IT — no store / HOD approval round-trip (the purchase itself was approved)
     if t.get("status") in ("pending_approval", "open"):
         upd.update({"status": "assigned" if l1.get("employee_id") else "open", "pending_approval_by": None, "pending_approval_by_name": None, "approved_at": now, "approved_by": "system"})
@@ -225,13 +227,17 @@ async def enrich(pr: dict, actor: dict, caps: dict) -> None:
     refs = pr.get("setup_tickets") or []
     if refs:
         ids = [r["ticket_id"] for r in refs]
-        live = {t["ticket_id"]: t async for t in db.tickets.find({"ticket_id": {"$in": ids}}, {"_id": 0, "ticket_id": 1, "status": 1, "assigned_to": 1, "assigned_to_name": 1, "resolved_at": 1, "resolution_notes": 1, "type_name": 1})}
+        live = {t["ticket_id"]: t async for t in db.tickets.find({"ticket_id": {"$in": ids}}, {"_id": 0, "ticket_id": 1, "status": 1, "assigned_to": 1, "assigned_to_name": 1, "resolved_at": 1, "resolution_notes": 1, "type_name": 1, "setup_checklist": 1, "handover_meta": 1})}
         from routes.tickets import TICKET_STATUSES
+        from routes.ticket_setup import progress
         for r in refs:
             t = live.get(r["ticket_id"]) or {}
+            hm = t.get("handover_meta") or {}
             r.update({"status": t.get("status") or "unknown", "status_label": TICKET_STATUSES.get(t.get("status") or "", {}).get("label", t.get("status") or "—"),
                       "assigned_to": t.get("assigned_to") or r.get("assigned_to"), "assigned_to_name": t.get("assigned_to_name") or r.get("assigned_to_name"), "resolved_at": t.get("resolved_at").isoformat() if hasattr(t.get("resolved_at"), "isoformat") else t.get("resolved_at"),
-                      "resolution_notes": t.get("resolution_notes"), "url": f"{alerts._base_url()}/tickets/{r['ticket_id']}"})
+                      "resolution_notes": t.get("resolution_notes"), "url": f"{alerts._base_url()}/tickets/{r['ticket_id']}",
+                      "checklist": progress(t.get("setup_checklist") or []),  # pt.317
+                      "handover": {"sealed": bool(hm.get("sealed")), "systems": hm.get("systems") or [], "sent_at": hm.get("sent_at"), "received_at": hm.get("received_at")} if hm else None})
     eid = str(actor.get("employee_id") or "")
     dept = (actor.get("department") or "").upper()
     it_side = dept == "IT" or eid in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("tech_validator_ids") or [])]

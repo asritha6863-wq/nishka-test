@@ -1538,6 +1538,12 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     
     if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
+    if ticket.get("setup_for_pr"):  # pt.317 — setup tickets close through the sealed hand-over, and only once every item is ticked
+        from routes.ticket_setup import unticked
+        left = unticked(ticket)
+        if left:
+            raise HTTPException(status_code=400, detail=f"{left} setup checklist item{'s are' if left != 1 else ' is'} still unticked — finish the setup first")
+        raise HTTPException(status_code=400, detail="Setup tickets are closed with “Hand over & resolve” so the login details reach the requester sealed")
     
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
