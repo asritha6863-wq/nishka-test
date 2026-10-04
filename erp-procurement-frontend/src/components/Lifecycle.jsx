@@ -60,7 +60,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const submit = async () => {
     const step = STEPS.find((s) => s.action === action);
     setBusy(true);
-    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, form, file); toast(`${step.label} recorded on ${pr.number}`, 'success'); setAction(null); await onDone?.(); }
+    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, form, file); toast(`${step.label} recorded on ${pr.number}`, 'success'); await onDone?.(); setAction(null); }
     catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
   };
   return (

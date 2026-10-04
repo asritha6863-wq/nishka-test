@@ -57,7 +57,7 @@ export default function RequisitionDetail() {
 
   const act = async (path, body = {}, ok) => {
     setBusy(true);
-    try { await post(path, body); toast(ok, 'success'); setModal(null); setNote(''); await reload(); }
+    try { await post(path, body); toast(ok, 'success'); await reload(); setModal(null); setNote(''); }
     catch (e) { toast(e.detail || 'Action failed', 'error'); } finally { setBusy(false); }
   };
   const attach = async (list) => {

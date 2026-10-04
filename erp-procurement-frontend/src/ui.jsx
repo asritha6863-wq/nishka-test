@@ -157,7 +157,8 @@ export const Notice = ({ tone = 'info', children, testId }) => (
 export function useAsync(fn, deps) {
   const [state, setState] = useState({ loading: true, data: null, error: null });
   const run = useCallback(() => {
-    setState((s) => ({ ...s, loading: true, error: null }));
+    // soft reload: keep the current data on screen while re-fetching (no full-page spinner on every action)
+    setState((s) => ({ ...s, loading: s.data == null, error: null }));
     return fn().then((data) => setState({ loading: false, data, error: null })).catch((error) => setState({ loading: false, data: null, error }));
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { run(); }, [run]);

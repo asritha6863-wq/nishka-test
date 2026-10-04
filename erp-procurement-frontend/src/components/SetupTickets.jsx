@@ -23,7 +23,7 @@ export function SetupTickets({ pr, onDone }) {
   if (!pr.setup?.eligible || (!tickets.length && !canRaise)) return null;
   const submit = async () => {
     setBusy(true);
-    try { const r = await post(`/api/procurement/requisitions/${pr.pr_id}/setup-ticket`, { kind: form.kind, details: form.details, title: form.title || null }); toast(`${r.raised?.ticket_number || 'Ticket'} raised for IT`, 'success'); setOpen(false); setForm({ kind: pr.setup?.kind || 'software', details: '', title: '' }); await onDone?.(); }
+    try { const r = await post(`/api/procurement/requisitions/${pr.pr_id}/setup-ticket`, { kind: form.kind, details: form.details, title: form.title || null }); toast(`${r.raised?.ticket_number || 'Ticket'} raised for IT`, 'success'); await onDone?.(); setOpen(false); setForm({ kind: pr.setup?.kind || 'software', details: '', title: '' }); }
     catch (e) { toast(e.detail || 'Could not raise the ticket', 'error'); } finally { setBusy(false); }
   };
   return (
