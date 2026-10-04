@@ -1,0 +1,138 @@
+import React, { useRef, useState } from 'react';
+import { Check, FileText, PackageCheck, Receipt, BadgeCheck, Paperclip, ExternalLink, Lock } from 'lucide-react';
+import { uploadForm, openFile } from '../api';
+import { Card, Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
+import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND } from '../format';
+
+/* pt.314 — post-approval lifecycle inside the SAME request:
+   Approved → PO created → Goods received → Invoice submitted → Bill cleared (closed). */
+const STEPS = [
+  { key: 'approved', label: 'Approved', icon: Check },
+  { key: 'po_created', label: 'PO created', icon: FileText, action: 'external_po', btn: 'Record PO', kind: 'po', path: 'external-po', who: 'Procurement / Category Head' },
+  { key: 'goods_received', label: 'Goods received', icon: PackageCheck, action: 'goods_received', btn: 'Goods received', kind: 'delivery_note', path: 'goods-received', who: 'Requester / Store Head / Procurement' },
+  { key: 'invoice_submitted', label: 'Supplier invoice', icon: Receipt, action: 'invoice_submitted', btn: 'Submit invoice', kind: 'invoice', path: 'invoice-submitted', who: 'Requester / Procurement / Finance' },
+  { key: 'bill_cleared', label: 'Bill cleared', icon: BadgeCheck, action: 'bill_cleared', btn: 'Clear bill', kind: 'payment_proof', path: 'bill-cleared', who: 'Accounts / Finance' },
+];
+const TITLES = { external_po: 'Record the purchase order', goods_received: 'Confirm goods / service received', invoice_submitted: 'Submit the supplier invoice to Accounts', bill_cleared: 'Clear the bill (payment made)' };
+
+function doneInfo(pr, key) {
+  const w = (o) => (o?.by?.name ? `${o.by.name} · ${fmtDateTime(o.at)}` : '');
+  if (key === 'approved') return pr.approved_at ? { line: pr.approved_by?.name ? `${pr.approved_by.name} · ${fmtDateTime(pr.approved_at)}` : fmtDateTime(pr.approved_at) } : null;
+  if (key === 'po_created') {
+    if (pr.external_po) return { head: `${pr.external_po.po_number}${pr.external_po.supplier_name ? ` · ${pr.external_po.supplier_name}` : ''}${pr.external_po.total ? ` · ${money(pr.external_po.total)}` : ''}${pr.external_po.expected_delivery ? ` · expected ${fmtDate(pr.external_po.expected_delivery)}` : ''}`, line: w(pr.external_po) };
+    if (pr.po_id) return { head: `${pr.po_number} (internal PO)${pr.po?.total ? ` · ${money(pr.po.total)}` : ''}`, line: pr.po?.created_by?.name ? `${pr.po.created_by.name} · ${fmtDateTime(pr.po.created_at)}` : '' };
+    return null;
+  }
+  if (key === 'goods_received') return pr.goods_received ? { head: pr.goods_received.grn ? `${pr.goods_received.grn}` : `Received${pr.goods_received.received_on ? ` on ${fmtDate(pr.goods_received.received_on)}` : ''}`, line: w(pr.goods_received), note: pr.goods_received.note } : null;
+  if (key === 'invoice_submitted') return pr.supplier_invoice ? { head: `${pr.supplier_invoice.no}${pr.supplier_invoice.amount ? ` · ${money(pr.supplier_invoice.amount)}` : ''}${pr.supplier_invoice.invoice_date ? ` · dated ${fmtDate(pr.supplier_invoice.invoice_date)}` : ''}`, line: w(pr.supplier_invoice), note: pr.supplier_invoice.note } : null;
+  if (key === 'bill_cleared') return pr.bill_cleared ? { head: `${pr.bill_cleared.payment_ref}${pr.bill_cleared.amount ? ` · ${money(pr.bill_cleared.amount)}` : ''}${pr.bill_cleared.paid_on ? ` · paid ${fmtDate(pr.bill_cleared.paid_on)}` : ''}`, line: w(pr.bill_cleared), note: pr.bill_cleared.note } : null;
+  return null;
+}
+
+function Docs({ pr, kind }) {
+  const docs = (pr.attachments || []).filter((a) => a.kind === kind);
+  if (!docs.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-1.5">{docs.map((a) => (
+      <button key={a.file_id} className="pill bg-white border border-ink/10 text-ink/75 !py-1 inline-flex items-center gap-1 hover:border-brand hover:text-brand-deep" onClick={() => openFile(a.file_id)} data-testid={`pr-doc-${kind}-${a.file_id}`} title={DOC_KIND[kind]}>
+        <Paperclip size={11} /><span className="max-w-[200px] truncate">{a.name}</span><ExternalLink size={10} className="opacity-50" />
+      </button>))}</div>
+  );
+}
+
+export function Lifecycle({ pr, onDone, onOpenPo }) {
+  const toast = useToast();
+  const [action, setAction] = useState(null);
+  const [form, setForm] = useState({});
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+  const can = pr.post_approval || {};
+  const closed = pr.status === 'closed';
+  const hasStep = STEPS.some((s) => s.action && can[s.action]);
+  const start = (a) => {
+    const defaults = { external_po: { po_number: '', supplier_name: pr.selected_supplier_name || '', total: pr.est_total || '', expected_delivery: '', note: '' },
+      goods_received: { received_on: todayISO(), note: '' }, invoice_submitted: { invoice_no: '', amount: pr.external_po?.total || pr.po?.total || pr.est_total || '', invoice_date: todayISO(), note: '' },
+      bill_cleared: { payment_ref: '', amount: pr.supplier_invoice?.amount || '', paid_on: todayISO(), note: '' } }[a];
+    setForm(defaults); setFile(null); setAction(a);
+  };
+  const required = { external_po: 'po_number', goods_received: null, invoice_submitted: 'invoice_no', bill_cleared: 'payment_ref' }[action];
+  const submit = async () => {
+    const step = STEPS.find((s) => s.action === action);
+    setBusy(true);
+    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, form, file); toast(`${step.label} recorded on ${pr.number}`, 'success'); setAction(null); await onDone?.(); }
+    catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <Card title="After approval · PO → goods → invoice → payment" className="rise rise-1" testId="pr-lifecycle" right={closed ? <span className="pill bg-ink text-white" data-testid="pr-lifecycle-closed"><Lock size={11} /> Closed {fmtDate(pr.closed_at)}</span> : null}>
+      <ol className="space-y-3">{STEPS.map((s, i) => {
+        const info = doneInfo(pr, s.key);
+        const actionable = !!can[s.action];
+        const state = info ? 'done' : actionable ? 'current' : 'todo';
+        const Icon = s.icon;
+        return (
+          <li key={s.key} className="flex gap-3" data-testid={`pr-life-${s.key}`} data-state={state}>
+            <div className="flex flex-col items-center"><span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${state === 'done' ? 'bg-moss text-white' : state === 'current' ? 'bg-brand text-white' : 'bg-ink/5 text-ink/35'}`}><Icon size={14} /></span>{i < STEPS.length - 1 && <span className={`w-px flex-1 my-1 ${state === 'done' ? 'bg-moss/40' : 'bg-ink/10'}`} />}</div>
+            <div className="flex-1 min-w-0 pb-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className={`text-[13px] ${state === 'todo' ? 'text-ink/45' : ''}`}>{s.label}</b>
+                {state === 'current' && <span className="pill bg-brand-soft text-brand-deep">your step</span>}
+                {state === 'todo' && !info && s.who && <span className="text-[11px] text-ink/40">{s.who}</span>}
+                {actionable && <button className={`btn-sm ml-auto ${s.action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'}`} onClick={() => start(s.action)} data-testid={`pr-life-btn-${s.action}`}><Icon size={13} /> {s.btn}</button>}
+                {s.key === 'po_created' && info && pr.po_id && <button className="btn-ghost btn-sm ml-auto" onClick={() => onOpenPo?.(pr.po_id)} data-testid="pr-life-open-po">Open {pr.po_number}</button>}
+              </div>
+              {info?.head && <div className="text-[13px] num mt-0.5" data-testid={`pr-life-head-${s.key}`}>{info.head}</div>}
+              {info?.line && <div className="text-[11.5px] text-ink/50">{info.line}</div>}
+              {info?.note && <div className="text-[12px] text-ink/65 mt-0.5">“{info.note}”</div>}
+              {s.kind && <Docs pr={pr} kind={s.kind} />}
+            </div>
+          </li>);
+      })}</ol>
+      {!closed && !hasStep && <div className="mt-3 text-[12px] text-ink/45" data-testid="pr-life-waiting">Waiting for the next person in the chain — you will see a button here when it is your step.</div>}
+
+      <Modal open={!!action} onClose={() => setAction(null)} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
+        {action && <div className="space-y-3">
+          {action === 'external_po' && <>
+            <Notice tone="info">The PO was raised in the accounting / ERP system — record its number and attach the copy. The requester is told the PO is issued.</Notice>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="PO number (required)"><Input value={form.po_number} onChange={(e) => setForm({ ...form, po_number: e.target.value.toUpperCase() })} data-testid="life-po-number" autoFocus placeholder="e.g. PO-ERP-10234" /></Field>
+              <Field label="Supplier"><Input value={form.supplier_name} onChange={(e) => setForm({ ...form, supplier_name: e.target.value })} data-testid="life-po-supplier" /></Field>
+              <Field label="PO total (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
+              <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
+            </div>
+          </>}
+          {action === 'goods_received' && <>
+            <Notice tone="info">Confirms the goods / service arrived at <b>{pr.branch}</b>. Attach the delivery note or GRN if you have it — Accounts uses it for the three-way check.</Notice>
+            <Field label="Received on"><Input type="date" value={form.received_on} onChange={(e) => setForm({ ...form, received_on: e.target.value })} data-testid="life-grn-date" /></Field>
+          </>}
+          {action === 'invoice_submitted' && <>
+            <Notice tone="info">Hands the supplier's invoice to Accounts. They match it against the request, the PO and the delivery before paying.</Notice>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Supplier invoice no. (required)"><Input value={form.invoice_no} onChange={(e) => setForm({ ...form, invoice_no: e.target.value })} data-testid="life-inv-no" autoFocus /></Field>
+              <Field label="Invoice amount (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-inv-amount" /></Field>
+              <Field label="Invoice date"><Input type="date" value={form.invoice_date} onChange={(e) => setForm({ ...form, invoice_date: e.target.value })} data-testid="life-inv-date" /></Field>
+            </div>
+          </>}
+          {action === 'bill_cleared' && <>
+            <Notice tone="warn">Payment made — enter the voucher / transfer reference and attach the proof. The request closes.</Notice>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Payment reference (required)"><Input value={form.payment_ref} onChange={(e) => setForm({ ...form, payment_ref: e.target.value })} data-testid="life-pay-ref" autoFocus placeholder="voucher / transfer no." /></Field>
+              <Field label="Amount paid (AED)"><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-pay-amount" /></Field>
+              <Field label="Paid on"><Input type="date" value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} data-testid="life-pay-date" /></Field>
+            </div>
+          </>}
+          <Field label="Note (optional)"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} data-testid="life-note" /></Field>
+          <div>
+            <div className="label">{DOC_KIND[STEPS.find((s) => s.action === action)?.kind]} (optional)</div>
+            <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="life-file-input" />
+            <div className="flex items-center gap-2"><button className="btn-ghost btn-sm" onClick={() => fileRef.current?.click()} data-testid="life-file-btn"><Paperclip size={13} /> {file ? 'Change file' : 'Attach file'}</button>{file && <span className="text-[12px] text-ink/70 truncate" data-testid="life-file-name">{file.name}</span>}</div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button className="btn-ghost" onClick={() => setAction(null)}>Back</button>
+            <button className={action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'} disabled={busy || (required && !String(form[required] || '').trim())} onClick={submit} data-testid="life-confirm">{busy ? 'Saving…' : STEPS.find((s) => s.action === action)?.btn}</button>
+          </div>
+        </div>}
+      </Modal>
+    </Card>
+  );
+}

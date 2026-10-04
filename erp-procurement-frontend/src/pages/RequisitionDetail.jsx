@@ -4,12 +4,15 @@ import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight,
 import { get, post, upload, openFile } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, typeOf } from '../format';
+import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
+import { Lifecycle } from '../components/Lifecycle';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
   requester_approved_final: 'Requester told: fully approved', requester_rejected: 'Requester told: rejected', requester_returned: 'Requester told: returned',
   requester_po_issued: 'Requester told: PO issued', requester_bill_approved: 'Requester told: bill approved', requester_issued: 'Requester told: issued by HO store',
+  requester_goods_received: 'Requester told: goods received', requester_bill_cleared: 'Requester told: bill cleared', goods_received_finance: 'Accounts told: goods received',
+  invoice_for_accounts: 'Accounts told: invoice submitted', bill_cleared_procurement: 'Procurement told: bill cleared',
   aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
@@ -74,12 +77,17 @@ export default function RequisitionDetail() {
   const canQuote = !isBill && !isIssue && sourcing && [...OPEN_STAGES, 'approved'].includes(pr.status);
   const canConvert = !isBill && !isIssue && sourcing && pr.status === 'approved';
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
-  const canAttach = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance);
+  const canAttach = pr.post_approval ? !!pr.post_approval.attach : (['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance));
   // pt.307 — raised from a Helpdesk ticket → may go back to IT (repair / reuse) by procurement, the Category Head or the current approver
   const canHandBack = !!pr.ticket_id && ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (sourcing || pr.can_act || caps.admin);
   const atIssue = pr.status === 'pending_issue' && pr.can_act;
+  const atTech = pr.status === 'pending_tech_validation';
+  const onBehalf = !!pr.acting_on_behalf;
   const overBudget = !!pr.budget?.over;
   const overrideNeeded = overBudget && pr.status === 'pending_finance' && modal === 'approve';
+  const techNoteShort = atTech && modal === 'approve' && note.trim().length < 5;
+  const showLifecycle = !isBill && !isIssue && [...POST_APPROVAL, 'closed'].includes(pr.status);
+  const waitingOn = (pr.waiting_on || []).map((w) => `${w.name} (${w.employee_id})`).join(', ');
 
   return (
     <>
@@ -89,7 +97,7 @@ export default function RequisitionDetail() {
           {editable && <button className="btn-ghost" onClick={() => nav(`/requisitions/${id}/edit`)} data-testid="pr-edit-btn"><Pencil size={15} /> Edit</button>}
           {atIssue && <button className="btn-success" onClick={() => setModal('issue')} data-testid="pr-issue-btn"><PackageCheck size={15} /> Mark issued</button>}
           {pr.can_act && <>
-            {!atIssue && <button className="btn-success" onClick={() => setModal('approve')} data-testid="pr-approve-btn"><Check size={15} /> Approve</button>}
+            {!atIssue && <button className={onBehalf ? 'btn-dark' : 'btn-success'} onClick={() => setModal('approve')} data-testid="pr-approve-btn"><Check size={15} /> {onBehalf ? 'Approve on behalf' : atTech ? 'Validate & recommend' : 'Approve'}</button>}
             <button className="btn-ghost" onClick={() => setModal('return')} data-testid="pr-return-btn"><Undo2 size={15} /> Return</button>
             <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
           </>}
@@ -107,7 +115,8 @@ export default function RequisitionDetail() {
         {pr.handed_back ? <> <b>Handed back to IT</b> by {pr.handed_back.by?.name}: “{pr.handed_back.note}”.</> : <> The ticket shows this request's progress and closes automatically once the goods are delivered.</>}
       </Notice></div>}
 
-      {pr.can_act && <div className="mb-4"><Notice tone="info" testId="pr-your-turn">{atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
+      {pr.can_act && <div className="mb-4"><Notice tone={onBehalf ? 'warn' : 'info'} testId={onBehalf ? 'pr-on-behalf' : 'pr-your-turn'}>{onBehalf ? <>This step (<b>{pr.stage_label}</b>) is waiting on <b>{waitingOn || 'the named approver'}</b> — not you. As admin you can <b>approve on their behalf</b>; the decision is recorded under your name with an "on behalf" note.</> : atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : atTech ? <>This request needs your <b>technical validation</b> — check the specs, stock / spare units and the supplier options, then record your recommendation (required) to pass it to the Category Head. Return it if the requester should change something.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
+      {!pr.can_act && OPEN_STAGES.includes(pr.status) && waitingOn && <div className="mb-4"><Notice tone="info" testId="pr-waiting-on">Waiting for <b>{pr.stage_label}</b> — {waitingOn}.</Notice></div>}
       {pr.budget && ['draft', ...OPEN_STAGES].includes(pr.status) && (
         <div className="mb-4"><Notice tone={overBudget ? 'error' : 'success'} testId="pr-budget-note">
           <div className="font-bold">{overBudget ? '⚠ ' : '✓ '}{pr.budget.headline}</div>
@@ -146,12 +155,15 @@ export default function RequisitionDetail() {
             <div className="flex justify-end px-4 py-3 border-t border-ink/[0.06] text-[13px]"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{money(pr.est_total)}</span></div>
           </Card>
 
+          {showLifecycle && <Lifecycle pr={pr} onDone={reload} onOpenPo={(poId) => nav(`/purchase-orders/${poId}`)} />}
+
           <Card title={`Attachments · ${(pr.attachments || []).length}`} className="rise rise-1" testId="pr-attachments">
             {!(pr.attachments || []).length ? <div className="text-[13px] text-ink/50">{isBill ? 'No bill attached yet — use Attach to add the PDF or photo.' : 'No files attached.'}</div> : (
               <ul className="flex flex-wrap gap-2">{pr.attachments.map((a) => (
                 <li key={a.file_id}>
                   <button className="pill bg-paper-2 text-ink/80 !py-1.5 !pl-2.5 inline-flex items-center gap-1.5 hover:bg-brand-soft hover:text-brand-deep" onClick={() => openFile(a.file_id)} data-testid={`pr-attachment-${a.file_id}`} title={`Uploaded by ${a.uploaded_by?.name || ''} · ${fmtDateTime(a.at)}`}>
                     {/\.(jpe?g|png|webp|heic|heif)$/i.test(a.name) ? <ImageIcon size={13} /> : <FileText size={13} />}<span className="max-w-[240px] truncate">{a.name}</span>
+                    {a.kind && DOC_KIND[a.kind] && <span className="pill bg-ink text-white !py-0 !px-1.5 text-[9.5px]" data-testid={`pr-attachment-kind-${a.file_id}`}>{DOC_KIND[a.kind]}</span>}
                     <span className="text-ink/40 text-[10.5px]">{Math.max(1, Math.round((a.size || 0) / 1024))} KB</span><ExternalLink size={11} className="opacity-50" />
                   </button>
                 </li>))}</ul>
@@ -188,7 +200,7 @@ export default function RequisitionDetail() {
               <ul className="space-y-2">{pr.approvals.map((a, i) => (
                 <li key={i} className="flex items-start gap-3 text-[13px]" data-testid={`approval-${a.action}`}>
                   <Badge status={a.action === 'approved' ? 'approved' : a.action === 'rejected' ? 'rejected' : 'draft'}>{a.action}</Badge>
-                  <div className="flex-1"><b>{a.stage_label}</b> by {a.by.name} <span className="text-ink/45">· {fmtDateTime(a.at)}</span>{a.note && <div className="text-ink/65 mt-0.5">“{a.note}”</div>}</div>
+                  <div className="flex-1"><b>{a.stage_label}</b> by {a.by.name}{a.on_behalf && <span className="pill bg-amber-soft text-amber ml-1.5" data-testid="approval-on-behalf">on behalf</span>} <span className="text-ink/45">· {fmtDateTime(a.at)}</span>{a.note && <div className="text-ink/65 mt-0.5">“{a.note}”</div>}</div>
                 </li>))}</ul>
             )}
           </Card>
@@ -197,7 +209,7 @@ export default function RequisitionDetail() {
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="pr-details">
             <dl className="text-[13px] space-y-2.5">
-              {[['Status', <Badge status={pr.status} />], ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}</span>], ['Requested by', pr.requested_by.name], ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ...(pr.recurring ? [['Repeats', <span className="pill bg-sky-soft text-sky" data-testid="pr-detail-recurring">🔁 monthly</span>]] : []), ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', (pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps']].map(([k, v]) => (
+              {[['Status', <Badge status={pr.status} />], ...(OPEN_STAGES.includes(pr.status) && waitingOn ? [['Waiting on', <span data-testid="pr-detail-waiting-on">{waitingOn}</span>]] : []), ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}{pr.tech_validators?.length ? <span className="block text-[11px] text-ink/50 font-normal" data-testid="pr-detail-validators">tech check: {pr.tech_validators.map((o) => o.name).join(', ')}</span> : null}</span>], ['Requested by', pr.requested_by.name], ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ...(pr.recurring ? [['Repeats', <span className="pill bg-sky-soft text-sky" data-testid="pr-detail-recurring">🔁 monthly</span>]] : []), ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', <span data-testid="pr-detail-chain-steps">{(pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps'}{(pr.chain || []).includes('pending_md') ? <span className="block text-[11px] text-brand-deep font-normal">incl. Managing Director (above threshold)</span> : null}</span>]].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
             </dl>
             {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}
@@ -224,14 +236,16 @@ export default function RequisitionDetail() {
         </div>
       </div>
 
-      <Modal open={['approve', 'reject', 'return', 'cancel', 'hand-back'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition', 'hand-back': `Hand ${pr.number} back to IT` }[modal] || ''} testId="pr-action-modal">
+      <Modal open={['approve', 'reject', 'return', 'cancel', 'hand-back'].includes(modal)} onClose={() => setModal(null)} width="max-w-md" title={{ approve: onBehalf ? `Approve on behalf · ${pr.stage_label}` : atTech ? 'Technical validation' : `Approve · ${pr.stage_label}`, reject: 'Reject requisition', return: 'Return to requester', cancel: 'Cancel requisition', 'hand-back': `Hand ${pr.number} back to IT` }[modal] || ''} testId="pr-action-modal">
         {overrideNeeded && <div className="mb-3"><Notice tone="error" testId="pr-override-required">{pr.budget.headline}. Add an override note explaining why Finance approves this over budget.</Notice></div>}
+        {modal === 'approve' && onBehalf && <div className="mb-3"><Notice tone="warn" testId="pr-on-behalf-note">You are approving <b>on behalf of {waitingOn || 'the named approver'}</b>. The approval history will show your name with an "on behalf" tag.</Notice></div>}
+        {modal === 'approve' && atTech && <div className="mb-3"><Notice tone="info" testId="pr-tech-note">Record what you checked — specs, stock / spare units, estimate. This recommendation is shown to the Category Head and every approver after you.</Notice></div>}
         {modal === 'hand-back' && <div className="mb-3"><Notice tone="info" testId="pr-hand-back-note">The request closes as <b>handed back</b>; ticket <b className="num">{pr.ticket_number}</b> returns to its IT assignee with your note as a comment. IT can send it to Procurement again later if a purchase is still needed.</Notice></div>}
-        <Field label={modal === 'approve' ? (overrideNeeded ? 'Override note (required — over budget)' : 'Note (optional)') : modal === 'hand-back' ? 'Why does this go back to IT? (required)' : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus placeholder={modal === 'hand-back' ? 'e.g. Existing laptop can be repaired / a spare unit is available' : undefined} /></Field>
+        <Field label={modal === 'approve' ? (overrideNeeded ? 'Override note (required — over budget)' : atTech ? 'Technical recommendation (required)' : 'Note (optional)') : modal === 'hand-back' ? 'Why does this go back to IT? (required)' : 'Reason'}><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="pr-action-note" autoFocus placeholder={modal === 'hand-back' ? 'e.g. Existing laptop can be repaired / a spare unit is available' : atTech && modal === 'approve' ? 'e.g. Specs OK for the role; no spare unit in stock — recommend purchase, est. AED 4,200 from Jumbo' : undefined} /></Field>
         <div className="flex justify-end gap-2 mt-4">
           <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className={modal === 'approve' ? 'btn-success' : modal === 'hand-back' ? 'btn-dark' : 'btn-danger'} disabled={busy || ((modal !== 'approve' || overrideNeeded) && !note.trim())} data-testid="pr-action-confirm"
-            onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled', 'hand-back': 'Handed back to IT' }[modal])}>Confirm</button>
+          <button className={modal === 'approve' ? (onBehalf ? 'btn-dark' : 'btn-success') : modal === 'hand-back' ? 'btn-dark' : 'btn-danger'} disabled={busy || techNoteShort || ((modal !== 'approve' || overrideNeeded) && !note.trim())} data-testid="pr-action-confirm"
+            onClick={() => act(`/api/procurement/requisitions/${id}/${modal}`, { note }, { approve: onBehalf ? 'Approved on behalf' : atTech ? 'Validated — passed to the Category Head' : 'Approved', reject: 'Rejected', return: 'Returned to requester', cancel: 'Cancelled', 'hand-back': 'Handed back to IT' }[modal])}>Confirm</button>
         </div>
       </Modal>
 

@@ -3,11 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, X } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
-import { money, fmtDate, PRIORITY, OPEN_STAGES, typeOf } from '../format';
+import { money, fmtDate, PRIORITY, OPEN_STAGES, IN_PROGRESS, typeOf } from '../format';
 
 const TABS = [
-  { value: 'open', label: 'Open', statuses: ['draft', ...OPEN_STAGES, 'approved'] },
-  { value: 'ordered', label: 'Done', statuses: ['po_created', 'invoice_created', 'issued'] },
+  { value: 'open', label: 'Open', statuses: ['draft', ...OPEN_STAGES] },
+  { value: 'ordered', label: 'Approved · PO → payment', statuses: IN_PROGRESS },
   { value: 'closed', label: 'Closed', statuses: ['closed', 'rejected', 'cancelled'] },
   { value: 'all', label: 'All', statuses: null },
 ];
@@ -62,7 +62,7 @@ export default function Requisitions() {
             { h: 'Items', render: (r) => <><div className="max-w-[320px] truncate text-ink/75">{r.lines.map((l) => l.description).join(', ')}</div>{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}{(r.attachments || []).length ? ` · 📎 ${r.attachments.length}` : ''}</div>}</> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
-            { h: 'Status', render: (r) => <><Badge status={r.status} />{r.budget?.over && <span className="pill bg-rust-soft text-rust ml-1.5" title={r.budget.headline} data-testid={`over-budget-${r.number}`}>⚠ over budget</span>}{r.can_act && <span className="pill bg-brand text-white ml-1.5">your turn</span>}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
+            { h: 'Status', render: (r) => <><Badge status={r.status} />{r.budget?.over && <span className="pill bg-rust-soft text-rust ml-1.5" title={r.budget.headline} data-testid={`over-budget-${r.number}`}>⚠ over budget</span>}{r.can_act && (r.acting_on_behalf ? <span className="pill bg-ink/10 text-ink/70 ml-1.5" data-testid={`on-behalf-${r.number}`}>approve on behalf</span> : <span className="pill bg-brand text-white ml-1.5" data-testid={`your-turn-${r.number}`}>your turn</span>)}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
             { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
           ]} />
         )}

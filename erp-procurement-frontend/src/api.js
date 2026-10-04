@@ -78,6 +78,23 @@ export async function upload(path, file) {
   return data;
 }
 
+/* pt.314 — multipart form (fields + optional file) for the post-approval steps on a request */
+export async function uploadForm(path, fields = {}, file = null) {
+  const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') fd.append(k, v); });
+  if (file) fd.append('file', file, file.name);
+  const headers = {};
+  const tok = tokenStore.get();
+  if (tok) headers['Authorization'] = `Bearer ${tok}`;
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: fd });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, (data && data.detail) ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `Request failed (${res.status})`);
+  return data;
+}
+
 /* pt.283 — open an attachment in a new tab (download-token so the browser can fetch it directly) */
 export async function openFile(fileId, download = false) {
   const { download_token } = await post('/api/auth/download-token', { path_prefix: '/api/procurement/' });

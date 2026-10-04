@@ -1,11 +1,16 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { PackageCheck, Receipt, BadgeCheck, UserCheck } from 'lucide-react';
 import { get } from '../api';
+import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Empty, Notice, useAsync } from '../ui';
-import { money, fmtDate, PRIORITY, typeOf } from '../format';
+import { money, fmtDate, fmtDateTime, PRIORITY, typeOf } from '../format';
+
+const NEXT = { goods_received: { label: 'Confirm goods received', icon: PackageCheck, cls: 'bg-brand-soft text-brand-deep' }, invoice_submitted: { label: 'Submit supplier invoice', icon: Receipt, cls: 'bg-sky-soft text-sky' }, bill_cleared: { label: 'Clear the bill', icon: BadgeCheck, cls: 'bg-amber-soft text-amber' } };
 
 export default function Approvals() {
   const nav = useNavigate();
+  const { caps } = useAuth();
   const { data, loading } = useAsync(() => get('/api/procurement/approvals/inbox'), []);
   if (loading) return <Spinner />;
   const d = data || {};
@@ -15,18 +20,31 @@ export default function Approvals() {
     <>
       <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
       {agingN > 0 && <div className="mb-4"><Notice tone="warn" testId="inbox-aging-notice">{agingN} requisition{agingN === 1 ? ' has' : 's have'} been waiting more than the allowed working days — they are listed first.</Notice></div>}
-      {empty && <Card><Empty title="Nothing waiting for you" hint="Requisitions, invoices and POs that need your action will appear here." /></Card>}
+      {empty && <Card><Empty title="Nothing waiting for you" hint="Only the steps that are yours show here — requisitions, PO / delivery / invoice / payment steps, invoices and POs that need your action." /></Card>}
       {d.requisitions?.length > 0 && (
         <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
           <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
             { h: 'Number', render: (r) => <><span className="num font-bold">{r.number}</span><div className="mt-0.5"><span className={`pill !py-0 !px-2 text-[10.5px] ${typeOf(r.request_type || 'purchase').cls}`} data-testid={`inbox-type-${r.number}`}>{typeOf(r.request_type || 'purchase').short}</span></div></> },
             { h: 'Store', render: (r) => <>{r.branch}{r.for_department && <div className="text-[11px] text-ink/45">for {r.for_department}</div>}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },
             { h: 'Requested by', render: (r) => r.requested_by?.name },
-            { h: 'Stage', render: (r) => <><Badge status={r.status} />{r.budget?.over && <span className="pill bg-rust-soft text-rust ml-1.5" title={r.budget.headline} data-testid={`over-budget-${r.number}`}>⚠ over budget</span>}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
+            { h: 'Your step', render: (r) => <><Badge status={r.status} />{r.budget?.over && <span className="pill bg-rust-soft text-rust ml-1.5" title={r.budget.headline} data-testid={`over-budget-${r.number}`}>⚠ over budget</span>}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Lines', render: (r) => r.lines?.length, right: true },
             { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
+          ]} />
+        </Card>
+      )}
+      {d.lifecycle?.length > 0 && (
+        <Card title={`Your next step on approved requests · ${d.lifecycle.length}`} pad={false} className="mb-4 rise rise-1" testId="inbox-lifecycle">
+          <Table testId="inbox-life" rows={d.lifecycle} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
+            { h: 'Number', render: (r) => <span className="num font-bold">{r.number}</span> },
+            { h: 'Store', render: (r) => <>{r.branch}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },
+            { h: 'Requested by', render: (r) => r.requested_by?.name },
+            { h: 'Where it is', render: (r) => <><Badge status={r.status} /><div className="text-[11px] text-ink/45 mt-0.5">{r.po_number ? `PO ${r.po_number}` : ''}{r.supplier_invoice?.no ? ` · inv ${r.supplier_invoice.no}` : ''}</div></> },
+            { h: 'Your step', render: (r) => { const n = NEXT[r.next_action]; const I = n?.icon; return n ? <span className={`pill ${n.cls}`} data-testid={`inbox-life-next-${r.number}`}>{I && <I size={12} />} {n.label}</span> : r.next_action; } },
+            { h: 'Since', render: (r) => fmtDateTime(r.updated_at) },
+            { h: 'Total', right: true, render: (r) => money(r.external_po?.total || r.po?.total || r.est_total) },
           ]} />
         </Card>
       )}
@@ -53,7 +71,7 @@ export default function Approvals() {
         </Card>
       )}
       {d.invoices?.length > 0 && (
-        <Card title={`Supplier invoices awaiting Finance · ${d.invoices.length}`} pad={false} className="rise rise-3" testId="inbox-invoices">
+        <Card title={`Supplier invoices awaiting Finance · ${d.invoices.length}`} pad={false} className="mb-4 rise rise-3" testId="inbox-invoices">
           <Table testId="inbox-inv" rows={d.invoices} rowKey={(r) => r.inv_id} onRow={(r) => nav(`/invoices/${r.inv_id}`)} cols={[
             { h: 'Invoice', render: (r) => <><span className="num font-bold">{r.supplier_invoice_no}</span> <span className="text-ink/40 text-[11px] num">{r.number}</span></> },
             { h: 'Supplier', key: 'supplier_name' },
@@ -61,6 +79,20 @@ export default function Approvals() {
             { h: 'Match', render: (r) => <Badge status={r.status}>{r.status === 'matched' ? '3-way matched' : `${r.match?.issues?.length || 0} issue(s)`}</Badge> },
             { h: 'Due', render: (r) => fmtDate(r.due_date) },
             { h: 'Total', right: true, render: (r) => money(r.total) },
+          ]} />
+        </Card>
+      )}
+      {caps.admin && d.on_behalf?.length > 0 && (
+        <Card title={`Waiting on someone else · ${d.on_behalf.length}`} pad={false} className="rise rise-4" testId="inbox-on-behalf" right={<span className="text-[11.5px] text-ink/45">not your step — open a request to approve on behalf</span>}>
+          <Table testId="inbox-behalf" rows={d.on_behalf} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
+            { h: 'Number', render: (r) => <><span className="num font-bold">{r.number}</span><div className="mt-0.5"><span className={`pill !py-0 !px-2 text-[10.5px] ${typeOf(r.request_type || 'purchase').cls}`}>{typeOf(r.request_type || 'purchase').short}</span></div></> },
+            { h: 'Store', render: (r) => <>{r.branch}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },
+            { h: 'Requested by', render: (r) => r.requested_by?.name },
+            { h: 'Stage', render: (r) => <><Badge status={r.status} />{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" data-testid={`behalf-aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
+            { h: 'Waiting on', render: (r) => <span data-testid={`behalf-waiting-${r.number}`}>{(r.waiting_on || []).map((w) => w.name?.split(' ').slice(0, 2).join(' ')).join(', ') || <span className="text-rust">nobody named</span>}</span> },
+            { h: 'Since', render: (r) => fmtDateTime(r.stage_entered_at || r.submitted_at) },
+            { h: '', render: (r) => <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); nav(`/requisitions/${r.pr_id}`); }} data-testid={`behalf-open-${r.number}`}><UserCheck size={13} /> Approve on behalf</button> },
+            { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
           ]} />
         </Card>
       )}

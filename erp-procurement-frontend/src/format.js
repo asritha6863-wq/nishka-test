@@ -20,15 +20,21 @@ export const STATUS = {
   draft: { label: 'Draft', cls: 'bg-ink/5 text-ink/60' },
   pending_line_manager: { label: 'Line Manager / HOD', cls: 'bg-sky-soft text-sky' },
   pending_store_head: { label: 'Store Head approval', cls: 'bg-sky-soft text-sky' },
+  pending_tech_validation: { label: 'Technical validation', cls: 'bg-sky-soft text-sky' },
   pending_category_head: { label: 'Category Head', cls: 'bg-sky-soft text-sky' },
   pending_budget: { label: 'Budget Controller', cls: 'bg-amber-soft text-amber' },
   pending_operations: { label: 'Operations Head', cls: 'bg-brand-soft text-brand-deep' },
   pending_finance: { label: 'Finance approval', cls: 'bg-amber-soft text-amber' },
+  pending_md: { label: 'Managing Director', cls: 'bg-brand-soft text-brand-deep' },
   pending_issue: { label: 'HO store to issue', cls: 'bg-brand-soft text-brand-deep' },
   pending_procurement: { label: 'Procurement review', cls: 'bg-sky-soft text-sky' },
   pending_coo: { label: 'COO approval', cls: 'bg-brand-soft text-brand-deep' },
-  approved: { label: 'Approved', cls: 'bg-moss-soft text-moss' },
+  approved: { label: 'Approved · PO to raise', cls: 'bg-moss-soft text-moss' },
   po_created: { label: 'PO created', cls: 'bg-moss-soft text-moss' },
+  goods_received: { label: 'Goods received', cls: 'bg-moss-soft text-moss' },
+  invoice_submitted: { label: 'Invoice with Accounts', cls: 'bg-amber-soft text-amber' },
+  bill_cleared: { label: 'Bill cleared', cls: 'bg-ink text-white' },
+  closed: { label: 'Closed', cls: 'bg-ink text-white' },
   invoice_created: { label: 'Bill approved', cls: 'bg-moss-soft text-moss' },
   issued: { label: 'Issued', cls: 'bg-sky-soft text-sky' },
   partially_received: { label: 'Partly received', cls: 'bg-amber-soft text-amber' },
@@ -37,10 +43,16 @@ export const STATUS = {
   mismatch: { label: 'Mismatch', cls: 'bg-rust-soft text-rust' },
   paid: { label: 'Paid', cls: 'bg-ink text-white' },
   posted: { label: 'Posted', cls: 'bg-moss-soft text-moss' },
+  rejected: { label: 'Rejected', cls: 'bg-rust-soft text-rust' },
+  cancelled: { label: 'Cancelled', cls: 'bg-ink/5 text-ink/60' },
 };
 export const statusOf = (s) => STATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 
-export const OPEN_STAGES = ['pending_line_manager', 'pending_store_head', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_issue', 'pending_procurement', 'pending_coo'];
+export const OPEN_STAGES = ['pending_line_manager', 'pending_store_head', 'pending_tech_validation', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_md', 'pending_issue', 'pending_procurement', 'pending_coo'];
+// pt.314 — the request keeps moving in the SAME ticket after approval
+export const POST_APPROVAL = ['approved', 'po_created', 'goods_received', 'invoice_submitted', 'bill_cleared'];
+export const IN_PROGRESS = [...POST_APPROVAL, 'invoice_created', 'issued'];
+export const DOC_KIND = { po: 'PO copy', delivery_note: 'Delivery note / GRN', invoice: 'Supplier invoice', payment_proof: 'Payment proof' };
 export const PRIORITY = { low: 'text-ink/50', normal: 'text-ink/70', high: 'text-amber', urgent: 'text-rust font-bold' };
 // pt.283 — request types
 export const TYPES = {
@@ -58,5 +70,6 @@ export const ACTION_LABEL = {
   invoice_approved: 'Invoice approved', invoice_rejected: 'Invoice rejected', invoice_paid: 'Invoice paid', supplier_created: 'Supplier added',
   supplier_updated: 'Supplier updated', supplier_deactivated: 'Supplier deactivated', item_created: 'Item added', item_updated: 'Item updated',
   settings_updated: 'Settings changed', stock_in: 'Stock in', stock_out: 'Stock out', stock_adjust: 'Stock adjusted', stock_transfer: 'Stock transfer',
+  pr_po_created: 'PO recorded on the request', pr_goods_received: 'Goods received', pr_invoice_submitted: 'Supplier invoice submitted', pr_bill_cleared: 'Bill cleared by Accounts',
 };
 export const actionLabel = (a) => ACTION_LABEL[a] || String(a || '').replace(/_/g, ' ');

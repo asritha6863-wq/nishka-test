@@ -36,8 +36,8 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_line_manager", "pending_store_head", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_issue")
-STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
+STAGES = ("pending_line_manager", "pending_store_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
+STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_tech_validation": "Technical validation", "pending_md": "Managing Director approval", "pending_budget": "Budget Controller approval",
                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
                "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
@@ -173,6 +173,13 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
     if stage == "pending_category_head":
         ids = [str(x) for x in ((pr or {}).get("category_owner_ids") or []) if str(x)]
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_tech_validation":  # pt.313 — the category's technical validator(s)
+        ids = [str(x) for x in ((pr or {}).get("tech_validator_ids") or []) if str(x)]
+        return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_md":  # pt.313 — Managing Director above the threshold
+        ids = [str(x) for x in (settings.get("md_ids") or []) if str(x)]
+        people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+        return people or await _contacts({"role": "md"}) or await _contacts(coos)
     if stage == "pending_issue":
         # pt.284 — named HO store-keepers (Settings issue_ids) + the request's issuer_ids (category / dept heads) get the alert;
         # procurement team + HR are the fallback only when nobody is named
@@ -312,6 +319,10 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -
         head, lead, tone = f"🧾 Bill {b.get('bill_no') or ''} approved · {num}", f"Finance approved the {b.get('supplier_name') or ''} bill ({_money(b.get('amount_incl_vat') or pr.get('est_total'))}). It is now in Invoices as {pr.get('inv_number') or 'an approved invoice'}, ready for payment.", "#16A34A"
     elif event == "issued":
         head, lead, tone = f"📤 {num} issued by {who}", f"The HO store has issued your request for {pr.get('branch')}{q}. Collect / receive the items at the store.", "#16A34A"
+    elif event == "goods_received":
+        head, lead, tone = f"📦 {num} — goods received", f"Receipt confirmed by {who}{q}. Accounts will clear the supplier bill next.", "#16A34A"
+    elif event == "bill_cleared":
+        head, lead, tone = f"✅ {num} closed — bill cleared by Accounts", f"Payment {note or ''} recorded by {who}. Everything for this request is complete.", "#16A34A"
     else:
         head, lead, tone = f"{num} updated", event.replace("_", " "), "#C04365"
     wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
@@ -394,6 +405,22 @@ async def notify_requester(pr: dict, event: str, actor: Optional[dict], settings
     return await _dispatch(kind=f"requester_{event}", pr=pr, people=[person], wa_text=wa, subject=subject, html=html, settings=settings,
                            notif_title=wa.split(" | ")[0][:80], notif_type=f"proc_{event}",
                            exclude_id=str((actor or {}).get("employee_id") or "") or None)
+
+
+async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict], settings: dict, note: str = "") -> list:
+    """pt.313 — one-liner alerts for the post-approval steps (Accounts gets the invoice, procurement hears the bill is cleared…)."""
+    if not people:
+        return []
+    num, link = pr.get("number"), pr_link(pr["pr_id"])
+    who = (actor or {}).get("name") or "someone"
+    q = f" — {note.strip()}" if (note or "").strip() else ""
+    heads = {"goods_received_finance": (f"📦 Goods received · {num}", f"{who} confirmed receipt{q}. The supplier invoice can now be matched and cleared."),
+             "invoice_for_accounts": (f"🧾 Invoice submitted · {num}", f"{who} submitted the supplier invoice{q}. Please do the three-way check (request · PO · delivery) and clear the bill."),
+             "bill_cleared_procurement": (f"✅ Bill cleared · {num}", f"Accounts ({who}) cleared the bill{q}. The request is closed.")}
+    head, lead = heads.get(kind, (f"{num} updated", kind.replace("_", " ") + q))
+    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
+    return await _dispatch(kind=kind, pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, "#0F766E"), settings=settings,
+                           notif_title=head[:80], notif_type=f"proc_{kind}", exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
 
 async def notify_ready_for_po(pr: dict, actor: Optional[dict], settings: dict) -> list:

@@ -123,6 +123,8 @@ export function MyRequisitionsCard() {
     if (!pending) return;
     const { row, action } = pending;
     const overrideNeeded = action === 'approve' && !!row.over_budget && row.status === 'pending_finance';
+    const techNote = action === 'approve' && row.status === 'pending_tech_validation';
+    if (techNote && note.trim().length < 5) { setActErr('Record your technical recommendation (specs / stock check) — at least a few words.'); return; }
     if ((ACTION_META[action].needsNote || overrideNeeded) && !note.trim()) { setActErr(overrideNeeded ? 'This request is over budget — Finance must add an override note to approve.' : action === 'reject' ? 'A reason is required to reject.' : action === 'hand-back' ? 'Tell IT why this goes back (e.g. repair instead of purchase).' : 'Tell the requester what to change.'); return; }
     setBusy(row.pr_id); setActErr('');
     try {
@@ -191,8 +193,8 @@ export function MyRequisitionsCard() {
             <Text style={styles.amt}>{money(r.est_total)}</Text>
           </View>
           <View style={styles.rowMid}>
-            <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, ['approved', 'po_created', 'invoice_created', 'issued'].includes(r.status) && styles.pillGreen]}>
-              <Text style={[styles.statusTxt, r.status === 'draft' && { color: '#475569' }, ['approved', 'po_created', 'invoice_created', 'issued'].includes(r.status) && { color: '#065F46' }]} testID={`my-pr-status-${r.number}`}>{r.status_label}</Text>
+            <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, ['approved', 'po_created', 'goods_received', 'invoice_submitted', 'bill_cleared', 'closed', 'invoice_created', 'issued'].includes(r.status) && styles.pillGreen]}>
+              <Text style={[styles.statusTxt, r.status === 'draft' && { color: '#475569' }, ['approved', 'po_created', 'goods_received', 'invoice_submitted', 'bill_cleared', 'closed', 'invoice_created', 'issued'].includes(r.status) && { color: '#065F46' }]} testID={`my-pr-status-${r.number}`}>{r.status_label}</Text>
             </View>
             {!!r.is_aging && <View style={styles.agingPill} testID={`my-pr-aging-${r.number}`}><Ionicons name="hourglass-outline" size={10} color="#92400E" /><Text style={styles.agingTxt}>{r.aging_days} working days</Text></View>}
             {!!r.needed_by && <Text style={styles.meta}>needed by {ddmmyyyy(r.needed_by)}</Text>}
@@ -232,8 +234,8 @@ export function MyRequisitionsCard() {
                 <Text style={styles.modalSub}>{pending.row.number} · {pending.row.branch} · {money(pending.row.est_total)} · by {pending.row.requested_by}</Text>
                 <Text style={styles.modalLines} numberOfLines={3}>{pending.row.lines_brief}</Text>
                 {pending.action === 'approve' && !!pending.row.over_budget && <Text style={styles.overWarn} testID="my-pr-over-budget-warn">⚠ Over budget this month{pending.row.status === 'pending_finance' ? ' — an override note is required to approve.' : ' — Finance will need an override note at the final step.'}</Text>}
-                <Text style={styles.modalLabel}>{ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : pending.action === 'hand-back' ? 'Why does this go back to IT? (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
-                <TextInput style={styles.modalInput} multiline value={note} onChangeText={setNote} placeholder={pending.action === 'approve' ? 'e.g. Approved within budget' : pending.action === 'return' ? 'e.g. Reduce quantity to 50' : pending.action === 'hand-back' ? 'e.g. Existing laptop can be repaired / spare unit available' : 'e.g. Not needed this quarter'} placeholderTextColor="#9CA3AF" testID="my-pr-action-note" />
+                <Text style={styles.modalLabel}>{pending.action === 'approve' && pending.row.status === 'pending_tech_validation' ? 'Technical recommendation (required)' : ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : pending.action === 'hand-back' ? 'Why does this go back to IT? (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
+                <TextInput style={styles.modalInput} multiline value={note} onChangeText={setNote} placeholder={pending.action === 'approve' ? (pending.row.status === 'pending_tech_validation' ? 'e.g. Specs OK — no spare unit in stock, recommend purchase' : 'e.g. Approved within budget') : pending.action === 'return' ? 'e.g. Reduce quantity to 50' : pending.action === 'hand-back' ? 'e.g. Existing laptop can be repaired / spare unit available' : 'e.g. Not needed this quarter'} placeholderTextColor="#9CA3AF" testID="my-pr-action-note" />
                 {!!actErr && <Text style={styles.modalErr} testID="my-pr-action-error">{actErr}</Text>}
                 <View style={styles.modalBtns}>
                   <TouchableOpacity style={styles.modalCancel} onPress={() => setPending(null)} testID="my-pr-action-cancel"><Text style={styles.modalCancelTxt}>Back</Text></TouchableOpacity>

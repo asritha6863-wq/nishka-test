@@ -116,8 +116,10 @@ export default function RequisitionForm() {
   const deptHead = form.for_department ? (lk.department_heads || {})[form.for_department] : null;
   const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== me?.employee_id);
   const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
-  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
-  const chainEnd = { purchase: 'Procurement raises the PO', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
+  const mdLimit = Number(me?.settings?.md_threshold || 0);
+  const hasTechStep = (category?.validator_ids || []).some((v) => v !== me?.employee_id && !(category?.owner_ids || []).includes(v));
+  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => (c.key !== 'pending_category_head' || hasHeadStep) && (c.key !== 'pending_tech_validation' || hasTechStep) && (c.key !== 'pending_md' || (mdLimit > 0 && total > mdLimit))).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
+  const chainEnd = { purchase: 'Procurement raises the PO → goods received → invoice → bill cleared', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
   // pt.285 — budget headroom for the chosen category (only for people allowed to see budgets)
   const budgetRow = budgets?.rows?.find((r) => r.category_id === effectiveCategory);
   const budgetInfo = budgetRow && (budgetRow.amount || budgetRow.branches?.[form.branch]) && form.request_type !== 'issue' ? (() => {
@@ -317,6 +319,7 @@ export default function RequisitionForm() {
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
           {isBill && form.recurring && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Repeats</span><span className="font-bold text-sky" data-testid="pr-form-recurring-label">🔁 monthly</span></div>}
           <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
+          {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{total > mdLimit ? <span className="text-brand-deep font-bold">Above AED {mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to AED {mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>
