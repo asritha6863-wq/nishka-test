@@ -55,7 +55,11 @@ export function OverheadsBox({ month, procurementTotal }) {
     if (heads.some((h) => h.key === key || h.label.toLowerCase() === label.toLowerCase())) { toast('That head already exists', 'error'); return; }
     setEdit((e) => ({ ...e, heads: [...e.heads, { key, label }] })); setNewHead('');
   };
-  const removeHead = (key) => setEdit((e) => ({ ...e, heads: e.heads.filter((h) => h.key !== key) }));
+  const removeHead = (key) => setEdit((e) => {
+    const { [key]: _c, ...company } = e.company;
+    const by_store = Object.fromEntries(Object.entries(e.by_store).map(([s, vals]) => { const { [key]: _v, ...rest } = vals || {}; return [s, rest]; }));
+    return { ...e, heads: e.heads.filter((h) => h.key !== key), company, by_store };
+  });
   const save = async () => {
     setBusy(true);
     try {
