@@ -235,6 +235,21 @@ async def update_category(category_id: str, body: CategoryIn, request: Request):
     return await db[CATEGORIES].find_one({"category_id": category_id}, {"_id": 0})
 
 
+@router.get("/categories/{category_id}/usual-suppliers")
+async def usual_suppliers(category_id: str, request: Request, limit: int = 5):
+    """pt.322 — suppliers most often used on purchase orders for this category (reorder shortcut)."""
+    await _ctx(request)
+    pr_ids = [p["pr_id"] async for p in db.proc_requisitions.find({"category_id": category_id}, {"_id": 0, "pr_id": 1})]
+    if not pr_ids:
+        return {"category_id": category_id, "suppliers": []}
+    rows = await db.proc_purchase_orders.aggregate([
+        {"$match": {"pr_id": {"$in": pr_ids}, "status": {"$nin": ["draft", "cancelled"]}, "supplier.name": {"$nin": [None, ""]}}},
+        {"$group": {"_id": {"id": {"$ifNull": ["$supplier.supplier_id", ""]}, "name": "$supplier.name"}, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total", 0]}}, "last_at": {"$max": "$created_at"}}},
+        {"$sort": {"n": -1, "last_at": -1}}, {"$limit": max(1, min(int(limit or 5), 10))},
+    ]).to_list(10)
+    return {"category_id": category_id, "suppliers": [{"supplier_id": r["_id"]["id"] or None, "name": r["_id"]["name"], "orders": r["n"], "value": round(r.get("value") or 0, 2), "last_at": r.get("last_at")} for r in rows]}
+
+
 @router.get("/catalogue")
 async def catalogue(request: Request, category_id: Optional[str] = None):
     """Catalogue chips grouped by category (active items only)."""

@@ -171,6 +171,8 @@ app.include_router(procurement_budget.router)
 app.include_router(procurement_recurring.router)
 from routes import procurement_setup  # pt.316 — IT setup tickets from approved IT purchases
 app.include_router(procurement_setup.router)
+from routes import procurement_overheads  # pt.323 — Salary / Incentive / Rent overheads next to procurement spend
+app.include_router(procurement_overheads.router)
 from routes import ticket_setup, whatsapp_delivery  # pt.317 — setup checklist + sealed hand-over · WhatsApp delivery board
 app.include_router(ticket_setup.router)
 app.include_router(whatsapp_delivery.router)

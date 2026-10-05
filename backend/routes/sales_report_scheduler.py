@@ -987,6 +987,14 @@ async def _loop():
                 await tick_monday_schedulers()
             except Exception as e:
                 logger.error(f"[sales-report] monday schedulers error: {e}")
+            # pt.322 — password policy go-live: flip DOB-default enforcement ON at 00:00 UAE on the date
+            try:
+                from routes.settings import password_policy_auto_enable
+                pres = await password_policy_auto_enable()
+                if pres.get("enabled"):
+                    logger.info("[password-policy] DOB-default enforcement auto-enabled (go-live %s)", pres.get("go_live_date"))
+            except Exception as e:
+                logger.error(f"[sales-report] password policy auto-enable error: {e}")
             # pt.318 — 11:00 UAE WhatsApp flagged-numbers digest to IT (self-guarded, once/day)
             try:
                 from routes.whatsapp_delivery import run_flagged_digest

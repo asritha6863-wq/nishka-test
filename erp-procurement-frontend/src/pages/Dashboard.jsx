@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, ArrowUpRight } from 'lucide-react';
+import { Plus, ArrowUpRight, Boxes } from 'lucide-react';
 import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
@@ -34,7 +34,7 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader eyebrow="Overview" title={`${greet}, ${(me?.name || '').split(' ')[0]}`} sub={`${d.open_prs || 0} open requisitions · ${d.inbox_count || 0} item(s) waiting for you`}
-        actions={<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="dash-new-pr"><Plus size={16} /> New requisition</button>} />
+        actions={<div className="flex flex-wrap gap-2 justify-end">{(me?.po_categories || []).map((c) => <button key={c.category_id} className="btn-ghost" style={{ borderColor: c.color || undefined }} onClick={() => nav(`/requisitions/new?reorder=${c.category_id}`)} data-testid={`dash-reorder-${c.category_id}`}><Boxes size={16} /> Reorder {c.name.split(' (')[0]}</button>)}<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="dash-new-pr"><Plus size={16} /> New requisition</button></div>} />
       <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
         <Stat label="Awaiting approval" value={d.pending_approval || 0} tone="brand" sub="requisitions in the chain" onClick={() => nav('/approvals')} testId="stat-pending" />
         <Stat label="Aging requisitions" value={d.aging_count || 0} tone={d.aging_count ? 'amber' : 'ink'} sub={`> ${d.aging_limit_days || 2} working days at one stage`} onClick={() => nav('/approvals')} testId="stat-aging" />

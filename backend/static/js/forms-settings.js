@@ -1104,6 +1104,19 @@ async function loadPasswordPolicy() {
     html += '<span style="font-size:11px;color:#999">Detected automatically on login. Staff still using their DOB password must set a new strong one before continuing.</span></div>';
     html += '<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="pp-enforce" '+(on?'checked':'')+' style="width:18px;height:18px" data-testid="pp-enforce-toggle"><span id="pp-enforce-label" style="font-weight:700;color:'+(on?'#16A34A':'#DC2626')+'">'+(on?'ON — enforced':'OFF — not enforced')+'</span></label>';
     html += '</div>';
+    // pt.322 — go-live plan: banner for DOB-default users from N days before, auto switch-on at 00:00 UAE on the date
+    var gl = cfg.go_live_date || '';
+    var glDdmm = gl ? (gl.slice(8,10)+'/'+gl.slice(5,7)+'/'+gl.slice(0,4)) : '';
+    html += '<div style="margin-top:16px;padding-top:14px;border-top:1px dashed #e5e7eb" data-testid="pp-golive-block">';
+    html += '<label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Go-live date for the new password rule</label>';
+    html += '<span style="display:block;font-size:11px;color:#999;margin-bottom:8px">Staff still using their birthday password see a banner in the app from <strong>'+(cfg.banner_days||7)+' days before</strong> ("set your own password"). Leave blank for no banner.</span>';
+    html += '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">';
+    html += '<input type="date" id="pp-golive" value="'+gl+'" style="padding:8px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" data-testid="pp-golive-date">';
+    html += '<label style="font-size:12px;color:#555">Banner from <input type="number" id="pp-banner-days" min="1" max="60" value="'+(cfg.banner_days||7)+'" style="width:56px;padding:6px;border:1px solid #ddd;border-radius:6px" data-testid="pp-banner-days"> days before</label>';
+    html += '<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px"><input type="checkbox" id="pp-auto" '+(cfg.auto_enable!==false?'checked':'')+' style="width:16px;height:16px" data-testid="pp-auto-enable"> Switch ON automatically at 00:00 UAE on that date</label>';
+    html += '</div>';
+    if (gl) html += '<p style="font-size:11.5px;color:#0369a1;margin-top:8px" data-testid="pp-golive-summary">Plan: banner from '+(function(){var d=new Date(gl+'T00:00:00');d.setDate(d.getDate()-(cfg.banner_days||7));return d.getDate().toString().padStart(2,'0')+'/'+(d.getMonth()+1).toString().padStart(2,'0')+'/'+d.getFullYear();})()+' · '+(cfg.auto_enable!==false?'rule switches ON by itself on '+glDdmm:'you switch the rule ON yourself on or after '+glDdmm)+(cfg.auto_enabled_at?' · switched on automatically':'')+'</p>';
+    html += '</div>';
     if (cfg.updated_by) html += '<p style="font-size:11px;color:#999;margin-top:10px" data-testid="pp-updated-by">Last changed by '+cfg.updated_by+'</p>';
     html += '<div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end"><button class="btn btn-primary" onclick="savePasswordPolicy()" data-testid="pp-save-btn">Save Password Policy</button></div>';
     document.getElementById('password-policy-fields').innerHTML = html;
@@ -1115,8 +1128,10 @@ async function loadPasswordPolicy() {
 async function savePasswordPolicy() {
   var enforce = !!document.getElementById('pp-enforce').checked;
   var by = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : '';
+  var glEl = document.getElementById('pp-golive'), bdEl = document.getElementById('pp-banner-days'), autoEl = document.getElementById('pp-auto');
   try {
-    const res = await fetch(API+'/settings/password-policy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enforce_dob_change:enforce, requested_by:by})});
+    const res = await fetch(API+'/settings/password-policy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enforce_dob_change:enforce, requested_by:by,
+      go_live_date: glEl ? glEl.value : null, banner_days: bdEl ? parseInt(bdEl.value)||7 : 7, auto_enable: autoEl ? !!autoEl.checked : true})});
     if(res.ok) { alert('Password policy saved!'); loadPasswordPolicy(); }
     else { const d = await res.json(); alert('Error: '+((d.detail && d.detail.message)||d.detail||'Save failed — only SuperAdmin or HR can change this.')); }
   } catch(e) { alert('Error: '+e.message); }

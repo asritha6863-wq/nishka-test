@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-rea
 import { get } from './api';
 import { Card, Spinner, Empty, useAsync } from './ui';
 import { money } from './format';
+import { OverheadsBox } from './OverheadsBox';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -76,6 +77,7 @@ export function SpendCard() {
             </div>
           )}
           <div className="text-[11px] text-ink/40 mt-3">{d.basis}</div>
+          <OverheadsBox month={month} procurementTotal={d.total} />
         </>
       )}
     </Card>

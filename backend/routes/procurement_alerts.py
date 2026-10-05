@@ -543,9 +543,72 @@ async def _loop():
                 rres2 = await run_receipt_reminders()
                 if rres2.get("nudged") or rres2.get("it_alerts"):
                     logger.info("[asset-reminders] nudged %s · IT alerts %s", rres2.get("nudged"), rres2.get("it_alerts"))
+                pres = await run_po_owner_reminders()  # pt.322 — approved but no PO after 2 working days
+                if pres.get("nudged"):
+                    logger.info("[proc-po-nudge] nudged %s approved request(s) without a PO", pres["nudged"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)
+
+
+# ─────────────────────────────── pt.322 — PO owner reminders ───────────────────────────────
+PO_NUDGE_LOG = "proc_po_nudge_log"
+PO_NUDGE_AFTER_WD = 2        # working days after final approval with no PO
+PO_ESCALATE_AFTER_WD = 4     # … then also copy the HOD Supply Chain + COO
+PO_NUDGE_HOUR_UAE = 9
+PO_ESCALATION_IDS = ("006", "007")
+
+
+async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Every working day from 09:00 UAE: approved purchase requests still without a PO after 2 working days → WhatsApp + in-app to the
+    category's PO owner(s) (else the Procurement team); from 4 working days Vibin (006) and Javeed (007) are copied. Once per request per day."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    now = _now()
+    now_uae = now + UAE
+    if not force and (now_uae.weekday() == 6 or now_uae.hour < PO_NUDGE_HOUR_UAE):
+        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "nudged": 0}
+    day = now_uae.date().isoformat()
+    results, nudged = [], 0
+    q = {"status": "approved", "request_type": {"$in": [None, "purchase"]}, "$or": [{"po_id": None}, {"po_id": {"$exists": False}}]}
+    async for pr in db.proc_requisitions.find(q, {"_id": 0, "history": 0}):
+        since = _parse(pr.get("approved_at"))
+        if not since:
+            continue
+        wd = round(working_seconds(since, now) / 86400.0, 1)
+        if wd < PO_NUDGE_AFTER_WD:
+            continue
+        base = {"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "category_id": pr.get("category_id"), "working_days": wd, "est_total": pr.get("est_total")}
+        if not force and await db[PO_NUDGE_LOG].find_one({"pr_id": pr["pr_id"], "day": day}, {"_id": 1}):
+            results.append({**base, "skipped": "already nudged today"})
+            continue
+        owners = await po_team(pr, settings)
+        escalate = wd >= PO_ESCALATE_AFTER_WD
+        people = list(owners)
+        if escalate:
+            seen = {p["employee_id"] for p in people}
+            people += [p for p in await _contacts({"employee_id": {"$in": list(PO_ESCALATION_IDS)}}) if p["employee_id"] not in seen]
+        if dry_run:
+            results.append({**base, "escalated": escalate, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people]})
+            continue
+        owner_names = ", ".join(_first(p.get("name")) for p in owners) or "the Procurement team"
+        head = f"🧾 PO still pending · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
+        lead = (f"Fully approved on {_ddmmyyyy(pr.get('approved_at'))} — {wd:g} working days ago — and no purchase order has been raised yet."
+                + (f" Copied to Vibin and Javeed because it has waited over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names})." if escalate else " Please raise the PO today."))
+        wa = f"{head} | {lead} | Create the PO: {pr_link(pr['pr_id'])}"
+        rows = await _dispatch(kind="po_owner_nudge", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {pr.get('number')} approved {wd:g} working days ago — PO not raised",
+                               html=_html(head, lead, _pr_rows(pr), "Create purchase order", pr_link(pr["pr_id"]), "#B45309" if not escalate else "#C1121F"), settings=settings,
+                               notif_title=f"🧾 PO pending {wd:g} working days · {pr.get('number')}", notif_type="proc_po_owner_nudge", stage="approved")
+        await db[PO_NUDGE_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "day": day, "at": _iso(now), "by": requested_by or "scheduler", "escalated": escalate, "recipients": rows})
+        await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": {"po_nudge": {"at": _iso(now), "working_days": wd, "escalated": escalate, "recipients": [r["employee_id"] for r in rows]}},
+                                                                       "$push": {"history": {"at": _iso(now), "by": SYSTEM, "action": "po_nudge",
+                                                                                             "note": f"No PO after {wd:g} working days — reminded {', '.join(r['name'] for r in rows) or 'nobody'}{' (escalated to HOD SCM + COO)' if escalate else ''}"}}})
+        nudged += 1
+        results.append({**base, "escalated": escalate, "nudged": rows})
+    return {"day": day, "checked": len(results), "nudged": nudged, "dry_run": dry_run, "results": results, "ran_at": _iso(now),
+            "rule": f"after {PO_NUDGE_AFTER_WD} working days · escalate after {PO_ESCALATE_AFTER_WD} · daily from {PO_NUDGE_HOUR_UAE:02d}:00 UAE (Mon–Sat)"}
+
+
 
 
 # ─────────────────────────────── delivery reminders (pt.277) ───────────────────────────────
@@ -956,3 +1019,18 @@ async def digest_run_now(body: RunIn, request: Request):
 async def holds_expire_now(body: RunIn, request: Request):
     await _gate(request)
     return await run_hold_expiry(force=True, dry_run=bool(body.dry_run))
+
+
+# pt.322 — PO owner reminder endpoints
+@deliveries_router.get("/po-nudges/status")
+async def po_nudges_status(request: Request):
+    await _gate(request)
+    last = await db[PO_NUDGE_LOG].find({}, {"_id": 0}).sort("at", -1).limit(20).to_list(20)
+    preview = await run_po_owner_reminders(force=True, dry_run=True)
+    return {"rule": preview["rule"], "pending": [r for r in preview["results"] if "would_notify" in r], "recent": last}
+
+
+@deliveries_router.post("/po-nudges/run-now")
+async def po_nudges_run_now(body: RunIn, request: Request):
+    actor, settings, caps = await _gate(request)
+    return await run_po_owner_reminders(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))

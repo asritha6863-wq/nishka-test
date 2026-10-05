@@ -377,6 +377,18 @@ async def _load_or_init_session_policy() -> dict:
     }
 
 
+@router.get("/auth/password-nudge")
+async def password_nudge(request: Request):
+    """pt.322 — go-live banner for staff still on their date-of-birth password."""
+    from helpers.session_auth import current_actor
+    from routes.settings import password_nudge_for
+    actor = current_actor(request) or {}
+    user = await db.users.find_one({"employee_id": str(actor.get("employee_id") or "")}, {"_id": 0, "password": 1, "date_of_birth": 1, "employee_id": 1})
+    if not user:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    return await password_nudge_for(user)
+
+
 @router.get("/auth/session-policy")
 async def get_session_policy(response: Response):
     """Public: the app polls this on launch/focus/interval to enforce the

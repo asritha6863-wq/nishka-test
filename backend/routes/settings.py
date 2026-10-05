@@ -210,6 +210,11 @@ async def get_password_policy():
     cfg = (doc or {}).get("config") or {}
     return {
         "enforce_dob_change": bool(cfg.get("enforce_dob_change", False)),
+        # pt.322 — go-live plan: staff still on their DOB default see a banner from `banner_days` before; the switch flips itself at 00:00 UAE on the date
+        "go_live_date": cfg.get("go_live_date"),
+        "auto_enable": bool(cfg.get("auto_enable", True)),
+        "banner_days": int(cfg.get("banner_days") or 7),
+        "auto_enabled_at": cfg.get("auto_enabled_at"),
         "updated_at": (doc or {}).get("updated_at"),
         "updated_by": cfg.get("updated_by"),
     }
@@ -223,13 +228,73 @@ async def update_password_policy(payload: dict):
     if not requester or not (requester.get("is_admin") or role in {"superadmin", "hr"}):
         raise HTTPException(status_code=403, detail="Only SuperAdmin or HR can change the password policy")
     enforce = bool(payload.get("enforce_dob_change"))
-    cfg = {"enforce_dob_change": enforce, "updated_by": requested_by}
+    go_live = (payload.get("go_live_date") or "").strip() or None
+    if go_live:
+        try:
+            datetime.strptime(go_live, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Go-live date must be YYYY-MM-DD")
+    try:
+        banner_days = max(1, min(int(payload.get("banner_days") or 7), 60))
+    except (TypeError, ValueError):
+        banner_days = 7
+    prev = ((await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})) or {}).get("config") or {}
+    cfg = {"enforce_dob_change": enforce, "go_live_date": go_live, "auto_enable": bool(payload.get("auto_enable", True)), "banner_days": banner_days,
+           "auto_enabled_at": prev.get("auto_enabled_at") if enforce else None, "updated_by": requested_by}
     await db.settings.update_one(
         {"setting_type": "password_policy"},
         {"$set": {"setting_type": "password_policy", "config": cfg, "updated_at": datetime.utcnow()}},
         upsert=True,
     )
-    return {"message": "Password policy updated", "enforce_dob_change": enforce}
+    return {"message": "Password policy updated", "enforce_dob_change": enforce, "go_live_date": go_live, "auto_enable": cfg["auto_enable"], "banner_days": banner_days}
+
+
+async def password_policy_auto_enable() -> dict:
+    """pt.322 — scheduler: flip enforcement ON at 00:00 UAE on the go-live date (idempotent)."""
+    doc = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
+    cfg = (doc or {}).get("config") or {}
+    if cfg.get("enforce_dob_change") or not cfg.get("go_live_date") or not cfg.get("auto_enable", True):
+        return {"skipped": True}
+    today_uae = (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat()
+    if today_uae < cfg["go_live_date"]:
+        return {"skipped": True, "reason": "before go-live"}
+    now = datetime.now(timezone.utc)
+    await db.settings.update_one({"setting_type": "password_policy"},
+                                 {"$set": {"config": {**cfg, "enforce_dob_change": True, "auto_enabled_at": now.isoformat(), "updated_by": "scheduler (go-live)"}, "updated_at": now}})
+    try:
+        from helpers.audit import log_audit
+        await log_audit(employee_id="system", action="password_policy_auto_enabled", details=f"DOB-default password enforcement switched ON automatically on go-live date {cfg['go_live_date']}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"enabled": True, "go_live_date": cfg["go_live_date"]}
+
+
+async def password_nudge_for(user: dict) -> dict:
+    """pt.322 — banner payload for the app: shows from `banner_days` before go-live to staff still on their DOB default (or when already enforced)."""
+    from helpers.auth import still_on_dob_default
+    doc = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
+    cfg = (doc or {}).get("config") or {}
+    on_default = bool(user.get("password")) and still_on_dob_default(user.get("password"), user.get("date_of_birth"))
+    go_live = cfg.get("go_live_date")
+    enforced = bool(cfg.get("enforce_dob_change"))
+    out = {"show": False, "on_dob_default": on_default, "enforced": enforced, "go_live_date": go_live, "go_live_ddmm": None, "days_left": None, "title": "", "message": ""}
+    if not on_default or not go_live:
+        return out
+    try:
+        gl = datetime.strptime(go_live, "%Y-%m-%d").date()
+    except ValueError:
+        return out
+    today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    days_left = (gl - today).days
+    out.update({"go_live_ddmm": gl.strftime("%d/%m/%Y"), "days_left": days_left})
+    if days_left > int(cfg.get("banner_days") or 7):
+        return out
+    if days_left > 0:
+        out.update({"show": True, "title": f"Set your own password — {days_left} day{'s' if days_left != 1 else ''} left",
+                    "message": f"From {gl.strftime('%d/%m/%Y')} your date-of-birth password will stop working. Choose your own password now (8+ characters, upper & lower case, a number and a symbol)."})
+    else:
+        out.update({"show": True, "title": "Your date-of-birth password has expired", "message": "Please set your own password now to keep using Nishka One."})
+    return out
 
 # ============ Document Expiry Settings APIs ============
 

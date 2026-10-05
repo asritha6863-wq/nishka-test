@@ -27,9 +27,13 @@ export default function RequisitionForm() {
   const [recurringDue, setRecurringDue] = useState([]); // pt.285 — my monthly bills not raised yet this month
   const [budgets, setBudgets] = useState(null); // pt.285 — {rows} when the user may see budgets
   const [repeatOf, setRepeatOf] = useState(null);
+  // pt.321/322 — stock requests: Diamond / precious / uncut → diamond_stock, everything else gold_stock; `reorder=<category>` = PO-owner shortcut
+  const stockCategoryId = (c) => (/DIAMOND|PRECIOUS|UNCUT|GEM/i.test(c || '') ? 'diamond_stock' : 'gold_stock');
+  const reorder = sp.get('reorder') || '';
+  const [usual, setUsual] = useState([]);
   const [form, setForm] = useState({
-    request_type: sp.get('type') || (stockReview ? 'purchase' : 'purchase'), category_id: stockReview ? 'jewellery' : '', for_department: '',
-    branch: (sp.get('branch') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
+    request_type: sp.get('type') || 'purchase', category_id: reorder || (stockReview ? stockCategoryId(stockReview.category) : ''), for_department: '',
+    branch: (sp.get('branch') || (reorder ? 'HO' : '') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
     justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()],
     bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
     recurring: false,
@@ -50,7 +54,18 @@ export default function RequisitionForm() {
   };
   useEffect(() => {
     Promise.all([get('/api/procurement/lookups'), get('/api/procurement/catalogue'), get('/api/procurement/suppliers').catch(() => ({ suppliers: [] }))])
-      .then(([l, c, s]) => { setLk(l); setCatalogue(c.by_category || {}); setSuppliers(s.suppliers || []); });
+      .then(([l, c, s]) => {
+        setLk(l); setCatalogue(c.by_category || {}); setSuppliers(s.suppliers || []);
+        // pt.322 — reorder shortcut: every catalogue line of the category ready, just type the quantities
+        if (reorder && !id) {
+          const items = (c.by_category || {})[reorder] || [];
+          const cat = (l.categories || []).find((x) => x.category_id === reorder);
+          setForm((f) => ({ ...f, category_id: reorder, request_type: 'purchase', branch: f.branch || (l.ho_branch || 'HO'),
+            justification: f.justification || `Stock reorder — ${cat?.name || reorder}`,
+            lines: items.length ? items.map((it) => ({ ...blankLine(), item_id: it.item_id, description: it.name, unit: it.unit || 'pcs', est_unit_price: it.default_price || 0 })) : f.lines }));
+          get(`/api/procurement/categories/${reorder}/usual-suppliers`).then((r) => setUsual(r.suppliers || [])).catch(() => setUsual([]));
+        }
+      });
     if (!id) {
       get('/api/procurement/recurring-bills').then((r) => {
         setRecurringDue(r.due || []);
@@ -180,6 +195,7 @@ export default function RequisitionForm() {
     <>
       <PageHeader eyebrow="Requisition" title={id ? 'Edit requisition' : 'New requisition'} sub="Purchases, HO-store issues and bill approvals for any store or department — pick the type, tap the items, attach the paperwork." />
       {err && <div className="mb-4"><Notice tone="error" testId="pr-form-error">{err}</Notice></div>}
+      {reorder && !id && <div className="mb-4"><Notice tone="info" testId="pr-reorder-note"><span className="inline-flex items-start gap-1.5 flex-wrap"><Boxes size={14} className="mt-0.5" /> <span><b>Reorder stock</b> — {lk.categories.find((c) => c.category_id === reorder)?.name || reorder} · HO · purchase. Set the quantities (remove lines you don't need) and submit.{usual.length ? <span className="block mt-1" data-testid="pr-reorder-suppliers">Usual suppliers: <b>{usual.map((u) => `${u.name} (${u.orders} PO${u.orders === 1 ? '' : 's'})`).join(', ')}</b> — pick one when you record the quotation / PO.</span> : <span className="block mt-1 text-ink/50">No purchase orders for this category yet — suppliers will be suggested here once the first PO is issued.</span>}</span></span></Notice></div>}
       {stockReview && <div className="mb-4"><Notice tone="info" testId="pr-stock-review"><span className="inline-flex items-center gap-1.5"><Boxes size={14} /> From Stock Turn · <b>{stockReview.category}</b>{stockReview.status ? ` · ${stockReview.status}` : ''}{stockReview.turn != null ? ` · turn ${stockReview.turn.toFixed(2)}× vs goal ${stockReview.goal ?? '—'}×` : ''}</span></Notice></div>}
       {hitHolds.length > 0 && (
         <div className="mb-4"><Notice tone="warn" testId="pr-hold-warning">

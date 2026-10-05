@@ -583,6 +583,9 @@ async def me(request: Request):
         "assigned_branches": actor.get("assigned_branches") or [], "headed_branches": actor.get("headed_branches") or [], "caps": caps,
         # pt.318 — IT head(s) may open Settings just for the setup-checklist templates
         "can_edit_setup_templates": bool(caps["admin"] or await _it_head(str(actor.get("employee_id") or ""))),
+        # pt.322 — categories whose PO this person raises → "Reorder stock" shortcut
+        "po_categories": [{"category_id": c["category_id"], "name": c["name"], "color": c.get("color")} async for c in
+                          db.proc_categories.find({"po_issuer_ids": str(actor.get("employee_id") or ""), "is_active": {"$ne": False}}, {"_id": 0, "category_id": 1, "name": 1, "color": 1})],
         "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in _type_stages("purchase", settings, with_category=False)],
         # pt.283/313 — chain preview per request type (optional steps appear only when the category has a validator / owner, the total is above the MD threshold…)

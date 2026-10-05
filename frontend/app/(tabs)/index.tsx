@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
+import { PasswordGoLiveBanner } from '../../components/home/PasswordGoLiveBanner';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -432,6 +433,9 @@ export default function Home() {
             </View>
           </View>
         </View>
+
+        {/* pt.322 — password go-live nudge for DOB-default users */}
+        <PasswordGoLiveBanner employeeId={user?.employee_id} />
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (
