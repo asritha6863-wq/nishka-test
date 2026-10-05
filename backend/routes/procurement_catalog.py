@@ -33,6 +33,10 @@ FILES = "proc_files"
 MAX_FILE_MB = 10
 ALLOWED_EXT = {"pdf", "jpg", "jpeg", "png", "webp", "heic", "heif", "xlsx", "xls", "docx"}
 
+GOLD_STOCK_KEYWORDS = ["gold", "silver", "platinum", "jewellery", "jewelry", "bangle", "ring", "necklace", "chain", "pendant", "earring", "bracelet", "coin", "bar", "stock",
+                       "22k", "18k", "21k", "916", "karat", "mangalsutra", "anklet", "nose pin", "findings", "clasp", "solder", "alloy", "gold stock", "silver stock"]
+DIAMOND_STOCK_KEYWORDS = ["diamond", "dmd", "diamonds", "solitaire", "carat", "ct", "stone", "gemstone", "gemstones", "uncut", "polki", "cz", "precious stone", "loose diamond",
+                          "diamond stock", "diamond jewellery", "diamond ring", "diamond necklace", "diamond pendant", "diamond earring", "diamond bangle", "diamond bracelet"]
 SEED_CATEGORIES = [
     {"category_id": "it", "name": "IT & Electronics", "icon": "laptop", "color": "#0F6E9E", "default_type": "purchase",
      "keywords": ["laptop", "computer", "desktop", "printer", "toner", "cartridge", "mouse", "keyboard", "monitor", "scanner", "barcode", "pos", "cable", "hdmi", "usb", "router", "wifi", "ups", "cctv", "camera", "phone", "mobile", "tablet", "software", "licence", "license", "hard disk", "ssd", "ram", "charger", "adapter", "sim", "headset", "speaker", "projector", "server"],
@@ -55,9 +59,11 @@ SEED_CATEGORIES = [
      "keywords": ["chair", "table", "desk", "cabinet", "shelf", "shelving", "counter", "showcase", "sofa", "mirror", "carpet", "curtain", "fixture", "stool", "locker", "rack", "drawer", "partition", "workstation"]},
     {"category_id": "services", "name": "Services & Subscriptions", "icon": "briefcase", "color": "#1D4ED8", "default_type": "bill",
      "keywords": ["subscription", "courier", "internet", "telephone", "du", "etisalat", "insurance", "licence renewal", "license renewal", "trade license", "audit", "consultant", "legal", "training", "transport", "delivery", "amc", "maintenance contract", "software subscription", "domain", "hosting", "cloud", "saas", "visa", "typing", "attestation", "translation", "security guard", "valet", "parking", "dewa", "sewa", "addc", "utility", "rent", "membership"]},
-    {"category_id": "jewellery", "name": "Jewellery & Stock (Gold / Diamond)", "icon": "gem", "color": "#B8860B", "default_type": "purchase",
-     "keywords": ["gold", "diamond", "silver", "platinum", "jewellery", "jewelry", "bangle", "ring", "necklace", "chain", "pendant", "earring", "bracelet", "coin", "bar", "stone", "gemstone", "stock", "22k", "18k", "21k", "916", "karat", "carat", "mangalsutra", "anklet", "nose pin", "uncut", "polki", "cz", "findings", "clasp", "solder", "alloy"],
-     "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
+    # pt.321 — stock split so the gold buyer and the diamond buyer each get only their own requests
+    {"category_id": "gold_stock", "name": "Gold Stock (gold · silver · coins)", "icon": "gem", "color": "#B8860B", "default_type": "purchase",
+     "keywords": GOLD_STOCK_KEYWORDS, "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
+    {"category_id": "diamond_stock", "name": "Diamond Stock (diamond · gemstones · uncut)", "icon": "gem", "color": "#1D4ED8", "default_type": "purchase",
+     "keywords": DIAMOND_STOCK_KEYWORDS, "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
     {"category_id": "other", "name": "Other", "icon": "more-horizontal", "color": "#6B7280", "default_type": "purchase", "keywords": []},
 ]
 
@@ -71,7 +77,8 @@ SEED_ITEMS = {
     "cleaning": [("Tissue box", "box"), ("Toilet roll", "pack"), ("Hand wash", "litre"), ("Sanitizer", "litre"), ("Floor cleaner", "litre"), ("Glass cleaner", "litre"), ("Garbage bags", "roll"), ("Mop", "pcs"), ("Broom", "pcs"), ("Drinking water 5 gal", "pcs"), ("Tea", "pack"), ("Coffee", "pack"), ("Sugar", "kg"), ("Milk", "litre"), ("Paper cups", "pack"), ("Air freshener", "pcs")],
     "furniture": [("Office chair", "pcs"), ("Visitor chair", "pcs"), ("Desk / table", "pcs"), ("Filing cabinet", "pcs"), ("Shelf / rack", "pcs"), ("Display counter", "pcs"), ("Showcase", "pcs"), ("Mirror", "pcs"), ("Stool", "pcs"), ("Locker", "pcs")],
     "services": [("Courier", "pcs"), ("Internet / telephone bill", "pcs"), ("Software subscription", "pcs"), ("Insurance", "pcs"), ("Trade licence renewal", "pcs"), ("Training", "pcs"), ("Transport / delivery", "pcs"), ("AMC (maintenance contract)", "pcs"), ("Consultant fee", "pcs"), ("Security services", "pcs"), ("Utility bill (DEWA / ADDC)", "pcs")],
-    "jewellery": [("Gold jewellery stock", "g"), ("Diamond jewellery stock", "pcs"), ("Silver jewellery stock", "g"), ("Gold coins / bars", "g"), ("Loose diamonds", "ct"), ("Gemstones", "ct"), ("Findings / clasps", "pcs"), ("Solder / alloy", "g")],
+    "gold_stock": [("Gold jewellery stock", "g"), ("Silver jewellery stock", "g"), ("Gold coins / bars", "g"), ("Findings / clasps", "pcs"), ("Solder / alloy", "g")],
+    "diamond_stock": [("Diamond jewellery stock", "pcs"), ("Loose diamonds", "ct"), ("Gemstones", "ct")],
 }
 
 _seeded = {"done": False}
