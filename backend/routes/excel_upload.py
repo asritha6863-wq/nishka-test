@@ -3,9 +3,11 @@ Excel Upload routes for JewelStep Sales Analysis data.
 Parses Gold and Diamond/Stone Excel exports, saves invoice-level data to DB,
 supports monthly accumulation with deduplication, and provides date-range queries.
 """
-from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Form, Request
+from pydantic import BaseModel
+from helpers.audit import log_audit
 from typing import Optional, List
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import uuid
 import asyncio
 import json
@@ -1604,6 +1606,8 @@ async def upload_and_save(
             },
             "branches_found": sorted(branch_set),
             "upload_batch_id": batch_id,
+            # pt.319 — rows of this batch auto-capped by the implausible-GP guard → "Review profit warnings" link
+            "gp_flags": (await _gp_flag_counts([batch_id])).get(batch_id) or {"open": 0, "total": 0},
             # pt.116 — "what changed vs the last upload" recap for finance.
             "diff_vs_last": diff_vs_last,
             "detected_columns": list(col_map.keys()),
@@ -1641,7 +1645,7 @@ _ISSUE_META = {
     "high_pcs": ("warning", "Rows with more than 4 pieces on one item — likely a quantity / parsing error (e.g. 1487 pcs)"),
     "blank_purity": ("info", "Gold rows with no discernible Purity — shown as OTHER in the purity breakdowns"),
     "blank_article": ("info", "Rows with a blank Article — bucketed by fallback; the article type may be wrong"),
-    "high_gp": ("warning", "Rows whose Profit is over the configured warning % of the sale — verify the source (rows over the auto-cap % are neutralised in GP reports)"),
+    "high_gp": ("warning", "Rows whose GP (gold: making + stone margin · diamond/stone: Profit column) is over the configured warning % of the sale — verify the source (rows over the auto-cap % are neutralised in GP reports)"),
     # pt.231 (Tharique's request) — "purchase cost is zero". For GOLD (GJW/GCGB)
     # the GP is derived from the making + stone COST, so a collected making/stone
     # charge with ZERO cost overstates the profit (the buy/making cost is missing
@@ -1667,7 +1671,7 @@ _ISSUE_SHORT = {
     "high_pcs": "More than 4 Pcs (possible qty error)",
     "blank_purity": "Blank Purity (shown as OTHER)",
     "blank_article": "Blank Article (fallback type)",
-    "high_gp": "Profit over the warning % of sale (verify)",
+    "high_gp": "GP over the warning % of sale (verify)",
     "zero_cost": "Gold sale: making/stone charge but zero cost (profit overstated)",
 }
 
@@ -1682,7 +1686,8 @@ def _issue_sample(key, row_no, info):
     if key == "implausible_profit":
         return {"row": row_no, "branch": info["branch"], "profit": round(info["profit"], 2), "net_amount": round(info["net_amount"], 2)}
     if key == "high_gp":
-        return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", ""), "profit": round(info["profit"], 2), "net_amount": round(info["net_amount"], 2), "gp_pct": info.get("gp_pct", 0)}
+        return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", ""), "profit": round(info.get("gp_used", info["profit"]), 2), "excel_profit": round(info["profit"], 2),
+                "gp_basis": info.get("gp_basis", ""), "net_amount": round(info["net_amount"], 2), "gp_pct": info.get("gp_pct", 0)}
     if key == "high_pcs":
         return {"row": row_no, "branch": info["branch"], "invoice": info.get("invoice", ""), "pcs": info.get("pcs", 0)}
     if key in ("blank_purity", "blank_article"):
@@ -1758,8 +1763,13 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
     if not (f.get("article_raw") or "").strip():
         issue_keys.append("blank_article")
     _hg_net = f["net_amount"] or 0
-    # pt.296 — silver (SJW/SCSB) legitimately runs 80–95 % GP → never flagged.
-    if _hg_net > 0 and f["profit"] > warn_ratio * _hg_net and f.get("article_type") not in SILVER_GUARD_EXEMPT:
+    # pt.319 — judge GOLD rows by the GP the reports actually use (making + stone
+    # margin; the Excel Profit column is ignored for gold) and studded/diamond rows
+    # by the Profit column. pt.296 — silver (SJW/SCSB) legitimately runs 80–95 % GP → never flagged.
+    _hg_gold = f.get("article_type") in ("GJW", "GCGB")
+    _hg_gp = (((f.get("collected_making") or 0) - (f.get("making_cost") or 0))
+              + ((f.get("stone_collected") or 0) - (f.get("stone_cost") or 0))) if _hg_gold else f["profit"]
+    if _hg_net > 0 and _hg_gp > warn_ratio * _hg_net and f.get("article_type") not in SILVER_GUARD_EXEMPT:
         issue_keys.append("high_gp")
     # pt.231 (Tharique's request) — "purchase cost is zero" for GOLD only.
     # Gold GP = (making collected − making cost) + (stone collected − stone
@@ -1790,7 +1800,9 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
         "is_return": f["is_return"],
         "date_str": f["date_str"],
         "pcs": f.get("pcs", 1),
-        "gp_pct": round(f["profit"] / (f["net_amount"] or 1) * 100, 1) if (f["net_amount"] or 0) > 0 else 0,
+        "gp_used": round(_hg_gp, 2),
+        "gp_basis": "making + stone margin" if _hg_gold else "Profit column",
+        "gp_pct": round(_hg_gp / (f["net_amount"] or 1) * 100, 1) if (f["net_amount"] or 0) > 0 else 0,
     }
     return (issue_keys, info)
 
@@ -1889,8 +1901,9 @@ async def validate_excel(file: UploadFile = File(...), mapping: Optional[str] = 
         for _it in issue_list:
             if _it["key"] == "high_gp":
                 _it["label"] = (
-                    f"Rows whose Profit is over {_warn_pct:.0f}% of the sale — verify the source "
-                    f"(rows over {_cap_pct:.0f}% are auto-capped in GP reports)"
+                    f"Rows whose GP is over {_warn_pct:.0f}% of the sale — gold is judged by its making + stone margin, "
+                    f"diamond/stone by the Profit column — verify the source (rows over {_cap_pct:.0f}% are auto-capped in GP reports "
+                    f"until you accept them in the upload's Profit warnings list)"
                 )
 
         return {
@@ -1972,7 +1985,7 @@ async def rejected_rows_csv(file: UploadFile = File(...), mapping: Optional[str]
                 continue
             severity = "WARNING" if any(_ISSUE_META[k][0] == "warning" for k in issue_keys) else "INFO"
             issue_text = "; ".join(
-                (f"Profit over {_warn_ratio * 100:.0f}% of sale (verify)" if k == "high_gp" else _ISSUE_SHORT[k])
+                (f"GP over {_warn_ratio * 100:.0f}% of sale (verify)" if k == "high_gp" else _ISSUE_SHORT[k])
                 for k in issue_keys
             )
             writer.writerow([
@@ -2408,6 +2421,155 @@ def _gp_exclusion_stages(match_filter, ratio, whitelist):
     ]
 
 
+# ───────────────────────── pt.319 — per-upload "Profit warnings" review ─────────────────────────
+def _gp_flag_stages(match_filter, ratio, whitelist):
+    """Like _gp_exclusion_stages but keeps reclaimed / accepted rows too and labels each row's status:
+    capped (report counts the alternate / 0) · accepted (gp_trusted) · reclaimed (barcode whitelist)."""
+    making = {"$add": [
+        {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
+        {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
+    ]}
+    return [
+        {"$match": match_filter},
+        {"$addFields": {
+            "_is_gold": {"$in": ["$article_type", ["GJW", "GCGB"]]},
+            "_net": {"$ifNull": ["$net_amount", 0]},
+            "_raw": {"$ifNull": ["$profit", 0]},
+            "_making": making,
+            "_wl": {"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, whitelist]},
+            "_trusted": {"$eq": [{"$ifNull": ["$gp_trusted", False]}, True]},
+        }},
+        {"$addFields": {
+            "_primary": {"$cond": ["$_is_gold", "$_making", "$_raw"]},
+            "_alt": {"$cond": ["$_is_gold", "$_raw", "$_making"]},
+            "_ceil": {"$multiply": [ratio, "$_net"]},
+        }},
+        {"$match": {"$expr": {"$and": [
+            {"$gt": ["$_net", 0]},
+            {"$gt": ["$_primary", "$_ceil"]},
+            {"$not": [{"$in": ["$article_type", SILVER_GUARD_EXEMPT]}]},
+        ]}}},
+        {"$addFields": {
+            "_status": {"$cond": ["$_trusted", "accepted", {"$cond": ["$_wl", "reclaimed", "capped"]}]},
+            "_capped": {"$cond": [
+                {"$or": ["$_trusted", "$_wl"]}, "$_primary",
+                {"$cond": [{"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]}, "$_alt", 0]},
+            ]},
+        }},
+        {"$addFields": {"_excluded": {"$subtract": ["$_primary", "$_capped"]}}},
+    ]
+
+
+async def _gp_flag_counts(batch_ids: list) -> dict:
+    out: dict = {}
+    stages = _gp_flag_stages({"upload_batch_id": {"$in": list(batch_ids)}}, get_gp_plausible_ratio(), get_gp_whitelist())
+    async for g in db[SALES_COLLECTION].aggregate(stages + [{"$group": {"_id": {"b": "$upload_batch_id", "s": "$_status"}, "n": {"$sum": 1}}}]):
+        d = out.setdefault(g["_id"]["b"], {"open": 0, "total": 0, "accepted": 0, "reclaimed": 0})
+        d["total"] += g["n"]
+        d["open" if g["_id"]["s"] == "capped" else g["_id"]["s"]] += g["n"]
+    return out
+
+
+GP_TRUST_MANAGERS = {"107", "007", "superadmin"}
+
+
+async def _can_trust_gp(request: Request) -> dict:
+    """107 / 007 / SuperAdmin (as Reclaim), portal admins and the Finance HOD(s) / procurement finance approvers."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    eid = str(actor.get("employee_id") or "")
+    role = (actor.get("role") or "").lower()
+    dept = (actor.get("department") or "").upper()
+    if eid in GP_TRUST_MANAGERS or role in ("superadmin", "admin"):
+        return actor
+    if role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept):
+        return actor
+    ps = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "finance_ids": 1}) or {}
+    if eid in {str(x) for x in (ps.get("finance_ids") or [])}:
+        return actor
+    raise HTTPException(status_code=403, detail="Only Tharique, Javeed, a Finance HOD or an admin can accept a row's profit")
+
+
+def _gp_flag_row_project():
+    return {"$project": {
+        "_id": 0, "row_fingerprint": 1, "branch": 1, "date": 1, "invoice_no": {"$ifNull": ["$invoice_no", ""]}, "sales_person": 1,
+        "barcode": {"$ifNull": ["$barcode", ""]}, "product": {"$ifNull": ["$product", ""]}, "article_type": 1, "category": {"$ifNull": ["$category", ""]},
+        "is_gold": "$_is_gold", "net_amount": {"$round": ["$_net", 2]}, "sales_amount": {"$round": [{"$ifNull": ["$sales_amount", 0]}, 2]},
+        "collected_making": {"$round": [{"$ifNull": ["$collected_making", 0]}, 2]}, "making_cost": {"$round": [{"$ifNull": ["$making_cost", 0]}, 2]},
+        "stone_collected": {"$round": [{"$ifNull": ["$stone_collected", 0]}, 2]}, "stone_cost": {"$round": [{"$ifNull": ["$stone_cost", 0]}, 2]},
+        "excel_profit": {"$round": ["$_raw", 2]}, "formula_gp": {"$round": ["$_making", 2]}, "gp_used": {"$round": ["$_primary", 2]},
+        "gp_pct": {"$round": [{"$multiply": [{"$divide": ["$_primary", "$_net"]}, 100]}, 1]},
+        "counted_now": {"$round": ["$_capped", 2]}, "excluded_profit": {"$round": ["$_excluded", 2]}, "status": "$_status",
+        "gp_trusted_by": 1, "gp_trusted_by_name": 1, "gp_trusted_at": 1, "gp_trusted_note": 1,
+    }}
+
+
+@router.get("/uploads/{batch_id}/gp-flags")
+async def get_upload_gp_flags(batch_id: str, request: Request):
+    """pt.319 — every row of ONE upload whose GP (gold: making + stone margin · studded: Profit column) exceeds the auto-cap % of its net sale,
+    with what the reports count right now and whether it was accepted (gp_trusted) or reclaimed (barcode whitelist)."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    hist = await db[UPLOAD_HISTORY].find_one({"upload_id": batch_id}, {"_id": 0, "file_name": 1, "file_type": 1, "created_at": 1, "date_range": 1})
+    if not hist:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    ratio = get_gp_plausible_ratio()
+    stages = _gp_flag_stages({"upload_batch_id": batch_id}, ratio, get_gp_whitelist())
+    rows = await db[SALES_COLLECTION].aggregate(stages + [{"$sort": {"_status": 1, "_excluded": -1}}, {"$limit": 2000}, _gp_flag_row_project()]).to_list(2000)
+    for r in rows:
+        r["article_label"] = _GP_ARTICLE_LABELS.get(r.get("article_type"), r.get("article_type") or "")
+        r["date_ddmm"] = _to_ddmm(r.get("date"))
+        r["gp_basis"] = "making + stone margin" if r.get("is_gold") else "Profit column"
+    counts = {"total": len(rows), "open": sum(1 for r in rows if r["status"] == "capped"), "accepted": sum(1 for r in rows if r["status"] == "accepted"),
+              "reclaimed": sum(1 for r in rows if r["status"] == "reclaimed"),
+              "excluded_profit": round(sum(r["excluded_profit"] for r in rows), 2), "gold": sum(1 for r in rows if r["is_gold"]), "studded": sum(1 for r in rows if not r["is_gold"])}
+    can = False
+    try:
+        await _can_trust_gp(request)
+        can = True
+    except HTTPException:
+        can = False
+    return {"batch_id": batch_id, "file_name": hist.get("file_name"), "file_type": hist.get("file_type"), "uploaded_at": hist.get("created_at"), "date_range": hist.get("date_range"),
+            "cap_pct": round(ratio * 100, 1), "counts": counts, "rows": rows, "can_trust": can, "viewer": str(actor.get("employee_id") or "")}
+
+
+class GpTrustIn(BaseModel):
+    row_fingerprint: str
+    trusted: bool = True
+    note: Optional[str] = None
+
+
+@router.post("/rows/gp-trust")
+async def set_row_gp_trust(body: GpTrustIn, request: Request):
+    """pt.319 — accept ONE sale row as genuine ("Count full profit"): its real profit counts in store AND incentive GP. `trusted:false` undoes it."""
+    actor = await _can_trust_gp(request)
+    row = await db[SALES_COLLECTION].find_one({"row_fingerprint": body.row_fingerprint}, {"_id": 0, "invoice_no": 1, "barcode": 1, "product": 1, "branch": 1, "date": 1, "upload_batch_id": 1,
+                                                                                        "net_amount": 1, "profit": 1, "gp_trusted": 1})
+    if not row:
+        raise HTTPException(status_code=404, detail="Sale row not found")
+    now = datetime.now(timezone.utc)
+    eid = str(actor.get("employee_id") or "")
+    if body.trusted:
+        upd = {"$set": {"gp_trusted": True, "gp_trusted_by": eid, "gp_trusted_by_name": actor.get("name") or eid, "gp_trusted_at": now.isoformat(), "gp_trusted_note": (body.note or "").strip()}}
+    else:
+        upd = {"$unset": {"gp_trusted": "", "gp_trusted_by": "", "gp_trusted_by_name": "", "gp_trusted_at": "", "gp_trusted_note": ""}}
+    await db[SALES_COLLECTION].update_one({"row_fingerprint": body.row_fingerprint}, upd)
+    await db.gp_trust_audit.insert_one({"action": "accept" if body.trusted else "undo", "row_fingerprint": body.row_fingerprint, "invoice_no": row.get("invoice_no"), "barcode": row.get("barcode"),
+                                        "product": row.get("product"), "branch": row.get("branch"), "date": row.get("date"), "upload_batch_id": row.get("upload_batch_id"),
+                                        "net_amount": row.get("net_amount"), "profit": row.get("profit"), "note": (body.note or "").strip(), "changed_by": eid,
+                                        "changed_by_name": actor.get("name") or eid, "timestamp": now.isoformat(), "timestamp_display": (now + timedelta(hours=4)).strftime("%d/%m/%Y %H:%M")})
+    try:
+        await log_audit(action="gp_row_trust" if body.trusted else "gp_row_trust_undo", employee_id=eid,
+                        details=f"{'Accepted' if body.trusted else 'Un-accepted'} full profit on {row.get('invoice_no')} ({row.get('barcode')}) · {row.get('branch')} {_to_ddmm(row.get('date'))}")
+    except Exception as _e:  # noqa: BLE001
+        logger.warning(f"[gp-trust] audit failed: {_e}")
+    counts = (await _gp_flag_counts([row.get("upload_batch_id")])).get(row.get("upload_batch_id")) if row.get("upload_batch_id") else None
+    return {"ok": True, "row_fingerprint": body.row_fingerprint, "status": "accepted" if body.trusted else "capped", "counts": counts,
+            "message": ("Full profit now counts in store and incentive GP for this row." if body.trusted else "Row is capped again by the implausible-GP guard.")}
+
+
 @router.get("/gp-exclusions")
 async def get_gp_exclusions(
     from_date: str = Query(..., description="Start date YYYY-MM-DD"),
@@ -2758,6 +2920,12 @@ async def get_upload_history(limit: int = 10):
             ua_counts[g["_id"]] = g["n"]
     for d in uploads:
         d["unassigned_count"] = ua_counts.get(d.get("upload_id"), 0)
+    # pt.319 — rows of each batch still auto-capped by the implausible-GP guard (the "Profit warnings" list)
+    flag_counts = await _gp_flag_counts(batch_ids) if batch_ids else {}
+    for d in uploads:
+        fc = flag_counts.get(d.get("upload_id")) or {}
+        d["gp_flag_count"] = fc.get("open", 0)
+        d["gp_flag_total"] = fc.get("total", 0)
 
     # pt.116 — attach a "what changed vs the last upload" recap to each row by
     # comparing it to the immediately-preceding upload of the SAME file_type

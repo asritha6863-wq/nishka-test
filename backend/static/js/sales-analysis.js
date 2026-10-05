@@ -345,7 +345,7 @@ function confirmAndSave(type) {
     const _thr = (report && report.gp_thresholds) || {};
     const _warnPct = Math.round(Number(_thr.warn_gp_pct) || 60);
     const _capPct = Math.round(Number(_thr.auto_cap_gp_pct) || 85);
-    if (hi > 0) warnLines.push('\u2022 ' + hi + ' row(s) have a Gross Profit above ' + _warnPct + '% of the sale \u2014 usually a data/parse error (rows above ' + _capPct + '% are auto-capped in GP reports).');
+    if (hi > 0) warnLines.push('\u2022 ' + hi + ' row(s) have a Gross Profit above ' + _warnPct + '% of the sale (gold judged by its making + stone margin, diamond/stone by the Profit column) \u2014 usually a data/parse error. Rows above ' + _capPct + '% are auto-capped in GP reports until you review them in the upload\'s Profit warnings list.');
   }
   if (warnLines.length) {
     const msg = 'Please review before saving:\n\n' + warnLines.join('\n\n')
@@ -587,6 +587,15 @@ async function doSalesUpload(type, mapping) {
     }
     msg += '</span>';
     statusDiv.innerHTML = msg;
+
+    // pt.319 — rows of this upload auto-capped by the implausible-GP guard → review list
+    const gf = data.gp_flags || {};
+    if ((gf.open || 0) > 0 && data.upload_batch_id) {
+      const _fn = String(data.file_name || '').replace(/'/g, "\\'");
+      statusDiv.innerHTML += '<div data-testid="' + type + '-gp-flags-note" style="margin-top:6px;font-size:12px;color:#c1121f;font-weight:600"><i class="fa fa-exclamation-triangle"></i> '
+        + gf.open + ' row' + (gf.open === 1 ? '' : 's') + ' with GP above the auto-cap % ' + (gf.open === 1 ? 'is' : 'are') + ' not counted in GP reports yet &mdash; '
+        + '<button onclick="gpFlagsOpenModal(\'' + _saEsc(data.upload_batch_id) + '\',\'' + _fn + '\')" data-testid="' + type + '-gp-flags-review" style="background:#c1121f;color:#fff;border:none;padding:3px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:700">Review profit warnings</button></div>';
+    }
 
     // pt.282 — Fix Everything ran automatically on the server.
     const fx = data.auto_fix || {};
@@ -953,6 +962,123 @@ async function loadGpExclusions() {
   } catch (e) {
     console.error('gp-exclusions load error:', e);
   }
+}
+
+// ───────────────────────── pt.319 — per-upload "Profit warnings" review ─────────────────────────
+// Rows of ONE upload whose GP (gold: making + stone margin · diamond/stone: Profit column) exceeds the
+// auto-cap % of the net sale. Reports count the alternate value / 0 until the row is accepted
+// ("Count full profit" → gp_trusted on the row → store AND incentive GP) or its barcode is reclaimed.
+let _gpFlags = null;
+let _gpFlagsFilter = 'all';
+
+function closeGpFlagsModal() {
+  const m = document.getElementById('sa-gp-flags-modal');
+  if (m) m.remove();
+}
+
+async function gpFlagsOpenModal(batchId, fileName) {
+  closeGpFlagsModal();
+  _gpFlagsFilter = 'all';
+  const overlay = document.createElement('div');
+  overlay.id = 'sa-gp-flags-modal';
+  overlay.setAttribute('data-testid', 'gp-flags-modal');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  overlay.onclick = function (e) { if (e.target === overlay) closeGpFlagsModal(); };
+  overlay.innerHTML = '<div style="background:#fff;border-radius:12px;padding:24px;color:#555;font-size:13px">Loading profit warnings for ' + _saEsc(fileName || batchId) + '&hellip;</div>';
+  document.body.appendChild(overlay);
+  try {
+    const res = await fetch(API + '/excel-upload/uploads/' + encodeURIComponent(batchId) + '/gp-flags');
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.detail || 'Could not load');
+    _gpFlags = j;
+    _gpFlagsRender();
+  } catch (e) {
+    overlay.innerHTML = '<div style="background:#fff;border-radius:12px;padding:24px;color:#c1121f;font-size:13px">' + _saEsc(e.message) + ' <button onclick="closeGpFlagsModal()" style="margin-left:10px">Close</button></div>';
+  }
+}
+
+function _gpFlagStatusPill(st) {
+  const map = { capped: ['#c1121f', '#fdecee', 'Capped \u2014 not counted'], accepted: ['#2d6a4f', '#e8f5e9', 'Accepted \u2014 full profit'], reclaimed: ['#1565c0', '#e3f2fd', 'Reclaimed barcode'] };
+  const m = map[st] || ['#555', '#eee', st];
+  return '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;color:' + m[0] + ';background:' + m[1] + ';white-space:nowrap">' + m[2] + '</span>';
+}
+
+function _gpFlagsRender() {
+  const overlay = document.getElementById('sa-gp-flags-modal');
+  if (!overlay || !_gpFlags) return;
+  const d = _gpFlags;
+  const c = d.counts || {};
+  const can = !!d.can_trust;
+  let rows = d.rows || [];
+  if (_gpFlagsFilter === 'open') rows = rows.filter(function (r) { return r.status === 'capped'; });
+  else if (_gpFlagsFilter === 'done') rows = rows.filter(function (r) { return r.status !== 'capped'; });
+  const tabs = [['all', 'All (' + (c.total || 0) + ')'], ['open', 'Capped (' + (c.open || 0) + ')'], ['done', 'Accepted / reclaimed (' + ((c.accepted || 0) + (c.reclaimed || 0)) + ')']]
+    .map(function (t) {
+      const on = _gpFlagsFilter === t[0];
+      return '<button onclick="_gpFlagsFilter=\'' + t[0] + '\';_gpFlagsRender()" data-testid="gp-flags-tab-' + t[0] + '" style="padding:4px 12px;border-radius:14px;border:1px solid ' + (on ? '#1a1a2e' : '#ddd') + ';background:' + (on ? '#1a1a2e' : '#fff') + ';color:' + (on ? '#fff' : '#555') + ';font-size:11px;font-weight:600;cursor:pointer">' + t[1] + '</button>';
+    }).join(' ');
+  let body = '';
+  rows.forEach(function (r) {
+    const fp = _saEsc(r.row_fingerprint);
+    let action = '';
+    if (r.status === 'capped') {
+      action = can
+        ? '<button onclick="gpFlagTrust(\'' + fp + '\', true)" data-testid="gp-flag-accept-' + fp + '" style="padding:3px 9px;background:#2d6a4f;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700;white-space:nowrap">Count full profit</button>'
+        : '<span style="font-size:10px;color:#999">Finance / admin only</span>';
+    } else if (r.status === 'accepted') {
+      action = '<div style="font-size:10px;color:#2d6a4f">' + _saEsc(r.gp_trusted_by_name || r.gp_trusted_by || '') + (r.gp_trusted_at ? '<br>' + fmtDateTime(r.gp_trusted_at) : '') + '</div>'
+        + (can ? '<button onclick="gpFlagTrust(\'' + fp + '\', false)" data-testid="gp-flag-undo-' + fp + '" style="margin-top:3px;padding:2px 8px;background:#fff;color:#c1121f;border:1px solid #c1121f;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Undo</button>' : '');
+    } else {
+      action = '<span style="font-size:10px;color:#1565c0">via Reclaim list</span>';
+    }
+    const gpBasis = r.is_gold ? 'making ' + _saNum(r.collected_making) + ' \u2212 cost ' + _saNum(r.making_cost) + ' + stone ' + _saNum(r.stone_collected) + ' \u2212 cost ' + _saNum(r.stone_cost)
+      : 'Excel Profit column' + (r.formula_gp !== undefined ? ' (making + stone margin would be ' + _saNum(r.formula_gp) + ')' : '');
+    body += '<tr style="border-bottom:1px solid #f4eef1" data-testid="gp-flag-row-' + fp + '">'
+      + '<td style="padding:6px 8px">' + _gpTag(r.is_gold) + '</td>'
+      + '<td style="padding:6px 8px;white-space:nowrap">' + _saEsc(r.date_ddmm) + '<div style="font-size:10px;color:#888">' + _saEsc(r.branch) + '</div></td>'
+      + '<td style="padding:6px 8px"><div style="font-weight:600">' + _saEsc(r.invoice_no) + '</div><div style="font-size:10px;color:#888">' + _saEsc(r.barcode) + ' \u00b7 ' + _saEsc(r.sales_person || '') + '</div></td>'
+      + '<td style="padding:6px 8px;max-width:220px">' + _saEsc(r.product) + '<div style="font-size:10px;color:#888">' + _saEsc(r.article_label) + '</div></td>'
+      + '<td style="padding:6px 8px;text-align:right">' + _saNum(r.net_amount) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right"><div style="font-weight:700;color:#c1121f">' + _saNum(r.gp_used) + ' <span style="font-size:10px">(' + _saNum(r.gp_pct, 1) + '%)</span></div><div style="font-size:10px;color:#888;white-space:nowrap">' + gpBasis + '</div></td>'
+      + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:' + (r.status === 'capped' ? '#555' : '#2d6a4f') + '" data-testid="gp-flag-counted-' + fp + '">' + _saNum(r.counted_now) + '</td>'
+      + '<td style="padding:6px 8px;text-align:center" data-testid="gp-flag-status-' + fp + '">' + _gpFlagStatusPill(r.status) + '</td>'
+      + '<td style="padding:6px 8px;text-align:center">' + action + '</td>'
+      + '</tr>';
+  });
+  if (!rows.length) body = '<tr><td colspan="9" style="padding:18px;text-align:center;color:#888">Nothing here.</td></tr>';
+  overlay.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(1180px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.3)">'
+    + '<div style="padding:16px 20px;border-bottom:1px solid #eee;display:flex;align-items:flex-start;gap:12px">'
+    + '<div style="flex:1"><div style="font-size:15px;font-weight:700;color:#1a1a2e" data-testid="gp-flags-title"><i class="fa fa-exclamation-triangle" style="color:#c1121f"></i> Profit warnings \u00b7 ' + _saEsc(d.file_name || d.batch_id) + '</div>'
+    + '<div style="font-size:11.5px;color:#666;margin-top:4px;line-height:1.5;max-width:900px">' + (c.total || 0) + ' row' + (c.total === 1 ? '' : 's') + ' above the <strong>' + _saNum(d.cap_pct, 0) + '%</strong> auto-cap (' + (c.gold || 0) + ' gold \u00b7 ' + (c.studded || 0) + ' diamond/stone). '
+    + 'Gold GP = making + stone margin (the Excel Profit column is ignored for gold); diamond/stone GP = the Profit column. '
+    + '<strong>' + (c.open || 0) + ' capped</strong> row' + (c.open === 1 ? '' : 's') + ' ' + (c.open === 1 ? 'is' : 'are') + ' counted at the alternate value / 0 in every GP report (' + _saNum(c.excluded_profit) + ' AED excluded). '
+    + 'If the price is wrong, correct it in JewelStep and re-upload the file; if the margin is genuine, <strong>Count full profit</strong> \u2014 the row then counts in store and salesman-incentive GP.</div></div>'
+    + '<button onclick="closeGpFlagsModal()" data-testid="gp-flags-close" style="background:none;border:none;font-size:24px;line-height:1;color:#999;cursor:pointer;padding:0 4px">&times;</button></div>'
+    + '<div style="padding:10px 20px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;border-bottom:1px solid #f4eef1">' + tabs + '</div>'
+    + '<div style="overflow:auto;padding:0 8px 8px"><table style="width:100%;border-collapse:collapse;font-size:11.5px" data-testid="gp-flags-table"><thead><tr style="background:#f7f7fa;color:#555;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px">'
+    + '<th style="padding:7px 8px;text-align:left">Type</th><th style="padding:7px 8px;text-align:left">Date / branch</th><th style="padding:7px 8px;text-align:left">Invoice / barcode</th><th style="padding:7px 8px;text-align:left">Product</th>'
+    + '<th style="padding:7px 8px;text-align:right">Net sale</th><th style="padding:7px 8px;text-align:right">GP in file</th><th style="padding:7px 8px;text-align:right">Counted now</th><th style="padding:7px 8px">Status</th><th style="padding:7px 8px">Action</th>'
+    + '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
+}
+
+async function gpFlagTrust(fp, trusted) {
+  if (!_gpFlags || !fp) return;
+  const row = (_gpFlags.rows || []).find(function (r) { return r.row_fingerprint === fp; }) || {};
+  const q = trusted
+    ? 'Count the full profit of ' + (row.invoice_no || 'this row') + ' (' + (row.barcode || '') + ')?\n\nGP ' + _saNum(row.gp_used) + ' AED (' + _saNum(row.gp_pct, 1) + '% of the sale) will count in ALL GP reports \u2014 store GP and salesman incentives.'
+    : 'Undo for ' + (row.invoice_no || 'this row') + '? The row is capped again by the implausible-GP guard.';
+  if (!confirm(q)) return;
+  try {
+    const res = await fetch(API + '/excel-upload/rows/gp-trust', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ row_fingerprint: fp, trusted: !!trusted }),
+    });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed.'); return; }
+    const r2 = await fetch(API + '/excel-upload/uploads/' + encodeURIComponent(_gpFlags.batch_id) + '/gp-flags');
+    if (r2.ok) { _gpFlags = await r2.json(); _gpFlagsRender(); }
+    loadSalesUploadHistory();
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 function closeGpExclusionsModal() {
@@ -1690,6 +1816,13 @@ async function loadSalesUploadHistory() {
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${branches}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center;font-size:11px">${date}${uploaderChip}</td>`;
       html += `<td style="padding:6px 8px;border:1px solid #e0e0e0;text-align:center">`;
+      if (uploadId && (u.gp_flag_total || 0) > 0) {
+        const openN = u.gp_flag_count || 0;
+        const safeBatch = _saEsc(uploadId);
+        html += openN > 0
+          ? `<button onclick="gpFlagsOpenModal('${safeBatch}','${safeFileName}')" title="Rows whose GP is above the auto-cap % — review and accept genuine ones" style="background:#c1121f;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:6px" data-testid="gp-flags-${safeBatch}"><i class="fa fa-exclamation-triangle"></i> ${openN} profit warning${openN === 1 ? '' : 's'} · Review</button>`
+          : `<button onclick="gpFlagsOpenModal('${safeBatch}','${safeFileName}')" title="All flagged rows of this upload are accepted or reclaimed" style="background:#e8f5e9;color:#2d6a4f;border:1px solid #a5d6a7;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:6px" data-testid="gp-flags-${safeBatch}"><i class="fa fa-check"></i> ${u.gp_flag_total} profit warning${u.gp_flag_total === 1 ? '' : 's'} reviewed</button>`;
+      }
       if (uploadId && u.unassigned_count > 0 && typeof uaOpenModal === 'function') {
         html += `<button onclick="uaOpenModal('${uploadId}','${safeFileName}')" style="background:#B45309;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:6px" data-testid="fix-unassigned-${uploadId}" title="${u.unassigned_count} row(s) saved with no salesperson"><i class="fa fa-user-slash"></i> Unassigned: ${u.unassigned_count} · Fix</button>`;
       }

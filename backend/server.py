@@ -300,6 +300,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     # /excel-upload/ POST-block namespace.
     "/api/excel-upload/validate",
     "/api/excel-upload/rejected-rows-csv",
+    # pt.319 — single-row "Count full profit" flag (not a bulk write) must work in preview too.
+    "/api/excel-upload/rows/gp-trust",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

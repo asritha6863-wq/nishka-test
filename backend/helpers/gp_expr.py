@@ -46,6 +46,9 @@ _GP_WHITELIST = []
 # making-driven price), so the implausible-GP guard must never rewrite it.
 SILVER_GUARD_EXEMPT = ["SJW", "SCSB"]
 _NOT_SILVER = {"$not": [{"$in": ["$article_type", SILVER_GUARD_EXEMPT]}]}
+# pt.319 — a row accepted as genuine from the per-upload "Profit warnings" review
+# (`gp_trusted: true`) keeps its full profit in store AND incentive GP.
+_NOT_TRUSTED = {"$ne": [{"$ifNull": ["$gp_trusted", False]}, True]}
 
 SAFE_GP_EXPR = {
     "$let": {
@@ -80,6 +83,7 @@ SAFE_GP_EXPR = {
                             {"$gt": ["$$primary", "$$ceil"]},
                             {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
                             _NOT_SILVER,
+                            _NOT_TRUSTED,
                         ]},
                         {"$cond": [
                             # Alternate cost signal looks sane → auto-correct to it.
@@ -131,6 +135,7 @@ GUARDED_RAW_GP_EXPR = {
                             {"$gt": ["$$primary", "$$ceil"]},
                             {"$not": [{"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, _GP_WHITELIST]}]},
                             _NOT_SILVER,
+                            _NOT_TRUSTED,
                         ]},
                         {"$cond": [
                             {"$and": [
@@ -261,6 +266,7 @@ def build_incentive_gp_expr(exempt_barcodes=None, zero_making_threshold_pct=None
                                 {"$gt": ["$$netAmt", 0]},
                                 {"$gt": ["$$primary", "$$ceil"]},
                                 _NOT_SILVER,
+                                _NOT_TRUSTED,
                             ]},
                             {"$cond": [
                                 {"$and": [
