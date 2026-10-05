@@ -551,6 +551,11 @@ class MovementIn(BaseModel):
 
 
 # ─────────────────────────────── me / settings ───────────────────────────────
+async def _it_head(eid: str) -> bool:
+    from routes.ticket_setup import is_it_head
+    return await is_it_head(eid)
+
+
 @router.get("/me")
 async def me(request: Request):
     actor, settings, caps = await _ctx(request)
@@ -558,6 +563,8 @@ async def me(request: Request):
         "employee_id": actor.get("employee_id"), "name": actor.get("name"), "role": actor.get("role"),
         "branch_id": actor.get("branch_id"), "department": actor.get("department"),
         "assigned_branches": actor.get("assigned_branches") or [], "headed_branches": actor.get("headed_branches") or [], "caps": caps,
+        # pt.318 — IT head(s) may open Settings just for the setup-checklist templates
+        "can_edit_setup_templates": bool(caps["admin"] or await _it_head(str(actor.get("employee_id") or ""))),
         "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in _type_stages("purchase", settings, with_category=False)],
         # pt.283/313 — chain preview per request type (optional steps appear only when the category has a validator / owner, the total is above the MD threshold…)

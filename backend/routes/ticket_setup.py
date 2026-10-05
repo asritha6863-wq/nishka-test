@@ -324,19 +324,22 @@ class TemplatesIn(BaseModel):
     mixed: Optional[List[str]] = None
 
 
+async def is_it_head(eid: str) -> bool:
+    """The IT & Electronics Category Head(s) and the helpdesk IT head (routing level_2)."""
+    cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
+    heads = {str(x) for x in (cat.get("owner_ids") or [])} | {str((routing.get("level_2") or {}).get("employee_id") or "")}
+    return str(eid or "") in heads
+
+
 async def _can_edit_templates(request: Request) -> dict:
-    """SuperAdmin / procurement admins, the IT & Electronics Category Head(s) and the helpdesk IT head (routing level_2)."""
+    """SuperAdmin / procurement admins and the IT head(s)."""
     from helpers.session_auth import current_actor
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     eid = str(actor.get("employee_id") or "")
-    if (actor.get("role") or "").lower() == "superadmin":
-        return actor
-    cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
-    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
-    heads = {str(x) for x in (cat.get("owner_ids") or [])} | {str((routing.get("level_2") or {}).get("employee_id") or "")}
-    if eid in heads:
+    if (actor.get("role") or "").lower() == "superadmin" or await is_it_head(eid):
         return actor
     from routes.procurement import _ctx
     _a, _s, caps = await _ctx(request)

@@ -147,3 +147,5 @@ and grep for the new code string to confirm freshness.
 
 
 - Upload operator (Daily Sales publish allow-list, pt.292): `192` / `16091997` — AKHIL KUMAR (role employee, portal Sales Analysis access)
+
+> **pt.318 (05/10/2026):** Forgot-password (WhatsApp OTP) tests must use the throw-away account created by `python backend/scripts/qa_reset_user.py create` → `9901 / 01011990` (mobile +971500009901, dept IT, flagged `qa_throwaway`) and `… delete` afterwards — never reset a real employee's password (shared DB). Password-policy enforcement switch is still OFF (user will flip it). All passwords above unchanged.

@@ -34,7 +34,7 @@ const NAV = [
   { to: '/holds', label: 'Reorder Holds', icon: PauseCircle, caps: ['admin', 'procurement', 'finance'] },
   { to: '/audit', label: 'Audit Trail', icon: History },
   { to: '/erp-guide', label: 'JewelStep API Guide', icon: BookOpen },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'procurement', 'finance'] },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'procurement', 'finance'], show: (me) => !!me?.can_edit_setup_templates },
 ];
 
 function Sidebar({ inboxCount, open, onClose }) {
@@ -52,7 +52,7 @@ function Sidebar({ inboxCount, open, onClose }) {
         </div>
       </div>
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
-        {NAV.filter((n) => !n.caps || n.caps.some((c) => caps[c])).map((n) => (
+        {NAV.filter((n) => !n.caps || n.caps.some((c) => caps[c]) || (n.show && n.show(me))).map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} onClick={onClose} data-testid={`nav-${n.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}
             className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${isActive ? 'bg-brand text-white shadow-[0_8px_20px_-8px_rgba(192,67,101,.9)]' : 'text-white/65 hover:bg-white/[0.07] hover:text-white'}`}>
             <n.icon size={17} /><span className="flex-1">{n.label}</span>

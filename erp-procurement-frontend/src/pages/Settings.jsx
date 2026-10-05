@@ -86,7 +86,7 @@ function People({ label, ids, onChange, users, disabled, testId, hint, empty }) 
 export default function Settings() {
   const toast = useToast();
   const { caps, refreshMe } = useAuth();
-  const { data, loading } = useAsync(() => get('/api/procurement/settings'), []);
+  const { data, loading, error } = useAsync(() => get('/api/procurement/settings'), []);
   const [users, setUsers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [form, setForm] = useState(null);
@@ -107,6 +107,16 @@ export default function Settings() {
   const runApproverTest = async () => { if (!window.confirm('Send the “approval alerts are live” WhatsApp + e-mail to every named approver and the procurement team now?')) return; setApBusy(true); try { const r = await post('/api/procurement/notify-test', {}); setApTest(r); toast(`Test alert sent to ${r.sent} people`, 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setApBusy(false); } };
   const [delivBusy, setDelivBusy] = useState(false);
   const runDeliveries = async (dry) => { setDelivBusy(true); try { const r = await post('/api/procurement/deliveries/run-now', { dry_run: dry }); setDeliv({ ...r, dry }); if (!dry) toast(r.sent ? `Sent ${r.sent} delivery reminder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setDelivBusy(false); } };
+  if (error) {
+    const denied = error.status === 403;
+    return (
+      <>
+        <PageHeader eyebrow="Configuration" title={denied ? 'IT setup checklists' : 'Procurement settings'} sub={denied ? 'The default tick-lists every new IT setup ticket starts with.' : 'Could not load the settings.'} />
+        <div className="mb-4"><Notice tone={denied ? 'info' : 'error'} testId="settings-limited">{denied ? 'You do not have access to the procurement settings — only the IT setup checklists below are open to you.' : String(error.detail || error.message || 'Could not load the settings')}</Notice></div>
+        {denied && <div className="max-w-3xl"><SetupChecklistsCard /></div>}
+      </>
+    );
+  }
   if (loading || !form) return <Spinner />;
   return (
     <>
