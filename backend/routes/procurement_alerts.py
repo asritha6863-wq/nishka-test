@@ -219,6 +219,22 @@ async def procurement_team(settings: dict) -> list:
     return people or await _contacts({"role": {"$in": list(COO_ROLES)}})
 
 
+async def po_issuer_ids_for(category_id: Optional[str]) -> list:
+    """pt.320 — the people named on the category as 'raises the PO' (empty when the category defers to the Procurement team)."""
+    if not category_id:
+        return []
+    cat = await db.proc_categories.find_one({"category_id": category_id}, {"_id": 0, "po_issuer_ids": 1}) or {}
+    return [str(x) for x in (cat.get("po_issuer_ids") or []) if str(x)]
+
+
+async def po_team(pr: Optional[dict], settings: dict) -> list:
+    """Who raises / follows the PO for THIS request: the category's named PO owners (e.g. the IT head for IT & Electronics,
+    the gold / diamond buyers for stock) — else the Procurement team from Settings."""
+    ids = await po_issuer_ids_for((pr or {}).get("category_id"))
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    return people or await procurement_team(settings)
+
+
 async def branch_heads() -> dict:
     """{BRANCH: {director_id, manager_id}} for active branches (Branch Management is the source of truth)."""
     out = {}
@@ -425,7 +441,7 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
 
 
 async def notify_ready_for_po(pr: dict, actor: Optional[dict], settings: dict) -> list:
-    people = await procurement_team(settings)
+    people = await po_team(pr, settings)
     wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} — fully approved"
           + (f" (supplier {pr['selected_supplier_name']})" if pr.get("selected_supplier_name") else "") + f" | Create the PO: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] {pr.get('number')} fully approved — raise the purchase order"
@@ -579,7 +595,9 @@ async def delivery_recipients(po: dict, settings: dict, heads: dict) -> list:
     NAMED procurement team (pt.291 — no department / COO fallback: delivery reminders never fan out)."""
     h = heads.get(str(po.get("branch") or "").upper()) or {}
     ids = [x for x in (h.get("manager_id") or h.get("director_id"), str((po.get("requested_by") or {}).get("employee_id") or "")) if x]
-    team_ids = [str(x) for x in (settings.get("procurement_ids") or []) if str(x)]
+    # pt.320 — the category's named PO owners replace the Procurement team when set
+    pr_cat = (await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {}).get("category_id") if po.get("pr_id") else None
+    team_ids = await po_issuer_ids_for(pr_cat) or [str(x) for x in (settings.get("procurement_ids") or []) if str(x)]
     people = await _contacts({"employee_id": {"$in": ids + team_ids}}) if (ids or team_ids) else []
     seen, out = set(), []
     for p in people:

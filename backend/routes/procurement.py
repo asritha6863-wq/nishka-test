@@ -254,9 +254,27 @@ def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
 
 
 def _can_source(pr: dict, caps: dict, actor: dict) -> bool:
-    """pt.305 — who may record quotations / raise the PO for a request: the procurement team, or the
-    request's Category Head(s) for their own category (e.g. the IT head for IT & Electronics)."""
-    return bool(caps["procurement"] or str(actor.get("employee_id")) in [str(x) for x in (pr.get("category_owner_ids") or [])])
+    """pt.305 — who may record quotations / raise the PO for a request: the procurement team, the request's
+    Category Head(s) (e.g. the IT head for IT & Electronics) or — pt.320 — the category's named PO owners."""
+    eid = str(actor.get("employee_id"))
+    return bool(caps["procurement"] or eid in [str(x) for x in (pr.get("category_owner_ids") or [])] or eid in [str(x) for x in (pr.get("po_issuer_ids") or [])])
+
+
+async def _po_category_ids(eid: str) -> list:
+    """pt.320 — categories whose 'raises the PO' list names this person."""
+    return [c["category_id"] async for c in db.proc_categories.find({"po_issuer_ids": eid}, {"_id": 0, "category_id": 1})]
+
+
+async def _po_scope(eid: str, caps: dict) -> dict:
+    """Approved requests THIS person should convert into a PO: admins / procurement see every category that has no named PO owner
+    (plus the ones naming them); Category Heads and named PO owners see their own categories only."""
+    mine = await _po_category_ids(eid)
+    if caps["admin"]:
+        return {"status": "approved"}
+    if caps["procurement"]:
+        named = [c["category_id"] async for c in db.proc_categories.find({"po_issuer_ids.0": {"$exists": True}}, {"_id": 0, "category_id": 1}) if c["category_id"] not in mine]
+        return {"status": "approved", "category_id": {"$nin": named}} if named else {"status": "approved"}
+    return {"status": "approved", "$or": [{"category_owner_ids": eid}, {"category_id": {"$in": mine}}]}
 
 
 async def _line_manager_ids(requester_id: str) -> list:
@@ -1201,11 +1219,12 @@ async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
     pr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
     if not pr:
         raise HTTPException(status_code=404, detail="Requisition not found")
+    pr["po_issuer_ids"] = await alerts.po_issuer_ids_for(pr.get("category_id"))   # pt.320 — category's named PO owners (live, not snapshotted)
     if not caps["all_branches"]:
         allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
         eid = str(actor.get("employee_id"))
-        # pt.307 — Category Heads and Line Managers see the requests they approve / source, whatever the store
-        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != eid and eid not in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("line_manager_ids") or [])]:
+        # pt.307 — Category Heads, Line Managers and (pt.320) the category's PO owners see the requests they approve / source, whatever the store
+        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != eid and eid not in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("line_manager_ids") or []) + pr["po_issuer_ids"]]:
             raise HTTPException(status_code=403, detail="This requisition belongs to another store")
     return pr
 
@@ -1229,6 +1248,9 @@ async def get_requisition(pr_id: str, request: Request):
     if pr["status"] in ("draft", *PR_STAGES):
         pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
     pr["category_owners"] = await db.users.find({"employee_id": {"$in": pr.get("category_owner_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("category_owner_ids") else []
+    # pt.320 — who raises the PO for this request (category's named PO owners, else the Procurement team)
+    pr["po_issuers"] = [{"employee_id": p["employee_id"], "name": p["name"]} for p in await alerts.po_team(pr, settings)]
+    pr["po_by_category"] = bool(pr["po_issuer_ids"])
     pr["tech_validators"] = await db.users.find({"employee_id": {"$in": pr.get("tech_validator_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("tech_validator_ids") else []
     # pt.314 — who the current step is waiting on (shown on the request; admins see it next to 'Approve on behalf')
     pr["waiting_on"] = [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in await alerts.stage_approvers(pr["status"], settings, pr)][:6] if pr["status"] in PR_STAGES else []
@@ -1641,7 +1663,7 @@ async def clear_bill(pr_id: str, request: Request):
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
     await _sync_linked_ticket(fresh, "closed", actor, payment_ref)
     alerts.kick(alerts.notify_requester(fresh, "bill_cleared", actor, settings, payment_ref))
-    alerts.kick(alerts.notify_people(fresh, "bill_cleared_procurement", await alerts.procurement_team(settings), actor, settings, payment_ref))
+    alerts.kick(alerts.notify_people(fresh, "bill_cleared_procurement", await alerts.po_team(fresh, settings), actor, settings, payment_ref))
     return await get_requisition(pr_id, request)
 
 
@@ -2473,7 +2495,7 @@ async def approvals_inbox(request: Request):
     invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
     pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
     # pt.306 — Category Heads (e.g. the IT head) see THEIR approved requests ready for a PO
-    conv_q = {"status": "approved"} if caps["procurement"] else {"status": "approved", "category_owner_ids": str(actor.get("employee_id") or "")}
+    conv_q = await _po_scope(str(actor.get("employee_id") or ""), caps)   # pt.320 — per-category PO owners
     to_convert = await db.proc_requisitions.find(conv_q, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200)
     # pt.314 — post-approval steps waiting on THIS actor in the same request (goods received → invoice → bill cleared);
     # admins see only the steps they hold in their own right (Settings admin_inbox_own_only)

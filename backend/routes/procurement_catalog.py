@@ -123,11 +123,13 @@ async def list_categories(include_inactive: bool = False) -> list:
     await ensure_seed()
     q = {} if include_inactive else {"is_active": {"$ne": False}}
     rows = await db[CATEGORIES].find(q, {"_id": 0}).sort("sort", 1).to_list(100)
-    ids = sorted({o for r in rows for o in (r.get("owner_ids") or []) + (r.get("validator_ids") or [])})
+    ids = sorted({o for r in rows for o in (r.get("owner_ids") or []) + (r.get("validator_ids") or []) + (r.get("po_issuer_ids") or [])})
     people = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1})} if ids else {}
     for r in rows:
         r["owners"] = [people.get(o, {"employee_id": o, "name": o}) for o in (r.get("owner_ids") or [])]
         r["validators"] = [people.get(o, {"employee_id": o, "name": o}) for o in (r.get("validator_ids") or [])]
+        # pt.320 — who raises the PO for this category (empty → the Procurement team in Settings)
+        r["po_issuers"] = [people.get(o, {"employee_id": o, "name": o}) for o in (r.get("po_issuer_ids") or [])]
     return rows
 
 
@@ -154,6 +156,7 @@ class CategoryIn(BaseModel):
     keywords: Optional[List[str]] = None
     owner_ids: Optional[List[str]] = None
     validator_ids: Optional[List[str]] = None  # pt.313 — technical validation before the Category Head (e.g. IT assistant)
+    po_issuer_ids: Optional[List[str]] = None  # pt.320 — who raises the PO for this category (empty → Procurement team)
     default_type: Optional[str] = None
     icon: Optional[str] = None
     color: Optional[str] = None
@@ -193,7 +196,7 @@ async def create_category(body: CategoryIn, request: Request):
         raise HTTPException(status_code=409, detail=f"Category '{name}' already exists")
     n = await db[CATEGORIES].count_documents({})
     doc = {"category_id": cid, "name": name, "icon": body.icon or "tag", "color": body.color or "#6B7280", "default_type": body.default_type or "purchase",
-           "keywords": [k.strip().lower() for k in (body.keywords or []) if k.strip()], "owner_ids": [str(x) for x in (body.owner_ids or [])], "validator_ids": [str(x) for x in (body.validator_ids or [])], "owner_auto": False,
+           "keywords": [k.strip().lower() for k in (body.keywords or []) if k.strip()], "owner_ids": [str(x) for x in (body.owner_ids or [])], "validator_ids": [str(x) for x in (body.validator_ids or [])], "po_issuer_ids": [str(x) for x in (body.po_issuer_ids or [])], "owner_auto": False,
            "sort": body.sort if body.sort is not None else n, "is_active": True, "seeded": False, "created_at": _now(), "created_by": actor.get("employee_id")}
     await db[CATEGORIES].insert_one(doc)
     doc.pop("_id", None)
@@ -215,6 +218,8 @@ async def update_category(category_id: str, body: CategoryIn, request: Request):
     if body.validator_ids is not None:
         upd["validator_ids"] = [str(x) for x in body.validator_ids]
         upd["owner_auto"] = False
+    if body.po_issuer_ids is not None:
+        upd["po_issuer_ids"] = [str(x) for x in body.po_issuer_ids]
     for k in ("default_type", "icon", "color", "is_active", "sort"):
         v = getattr(body, k)
         if v is not None:
