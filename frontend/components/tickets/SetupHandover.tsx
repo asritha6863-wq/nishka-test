@@ -7,7 +7,7 @@ import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 import { uaeDate, uaeTime, shortName } from './ticks';
 
-export interface HandoverMeta { version: number; sealed: boolean; systems: string[]; count: number; sent_at: string; by: string; by_name: string; for_employee_id: string; received_at?: string | null; visible_until?: string | null; viewed_at?: string | null; note_public?: string | null }
+export interface HandoverMeta { version: number; sealed: boolean; systems: string[]; count: number; sent_at: string; by: string; by_name: string; for_employee_id: string; received_at?: string | null; visible_until?: string | null; viewed_at?: string | null; note_public?: string | null; password_changed_at?: string | null }
 interface Cred { system: string; username?: string | null; secret?: string | null; link?: string | null; note?: string | null }
 const TEAL = '#0F766E';
 const emptyRow = (): Cred => ({ system: '', username: '', secret: '', link: '', note: '' });
@@ -60,8 +60,14 @@ export function SetupHandover({ ticket, meId, isITSide, checklistDone, onChanged
     try { await api.post(`/tickets/${ticket.ticket_id}/reject-resolution?rejected_by=${meId}&reason=${encodeURIComponent(reason.trim())}`); setRejecting(false); setReason(''); notify('Sent back', 'IT has been told what is missing.'); onChanged(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not send back'); } finally { setBusy(false); }
   };
+  const passwordChanged = async () => {
+    setBusy(true);
+    try { await api.post(`/tickets/${ticket.ticket_id}/setup-handover/password-changed`, {}); setRevealed(null); notify('Thank you', 'IT has been told — the temporary login is retired and the sealed details are now hidden.'); onChanged(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not record it'); } finally { setBusy(false); }
+  };
 
   const expired = !!meta?.visible_until && meta.visible_until < new Date().toISOString();
+  const pwChanged = !!meta?.password_changed_at;
 
   return (
     <View style={{ gap: 10 }}>
@@ -84,6 +90,7 @@ export function SetupHandover({ ticket, meId, isITSide, checklistDone, onChanged
           <View style={styles.head}><Ionicons name={meta.received_at ? 'checkmark-done-circle' : 'hourglass-outline'} size={18} color={meta.received_at ? '#16A34A' : TEAL} /><Text style={styles.title}>{meta.received_at ? 'Hand-over received' : 'Hand-over sent'}</Text></View>
           <Text style={styles.body}>{meta.sealed ? `${meta.count} login detail${meta.count !== 1 ? 's' : ''} sealed (${meta.systems.join(', ')})` : 'No login details — plain hand-over'} for {shortName(ticket.created_by_name)} · {uaeDate(meta.sent_at)} {uaeTime(meta.sent_at)} by {shortName(meta.by_name)}{meta.version > 1 ? ` · v${meta.version}` : ''}</Text>
           <Text style={styles.meta} testID="handover-meta-state">{meta.received_at ? `Confirmed ${uaeDate(meta.received_at)} ${uaeTime(meta.received_at)}` : meta.viewed_at ? `Opened ${uaeDate(meta.viewed_at)} ${uaeTime(meta.viewed_at)} — awaiting confirmation` : 'Not opened yet — awaiting confirmation'}</Text>
+          {pwChanged && <View style={styles.pwDone} testID="handover-pw-changed-it"><Ionicons name="shield-checkmark" size={14} color="#166534" /><Text style={styles.pwDoneTxt}>Temporary login retired — {shortName(ticket.created_by_name)} changed the password on {uaeDate(meta.password_changed_at)} {uaeTime(meta.password_changed_at)}.</Text></View>}
           {awaiting && (
             <TouchableOpacity style={[styles.cta, { backgroundColor: '#fff', borderWidth: 1, borderColor: TEAL }]} onPress={() => setOpen(true)} testID="handover-correct">
               <Ionicons name="refresh" size={16} color={TEAL} /><Text style={[styles.ctaTxt, { color: TEAL }]}>Send a correction</Text>
@@ -98,13 +105,14 @@ export function SetupHandover({ ticket, meId, isITSide, checklistDone, onChanged
           <View style={styles.head}><Ionicons name="gift-outline" size={18} color="#166534" /><Text style={[styles.title, { color: '#166534' }]}>{status === 'closed' ? 'Setup received' : 'Your setup is ready'}</Text></View>
           <Text style={styles.body}>{meta.sealed ? `IT sealed ${meta.count} login detail${meta.count !== 1 ? 's' : ''} for you (${meta.systems.join(', ')}).` : 'IT has finished the setup.'} {ticket.resolution_notes ? `“${ticket.resolution_notes}”` : ''}</Text>
           {!!meta.note_public && <Text style={styles.body}>{meta.note_public}</Text>}
-          {meta.sealed && !revealed && !expired && (
+          {meta.sealed && !revealed && !expired && !pwChanged && (
             <TouchableOpacity style={[styles.cta, { backgroundColor: '#166534' }]} onPress={reveal} disabled={busy} testID="handover-reveal">
               {busy ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="eye-outline" size={18} color="#fff" /><Text style={styles.ctaTxt}>View my login details</Text></>}
             </TouchableOpacity>
           )}
-          {!!hiddenMsg && <Text style={styles.hidden} testID="handover-hidden">{hiddenMsg}</Text>}
-          {meta.sealed && expired && !hiddenMsg && <Text style={styles.hidden} testID="handover-hidden">These details were hidden on {uaeDate(meta.visible_until)} — ask IT to re-send them if you still need them.</Text>}
+          {!!hiddenMsg && !pwChanged && <Text style={styles.hidden} testID="handover-hidden">{hiddenMsg}</Text>}
+          {meta.sealed && expired && !hiddenMsg && !pwChanged && <Text style={styles.hidden} testID="handover-hidden">These details were hidden on {uaeDate(meta.visible_until)} — ask IT to re-send them if you still need them.</Text>}
+          {meta.sealed && pwChanged && <View style={styles.pwDone} testID="handover-pw-changed"><Ionicons name="shield-checkmark" size={14} color="#166534" /><Text style={styles.pwDoneTxt}>You changed the password on {uaeDate(meta.password_changed_at)} — the temporary login is retired and the details are hidden.</Text></View>}
           {revealed && (
             <View style={{ gap: 8 }} testID="handover-revealed">
               {revealed.credentials.map((c, i) => (
@@ -137,7 +145,15 @@ export function SetupHandover({ ticket, meId, isITSide, checklistDone, onChanged
               </View>
             </View>
           )}
-          {status === 'closed' && !!meta.received_at && <Text style={styles.meta} testID="handover-received">Confirmed {uaeDate(meta.received_at)} {uaeTime(meta.received_at)}{meta.sealed && meta.visible_until ? ` · details visible until ${uaeDate(meta.visible_until)}` : ''}</Text>}
+          {status === 'closed' && !!meta.received_at && <Text style={styles.meta} testID="handover-received">Confirmed {uaeDate(meta.received_at)} {uaeTime(meta.received_at)}{meta.sealed && meta.visible_until && !pwChanged ? ` · details visible until ${uaeDate(meta.visible_until)}` : ''}</Text>}
+          {meta.sealed && !pwChanged && (revealed || !!meta.viewed_at || !!meta.received_at) && (
+            <View style={styles.pwAsk} testID="handover-pw-ask">
+              <Text style={styles.pwAskTxt}>Once you have signed in and set your own password, tap below — IT is told the temporary login is retired and the sealed details are hidden.</Text>
+              <TouchableOpacity style={[styles.cta, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#166534' }]} onPress={passwordChanged} disabled={busy} testID="handover-pw-changed-btn">
+                <Ionicons name="shield-checkmark-outline" size={18} color="#166534" /><Text style={[styles.ctaTxt, { color: '#166534' }]}>I changed my password</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       )}
 
@@ -199,6 +215,10 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11.5, color: Colors.textSecondary },
   hint: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 4 },
   hidden: { fontSize: 12.5, color: '#92400E', fontWeight: '600' },
+  pwDone: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: '#DCFCE7', borderRadius: 8, padding: 8 },
+  pwDoneTxt: { flex: 1, fontSize: 12, color: '#166534', fontWeight: '600', lineHeight: 17 },
+  pwAsk: { gap: 6, marginTop: 4, borderTopWidth: 1, borderTopColor: '#BBF7D0', paddingTop: 8 },
+  pwAskTxt: { fontSize: 12, color: '#166534', lineHeight: 17 },
   cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10 },
   ctaTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
   locked: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF3C7', borderRadius: 8, padding: 10 },

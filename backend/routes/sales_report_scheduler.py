@@ -987,6 +987,14 @@ async def _loop():
                 await tick_monday_schedulers()
             except Exception as e:
                 logger.error(f"[sales-report] monday schedulers error: {e}")
+            # pt.318 — 11:00 UAE WhatsApp flagged-numbers digest to IT (self-guarded, once/day)
+            try:
+                from routes.whatsapp_delivery import run_flagged_digest
+                dres = await run_flagged_digest()
+                if dres.get("sent"):
+                    logger.info("[wa-digest] flagged digest sent to %s recipient(s) · %s number(s)", dres["sent"], dres["flagged"])
+            except Exception as e:
+                logger.error(f"[sales-report] wa flagged digest error: {e}")
         except Exception as e:
             logger.error(f"[sales-report] loop error: {e}")
         await asyncio.sleep(CHECK_INTERVAL_SEC)

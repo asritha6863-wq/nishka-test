@@ -68,9 +68,16 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def new_checklist(kind: str) -> list:
-    return [{"item_id": uuid.uuid4().hex[:8], "label": lbl, "done": False, "done_by": None, "done_by_name": None, "done_at": None}
-            for lbl in DEFAULT_CHECKLIST.get(kind, DEFAULT_CHECKLIST["hardware"])]
+def new_checklist(kind: str, templates: Optional[dict] = None) -> list:
+    src = (templates or {}).get(kind) or DEFAULT_CHECKLIST.get(kind, DEFAULT_CHECKLIST["hardware"])
+    return [{"item_id": uuid.uuid4().hex[:8], "label": lbl, "done": False, "done_by": None, "done_by_name": None, "done_at": None} for lbl in src]
+
+
+async def checklist_templates() -> dict:
+    """pt.318 — IT Head-editable defaults per kind (proc_settings.setup_checklists), falling back to the code defaults."""
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1}) or {}
+    saved = doc.get("setup_checklists") or {}
+    return {k: (saved.get(k) or DEFAULT_CHECKLIST[k]) for k in DEFAULT_CHECKLIST}
 
 
 def progress(items: list) -> dict:
@@ -283,3 +290,91 @@ async def purge_expired_handovers() -> int:
         return 0
     r = await db[HANDOVERS].delete_many({"ticket_id": {"$in": ids}})
     return r.deleted_count
+
+
+@router.post("/{ticket_id}/setup-handover/password-changed")
+async def password_changed(ticket_id: str, request: Request):
+    """pt.318 — the requester says "I changed my password": the temporary login is retired — sealed details are hidden at once
+    and IT (assignee + the person who handed over) is told."""
+    t = await _ticket(ticket_id)
+    actor = await _requester(t, request)
+    meta = t.get("handover_meta") or {}
+    if not meta.get("sealed"):
+        raise HTTPException(status_code=400, detail="No temporary login was handed over on this ticket")
+    if meta.get("password_changed_at"):
+        return {"success": True, "already": True, "password_changed_at": meta["password_changed_at"]}
+    now = _now()
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"handover_meta.password_changed_at": now.isoformat(), "handover_meta.visible_until": now.isoformat(), "updated_at": now}})
+    await db[HANDOVERS].delete_one({"ticket_id": ticket_id})
+    await db.ticket_activity.insert_one(_activity(ticket_id, "handover_password_changed", actor, f"{actor.get('name') or actor.get('employee_id')} changed the temporary password — login retired, sealed details hidden"))
+    try:
+        from helpers.notifications import create_notification
+        for rid in {t.get("assigned_to"), meta.get("by")} - {None, "", str(actor.get("employee_id"))}:
+            await create_notification(title=f"{ticket_id} · temporary login retired", message=f"{actor.get('name') or actor.get('employee_id')} has changed the password for {', '.join(meta.get('systems') or [])}. The temporary login you handed over is no longer in use.",
+                                      notification_type="ticket", recipient_employee_id=rid, reference_type="ticket", reference_id=ticket_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ticket-setup] password-changed note failed: %s", e)
+    return {"success": True, "password_changed_at": now.isoformat()}
+
+
+# ───────────────────────────── checklist templates (IT Head) ─────────────────────────────
+class TemplatesIn(BaseModel):
+    software: Optional[List[str]] = None
+    hardware: Optional[List[str]] = None
+    mixed: Optional[List[str]] = None
+
+
+async def _can_edit_templates(request: Request) -> dict:
+    """SuperAdmin / procurement admins, the IT & Electronics Category Head(s) and the helpdesk IT head (routing level_2)."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    eid = str(actor.get("employee_id") or "")
+    if (actor.get("role") or "").lower() == "superadmin":
+        return actor
+    cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
+    heads = {str(x) for x in (cat.get("owner_ids") or [])} | {str((routing.get("level_2") or {}).get("employee_id") or "")}
+    if eid in heads:
+        return actor
+    from routes.procurement import _ctx
+    _a, _s, caps = await _ctx(request)
+    if caps.get("admin"):
+        return actor
+    raise HTTPException(status_code=403, detail="Only the IT Head or an admin can change the default setup checklists")
+
+
+@router.get("/setup/checklist-templates")
+async def get_templates(request: Request):
+    from helpers.session_auth import current_actor
+    if not current_actor(request):
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    can = True
+    try:
+        await _can_edit_templates(request)
+    except HTTPException:
+        can = False
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1, "setup_checklists_updated": 1}) or {}
+    return {"templates": await checklist_templates(), "defaults": DEFAULT_CHECKLIST, "custom": {k: bool((doc.get("setup_checklists") or {}).get(k)) for k in DEFAULT_CHECKLIST},
+            "updated": doc.get("setup_checklists_updated"), "can_edit": can, "kind_labels": {"software": "User ID / software access", "hardware": "Device setup & hand-over", "mixed": "Device + software access"}}
+
+
+@router.put("/setup/checklist-templates")
+async def put_templates(body: TemplatesIn, request: Request):
+    """Replace the default list(s). An empty list for a kind restores the code default. Existing tickets keep their own lists."""
+    actor = await _can_edit_templates(request)
+    cur = (await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1}) or {}).get("setup_checklists") or {}
+    for kind in DEFAULT_CHECKLIST:
+        items = getattr(body, kind)
+        if items is None:
+            continue
+        clean = [str(x).strip()[:120] for x in items if str(x).strip()]
+        if len(clean) > 25:
+            raise HTTPException(status_code=400, detail="25 items at most per list")
+        if clean:
+            cur[kind] = clean
+        else:
+            cur.pop(kind, None)
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {"setup_checklists": cur, "setup_checklists_updated": {"at": _now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
+    return await get_templates(request)

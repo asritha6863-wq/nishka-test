@@ -259,6 +259,12 @@ export const authAPI = {
     api.post('/auth/otp/request', { employee_id }),
   verifyOtp: (employee_id: string, code: string) =>
     api.post('/auth/otp/verify', { employee_id, code }),
+  passwordResetRequest: (employee_id: string) =>
+    api.post('/auth/password-reset/request', { employee_id }),
+  passwordResetVerify: (employee_id: string, code: string) =>
+    api.post('/auth/password-reset/verify', { employee_id, code }),
+  passwordResetComplete: (employee_id: string, reset_ticket: string, new_password: string, confirm_password: string) =>
+    api.post('/auth/password-reset/complete', { employee_id, reset_ticket, new_password, confirm_password }),
 };
 
 // User API

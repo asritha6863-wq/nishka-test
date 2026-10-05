@@ -174,6 +174,8 @@ app.include_router(procurement_setup.router)
 from routes import ticket_setup, whatsapp_delivery  # pt.317 — setup checklist + sealed hand-over · WhatsApp delivery board
 app.include_router(ticket_setup.router)
 app.include_router(whatsapp_delivery.router)
+from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
+app.include_router(password_reset.router)
 from routes import procurement_statements  # pt.286 — supplier statements PDF
 app.include_router(procurement_statements.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts

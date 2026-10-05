@@ -49,6 +49,9 @@ _PUBLIC_EXACT = {
     ("POST", "/api/login"),
     ("POST", "/api/auth/otp/request"),
     ("POST", "/api/auth/otp/verify"),
+    ("POST", "/api/auth/password-reset/request"),   # pt.318 — forgot password (OTP-verified)
+    ("POST", "/api/auth/password-reset/verify"),
+    ("POST", "/api/auth/password-reset/complete"),
     ("POST", "/api/auth/device-login"),
     ("GET", "/api/auth/session-policy"),
     ("GET", "/api/health"),

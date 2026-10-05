@@ -315,7 +315,7 @@ export default function Profile() {
               data-testid="security-settings-link"
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>*</Text></View>
-              <Text style={styles.menuItemText}>Security Settings</Text>
+              <Text style={styles.menuItemText}>Change password</Text>
               <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
 

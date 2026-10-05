@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useAsync, Modal } from '../ui';
 import { TYPES } from '../format';
 import { BudgetsCard } from '../BudgetsCard';
+import { SetupChecklistsCard } from '../SetupChecklistsCard';
 
 /* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
 function CategoriesCard({ users, canManage }) {
@@ -162,6 +163,7 @@ export default function Settings() {
         <div className="space-y-4">
           <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
           <BudgetsCard branches={branches} />
+          <SetupChecklistsCard />
           <Card title="Tax & matching" className="rise rise-1" testId="settings-tax">
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="VAT %" hint="Applied to quotations and purchase orders"><Input type="number" step="any" value={form.vat_pct} onChange={(e) => setForm({ ...form, vat_pct: e.target.value })} disabled={ro} data-testid="settings-vat" /></Field>

@@ -27,62 +27,10 @@ import { setToken } from '../services/authToken';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
+import { PasswordStrengthIndicator } from '../components/auth/PasswordStrengthIndicator';
+import { ForgotPassword } from '../components/auth/ForgotPassword';
 
 // Password strength indicator component
-const PasswordStrengthIndicator = ({ password }: { password: string }) => {
-  const checks = {
-    length: password.length >= 8,
-    uppercase: /[A-Z]/.test(password),
-    lowercase: /[a-z]/.test(password),
-    number: /\d/.test(password),
-    special: /[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]/.test(password),
-  };
-  
-  const passedCount = Object.values(checks).filter(Boolean).length;
-  const strength = passedCount <= 2 ? 'weak' : passedCount <= 4 ? 'medium' : 'strong';
-  const strengthColor = strength === 'weak' ? '#dc2626' : strength === 'medium' ? '#f59e0b' : '#10b981';
-  
-  return (
-    <View style={strengthStyles.container}>
-      <View style={strengthStyles.barContainer}>
-        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 1 ? strengthColor : '#e5e7eb' }]} />
-        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 3 ? strengthColor : '#e5e7eb' }]} />
-        <View style={[strengthStyles.bar, { backgroundColor: passedCount >= 5 ? strengthColor : '#e5e7eb' }]} />
-      </View>
-      <Text style={[strengthStyles.label, { color: strengthColor }]}>
-        {strength.charAt(0).toUpperCase() + strength.slice(1)}
-      </Text>
-      <View style={strengthStyles.checkList}>
-        <Text style={[strengthStyles.check, checks.length && strengthStyles.checkPassed]}>
-          {checks.length ? '✓' : '○'} At least 8 characters
-        </Text>
-        <Text style={[strengthStyles.check, checks.uppercase && strengthStyles.checkPassed]}>
-          {checks.uppercase ? '✓' : '○'} One uppercase letter
-        </Text>
-        <Text style={[strengthStyles.check, checks.lowercase && strengthStyles.checkPassed]}>
-          {checks.lowercase ? '✓' : '○'} One lowercase letter
-        </Text>
-        <Text style={[strengthStyles.check, checks.number && strengthStyles.checkPassed]}>
-          {checks.number ? '✓' : '○'} One number
-        </Text>
-        <Text style={[strengthStyles.check, checks.special && strengthStyles.checkPassed]}>
-          {checks.special ? '✓' : '○'} One special character (!@#$%^&*)
-        </Text>
-      </View>
-    </View>
-  );
-};
-
-const strengthStyles = StyleSheet.create({
-  container: { marginTop: 8 },
-  barContainer: { flexDirection: 'row', gap: 4, marginBottom: 4 },
-  bar: { flex: 1, height: 4, borderRadius: 2 },
-  label: { fontSize: 12, fontWeight: '600', marginBottom: 8 },
-  checkList: { gap: 2 },
-  check: { fontSize: 11, color: '#9ca3af' },
-  checkPassed: { color: '#10b981' },
-});
-
 export default function Login() {
   const router = useRouter();
   const setUser = useAuthStore((state) => state.setUser);
@@ -126,6 +74,7 @@ export default function Login() {
 
   // --- Mobile login additions ---
   const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
+  const [forgot, setForgot] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   // OTP flow
   const [otpId, setOtpId] = useState('');
@@ -569,6 +518,19 @@ export default function Login() {
           ) : null}
 
           <View style={styles.form}>
+            {forgot ? (
+              <ForgotPassword
+                initialId={employeeId}
+                onCancel={() => { setForgot(false); setErrorMessage(''); }}
+                onSignedIn={async (payload, eid) => {
+                  resetLogoutFlag();
+                  if (payload?.access_token) await setToken(payload.access_token);
+                  setForgot(false);
+                  await finalizeLogin(payload.user, payload?.session_policy, eid);
+                }}
+              />
+            ) : (
+            <>
             {/* Login-mode toggle: Employee ID vs Mobile OTP */}
             <View style={styles.modeToggle}>
               <TouchableOpacity
@@ -678,6 +640,15 @@ export default function Login() {
                     <Text style={styles.bioBtnText}>Sign in with {bioLabel}</Text>
                   </TouchableOpacity>
                 )}
+
+                <TouchableOpacity
+                  style={styles.forgotBtn}
+                  onPress={() => { setForgot(true); setErrorMessage(''); }}
+                  testID="forgot-password-link"
+                  data-testid="forgot-password-link"
+                >
+                  <Text style={styles.forgotText}>Forgot password?</Text>
+                </TouchableOpacity>
               </>
             ) : (
               <>
@@ -764,6 +735,8 @@ export default function Login() {
                   </>
                 )}
               </>
+            )}
+            </>
             )}
           </View>
 
@@ -1019,6 +992,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: 'transparent',
   },
+  forgotBtn: { alignSelf: 'center', marginTop: 14, paddingVertical: 6, paddingHorizontal: 10 },
+  forgotText: { color: Colors.primary, fontWeight: '700', fontSize: 13.5 },
   bioBtnText: {
     fontSize: 15,
     fontWeight: '600',

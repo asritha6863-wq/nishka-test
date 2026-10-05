@@ -64,7 +64,7 @@ export default function ChangePassword() {
       <ScrollView style={styles.scroll}>
         <View style={styles.header}>
           <BackButton />
-          <Text style={styles.title}>Change Password</Text>
+          <Text style={styles.title}>Change password</Text>
           <Text style={styles.subtitle}>Update your security</Text>
         </View>
 

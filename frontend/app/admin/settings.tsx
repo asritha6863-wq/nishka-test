@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
 import { BackButton } from '../../components/BackButton';
+import { SetupChecklistTemplates } from '../../components/tickets/SetupChecklistTemplates';
 
 const ROLE_LABELS: Record<string, { title: string; self: string; reviewer_1: string; reviewer_2: string }> = {
   employee: { title: 'Employee', self: 'Self Assessment', reviewer_1: 'Manager Review', reviewer_2: 'Director Review' },
@@ -654,6 +655,15 @@ export default function AdminSettings() {
               </View>
             )}
           </View>
+        </View>
+
+        {/* pt.318 — IT setup ticket default checklists */}
+        <View style={styles.section} data-testid="setup-templates-section" testID="setup-templates-section">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Ionicons name="checkbox-outline" size={18} color="#0F766E" />
+            <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>IT Setup Checklists</Text>
+          </View>
+          <SetupChecklistTemplates />
         </View>
 
         {/* Danger Zone */}

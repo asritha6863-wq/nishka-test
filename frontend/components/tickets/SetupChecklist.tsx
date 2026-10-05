@@ -6,6 +6,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 import { uaeDate, uaeTime, shortName } from './ticks';
+import { SetupChecklistTemplatesModal } from './SetupChecklistTemplates';
 
 export interface ChecklistItem { item_id: string; label: string; done: boolean; done_by?: string | null; done_by_name?: string | null; done_at?: string | null }
 const TEAL = '#0F766E';
@@ -13,6 +14,7 @@ const TEAL = '#0F766E';
 export function SetupChecklist({ ticketId, items, isITSide, frozen, onChanged }: { ticketId: string; items: ChecklistItem[]; isITSide: boolean; frozen: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [templates, setTemplates] = useState(false);
   const [draft, setDraft] = useState<{ item_id?: string; label: string }[]>([]);
   const [newLabel, setNewLabel] = useState('');
   const done = items.filter((i) => i.done).length;
@@ -72,6 +74,12 @@ export function SetupChecklist({ ticketId, items, isITSide, frozen, onChanged }:
       )}
       {!isITSide && done < items.length && <Text style={styles.hint} testID="setup-hint">IT ticks each step as it is done — you will be told when everything is ready.</Text>}
       {isITSide && !frozen && done < items.length && <Text style={styles.hint} testID="setup-hint">Tick every item before handing over — the hand-over stays locked until then.</Text>}
+      {isITSide && (
+        <TouchableOpacity onPress={() => setTemplates(true)} style={{ alignSelf: 'flex-start' }} testID="setup-templates-link">
+          <Text style={styles.templatesLink}>Default lists for new setup tickets ›</Text>
+        </TouchableOpacity>
+      )}
+      <SetupChecklistTemplatesModal visible={templates} onClose={() => setTemplates(false)} />
     </View>
   );
 }
@@ -94,4 +102,5 @@ const styles = StyleSheet.create({
   btn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, minWidth: 90, alignItems: 'center' },
   btnTxt: { color: '#fff', fontWeight: '800', fontSize: 12.5 },
   hint: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic' },
+  templatesLink: { fontSize: 11.5, color: TEAL, fontWeight: '700' },
 });

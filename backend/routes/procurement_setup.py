@@ -121,8 +121,8 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     label = _pr_status_label(pr)
     upd = {"linked_pr": _linked_pr(pr, label), "setup_for_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "kind": kind, "kind_label": KIND_LABEL[kind], "auto": auto, "by": _who(actor), "at": _now()},
            "tags": ["setup", kind], "updated_at": now}
-    from routes.ticket_setup import new_checklist  # pt.317 — tick-list IT works through before the hand-over
-    upd["setup_checklist"] = new_checklist(kind)
+    from routes.ticket_setup import new_checklist, checklist_templates  # pt.317/318 — tick-list IT works through before the hand-over
+    upd["setup_checklist"] = new_checklist(kind, await checklist_templates())
     # setup work goes straight to IT — no store / HOD approval round-trip (the purchase itself was approved)
     if t.get("status") in ("pending_approval", "open"):
         upd.update({"status": "assigned" if l1.get("employee_id") else "open", "pending_approval_by": None, "pending_approval_by_name": None, "approved_at": now, "approved_by": "system"})

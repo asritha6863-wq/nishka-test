@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from database import db
 
@@ -29,7 +30,12 @@ SOURCE_LABELS = {
     "routes.doc_expiry_scheduler": "Document expiry", "routes.morning_brief_scheduler": "Morning brief", "routes.overstock_alerts_scheduler": "Overstock",
     "routes.weekly_radar_scheduler": "Weekly radar", "routes.otp_auth": "Login OTP", "routes.notification_center": "Notifications", "routes.notifications": "Notifications",
     "routes.excel_upload": "Uploads", "helpers.security_alerts": "Security", "helpers.roster_sanity": "Roster", "routes.whatsapp_engati": "Test send",
+    "routes.whatsapp_delivery": "Delivery digest",
 }
+DIGEST_HOUR_UAE = 11                 # pt.318 — daily flagged-numbers digest to IT (+ 007/107)
+DIGEST_DAYS = 7
+DIGEST_LOG = "whatsapp_digest_log"
+UAE = timedelta(hours=4)
 _SECRET_SOURCES = ("routes.otp_auth",)   # never store the text of login codes
 
 
@@ -76,12 +82,15 @@ async def receipts_connected() -> Dict[str, Any]:
     return {"connected": n > 0, "receipts_30d": n, "last_receipt_at": await last_real_receipt_at()}
 
 
-async def _phone_index(phones: List[str]) -> Dict[str, dict]:
-    """+9715… → {employee_id, name} from the staff register (official / work / personal mobile, many formats)."""
+async def _phone_index(phones: List[str], eids: Optional[List[str]] = None) -> Dict[str, dict]:
+    """+9715… → {employee_id, name} from the staff register (official / work / personal mobile, many formats); "#<eid>" keys when the log carries an employee id."""
     from helpers.email_settings import normalize_phone_intl
     out: Dict[str, dict] = {}
     want = set(phones)
+    want_eids = {str(e) for e in (eids or []) if e}
     async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "mobile_number": 1, "personal_mobile": 1, "mobile": 1, "department": 1}):
+        if str(u.get("employee_id") or "") in want_eids:
+            out["#" + str(u["employee_id"])] = {"employee_id": u.get("employee_id"), "name": u.get("name"), "department": u.get("department")}
         for raw in (u.get("official_mobile"), u.get("mobile_number"), u.get("personal_mobile"), u.get("mobile")):
             if not raw:
                 continue
@@ -143,7 +152,7 @@ async def ticks_for(rows: List[dict], connected: bool) -> List[dict]:
 
 def _decorate(rows: List[dict], idx: Dict[str, dict]) -> None:
     for r in rows:
-        who = idx.get(r["phone"]) or {}
+        who = idx.get(r["phone"]) or idx.get("#" + str(r.get("employee_id") or "")) or {}
         r["name"] = who.get("name") or r.get("name") or "(unknown number)"
         r["employee_id"] = r.get("employee_id") or who.get("employee_id")
         r["department"] = who.get("department")
@@ -168,27 +177,31 @@ async def _can_see(request: Request) -> dict:
     return actor
 
 
-def _connection_block(conn: Dict[str, Any]) -> Dict[str, Any]:
-    from routes.whatsapp_engati import CONNECTPANELS_SETUP_STEPS
-    return {**conn, "hint": None if conn["connected"] else
-            "Delivery / read receipts are not flowing yet: ConnectPanels (Engati) has not posted any status callback to Nishka One. "
-            "Until the webhook URL (portal → Email Settings → Daily Sales → Check recipients) is pasted into ConnectPanels, every successful send shows a single ✓ 'sent'.",
-            "setup_steps": None if conn["connected"] else CONNECTPANELS_SETUP_STEPS}
+async def _connection_block(conn: Dict[str, Any], actor: Optional[dict] = None) -> Dict[str, Any]:
+    """pt.318 — carries the exact webhook URL (token included) for WhatsApp administrators so IT can paste it into ConnectPanels."""
+    from routes.whatsapp_engati import CONNECTPANELS_SETUP_STEPS, webhook_public_url, get_engati_config, _engati_can_edit
+    out = {**conn, "hint": None if conn["connected"] else
+           "Delivery / read receipts are not flowing yet: ConnectPanels (Engati) has not posted any status callback to Nishka One. "
+           "Until the status-webhook URL below is pasted into ConnectPanels, every successful send shows a single ✓ 'sent'.",
+           "setup_steps": None if conn["connected"] else CONNECTPANELS_SETUP_STEPS, "webhook_url": None, "webhook_admin": False}
+    if actor and not conn["connected"]:
+        eid = str(actor.get("employee_id") or "")
+        try:
+            if await _engati_can_edit(eid):
+                cfg = await get_engati_config() or {}
+                out["webhook_admin"] = True
+                out["webhook_url"] = webhook_public_url(cfg.get("webhook_token") or "") or None
+                out["webhook_url_hint"] = ("Copy this exact URL (keep the ?token=… part) into ConnectPanels → Configure → Deployment → WhatsApp → Status Webhook."
+                                           if out["webhook_url"] else "PUBLIC_BASE_URL is not set on the server — the webhook URL cannot be built yet.")
+            else:
+                out["webhook_url_hint"] = "The URL carries a secret token — ask a WhatsApp administrator (SuperAdmin / 007) to copy it from this board or from the portal (Email Settings → Daily Sales → Check recipients)."
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[wa-delivery] webhook url: %s", e)
+    return out
 
 
-@router.get("/board")
-async def board(request: Request, days: int = 7, source: str = "", q: str = "", limit: int = 300):
-    await _can_see(request)
-    days = max(1, min(int(days or 7), 30))
-    since = (_now() - timedelta(days=days)).isoformat()
-    flt: Dict[str, Any] = {"sent_at": {"$gte": since}}
-    if source:
-        flt["label"] = source
-    rows = await db[SEND_LOG].find(flt, {"_id": 0}).sort("sent_at", -1).to_list(max(50, min(int(limit or 300), 1000)))
-    conn = await receipts_connected()
-    rows = await ticks_for(rows, conn["connected"])
-    idx = await _phone_index([r["phone"] for r in rows])
-    # flagged numbers: judged on the LATEST send per phone inside the window
+def _flagged(rows: List[dict], idx: Dict[str, dict]) -> List[dict]:
+    """Numbers whose LATEST send inside the window failed / was undelivered / is still awaiting a receipt (rows must carry `phone` + `tick`)."""
     latest: Dict[str, dict] = {}
     per_phone: Dict[str, dict] = {}
     for r in sorted(rows, key=lambda r: r["sent_at"]):
@@ -200,11 +213,27 @@ async def board(request: Request, days: int = 7, source: str = "", q: str = "", 
     flagged = []
     for ph, r in latest.items():
         if r["tick"] in BAD:
-            who = idx.get(ph) or {}
+            who = idx.get(ph) or idx.get("#" + str(r.get("employee_id") or "")) or {}
             flagged.append({"phone_masked": r["phone_masked"], "name": who.get("name") or "(unknown number)", "employee_id": r.get("employee_id") or who.get("employee_id"),
                             "department": who.get("department"), "tick": r["tick"], "error": r.get("error") or r.get("tick_error"), "last_at": r["sent_at"], "label": r.get("label"),
                             **per_phone[ph]})
     flagged.sort(key=lambda f: (f["tick"] == "awaiting", -(f["fails"]), f["last_at"]))
+    return flagged
+
+
+@router.get("/board")
+async def board(request: Request, days: int = 7, source: str = "", q: str = "", limit: int = 300):
+    actor = await _can_see(request)
+    days = max(1, min(int(days or 7), 30))
+    since = (_now() - timedelta(days=days)).isoformat()
+    flt: Dict[str, Any] = {"sent_at": {"$gte": since}}
+    if source:
+        flt["label"] = source
+    rows = await db[SEND_LOG].find(flt, {"_id": 0}).sort("sent_at", -1).to_list(max(50, min(int(limit or 300), 1000)))
+    conn = await receipts_connected()
+    rows = await ticks_for(rows, conn["connected"])
+    idx = await _phone_index([r["phone"] for r in rows], [r.get("employee_id") for r in rows])
+    flagged = _flagged(rows, idx)
     _decorate(rows, idx)
     if q:
         ql = q.lower()
@@ -215,7 +244,9 @@ async def board(request: Request, days: int = 7, source: str = "", q: str = "", 
         t = r["tick"]
         summary["failed" if t in ("failed", "undelivered", "rejected") else t] += 1
     labels = sorted({r.get("label") or "Other" for r in rows})
-    return {"days": days, "since": since, "connection": _connection_block(conn), "summary": summary, "flagged": flagged, "rows": rows, "labels": labels,
+    last = await db[DIGEST_LOG].find_one({}, {"_id": 0, "at": 1, "flagged": 1, "recipients": 1, "by": 1}, sort=[("at", -1)])
+    return {"days": days, "since": since, "connection": await _connection_block(conn, actor), "summary": summary, "flagged": flagged, "rows": rows, "labels": labels,
+            "digest": {"hour_uae": DIGEST_HOUR_UAE, "days": DIGEST_DAYS, "last": last},
             "safety_mode": os.environ.get("SAFETY_MODE", "false").lower() in ("true", "1", "yes")}
 
 
@@ -252,8 +283,98 @@ async def sends_for(request: Request, ref_type: str, ref_id: str):
     rows = await db[SEND_LOG].find(flt, {"_id": 0}).sort("sent_at", -1).to_list(100)
     conn = await receipts_connected()
     rows = await ticks_for(rows, conn["connected"])
-    _decorate(rows, await _phone_index([r["phone"] for r in rows]) if rows else {})
-    return {"connection": _connection_block(conn), "rows": rows}
+    _decorate(rows, await _phone_index([r["phone"] for r in rows], [r.get("employee_id") for r in rows]) if rows else {})
+    return {"connection": await _connection_block(conn), "rows": rows}
+
+
+# ───────────────────────────── pt.318 — 11:00 UAE flagged-numbers digest ─────────────────────────────
+async def digest_recipients() -> List[dict]:
+    """Active IT department staff + the leaders who can open the board (007 / 107)."""
+    from routes.procurement_alerts import _contacts
+    return await _contacts({"$or": [{"department": {"$regex": "^IT", "$options": "i"}}, {"employee_id": {"$in": sorted(BOARD_IDS)}}]})
+
+
+async def flagged_now(days: int = DIGEST_DAYS) -> List[dict]:
+    since = (_now() - timedelta(days=days)).isoformat()
+    rows = await db[SEND_LOG].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", -1).to_list(2000)
+    if not rows:
+        return []
+    conn = await receipts_connected()
+    rows = await ticks_for(rows, conn["connected"])
+    return _flagged(rows, await _phone_index([r["phone"] for r in rows], [r.get("employee_id") for r in rows]))
+
+
+def _digest_text(flagged: List[dict], first: str, link: str, day_label: str) -> str:
+    from routes.procurement_alerts import _ddmmyyyy
+    lines = []
+    for f in flagged[:12]:
+        when = _ddmmyyyy(f["last_at"]) if f.get("last_at") else ""
+        why = {"failed": "send failed", "undelivered": "not delivered", "rejected": "rejected by WhatsApp", "awaiting": "no receipt yet"}.get(f["tick"], f["tick"])
+        lines.append(f"• {f['name']}{(' #' + f['employee_id']) if f.get('employee_id') else ''} ({f['phone_masked']}) — {why}{(' · ' + f['error']) if f.get('error') else ''} · last {when} ({f.get('label') or 'alert'}) · {f['fails']} failed of {f['sends']}")
+    more = f"\n…and {len(flagged) - 12} more" if len(flagged) > 12 else ""
+    return (f"⚠ WhatsApp delivery digest · {day_label} | Hi {first}, {len(flagged)} number{'s' if len(flagged) != 1 else ''} did not get our last WhatsApp message "
+            f"(last {DIGEST_DAYS} days):\n" + "\n".join(lines) + more + f"\n\nPlease check the number on the staff record or the WhatsApp account. Board: {link}")
+
+
+async def run_flagged_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Once a day at 11:00 UAE (first minute at/after); skipped when nothing is flagged. In-app + WhatsApp to IT + 007/107."""
+    from routes.procurement_alerts import _base_url, _first
+    from routes.whatsapp_service import send_whatsapp_text
+    from helpers.notifications import create_bulk_notifications
+    now_uae = _now() + UAE
+    day = now_uae.date().isoformat()
+    if not force:
+        if now_uae.hour < DIGEST_HOUR_UAE:
+            return {"skipped": True, "reason": "before digest hour"}
+        if await db[DIGEST_LOG].find_one({"day": day}):
+            return {"skipped": True, "reason": "already ran today"}
+    flagged = await flagged_now()
+    people = await digest_recipients()
+    day_label = now_uae.strftime("%d/%m/%Y")
+    link = f"{_base_url()}/whatsapp-delivery"
+    if dry_run:
+        return {"dry_run": True, "day": day, "flagged": flagged, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people],
+                "preview": _digest_text(flagged, "there", link, day_label) if flagged else None}
+    rows = []
+    if flagged:
+        for p in people:
+            text = _digest_text(flagged, _first(p.get("name")), link, day_label)
+            row = {"employee_id": p["employee_id"], "name": p["name"], "whatsapp": "no mobile"}
+            if p.get("mobile"):
+                try:
+                    r = await send_whatsapp_text(p["mobile"], text, context={"module": "routes.whatsapp_delivery", "kind": "flagged_digest", "employee_id": p["employee_id"]})
+                except Exception as e:  # noqa: BLE001
+                    r = {"success": False, "error": str(e)}
+                row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+            rows.append(row)
+        try:
+            await create_bulk_notifications([p["employee_id"] for p in people], f"WhatsApp digest · {len(flagged)} number{'s' if len(flagged) != 1 else ''} not reached",
+                                            f"{len(flagged)} number{'s' if len(flagged) != 1 else ''} did not get our last WhatsApp message in the past {DIGEST_DAYS} days — open the delivery board to check them.",
+                                            "wa_delivery_digest", reference_type="wa_delivery", reference_id=day)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[wa-digest] in-app notification failed: %s", e)
+    await db[DIGEST_LOG].insert_one({"log_id": str(uuid.uuid4()), "day": day, "at": _now().isoformat(), "by": requested_by or "scheduler", "flagged": len(flagged),
+                                     "numbers": [{"employee_id": f.get("employee_id"), "phone_masked": f["phone_masked"], "tick": f["tick"]} for f in flagged], "recipients": rows,
+                                     "sent": bool(flagged)})
+    return {"day": day, "flagged": len(flagged), "sent": len(rows), "recipients": rows, "skipped_empty": not flagged}
+
+
+class DigestRunIn(BaseModel):
+    dry_run: Optional[bool] = False
+
+
+@router.get("/digest/status")
+async def digest_status(request: Request):
+    await _can_see(request)
+    last = await db[DIGEST_LOG].find_one({}, {"_id": 0}, sort=[("at", -1)])
+    people = await digest_recipients()
+    return {"hour_uae": DIGEST_HOUR_UAE, "days": DIGEST_DAYS, "last": last, "recipients": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people]}
+
+
+@router.post("/digest/run-now")
+async def digest_run_now(body: DigestRunIn, request: Request):
+    actor = await _can_see(request)
+    return await run_flagged_digest(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
 
 
 async def ticks_by_employee(pr_id: str) -> Dict[str, List[dict]]:
