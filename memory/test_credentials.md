@@ -31,6 +31,10 @@
 | HR | 110 | 27101994 | HO | JIJI SAJITHA — role=hr, active. Reset to DOB default `27101994` on 2026-06-14 via `POST /api/admin-reset-to-default` (was the no-DOB fallback `1`; lockout cleared). Verified login 200. |
 | Director | 012 | 08121981 | KARAMA | SHINOJ PATHICKAL JOY — role=director, posted/directs **KARAMA** (branch_id=KARAMA). NOTE: earlier docs wrongly said BARSHA. Performance-Review privacy scopes him to KARAMA only. DOB 08/12/1981 |
 | Employee (sales) | 014 | 28021978 | KARAMA | SURESH — DOB 28/02/1978 |
+| Manager (Deputy Manager-Sales) | 017 | 17071989 | HAMDAN | DEHIN HARIDAS — role=manager (HAMDAN per HR, confirmed by user 06/10). pt.324: managers skip helpdesk approval and may flag a ticket **Emergency** (`ticket-emergency-toggle`). DOB 17/07/1989 |
+| Manager (KARAMA store) | 133 | 22071986 | KARAMA | LAKSHMANAN PUTHEN VEEDU — `branches.KARAMA.manager_id` → approves staff helpdesk tickets from KARAMA (gets `ticket_approval_needed` WhatsApp + in-app). DOB 22/07/1986 |
+| IT Level 1 (helpdesk) | 019 | 22021993 | HO | AHAMMED MANZOOR ("Mansur") — `ticket_routing_settings.it_hardware.level_1`; pinged `ticket_assigned` on every IT ticket. Level 2 = 113 Shanbacker (after 2 days · emergency 1), Level 3 = 007 Javeed (after 3 · emergency 2). DOB 22/02/1993 |
+| External (Akons) stock uploader | 192 | DOB unknown here | — | AKHIL KUMAR — no branch/department; `portal_access` sales-analysis/sales-dashboard/stock-turn; pt.324: RBAC override `stock_turn: [view, add, view_all]` → may upload stock for EVERY store incl. HO. |
 | Employee (sales) | 022 | 05051987 | KARAMA | DOB 05/05/1987 |
 | Employee (sales) | 050 | 06071998 | MUSAFFAH | Asmita — DOB 06/07/1998 |
 | Employee (sales) | 173 | 10111983 | SAFARI MALL | AKHILESH PERUVANGATTU — DOB 10/11/1983. **pt.304:** has 4 zero-making promo bills in Sep 2026 (true GP negative, incentive GP positive) → ideal for testing the Promo Loss Flag on the Incentives tab (`my-bills-promo-summary`, `gp-bucket-losing-promo`). |

@@ -43,7 +43,8 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "ITH011", "name": "Software installation/update", "priority": "low", "sla_hours": 48},
             {"code": "ITH012", "name": "Email/Communication issue", "priority": "medium", "sla_hours": 24},
             {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
-            {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24}
+            {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24},
+            {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6}
         ]
     },
     "operations": {
@@ -294,6 +295,7 @@ class TicketCreate(BaseModel):
     device_id: Optional[str] = None
     device_name: Optional[str] = None
     attachments: Optional[List[dict]] = []
+    emergency: Optional[bool] = False   # pt.324 — managers/directors only: resolve within 1 day, faster escalation
 
 class TicketUpdate(BaseModel):
     title: Optional[str] = None
@@ -475,11 +477,16 @@ class EscalationLevel(BaseModel):
     employee_name: str = ""
     escalate_after_days: int = 0  # 0 means immediate assignment
 
+class EmergencyDays(BaseModel):
+    level_2_days: int = 1   # pt.324 — Emergency tickets: Level 2 informed after N days, Level 3 after M days
+    level_3_days: int = 2
+
 class TicketRoutingConfig(BaseModel):
     category: str
     level_1: Optional[EscalationLevel] = None
     level_2: Optional[EscalationLevel] = None
     level_3: Optional[EscalationLevel] = None
+    emergency: Optional[EmergencyDays] = None
 
 @router.get("/ticket-routing-settings")
 async def get_ticket_routing_settings():
@@ -511,6 +518,8 @@ async def update_ticket_routing(category: str, config: TicketRoutingConfig):
             }
         else:
             doc[level_key] = None
+    em = config.emergency or EmergencyDays()
+    doc["emergency"] = {"level_2_days": max(1, min(int(em.level_2_days or 1), 30)), "level_3_days": max(1, min(int(em.level_3_days or 2), 60))}
     
     await db.ticket_routing_settings.update_one(
         {"category": category}, {"$set": doc}, upsert=True
@@ -671,6 +680,15 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     # Set priority from type if not provided
     priority = ticket.priority or type_info.get("priority", "medium")
     sla_hours = type_info.get("sla_hours", TICKET_PRIORITIES[priority]["resolution_hours"])
+    # pt.324 — Emergency (managers/directors only): resolve within 1 day, escalates on the emergency day counts
+    from routes.ticket_escalation import EMERGENCY_ROLES, EMERGENCY_HOURS, notify_assigned, notify_approver
+    emergency = bool(ticket.emergency)
+    if emergency and (creator.get("role") or "employee").lower() not in EMERGENCY_ROLES:
+        raise HTTPException(status_code=403, detail="Only managers and directors can mark a ticket as Emergency")
+    if emergency:
+        sla_hours = min(sla_hours, EMERGENCY_HOURS)
+        if priority in ("medium", "low"):
+            priority = "high"
     
     ticket_number = await generate_ticket_number()
     now = datetime.now(timezone.utc)
@@ -818,11 +836,22 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "attachments": compressed_attachments,
         
         # Tags
-        "tags": []
+        "tags": ["emergency"] if emergency else [],
+        # pt.324
+        "emergency": emergency,
+        "emergency_due": (now + timedelta(hours=EMERGENCY_HOURS)).isoformat() if emergency else None,
     }
     
     await db.tickets.insert_one(ticket_doc)
     ticket_doc.pop("_id", None)
+    # pt.324 — tell the assignee (or the approver) straight away: WhatsApp + in-app
+    try:
+        if assigned_to:
+            await notify_assigned(ticket_doc, assigned_to)
+        elif pending_approval_by:
+            await notify_approver(ticket_doc, pending_approval_by)
+    except Exception as _ne:  # noqa: BLE001
+        logging.warning("[tickets] assignment ping failed: %s", _ne)
     
     # Log activity
     await db.ticket_activity.insert_one({
@@ -1377,6 +1406,13 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         {"ticket_id": ticket_id},
         {"$set": update_fields}
     )
+    # pt.324 — the Level-1 assignee is pinged the moment the approval lands
+    if assigned_to:
+        try:
+            from routes.ticket_escalation import notify_assigned
+            await notify_assigned({**ticket, **update_fields}, assigned_to, approved_by_name=update_fields["approved_by_name"])
+        except Exception as _ne:  # noqa: BLE001
+            logging.warning("[tickets] assignment ping failed: %s", _ne)
     
     # Log approval activity
     await db.ticket_activity.insert_one({

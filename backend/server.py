@@ -175,6 +175,8 @@ from routes import procurement_overheads  # pt.323 — Salary / Incentive / Rent
 app.include_router(procurement_overheads.router)
 from routes import ticket_setup, whatsapp_delivery  # pt.317 — setup checklist + sealed hand-over · WhatsApp delivery board
 app.include_router(ticket_setup.router)
+from routes import ticket_escalation  # pt.324 — helpdesk assignment pings · Emergency tickets · escalation engine
+app.include_router(ticket_escalation.router)
 app.include_router(whatsapp_delivery.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)
@@ -616,6 +618,8 @@ async def _deferred_boot():
             # pt.276 — hourly requisition aging nudges (Procurement)
             from routes.procurement_alerts import start_procurement_aging_scheduler
             start_procurement_aging_scheduler()
+            from routes.ticket_escalation import start_ticket_escalation_scheduler  # pt.324 — helpdesk Level 2 / 3 escalations
+            start_ticket_escalation_scheduler()
 
             # Start CRM Wisher Escalation scheduler (6 PM director + oversight
             # second reminder for still-unwished VIP/Elite, polls every minute)
@@ -718,6 +722,13 @@ async def _deferred_boot():
                 logger.info(f"[stock-hygiene] {_pg}")
         except Exception as _pge:
             logger.warning(f"Stock group-row purge skipped: {_pge}")
+
+        # pt.324 — ERP / JewelStep data-issue helpdesk type (idempotent)
+        try:
+            from routes.ticket_escalation import ensure_erp_type
+            await ensure_erp_type()
+        except Exception as _te:
+            logger.warning(f"ERP ticket type seed skipped: {_te}")
 
         logger.info("[boot] deferred startup chores complete")
     except Exception as e:

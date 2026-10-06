@@ -108,6 +108,10 @@ interface Ticket {
   sla_response_due: string;
   sla_resolution_due: string;
   sla_breached: boolean;
+  emergency?: boolean;
+  emergency_due?: string | null;
+  escalation_level?: number;
+  escalation_history?: { level: number; employee_id?: string; employee_name?: string; escalated_at?: string; assigned_at?: string; reason?: string }[];
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
@@ -437,7 +441,7 @@ export default function TicketDetailPage() {
   };
 
   const formatDateTime = (dateStr: string) => {
-    const date = new Date(dateStr + (dateStr.endsWith('Z') ? '' : 'Z'));
+    const date = new Date(dateStr + (dateStr.endsWith('Z') || /[+-]\d\d:\d\d$/.test(dateStr) ? '' : 'Z'));
     if (isNaN(date.getTime())) return dateStr;
     const d = date.toLocaleString('en-GB', { timeZone: 'Asia/Dubai' });
     const day = date.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Dubai' });
@@ -671,7 +675,26 @@ export default function TicketDetailPage() {
               <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
                 <Text style={styles.priorityText}>{ticket.priority.toUpperCase()}</Text>
               </View>
+              {ticket.emergency && (
+                <View style={[styles.priorityBadge, { backgroundColor: '#B91C1C', flexDirection: 'row', alignItems: 'center', gap: 4 }]} testID="ticket-emergency-badge">
+                  <Ionicons name="alert-circle" size={12} color="#fff" />
+                  <Text style={styles.priorityText}>EMERGENCY{ticket.emergency_due ? ` · by ${formatDateTime(ticket.emergency_due)}` : ''}</Text>
+                </View>
+              )}
             </View>
+
+            {/* pt.324 — escalation trail (Level 2 / 3 informed) */}
+            {(ticket.escalation_history || []).filter((h) => h.level > 1).length > 0 && (
+              <View style={styles.escalationCard} testID="ticket-escalation-trail">
+                <Text style={styles.escalationTitle}>Escalated · now at Level {ticket.escalation_level}</Text>
+                {(ticket.escalation_history || []).filter((h) => h.level > 1).map((h, i) => (
+                  <Text key={i} style={styles.escalationRow} testID={`ticket-escalation-${h.level}`}>
+                    Level {h.level} → {h.employee_name}{h.escalated_at ? ` · ${formatDateTime(h.escalated_at)}` : ''}{h.reason ? ` · ${h.reason}` : ''}
+                  </Text>
+                ))}
+                <Text style={styles.escalationHint}>{ticket.assigned_to_name || 'The assignee'} still owns the ticket; the people above have been informed.</Text>
+              </View>
+            )}
 
             {/* Title & Description */}
             <Text style={styles.ticketTitle}>{ticket.title}</Text>
@@ -1371,7 +1394,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     marginBottom: 16,
+    flexWrap: 'wrap',
   },
+  escalationCard: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 16, gap: 4 },
+  escalationTitle: { fontSize: 13, fontWeight: '700', color: '#B91C1C' },
+  escalationRow: { fontSize: 12.5, color: '#7F1D1D', lineHeight: 18 },
+  escalationHint: { fontSize: 11.5, color: '#991B1B', marginTop: 4, opacity: 0.8 },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',

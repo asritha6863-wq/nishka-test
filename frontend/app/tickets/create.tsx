@@ -10,6 +10,7 @@ import {
   Alert,
   Image,
   Platform,
+  Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -63,6 +64,8 @@ export default function CreateTicketPage() {
   const [description, setDescription] = useState('');
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
+  const [emergency, setEmergency] = useState(false);
+  const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState('');
@@ -308,6 +311,7 @@ export default function CreateTicketPage() {
         type_code: selectedType.code,
         store_id: storeId,
         device_name: deviceName || null,
+        emergency: canFlagEmergency && emergency,
       });
       
       if (response.data.success) {
@@ -645,6 +649,21 @@ export default function CreateTicketPage() {
                 placeholderTextColor={Colors.textDisabled}
               />
             </View>
+
+            {/* pt.324 — Emergency flag: managers / directors only */}
+            {canFlagEmergency && (
+              <TouchableOpacity style={[styles.emergencyCard, emergency && styles.emergencyCardOn]} onPress={() => setEmergency((v) => !v)} activeOpacity={0.8} testID="ticket-emergency-toggle" data-testid="ticket-emergency-toggle" accessibilityRole="switch" accessibilityState={{ checked: emergency }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.emergencyTitle, emergency && { color: '#B91C1C' }]} testID="ticket-emergency-title">{emergency ? 'Emergency — ON' : 'Emergency'}</Text>
+                  <Text style={styles.emergencyHint}>
+                    {emergency
+                      ? 'Must be resolved within 1 day. Still open on day 2 → Level 2 is informed; day 3 → Level 3.'
+                      : 'Store cannot bill / trade safely? Flag it — IT gets 1 day and it escalates faster.'}
+                  </Text>
+                </View>
+                <Switch value={emergency} onValueChange={setEmergency} trackColor={{ true: '#FCA5A5', false: '#D1D5DB' }} thumbColor={emergency ? '#B91C1C' : '#fff'} />
+              </TouchableOpacity>
+            )}
 
             {/* Attachments Section */}
             <View style={styles.formSection}>
@@ -989,6 +1008,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
     lineHeight: 18,
   },
+  emergencyCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#FAFAFA', marginBottom: 20 },
+  emergencyCardOn: { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+  emergencyTitle: { fontSize: 14, fontWeight: '700', color: Colors.text },
+  emergencyHint: { fontSize: 12, color: Colors.textSecondary, marginTop: 3, lineHeight: 17 },
   // Locked branch styles
   lockedBranchCard: {
     flexDirection: 'row',

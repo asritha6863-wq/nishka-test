@@ -203,7 +203,7 @@ async function renderTicketRouting(c) {
     const catKeys = Object.keys(categories);
     
     let html = '<div class="card"><h3>Ticket Routing & Escalation Settings</h3>';
-    html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Set up multi-level escalation with automatic escalation timers.</p>';
+    html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Level 1 is pinged (WhatsApp + in-app) the moment a ticket is assigned or approved; Level 2 / Level 3 are informed automatically when the ticket is still open after the day counts below.</p>';
     
     html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;text-align:center">';
     html += '<div style="padding:12px;background:#DBEAFE;border-radius:8px"><strong style="color:#1D4ED8">Level 1</strong><br><span style="font-size:12px;color:#666">Immediate Assignment</span></div>';
@@ -261,6 +261,14 @@ async function renderTicketRouting(c) {
       
       html += '</div>';
       
+      // pt.324 — Emergency day counts (manager/director-flagged tickets) + how the engine behaves
+      const em = config.emergency || {};
+      html += '<div style="margin-top:12px;padding:12px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end" data-testid="route-'+catKey+'-emergency">';
+      html += '<div style="flex:1;min-width:260px"><strong style="color:#9A3412;font-size:13px">🚨 Emergency tickets</strong><div style="font-size:12px;color:#666;margin-top:4px;line-height:1.5">Managers/directors can flag a ticket as Emergency (resolve within 1 day). The escalation engine runs hourly 09:00–21:00 UAE: when a ticket is still open after the day count, the next level gets WhatsApp + in-app and the ticket is marked <b>Escalated</b> — Level 1 stays the owner. Day 1 = the day it reached Level 1.</div></div>';
+      html += '<label style="font-size:11px;color:#9A3412;font-weight:600">Level 2 after (days)<br><input type="number" id="route-'+catKey+'-e2d" value="'+(em.level_2_days||1)+'" min="1" max="30" style="width:90px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px;margin-top:4px"></label>';
+      html += '<label style="font-size:11px;color:#9A3412;font-weight:600">Level 3 after (days)<br><input type="number" id="route-'+catKey+'-e3d" value="'+(em.level_3_days||2)+'" min="1" max="60" style="width:90px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px;margin-top:4px"></label>';
+      html += '</div>';
+      
       html += '<button class="btn btn-primary" onclick="saveRouting(\''+catKey+'\')" style="margin-top:10px;padding:8px 20px;font-size:13px">Save '+cat.name+' Routing</button>';
       html += '</div>';
     });
@@ -274,12 +282,15 @@ async function renderTicketRouting(c) {
       const l2d = parseInt(document.getElementById('route-'+catKey+'-l2d').value) || 3;
       const l3 = document.getElementById('route-'+catKey+'-l3').value;
       const l3d = parseInt(document.getElementById('route-'+catKey+'-l3d').value) || 7;
+      const e2d = parseInt(document.getElementById('route-'+catKey+'-e2d').value) || 1;
+      const e3d = parseInt(document.getElementById('route-'+catKey+'-e3d').value) || 2;
       
       const body = {
         category: catKey,
         level_1: l1 ? {employee_id:l1, escalate_after_days:0} : null,
         level_2: l2 ? {employee_id:l2, escalate_after_days:l2d} : null,
-        level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null
+        level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null,
+        emergency: {level_2_days:e2d, level_3_days:e3d}
       };
       
       try {
