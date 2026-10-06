@@ -185,6 +185,8 @@ from routes import ticket_payment  # pt.329 — JewelStep payment-mode correctio
 app.include_router(ticket_payment.router)
 from routes import ticket_rating  # pt.330 — one-tap store rating (confirm & rate) · low-rating copy to Level 2
 app.include_router(ticket_rating.router)
+from routes import admin_test_data  # pt.331 — SuperAdmin test-data reset (helpdesk + procurement)
+app.include_router(admin_test_data.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
 app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)

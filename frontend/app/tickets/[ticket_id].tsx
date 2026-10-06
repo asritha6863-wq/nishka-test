@@ -30,6 +30,7 @@ import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
+import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -173,7 +174,7 @@ interface Activity {
 
 export default function TicketDetailPage() {
   const router = useRouter();
-  const { ticket_id, rate: rateParam } = useLocalSearchParams<{ ticket_id: string; rate?: string }>();
+  const { ticket_id, rate: rateParam, followup: followupParam } = useLocalSearchParams<{ ticket_id: string; rate?: string; followup?: string }>();
   const { user, isLoading: authLoading, hasPermission } = useAuthStore();
   
   const [loading, setLoading] = useState(true);
@@ -738,6 +739,8 @@ export default function TicketDetailPage() {
 
             {/* pt.330 — one-tap confirm & rate / late rating / stars shown on closed tickets */}
             <RatingStrip ticketId={ticket.ticket_id} state={(ticket as any).rating} autoRate={rateParam} onDone={loadTicket} />
+            {/* pt.331 — "Called the store" follow-up on a low rating */}
+            <LowRatingFollowUp ticketId={ticket.ticket_id} alert={(ticket as any).rating?.low_alert} canFollowUp={!!(ticket as any).rating?.can_follow_up} autoCall={followupParam} onDone={loadTicket} />
 
             {/* pt.326 — IT one-tap replies · store reopen / follow-up */}
             {isITSide && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status) && <QuickReplies ticketId={ticket.ticket_id} onDone={loadTicket} />}

@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import LOG, _ddmm, _dt, _now, _ping, _summary, engine_settings, ticket_link
+from routes.ticket_escalation import LOG, _ddmm, _dt, _now, _ping, _summary, board_access, engine_settings, ticket_link
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/tickets", tags=["Tickets"])
@@ -48,8 +48,23 @@ async def can_rate(ticket: dict, eid: str) -> bool:
     return eid in (str(b.get("manager_id") or ""), str(b.get("director_id") or ""))
 
 
-async def rating_state(ticket: dict, eid: str) -> dict:
+async def can_follow_up(ticket: dict, actor: dict) -> bool:
+    """Who may log 'Called the store' on a low rating: admins, IT head, the category's Level 2, the owner / resolver."""
+    from helpers.session_auth import actor_rank
+    from routes.ticket_setup import is_it_head
+    eid = str((actor or {}).get("employee_id") or "")
+    if not eid:
+        return False
+    if actor_rank(actor) >= 1000 or eid in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")) or await is_it_head(eid):
+        return True
+    routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0, "level_2": 1}) or {}
+    return eid == str((routing.get("level_2") or {}).get("employee_id") or "")
+
+
+async def rating_state(ticket: dict, actor) -> dict:
     """Attached to GET /tickets/{id}: current stars + what the viewer may do (confirm_and_rate · rate · change · nothing)."""
+    actor = actor if isinstance(actor, dict) else {"employee_id": str(actor or "")}
+    eid = str(actor.get("employee_id") or "")
     s = await engine_settings()
     win = rating_window(ticket, s)
     value = ticket.get("store_rating")
@@ -62,7 +77,8 @@ async def rating_state(ticket: dict, eid: str) -> dict:
             prompt = "change" if rated else "rate"
     return {"value": int(value) if rated else None, "comment": ticket.get("store_feedback") or "", "at": _dt(ticket.get("rated_at")).isoformat() if _dt(ticket.get("rated_at")) else None,
             "at_ddmm": _ddmm(ticket.get("rated_at")), "by_name": ticket.get("rated_by_name") or "", "can_rate": bool(prompt), "prompt": prompt, "window": win,
-            "low": bool(rated and int(value) <= int(s.get("low_rating_max") or 2)), "low_alert": ticket.get("low_rating_alert"), "labels": STARS}
+            "low": bool(rated and int(value) <= int(s.get("low_rating_max") or 2)), "low_alert": ticket.get("low_rating_alert"), "labels": STARS,
+            "can_follow_up": bool(ticket.get("low_rating_alert")) and not (ticket.get("low_rating_alert") or {}).get("follow_up") and await can_follow_up(ticket, actor)}
 
 
 async def after_rated(ticket: dict, rating: int, comment: str, by: str, by_name: str, tell_resolver: bool) -> dict:
@@ -82,7 +98,7 @@ async def after_rated(ticket: dict, rating: int, comment: str, by: str, by_name:
         routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0}) or {}
         l2 = str((routing.get("level_2") or {}).get("employee_id") or "")
         lead = f"{by_name} rated the fix on {tid} {rating}/5{quote}. Owner: {ticket.get('assigned_to_name') or '—'} · {ticket.get('title') or ''}"
-        wa = f"⭐ Low rating {rating}/5 · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
+        wa = f"⭐ Low rating {rating}/5 · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)} | Called the store? Tap to log it: {ticket_link(tid)}?followup=called"
         for eid in dict.fromkeys([l2, resolver]):
             if eid and eid != by:
                 out["notified"].append(await _ping(eid, f"⭐ Low rating {rating}/5 · {tid}", lead, wa, "ticket_low_rating", tid, whatsapp=(eid == l2)))
@@ -158,3 +174,61 @@ async def rate_ticket(ticket_id: str, body: RateIn, request: Request):
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "rated", "old_value": str(prev) if _valid(prev) else None, "new_value": str(rating), "performed_by": eid, "performed_by_name": name,
                                          "details": (f"Rating changed {int(prev)}/5 → {rating}/5" if _valid(prev) else f"Rated {rating}/5") + (f" — {comment[:120]}" if comment else ""), "created_at": _now()})
     return {"success": True, "closed": False, "rating": rating, "low": res["low"], "message": (f"Rating updated to {rating}/5." if _valid(prev) else f"Thanks — rated {rating}/5.")}
+
+
+# ───────────────────────── pt.331 — low-rating follow-up ("Called the store") ─────────────────────────
+class FollowUpIn(BaseModel):
+    note: Optional[str] = ""
+
+
+@router.post("/{ticket_id}/low-rating/follow-up")
+async def low_rating_follow_up(ticket_id: str, body: FollowUpIn, request: Request):
+    """One tap: logs that the store was called about its low rating; requester told in-app; shows on the ticket + scorecard Excel."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    alert = t.get("low_rating_alert")
+    if not alert:
+        raise HTTPException(status_code=400, detail="This ticket has no low-rating alert")
+    if not await can_follow_up(t, actor):
+        raise HTTPException(status_code=403, detail="Only IT Level 2, the ticket owner, the IT head or admins can log the follow-up")
+    if alert.get("follow_up"):
+        return {"success": True, "already": True, "follow_up": alert["follow_up"]}
+    eid, name = str(actor.get("employee_id") or ""), actor.get("name") or str(actor.get("employee_id") or "")
+    now = _now()
+    note = (body.note or "").strip()[:500]
+    fu = {"by": eid, "by_name": name, "at": now.isoformat(), "at_ddmm": _ddmm(now), "note": note, "via": "called"}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"low_rating_alert.follow_up": fu, "updated_at": now}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "low_rating_follow_up", "performed_by": eid, "performed_by_name": name,
+                                         "details": f"Called the store after the {alert.get('rating')}/5 rating" + (f" — {note}" if note else ""), "created_at": now})
+    first = name.split()[0].title() if name else "IT"
+    told = []
+    req = str(t.get("created_by") or "")
+    if req and req != eid:
+        told.append(await _ping(req, f"📞 {first} called about your rating · {ticket_id}", f"{first} followed up on your {alert.get('rating')}/5 rating for {t.get('title') or ticket_id}." + (f" Note: {note}" if note else ""), "", "ticket_low_rating_followed", ticket_id, whatsapp=False))
+    await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "low_rating_follow_up", "ticket_id": ticket_id, "store": t.get("store_name") or t.get("store_id"), "rating": alert.get("rating"), "at": now.isoformat(), "by": eid, "note": note, "notified": told})
+    return {"success": True, "already": False, "follow_up": fu, "notified": told}
+
+
+@router.get("/escalation/low-ratings")
+async def low_ratings(request: Request, days: int = 30):
+    """Board viewers: low ratings in the window with their follow-up state (and whether the viewer may log one)."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor or not await board_access(actor):
+        raise HTTPException(status_code=403, detail="The low-ratings list is for IT, directors and management")
+    days = min(max(int(days or 30), 1), 120)
+    since = (_now() - timedelta(days=days)).isoformat()
+    rows = []
+    async for t in db.tickets.find({"low_rating_alert.at": {"$gte": since}}, {"_id": 0, "ticket_id": 1, "title": 1, "store_name": 1, "store_id": 1, "status": 1, "store_rating": 1, "store_feedback": 1, "rated_by_name": 1, "assigned_to_name": 1, "assigned_to": 1, "resolved_by": 1, "category": 1, "low_rating_alert": 1}).sort("low_rating_alert.at", -1).limit(50):
+        a = t.get("low_rating_alert") or {}
+        rows.append({"ticket_id": t["ticket_id"], "title": t.get("title") or "", "store": t.get("store_name") or t.get("store_id") or "", "status": t.get("status"), "rating": a.get("rating") or t.get("store_rating"),
+                     "comment": t.get("store_feedback") or "", "rated_by": t.get("rated_by_name") or "", "rated_ddmm": _ddmm(a.get("at")), "owner": t.get("assigned_to_name") or "", "told": a.get("to") or [],
+                     "follow_up": a.get("follow_up"), "can_follow_up": not a.get("follow_up") and await can_follow_up(t, actor)})
+    s = await engine_settings()
+    return {"days": days, "rows": rows, "open": sum(1 for r in rows if not r["follow_up"]),
+            "rule": f"ratings ≤ {int(s.get('low_rating_max') or 2)} stars → Level 2 + owner told; one tap 'Called the store' logs the follow-up on the ticket and tells the requester"}

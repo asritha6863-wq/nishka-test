@@ -866,6 +866,12 @@ async function renderSettings(c) {
       <div class="form-row"><div class="form-group"><label>Performance Cap %</label><input type="number" id="gs-perf-cap" value="120"></div><div class="form-group"><label>Default Rating Scale</label><input type="number" id="gs-rating-scale" value="5"></div></div>
       <div style="text-align:right;margin-top:12px"><button class="btn" style="background:#C04365;color:#fff" onclick="saveGeneralSettings()">Save General Settings</button></div>
     </div>`;
+    // pt.331 — Danger zone: Helpdesk + Procurement test-data reset (SuperAdmin only)
+    if (_tdrIsSuper()) {
+      html += '<div class="card" style="margin-top:20px;border-left:4px solid #B91C1C" id="test-data-reset-card" data-testid="test-data-reset-card"><h3 style="color:#B91C1C;margin:0 0 8px">Danger zone &mdash; reset Helpdesk &amp; Procurement test data</h3>';
+      html += '<p style="color:#666;margin-bottom:12px;font-size:13px">Wipes every helpdesk ticket and procurement requisition (with their activity, approvals, POs, quotations, GRNs, invoices, notifications, WhatsApp logs and job logs) <b>except the records you tick to keep</b> &mdash; anything linked to a kept record (its PR / ticket / POs) is kept too. Number counters go back to the highest kept number. Settings, catalogue, suppliers, routing, overheads and reorder holds are never touched. Every reset is audit-logged. <b>SuperAdmin only.</b></p>';
+      html += '<div id="tdr-body"><p style="color:#999">Loading inventory…</p></div></div>';
+    }
     c.innerHTML = html;
     // Load all settings after render
     loadDocExpirySettings();
@@ -873,7 +879,66 @@ async function renderSettings(c) {
     loadPasswordPolicy();
     loadSessionSettings();
     loadGeneralSettings();
+    if (_tdrIsSuper()) loadTestDataReset();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+// ───────── pt.331 — test-data reset (SuperAdmin) ─────────
+function _tdrIsSuper() { return !!(typeof currentUser !== 'undefined' && currentUser && (String(currentUser.role||'').toLowerCase() === 'superadmin' || String(currentUser.employee_id||'') === 'superadmin' || String(currentUser.employee_id||'') === '007')); }
+function _tdrEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+let _tdrInv = null;
+async function loadTestDataReset() {
+  const box = document.getElementById('tdr-body'); if (!box) return;
+  try {
+    const res = await fetch(API+'/admin/test-data/inventory');
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    _tdrInv = d;
+    const cnt = d.counts || {};
+    let html = '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#334155;margin-bottom:10px" data-testid="tdr-counts">'
+      + ['tickets','ticket_activity','notifications_helpdesk','proc_requisitions','proc_purchase_orders','proc_audit','notifications_procurement','whatsapp_send_log'].map(k => '<span><b>'+(cnt[k] ?? 0)+'</b> '+_tdrEsc(k.replace(/_/g,' '))+'</span>').join('')+'</div>';
+    if (d.last_reset) html += '<p style="font-size:11.5px;color:#888;margin-bottom:10px" data-testid="tdr-last">Last reset '+_tdrEsc(d.last_reset.at_ddmm||'')+' by '+_tdrEsc(d.last_reset.by_name||d.last_reset.by||'')+' · '+(d.last_reset.total||0)+' records removed · kept '+_tdrEsc((d.last_reset.kept_tickets||[]).join(', ')||'no tickets')+' / '+_tdrEsc((d.last_reset.kept_requisitions||[]).map(p=>p.number||p.pr_id).join(', ')||'no PRs')+'</p>';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+    html += '<div><strong style="font-size:12.5px;color:#334155">Helpdesk tickets · '+(d.tickets||[]).length+'</strong><div style="max-height:260px;overflow:auto;border:1px solid #eee;border-radius:8px;margin-top:6px" data-testid="tdr-tickets">';
+    if (!(d.tickets||[]).length) html += '<p style="padding:8px;font-size:12px;color:#888" data-testid="tdr-tickets-empty">No tickets.</p>';
+    else html += (d.tickets).map(t => '<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-bottom:1px solid #f3f3f3;font-size:12px;cursor:pointer"><input type="checkbox" class="tdr-keep-tkt" value="'+_tdrEsc(t.ticket_id)+'" '+(t.keep_default?'checked':'')+' data-testid="tdr-keep-tkt-'+_tdrEsc(t.ticket_id)+'"><span><b>'+_tdrEsc(t.ticket_id)+'</b> · '+_tdrEsc(t.title)+'<br><span style="color:#666">'+_tdrEsc(t.store)+' · '+_tdrEsc(t.status)+' · '+_tdrEsc(t.by)+' · '+_tdrEsc(t.created_ddmm)+(t.linked_pr ? ' · ↔ '+_tdrEsc(t.linked_pr) : '')+(t.keep_default ? ' · <b style="color:#047857">real record</b>' : '')+'</span></span></label>').join('');
+    html += '</div></div>';
+    html += '<div><strong style="font-size:12.5px;color:#334155">Procurement requisitions · '+(d.requisitions||[]).length+'</strong><div style="max-height:260px;overflow:auto;border:1px solid #eee;border-radius:8px;margin-top:6px" data-testid="tdr-prs">';
+    if (!(d.requisitions||[]).length) html += '<p style="padding:8px;font-size:12px;color:#888" data-testid="tdr-prs-empty">No requisitions.</p>';
+    else html += (d.requisitions).map(p => '<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-bottom:1px solid #f3f3f3;font-size:12px;cursor:pointer"><input type="checkbox" class="tdr-keep-pr" value="'+_tdrEsc(p.pr_id)+'" '+(p.keep_default?'checked':'')+' data-testid="tdr-keep-pr-'+_tdrEsc(p.number||p.pr_id)+'"><span><b>'+_tdrEsc(p.number||'')+'</b> · '+_tdrEsc(p.title)+'<br><span style="color:#666">'+_tdrEsc(p.branch)+' · '+_tdrEsc(p.status)+' · '+_tdrEsc(p.by)+' · '+_tdrEsc(p.created_ddmm)+(p.ticket ? ' · ↔ '+_tdrEsc(p.ticket) : '')+(p.est_total!=null ? ' · AED '+Number(p.est_total||0).toLocaleString(undefined,{minimumFractionDigits:2}) : '')+(p.keep_default ? ' · <b style="color:#047857">real record</b>' : '')+'</span></span></label>').join('');
+    html += '</div></div></div>';
+    html += '<p style="font-size:11.5px;color:#888;margin-top:8px">Ticked = <b>keep</b>. Untick to delete. Linked ticket ↔ PR pairs are kept together automatically.</p>';
+    html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><button class="btn btn-outline" onclick="tdrRun(true)" data-testid="tdr-preview">Preview what will be deleted</button>';
+    html += '<input id="tdr-confirm" placeholder="type RESET to enable" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:12px;width:170px" oninput="document.getElementById(\'tdr-reset\').disabled = this.value.trim() !== \'RESET\'" data-testid="tdr-confirm">';
+    html += '<button class="btn btn-primary" id="tdr-reset" style="background:#B91C1C;border-color:#B91C1C" disabled onclick="tdrRun(false)" data-testid="tdr-reset">Reset test data now</button></div>';
+    html += '<div id="tdr-result" style="margin-top:10px" data-testid="tdr-result"></div>';
+    box.innerHTML = html;
+  } catch (e) { box.innerHTML = '<p style="color:#B91C1C" data-testid="tdr-error">'+_tdrEsc(e.message)+'</p>'; }
+}
+function _tdrBody(dry) {
+  return {
+    keep_ticket_ids: Array.from(document.querySelectorAll('.tdr-keep-tkt:checked')).map(x => x.value),
+    keep_pr_ids: Array.from(document.querySelectorAll('.tdr-keep-pr:checked')).map(x => x.value),
+    dry_run: !!dry, confirm: dry ? '' : ((document.getElementById('tdr-confirm')||{}).value || '').trim(),
+  };
+}
+async function tdrRun(dry) {
+  const out = document.getElementById('tdr-result'); if (out) out.innerHTML = '<p style="font-size:12px;color:#666">Working…</p>';
+  if (!dry && !confirm('This permanently deletes every helpdesk + procurement record that is not ticked. Continue?')) { if (out) out.innerHTML = ''; return; }
+  try {
+    const res = await fetch(API+'/admin/test-data/reset', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_tdrBody(dry))});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    const rows = (d.rows||[]).filter(r => r.count > 0);
+    let html = '<div style="border:1px solid '+(dry?'#FDE68A':'#A7F3D0')+';background:'+(dry?'#FFFBEB':'#ECFDF5')+';border-radius:8px;padding:10px 12px;font-size:12.5px" data-testid="tdr-'+(dry?'preview':'done')+'">';
+    html += '<div style="font-weight:800;margin-bottom:4px">'+(dry ? 'Preview — ' : 'Done — ')+d.total+' record'+(d.total===1?'':'s')+(dry ? ' would be deleted' : ' deleted')+' · keeping '+_tdrEsc((d.kept_tickets||[]).join(', ')||'no tickets')+' and '+_tdrEsc((d.kept_requisitions||[]).map(p=>p.number||p.pr_id).join(', ')||'no PRs')+'</div>';
+    html += rows.length ? '<ul style="margin:4px 0 6px 18px;padding:0">'+rows.map(r => '<li>'+_tdrEsc(r.label)+' <b>'+r.count+'</b></li>').join('')+'</ul>' : '<div style="color:#666">Nothing to delete.</div>';
+    const ctr = (d.counters||[]).filter(c => c.from !== c.to);
+    if (ctr.length) html += '<div style="color:#334155">Counters: '+ctr.map(c => _tdrEsc(c.key)+' '+c.from+' → '+c.to).join(' · ')+'</div>';
+    html += '</div>';
+    if (out) out.innerHTML = html;
+    if (!dry) { const inp = document.getElementById('tdr-confirm'); if (inp) inp.value = ''; setTimeout(loadTestDataReset, 1500); }
+  } catch (e) { if (out) out.innerHTML = '<p style="color:#B91C1C;font-size:12.5px" data-testid="tdr-error">'+_tdrEsc(e.message)+'</p>'; }
 }
 
 // pt.282 — Infrastructure region check (System Settings card)

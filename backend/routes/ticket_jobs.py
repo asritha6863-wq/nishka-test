@@ -39,7 +39,8 @@ async def digest_rows(start: datetime, end: datetime) -> list:
                      "Resolution hours": _h(t.get("created_at"), t.get("resolved_at")), "Within 1 day": ("Yes" if (_h(t.get("created_at"), t.get("resolved_at")) or 99) <= 24 else "No") if t.get("resolved_at") else "",
                      "Escalation level": int(t.get("escalation_level") or 1), "Escalations": sum(1 for h in (t.get("escalation_history") or []) if (h.get("level") or 1) > 1),
                      "Reply nudges": len(t.get("reply_nudges") or []), "Reopens": int(t.get("reopen_count") or 0), "Follow-ups": len(t.get("follow_ups") or []), "Follow-up of": t.get("follow_up_of") or "",
-                     "Store confirmed": "Timeout" if t.get("confirm_mode") == "timeout" else ("Yes" if t.get("store_confirmed") else ""), "Rating": t.get("store_rating") or "", "Rating comment": (t.get("store_feedback") or "")[:200]})
+                     "Store confirmed": "Timeout" if t.get("confirm_mode") == "timeout" else ("Yes" if t.get("store_confirmed") else ""), "Rating": t.get("store_rating") or "", "Rating comment": (t.get("store_feedback") or "")[:200],
+                     "Low-rating follow-up": (lambda fu: f"{fu.get('by_name')} called {fu.get('at_ddmm')}" + (f" — {fu.get('note')}" if fu.get("note") else "") if fu else ("pending" if t.get("low_rating_alert") else ""))((t.get("low_rating_alert") or {}).get("follow_up"))})
     return rows
 
 

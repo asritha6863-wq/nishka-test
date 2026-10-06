@@ -568,9 +568,10 @@ async function renderEscalationBoard(c) {
     html += '</div>';
     // pt.329 — store scorecard (month vs previous month) + payment-mode corrections register
     html += '<div class="card" id="eb-scorecard-card"><h3 style="color:var(--primary);margin-bottom:6px">Store scorecard · month on month</h3><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><input type="month" id="eb-score-month" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eb-score-month" onchange="ebScorecard()"><a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="ebScorecardExcel();return false;" data-testid="eb-score-excel">Download Excel</a><span style="font-size:11.5px;color:#666">▲ ▼ vs the previous month · green = better, red = worse</span></div><div id="eb-scorecard"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
+    html += '<div class="card" id="eb-low-card" data-testid="eb-low-card"><h3 style="color:#B91C1C;margin-bottom:6px">Low ratings · last 30 days</h3><div id="eb-low"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     html += '<div class="card" id="eb-pm-card"><h3 style="color:var(--primary);margin-bottom:6px">JewelStep payment-mode corrections · register</h3><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><input type="month" id="eb-pm-month" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eb-pm-month" onchange="ebPayments()"><select id="eb-pm-store" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eb-pm-store" onchange="ebPayments()"><option value="">All stores</option></select><select id="eb-pm-cashier" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;max-width:260px" data-testid="eb-pm-cashier" onchange="ebPayments()"><option value="">All cashiers</option></select><a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="ebPaymentsExcel();return false;" data-testid="eb-pm-excel">Download Excel</a></div><div id="eb-pm"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     c.innerHTML = html;
-    ebScorecard(); ebPayments();
+    ebScorecard(); ebPayments(); ebLowRatings();
   } catch (e) {
     c.innerHTML = '<div class="card"><p style="color:#B91C1C" data-testid="eb-error">Escalation board: '+_ebEsc(e.message)+'</p></div>';
   }
@@ -653,6 +654,31 @@ async function ebPaymentsExcel() {
     const blob = await res.blob(); const name = ((res.headers.get('content-disposition')||'').match(/filename="([^"]+)"/)||[])[1] || 'payment-mode-corrections.xlsx';
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   } catch (e) { alert('Excel download failed: '+e.message); }
+}
+async function ebLowRatings() {
+  const out = document.getElementById('eb-low'); if (!out) return;
+  try {
+    const res = await fetch(API+'/tickets/escalation/low-ratings?days=30');
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    let html = '<p style="font-size:12px;color:#666;margin-bottom:8px">'+_ebEsc(d.rule||'')+(d.open ? ' · <b style="color:#B91C1C">'+d.open+' to call</b>' : '')+'</p>';
+    if (!(d.rows||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-low-empty">No low ratings in the last 30 days.</p>';
+    else html += d.rows.map(r => '<div style="padding:8px 0;border-bottom:1px solid #FEE2E2;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap" data-testid="eb-low-'+r.ticket_id+'"><div style="flex:1;min-width:260px"><div style="font-size:13px;font-weight:800;color:#B91C1C">'+'★'.repeat(r.rating||0)+'☆'.repeat(5-(r.rating||0))+' '+r.rating+'/5 · '+_ebEsc(r.ticket_id)+' · '+_ebEsc(r.store)+'</div><div style="font-size:12.5px;color:#111">'+_ebEsc(r.title)+(r.comment ? ' — “'+_ebEsc(r.comment)+'”' : '')+'</div><div style="font-size:11.5px;color:#666">Rated by '+_ebEsc(r.rated_by||'the store')+' · '+_ebEsc(r.rated_ddmm)+' · owner '+_ebEsc(r.owner||'—')+' · told '+_ebEsc((r.told||[]).join(', ')||'—')+'</div></div>'
+      + (r.follow_up ? '<div style="font-size:12px;color:#047857;font-weight:700" data-testid="eb-low-done-'+r.ticket_id+'">📞 '+_ebEsc(r.follow_up.by_name)+' called · '+_ebEsc(r.follow_up.at_ddmm)+(r.follow_up.note ? ' — '+_ebEsc(r.follow_up.note) : '')+'</div>'
+        : r.can_follow_up ? '<button class="btn btn-primary" style="font-size:12px;padding:6px 12px;background:#B91C1C;border-color:#B91C1C" onclick="ebLowCall(\''+_ebEsc(r.ticket_id)+'\')" data-testid="eb-low-call-'+r.ticket_id+'">📞 Called the store</button>'
+        : '<span style="font-size:11.5px;color:#888;font-style:italic" data-testid="eb-low-pending-'+r.ticket_id+'">Follow-up call pending</span>')+'</div>').join('');
+    out.innerHTML = html;
+  } catch (e) { out.innerHTML = '<p style="color:#B91C1C" data-testid="eb-low-error">'+_ebEsc(e.message)+'</p>'; }
+}
+async function ebLowCall(ticketId) {
+  const note = prompt('Called the store about '+ticketId+' — what was agreed? (optional)', '');
+  if (note === null) return;
+  try {
+    const res = await fetch(API+'/tickets/'+encodeURIComponent(ticketId)+'/low-rating/follow-up', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({note})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    ebLowRatings();
+  } catch (e) { alert('Could not log the follow-up: '+e.message); }
 }
 async function ebPmRegister(dry) {
   const out = document.getElementById('eb-pm-out'); if (out) out.textContent = 'Working…';
