@@ -191,6 +191,87 @@ async function reactivateCategory(catId) {
 
 
 // ========== TICKET ROUTING SETTINGS ==========
+// ===== pt.326 — Helpdesk engine settings (global): silence limit, working hours, escalation window, Monday digest, quick replies, reopen window =====
+let _engineUsers = [];
+async function renderEngineSettings(users) {
+  const box = document.getElementById('engine-settings-box'); if (!box) return;
+  _engineUsers = users || [];
+  try {
+    const res = await fetch(API+'/tickets/escalation/settings');
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    const s = await res.json();
+    const ro = !s.can_edit;
+    const num = (id, val, min, max, step) => '<input type="number" id="'+id+'" value="'+val+'" min="'+min+'" max="'+max+'" step="'+(step||1)+'" '+(ro?'disabled':'')+' style="width:80px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px" data-testid="'+id+'">';
+    const lbl = (t, inner) => '<label style="font-size:11px;color:#555;font-weight:600;display:flex;flex-direction:column;gap:4px">'+t+inner+'</label>';
+    const statusOpts = (sel) => Object.entries(s.quick_reply_statuses || {}).map(([k, v]) => '<option value="'+k+'"'+(k===sel?' selected':'')+'>'+v+'</option>').join('');
+    let html = '<div style="padding:14px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;margin-bottom:20px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><strong style="color:#0F172A">⚙️ Helpdesk engine settings (all categories)</strong><span style="font-size:11px;color:#64748B">'+(s.updated_at ? 'Last saved '+_ebDT(s.updated_at)+' by '+_ebEsc(s.updated_by) : 'Defaults in use')+'</span></div>';
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">';
+    html += lbl('Reply nudge after (working hours)', num('eng-nudge-hours', s.nudge_hours, 0.5, 24, 0.5));
+    html += lbl('Working hours start (UAE)', num('eng-work-start', s.work_start, 0, 23));
+    html += lbl('Working hours end (UAE)', num('eng-work-end', s.work_end, 1, 24));
+    html += lbl('Escalation window start (UAE)', num('eng-esc-start', s.esc_start, 0, 23));
+    html += lbl('Escalation window end (UAE)', num('eng-esc-end', s.esc_end, 1, 24));
+    html += lbl('Store reopen window (days)', num('eng-reopen-days', s.reopen_days, 1, 14));
+    html += '</div>';
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0">';
+    html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-digest-enabled" '+(s.digest_enabled?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-digest-enabled"> Monday Helpdesk digest (WhatsApp + in-app)</label>';
+    html += lbl('Send at (hour, UAE)', num('eng-digest-hour', s.digest_hour_uae, 0, 23));
+    html += '<label style="font-size:11px;color:#555;font-weight:600;display:flex;flex-direction:column;gap:4px;min-width:260px">Recipients<select id="eng-digest-recipients" multiple size="3" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;min-width:260px" data-testid="eng-digest-recipients">'
+      + _engineUsers.filter(u => u.is_active !== false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).map(u => '<option value="'+u.employee_id+'"'+((s.digest_recipient_ids||[]).includes(u.employee_id)?' selected':'')+'>'+u.employee_id+' - '+_ebEsc(u.name)+'</option>').join('')
+      + '</select><span style="font-size:10.5px;color:#94A3B8;font-weight:400">Ctrl/Cmd-click to pick several · currently '+_ebEsc((s.digest_recipients||[]).map(r=>r.name).join(', ') || 'nobody')+'</span></label>';
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engDigestPreview()" data-testid="eng-digest-preview">Preview digest</button>';
+    if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engDigestSend()" data-testid="eng-digest-send">Send digest now</button>';
+    html += '</div><div id="eng-digest-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
+    html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0"><strong style="font-size:12.5px;color:#334155">Quick replies for the IT assignee</strong><span style="font-size:11px;color:#64748B"> · one tap posts the comment, applies the action and tells the store</span>';
+    html += '<div id="eng-qr-rows" style="display:flex;flex-direction:column;gap:6px;margin-top:8px">';
+    (s.quick_replies||[]).forEach((q, i) => { html += '<div class="eng-qr-row" style="display:flex;gap:8px;align-items:center" data-testid="eng-qr-row-'+i+'"><input type="hidden" class="eng-qr-key" value="'+_ebEsc(q.key)+'"><input class="eng-qr-label" value="'+_ebEsc(q.label)+'" maxlength="40" '+(ro?'disabled':'')+' style="flex:1;max-width:320px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px" data-testid="eng-qr-label-'+i+'"><select class="eng-qr-status" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-qr-status-'+i+'">'+statusOpts(q.status)+'</select>'+(ro?'':'<button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="this.parentElement.remove()" data-testid="eng-qr-remove-'+i+'">✕</button>')+'</div>'; });
+    html += '</div>';
+    if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:5px 10px;margin-top:8px" onclick="engAddQr()" data-testid="eng-qr-add">+ Add quick reply</button>';
+    html += '</div>';
+    if (!ro) html += '<div style="margin-top:14px;display:flex;gap:10px;align-items:center"><button class="btn btn-primary" style="font-size:13px;padding:8px 18px" onclick="saveEngineSettings()" data-testid="eng-save">Save engine settings</button><span id="eng-save-out" style="font-size:12px;color:#334155"></span></div>';
+    else html += '<div style="font-size:11.5px;color:#94A3B8;margin-top:10px">Read-only — only admins can change these.</div>';
+    html += '</div>';
+    box.innerHTML = html;
+  } catch (e) { box.innerHTML = '<div style="color:#B91C1C;font-size:12px;margin-bottom:12px">Engine settings: '+_ebEsc(e.message)+'</div>'; }
+}
+function engAddQr() {
+  const rows = document.getElementById('eng-qr-rows'); if (!rows) return;
+  const i = rows.children.length;
+  const sel = '<select class="eng-qr-status" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-qr-status-'+i+'"><option value="none">Comment only</option><option value="in_progress">Mark In Progress</option><option value="waiting_user">Waiting on store</option><option value="resolve">Resolve (store confirms)</option></select>';
+  rows.insertAdjacentHTML('beforeend', '<div class="eng-qr-row" style="display:flex;gap:8px;align-items:center" data-testid="eng-qr-row-'+i+'"><input type="hidden" class="eng-qr-key" value=""><input class="eng-qr-label" placeholder="e.g. On my way to the store" maxlength="40" style="flex:1;max-width:320px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px" data-testid="eng-qr-label-'+i+'">'+sel+'<button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="this.parentElement.remove()" data-testid="eng-qr-remove-'+i+'">✕</button></div>');
+}
+async function saveEngineSettings() {
+  const out = document.getElementById('eng-save-out'); if (out) out.textContent = 'Saving…';
+  const v = (id) => document.getElementById(id).value;
+  const body = {
+    nudge_hours: parseFloat(v('eng-nudge-hours')), work_start: parseInt(v('eng-work-start')), work_end: parseInt(v('eng-work-end')),
+    esc_start: parseInt(v('eng-esc-start')), esc_end: parseInt(v('eng-esc-end')), reopen_days: parseInt(v('eng-reopen-days')),
+    digest_enabled: document.getElementById('eng-digest-enabled').checked, digest_hour_uae: parseInt(v('eng-digest-hour')),
+    digest_recipient_ids: Array.from(document.getElementById('eng-digest-recipients').selectedOptions).map(o => o.value),
+    quick_replies: Array.from(document.querySelectorAll('#eng-qr-rows .eng-qr-row')).map(r => ({key: r.querySelector('.eng-qr-key').value || null, label: r.querySelector('.eng-qr-label').value, status: r.querySelector('.eng-qr-status').value})).filter(q => q.label.trim())
+  };
+  try {
+    const res = await fetch(API+'/tickets/escalation/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    if (out) out.textContent = '✓ Saved';
+    setTimeout(() => renderEngineSettings(_engineUsers), 600);
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+async function engDigestPreview() { await _engDigest(true); }
+async function engDigestSend() { if (!confirm('Send the weekly Helpdesk digest to the recipients now?')) return; await _engDigest(false); }
+async function _engDigest(dry) {
+  const out = document.getElementById('eng-digest-out'); if (out) out.textContent = 'Working…';
+  try {
+    const res = await fetch(API+'/tickets/escalation/digest/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    if (out) out.textContent = (dry ? '[Preview · ' + (d.schedule||'') + ' · to ' + (d.recipients||[]).join(', ') + ']\n' : '[Sent to ' + (d.notified||[]).map(n => n.name + ' (WhatsApp ' + (n.whatsapp||'off') + ')').join(', ') + ']\n') + d.text;
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+
+
 async function renderTicketRouting(c) {
   try {
     const [routingRes, usersRes, catsRes] = await Promise.all([
@@ -204,6 +285,7 @@ async function renderTicketRouting(c) {
     
     let html = '<div class="card"><h3>Ticket Routing & Escalation Settings</h3>';
     html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Level 1 is pinged (WhatsApp + in-app) the moment a ticket is assigned or approved; Level 2 / Level 3 are informed automatically when the ticket is still open after the day counts below.</p>';
+    html += '<div id="engine-settings-box" data-testid="engine-settings-box"></div>';
     
     html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;text-align:center">';
     html += '<div style="padding:12px;background:#DBEAFE;border-radius:8px"><strong style="color:#1D4ED8">Level 1</strong><br><span style="font-size:12px;color:#666">Immediate Assignment</span></div>';
@@ -275,6 +357,7 @@ async function renderTicketRouting(c) {
     
     html += '</div>';
     c.innerHTML = html;
+    renderEngineSettings(users);
     
     window.saveRouting = async function(catKey) {
       const l1 = document.getElementById('route-'+catKey+'-l1').value;

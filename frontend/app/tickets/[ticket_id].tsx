@@ -18,6 +18,8 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
+import { QuickReplies } from '../../components/tickets/QuickReplies';
+import { ReopenPanel } from '../../components/tickets/ReopenPanel';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
@@ -114,6 +116,11 @@ interface Ticket {
   escalation_level?: number;
   escalation_history?: { level: number; employee_id?: string; employee_name?: string; escalated_at?: string; assigned_at?: string; reason?: string }[];
   escalation_plan?: { emergency?: boolean; steps: any[]; sentence: string } | null;
+  reopen?: { allowed: boolean; window_open: boolean; until_ddmm?: string; days?: number; follow_up_allowed: boolean } | null;
+  reopen_count?: number;
+  reopened_at?: string;
+  follow_up_of?: string | null;
+  follow_ups?: { ticket_id: string; at?: string; by_name?: string }[];
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
@@ -548,7 +555,7 @@ export default function TicketDetailPage() {
     }
     
     // Resolve button for engineer working on ticket (pt.317 — setup tickets resolve through the sealed hand-over panel instead)
-    if (['in_progress', 'waiting_user', 'assigned'].includes(ticket.status) && canResolve && !ticket.setup_for_pr) {
+    if (['in_progress', 'waiting_user', 'assigned', 'escalated'].includes(ticket.status) && canResolve && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
           key="resolve"
@@ -683,7 +690,29 @@ export default function TicketDetailPage() {
                   <Text style={styles.priorityText}>EMERGENCY{ticket.emergency_due ? ` · by ${formatDateTime(ticket.emergency_due)}` : ''}</Text>
                 </View>
               )}
+              {(ticket.reopen_count || 0) > 0 && (
+                <View style={[styles.priorityBadge, { backgroundColor: '#B45309', flexDirection: 'row', alignItems: 'center', gap: 4 }]} testID="ticket-reopened-badge">
+                  <Ionicons name="refresh" size={12} color="#fff" />
+                  <Text style={styles.priorityText}>REOPENED{(ticket.reopen_count || 0) > 1 ? ` ×${ticket.reopen_count}` : ''}{ticket.reopened_at ? ` · ${formatDateTime(ticket.reopened_at)}` : ''}</Text>
+                </View>
+              )}
             </View>
+
+            {/* pt.326 — linked follow-ups */}
+            {(ticket.follow_up_of || (ticket.follow_ups || []).length > 0) && (
+              <View style={styles.linkRow} testID="ticket-links">
+                {ticket.follow_up_of && (
+                  <TouchableOpacity onPress={() => router.push(`/tickets/${ticket.follow_up_of}`)} testID="ticket-follow-up-of"><Text style={styles.linkTxt}><Ionicons name="link" size={12} color="#1D4ED8" /> Follow-up of {ticket.follow_up_of}</Text></TouchableOpacity>
+                )}
+                {(ticket.follow_ups || []).map((f) => (
+                  <TouchableOpacity key={f.ticket_id} onPress={() => router.push(`/tickets/${f.ticket_id}`)} testID={`ticket-follow-up-${f.ticket_id}`}><Text style={styles.linkTxt}><Ionicons name="arrow-redo" size={12} color="#1D4ED8" /> Follow-up raised: {f.ticket_id}{f.at ? ` · ${formatDateTime(f.at)}` : ''}</Text></TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* pt.326 — IT one-tap replies · store reopen / follow-up */}
+            {isITSide && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status) && <QuickReplies ticketId={ticket.ticket_id} onDone={loadTicket} />}
+            <ReopenPanel ticketId={ticket.ticket_id} employeeId={user?.employee_id || ''} state={ticket.reopen} onDone={loadTicket} />
 
             {/* pt.325 — expected dates (resolve by · Level 2 / 3 informed) */}
             <EscalationPlanStrip plan={ticket.escalation_plan} />
@@ -856,7 +885,7 @@ export default function TicketDetailPage() {
                 <Text style={styles.sectionTitle}>Resolution</Text>
                 <View style={styles.resolutionCard}>
                   <Text style={styles.resolutionText}>{ticket.resolution_notes}</Text>
-                  {ticket.root_cause && (
+                  {!!ticket.root_cause && (
                     <View style={styles.rootCause}>
                       <Text style={styles.rootCauseLabel}>Root Cause:</Text>
                       <Text style={styles.rootCauseText}>{ticket.root_cause}</Text>
@@ -1402,6 +1431,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   escalationCard: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 16, gap: 4 },
+  linkRow: { gap: 4, marginBottom: 12 },
+  linkTxt: { fontSize: 12.5, color: '#1D4ED8', fontWeight: '600' },
   escalationTitle: { fontSize: 13, fontWeight: '700', color: '#B91C1C' },
   escalationRow: { fontSize: 12.5, color: '#7F1D1D', lineHeight: 18 },
   escalationHint: { fontSize: 11.5, color: '#991B1B', marginTop: 4, opacity: 0.8 },

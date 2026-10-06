@@ -1202,7 +1202,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
         ]}
 
 @router.get("/tickets/{ticket_id}")
-async def get_ticket(ticket_id: str):
+async def get_ticket(ticket_id: str, request: Request):
     """Get single ticket details"""
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
@@ -1215,7 +1215,10 @@ async def get_ticket(ticket_id: str):
     activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     
     from routes.ticket_escalation import escalation_plan_for
+    from routes.ticket_actions import reopen_state
+    from helpers.session_auth import current_actor
     ticket["escalation_plan"] = await escalation_plan_for(ticket)
+    ticket["reopen"] = await reopen_state(ticket, str((current_actor(request) or {}).get("employee_id") or ""))
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 
@@ -1576,7 +1579,7 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     
-    if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved"]:
+    if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved", "escalated"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
     if ticket.get("setup_for_pr"):  # pt.317 — setup tickets close through the sealed hand-over, and only once every item is ticked
         from routes.ticket_setup import unticked
@@ -1765,7 +1768,21 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
     return {"success": True, "message": "Resolution rejected. Ticket reopened for further work."}
 
 @router.post("/tickets/{ticket_id}/reopen")
-async def reopen_ticket(ticket_id: str, reopened_by: str = "", reason: str = ""):
+async def reopen_ticket(ticket_id: str, request: Request, reopened_by: str = "", reason: str = ""):
+    """pt.326 — requester / store manager / director reopens within the reopen window; trail kept, clocks restart, L1 + L2 pinged."""
+    from routes.ticket_actions import do_reopen
+    if not reopened_by:
+        raise HTTPException(status_code=400, detail="reopened_by is required")
+    if not reason:
+        try:
+            reason = str(((await request.json()) or {}).get("reason") or "")
+        except Exception:  # noqa: BLE001
+            reason = ""
+    return await do_reopen(ticket_id, reopened_by, reason)
+
+
+@router.post("/tickets/{ticket_id}/reopen-legacy", include_in_schema=False)
+async def reopen_ticket_legacy(ticket_id: str, reopened_by: str = "", reason: str = ""):
     """Store Manager reopens a resolved/closed ticket"""
     if not reopened_by:
         raise HTTPException(status_code=400, detail="reopened_by is required")

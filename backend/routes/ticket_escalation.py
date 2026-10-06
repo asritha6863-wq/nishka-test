@@ -8,7 +8,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -20,7 +20,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/tickets/escalation", tags=["Tickets"])
 UAE = timedelta(hours=4)
 LOG = "ticket_escalation_log"
-ESCALATION_HOURS_UAE = range(9, 22)           # hourly 09:00–21:00 UAE, every day (stores open Sundays)
+ESCALATION_HOURS_UAE = range(9, 22)           # default run window; live values come from engine_settings() (Portal → Ticket Routing)
+SETTINGS_COL = "helpdesk_engine_settings"
+DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start": 9, "esc_end": 21,
+                  "digest_enabled": True, "digest_hour_uae": 9, "digest_recipient_ids": ["007", "113"],
+                  "quick_replies": [{"key": "checking", "label": "Checking now", "status": "in_progress"},
+                                    {"key": "need_info", "label": "Need more info from store", "status": "waiting_user"},
+                                    {"key": "fixed", "label": "Fixed, please confirm", "status": "resolve"}],
+                  "reopen_days": 2}
+QUICK_REPLY_STATUSES = {"in_progress": "Mark In Progress", "waiting_user": "Waiting on store", "resolve": "Resolve (store confirms)", "none": "Comment only"}
 DEFAULT_EMERGENCY_DAYS = {"level_2_days": 1, "level_3_days": 2}
 EMERGENCY_HOURS = 24
 EMERGENCY_ROLES = {"manager", "director", "cluster_director", "zonal_director", "hod", "coo", "md", "chairman", "superadmin", "hr"}
@@ -83,7 +91,16 @@ def _summary(ticket: dict) -> str:
     return f"{ticket.get('ticket_id')} · {ticket.get('store_name') or ticket.get('store_id') or ''} · {ticket.get('type_name') or ''} · {str(ticket.get('priority') or '').upper()}" + (" · 🚨 EMERGENCY" if ticket.get("emergency") else "")
 
 
-async def _ping(eid: str, title: str, message: str, wa: str, notif_type: str, ticket_id: str, whatsapp: bool = True) -> dict:
+async def engine_settings() -> dict:
+    """pt.326 — admin-editable engine knobs (nudge hours, working hours, escalation window, digest, quick replies, reopen days)."""
+    doc = await db[SETTINGS_COL].find_one({"key": "main"}, {"_id": 0}) or {}
+    out = dict(DEFAULT_ENGINE)
+    out.update({k: v for k, v in doc.items() if k in DEFAULT_ENGINE and v is not None})
+    out["updated_at"], out["updated_by"], out["digest_last_week"], out["digest_last_sent_at"] = doc.get("updated_at"), doc.get("updated_by"), doc.get("digest_last_week"), doc.get("digest_last_sent_at")
+    return out
+
+
+async def _ping(eid: str, title: str, message: str, wa: str, notif_type: str, ticket_id: str, whatsapp: bool = True, reference_type: str = "ticket") -> dict:
     from routes.procurement_alerts import _contacts
     from routes.whatsapp_service import send_whatsapp_text
     people = await _contacts({"employee_id": str(eid)})
@@ -98,7 +115,7 @@ async def _ping(eid: str, title: str, message: str, wa: str, notif_type: str, ti
         else:
             row["whatsapp"] = "no mobile"
     try:
-        await create_notification(title=title, message=message, notification_type=notif_type, recipient_employee_id=str(eid), reference_type="ticket", reference_id=ticket_id)
+        await create_notification(title=title, message=message, notification_type=notif_type, recipient_employee_id=str(eid), reference_type=reference_type, reference_id=ticket_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("[ticket-notify] in-app failed for %s: %s", eid, e)
     return row
@@ -133,8 +150,9 @@ async def run_ticket_escalations(force: bool = False, dry_run: bool = False, req
     emergency days) → the next-level person gets WhatsApp + in-app, the assignee and requester are told in-app, the ticket is
     marked 'escalated' with the hop recorded in `escalation_history`. Idempotent per level (escalation_level)."""
     now = _now()
-    if not force and (now + UAE).hour not in ESCALATION_HOURS_UAE:
-        return {"skipped": True, "reason": "outside 09:00–21:00 UAE", "escalated": 0}
+    s = await engine_settings()
+    if not force and not (int(s["esc_start"]) <= (now + UAE).hour < int(s["esc_end"])):
+        return {"skipped": True, "reason": f"outside {int(s['esc_start']):02d}:00–{int(s['esc_end']):02d}:00 UAE", "escalated": 0}
     routings = {r["category"]: r async for r in db.ticket_routing_settings.find({}, {"_id": 0})}
     results, escalated = [], 0
     async for t in db.tickets.find({"status": {"$in": OPEN_FOR_ESCALATION}}, {"_id": 0, "attachments": 0, "setup_checklist": 0}):
@@ -180,14 +198,14 @@ NUDGE_HOURS = 4
 WORK_START, WORK_END = 9, 21
 
 
-def working_hours_between(start: Optional[datetime], end: datetime) -> float:
-    """Hours that fall inside 09:00–21:00 UAE between two instants."""
+def working_hours_between(start: Optional[datetime], end: datetime, work_start: int = WORK_START, work_end: int = WORK_END) -> float:
+    """Hours that fall inside the working window (default 09:00–21:00 UAE) between two instants."""
     if not start or end <= start:
         return 0.0
     s, e, total = start + UAE, end + UAE, 0.0
     day = s.replace(hour=0, minute=0, second=0, microsecond=0)
     while day < e:
-        lo, hi = max(s, day.replace(hour=WORK_START)), min(e, day.replace(hour=WORK_END))
+        lo, hi = max(s, day + timedelta(hours=int(work_start))), min(e, day + timedelta(hours=int(work_end)))
         if hi > lo:
             total += (hi - lo).total_seconds() / 3600
         day += timedelta(days=1)
@@ -209,16 +227,18 @@ async def run_reply_nudges(force: bool = False, dry_run: bool = False, requested
     """Emergency ticket with no IT reply for 4 working hours (09–21 UAE) → assignee gets WhatsApp + in-app; repeats every
     4 silent working hours; from the 2nd nudge the category's Level 2 is copied; stops once the ticket leaves the open states."""
     now = _now()
-    if not force and not (WORK_START <= (now + UAE).hour < WORK_END):
-        return {"skipped": True, "reason": "outside 09:00–21:00 UAE", "nudged": 0}
+    s = await engine_settings()
+    ws, we, limit = int(s["work_start"]), int(s["work_end"]), float(s["nudge_hours"])
+    if not force and not (ws <= (now + UAE).hour < we):
+        return {"skipped": True, "reason": f"outside {ws:02d}:00–{we:02d}:00 UAE", "nudged": 0}
     routings = {r["category"]: r async for r in db.ticket_routing_settings.find({}, {"_id": 0})}
     results, nudged = [], 0
     async for t in db.tickets.find({"emergency": True, "status": {"$in": OPEN_FOR_ESCALATION}, "assigned_to": {"$nin": [None, ""]}}, {"_id": 0, "attachments": 0, "setup_checklist": 0}):
         last = await last_reply_at(t)
-        silent = working_hours_between(last, now)
+        silent = working_hours_between(last, now, ws, we)
         n = len(t.get("reply_nudges") or [])
         base = {"ticket_id": t["ticket_id"], "assigned_to": t.get("assigned_to"), "assigned_to_name": t.get("assigned_to_name"), "silent_hours": silent, "nudges_sent": n, "last_reply_at": last.isoformat() if last else None}
-        if silent < NUDGE_HOURS:
+        if silent < limit:
             results.append({**base, "action": "none"})
             continue
         lvl2 = (routings.get(t.get("category")) or {}).get("level_2") or {}
@@ -292,7 +312,8 @@ async def board_access(actor: dict) -> bool:
     return bool(await db.ticket_routing_settings.find_one({"$or": [{f"level_{n}.employee_id": eid} for n in (1, 2, 3)]}, {"_id": 1}))
 
 
-async def _board_row(t: dict, routings: dict, now: datetime) -> dict:
+async def _board_row(t: dict, routings: dict, now: datetime, s: Optional[dict] = None) -> dict:
+    s = s or DEFAULT_ENGINE
     em = bool(t.get("emergency"))
     due = _dt(t.get("emergency_due"))
     open_ = t.get("status") not in CLOSED_STATES
@@ -305,7 +326,8 @@ async def _board_row(t: dict, routings: dict, now: datetime) -> dict:
             "emergency": em, "emergency_due": t.get("emergency_due"), "emergency_due_ddmm": _ddmm(due), "overdue": bool(em and open_ and due and due < now),
             "created_by_name": t.get("created_by_name"), "created_at": _dt(t.get("created_at")).isoformat() if _dt(t.get("created_at")) else None, "assigned_to": t.get("assigned_to"), "assigned_to_name": t.get("assigned_to_name"),
             "days_open": days_open(t, now) if open_ else None, "escalation_level": int(t.get("escalation_level") or 1), "informed": informed, "nudges": nudges,
-            "silent_hours": working_hours_between(last, now) if last else None, "last_reply_at": last.isoformat() if last else None,
+            "silent_hours": working_hours_between(last, now, int(s["work_start"]), int(s["work_end"])) if last else None, "last_reply_at": last.isoformat() if last else None,
+            "reopen_count": int(t.get("reopen_count") or 0), "follow_up_of": t.get("follow_up_of"),
             "resolved_at": _dt(t.get("resolved_at")).isoformat() if _dt(t.get("resolved_at")) else None, "plan": escalation_plan(t, routings.get(t.get("category")))}
 
 
@@ -318,29 +340,120 @@ async def escalation_board(request: Request):
     if not await board_access(actor):
         raise HTTPException(status_code=403, detail="The escalation board is for IT, directors and management")
     now = _now()
+    s = await engine_settings()
     routings = {r["category"]: r async for r in db.ticket_routing_settings.find({}, {"_id": 0})}
     flag = {"$or": [{"emergency": True}, {"escalation_level": {"$gt": 1}}, {"status": "escalated"}]}
     proj = {"_id": 0, "attachments": 0, "setup_checklist": 0, "description": 0}
-    open_rows = [await _board_row(t, routings, now) async for t in db.tickets.find({"status": {"$nin": CLOSED_STATES}, **flag}, proj).sort("created_at", 1)]
+    open_rows = [await _board_row(t, routings, now, s) async for t in db.tickets.find({"status": {"$nin": CLOSED_STATES}, **flag}, proj).sort("created_at", 1)]
     open_rows.sort(key=lambda r: (not r["overdue"], -r["escalation_level"], not r["emergency"], r["created_at"] or ""))
     since = now - timedelta(days=7)
-    closed_rows = [await _board_row(t, routings, now) async for t in db.tickets.find({"status": {"$in": CLOSED_STATES}, "updated_at": {"$gte": since}, **flag}, proj).sort("updated_at", -1).limit(10)]
+    closed_rows = [await _board_row(t, routings, now, s) async for t in db.tickets.find({"status": {"$in": CLOSED_STATES}, "updated_at": {"$gte": since}, **flag}, proj).sort("updated_at", -1).limit(10)]
     counts = {"open": len(open_rows), "emergency": sum(1 for r in open_rows if r["emergency"]), "overdue": sum(1 for r in open_rows if r["overdue"]),
               "level_2": sum(1 for r in open_rows if r["escalation_level"] == 2), "level_3": sum(1 for r in open_rows if r["escalation_level"] >= 3),
-              "silent": sum(1 for r in open_rows if (r["silent_hours"] or 0) >= NUDGE_HOURS), "closed_7d": len(closed_rows)}
-    return {"as_of": now.isoformat(), "counts": counts, "tickets": open_rows, "recent_closed": closed_rows,
-            "rule": f"Emergency = resolve within {EMERGENCY_HOURS} h · reply nudge after {NUDGE_HOURS} silent working hours ({WORK_START:02d}–{WORK_END:02d} UAE), Level 2 copied from the 2nd nudge · escalations hourly per Ticket Routing day counts · Level 1 stays the owner"}
+              "silent": sum(1 for r in open_rows if (r["silent_hours"] or 0) >= float(s["nudge_hours"])), "closed_7d": len(closed_rows)}
+    return {"as_of": now.isoformat(), "counts": counts, "tickets": open_rows, "recent_closed": closed_rows, "rule": _rule_text(s)}
+
+
+def _rule_text(s: dict) -> str:
+    return (f"Emergency = resolve within {EMERGENCY_HOURS} h · reply nudge after {s['nudge_hours']:g} silent working hours ({int(s['work_start']):02d}–{int(s['work_end']):02d} UAE), "
+            f"Level 2 copied from the 2nd nudge · escalations hourly {int(s['esc_start']):02d}–{int(s['esc_end']):02d} UAE per Ticket Routing day counts · Level 1 stays the owner")
+
+
+# ───────────────────────── pt.326 — Monday helpdesk digest ─────────────────────────
+def _hours(a, b) -> Optional[float]:
+    da, db_ = _dt(a), _dt(b)
+    return round((db_ - da).total_seconds() / 3600, 1) if da and db_ and db_ >= da else None
+
+
+async def digest_data(start: datetime, end: datetime) -> dict:
+    """Previous Mon–Sun: raised / emergency / escalations / nudges / resolved + avg resolution, per store and overall."""
+    q = {"$or": [{"created_at": {"$gte": start, "$lt": end}}, {"resolved_at": {"$gte": start, "$lt": end}}, {"escalated_at": {"$gte": start, "$lt": end}}, {"last_reply_nudge_at": {"$gte": start, "$lt": end}}]}
+    proj = {"_id": 0, "ticket_id": 1, "store_id": 1, "store_name": 1, "created_at": 1, "resolved_at": 1, "emergency": 1, "escalation_history": 1, "reply_nudges": 1, "status": 1, "escalation_level": 1, "category": 1}
+    stores: dict = {}
+    tot = {"raised": 0, "emergency": 0, "escalations": 0, "level_3": 0, "nudges": 0, "resolved": 0, "res_hours": [], "em_res_hours": []}
+
+    def st(t):
+        key = t.get("store_name") or t.get("store_id") or "—"
+        return stores.setdefault(key, {"store": key, "raised": 0, "emergency": 0, "escalations": 0, "resolved": 0, "res_hours": []})
+    in_win = lambda v: (lambda d: bool(d and start <= d < end))(_dt(v))  # noqa: E731
+    async for t in db.tickets.find(q, proj):
+        row = st(t)
+        if in_win(t.get("created_at")):
+            tot["raised"] += 1; row["raised"] += 1
+            if t.get("emergency"):
+                tot["emergency"] += 1; row["emergency"] += 1
+        hops = [h for h in (t.get("escalation_history") or []) if (h.get("level") or 1) > 1 and in_win(h.get("escalated_at"))]
+        tot["escalations"] += len(hops); row["escalations"] += len(hops)
+        tot["level_3"] += sum(1 for h in hops if h.get("level") == 3)
+        tot["nudges"] += sum(1 for x in (t.get("reply_nudges") or []) if in_win(x.get("at")))
+        if in_win(t.get("resolved_at")):
+            tot["resolved"] += 1; row["resolved"] += 1
+            h = _hours(t.get("created_at"), t.get("resolved_at"))
+            if h is not None:
+                tot["res_hours"].append(h); row["res_hours"].append(h)
+                if t.get("emergency"):
+                    tot["em_res_hours"].append(h)
+    avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
+    open_flag = {"status": {"$nin": CLOSED_STATES}, "$or": [{"emergency": True}, {"escalation_level": {"$gt": 1}}]}
+    open_em = await db.tickets.count_documents({**open_flag, "emergency": True})
+    open_esc = await db.tickets.count_documents({**open_flag, "escalation_level": {"$gt": 1}})
+    rows = sorted(({**r, "avg_res_h": avg(r.pop("res_hours"))} for r in stores.values()), key=lambda r: (-r["emergency"], -r["escalations"], -r["raised"]))
+    return {"from": (start + UAE).strftime("%d/%m/%Y"), "to": (end + UAE - timedelta(seconds=1)).strftime("%d/%m/%Y"), "raised": tot["raised"], "emergency": tot["emergency"], "escalations": tot["escalations"], "level_3": tot["level_3"],
+            "nudges": tot["nudges"], "resolved": tot["resolved"], "avg_res_h": avg(tot["res_hours"]), "em_avg_res_h": avg(tot["em_res_hours"]),
+            "within_1_day_pct": round(100 * sum(1 for h in tot["res_hours"] if h <= 24) / len(tot["res_hours"])) if tot["res_hours"] else None,
+            "open_emergency": open_em, "open_escalated": open_esc, "stores": rows}
+
+
+def digest_text(d: dict) -> str:
+    h = lambda v: f"{v:g} h" if v is not None else "—"  # noqa: E731
+    lines = [f"🛠️ Weekly Helpdesk digest · {d['from']}–{d['to']}",
+             f"Raised {d['raised']} · emergency {d['emergency']} · escalations {d['escalations']} (Level 3: {d['level_3']}) · reply nudges {d['nudges']}",
+             f"Resolved {d['resolved']} · avg resolution {h(d['avg_res_h'])} · emergencies {h(d['em_avg_res_h'])}" + (f" · within 1 day {d['within_1_day_pct']}%" if d['within_1_day_pct'] is not None else ""),
+             f"Still open now: {d['open_emergency']} emergency · {d['open_escalated']} escalated"]
+    if d["stores"]:
+        lines.append("Per store:")
+        lines += [f"• {r['store']} — {r['raised']} raised · {r['emergency']} emergency · {r['escalations']} escalation{'s' if r['escalations'] != 1 else ''} · avg {h(r['avg_res_h'])}" for r in d["stores"][:10]]
+    else:
+        lines.append("No helpdesk activity last week.")
+    lines.append(f"Board: {_base_url()}/tickets/escalation-board")
+    return "\n".join(lines)
+
+
+async def run_helpdesk_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Monday at digest_hour_uae (once per ISO week): WhatsApp + in-app summary of the previous Mon–Sun to digest_recipient_ids."""
+    now = _now()
+    s = await engine_settings()
+    uae = now + UAE
+    week = f"{uae.isocalendar()[0]}-W{uae.isocalendar()[1]:02d}"
+    if not force:
+        if not s["digest_enabled"]:
+            return {"skipped": True, "reason": "digest disabled"}
+        if uae.weekday() != 0 or uae.hour != int(s["digest_hour_uae"]):
+            return {"skipped": True, "reason": "not Monday digest hour"}
+        if s.get("digest_last_week") == week:
+            return {"skipped": True, "reason": "already sent this week"}
+    this_mon = (uae - timedelta(days=uae.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    start, end = this_mon - timedelta(days=7) - UAE, this_mon - UAE
+    data = await digest_data(start, end)
+    text = digest_text(data)
+    recipients = [str(x) for x in (s["digest_recipient_ids"] or [])]
+    if dry_run:
+        return {"dry_run": True, "week": week, "recipients": recipients, "data": data, "text": text, "schedule": f"Every Monday {int(s['digest_hour_uae']):02d}:00 UAE" + ("" if s["digest_enabled"] else " (disabled)")}
+    rows = [await _ping(eid, f"Weekly Helpdesk digest · {data['from']}–{data['to']}", f"{data['raised']} raised · {data['emergency']} emergency · {data['escalations']} escalations · avg resolution {data['avg_res_h'] or '—'} h", text, "helpdesk_weekly_digest", f"digest-{week}", reference_type="helpdesk_digest") for eid in recipients]
+    await db[SETTINGS_COL].update_one({"key": "main"}, {"$set": {"digest_last_week": week, "digest_last_sent_at": now.isoformat()}, "$setOnInsert": {"key": "main"}}, upsert=True)
+    await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "digest", "ticket_id": None, "week": week, "at": now.isoformat(), "by": requested_by or "scheduler", "notified": rows, "summary": text.split("\n")[1]})
+    return {"sent": len(rows), "week": week, "notified": rows, "text": text, "data": data}
 
 
 async def _loop():
-    logger.info("[ticket-escalation] hourly helpdesk escalation + reply-nudge scheduler started")
+    logger.info("[ticket-escalation] hourly helpdesk escalation + reply-nudge + Monday digest scheduler started")
     await asyncio.sleep(180)
     while True:
-        for job in (run_ticket_escalations, run_reply_nudges):
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest):
             try:
                 res = await job()
-                if res.get("escalated") or res.get("nudged"):
-                    logger.info("[ticket-escalation] %s → %s", job.__name__, {k: res[k] for k in ("escalated", "nudged") if k in res})
+                if res.get("escalated") or res.get("nudged") or res.get("sent"):
+                    logger.info("[ticket-escalation] %s → %s", job.__name__, {k: res[k] for k in ("escalated", "nudged", "sent") if k in res})
             except Exception as e:  # noqa: BLE001
                 logger.warning("[ticket-escalation] %s failed: %s", job.__name__, e)
         await asyncio.sleep(3600)
@@ -377,10 +490,110 @@ async def escalation_status(request: Request):
         ed = emergency_days(r)
         rules.append({"category": r["category"], "level_1": (r.get("level_1") or {}).get("employee_name"), "level_2": (r.get("level_2") or {}).get("employee_name"), "level_2_days": (r.get("level_2") or {}).get("escalate_after_days"),
                       "level_3": (r.get("level_3") or {}).get("employee_name"), "level_3_days": (r.get("level_3") or {}).get("escalate_after_days"), "emergency_level_2_days": ed["level_2_days"], "emergency_level_3_days": ed["level_3_days"]})
-    return {"rule": f"hourly {ESCALATION_HOURS_UAE.start:02d}:00–{ESCALATION_HOURS_UAE.stop - 1:02d}:00 UAE · day counts per category from Ticket Routing · emergency tickets use the emergency day counts · Level-1 assignee stays the owner",
-            "nudge_rule": f"emergency tickets silent for {NUDGE_HOURS} working hours ({WORK_START:02d}–{WORK_END:02d} UAE) → assignee reminded (WhatsApp + in-app), repeats every {NUDGE_HOURS} h, Level 2 copied from the 2nd nudge",
+    s = await engine_settings()
+    return {"rule": f"hourly {int(s['esc_start']):02d}:00–{int(s['esc_end']):02d}:00 UAE · day counts per category from Ticket Routing · emergency tickets use the emergency day counts · Level-1 assignee stays the owner",
+            "nudge_rule": f"emergency tickets silent for {s['nudge_hours']:g} working hours ({int(s['work_start']):02d}–{int(s['work_end']):02d} UAE) → assignee reminded (WhatsApp + in-app), repeats every {s['nudge_hours']:g} h, Level 2 copied from the 2nd nudge",
+            "digest_rule": f"Every Monday {int(s['digest_hour_uae']):02d}:00 UAE to {', '.join(s['digest_recipient_ids'])}" + ("" if s["digest_enabled"] else " (disabled)") + (f" · last sent {s['digest_last_week']}" if s.get("digest_last_week") else ""),
             "rules": rules, "pending": [r for r in preview["results"] if r["action"] == "would_escalate"], "open_checked": preview["checked"],
             "pending_nudges": [r for r in nudges["results"] if r["action"] == "would_nudge"], "emergency_checked": nudges["checked"], "recent": recent}
+
+
+# ───────────────────────── pt.326 — engine settings (Portal → Ticket Routing) + digest run ─────────────────────────
+class QuickReplyIn(BaseModel):
+    key: Optional[str] = None
+    label: str
+    status: str = "none"
+
+
+class EngineSettingsIn(BaseModel):
+    nudge_hours: Optional[float] = None
+    work_start: Optional[int] = None
+    work_end: Optional[int] = None
+    esc_start: Optional[int] = None
+    esc_end: Optional[int] = None
+    digest_enabled: Optional[bool] = None
+    digest_hour_uae: Optional[int] = None
+    digest_recipient_ids: Optional[List[str]] = None
+    quick_replies: Optional[List[QuickReplyIn]] = None
+    reopen_days: Optional[int] = None
+
+
+async def _recipient_names(ids: list) -> list:
+    out = []
+    async for u in db.users.find({"employee_id": {"$in": [str(x) for x in ids]}}, {"_id": 0, "employee_id": 1, "name": 1}):
+        out.append({"employee_id": u["employee_id"], "name": u.get("name")})
+    return out
+
+
+@router.get("/settings")
+async def get_engine_settings(request: Request):
+    """Any signed-in user (the app needs quick replies + reopen window); editing is admin-only."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    s = await engine_settings()
+    return {**s, "digest_recipients": await _recipient_names(s["digest_recipient_ids"]), "quick_reply_statuses": QUICK_REPLY_STATUSES, "can_edit": actor_rank(actor) >= 1000}
+
+
+@router.put("/settings")
+async def put_engine_settings(body: EngineSettingsIn, request: Request):
+    from helpers.session_auth import current_actor, actor_rank
+    actor = dict(current_actor(request) or {})
+    if not actor or actor_rank(actor) < 1000:
+        raise HTTPException(status_code=403, detail="Only admins can change the helpdesk engine settings")
+    cur = await engine_settings()
+    new = {k: cur[k] for k in DEFAULT_ENGINE}
+    if body.nudge_hours is not None:
+        new["nudge_hours"] = float(body.nudge_hours)
+    for k in ("work_start", "work_end", "esc_start", "esc_end", "digest_hour_uae", "reopen_days"):
+        v = getattr(body, k)
+        if v is not None:
+            new[k] = int(v)
+    if body.digest_enabled is not None:
+        new["digest_enabled"] = bool(body.digest_enabled)
+    if body.digest_recipient_ids is not None:
+        ids = [str(x).strip() for x in body.digest_recipient_ids if str(x).strip()]
+        found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
+        missing = [x for x in ids if x not in found]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Unknown or inactive employee id(s): {', '.join(missing)}")
+        new["digest_recipient_ids"] = ids
+    if body.quick_replies is not None:
+        qrs, seen = [], set()
+        for q in body.quick_replies[:6]:
+            label = (q.label or "").strip()[:40]
+            if not label:
+                continue
+            status = (q.status or "none").strip()
+            if status not in QUICK_REPLY_STATUSES:
+                raise HTTPException(status_code=400, detail=f"Quick reply '{label}': unknown action '{status}'")
+            key = (q.key or "").strip() or ("qr_" + "".join(ch if ch.isalnum() else "_" for ch in label.lower())[:30])
+            if key in seen:
+                raise HTTPException(status_code=400, detail=f"Duplicate quick reply '{label}'")
+            seen.add(key)
+            qrs.append({"key": key, "label": label, "status": status})
+        if not qrs:
+            raise HTTPException(status_code=400, detail="Keep at least one quick reply")
+        new["quick_replies"] = qrs
+    if not (0.5 <= new["nudge_hours"] <= 24):
+        raise HTTPException(status_code=400, detail="Silence limit must be between 0.5 and 24 hours")
+    for a, b, what in (("work_start", "work_end", "Working hours"), ("esc_start", "esc_end", "Escalation window")):
+        if not (0 <= new[a] < new[b] <= 24):
+            raise HTTPException(status_code=400, detail=f"{what}: start must be before end (0–24)")
+    if not (0 <= new["digest_hour_uae"] <= 23):
+        raise HTTPException(status_code=400, detail="Digest hour must be 0–23")
+    if not (1 <= new["reopen_days"] <= 14):
+        raise HTTPException(status_code=400, detail="Reopen window must be 1–14 days")
+    now = _now().isoformat()
+    await db[SETTINGS_COL].update_one({"key": "main"}, {"$set": {**new, "updated_at": now, "updated_by": str(actor.get("employee_id") or "")}, "$setOnInsert": {"key": "main"}}, upsert=True)
+    return await get_engine_settings(request)
+
+
+@router.post("/digest/run-now")
+async def digest_run_now(body: RunIn, request: Request):
+    actor = await _gate(request)
+    return await run_helpdesk_digest(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
 
 
 @router.post("/run-now")
